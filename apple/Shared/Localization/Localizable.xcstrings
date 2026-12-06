@@ -72,6 +72,52 @@
         }
       }
     },
+    "%@ is answering this conversation for now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is answering this conversation for now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話はしばらく %1$@ が返信します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段对话暂时由 %1$@ 回复"
+          }
+        }
+      }
+    },
+    "%@ is available again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is available again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ がまた使えるようになりました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 恢复可用了"
+          }
+        }
+      }
+    },
     "%@ of %@ [Machine Limits]": {
       "extractionState": "manual",
       "localizations": {
@@ -91,6 +137,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ / %2$@"
+          }
+        }
+      }
+    },
+    "%@ refused the last request, so it switched to %@ on its own.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ refused the last request, so it switched to %2$@ on its own."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が直前のリクエストを拒否したため、自動で %2$@ に切り替えました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 拒绝了上一条请求，已自动换用 %2$@。"
           }
         }
       }
@@ -346,6 +415,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Answering Now [Model Fallback Card]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answering now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いま返信中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在回复的"
+          }
+        }
+      }
     },
     "Apple Watch [Meeting Device]": {
       "localizations": {
@@ -1716,6 +1808,29 @@
         }
       }
     },
+    "It switched from %@ to %@ on its own: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It switched from %1$@ to %2$@ on its own: %3$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ から %2$@ に自動で切り替えました（%3$@）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自动从 %1$@ 换用 %2$@（%3$@）。"
+          }
+        }
+      }
+    },
     "Keep Recording [Meeting Reminder]": {
       "localizations": {
         "en": {
@@ -1976,6 +2091,29 @@
       },
       "extractionState": "manual"
     },
+    "Original Model [Model Fallback Card]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original model"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のモデル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原来的模型"
+          }
+        }
+      }
+    },
     "Output [Reply Usage]": {
       "comment": "A reply's cost card (#22903): the legend of the output tokens.",
       "localizations": {
@@ -2226,6 +2364,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他设备正在录"
+          }
+        }
+      }
+    },
+    "Refused [Model Change]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refused"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拒否されました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被拒绝"
+          }
+        }
+      }
+    },
+    "Replies stay on %@ until you switch back; the same request may be refused again after that.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies stay on %1$@ until you switch back; the same request may be refused again after that."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "戻すまでは %1$@ が返信します。戻した後も、同じリクエストが再び拒否されることがあります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换回之前，回复会继续由 %1$@ 来写；换回后，同样的请求仍可能再次被拒绝。"
           }
         }
       }
@@ -2990,6 +3174,29 @@
         }
       }
     },
+    "Switch Back to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Back to %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ に戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换回 %1$@"
+          }
+        }
+      }
+    },
     "Talk it over with Persona in the main chat first": {
       "comment": "What Ask in Main Chat does, under it in a task decision's ⋯ menu",
       "localizations": {
@@ -3059,6 +3266,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "The last request was refused, so it switched to %@ on its own.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last request was refused, so it switched to %1$@ on its own."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直前のリクエストが拒否されたため、自動で %1$@ に切り替えました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一条请求被拒绝了，已自动换用 %1$@。"
+          }
+        }
+      }
     },
     "The owner is asking about this pending decision. Explain the background or consequences and leave it open until the owner explicitly decides in a separate message or on the card.": {
       "comment": "Sent to Persona with a task decision quoted by Ask in Main Chat: how to treat the question",
@@ -4334,6 +4564,75 @@
         }
       }
     },
+    "This request was refused [Refusal]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request was refused"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストは拒否されました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条请求被拒绝了"
+          }
+        }
+      }
+    },
+    "To switch back to %@, type /model in Claude Code and choose it. This may also change the default model for new sessions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To switch back to %1$@, type /model in Claude Code and choose it. This may also change the default model for new sessions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ に戻すには、Claude Code で /model と入力して選んでください。新しいセッションの既定のモデルも変わることがあります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要换回 %1$@，请在 Claude Code 里输入 /model 选择它。这可能同时改掉新会话的默认模型。"
+          }
+        }
+      }
+    },
+    "To switch back to the original model, type /model in Claude Code and choose it. This may also change the default model for new sessions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To switch back to the original model, type /model in Claude Code and choose it. This may also change the default model for new sessions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のモデルに戻すには、Claude Code で /model と入力して選んでください。新しいセッションの既定のモデルも変わることがあります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要换回原来的模型，请在 Claude Code 里输入 /model 选择它。这可能同时改掉新会话的默认模型。"
+          }
+        }
+      }
+    },
     "To-dos due at a time keep their time.": {
       "comment": "Selecting several to-dos in the To-dos list (#23288): Under Pick a Date…'s calendar.",
       "localizations": {
@@ -4543,6 +4842,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "周回顾会议"
+          }
+        }
+      }
+    },
+    "What Happens [Model Fallback Card]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What happens"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どうなるか"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会怎样"
           }
         }
       }
@@ -11144,29 +11466,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "%@ is available again; your next message switches back": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ is available again; your next message switches back"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ が再び利用できます。次のメッセージで元のモデルに戻ります"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 已恢复，下一条消息会切回"
-          }
-        }
-      }
     },
     "%@ is connected": {
       "localizations": {
@@ -31020,52 +31319,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "After an upstream refusal, this conversation answers with %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After an upstream refusal, this conversation answers with %1$@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上流で拒否されたため、この会話は %1$@ で応答しています。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上游拒绝了一次请求，这个对话现在用 %1$@ 回复。"
-          }
-        }
-      }
-    },
-    "After an upstream refusal, this session switched to a fallback model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After an upstream refusal, this session switched to a fallback model"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上流で拒否されたため、このセッションはフォールバックモデルに切り替わりました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上游拒绝后，这个会话改用了回退模型"
-          }
-        }
-      }
     },
     "After disconnecting, you'll need to scan the code to pair again.": {
       "localizations": {
@@ -53750,29 +54003,6 @@
       },
       "extractionState": "manual"
     },
-    "Claude Code switched from %@ to %@ on its own": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Code switched from %1$@ to %2$@ on its own"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Code が %1$@ から %2$@ に自動で切り替えました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Code 从 %1$@ 自动改用 %2$@"
-          }
-        }
-      }
-    },
     "Claude Code warns about this command": {
       "extractionState": "manual",
       "localizations": {
@@ -59221,29 +59451,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "設定ファイル（manager.json）"
-          }
-        }
-      }
-    },
-    "Configured model: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configured model: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定済みのモデル：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配置的模型：%1$@"
           }
         }
       }
@@ -86670,29 +86877,6 @@
         }
       }
     },
-    "Explanation: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Explanation: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "説明：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "说明：%1$@"
-          }
-        }
-      }
-    },
     "Explore every page with made-up data, no server needed": {
       "localizations": {
         "en": {
@@ -87858,29 +88042,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Fallback model: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fallback model: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フォールバックモデル：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回退模型：%1$@"
-          }
-        }
-      }
     },
     "Fast": {
       "localizations": {
@@ -90723,29 +90884,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "For a terminal session, type /model in Claude Code yourself; it may also change the default model for new sessions.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For a terminal session, type /model in Claude Code yourself; it may also change the default model for new sessions."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ターミナルのセッションでは、Claude Code で /model を自分で入力してください。新しいセッションの既定モデルも変わることがあります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端里的会话请在 Claude Code 里自己输入 /model 换模型；它可能同时改掉新会话的默认模型。"
-          }
-        }
-      }
     },
     "For all your devices (on by default). Questions, approvals, decisions only you can make, reminders you asked for and urgent alerts notify you; routine progress, task results and “Please verify” requests wait for the briefing and Notifications, and finished agents stay silent in Notifications.": {
       "localizations": {
@@ -108797,29 +108935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "今天稍后"
-          }
-        }
-      }
-    },
-    "Later turns of this session may keep using it": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Later turns of this session may keep using it"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この会話の後のターンもそれを使うことがあります"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本会话之后的轮次可能继续用它"
           }
         }
       }
@@ -146423,29 +146538,6 @@
         }
       }
     },
-    "Originally requested model: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Originally requested model: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "元のリクエストのモデル：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原请求模型：%1$@"
-          }
-        }
-      }
-    },
     "Other": {
       "comment": "Chart series: the remaining items",
       "localizations": {
@@ -162946,29 +163038,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Refusal text": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refusal text"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拒否の原文"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拒绝原文"
-          }
-        }
-      }
     },
     "Refused": {
       "localizations": {
@@ -206095,29 +206164,6 @@
       },
       "extractionState": "manual"
     },
-    "The next start will use the configured model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The next start will use the configured model"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次回の起動では設定済みのモデルを使います"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下次启动将使用配置的模型"
-          }
-        }
-      }
-    },
     "The next time an Agent asks for it, you approve it again.": {
       "extractionState": "manual",
       "localizations": {
@@ -207254,29 +207300,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "1日のまとめにはハブのアップデートが必要です。"
-          }
-        }
-      }
-    },
-    "The record doesn't say another model was used": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The record doesn't say another model was used"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録には別のモデルを使ったとは書かれていません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记录里没有说改用了其他模型"
           }
         }
       }
@@ -208998,75 +209021,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "The upstream refused this request": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The upstream refused this request"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上流がこのリクエストを拒否しました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上游拒绝了这次请求"
-          }
-        }
-      }
-    },
-    "The upstream refused this request, so it switched to %@ (%@).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The upstream refused this request, so it switched to %1$@ (%2$@)."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上流がこのリクエストを拒否したため、%1$@ に切り替えました（%2$@）。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上游拒绝了这次请求，已改用 %1$@（%2$@）。"
-          }
-        }
-      }
-    },
-    "The upstream refused this request, so it switched to %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The upstream refused this request, so it switched to %1$@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上流がこのリクエストを拒否したため、%1$@ に切り替えました。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上游拒绝了这次请求，已改用 %1$@。"
-          }
-        }
-      }
     },
     "The username and password can each be at most 255 bytes": {
       "extractionState": "manual",
@@ -243331,6 +243285,52 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Your next message goes back to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your next message goes back to %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次のメッセージから %1$@ に戻ります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一条消息会换回 %1$@"
+          }
+        }
+      }
+    },
+    "Your next message switches back to %@ by itself.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your next message switches back to %1$@ by itself."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次のメッセージから自動で %1$@ に戻ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一条消息会自动换回 %1$@。"
+          }
+        }
+      }
     },
     "Your Picture": {
       "extractionState": "manual",

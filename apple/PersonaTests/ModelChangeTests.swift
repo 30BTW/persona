@@ -319,6 +319,50 @@ struct ModelChangeTests {
         ])
     }
 
+    // MARK: An upstream refusal's fallback (#24333, the web's model-change.test.ts)
+
+    private func refused(_ seq: Int, to: String? = "claude-opus-5", from: String? = "claude-opus-5-5",
+                         subtype: String = ModelRefusal.fallbackSubtype, category: String? = "frontier_llm") -> Item {
+        var value = item(seq, role: "system", kind: .notice, text: "Opus 5.5's safeguards flagged this session.")
+        value.modelRefusal = ModelRefusal(subtype: subtype, originalModel: from, fallbackModel: to, category: category)
+        return value
+    }
+
+    @Test func aRefusalsReasonGoesOnTheExchangesDividerAndItsLineLeaves() throws {
+        let lines = marked([user(1, "first"), answer(2, Self.opus), user(3, "second"), refused(4), answer(5, "claude-opus-5")])
+        #expect(outline(lines) == ["user 1#0", "answer 2#0", "user 3#0", "model \(Self.opus) → claude-opus-5", "answer 5#0"])
+        let change = try #require(modelLines(lines).first)
+        #expect(change.refusalReason == "被拒绝")
+        #expect(change.modelNames?.from == "Opus 5.5" && change.modelNames?.to == "Opus 5")
+        // The notice after the reply, as Claude Code writes it too.
+        let after = marked([user(1, "first"), answer(2, Self.opus), user(3, "second"), answer(4, "claude-opus-5"), refused(5)])
+        #expect(outline(after) == ["user 1#0", "answer 2#0", "user 3#0", "model \(Self.opus) → claude-opus-5", "answer 4#0"])
+        #expect(modelLines(after).first?.refusalReason == "被拒绝")
+    }
+
+    @Test func aRefusalWithNoDividerIsTheSwitchItself() {
+        // No reply named a model before: no divider, so the notice draws the switch, and the next reply on its model
+        // gets none.
+        let lines = marked([user(1, "first"), refused(2), answer(3, nil, "API Error: 404"), user(4, "again"), answer(5, "claude-opus-5")])
+        #expect(changes(lines).isEmpty)
+        #expect(outline(lines).contains("notice 2#0"))
+        #expect(lines.allSatisfy { $0.refusalReason == nil })
+    }
+
+    @Test func aDividerForAnotherSwitchKeepsNoReasonAndTheNoticeStays() {
+        let lines = marked([user(1, "first"), answer(2, Self.opus), user(3, "second"), answer(4, Self.sonnet), refused(5)])
+        #expect(changes(lines) == ["\(Self.opus) → \(Self.sonnet)"])
+        #expect(modelLines(lines).first?.refusalReason == nil)
+        #expect(outline(lines).last == "notice 5#0")
+    }
+
+    @Test func aRefusalWithoutASwitchIsLeftAlone() {
+        let lines = marked([user(1, "first"), answer(2, Self.opus), user(3, "second"), refused(4, to: nil, subtype: "model_refusal"),
+                            answer(5, Self.opus)])
+        #expect(changes(lines).isEmpty)
+        #expect(outline(lines).contains("notice 4#0"))
+    }
+
     private func settle(_ store: ChatStore) async throws {
         for _ in 0..<100 where store.isRebuilding || !store.backlogBuilt {
             try await Task.sleep(for: .milliseconds(20))

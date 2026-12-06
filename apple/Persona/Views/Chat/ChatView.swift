@@ -804,7 +804,6 @@ struct ChatView: View {
         .environment(\.viewImages, actions.viewImages)
         .environment(\.imageZoom, imageZoom)
         .environment(\.openTools, openTools)
-        .environment(\.plainRefusals, session?.assistant == true) // a Persona conversation: plain words (#5202)
         .fullScreenCover(item: $viewingImages) { v in
             Group {
                 if let viewed = v.viewed {
@@ -1767,7 +1766,7 @@ struct ChatView: View {
         case .day(let date): DayLine(date: date)
         case .modeChange(_, let change): ModeChangeLine(change: change, session: session)
         case .modelChange(_, let from, let to):
-            if let names = line.modelNames { ModelChangeDivider(names: names, rawFrom: from, rawTo: to) }
+            if let names = line.modelNames { ModelChangeDivider(names: names, rawFrom: from, rawTo: to, reason: line.refusalReason) }
         #if canImport(PersonaAgentSwitch)
         case .engineSwitch(_, let handoff, let item, let sourceSessionID):
             EngineSwitchDividerView(
@@ -8370,6 +8369,8 @@ struct ChatLine: Identifiable {
     var hidesPrompt = false
     /// Friendly names computed by the model-change factory, never by a row's body.
     var modelNames: (from: String, to: String)?
+    /// An upstream refusal's reason on a model-change divider whose switch the refusal's fallback names (#24333).
+    var refusalReason: String?
     /// The first visible line of a photo-only or wake exchange (`ChatLines.flatLines`).
     var startsExchange = false
     /// A child revealed from a folded supervision/background round; still not a visible reply for model comparison.
@@ -8506,9 +8507,10 @@ struct ChatLine: Identifiable {
     static func placeMap(_ result: PlaceMapResult) -> Self { Self(.placeMap(result)) }
     static func day(_ date: Date) -> Self { Self(.day(date)) }
     static func modeChange(id: String, _ change: APIClient.ModeChange) -> Self { Self(.modeChange(id: id, change: change)) }
-    static func modelChange(id: String, from: String, to: String) -> Self {
+    static func modelChange(id: String, from: String, to: String, reason: String? = nil) -> Self {
         var line = Self(.modelChange(id: id, from: from, to: to))
         line.modelNames = (replyModelName(from), replyModelName(to))
+        line.refusalReason = reason
         return line
     }
     #if canImport(PersonaAgentSwitch)
@@ -8526,6 +8528,7 @@ struct ChatLine: Identifiable {
         copy.showsSource = showsSource
         copy.hidesPrompt = hidesPrompt
         copy.modelNames = modelNames
+        copy.refusalReason = refusalReason
         copy.startsExchange = startsExchange
         copy.inFoldedRound = inFoldedRound
         return copy

@@ -1493,11 +1493,12 @@ failure rather than a configuration error.
   unavailable-model chain, recommending a new conversation or `/model` in a Claude Code terminal. Readiness does not
   point at model settings or block creating a new conversation because of this session-only problem. Automatic work
   continuation and scheduled-run retries do not resend this failed turn.
-- Clients (web #4487, iOS #4489, Android #4488) show the refusal as a line of its own after the exchange and a card above
-  the composer while the fallback is active. In a Persona conversation, which is for everyday people, both say one plain
-  sentence naming the model by its short name ("The upstream refused this request, so it switched to Sonnet 5.5"); the
-  models as recorded, the category, the explanation, the refusal's own words and the error since sit under a closed
-  Details (#5202, web and iOS). Agents conversations show everything.
+- Clients (web #4487, iOS #4489, Android #4488) show the refusal after the exchange and a card above the composer while
+  the fallback is active. On the web and iOS (#23233, #24276, #24333) every chat, a terminal Agent's too, says the switch
+  once as the model divider with its reason ("Opus 5.5 → Opus 5 · Refused", short model names only), and the card says
+  one plain sentence, why and the way back (Switch back in a Persona conversation, the /model step in words in a
+  terminal session); the models, the category, the explanation, the refusal's own words and the error since sit under
+  Details › Original. Android keeps the earlier line and card (#4488).
 - No configuration is required. Claude Code's own session-scoped fallback and the headless assistant's bounded recovery in [Headless assistant](#headless-assistant-chat-tab) are separate mechanisms. The latter handles a final safeguards / 429 / 5xx turn error without rewriting the request; it never replays this section's `model_fallback_unavailable` 404 and does not change Claude Code's own fallback policy. A gateway-shaped managed provider whose model list lacks one of Claude Code's fallback models turns that fallback off at launch instead ([Refusal fallback behind a gateway](#refusal-fallback-behind-a-gateway-7319)), so there the refusal itself ends the turn and the recovery takes it. This section's fallback rows still come from every start that keeps the switch: Anthropic's own API and a gateway whose list has every fallback model, where the fallback model exists, and plain `claude`, shell launchers, providers from before #2455, providers that declare no model list and providers that turn the switch back on, where a gateway without that model still answers 404.
 
 Client follow-up remains necessary for dedicated cards, an always-visible notice, an actual-model/Fell Back marker,

@@ -156,6 +156,7 @@ private extension ChatLine {
         copy.startsExchange = original.startsExchange
         copy.inFoldedRound = original.inFoldedRound
         copy.modelNames = original.modelNames
+        copy.refusalReason = original.refusalReason
         return copy
     }
 }
