@@ -179,6 +179,8 @@ import type { ShellOverlayFlags } from '../core/ShellRouteState';
 import { QuickCommandEntry } from '../core/QuickCommandPalette';
 import { QuickCommandSheet } from '../components/QuickCommandSheet';
 import { TokenUsageSheet } from '../components/TokenUsageSheet';
+import { OverviewPage } from '../components/OverviewPage';
+import { ResourcesPage } from '../components/ResourcesPage';
 import { StandingAuthSheet } from '../components/StandingAuthSheet';
 import { AssistantSearchSheet } from '../components/AssistantSearchSheet';
 import { AutoConversationsSheet } from '../components/AutoConversationsSheet';
@@ -203,7 +205,7 @@ import { conversationTopicsStore } from '../models/ConversationTopicsStore';
 import { toastCenter } from '../models/ToastCenter';
 import { isHubStateKey } from '../core/StorageOwnership';
 import { isHubPageHidden, parseHiddenHubPages } from '../core/HubModules';
-import { arrangeHarmonyNavigationPages, DEFAULT_HARMONY_SIDEBAR_KEYS, harmonySpaceForPageKey } from '../core/SidebarNavigation';
+import { arrangeHarmonyNavigationPages, DEFAULT_HARMONY_SIDEBAR_KEYS, harmonySpaceForPageKey, isCanonicalPageHidden } from '../core/SidebarNavigation';
 import type {
   AgentStartBlocker,
   NewAgentLauncherMeta,
@@ -2857,17 +2859,16 @@ struct Index {
       }
       const startSpace = harmonySpaceForPageKey(this.model.startPageKey);
       if (startSpace && startSpace !== 'persona' &&
-        !isHubPageHidden(this.model.startPageKey, this.model.sidebarConfig, this.model.demo)) {
+        !isCanonicalPageHidden(this.model.startPageKey, this.model.sidebarPagesConfig(), parseHiddenHubPages(this.model.sidebarConfig), this.model.demo)) {
         if (startSpace === 'notifications') {
           this.openInboxHistory();
           return;
         }
         if (startSpace === 'token_usage') {
-          this.ensureMainDestination();
-          this.openSpace(startSpace);
+          this.openSpace('resources');
           return;
         }
-        if (['agents', 'inbox', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications'].includes(startSpace)) {
+        if (['agents', 'inbox', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications', 'overview', 'resources'].includes(startSpace)) {
           this.openSpace(startSpace);
           return;
         }
@@ -2925,7 +2926,7 @@ struct Index {
     this.model.pendingContinuation = '';
     this.spacesShown = false;
     this.phoneSettingsShown = false;
-    const sectionSpaces: readonly string[] = ['persona', 'agents', 'inbox', 'settings', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications'];
+    const sectionSpaces: readonly string[] = ['persona', 'agents', 'inbox', 'settings', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications', 'overview', 'resources'];
     let matchedTarget: ResourceRow | undefined = undefined;
     if ((state.routeKind === 'session' || state.routeKind === 'conversation') && state.machineId && state.sessionId) {
       const pool = state.routeKind === 'session' ? this.model.sessions : this.model.conversations;
@@ -3853,6 +3854,26 @@ struct Index {
     else { this.stack.clear(); this.savePath(); }
     if (!this.stack.size()) this.showPlaceRoot(index);
   }
+  private routeOverview(kind: string, primary: string = '', secondary: string = ''): void {
+    if (kind === 'resources') { const before = this.model.section; if (before === 0 || before === 1 || before === 4) this.previousPrimary = before; this.spacesShown = false; if (before !== 13) this.changeSection(13); else { this.stack.clear(); this.savePath(); } this.pushPlace('resources_hub', primary || 'usage'); }
+    else if (kind === 'todos') { const found = primary ? this.model.todos.find((r: ResourceRow) => r.id === primary) : undefined; if (found) this.openLinkedResource(found); else this.openSpace(this.model.todosPageVisible() ? 'todo' : 'persona'); }
+    else if (kind === 'knowledge') this.openSpace(this.model.knowledgePageVisible() ? 'knowledge' : 'persona');
+    else if (kind === 'schedules') this.openSpace('schedules');
+    else if (kind === 'notifications') this.openInboxHistory();
+    else if (kind === 'session') { const pool = this.model.directoryReady && this.model.directorySessions.length ? this.model.directorySessions : this.model.sessions; const hit = pool.find((r: ResourceRow) => (!primary || r.machine === primary) && (r.session === secondary || r.id === secondary)); if (hit) this.openPickedChat(hit); else this.openSpace('agents'); }
+    else this.openSpace('persona');
+  }
+  private routeResourcesMachine(name: string, param: Object, action: string, row?: ResourceRow): void {
+    const active = this.activeChild === this.childKey(name, param);
+    if (action === 'machine' && row) this.pushPlace('machine_agents', JSON.stringify(row));
+    else if (action === 'details' && row) this.pushPlace('machine_settings', JSON.stringify(row));
+    else if (action === 'computer' && row && active) this.openComputer(row);
+    else if (action === 'computer_unlock' && row && active) this.openComputer(row, true);
+    else if (action === 'manage') this.pushPlace('machine_settings', '');
+    else if (action === 'session' && row) this.openFrom(name, param, row);
+    else if (action === 'storage_map' && row) { this.storageUsageRow = row; this.storageUsageSheetShown = true; }
+    else if (action === 'terminals' && row) this.openTerminalsFor(row);
+  }
   private openSpace(kind: string): void {
     this.phoneSettingsDepth = -1;
     if (kind === 'inbox' && !this.model.inboxPageVisible() || kind === 'todo' && !this.model.todosPageVisible() || kind === 'knowledge' && !this.model.knowledgePageVisible()) {
@@ -3881,7 +3902,8 @@ struct Index {
     else if (kind === 'token_usage') { this.tokenUsageOpen = true; }
     else if (kind === 'collapse') this.collapsed = true;
     else {
-      const index = ['persona', 'agents', 'inbox', 'settings', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications'].indexOf(kind);
+      const normalized = kind === 'machines' ? 'resources' : kind;
+      const index = ['persona', 'agents', 'inbox', 'settings', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications', 'overview', 'resources'].indexOf(normalized);
       if (index < 2) return;
       const before = this.model.section;
       if (before === 0 || before === 1 || before === 4) this.previousPrimary = before;
@@ -3900,9 +3922,12 @@ struct Index {
     else if (index === 9) this.openSettings('schedules');
     else if (index === 10) this.pushPlace('recordings', '');
     else if (index === 11) this.openApplications();
+    else if (index === 12) this.pushPlace('overview', '');
+    else if (index === 13) this.pushPlace('resources_hub', 'usage');
   }
   private spaceSymbol(kind: string): Resource {
     if (kind === 'persona') return $r('sys.symbol.house');
+    if (kind === 'overview') return Symbols.apps;
     if (kind === 'schedules') return $r('sys.symbol.alarm');
     if (kind === 'recordings') return Symbols.agents;
     if (kind === 'projects') return Symbols.folder;
@@ -3913,26 +3938,28 @@ struct Index {
     if (kind === 'health') return $r('sys.symbol.heart');
     if (kind === 'devices') return $r('sys.symbol.matebook_and_phone_fill');
     if (kind === 'notifications') return $r('sys.symbol.bell');
-    if (kind === 'token_usage') return Symbols.health;
+    if (kind === 'token_usage' || kind === 'resources') return Symbols.health;
     if (kind === 'settings') return Symbols.gear;
     if (kind === 'applications') return Symbols.apps;
     if (kind === 'collapse') return Symbols.collapse;
     return Symbols.spaces;
   }
   private spaceColor(kind: string): ResourceColor {
-    if (kind === 'inbox' || kind === 'persona') return Colors.link;
+    if (kind === 'inbox' || kind === 'persona' || kind === 'overview') return Colors.link;
     if (kind === 'todo') return Colors.positive;
     if (kind === 'knowledge') return Colors.ai;
     if (kind === 'health') return Colors.teal;
-    if (kind === 'devices') return Colors.working;
+    if (kind === 'devices' || kind === 'resources') return Colors.working;
     return Colors.secondary;
   }
   private spaceTitle(kind: string): string {
     if (kind === 'hub') return this.model.profile.name || tr('hub');
     if (kind === 'persona') return tr('main_chat');
+    if (kind === 'overview') return tr('overview');
     if (kind === 'todo') return tr('todos');
     if (kind === 'health') return tr('phone_drawer_health');
     if (kind === 'schedules') return tr('phone_drawer_schedules');
+    if (kind === 'resources') return tr('resources');
     if (kind === 'devices') return tr('phone_machines');
     if (kind === 'notifications') return tr('notif_center_title');
     if (kind === 'token_usage') return tr('token_usage_title');
@@ -4171,12 +4198,12 @@ struct Index {
     let available: string[];
     if (context === 'drawer') {
       available = this.wide() || this.mergedPhone()
-        ? ['agents', 'projects', 'recordings', 'inbox', 'todo', 'schedules', 'knowledge', 'health', 'token_usage', 'applications', 'devices']
-        : ['recordings', 'inbox', 'todo', 'schedules', 'knowledge', 'health', 'token_usage', 'applications', 'devices'];
+        ? ['overview', 'agents', 'projects', 'recordings', 'inbox', 'todo', 'schedules', 'knowledge', 'health', 'resources', 'applications']
+        : ['overview', 'recordings', 'inbox', 'todo', 'schedules', 'knowledge', 'health', 'resources', 'applications'];
     } else if (context === 'wide') {
-      available = ['inbox', 'todo', 'knowledge', 'health', 'token_usage', 'applications', 'devices', 'settings'];
+      available = ['overview', 'inbox', 'todo', 'knowledge', 'health', 'resources', 'applications', 'settings'];
     } else {
-      available = ['inbox', 'todo', 'knowledge', 'health', 'devices', 'settings'];
+      available = ['overview', 'inbox', 'todo', 'knowledge', 'health', 'resources', 'settings'];
     }
     const gated = available.filter((kind: string) => {
       if (kind === 'inbox') return this.model.inboxPageVisible();
@@ -4662,6 +4689,8 @@ struct Index {
       const name = names[index];
       const value: Object | undefined = this.stack.getParamByIndex(index) as Object | undefined;
       const param = typeof value === 'string' ? value : '';
+      if (name === 'overview') return 'overview';
+      if (name === 'resources_hub') return 'resources';
       if (name === 'resources') return param;
       if (['todo', 'knowledge', 'inbox'].includes(name)) return name;
       if (name === 'settings_root') return 'settings';
@@ -6511,6 +6540,8 @@ struct Index {
   }
   private destinationTitleText(name: string, param: Object): string {
     if (name === 'computer') return tr('computer_screen_open');
+    if (name === 'overview') return tr('overview');
+    if (name === 'resources_hub') return tr('resources');
     if (name === 'resources' && param === 'health' && !this.wide()) return tr('phone_drawer_health');
     if (name === 'machine_agents') return this.routeRow(param).title || tr('phone_machines');
     if (name === 'machine_settings') return tr('phone_machine_detail');
@@ -6563,26 +6594,18 @@ struct Index {
             else this.targetLoading(name, param)
           }.width('100%').layoutWeight(1).visibility(this.applicationAllowed(param) ? Visibility.Visible : Visibility.None)
         }.width('100%').height('100%')
+      } else if (name === 'overview') {
+        OverviewPage({ model: this.model, active: this.activeChild === this.childKey(name, param),
+          onNavigate: (k: string, a: string, b: string) => { if (this.activeChild === this.childKey(name, param)) this.routeOverview(k, a, b); } })
+      } else if (name === 'resources_hub') {
+        ResourcesPage({ model: this.model, initialSection: typeof param === 'string' ? param : 'usage', active: this.activeChild === this.childKey(name, param),
+          onMachineAction: (k: string, row?: ResourceRow) => this.routeResourcesMachine(name, param, k, row) })
       } else if (name === 'machine_agents' || name === 'settings' && this.settingsKind(param) === 'machines') {
-        MachineDirectory({model:this.model,settingsScope:this.model.section === 3 || this.phoneSettingsDepth >= 0, selected:name === 'machine_agents' ? this.routeRow(param) : undefined,
-          active:this.activeChild === this.childKey(name,param),
-          onMachine:(row:ResourceRow) => this.pushPlace('machine_agents',JSON.stringify(row)),
-          onDetails:(row:ResourceRow) => this.pushPlace('machine_settings',JSON.stringify(row)),
-          onComputer:(row:ResourceRow) => {
-            if (this.activeChild === this.childKey(name,param)) this.openComputer(row);
-          },
-          onComputerUnlock:(row:ResourceRow) => {
-            if (this.activeChild === this.childKey(name,param)) this.openComputer(row, true);
-          },
-          onManage:() => this.pushPlace('machine_settings',''),
-          onSession:(row:ResourceRow) => this.openFrom(name,param,row),
-          onStorageMap:(row:ResourceRow) => {
-            this.storageUsageRow = row;
-            this.storageUsageSheetShown = true;
-          },
-          onTerminals:(row:ResourceRow) => {
-            this.openTerminalsFor(row);
-          }})
+        MachineDirectory({model:this.model,settingsScope:this.model.section === 3 || this.phoneSettingsDepth >= 0, selected:name === 'machine_agents' ? this.routeRow(param) : undefined, active:this.activeChild === this.childKey(name,param),
+          onMachine:(row:ResourceRow) => this.routeResourcesMachine(name,param,'machine',row), onDetails:(row:ResourceRow) => this.routeResourcesMachine(name,param,'details',row),
+          onComputer:(row:ResourceRow) => this.routeResourcesMachine(name,param,'computer',row), onComputerUnlock:(row:ResourceRow) => this.routeResourcesMachine(name,param,'computer_unlock',row),
+          onManage:() => this.routeResourcesMachine(name,param,'manage'), onSession:(row:ResourceRow) => this.routeResourcesMachine(name,param,'session',row),
+          onStorageMap:(row:ResourceRow) => this.routeResourcesMachine(name,param,'storage_map',row), onTerminals:(row:ResourceRow) => this.routeResourcesMachine(name,param,'terminals',row)})
       } else if (name === 'machine_settings') {
         if (!this.routeRow(param).id || this.targetReady(name,param)) SettingsPage({model:this.routeRow(param).id ? this.detailModel : this.model, initialMachine:this.routeRow(param).id ? this.routeRow(param) : undefined,
           onNewSession:(row:ResourceRow) => { void this.prepareAgent(undefined, undefined, false, () => this.activeChild === this.childKey(name,param), row); }, page:'machines',active:this.activeChild === this.childKey(name,param),onComputer:(row:ResourceRow) => this.openComputer(row),

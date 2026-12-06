@@ -8,9 +8,9 @@ import { Symbols } from '../design/Symbols';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import {
-  ActivityBarItem,
   adaptiveHeatmapWeeksForWidth,
   adaptiveUsageDaysForWidth,
+  buildModelStackedColumns,
   buildProjectActivityBars,
   buildRecentHourlyActivity,
   buildTokenHeatmap,
@@ -20,16 +20,11 @@ import {
   formatAgentDisplayName,
   formatLauncherDisplayName,
   formatSharePercent,
-  HeatmapCell,
-  HeatmapMonthLabel,
-  HourlyActivitySummary,
+  hasUsageModels,
   parseUsageDaysResponse,
   parseUsageHoursResponse,
   parseUsageProjectDetailResponse,
   parseUsageProjectsResponse,
-  RankedUsagePart,
-  RankedUsagePlace,
-  RankedUsageProject,
   rankAgentShares,
   rankMachineShares,
   rankProjectsForRange,
@@ -38,12 +33,30 @@ import {
   selectProjectBreakdown,
   sumLastDaysTokens,
   summarizeProjectGroupSplit,
+  summarizeUsageModels,
   TokenFormat,
-  TokenHeatmapGrid,
   USAGE_DAYS_WIDE,
-  usageDaysPathForWidth,
+  usageDaysPathForWidth
+} from '../core/TokenUsage';
+import type {
+  ActivityBarItem,
+  HeatmapCell,
+  HeatmapMonthLabel,
+  HourlyActivitySummary,
+  ProjectGroupSplitSummary,
+  RankedUsagePart,
+  RankedUsagePlace,
+  RankedUsageProject,
+  TokenHeatmapGrid,
   UsageDaysResponse,
   UsageHoursResponse,
+  UsageModelChartData,
+  UsageModelRowItem,
+  UsageModelSlotMeta,
+  UsageModelsSplitSummary,
+  UsageModelStackedColumn,
+  UsageModelStackedSegment,
+  UsagePaceSummary,
   UsageProject,
   UsageProjectBreakdown,
   UsageProjectDetailResponse,
@@ -51,7 +64,7 @@ import {
   UsageProjectsResponse,
   UsageTokens
 } from '../core/TokenUsage';
-import type { ProjectGroupSplitSummary, UsagePaceSummary } from '../core/TokenUsage';
+import { createDemoResourcesSnapshot } from '../core/ResourcesCore';
 import { ClientModel } from '../models/ClientModel';
 import { Wire } from '../models/Wire';
 import { HttpFailure } from '../platform/HubTransport';
@@ -61,6 +74,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 @ComponentV2
 export struct TokenUsageSheet {
   @Require @Param model: ClientModel;
+  @Param embedded: boolean = false;
   @Event onClose: () => void = () => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private loading: boolean = true;
@@ -72,6 +86,9 @@ export struct TokenUsageSheet {
   @Local private heatmap: TokenHeatmapGrid = { weeks: 0, columns: [], months: [], todayCell: null };
   @Local private pickedDate: string = '';
   @Local private projectRange: UsageProjectRangeKey = '7d';
+  @Local private splitAxis: 'project' | 'model' = 'project';
+  @Local private otherModelsExpanded: boolean = false;
+  @Local private selectedModelKey: string = '';
   @Local private selectedProject: UsageProject | undefined = undefined;
   @Local private projectDetail: UsageProjectDetailResponse | undefined = undefined;
   @Local private detailLoading: boolean = false;
@@ -129,6 +146,17 @@ export struct TokenUsageSheet {
     this.loading = true;
     this.loadError = '';
     this.unsupported = false;
+    if (owner.demo) {
+      const targetWidth = this.paneWidth > 0 ? this.paneWidth : (this.env.isCompactSlab ? 360 : 720);
+      const demo = createDemoResourcesSnapshot();
+      this.daysData = demo.daysData;
+      this.hoursData = demo.hoursData;
+      this.projectsData = demo.projectsData;
+      this.heatmap = buildTokenHeatmap(demo.daysData.days, adaptiveHeatmapWeeksForWidth(targetWidth));
+      this.loading = false;
+      this.pendingWidthReload = false;
+      return;
+    }
     try {
       const repo = owner.repo();
       const targetWidth = this.paneWidth > 0 ? this.paneWidth : (this.env.isCompactSlab ? 360 : 720);
@@ -663,15 +691,302 @@ export struct TokenUsageSheet {
     .id('token.usage.project.' + item.project.key)
   }
 
+  private modelSlotColor(slot: number): ResourceColor {
+    if (slot === 1) return Colors.link;
+    if (slot === 2) return Colors.teal;
+    if (slot === 3) return Colors.ai;
+    if (slot === 4) return Colors.working;
+    if (slot === 5) return Colors.positive;
+    return Colors.tertiary;
+  }
+
+  private showModelSplit(): boolean {
+    return hasUsageModels(this.projectsData);
+  }
+
+  private modelsSplit(): UsageModelsSplitSummary | null {
+    return summarizeUsageModels(this.projectsData, this.projectRange);
+  }
+
+  private modelChart(): UsageModelChartData {
+    return buildModelStackedColumns(this.projectsData, this.projectRange);
+  }
+
+  @Builder splitAxisPicker() {
+    Row({ space: Tokens.spaceXxs }) {
+      Button({ type: ButtonType.Normal }) {
+        Text(tr('token_usage_switch_project'))
+          .fontSize(Tokens.typeSize('caption', this.isCompact))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontWeight(this.splitAxis === 'project' ? FontWeight.Bold : FontWeight.Medium)
+          .fontColor(this.splitAxis === 'project' ? Colors.ink : Colors.secondary)
+          .maxLines(1)
+      }
+      .layoutWeight(1)
+      .constraintSize({ minHeight: 32 })
+      .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
+      .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+      .backgroundColor(this.splitAxis === 'project' ? Colors.sheetCard : Color.Transparent)
+      .borderRadius(Tokens.radiusControl - 1)
+      .shadow(this.splitAxis === 'project' ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
+      .accessibilitySelected(this.splitAxis === 'project')
+      .onClick(() => {
+        Haptics.selection();
+        this.splitAxis = 'project';
+      })
+      .id('token.usage.split.project')
+
+      Button({ type: ButtonType.Normal }) {
+        Text(tr('token_usage_switch_model'))
+          .fontSize(Tokens.typeSize('caption', this.isCompact))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontWeight(this.splitAxis === 'model' ? FontWeight.Bold : FontWeight.Medium)
+          .fontColor(this.splitAxis === 'model' ? Colors.ink : Colors.secondary)
+          .maxLines(1)
+      }
+      .layoutWeight(1)
+      .constraintSize({ minHeight: 32 })
+      .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
+      .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+      .backgroundColor(this.splitAxis === 'model' ? Colors.sheetCard : Color.Transparent)
+      .borderRadius(Tokens.radiusControl - 1)
+      .shadow(this.splitAxis === 'model' ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
+      .accessibilitySelected(this.splitAxis === 'model')
+      .onClick(() => {
+        Haptics.selection();
+        this.splitAxis = 'model';
+      })
+      .id('token.usage.split.model')
+    }
+    .width('100%')
+    .padding(3)
+    .backgroundColor(Colors.control)
+    .borderRadius(Tokens.radiusControl)
+  }
+
+  @Builder modelRowItem(item: UsageModelRowItem, barColor: ResourceColor, muted: boolean = false) {
+    Column({ space: Tokens.spaceXs }) {
+      Button({ type: ButtonType.Normal }) {
+        Column({ space: Tokens.spaceXs }) {
+          Row({ space: Tokens.spaceS }) {
+            Circle().width(8).height(8).fill(barColor)
+            Text(item.displayName || tr('token_usage_unknown_model'))
+              .fontSize(Tokens.typeSize('secondary', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(muted ? Colors.secondary : Colors.ink)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text(TokenFormat.count(item.model.tokens.total) + ' · ' + formatSharePercent(item.sharePercent))
+              .fontSize(Tokens.typeSize('caption', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .fontFeature(Tokens.tabularNumerals)
+              .maxLines(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          this.progressMeter(item.progressFraction, barColor)
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .constraintSize({ minHeight: Tokens.controlBar })
+      .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+      .backgroundColor(Color.Transparent)
+      .onClick(() => {
+        Haptics.selection();
+        const key = item.model.key || '__unknown__';
+        this.selectedModelKey = this.selectedModelKey === key ? '' : key;
+      })
+      .id('token.usage.model.' + (item.model.key || 'unknown'))
+
+      if (this.selectedModelKey === (item.model.key || '__unknown__')) {
+        Row({ space: Tokens.spaceS }) {
+          this.summaryStat(tr('token_usage_input'), TokenFormat.count(item.model.tokens.input))
+          this.summaryStat(tr('token_usage_output'), TokenFormat.count(item.model.tokens.output))
+          this.summaryStat(tr('token_usage_requests'), String(item.model.tokens.requests))
+          this.summaryStat(tr('token_usage_hit_rate'), String(Math.round(cacheHitRatePercent(item.model.tokens))) + '%')
+        }
+        .width('100%')
+        .padding(Tokens.spaceS)
+        .backgroundColor(Colors.control)
+        .borderRadius(Tokens.radiusControl)
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder modelStackedChartCard(chart: UsageModelChartData) {
+    if (chart.columns.length > 0 && chart.maxTotal > 0) {
+      Column({ space: Tokens.spaceS }) {
+        Text(tr('token_usage_model_daily_chart'))
+          .fontSize(Tokens.typeSize('label', this.isCompact))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontColor(Colors.secondary)
+
+        Row({ space: 3 }) {
+          ForEach(chart.columns, (col: UsageModelStackedColumn) => {
+            Column() {
+              Blank().layoutWeight(1)
+              Column({ space: 1 }) {
+                ForEach(col.segments.slice().reverse(), (seg: UsageModelStackedSegment) => {
+                  Row()
+                    .width('100%')
+                    .height(Math.max(2, Math.round(seg.fractionOfMax * 58)))
+                    .backgroundColor(this.modelSlotColor(seg.slot))
+                    .borderRadius(2)
+                }, (seg: UsageModelStackedSegment) => String(seg.slot) + ':' + String(seg.tokens))
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+            }
+            .layoutWeight(1)
+            .height(64)
+            .alignItems(HorizontalAlign.Center)
+          }, (col: UsageModelStackedColumn) => col.key + ':' + String(col.total))
+        }
+        .width('100%')
+        .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+        .backgroundColor(Colors.control)
+        .borderRadius(Tokens.radiusControl)
+
+        if (chart.slots.length > 0) {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
+            ForEach(chart.slots, (slotMeta: UsageModelSlotMeta) => {
+              Row({ space: 4 }) {
+                Circle().width(7).height(7).fill(this.modelSlotColor(slotMeta.slot))
+                Text(slotMeta.displayName)
+                  .fontSize(Tokens.typeSize('label', this.isCompact))
+                  .minFontScale(Tokens.typeMinScale('label'))
+                  .maxFontScale(Tokens.typeMaxScale('label'))
+                  .fontColor(Colors.secondary)
+                  .maxLines(1)
+              }
+              .margin({ right: Tokens.spaceM, top: Tokens.spaceXxs })
+            }, (slotMeta: UsageModelSlotMeta) => String(slotMeta.slot) + ':' + slotMeta.modelKey)
+          }
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .id('token.usage.models.chart')
+    }
+  }
+
+  @Builder modelsBreakdownContent() {
+    if (this.modelsSplit()) {
+      if (
+        this.modelsSplit()!.slotted.length === 0 &&
+        this.modelsSplit()!.otherModels.length === 0 &&
+        !this.modelsSplit()!.unknownModel
+      ) {
+        Text(tr('token_usage_no_models'))
+          .fontSize(Tokens.typeSize('secondary', this.isCompact))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .padding({ top: Tokens.spaceS, bottom: Tokens.spaceS })
+          .width('100%')
+          .textAlign(TextAlign.Center)
+      } else {
+        Column({ space: Tokens.spaceS }) {
+          this.modelStackedChartCard(this.modelChart())
+
+          ForEach(this.modelsSplit()!.slotted, (item: UsageModelRowItem) => {
+            this.modelRowItem(item, this.modelSlotColor(item.model.slot))
+          }, (item: UsageModelRowItem) => 'slot:' + String(item.model.slot) + ':' + item.model.key + ':' + String(item.model.tokens.total))
+
+          if (this.modelsSplit()!.otherModels.length > 0) {
+            Column({ space: Tokens.spaceXs }) {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: Tokens.spaceS }) {
+                  Circle().width(8).height(8).fill(Colors.tertiary)
+                  Text(tr('token_usage_other_models').replace('{count}', String(this.modelsSplit()!.otherModels.length)))
+                    .fontSize(Tokens.typeSize('secondary', this.isCompact))
+                    .minFontScale(Tokens.typeMinScale('secondary'))
+                    .maxFontScale(Tokens.typeMaxScale('secondary'))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Colors.secondary)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                  Text(TokenFormat.count(this.modelsSplit()!.otherTokens.total) + ' · ' + formatSharePercent(this.modelsSplit()!.otherSharePercent))
+                    .fontSize(Tokens.typeSize('caption', this.isCompact))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontColor(Colors.secondary)
+                    .fontFeature(Tokens.tabularNumerals)
+                  SymbolGlyph(this.otherModelsExpanded ? Symbols.down : Symbols.expand)
+                    .fontSize('12vp')
+                    .fontColor([Colors.tertiary])
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .constraintSize({ minHeight: Tokens.controlBar })
+              .backgroundColor(Color.Transparent)
+              .onClick(() => {
+                Haptics.selection();
+                this.otherModelsExpanded = !this.otherModelsExpanded;
+              })
+              .id('token.usage.models.other')
+
+              if (this.otherModelsExpanded) {
+                Column({ space: Tokens.spaceXs }) {
+                  ForEach(this.modelsSplit()!.otherModels, (sub: UsageModelRowItem) => {
+                    this.modelRowItem(sub, Colors.tertiary, true)
+                  }, (sub: UsageModelRowItem) => 'other-m:' + sub.model.key + ':' + String(sub.model.tokens.total))
+                }
+                .width('100%')
+                .padding({ left: Tokens.spaceM })
+              }
+            }
+            .width('100%')
+          }
+
+          if (this.modelsSplit()!.unknownModel) {
+            Column({ space: Tokens.spaceXxs }) {
+              this.modelRowItem(this.modelsSplit()!.unknownModel!, Colors.tertiary, true)
+              Text(tr('token_usage_unknown_model_note'))
+                .fontSize(Tokens.typeSize('label', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('label'))
+                .maxFontScale(Tokens.typeMaxScale('label'))
+                .fontColor(Colors.tertiary)
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+          }
+        }
+        .width('100%')
+      }
+    }
+  }
+
   @Builder projectsSection() {
     if (this.projectsData) {
       Column({ space: Tokens.spaceS }) {
-        PersonaSectionLabel({ text: tr('token_usage_by_project') })
+        PersonaSectionLabel({
+          text: this.splitAxis === 'model' && this.showModelSplit()
+            ? tr('token_usage_switch_model')
+            : tr('token_usage_by_project')
+        })
 
         Column({ space: Tokens.spaceM }) {
+          if (this.showModelSplit()) {
+            this.splitAxisPicker()
+          }
           this.rangeSegmentPicker()
 
-          if (!this.projectSplit() || (this.projectSplit()!.developmentProjects.length === 0 &&
+          if (this.splitAxis === 'model' && this.showModelSplit()) {
+            this.modelsBreakdownContent()
+          } else if (!this.projectSplit() || (this.projectSplit()!.developmentProjects.length === 0 &&
             this.projectSplit()!.otherProjects.length === 0 &&
             this.projectSplit()!.unknownProjects.length === 0 &&
             !this.projectSplit()!.hasNotSplit)) {
@@ -1194,19 +1509,22 @@ export struct TokenUsageSheet {
         })
         this.projectDetailBody(this.selectedProject)
       } else {
-        PersonaSheetHeader({
-          title: tr('token_usage_title'),
-          closeIdentity: 'token.usage.close',
-          showDivider: true,
-          onClose: () => this.onClose()
-        })
+        if (!this.embedded) {
+          PersonaSheetHeader({
+            title: tr('token_usage_title'),
+            closeIdentity: 'token.usage.close',
+            showDivider: true,
+            onClose: () => this.onClose()
+          })
+        }
 
         if (this.loading && !this.daysData) {
           Column() {
             LoadingProgress().width(Tokens.controlCompact).height(Tokens.controlCompact)
           }
           .width('100%')
-          .layoutWeight(1)
+          .constraintSize({ minHeight: this.embedded ? 180 : undefined })
+          .layoutWeight(this.embedded ? 0 : 1)
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
           .id('token.usage.loading')
@@ -1223,7 +1541,7 @@ export struct TokenUsageSheet {
               .textAlign(TextAlign.Center)
           }
           .width('100%')
-          .layoutWeight(1)
+          .layoutWeight(this.embedded ? 0 : 1)
           .padding(Tokens.spaceXl)
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
@@ -1249,10 +1567,22 @@ export struct TokenUsageSheet {
               })
           }
           .width('100%')
-          .layoutWeight(1)
+          .layoutWeight(this.embedded ? 0 : 1)
           .padding(Tokens.spaceXl)
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
+        } else if (this.embedded) {
+          Column({ space: Tokens.spaceM }) {
+            this.totalsSummaryCard()
+            this.paceComparisonCard()
+            if (this.heatmap.columns.length > 0) {
+              this.heatmapCard()
+            }
+            this.projectsSection()
+            this.hoursSection()
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
         } else {
           Scroll() {
             Column({ space: Tokens.spaceM }) {
@@ -1275,12 +1605,12 @@ export struct TokenUsageSheet {
       }
     }
     .width('100%')
-    .height('100%')
-    .backgroundColor(Colors.sheetBackground)
+    .height(this.embedded ? undefined : '100%')
+    .backgroundColor(this.embedded ? Color.Transparent : Colors.sheetBackground)
     .onAreaChange((_old: Area, area: Area) => {
       const w = Number(area.width);
       if (Number.isFinite(w) && w > 0 && Math.abs(w - this.paneWidth) > 0.5) this.paneWidth = w;
     })
-    .id('token.usage.sheet')
+    .id(this.embedded ? 'token.usage.embedded' : 'token.usage.sheet')
   }
 }

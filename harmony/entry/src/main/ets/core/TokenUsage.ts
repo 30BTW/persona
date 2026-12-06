@@ -113,17 +113,38 @@ export interface UsageProject {
   readonly tokens: UsageTokens;
 }
 
+export interface UsageModel {
+  readonly key: string;
+  readonly slot: number;
+  readonly share: number;
+  readonly tokens: UsageTokens;
+}
+
+export interface UsageModelDayColumn {
+  readonly date: string;
+  readonly slots: number[];
+}
+
+export interface UsageModelHourColumn {
+  readonly t: number;
+  readonly hour: number;
+  readonly slots: number[];
+}
+
 export interface UsageProjectRange {
   readonly days: number;
   readonly total: UsageTokens;
   readonly projects: UsageProject[];
   readonly notSplit: UsageTokens;
+  readonly models?: UsageModel[];
 }
 
 export interface UsageProjectsResponse {
   readonly zone: string;
   readonly stored: boolean;
   readonly ranges: UsageProjectRange[];
+  readonly modelDays?: UsageModelDayColumn[];
+  readonly modelHours?: UsageModelHourColumn[];
 }
 
 export interface UsagePart {
@@ -403,6 +424,35 @@ function parseUsageProject(raw: Object | undefined): UsageProject | null {
   };
 }
 
+function parseUsageModelsList(raw: Object | undefined): UsageModel[] {
+  if (!Array.isArray(raw)) return [];
+  const out: UsageModel[] = [];
+  for (const entry of raw as Object[]) {
+    const obj = asObject(entry);
+    if (!obj) continue;
+    const key = asText(obj['key']).trim();
+    const rawSlot = asNonNegInt(obj['slot']);
+    const slot = rawSlot >= 1 && rawSlot <= 5 ? rawSlot : 0;
+    const share = Math.max(0, Math.min(1, asNonNegNum(obj['share'])));
+    out.push({
+      key,
+      slot,
+      share,
+      tokens: parseUsageTokens(obj['tokens'])
+    });
+  }
+  return out;
+}
+
+function parseSlotTotals(raw: Object | undefined): number[] {
+  if (!Array.isArray(raw)) return [0, 0, 0, 0, 0, 0];
+  const out: number[] = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < 6 && i < (raw as Object[]).length; i++) {
+    out[i] = asNonNegInt((raw as Object[])[i]);
+  }
+  return out;
+}
+
 export function parseUsageProjectsResponse(raw: Object | null | undefined): UsageProjectsResponse {
   const root = asObject(raw);
   const usage = asObject(root?.['usage']) ?? root;
@@ -419,14 +469,36 @@ export function parseUsageProjectsResponse(raw: Object | null | undefined): Usag
       const parsed = parseUsageProject(p);
       if (parsed) projects.push(parsed);
     }
+    const models = parseUsageModelsList(obj['models']);
     ranges.push({
       days: asNonNegInt(obj['days']),
       total: parseUsageTokens(obj['total']),
       projects,
-      notSplit: parseUsageTokens(obj['not_split'])
+      notSplit: parseUsageTokens(obj['not_split']),
+      models
     });
   }
-  return { zone, stored, ranges };
+  const modelDays: UsageModelDayColumn[] = [];
+  const rawModelDays = Array.isArray(usage?.['model_days']) ? (usage?.['model_days'] as Object[]) : [];
+  for (const entry of rawModelDays) {
+    const obj = asObject(entry);
+    if (!obj) continue;
+    const date = asText(obj['date']).trim();
+    if (!date) continue;
+    modelDays.push({ date, slots: parseSlotTotals(obj['slots']) });
+  }
+  const modelHours: UsageModelHourColumn[] = [];
+  const rawModelHours = Array.isArray(usage?.['model_hours']) ? (usage?.['model_hours'] as Object[]) : [];
+  for (const entry of rawModelHours) {
+    const obj = asObject(entry);
+    if (!obj) continue;
+    modelHours.push({
+      t: asNonNegInt(obj['t']),
+      hour: asNonNegInt(obj['hour']),
+      slots: parseSlotTotals(obj['slots'])
+    });
+  }
+  return { zone, stored, ranges, modelDays, modelHours };
 }
 
 function parseUsageParts(raw: Object | undefined): UsagePart[] {
@@ -1041,4 +1113,339 @@ export function summarizeProjectGroupSplit(
     hasNotSplit: notSplitTokens > 0
   };
 }
+
+export interface UsageModelRowItem {
+  readonly model: UsageModel;
+  readonly displayName: string;
+  readonly progressFraction: number;
+  readonly sharePercent: number;
+}
+
+export interface UsageModelsSplitSummary {
+  readonly days: number;
+  readonly totalTokens: number;
+  readonly slotted: UsageModelRowItem[];
+  readonly otherModels: UsageModelRowItem[];
+  readonly otherTokens: UsageTokens;
+  readonly otherSharePercent: number;
+  readonly unknownModel: UsageModelRowItem | null;
+}
+
+export interface UsageModelStackedSegment {
+  readonly slot: number;
+  readonly tokens: number;
+  readonly fractionOfMax: number;
+}
+
+export interface UsageModelStackedColumn {
+  readonly key: string;
+  readonly label: string;
+  readonly total: number;
+  readonly segments: UsageModelStackedSegment[];
+}
+
+export interface UsageModelSlotMeta {
+  readonly slot: number;
+  readonly modelKey: string;
+  readonly displayName: string;
+}
+
+export interface UsageModelChartData {
+  readonly columns: UsageModelStackedColumn[];
+  readonly maxTotal: number;
+  readonly slots: UsageModelSlotMeta[];
+}
+
+export function hasUsageModels(projects: UsageProjectsResponse | null | undefined): boolean {
+  if (!projects || !Array.isArray(projects.ranges)) return false;
+  return projects.ranges.some((r: UsageProjectRange) => Array.isArray(r.models) && r.models.length > 0);
+}
+
+/**
+ * Formats canonical model slugs cleanly while preserving distinct family/version tokens.
+ */
+export function formatModelDisplayName(rawKey: string, unknownLabel: string = 'Unknown model'): string {
+  const trimmed = rawKey.trim();
+  if (!trimmed) return unknownLabel;
+  const slash = trimmed.lastIndexOf('/');
+  const leaf = slash >= 0 && slash < trimmed.length - 1 ? trimmed.slice(slash + 1) : trimmed;
+  // Strip trailing YYYYMMDD release stamp (e.g., claude-sonnet-4-5-20250929 -> claude-sonnet-4-5).
+  return leaf.replace(/-\d{8}$/, '');
+}
+
+export function summarizeUsageModels(
+  projects: UsageProjectsResponse | null | undefined,
+  range: UsageProjectRangeKey
+): UsageModelsSplitSummary | null {
+  if (!projects) return null;
+  const selected = selectProjectRange(projects, range);
+  if (!selected) return null;
+  const rawModels = selected.models ?? [];
+  const totalTokens = selected.total.total;
+  const denom = Math.max(1, totalTokens);
+
+  const slottedRaw: UsageModel[] = [];
+  const otherRaw: UsageModel[] = [];
+  let unknownRaw: UsageModel | null = null;
+
+  for (const m of rawModels) {
+    if (!m.key) {
+      unknownRaw = unknownRaw
+        ? { key: '', slot: 0, share: unknownRaw.share + m.share, tokens: addUsageTokens(unknownRaw.tokens, m.tokens) }
+        : m;
+    } else if (m.slot >= 1 && m.slot <= 5) {
+      slottedRaw.push(m);
+    } else {
+      otherRaw.push(m);
+    }
+  }
+
+  slottedRaw.sort((a: UsageModel, b: UsageModel) => {
+    if (b.tokens.total !== a.tokens.total) return b.tokens.total - a.tokens.total;
+    return a.slot - b.slot;
+  });
+  otherRaw.sort((a: UsageModel, b: UsageModel) => {
+    if (b.tokens.total !== a.tokens.total) return b.tokens.total - a.tokens.total;
+    return a.key.localeCompare(b.key);
+  });
+
+  const otherTokens = sumUsageTokens(otherRaw.map((m: UsageModel) => m.tokens));
+  const peak = Math.max(
+    1,
+    slottedRaw.reduce((max: number, m: UsageModel) => Math.max(max, m.tokens.total), 0),
+    otherTokens.total,
+    unknownRaw ? unknownRaw.tokens.total : 0
+  );
+
+  const toRow = (m: UsageModel): UsageModelRowItem => ({
+    model: m,
+    displayName: formatModelDisplayName(m.key),
+    progressFraction: Math.max(0, Math.min(1, m.tokens.total / peak)),
+    sharePercent: Math.round(((m.share > 0 ? m.share : m.tokens.total / denom) * 1000)) / 10
+  });
+
+  return {
+    days: selected.days,
+    totalTokens,
+    slotted: slottedRaw.map(toRow),
+    otherModels: otherRaw.map(toRow),
+    otherTokens,
+    otherSharePercent: Math.round(((otherTokens.total / denom) * 1000)) / 10,
+    unknownModel: unknownRaw ? toRow(unknownRaw) : null
+  };
+}
+
+/**
+ * Builds stacked bar columns for `By model` matching `web/src/views/assistant/TokenProjects.tsx`:
+ * Today uses 24 `model_hours`, 3d/7d slice the last 3/7 `model_days`.
+ * Stack order keeps top-5 slots `[1..5]` anchored at the base and slot `0` (Other) on top.
+ */
+export function buildModelStackedColumns(
+  projects: UsageProjectsResponse | null | undefined,
+  range: UsageProjectRangeKey
+): UsageModelChartData {
+  if (!projects) return { columns: [], maxTotal: 0, slots: [] };
+  const slotNames = new Map<number, string>();
+  const orderedRanges = projects.ranges.slice().sort((a: UsageProjectRange, b: UsageProjectRange) => b.days - a.days);
+  for (const r of orderedRanges) {
+    for (const m of r.models ?? []) {
+      if (m.slot >= 1 && m.slot <= 5 && m.key && !slotNames.has(m.slot)) {
+        slotNames.set(m.slot, m.key);
+      }
+    }
+  }
+  const slots: UsageModelSlotMeta[] = [];
+  for (let s = 1; s <= 5; s++) {
+    const key = slotNames.get(s) ?? '';
+    if (key) {
+      slots.push({ slot: s, modelKey: key, displayName: formatModelDisplayName(key) });
+    }
+  }
+
+  const rawEntries: Array<{ key: string; label: string; slotValues: number[] }> = [];
+  if (range === 'today') {
+    for (const h of projects.modelHours ?? []) {
+      const hh = String(Math.max(0, Math.min(23, h.hour))).padStart(2, '0');
+      rawEntries.push({
+        key: 'h:' + String(h.t) + ':' + hh,
+        label: hh,
+        slotValues: h.slots
+      });
+    }
+  } else {
+    const count = rangeDaysForKey(range);
+    const days = (projects.modelDays ?? []).slice(Math.max(0, (projects.modelDays ?? []).length - count));
+    for (const d of days) {
+      rawEntries.push({
+        key: 'd:' + d.date,
+        label: d.date.length >= 10 ? d.date.slice(5) : d.date,
+        slotValues: d.slots
+      });
+    }
+  }
+
+  let maxTotal = 0;
+  for (const item of rawEntries) {
+    const sum = item.slotValues.reduce((acc: number, v: number) => acc + Math.max(0, v), 0);
+    if (sum > maxTotal) maxTotal = sum;
+  }
+
+  const columns: UsageModelStackedColumn[] = rawEntries.map((item): UsageModelStackedColumn => {
+    const slotOrder = [1, 2, 3, 4, 5, 0];
+    const segments: UsageModelStackedSegment[] = [];
+    let total = 0;
+    for (const s of slotOrder) {
+      const val = Math.max(0, item.slotValues[s] ?? 0);
+      total += val;
+      if (val > 0 && maxTotal > 0) {
+        segments.push({
+          slot: s,
+          tokens: val,
+          fractionOfMax: val / maxTotal
+        });
+      }
+    }
+    return {
+      key: item.key,
+      label: item.label,
+      total,
+      segments
+    };
+  });
+
+  return { columns, maxTotal, slots };
+}
+
+export type ResourcesTodaySource = 'pace' | 'hours' | 'machines' | 'none';
+
+export interface ResourcesTodaySummary {
+  readonly todayTokens: number;
+  readonly source: ResourcesTodaySource;
+  readonly aheadPercent: number | null;
+  readonly usualByNow: number;
+  readonly usualDay: number;
+  readonly projected: number;
+  readonly daysWindow: number;
+}
+
+/**
+ * Matches iOS `ResourcesTodaySummary` (`ResourcesSummary.swift` / `OverviewModel.swift` #262ed9f0fd):
+ * - Today total: `pace.today` -> latest hub day sum in `/usage/hours?days=1` -> machine cards `usage.today` fallback.
+ * - Comparison percentage: derived ONLY from `pace` when `usualByNow > 0` (never from partial-day vs full-day average).
+ */
+export function evaluateResourcesTodaySummary(
+  hours: UsageHoursResponse | null | undefined,
+  machinesTodayFallback: number = 0
+): ResourcesTodaySummary {
+  if (hours && hours.stored !== false && hours.pace) {
+    const pace = hours.pace;
+    const aheadPercent = pace.usualByNow > 0
+      ? Math.round((pace.today / pace.usualByNow - 1) * 100)
+      : null;
+    return {
+      todayTokens: Math.max(0, pace.today),
+      source: 'pace',
+      aheadPercent,
+      usualByNow: Math.max(0, pace.usualByNow),
+      usualDay: Math.max(0, pace.usualDay),
+      projected: Math.max(0, pace.projected),
+      daysWindow: Math.max(0, pace.days)
+    };
+  }
+  if (hours && hours.hours.length > 0) {
+    const latestDate = hours.hours.reduce((acc: string, item: UsageHour) => (
+      item.date && item.date > acc ? item.date : acc
+    ), '');
+    const dayHours = latestDate
+      ? hours.hours.filter((item: UsageHour) => item.date === latestDate)
+      : hours.hours;
+    const sum = dayHours.reduce((acc: number, item: UsageHour) => acc + item.tokens.total, 0);
+    return {
+      todayTokens: Math.max(0, sum),
+      source: 'hours',
+      aheadPercent: null,
+      usualByNow: 0,
+      usualDay: 0,
+      projected: 0,
+      daysWindow: 0
+    };
+  }
+  if (machinesTodayFallback > 0) {
+    return {
+      todayTokens: Math.max(0, Math.round(machinesTodayFallback)),
+      source: 'machines',
+      aheadPercent: null,
+      usualByNow: 0,
+      usualDay: 0,
+      projected: 0,
+      daysWindow: 0
+    };
+  }
+  return {
+    todayTokens: 0,
+    source: hours ? 'hours' : 'none',
+    aheadPercent: null,
+    usualByNow: 0,
+    usualDay: 0,
+    projected: 0,
+    daysWindow: 0
+  };
+}
+
+export interface ResourcesTodayCurve {
+  readonly cumulative: number[];
+  readonly usualCumulative: number[];
+  readonly sparkline: number[];
+  readonly projectedEnd: number;
+  readonly peak: number;
+  readonly currentHourIndex: number;
+}
+
+/**
+ * Computes a 24h cumulative token curve + sparkline (`0..1`) aligned with iOS `ResourcesTodayCurve`.
+ */
+export function buildResourcesTodayCurve(hours: UsageHoursResponse | null | undefined): ResourcesTodayCurve | null {
+  if (!hours || hours.stored === false || hours.hours.length === 0) return null;
+  const latestDate = hours.hours.reduce((acc: string, item: UsageHour) => (
+    item.date && item.date > acc ? item.date : acc
+  ), '');
+  const dayHours = latestDate ? hours.hours.filter((item: UsageHour) => item.date === latestDate) : hours.hours;
+  const hourly = new Array<number>(24).fill(0);
+  let maxHourIdx = 0;
+  for (const h of dayHours) {
+    const idx = Math.max(0, Math.min(23, h.hour));
+    hourly[idx] += Math.max(0, h.tokens.total);
+    if (idx > maxHourIdx) maxHourIdx = idx;
+  }
+  const cumulative: number[] = [];
+  let running = 0;
+  for (let i = 0; i <= maxHourIdx; i++) {
+    running += hourly[i];
+    cumulative.push(running);
+  }
+  const usualHours = hours.pace?.usualHours ?? [];
+  const usualCumulative: number[] = [];
+  let usualRun = 0;
+  for (let i = 0; i < 24; i++) {
+    usualRun += Math.max(0, usualHours[i] ?? 0);
+    usualCumulative.push(usualRun);
+  }
+  const projectedEnd = Math.max(running, hours.pace?.projected ?? 0);
+  const peak = Math.max(
+    1,
+    cumulative.reduce((acc: number, v: number) => Math.max(acc, v), 0),
+    usualCumulative.reduce((acc: number, v: number) => Math.max(acc, v), 0),
+    projectedEnd
+  );
+  const sparkline = cumulative.map((v: number) => Math.max(0, Math.min(1, v / peak)));
+  return {
+    cumulative,
+    usualCumulative,
+    sparkline,
+    projectedEnd,
+    peak,
+    currentHourIndex: maxHourIdx
+  };
+}
+
 

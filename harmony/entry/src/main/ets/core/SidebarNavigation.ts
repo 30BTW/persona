@@ -36,6 +36,7 @@ export interface HubNavigationRecord {
 
 export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'home',
+  'overview',
   'agents',
   'projects',
   'recordings',
@@ -44,28 +45,42 @@ export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'schedules',
   'knowledge',
   'health',
-  'token_usage',
+  'resources',
   'applications',
-  'devices',
   'settings'
 ];
 
-export const TOP_SIDEBAR_KEYS: ReadonlySet<string> = new Set<string>(['home', 'inbox', 'todos']);
+export const TOP_SIDEBAR_KEYS: ReadonlySet<string> = new Set<string>(['home', 'overview', 'inbox', 'todos']);
 
 export function canonicalSidebarPageKey(spaceOrKey: string): string {
   const k = spaceOrKey.trim();
   if (k === 'persona') return 'home';
   if (k === 'todo') return 'todos';
-  if (k === 'devices') return 'devices';
+  if (k === 'machines' || k === 'devices' || k === 'token_usage') return 'resources';
   return k;
 }
 
 export function harmonySpaceForPageKey(pageKey: string): string {
   const k = pageKey.trim();
   if (k === 'home') return 'persona';
+  if (k === 'overview') return 'overview';
   if (k === 'todos' || k === 'todo') return 'todo';
-  if (k === 'machines' || k === 'devices') return 'devices';
+  if (k === 'resources' || k === 'machines' || k === 'devices' || k === 'token_usage') return 'resources';
   return k;
+}
+
+export function normalizeStartPageKeyForSync(key: string): string {
+  const canonical = canonicalSidebarPageKey(key);
+  if (!canonical || !isValidNavigationPageKey(canonical)) return 'home';
+  return canonical;
+}
+
+export function sidebarPageAliases(pageKey: string): string[] {
+  const canon = canonicalSidebarPageKey(pageKey);
+  if (canon === 'home') return ['home', 'persona'];
+  if (canon === 'todos') return ['todos', 'todo'];
+  if (canon === 'resources') return ['resources', 'machines', 'devices', 'token_usage'];
+  return canon ? [canon] : [];
 }
 
 export function isValidNavigationPageKey(key: string): boolean {
@@ -87,8 +102,11 @@ function cleanKeyList(raw: Object | undefined): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const item of raw as Object[]) {
-    if (typeof item === 'string' && item.length > 0 && isValidNavigationPageKey(item) && !out.includes(item)) {
-      out.push(item);
+    if (typeof item !== 'string' || item.length === 0) continue;
+    // Upgrade legacy Harmony underscore key `'token_usage'` to valid `'resources'`.
+    const normalized = item === 'token_usage' ? 'resources' : item;
+    if (isValidNavigationPageKey(normalized) && !out.includes(normalized)) {
+      out.push(normalized);
       if (out.length >= SIDEBAR_PAGES_MAX) break;
     }
   }
@@ -398,33 +416,80 @@ export interface ArrangedHarmonyPages {
   readonly orderedCanonicalKeys: string[];
 }
 
+function resolveAvailableHarmonySpace(canonKey: string, availableSpaces: readonly string[]): string {
+  if (availableSpaces.includes(canonKey)) return canonKey;
+  const mapped = harmonySpaceForPageKey(canonKey);
+  if (availableSpaces.includes(mapped)) return mapped;
+  if (canonKey === 'resources') {
+    for (const legacy of ['resources', 'devices', 'machines', 'token_usage']) {
+      if (availableSpaces.includes(legacy)) return legacy;
+    }
+  }
+  return '';
+}
+
+export function isCanonicalPageHidden(
+  pageKey: string,
+  pages: SidebarPagesConfig | undefined,
+  hiddenHubPages: ReadonlySet<string>,
+  isDemo: boolean = false
+): boolean {
+  if (isDemo) return false;
+  const canonKey = canonicalSidebarPageKey(pageKey);
+  if (!canonKey || canonKey === 'settings') return false;
+  const shownExplicit = new Set<string>((pages?.shown || []).map((k: string) => canonicalSidebarPageKey(k)));
+  const hiddenExplicit = new Set<string>((pages?.hidden || []).map((k: string) => canonicalSidebarPageKey(k)));
+  if (hiddenExplicit.has(canonKey)) return true;
+  if (shownExplicit.has(canonKey)) return false;
+  for (const alias of sidebarPageAliases(canonKey)) {
+    if (hiddenHubPages.has(alias)) return true;
+  }
+  return false;
+}
+
 /**
  * Apply synced `SidebarPagesConfig` to Harmony's available space list, ensuring `'settings'`
- * stays reachable (never stripped from every navigation entry) and mapping Hub keys (`home`, `todos`)
- * transparently to/from Harmony space IDs (`persona`, `todo`).
+ * stays reachable (never stripped from every navigation entry) and mapping Hub keys
+ * (`home` <-> `persona`, `todos` <-> `todo`, `machines`/`devices`/`token_usage` -> `resources`)
+ * transparently while preserving explicit order and deduplicating aliases.
  */
 export function arrangeHarmonyNavigationPages(
   availableSpaces: readonly string[],
   pages: SidebarPagesConfig | undefined,
   hiddenHubPages: ReadonlySet<string>
 ): ArrangedHarmonyPages {
-  const defaultCanon = availableSpaces.map((s: string) => canonicalSidebarPageKey(s));
-  const orderedCanon = orderNavigationKeys(defaultCanon, pages?.order || []);
+  const defaultCanon: string[] = [];
+  const seenDefault = new Set<string>();
+  for (const space of availableSpaces) {
+    const canon = canonicalSidebarPageKey(space);
+    if (canon && !seenDefault.has(canon)) {
+      seenDefault.add(canon);
+      defaultCanon.push(canon);
+    }
+  }
+  const canonicalOrder = (pages?.order || []).map((k: string) => canonicalSidebarPageKey(k));
+  const orderedCanon = orderNavigationKeys(defaultCanon, canonicalOrder);
   const shownExplicit = new Set<string>((pages?.shown || []).map((k: string) => canonicalSidebarPageKey(k)));
   const hiddenExplicit = new Set<string>((pages?.hidden || []).map((k: string) => canonicalSidebarPageKey(k)));
+  const hiddenHubCanon = new Set<string>();
+  hiddenHubPages.forEach((h: string) => {
+    const c = canonicalSidebarPageKey(h);
+    if (c) hiddenHubCanon.add(c);
+  });
 
   const shownSpaces: string[] = [];
   const hiddenSpaces: string[] = [];
-  const availableSet = new Set<string>(availableSpaces);
+  const emittedSpaces = new Set<string>();
 
   for (const canonKey of orderedCanon) {
-    const space = harmonySpaceForPageKey(canonKey);
-    if (!availableSet.has(space)) continue;
+    const space = resolveAvailableHarmonySpace(canonKey, availableSpaces);
+    if (!space || emittedSpaces.has(space)) continue;
+    emittedSpaces.add(space);
     if (space === 'settings') {
       shownSpaces.push(space);
       continue;
     }
-    const explicitlyHidden = hiddenExplicit.has(canonKey) || (!shownExplicit.has(canonKey) && hiddenHubPages.has(canonKey));
+    const explicitlyHidden = hiddenExplicit.has(canonKey) || (!shownExplicit.has(canonKey) && hiddenHubCanon.has(canonKey));
     if (explicitlyHidden) {
       hiddenSpaces.push(space);
     } else {

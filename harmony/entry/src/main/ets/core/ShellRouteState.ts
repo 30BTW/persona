@@ -312,6 +312,8 @@ export function resolveStaticDestinationTitleKey(
   assistantItemKind: string
 ): string | null {
   if (name === 'computer') return 'computer_screen_open';
+  if (name === 'overview') return 'overview';
+  if (name === 'resources_hub') return 'resources';
   if (name === 'resources' && param === 'health' && !isWide) return 'phone_drawer_health';
   if (name === 'machine_settings') return 'phone_machine_detail';
   if (name === 'settings' && settingsKind === 'machines') return 'phone_machines';

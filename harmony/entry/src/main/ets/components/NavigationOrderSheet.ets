@@ -57,9 +57,11 @@ export struct NavigationOrderSheet {
     }
     const k = canonicalSidebarPageKey(key);
     if (k === 'home') return tr('main_chat');
+    if (k === 'overview') return tr('overview');
     if (k === 'todos') return tr('todos');
     if (k === 'health') return tr('phone_drawer_health');
     if (k === 'schedules') return tr('phone_drawer_schedules');
+    if (k === 'resources') return tr('resources');
     if (k === 'devices') return tr('phone_machines');
     if (k === 'notifications') return tr('notif_center_title');
     if (k === 'token_usage') return tr('token_usage_title');
