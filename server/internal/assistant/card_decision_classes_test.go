@@ -21,11 +21,11 @@ import (
 )
 
 // TestAllAssistantPushesTagCardSource guards every non-test push/deliver call site in internal/assistant and in the
-// models component (internal/assistant/models, which pushes through its Host's Push, #23574) so no new untagged owner
-// push can quietly slip into card ledger category 0.
+// models and views components (internal/assistant/models and internal/assistant/views, which push through their Host,
+// #23574, #23800) so no new untagged owner push can quietly slip into card ledger category 0.
 func TestAllAssistantPushesTagCardSource(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, dir := range []string{".", "models"} {
+	for _, dir := range []string{".", "models", "views"} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)

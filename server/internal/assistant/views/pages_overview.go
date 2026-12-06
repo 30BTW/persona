@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"context"
@@ -19,12 +19,12 @@ import (
 // POST /api/v1/extensions/-pages/-/ui/g_<hex> draws the page's title and its `persona.watch` section alone (capping a
 // table display at its first 5 rows).
 
-const overviewTableRows = 5
+const OverviewTableRows = 5
 
 var overviewIDPattern = lazyre.New(`^g_[0-9a-f]{16}$`)
 
-// overviewCardID maps a page id `pg_<16 hex>` to its Overview card id `g_<16 hex>`.
-func overviewCardID(pageID string) string {
+// OverviewCardID maps a page id `pg_<16 hex>` to its Overview card id `g_<16 hex>`.
+func OverviewCardID(pageID string) string {
 	if hex, ok := strings.CutPrefix(pageID, "pg_"); ok {
 		return "g_" + hex
 	}
@@ -44,7 +44,7 @@ func pageOverviewPlace(p db.AssistantPageRow) extmgr.UIPlace {
 	return extmgr.UIPlace{
 		Extension:     extmgr.PagesExtension,
 		ExtensionName: "Persona",
-		ID:            overviewCardID(p.ID),
+		ID:            OverviewCardID(p.ID),
 		Title:         p.Title,
 		Placement:     "overview_card",
 		Size:          extension.SizeCompact,
@@ -53,7 +53,7 @@ func pageOverviewPlace(p db.AssistantPageRow) extmgr.UIPlace {
 }
 
 // overviewCard answers POST /api/v1/extensions/-pages/-/ui/g_<hex>: the page's title and watch section alone (tables
-// capped to overviewTableRows rows), read-only.
+// capped to OverviewTableRows rows), read-only.
 func (r *pageRequest) overviewCard(ctx context.Context, gid string) (extension.ActionResult, error) {
 	if r.in.Action != "" {
 		return extension.ActionResult{}, pagesRefusal(http.StatusBadRequest, "bad_request", "bad_action")
@@ -81,11 +81,11 @@ func (r *pageRequest) overviewCard(ctx context.Context, gid string) (extension.A
 	v := wire.View{
 		Title: p.Title,
 		Sections: []wire.Section{
-			drawWatchSection(watch, parseWatchReadings(watch, rows), r.l, r.loc, r.now, overviewTableRows),
+			drawWatchSection(watch, parseWatchReadings(watch, rows), r.l, r.loc, r.now, OverviewTableRows),
 		},
 	}
 	if err := r.fitSlot(&v, "overview_card"); err != nil {
-		r.s.logf("assistant pages: overview card %s does not fit UI version %d: %v", gid, r.version, err)
+		r.s.host.Logf("assistant pages: overview card %s does not fit UI version %d: %v", gid, r.version, err)
 		v = drawBrokenPage(p, r.l)
 		if err := r.fitSlot(&v, "overview_card"); err != nil {
 			return extension.ActionResult{}, err

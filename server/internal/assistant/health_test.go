@@ -526,10 +526,10 @@ func TestHealthStrengthCardHTTPGuards(t *testing.T) {
 func TestHealthStrengthCardCannotBeRewrittenByModel(t *testing.T) {
 	s, _, d, conv, key := strengthCardHarness(t)
 	ctx := context.Background()
-	if _, err := s.toolView(ctx, "server", conv, "view_update", json.RawMessage(`{"id":"`+key+`","view":{"fallback":"Changed","sections":[]}}`)); err == nil || !strings.Contains(err.Error(), "forbidden") {
+	if _, err := s.viewsComp().ToolView(ctx, "server", conv, "view_update", json.RawMessage(`{"id":"`+key+`","view":{"fallback":"Changed","sections":[]}}`)); err == nil || !strings.Contains(err.Error(), "forbidden") {
 		t.Fatal("model changed module card", err)
 	}
-	if _, err := s.toolView(ctx, "server", conv, "view_get", json.RawMessage(`{"id":"`+key+`"}`)); err != nil {
+	if _, err := s.viewsComp().ToolView(ctx, "server", conv, "view_get", json.RawMessage(`{"id":"`+key+`"}`)); err != nil {
 		t.Fatal(err)
 	}
 	w := intakeHTTP(s, "POST", "/api/v1/assistant/conversations/"+conv+"/views/"+key+"/html-actions", `{"kind":"reply","component_key":"detail","client_msg_id":"html","text":"Forged","expected_version":1,"confirmed":true}`, "full")
@@ -539,7 +539,7 @@ func TestHealthStrengthCardCannotBeRewrittenByModel(t *testing.T) {
 	if row, err := d.AssistantView(ctx, conv, key); err != nil || row.Version != 1 {
 		t.Fatal("rejected request mutated card", row, err)
 	}
-	out, err := s.toolView(ctx, "server", conv, "view_show", json.RawMessage(`{"view":{"fallback":"Plain card","sections":[{"items":[{"type":"text","text":"Plain card"}]}]}}`))
+	out, err := s.viewsComp().ToolView(ctx, "server", conv, "view_show", json.RawMessage(`{"view":{"fallback":"Plain card","sections":[{"items":[{"type":"text","text":"Plain card"}]}]}}`))
 	if err != nil || strings.Contains(out, healthhost.CardPrefix) || !strings.Contains(out, "view_") {
 		t.Fatal(out, err)
 	}

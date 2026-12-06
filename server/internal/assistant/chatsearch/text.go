@@ -25,7 +25,7 @@ var (
 	searchPastedRe   = lazyre.New(`(?s)<pasted_content\b[^>]*>(.*?)</pasted_content>`)
 	searchImagesRe   = lazyre.New(`(?s)<attached_images>.*?</attached_images>`)
 	searchImageNumRe = lazyre.New(`\[Image #\d+\]\s?`)
-	// The hub's tag a card's answer ends with (view_actions.go): hidden in the chat, so never indexed.
+	// The hub's tag a card's answer ends with (assistant/views/view_actions.go): hidden in the chat, so never indexed.
 	searchActionRe = lazyre.New(`\n<persona-action view="[^"<>]*" action="[^"<>]*">\{[^<>]*\}</persona-action>$`)
 )
 

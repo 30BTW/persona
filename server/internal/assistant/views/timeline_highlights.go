@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"cmp"
@@ -16,33 +16,33 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-type highlightRequestParams struct {
+type HighlightRequestParams struct {
 	SessionID  string `json:"session_id"`
 	UserInputs bool   `json:"user_inputs"`
 	Highlights bool   `json:"highlights"`
 }
 
-func parseHighlightRequest(raw json.RawMessage) (highlightRequestParams, bool) {
+func ParseHighlightRequest(raw json.RawMessage) (HighlightRequestParams, bool) {
 	if !strings.Contains(string(raw), `"highlights"`) {
-		return highlightRequestParams{}, false
+		return HighlightRequestParams{}, false
 	}
-	var p highlightRequestParams
+	var p HighlightRequestParams
 	if json.Unmarshal(raw, &p) != nil || p.SessionID == "" || !p.UserInputs || !p.Highlights {
-		return highlightRequestParams{}, false
+		return HighlightRequestParams{}, false
 	}
 	return p, true
 }
 
-func (s *Service) prepareHighlightParams(ctx context.Context, machine string, hp highlightRequestParams, raw json.RawMessage) json.RawMessage {
-	pendingIDs := s.pendingToolUseIDsForSession(machine, hp.SessionID)
-	stars := s.loadSessionStars(ctx, machine, hp.SessionID)
+func (c *Component) PrepareHighlightParams(ctx context.Context, machine string, hp HighlightRequestParams, raw json.RawMessage) json.RawMessage {
+	pendingIDs := c.pendingToolUseIDsForSession(machine, hp.SessionID)
+	stars := c.loadSessionStars(ctx, machine, hp.SessionID)
 	var starredIDs []string
 	if len(stars) > 0 {
 		starredIDs = make([]string, 0, len(stars))
 		for _, star := range stars {
 			if proto.PositionalItemID(star.Item) {
 				// Positional IDs require SourceFingerprint verification against conversation_items;
-				// handle them in overlayTimelineHighlights rather than forwarding bare IDs to nodes.
+				// handle them in OverlayTimelineHighlights rather than forwarding bare IDs to nodes.
 				continue
 			}
 			if !slices.Contains(starredIDs, star.Item) {
@@ -70,7 +70,7 @@ func (s *Service) prepareHighlightParams(ctx context.Context, machine string, hp
 	return encoded
 }
 
-func segmentStarredItemIDs(seg conversationlog.Segment, starred []string) []string {
+func SegmentStarredItemIDs(seg conversationlog.Segment, starred []string) []string {
 	if len(starred) == 0 {
 		return nil
 	}
@@ -94,8 +94,8 @@ func segmentStarredItemIDs(seg conversationlog.Segment, starred []string) []stri
 	return out
 }
 
-func (s *Service) pendingToolUseIDsForSession(machine, session string) []string {
-	pending := s.pendingInteractionsForSession(machine, session)
+func (c *Component) pendingToolUseIDsForSession(machine, session string) []string {
+	pending := c.host.PendingInteractionsForSession(machine, session)
 	if len(pending) == 0 {
 		return nil
 	}
@@ -108,76 +108,8 @@ func (s *Service) pendingToolUseIDsForSession(machine, session string) []string 
 	return out
 }
 
-func (s *Service) pendingInteractionsForSession(machine, session string) []proto.Interaction {
-	s.fleet.mu.Lock()
-	raw := make([]proto.Interaction, 0, len(s.fleet.interactions))
-	for _, p := range s.fleet.interactions {
-		if p == nil || p.claimed || p.graceEnded || p.expired || p.route != nil {
-			continue
-		}
-		ix := p.displayInteraction()
-		if ix.MachineID != machine || ix.SessionID != session {
-			continue
-		}
-		raw = append(raw, ix)
-	}
-	s.fleet.mu.Unlock()
-
-	reviewCards, _ := s.sessionReviewInteractions(context.Background())
-	reviewCurrent := make(map[string]bool, len(reviewCards))
-	for _, ix := range reviewCards {
-		reviewCurrent[ix.ID] = true
-	}
-
-	seen := make(map[string]bool, len(raw)+len(reviewCards))
-	var out []proto.Interaction
-	add := func(ix proto.Interaction) {
-		if seen[ix.ID] {
-			return
-		}
-		seen[ix.ID] = true
-		if ix.MachineID != machine || ix.SessionID != session {
-			return
-		}
-		if ix.FoldedUnder != "" || ix.FoldedSide != "" || ix.MirrorOf != "" {
-			return
-		}
-		if ix.Delegating || isInternalAskUser(ix) || s.interactionEndedFor(ix) {
-			return
-		}
-		if enriched := s.withTask(ix); enriched.FoldedUnder != "" || enriched.FoldedSide != "" {
-			return
-		}
-		switch ix.Kind {
-		case proto.IxQuestion, proto.IxPlan, proto.IxPermission, proto.IxScreen, proto.IxElicitation:
-			out = append(out, ix)
-		}
-	}
-	for _, ix := range raw {
-		if ix.ToolName == sessionReviewTool && !reviewCurrent[ix.ID] {
-			continue
-		}
-		add(ix)
-	}
-	for _, ix := range reviewCards {
-		add(ix)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	return out
-}
-
-func isInternalAskUser(ix proto.Interaction) bool {
-	if ix.ToolName != "ask_user" || len(ix.ToolInput) == 0 {
-		return false
-	}
-	var rights struct {
-		DecisionScope string `json:"decision_scope"`
-	}
-	return json.Unmarshal(ix.ToolInput, &rights) == nil && rights.DecisionScope == "internal"
-}
-
-func (s *Service) loadSessionStars(ctx context.Context, machine, session string) []saved.Star {
-	st := s.store()
+func (c *Component) loadSessionStars(ctx context.Context, machine, session string) []saved.Star {
+	st := c.host.Store()
 	if st == nil {
 		return nil
 	}
@@ -200,24 +132,16 @@ func (s *Service) loadSessionStars(ctx context.Context, machine, session string)
 	return out
 }
 
-type highlightItemMetaStore interface {
-	ConversationItemMeta(ctx context.Context, machine, session, history string, ids []string) (map[string]db.ConversationItemSummary, error)
-}
-
 type highlightInteractionsStore interface {
 	Interactions(ctx context.Context, machine, session string, limit int) ([]db.InteractionRecord, error)
 }
 
-type highlightPlansStore interface {
-	TaskPlans(ctx context.Context, conversation string) ([]db.TaskPlanRow, error)
-}
-
-// overlayTimelineHighlights merges manager-owned signals (live owner-facing pending confirmations,
+// OverlayTimelineHighlights merges manager-owned signals (live owner-facing pending confirmations,
 // open owner-waiting task plans, starred messages, owner-answered historical decision cards, and
 // cached background importance judgments) onto a highlights=1 UserInputIndex, enforces the <=10%
 // combined decision/conclusion density cap, strips legacy Phase 1 noise marks from older nodes
 // during rolling upgrades, and schedules non-blocking on-demand backfill for recent turns.
-func (s *Service) overlayTimelineHighlights(ctx context.Context, machine, session string, raw json.RawMessage) json.RawMessage {
+func (c *Component) OverlayTimelineHighlights(ctx context.Context, machine, session string, raw json.RawMessage) json.RawMessage {
 	var index proto.UserInputIndex
 	if json.Unmarshal(raw, &index) != nil || len(index.Inputs) == 0 {
 		return raw
@@ -230,11 +154,11 @@ func (s *Service) overlayTimelineHighlights(ctx context.Context, machine, sessio
 		index.Inputs[i].ChangedFiles = 0
 	}
 
-	pending := s.pendingInteractionsForSession(machine, session)
-	openPlans := s.openTaskPlansForSession(ctx, session)
-	stars := s.loadSessionStars(ctx, machine, session)
+	pending := c.host.PendingInteractionsForSession(machine, session)
+	openPlans := c.host.OpenTaskPlansForSession(ctx, session)
+	stars := c.loadSessionStars(ctx, machine, session)
 
-	meta := s.loadHighlightItemMeta(ctx, machine, session, index.History, index.Inputs, stars)
+	meta := c.host.LoadHighlightItemMeta(ctx, machine, session, index.History, index.Inputs, stars)
 	turnTS := make([]time.Time, len(index.Inputs))
 	hasTurnTS := false
 	for i, pos := range index.Inputs {
@@ -377,7 +301,7 @@ func (s *Service) overlayTimelineHighlights(ctx context.Context, machine, sessio
 	ownerDecisionTurns := map[int]bool{}
 	nonOwnerDecisionTurns := map[int]bool{}
 	if hasTurnTS {
-		if ist, ok := s.store().(highlightInteractionsStore); ok {
+		if ist, ok := c.host.Store().(highlightInteractionsStore); ok {
 			if recs, err := ist.Interactions(ctx, machine, session, 200); err == nil {
 				for _, rec := range recs {
 					if isHighlightHistoricalDecision(rec) {
@@ -411,17 +335,17 @@ func (s *Service) overlayTimelineHighlights(ctx context.Context, machine, sessio
 	}
 
 	// 4. Cached background model importance judgments (decision / conclusion) + non-blocking 40-turn backfill.
-	if jst, ok := s.store().(timelineTurnJudgmentStore); ok && index.History != "" {
+	if jst, ok := c.host.Store().(timelineTurnJudgmentStore); ok && index.History != "" {
 		mid, sid := wireids.MachineID(machine), wireids.SessionID(session)
 		if judged, err := jst.TimelineTurnJudgments(ctx, mid, sid, index.History); err == nil {
 			for i, pos := range index.Inputs {
-				if row, hit := judged[proto.UserInputItemID(pos.ID)]; hit && row.PromptVersion == timelineImportancePromptVer {
+				if row, hit := judged[proto.UserInputItemID(pos.ID)]; hit && row.PromptVersion == TimelineImportancePromptVer {
 					for _, mark := range filterModelImportanceMarks(row.Marks) {
 						addMark(i, mark)
 					}
 				}
 			}
-			if s.timelineHighlightsEnabled(ctx) && s.isTimelineImportanceEligible(ctx, machine, session) {
+			if c.host.TimelineHighlightsEnabled(ctx) && c.host.IsTimelineImportanceEligible(ctx, machine, session) {
 				var tailIDs []proto.UserInputItemID
 				for _, pos := range index.Inputs {
 					if pos.Origin == "" && pos.ID != "" {
@@ -433,13 +357,13 @@ func (s *Service) overlayTimelineHighlights(ctx context.Context, machine, sessio
 				}
 				var missing []proto.UserInputItemID
 				for _, id := range tailIDs {
-					if row, hit := judged[id]; !hit || row.PromptVersion != timelineImportancePromptVer {
-						if !s.timelineImportanceWorkers.isSkipped(mid, sid, index.History, id) {
+					if row, hit := judged[id]; !hit || row.PromptVersion != TimelineImportancePromptVer {
+						if !c.timelineImportanceWorkers.isSkipped(mid, sid, index.History, id) {
 							missing = append(missing, id)
 						}
 					}
 				}
-				if len(missing) > 0 && s.maybeEnqueueTimelineBackfill(ctx, machine, session, index.History, missing) {
+				if len(missing) > 0 && c.maybeEnqueueTimelineBackfill(ctx, machine, session, index.History, missing) {
 					index.HighlightsPending = true
 				}
 			}
@@ -448,7 +372,7 @@ func (s *Service) overlayTimelineHighlights(ctx context.Context, machine, sessio
 
 	// 4.5. Cap combined decision/conclusion density to <=10% (at least 1 on short conversations),
 	// keeping needs_you and starred completely exempt.
-	capTimelineImportanceDensity(index.Inputs, ownerDecisionTurns)
+	CapTimelineImportanceDensity(index.Inputs, ownerDecisionTurns)
 
 	// 5. Drop non-user turns whose legacy or pruned marks leave no current importance mark.
 	filtered := index.Inputs[:0]
@@ -557,10 +481,10 @@ func stripDecisionAndConclusion(marks []string) []string {
 	return kept
 }
 
-// capTimelineImportanceDensity bounds combined decision/conclusion turns to at most 10% of
+// CapTimelineImportanceDensity bounds combined decision/conclusion turns to at most 10% of
 // the conversation (at least 1 turn on short conversations < 10 turns). needs_you and starred
 // are strictly exempt and never removed or counted against the budget.
-func capTimelineImportanceDensity(inputs []proto.UserInputPosition, ownerDecisions map[int]bool) {
+func CapTimelineImportanceDensity(inputs []proto.UserInputPosition, ownerDecisions map[int]bool) {
 	if len(inputs) == 0 {
 		return
 	}
@@ -608,174 +532,4 @@ func capTimelineImportanceDensity(inputs []proto.UserInputPosition, ownerDecisio
 	for _, c := range cands[limit:] {
 		inputs[c.idx].Marks = stripDecisionAndConclusion(inputs[c.idx].Marks)
 	}
-}
-
-func (s *Service) openTaskPlansForSession(ctx context.Context, session string) []time.Time {
-	var plans []*TaskPlan
-	if pst, ok := s.store().(highlightPlansStore); ok {
-		if rows, err := pst.TaskPlans(ctx, session); err == nil {
-			plans = make([]*TaskPlan, 0, len(rows))
-			for _, row := range rows {
-				plans = append(plans, planFromRow(row))
-			}
-		}
-	} else {
-		s.tasks.mu.Lock()
-		for _, p := range s.tasks.plans {
-			if p != nil && p.Conversation == session {
-				cp := *p
-				cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-				plans = append(plans, &cp)
-			}
-		}
-		s.tasks.mu.Unlock()
-	}
-	var out []time.Time
-	for _, p := range plans {
-		if s.planAwaitsOwnerStart(ctx, p) {
-			out = append(out, p.CreatedAt)
-		}
-	}
-	return out
-}
-
-// planAwaitsOwnerStart reports whether a task plan is genuinely waiting for the owner to tap Start
-// rather than already started, automatically released/admitting, worker-scoped, dismissed, or covered.
-func (s *Service) planAwaitsOwnerStart(ctx context.Context, p *TaskPlan) bool {
-	if p == nil || p.State != planOpen {
-		return false
-	}
-	if len(p.Tasks) == 0 {
-		return true
-	}
-	var active []PlanTask
-	for _, task := range p.Tasks {
-		if task.Skipped || task.CoveredBy != nil {
-			continue
-		}
-		if task.TodoID != "" || task.OwnerStarted || task.automaticStartFailed || task.Parent != "" {
-			return false
-		}
-		active = append(active, task)
-	}
-	if len(active) == 0 {
-		return false
-	}
-	orchestrates := s.isLeader(ctx, p.Conversation) || (s.isMain(ctx, p.Conversation) && !s.mainPlansWait)
-	if !orchestrates {
-		return true
-	}
-	if s.selfPolicy(ctx, p.Conversation).ConfirmOutbound {
-		return true
-	}
-	// In a supervisor conversation (Main or a direction lead), a plan only waits for the owner when at
-	// least one active task carries an owner gate (outbound confirmation, owner step, request gate,
-	// owner-gated continuation, sensitive memory handoff, or a legacy row lacking ConfirmOutbound).
-	for _, task := range active {
-		if task.ConfirmOutbound == nil || *task.ConfirmOutbound || len(task.MemoryTopic) > 0 ||
-			task.RequestGate != "" || task.continuationNeedsOwner(true) {
-			return true
-		}
-	}
-	return planOwnerStep(active) != ""
-}
-
-func (s *Service) loadHighlightItemMeta(ctx context.Context, machine, session, history string, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary {
-	st := s.historyDB(ctx)
-	if st == nil {
-		return nil
-	}
-	// Resolve logical conversations across their visible segments if present.
-	if lst, ok := s.store().(logicalConversationStore); ok {
-		if c, err := lst.LogicalConversation(ctx, machine, session); err == nil && c != nil && len(visibleSegments(c)) > 0 {
-			return s.loadLogicalHighlightItemMeta(ctx, st, c, inputs, stars)
-		}
-	}
-	return loadPhysicalHighlightItemMeta(ctx, st, machine, session, history, collectMetaIDs(inputs, stars))
-}
-
-func (s *Service) loadLogicalHighlightItemMeta(ctx context.Context, st conversationHistoryStore, c *db.LogicalConversation, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary {
-	ids := collectMetaIDs(inputs, stars)
-	if len(ids) == 0 {
-		return nil
-	}
-	out := map[string]db.ConversationItemSummary{}
-	for _, seg := range historySegments(c, false) {
-		var segIDs []string
-		rawToPublic := map[string]string{}
-		for _, id := range ids {
-			segID, itemID, ok := proto.ParseSegmentItemID(id)
-			if seg.Ordinal <= 1 {
-				if !ok {
-					segIDs = append(segIDs, id)
-					rawToPublic[id] = id
-				}
-			} else if ok && segID == seg.ID && seg.ItemID(itemID) == id {
-				segIDs = append(segIDs, itemID)
-				rawToPublic[itemID] = id
-			}
-		}
-		if len(segIDs) == 0 {
-			continue
-		}
-		found := loadPhysicalHighlightItemMeta(ctx, st, seg.MachineID, seg.SessionID, "", segIDs)
-		for rawID, summary := range found {
-			pubSeq, err := seg.Seq(summary.Seq)
-			if err != nil {
-				continue
-			}
-			summary.Seq = pubSeq
-			out[rawToPublic[rawID]] = summary
-		}
-	}
-	return out
-}
-
-func loadPhysicalHighlightItemMeta(ctx context.Context, st conversationHistoryStore, machine, session, history string, ids []string) map[string]db.ConversationItemSummary {
-	if len(ids) == 0 {
-		return nil
-	}
-	if history == "" {
-		h, err := st.ConversationHistory(ctx, machine, session)
-		if err != nil || h == nil || h.History == "" {
-			return nil
-		}
-		history = h.History
-	}
-	if ms, ok := st.(highlightItemMetaStore); ok {
-		if m, err := ms.ConversationItemMeta(ctx, machine, session, history, ids); err == nil {
-			return m
-		}
-	}
-	// Fallback for lightweight in-memory stores in unit tests.
-	out := make(map[string]db.ConversationItemSummary, len(ids))
-	for _, id := range ids {
-		row, err := st.ConversationItem(ctx, machine, session, history, id)
-		if err == nil && row != nil {
-			out[id] = db.ConversationItemSummary{
-				Seq:               row.Item.Seq,
-				TS:                row.Item.TS,
-				SourceFingerprint: row.Item.SourceFingerprint,
-			}
-		}
-	}
-	return out
-}
-
-func collectMetaIDs(inputs []proto.UserInputPosition, stars []saved.Star) []string {
-	seen := make(map[string]bool, len(inputs)+len(stars))
-	out := make([]string, 0, len(inputs)+len(stars))
-	add := func(id string) {
-		if id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	for _, pos := range inputs {
-		add(pos.ID)
-	}
-	for _, star := range stars {
-		add(star.Item)
-	}
-	return out
 }

@@ -233,7 +233,7 @@ func TestViewActionPreemptsBackgroundRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	seeStatus(s, f, main, proto.StatusWorking)
-	params, err := s.viewActionParams(ctx, action)
+	params, err := s.viewsComp().ViewActionParams(ctx, action)
 	if err != nil || params["interject_background"] != true {
 		t.Fatalf("a view action in a background round: %v %v", params, err)
 	}
@@ -241,7 +241,7 @@ func TestViewActionPreemptsBackgroundRound(t *testing.T) {
 		t.Fatal("the owner acted and the conversation's pushes are still held")
 	}
 	seeStatus(s, f, main, proto.StatusIdle)
-	if params, err = s.viewActionParams(ctx, action); err != nil || params["interject_background"] != nil {
+	if params, err = s.viewsComp().ViewActionParams(ctx, action); err != nil || params["interject_background"] != nil {
 		t.Fatalf("a view action starting the owner's round: %v %v", params, err)
 	}
 	seeStatus(s, f, main, proto.StatusWorking)

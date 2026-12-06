@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// The problems of the rich views a reply drew (views_inline.go) reach the assistant with its next message, in a
+// The problems of the rich views a reply drew (views/views_inline.go) reach the assistant with its next message, in a
 // <persona-view-errors> block after the <persona-context> one (docs/assistant/assistant-views.md "Next-turn feedback"). Reading them
 // for a message consumes nothing: the node acks the receipts once the message is delivered, so a read for a message
 // that fails to go out (or a debug read) tells nobody, and problems recorded after the read stay for the next one.

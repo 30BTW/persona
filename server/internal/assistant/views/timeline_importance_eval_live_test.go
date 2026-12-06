@@ -1,6 +1,6 @@
-//go:build eval && (!assistant_shard || assistant_cards_views)
+//go:build eval
 
-package assistant
+package views
 
 import (
 	"cmp"
@@ -39,7 +39,7 @@ func TestTimelineImportanceLiveEval(t *testing.T) {
 		Model:   model,
 		API:     apiKind,
 	})
-	s := newServiceOn(t, newFakeHub().withMachine(), &highlightRichStore{memHistoryStore: newMemHistoryStore()})
+	s := newComponent(t, newFakeHub().withMachine(), nil)
 	s.timelineImportanceChat = client
 
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
@@ -68,8 +68,8 @@ func TestTimelineImportanceLiveEval(t *testing.T) {
 				for i := range mats {
 					idxs[i] = i
 				}
-				for off := 0; off < len(idxs); off += timelineImportanceBatchSize {
-					end := min(off+timelineImportanceBatchSize, len(idxs))
+				for off := 0; off < len(idxs); off += TimelineImportanceBatchSize {
+					end := min(off+TimelineImportanceBatchSize, len(idxs))
 					rows, err := s.judgeTimelineTurnsBatch(ctx, wireids.MachineID("eval"), wireids.SessionID(sc.ID), "h-eval", model, mats, idxs[off:end], cached)
 					if err != nil {
 						for _, idx := range idxs[off:end] {

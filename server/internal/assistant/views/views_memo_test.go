@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"bytes"
@@ -94,7 +92,7 @@ func TestViewsSnapshotSameBytes(t *testing.T) {
 			want := map[string]wire.AssistantView{}
 			var wantErr error
 			for _, row := range tc.cards {
-				v, err := storedView(row)
+				v, err := StoredView(row)
 				if err != nil {
 					wantErr = err
 				}
@@ -108,9 +106,9 @@ func TestViewsSnapshotSameBytes(t *testing.T) {
 				keyed.put(row)
 			}
 			f := newFakeHub().withMachine()
-			for _, s := range []*Service{newServiceOn(t, f, full), newServiceOn(t, f, keyed), newServiceOn(t, f, keyed)} {
+			for _, s := range []*Component{newComponent(t, f, full), newComponent(t, f, keyed), newComponent(t, f, keyed)} {
 				for round := 0; round < 2; round++ {
-					got, err := s.conversationViews(context.Background(), "conversation-a")
+					got, err := s.ConversationViews(context.Background(), "conversation-a")
 					if tc.bad {
 						if err == nil || err.Error() != wantErr.Error() || len(s.viewMemo.index) != 0 {
 							t.Fatalf("error %v, want %v; memo %d", err, wantErr, len(s.viewMemo.index))
@@ -136,9 +134,9 @@ func TestViewsMemoRereadsChanges(t *testing.T) {
 	for _, id := range []string{"view_a", "view_b", "view_c"} {
 		st.put(db.AssistantViewRow{ID: id, Conversation: "conversation-a", MachineID: "server", View: json.RawMessage(`{"fallback":"` + id + `","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
 	}
-	s := newServiceOn(t, newFakeHub().withMachine(), st)
+	s := newComponent(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
-	if _, err := s.conversationViews(ctx, "conversation-a"); err != nil || st.read != 3 {
+	if _, err := s.ConversationViews(ctx, "conversation-a"); err != nil || st.read != 3 {
 		t.Fatalf("cold read %d, %v", st.read, err)
 	}
 	if _, err := st.UpdateAssistantView(ctx, "conversation-a", "view_a", 1, json.RawMessage(`{"fallback":"Changed","sections":[]}`), at.Add(time.Second)); err != nil {
@@ -151,7 +149,7 @@ func TestViewsMemoRereadsChanges(t *testing.T) {
 	st.lock.Lock()
 	delete(st.views, "view_c")
 	st.lock.Unlock()
-	got, err := s.conversationViews(ctx, "conversation-a")
+	got, err := s.ConversationViews(ctx, "conversation-a")
 	if err != nil || st.read != 5 || len(got) != 2 || !bytes.Contains(got["view_a"], []byte(`"Changed"`)) || !bytes.Contains(got["view_b"], []byte(`"Repaired"`)) {
 		t.Fatalf("read %d, %s, %v", st.read, snapshotJSON(t, got), err)
 	}
@@ -167,15 +165,15 @@ func TestViewsMemoEvicts(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		st.put(db.AssistantViewRow{ID: fmt.Sprintf("view_%d", i), Conversation: fmt.Sprintf("conversation-%d", i), MachineID: "server", View: json.RawMessage(`{"fallback":"Example","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
 	}
-	s := newServiceOn(t, newFakeHub().withMachine(), st)
+	s := newComponent(t, newFakeHub().withMachine(), st)
 	ctx := context.Background()
-	one, err := s.conversationViews(ctx, "conversation-0")
+	one, err := s.ConversationViews(ctx, "conversation-0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.viewMemo.most = 2 * (len("view_0") + len(one["view_0"]))
 	for _, c := range []string{"conversation-1", "conversation-0", "conversation-2"} {
-		if _, err := s.conversationViews(ctx, c); err != nil {
+		if _, err := s.ConversationViews(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -184,7 +182,7 @@ func TestViewsMemoEvicts(t *testing.T) {
 		t.Fatalf("memo %d conversations, %d of %d bytes, conversation-1 kept %v", len(m.index), m.bytes, m.most, kept)
 	}
 	before := st.read
-	if _, err := s.conversationViews(ctx, "conversation-1"); err != nil || st.read != before+1 {
+	if _, err := s.ConversationViews(ctx, "conversation-1"); err != nil || st.read != before+1 {
 		t.Fatalf("evicted conversation read %d cards, %v", st.read-before, err)
 	}
 }

@@ -422,10 +422,10 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry(admissionSettingsKey, getSet),
 			get: s.getAdmission,
 			set: s.setAdmission},
-		// Dashboards (#15017, pages_tool.go): read only. The owner turns it on in Settings › Assistant; a change from
+		// Dashboards (#15017, views/pages_tool.go): read only. The owner turns it on in Settings › Assistant; a change from
 		// here would be a phone card the card ledger counts as a bug.
 		{Setting: settings.ManagerEntry(dashboardsSettingKey, []string{"get"}),
-			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.dashboardsOn(ctx)), nil }},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.viewsComp().DashboardsOn(ctx)), nil }},
 		{Setting: settings.ManagerEntry(todosV2AutoSeenSettingKey, getSet),
 			get: func(ctx context.Context) (string, error) { return s.settings(ctx).todosV2AutoSeenMode(), nil },
 			set: s.setTodosV2AutoSeen},

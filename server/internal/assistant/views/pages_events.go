@@ -1,8 +1,7 @@
-package assistant
+package views
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -21,19 +20,19 @@ import (
 //
 // So the invalidations are gathered: each page's once a second at most, the index's at once for a change of its list
 // and once a minute at most for a time it shows ("Updated today 8:02"). All of them together keep to a budget of
-// pageEventBudget in pageEventWindow: past it a page's status line (a tap delivered, its turn started or ended) is not
+// PageEventBudget in PageEventWindow: past it a page's status line (a tap delivered, its turn started or ended) is not
 // told at all (the page shows it when drawn next), and a page's contents and the index's times go once a minute at
 // most, and only as the window makes room. A change of the list is always told. A write (S3's page tool) calls
-// pageWritten; an owner's change of the places calls pagesListChanged.
+// pageWritten; an owner's change of the places calls PagesListChanged.
 
 // pageChange is what changed of a -pages ui since it was last told.
 type pageChange uint8
 
 const (
-	// pageStatus: a page's footer status line (a tap's progress) and nothing else.
-	pageStatus pageChange = 1 << iota
-	// pageContent: what a page draws (its contents, title, pin...).
-	pageContent
+	// PageStatus: a page's footer status line (a tap's progress) and nothing else.
+	PageStatus pageChange = 1 << iota
+	// PageContent: what a page draws (its contents, title, pin...).
+	PageContent
 	// indexTime: a time the index shows (a page's "Updated ...").
 	indexTime
 	// indexList: the index's list (a page kept, pinned, renamed, removed, restored or deleted).
@@ -45,10 +44,10 @@ const (
 	pageEventGather = time.Second
 	// pageEventSlow is how often the index's times are told, and a page's contents past the budget.
 	pageEventSlow = time.Minute
-	// pageEventWindow and pageEventBudget: at most pageEventBudget -pages events in any pageEventWindow, the list's
+	// PageEventWindow and PageEventBudget: at most PageEventBudget -pages events in any PageEventWindow, the list's
 	// changes aside (they are always told, and counted).
-	pageEventWindow = 15 * time.Minute
-	pageEventBudget = 150
+	PageEventWindow = 15 * time.Minute
+	PageEventBudget = 150
 )
 
 // pageEventQueue is the invalidations waiting to be told and the events told in the window, in a clock the caller
@@ -83,20 +82,20 @@ func (q *pageEventQueue) count(now time.Time) { q.sent = append(q.sent, now) }
 // due takes out the uis to tell at now, in their order, and says when the next one is due (zero: none waits).
 func (q *pageEventQueue) due(now time.Time) (out []string, next time.Time) {
 	cut := 0
-	for cut < len(q.sent) && !q.sent[cut].After(now.Add(-pageEventWindow)) {
+	for cut < len(q.sent) && !q.sent[cut].After(now.Add(-PageEventWindow)) {
 		cut++
 	}
 	q.sent = q.sent[cut:]
 	for _, ui := range slices.Sorted(maps.Keys(q.pending)) {
 		p := q.pending[ui]
-		full := len(q.sent) >= pageEventBudget
+		full := len(q.sent) >= PageEventBudget
 		list := p.change&indexList != 0
 		interval := pageEventGather
 		switch {
 		case list:
-		case p.change&pageContent == 0 && ui == pagesIndex: // the index's times only
+		case p.change&PageContent == 0 && ui == PagesIndex: // the index's times only
 			interval = pageEventSlow
-		case p.change&pageContent == 0 && full: // a status line past the budget: drawn when the page is next drawn
+		case p.change&PageContent == 0 && full: // a status line past the budget: drawn when the page is next drawn
 			delete(q.pending, ui)
 			continue
 		case full:
@@ -106,8 +105,8 @@ func (q *pageEventQueue) due(now time.Time) (out []string, next time.Time) {
 		if last, told := q.last[ui]; told && last.Add(interval).After(at) {
 			at = last.Add(interval)
 		}
-		if full && !list && q.sent[0].Add(pageEventWindow).After(at) {
-			at = q.sent[0].Add(pageEventWindow) // the window makes room when its oldest event leaves it
+		if full && !list && q.sent[0].Add(PageEventWindow).After(at) {
+			at = q.sent[0].Add(PageEventWindow) // the window makes room when its oldest event leaves it
 		}
 		if at.After(now) {
 			if next.IsZero() || at.Before(next) {
@@ -133,25 +132,25 @@ type pageEvents struct {
 }
 
 // pageWritten: what page id draws changed (an Agent wrote it), and so the time the index shows for it.
-func (s *Service) pageWritten(id string) {
-	s.pageChanged(id, pageContent)
-	s.pageChanged(pagesIndex, indexTime)
+func (c *Component) pageWritten(id string) {
+	c.PageChanged(id, PageContent)
+	c.PageChanged(PagesIndex, indexTime)
 }
 
 // pageReadingChanged: a watch reading landed on page p; invalidate the page, the index glance and its Overview card.
-func (s *Service) pageReadingChanged(p *db.AssistantPageRow) {
+func (c *Component) pageReadingChanged(p *db.AssistantPageRow) {
 	if p == nil {
 		return
 	}
-	s.pageChanged(p.ID, pageContent)
-	s.pageChanged(pagesIndex, pageContent)
+	c.PageChanged(p.ID, PageContent)
+	c.PageChanged(PagesIndex, PageContent)
 	if len(p.Watch) > 0 && p.OnOverview {
-		s.pageChanged(overviewCardID(p.ID), pageContent)
+		c.PageChanged(OverviewCardID(p.ID), PageContent)
 	}
 }
 
-// pageChanged: ui of the pages changed as c says; the apps are told when its turn comes.
-func (s *Service) pageChanged(ui string, c pageChange) {
+// PageChanged: ui of the pages changed as c says; the apps are told when its turn comes.
+func (s *Component) PageChanged(ui string, c pageChange) {
 	e := &s.pages.events
 	e.mu.Lock()
 	e.queue.add(ui, c, time.Now())
@@ -159,21 +158,21 @@ func (s *Service) pageChanged(ui string, c pageChange) {
 	s.tellPageEvents()
 }
 
-// pagesListChanged: the places changed. The apps read the list again at once, and the index is drawn again.
-func (s *Service) pagesListChanged(ctx context.Context) {
-	s.event(ctx, map[string]any{"type": "assistant_pages"})
-	e := &s.pages.events
+// PagesListChanged: the places changed. The apps read the list again at once, and the index is drawn again.
+func (c *Component) PagesListChanged(ctx context.Context) {
+	c.host.Event(ctx, map[string]any{"type": "assistant_pages"})
+	e := &c.pages.events
 	e.mu.Lock()
 	now := time.Now()
 	e.queue.count(now)
-	e.queue.add(pagesIndex, indexList, now)
+	e.queue.add(PagesIndex, indexList, now)
 	e.mu.Unlock()
-	s.tellPageEvents()
+	c.tellPageEvents()
 }
 
 // tellPageEvents tells the apps the invalidations due now and sets the timer for the next.
-func (s *Service) tellPageEvents() {
-	e := &s.pages.events
+func (c *Component) tellPageEvents() {
+	e := &c.pages.events
 	e.mu.Lock()
 	now := time.Now()
 	uis, next := e.queue.due(now)
@@ -186,7 +185,7 @@ func (s *Service) tellPageEvents() {
 			e.mu.Lock()
 			e.timer, e.timerAt = nil, time.Time{}
 			e.mu.Unlock()
-			s.tellPageEvents()
+			c.tellPageEvents()
 		})
 	}
 	e.mu.Unlock()
@@ -196,7 +195,7 @@ func (s *Service) tellPageEvents() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, ui := range uis {
-		s.event(ctx, map[string]any{"type": "extension_ui", "extension": extmgr.PagesExtension, "id": ui, "invalidate": true})
+		c.host.Event(ctx, map[string]any{"type": "extension_ui", "extension": extmgr.PagesExtension, "id": ui, "invalidate": true})
 	}
 }
 
@@ -207,49 +206,10 @@ func pagesNavKey(ui string) string { return "p:" + extmgr.PagesExtension + "/" +
 // shown (and takes them out of hidden), and tells the apps: the owner's keep or pin asked for them in the sidebar, and
 // the web keeps an extension's page past its first few in the list only when shown says so (web/src/lib/sidebar-pages.ts
 // EXTENSION_CAP). Keys there already change nothing; the owner's later arrangement is theirs.
-func (s *Service) showPagesInSidebar(ctx context.Context, id string) error {
-	keys := []string{pagesNavKey(pagesIndex)}
+func (c *Component) showPagesInSidebar(ctx context.Context, id string) error {
+	keys := []string{pagesNavKey(PagesIndex)}
 	if id != "" {
 		keys = append(keys, pagesNavKey(id))
 	}
-	st := s.store()
-	if st == nil {
-		return errors.New("the sidebar's arrangement needs a database")
-	}
-	s.navMu.Lock()
-	defer s.navMu.Unlock()
-	var n navigation
-	if _, err := st.Setting(ctx, navigationKey, &n); err != nil {
-		return err
-	}
-	pages := sidebarPages{Order: []string{}, Shown: []string{}, Hidden: []string{}}
-	if n.Pages != nil {
-		pages = *n.Pages
-	}
-	shown := slices.Clone(pages.Shown)
-	for _, k := range keys {
-		if !slices.Contains(shown, k) {
-			shown = append(shown, k)
-		}
-	}
-	hidden := slices.DeleteFunc(slices.Clone(pages.Hidden), func(k string) bool { return slices.Contains(keys, k) })
-	if len(shown) == len(pages.Shown) && len(hidden) == len(pages.Hidden) {
-		return nil
-	}
-	pages.Shown, pages.Hidden = shown, hidden
-	if pages.Order == nil {
-		pages.Order = []string{}
-	}
-	if pages.Hidden == nil {
-		pages.Hidden = []string{}
-	}
-	if err := pages.check(); err != nil {
-		return err
-	}
-	n.Pages = &pages
-	if err := st.PutSetting(ctx, navigationKey, n); err != nil {
-		return err
-	}
-	s.event(ctx, map[string]any{"type": "navigation", "pages": n.Pages})
-	return nil
+	return c.host.ShowInSidebar(ctx, keys)
 }

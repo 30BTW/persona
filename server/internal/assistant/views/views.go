@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"container/list"
@@ -20,10 +20,10 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-const feedView = "view"
+const FeedView = "view"
 
-// viewStore is kept separate so older test stores fail closed instead of creating non-durable cards.
-type viewStore interface {
+// ViewStore is kept separate so older test stores fail closed instead of creating non-durable cards.
+type ViewStore interface {
 	CreateAssistantView(context.Context, db.AssistantViewRow, db.FeedRow) error
 	AssistantView(context.Context, string, string) (*db.AssistantViewRow, error)
 	AssistantViews(context.Context, string) ([]db.AssistantViewRow, error)
@@ -35,15 +35,15 @@ type viewNotifications struct {
 	pending map[string]wire.AssistantView
 }
 
-func (s *Service) viewsStore() (viewStore, error) {
-	st, ok := s.store().(viewStore)
+func (c *Component) ViewsStore() (ViewStore, error) {
+	st, ok := c.host.Store().(ViewStore)
 	if !ok {
 		return nil, errors.New("live views require a durable database")
 	}
 	return st, nil
 }
 
-func storedView(row db.AssistantViewRow) (wire.AssistantView, error) {
+func StoredView(row db.AssistantViewRow) (wire.AssistantView, error) {
 	var v wire.View
 	if err := json.Unmarshal(row.View, &v); err != nil {
 		return wire.AssistantView{}, err
@@ -51,14 +51,14 @@ func storedView(row db.AssistantViewRow) (wire.AssistantView, error) {
 	return wire.AssistantView{ID: row.ID, Conversation: row.Conversation, Version: row.Version, View: v, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Pin: wire.AssistantViewPin(row.Pin), Sensitivity: visualanswers.ClassifyViewSensitivityForView(&v)}, nil
 }
 
-func (s *Service) toolView(ctx context.Context, machine, conversation, name string, raw json.RawMessage) (string, error) {
+func (c *Component) ToolView(ctx context.Context, machine, conversation, name string, raw json.RawMessage) (string, error) {
 	if machine == "" || conversation == "" {
 		return "", errors.New("forbidden: view tools require the calling assistant conversation")
 	}
-	if session, ok := s.session(ctx, machine, conversation); !ok || !session.Assistant {
+	if session, ok := c.host.Session(ctx, machine, conversation); !ok || !session.Assistant {
 		return "", errors.New("forbidden: only assistant conversations may create or update views")
 	}
-	st, err := s.viewsStore()
+	st, err := c.ViewsStore()
 	if err != nil {
 		return "", err
 	}
@@ -75,7 +75,7 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 		if err != nil {
 			return "", fmt.Errorf("invalid view: %w", err)
 		}
-		out, err := s.showView(ctx, st, machine, conversation, "view_"+randomHex(8), v, db.AssistantViewPinNone)
+		out, err := c.ShowView(ctx, st, machine, conversation, "view_"+randomHex(8), v, db.AssistantViewPinNone)
 		if err != nil {
 			return "", err
 		}
@@ -98,18 +98,18 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 		return "", errors.New("forbidden: this card was created by an assistant conversation on another machine")
 	}
 	if name == "view_get" {
-		out, err := storedView(*row)
+		out, err := StoredView(*row)
 		if err != nil {
 			return "", err
 		}
 		actions := []wire.ViewAction{}
-		if actionStore, ok := st.(viewActionStore); ok {
+		if actionStore, ok := st.(ViewActionStore); ok {
 			a, err := actionStore.AssistantViewAction(ctx, conversation, in.ID)
 			if err != nil {
 				return "", err
 			}
 			if a != nil {
-				actions = append(actions, wireViewAction(*a))
+				actions = append(actions, WireViewAction(*a))
 			}
 		}
 		return assistantwire.ToolJSON(struct {
@@ -117,7 +117,7 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 			Actions []wire.ViewAction `json:"actions"`
 		}{AssistantView: out, Actions: actions})
 	}
-	if s.pageOffer(ctx, in.ID) {
+	if c.pageOffer(ctx, in.ID) {
 		return "", errors.New("forbidden: this card offers a dashboard draft; change the draft with page update")
 	}
 	v, err := wire.ParseAssistantView(in.View)
@@ -139,17 +139,17 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 	if err != nil {
 		return "", err
 	}
-	out, err := storedView(*updated)
+	out, err := StoredView(*updated)
 	if err != nil {
 		return "", err
 	}
-	s.viewChanged(out)
+	c.ViewChanged(out)
 	return assistantwire.ToolJSON(map[string]any{"version": out.Version})
 }
 
 // Persist first; only notifications are coalesced. A restart loses no card contents or feed positions.
-func (s *Service) viewChanged(v wire.AssistantView) {
-	b := &s.viewEvents
+func (c *Component) ViewChanged(v wire.AssistantView) {
+	b := &c.viewEvents
 	b.mu.Lock()
 	if b.pending == nil {
 		b.pending = map[string]wire.AssistantView{}
@@ -170,7 +170,7 @@ func (s *Service) viewChanged(v wire.AssistantView) {
 		b.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		s.conversationEvent(ctx, latest.Conversation, assistantwire.AssistantViewEvent{
+		c.host.ConversationEvent(ctx, latest.Conversation, assistantwire.AssistantViewEvent{
 			Conversation: wireids.ConversationID(latest.Conversation), Type: assistantwire.AssistantViewChanged, View: latest})
 	})
 }
@@ -294,17 +294,17 @@ func allMatch(cards map[string]viewMemoCard, keys []db.AssistantViewKey) bool {
 
 // encodedView is the card as the feed snapshot carries it.
 func encodedView(row db.AssistantViewRow) (json.RawMessage, error) {
-	v, err := storedView(row)
+	v, err := StoredView(row)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(v)
 }
 
-// conversationViews is the feed's views snapshot: every live card of the conversation by id, encoded as
+// ConversationViews is the feed's views snapshot: every live card of the conversation by id, encoded as
 // wire.AssistantView. A card that does not decode fails the request and is never cached.
-func (s *Service) conversationViews(ctx context.Context, conversation string) (map[string]json.RawMessage, error) {
-	st, err := s.viewsStore()
+func (c *Component) ConversationViews(ctx context.Context, conversation string) (map[string]json.RawMessage, error) {
+	st, err := c.ViewsStore()
 	if err != nil {
 		return map[string]json.RawMessage{}, nil
 	}
@@ -327,7 +327,7 @@ func (s *Service) conversationViews(ctx context.Context, conversation string) (m
 		return nil, err
 	}
 	out := make(map[string]json.RawMessage, len(keys))
-	missing := s.viewMemo.reuse(conversation, keys, out)
+	missing := c.viewMemo.reuse(conversation, keys, out)
 	var read map[string]viewMemoCard
 	if len(missing) > 0 {
 		rows, err := keyed.AssistantViewsByID(ctx, conversation, missing)
@@ -344,6 +344,6 @@ func (s *Service) conversationViews(ctx context.Context, conversation string) (m
 			read[row.ID] = viewMemoCard{version: row.Version, xmin: row.Xmin, raw: raw}
 		}
 	}
-	s.viewMemo.keep(conversation, keys, read)
+	c.viewMemo.keep(conversation, keys, read)
 	return out, nil
 }

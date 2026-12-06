@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"context"
@@ -13,12 +13,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -32,9 +32,9 @@ import (
 //     never wait on the model and rewind / in-place edits invalidate automatically.
 
 const (
-	timelineImportancePromptVer     = 2
+	TimelineImportancePromptVer     = 2
 	timelineImportanceBackfillMax   = 40
-	timelineImportanceBatchSize     = 8
+	TimelineImportanceBatchSize     = 8
 	timelineImportanceMaxParallel   = 2
 	timelineImportanceCallTimeout   = 20 * time.Second
 	timelineImportanceMaxRetries    = 2
@@ -43,8 +43,6 @@ const (
 	timelineImportanceCooldown      = 2 * time.Minute
 	timelineImportanceSingleMax     = 256
 	timelineImportanceBatchMax      = 768
-	timelineImportanceReadPages     = 10
-	timelineImportanceReadLimit     = 200
 	timelineImportanceEventDelay    = time.Second
 	timelineImportanceSkippedMaxSes = 512
 
@@ -100,34 +98,11 @@ type timelineHighlightsNotifications struct {
 	pending map[string]bool
 }
 
-func (s *Service) timelineImportanceModel() timelineImportanceChatModel {
-	if s.timelineImportanceChat != nil {
-		return s.timelineImportanceChat
+func (c *Component) timelineImportanceModel() timelineImportanceChatModel {
+	if c.timelineImportanceChat != nil {
+		return c.timelineImportanceChat
 	}
-	return s.models().PurposeModel(models.PurposeTimelineImportance)
-}
-
-func (s *Service) timelineHighlightsEnabled(ctx context.Context) bool {
-	v, _ := s.settingsLastGood(ctx)
-	return v.timelineHighlightsOn()
-}
-
-func (s *Service) isTimelineImportanceEligible(ctx context.Context, machine, sid string) bool {
-	if machine == "" || sid == "" {
-		return false
-	}
-	if sess, ok := s.decoratedSession(machine, sid); ok {
-		return sess.Assistant && !sess.Starting
-	}
-	if sess, ok := s.session(ctx, machine, sid); ok {
-		return sess.Assistant && !sess.Starting
-	}
-	if lst, ok := s.store().(logicalConversationStore); ok {
-		if c, err := lst.LogicalConversation(ctx, machine, sid); err == nil && c != nil && !c.Deleted {
-			return true
-		}
-	}
-	return false
+	return c.host.TimelineImportancePurposeModel()
 }
 
 func timelineImportanceWorkerKey(machine wireids.MachineID, session wireids.SessionID) string {
@@ -279,9 +254,9 @@ func mergeTimelineImportanceJobs(prev, next timelineImportanceJob) timelineImpor
 	return out
 }
 
-func (s *Service) enqueueTimelineImportanceJob(job timelineImportanceJob) bool {
+func (c *Component) enqueueTimelineImportanceJob(job timelineImportanceJob) bool {
 	key := timelineImportanceWorkerKey(job.machine, job.session)
-	b := &s.timelineImportanceWorkers
+	b := &c.timelineImportanceWorkers
 	b.mu.Lock()
 	if b.running[key] {
 		if prev, ok := b.dirty[key]; ok {
@@ -301,22 +276,22 @@ func (s *Service) enqueueTimelineImportanceJob(job timelineImportanceJob) bool {
 	b.running[key] = true
 	b.wg.Add(1)
 	b.mu.Unlock()
-	go s.runTimelineImportanceJob(job)
+	go c.runTimelineImportanceJob(job)
 	return true
 }
 
-func (s *Service) runTimelineImportanceJob(job timelineImportanceJob) {
-	defer s.timelineImportanceWorkers.wg.Done()
+func (c *Component) runTimelineImportanceJob(job timelineImportanceJob) {
+	defer c.timelineImportanceWorkers.wg.Done()
 	key := timelineImportanceWorkerKey(job.machine, job.session)
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		if s.timelineImportanceWorkers.acquireSlot(ctx) {
-			s.executeTimelineImportanceJob(ctx, job)
-			s.timelineImportanceWorkers.releaseSlot()
+		if c.timelineImportanceWorkers.acquireSlot(ctx) {
+			c.executeTimelineImportanceJob(ctx, job)
+			c.timelineImportanceWorkers.releaseSlot()
 		}
 		cancel()
 
-		b := &s.timelineImportanceWorkers
+		b := &c.timelineImportanceWorkers
 		b.mu.Lock()
 		next, hasDirty := b.dirty[key]
 		if hasDirty {
@@ -331,24 +306,24 @@ func (s *Service) runTimelineImportanceJob(job timelineImportanceJob) {
 	}
 }
 
-// timelineImportanceTurnSettled runs after an assistant turn finishes and settles.
-func (s *Service) timelineImportanceTurnSettled(ctx context.Context, machine, sid string) {
-	if !s.timelineHighlightsEnabled(ctx) {
+// TimelineImportanceTurnSettled runs after an assistant turn finishes and settles.
+func (c *Component) TimelineImportanceTurnSettled(ctx context.Context, machine, sid string) {
+	if !c.host.TimelineHighlightsEnabled(ctx) {
 		return
 	}
-	if _, durable := s.store().(timelineTurnJudgmentStore); !durable {
+	if _, durable := c.host.Store().(timelineTurnJudgmentStore); !durable {
 		return
 	}
-	sess, ok := s.decoratedSession(machine, sid)
+	sess, ok := c.host.DecoratedSession(machine, sid)
 	if !ok {
-		sess, ok = s.session(ctx, machine, sid)
+		sess, ok = c.host.Session(ctx, machine, sid)
 	}
 	if !ok || !sess.Assistant || sess.Starting || sess.Status == proto.StatusWorking {
 		return
 	}
 	mid, session := wireids.MachineID(machine), wireids.SessionID(sid)
-	s.timelineImportanceWorkers.clearCooldown(mid, session)
-	s.enqueueTimelineImportanceJob(timelineImportanceJob{
+	c.timelineImportanceWorkers.clearCooldown(mid, session)
+	c.enqueueTimelineImportanceJob(timelineImportanceJob{
 		machine: mid,
 		session: session,
 	})
@@ -356,33 +331,33 @@ func (s *Service) timelineImportanceTurnSettled(ctx context.Context, machine, si
 
 // maybeEnqueueTimelineBackfill schedules async batched judgment for up to the most recent 40 unjudged turns.
 // Returns true if backfill is currently active (already running or just enqueued).
-func (s *Service) maybeEnqueueTimelineBackfill(ctx context.Context, machine, sid, history string, missing []proto.UserInputItemID) bool {
-	if len(missing) == 0 || history == "" || !s.timelineHighlightsEnabled(ctx) {
+func (c *Component) maybeEnqueueTimelineBackfill(ctx context.Context, machine, sid, history string, missing []proto.UserInputItemID) bool {
+	if len(missing) == 0 || history == "" || !c.host.TimelineHighlightsEnabled(ctx) {
 		return false
 	}
-	if _, durable := s.store().(timelineTurnJudgmentStore); !durable {
+	if _, durable := c.host.Store().(timelineTurnJudgmentStore); !durable {
 		return false
 	}
-	if !s.isTimelineImportanceEligible(ctx, machine, sid) {
+	if !c.host.IsTimelineImportanceEligible(ctx, machine, sid) {
 		return false
 	}
 	mid, session := wireids.MachineID(machine), wireids.SessionID(sid)
-	if s.timelineImportanceWorkers.isRunning(mid, session) {
+	if c.timelineImportanceWorkers.isRunning(mid, session) {
 		return true
 	}
-	if s.timelineImportanceWorkers.inCooldown(mid, session, time.Now()) {
+	if c.timelineImportanceWorkers.inCooldown(mid, session, time.Now()) {
 		return false
 	}
 	// Quick check: do not advertise pending backfill when no model is configured (unless a test chat hook is set).
-	if s.timelineImportanceChat == nil {
-		if _, err := s.models().ModelFingerprint(ctx, models.PurposeTimelineImportance); modelUnconfigured(err) {
+	if c.timelineImportanceChat == nil {
+		if _, err := c.host.TimelineImportanceFingerprint(ctx); ai.IsNotConfigured(err) {
 			return false
 		}
 	}
 	if len(missing) > timelineImportanceBackfillMax {
 		missing = missing[len(missing)-timelineImportanceBackfillMax:]
 	}
-	return s.enqueueTimelineImportanceJob(timelineImportanceJob{
+	return c.enqueueTimelineImportanceJob(timelineImportanceJob{
 		machine:     mid,
 		session:     session,
 		wantHistory: history,
@@ -391,42 +366,42 @@ func (s *Service) maybeEnqueueTimelineBackfill(ctx context.Context, machine, sid
 	})
 }
 
-func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timelineImportanceJob) {
-	jst, ok := s.store().(timelineTurnJudgmentStore)
-	if !ok || !s.timelineHighlightsEnabled(ctx) {
+func (c *Component) executeTimelineImportanceJob(ctx context.Context, job timelineImportanceJob) {
+	jst, ok := c.host.Store().(timelineTurnJudgmentStore)
+	if !ok || !c.host.TimelineHighlightsEnabled(ctx) {
 		return
 	}
-	s.maybePruneTimelineJudgments(ctx, jst)
+	c.maybePruneTimelineJudgments(ctx, jst)
 
 	wantTail := 3
 	if job.backfill {
 		wantTail = timelineImportanceBackfillMax + 4
 	}
-	history, items, ok := s.readTimelineImportanceItems(ctx, string(job.machine), string(job.session), job.wantHistory, wantTail, !job.backfill)
+	history, items, ok := c.host.ReadTimelineImportanceItems(ctx, string(job.machine), string(job.session), job.wantHistory, wantTail, !job.backfill)
 	if !ok || history == "" || len(items) == 0 {
 		if job.backfill {
-			s.timelineImportanceWorkers.noteFailure(job.machine, job.session, time.Now())
+			c.timelineImportanceWorkers.noteFailure(job.machine, job.session, time.Now())
 		}
 		return
 	}
 	turns := extractTimelineImportanceTurns(items)
 	if len(turns) == 0 {
 		if job.backfill {
-			if s.timelineImportanceWorkers.markSkipped(job.machine, job.session, history, job.missingIDs) {
-				s.timelineHighlightsChanged(string(job.session))
+			if c.timelineImportanceWorkers.markSkipped(job.machine, job.session, history, job.missingIDs) {
+				c.timelineHighlightsChanged(string(job.session))
 			}
 		}
 		return
 	}
 	cached, err := jst.TimelineTurnJudgments(ctx, job.machine, job.session, history)
 	if err != nil {
-		s.logf("timeline importance: read cache %s: %v", short(string(job.session)), err)
+		c.host.Logf("timeline importance: read cache %s: %v", textfmt.Short(string(job.session)), err)
 		return
 	}
 	modelFP := ""
-	if s.timelineImportanceChat == nil {
-		fp, err := s.models().ModelFingerprint(ctx, models.PurposeTimelineImportance)
-		if modelUnconfigured(err) {
+	if c.timelineImportanceChat == nil {
+		fp, err := c.host.TimelineImportanceFingerprint(ctx)
+		if ai.IsNotConfigured(err) {
 			return
 		}
 		if err == nil {
@@ -437,14 +412,14 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 	if !job.backfill {
 		latestIdx := len(turns) - 1
 		latest := turns[latestIdx]
-		s.timelineImportanceWorkers.unskipItem(job.machine, job.session, history, latest.item)
-		if existing, hit := cached[latest.item]; hit && existing.PromptVersion == timelineImportancePromptVer && existing.ContentHash == latest.hash {
+		c.timelineImportanceWorkers.unskipItem(job.machine, job.session, history, latest.item)
+		if existing, hit := cached[latest.item]; hit && existing.PromptVersion == TimelineImportancePromptVer && existing.ContentHash == latest.hash {
 			return
 		}
 		prev := buildTimelinePrevSummary(turns, latestIdx, cached)
-		marks, reason, err := s.judgeTimelineTurnSingle(ctx, latest, prev)
+		marks, reason, err := c.judgeTimelineTurnSingle(ctx, latest, prev)
 		if err != nil {
-			s.handleTimelineImportanceErr(job.machine, job.session, err)
+			c.handleTimelineImportanceErr(job.machine, job.session, err)
 			return
 		}
 		row := db.TimelineTurnJudgment{
@@ -454,20 +429,20 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 			ItemID:        latest.item,
 			Seq:           latest.seq,
 			ContentHash:   latest.hash,
-			PromptVersion: timelineImportancePromptVer,
+			PromptVersion: TimelineImportancePromptVer,
 			ModelFP:       modelFP,
 			Marks:         marks,
 			Reason:        reason,
 			JudgedAt:      time.Now().UTC(),
 		}
 		if err := jst.UpsertTimelineTurnJudgments(context.WithoutCancel(ctx), []db.TimelineTurnJudgment{row}); err != nil {
-			s.logf("timeline importance: store %s: %v", short(string(job.session)), err)
+			c.host.Logf("timeline importance: store %s: %v", textfmt.Short(string(job.session)), err)
 			return
 		}
-		s.timelineImportanceWorkers.clearCooldown(job.machine, job.session)
+		c.timelineImportanceWorkers.clearCooldown(job.machine, job.session)
 		prevHad := len(cached[latest.item].Marks) > 0
 		if len(marks) > 0 || prevHad {
-			s.timelineHighlightsChanged(string(job.session))
+			c.timelineHighlightsChanged(string(job.session))
 		}
 		return
 	}
@@ -484,26 +459,26 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 		if len(wanted) > 0 && !wanted[t.item] {
 			continue
 		}
-		if existing, hit := cached[t.item]; hit && existing.PromptVersion == timelineImportancePromptVer && existing.ContentHash == t.hash {
+		if existing, hit := cached[t.item]; hit && existing.PromptVersion == TimelineImportancePromptVer && existing.ContentHash == t.hash {
 			continue
 		}
 		todo = append(todo, i)
 	}
 	wroteAny := false
 	var batchErr error
-	for off := 0; off < len(todo); off += timelineImportanceBatchSize {
-		end := min(off+timelineImportanceBatchSize, len(todo))
+	for off := 0; off < len(todo); off += TimelineImportanceBatchSize {
+		end := min(off+TimelineImportanceBatchSize, len(todo))
 		batchIdxs := todo[off:end]
-		rows, err := s.judgeTimelineTurnsBatch(ctx, job.machine, job.session, history, modelFP, turns, batchIdxs, cached)
+		rows, err := c.judgeTimelineTurnsBatch(ctx, job.machine, job.session, history, modelFP, turns, batchIdxs, cached)
 		if err != nil {
 			batchErr = err
-			s.handleTimelineImportanceErr(job.machine, job.session, err)
+			c.handleTimelineImportanceErr(job.machine, job.session, err)
 			break
 		}
 		if len(rows) > 0 {
 			if err := jst.UpsertTimelineTurnJudgments(context.WithoutCancel(ctx), rows); err != nil {
 				batchErr = err
-				s.logf("timeline importance: store batch %s: %v", short(string(job.session)), err)
+				c.host.Logf("timeline importance: store batch %s: %v", textfmt.Short(string(job.session)), err)
 				break
 			}
 			for _, r := range rows {
@@ -519,35 +494,35 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 		// highlights=1 reads do not re-enqueue backfill in an infinite refresh loop.
 		var unresolved []proto.UserInputItemID
 		for _, id := range job.missingIDs {
-			if existing, hit := cached[id]; !hit || existing.PromptVersion != timelineImportancePromptVer {
+			if existing, hit := cached[id]; !hit || existing.PromptVersion != TimelineImportancePromptVer {
 				unresolved = append(unresolved, id)
 			}
 		}
-		newlySkipped = s.timelineImportanceWorkers.markSkipped(job.machine, job.session, history, unresolved)
+		newlySkipped = c.timelineImportanceWorkers.markSkipped(job.machine, job.session, history, unresolved)
 	}
 	if wroteAny {
-		s.timelineImportanceWorkers.clearCooldown(job.machine, job.session)
-		s.timelineHighlightsChanged(string(job.session))
+		c.timelineImportanceWorkers.clearCooldown(job.machine, job.session)
+		c.timelineHighlightsChanged(string(job.session))
 	} else if newlySkipped {
 		// Broadcast once so clients holding highlights_pending=true refresh and clear the pending indicator.
-		s.timelineHighlightsChanged(string(job.session))
+		c.timelineHighlightsChanged(string(job.session))
 	}
 }
 
-func (s *Service) handleTimelineImportanceErr(machine wireids.MachineID, session wireids.SessionID, err error) {
-	if modelUnconfigured(err) || errors.Is(err, context.Canceled) {
+func (c *Component) handleTimelineImportanceErr(machine wireids.MachineID, session wireids.SessionID, err error) {
+	if ai.IsNotConfigured(err) || errors.Is(err, context.Canceled) {
 		return
 	}
-	s.timelineImportanceWorkers.noteFailure(machine, session, time.Now())
-	if paused, _ := modelPaused(err); paused {
+	c.timelineImportanceWorkers.noteFailure(machine, session, time.Now())
+	if paused, _ := c.host.ModelPaused(err); paused {
 		return
 	}
-	s.logf("timeline importance %s: %s", short(string(session)), infoTagFailure(err))
+	c.host.Logf("timeline importance %s: %s", textfmt.Short(string(session)), c.host.InfoTagFailure(err))
 }
 
-func (s *Service) maybePruneTimelineJudgments(ctx context.Context, jst timelineTurnJudgmentStore) {
+func (c *Component) maybePruneTimelineJudgments(ctx context.Context, jst timelineTurnJudgmentStore) {
 	now := time.Now().UTC()
-	b := &s.timelineImportanceWorkers
+	b := &c.timelineImportanceWorkers
 	b.mu.Lock()
 	if !b.lastPrune.IsZero() && now.Sub(b.lastPrune) < timelineImportancePruneEvery {
 		b.mu.Unlock()
@@ -559,16 +534,16 @@ func (s *Service) maybePruneTimelineJudgments(ctx context.Context, jst timelineT
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if _, err := jst.PruneTimelineTurnJudgments(pctx, now.Add(-timelineImportanceRetention)); err != nil {
-		s.logf("timeline importance: prune: %v", err)
+		c.host.Logf("timeline importance: prune: %v", err)
 	}
 }
 
 // timelineHighlightsChanged broadcasts a coalesced invalidation event after judgments persist.
-func (s *Service) timelineHighlightsChanged(session string) {
+func (c *Component) timelineHighlightsChanged(session string) {
 	if session == "" {
 		return
 	}
-	b := &s.timelineImportanceEvents
+	b := &c.timelineImportanceEvents
 	b.mu.Lock()
 	if b.pending == nil {
 		b.pending = map[string]bool{}
@@ -585,152 +560,11 @@ func (s *Service) timelineHighlightsChanged(session string) {
 		b.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		s.conversationEvent(ctx, session, assistantwire.TimelineHighlightsEvent{
+		c.host.ConversationEvent(ctx, session, assistantwire.TimelineHighlightsEvent{
 			Type:         assistantwire.TimelineHighlightsChanged,
 			Conversation: wireids.ConversationID(session),
 		})
 	})
-}
-
-type timelineLiveItemsParams struct {
-	Session    wireids.SessionID `json:"session_id"`
-	Turns      int               `json:"turns"`
-	LazyImages bool              `json:"lazy_images"`
-}
-
-type timelineLiveItemsReply struct {
-	History string       `json:"history"`
-	Items   []proto.Item `json:"items"`
-}
-
-func (s *Service) readTimelineImportanceItems(ctx context.Context, machine, sid, wantHistory string, wantTurns int, allowLiveFallback bool) (string, []proto.Item, bool) {
-	if lst, ok := s.store().(logicalConversationStore); ok {
-		if c, err := lst.LogicalConversation(ctx, machine, sid); err == nil && c != nil && !c.Deleted && len(visibleSegments(c)) > 0 {
-			if wantHistory != "" && c.History != wantHistory {
-				return "", nil, false
-			}
-			items, ok := s.readLogicalTailItems(ctx, lst, c, wantTurns)
-			if ok && len(items) > 0 {
-				return c.History, items, true
-			}
-		}
-	}
-	if st := s.historyDB(ctx); st != nil {
-		if h, err := st.ConversationHistory(ctx, machine, sid); err == nil && h != nil && h.History != "" && h.TailSeq != nil && *h.TailSeq > 0 {
-			if wantHistory != "" && h.History != wantHistory {
-				return "", nil, false
-			}
-			items, ok := readPhysicalTailItems(ctx, st, h.MachineID, h.SessionID, h.History, *h.TailSeq, wantTurns)
-			if ok && len(items) > 0 {
-				return h.History, items, true
-			}
-		}
-	}
-	if !allowLiveFallback {
-		return "", nil, false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	var res timelineLiveItemsReply
-	if err := s.call(cctx, machine, DeviceSessionItems, timelineLiveItemsParams{
-		Session:    wireids.SessionID(sid),
-		Turns:      max(wantTurns, 3),
-		LazyImages: true,
-	}, &res); err != nil {
-		return "", nil, false
-	}
-	if res.History == "" || (wantHistory != "" && res.History != wantHistory) {
-		return "", nil, false
-	}
-	return res.History, res.Items, len(res.Items) > 0
-}
-
-func (s *Service) readLogicalTailItems(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, wantTurns int) ([]proto.Item, bool) {
-	var chunks [][]proto.Item
-	var before *int
-	turnsSeen := 0
-	for pageIdx := 0; pageIdx < timelineImportanceReadPages; pageIdx++ {
-		page, err := s.logicalHistoryPage(ctx, st, c, historyParams{
-			SessionID:  c.SessionID,
-			Before:     before,
-			Limit:      timelineImportanceReadLimit,
-			LazyImages: true,
-		})
-		if err != nil || len(page.Items) == 0 {
-			break
-		}
-		chunks = append(chunks, page.Items)
-		turnsSeen += countGenuineUserTurns(page.Items)
-		if page.HasMore == nil || !*page.HasMore || turnsSeen >= wantTurns {
-			break
-		}
-		firstSeq := page.Items[0].Seq
-		if firstSeq <= 1 || (before != nil && firstSeq >= *before) {
-			break
-		}
-		next := firstSeq
-		before = &next
-	}
-	if len(chunks) == 0 {
-		return nil, false
-	}
-	slices.Reverse(chunks)
-	total := 0
-	for _, ch := range chunks {
-		total += len(ch)
-	}
-	all := make([]proto.Item, 0, total)
-	for _, ch := range chunks {
-		all = append(all, ch...)
-	}
-	return all, true
-}
-
-func readPhysicalTailItems(ctx context.Context, st conversationHistoryStore, machine, sid, history string, tailSeq, wantTurns int) ([]proto.Item, bool) {
-	var chunks [][]proto.Item
-	through := tailSeq
-	turnsSeen := 0
-	for pageIdx := 0; pageIdx < timelineImportanceReadPages && through > 0; pageIdx++ {
-		rows, err := st.ConversationItems(ctx, machine, sid, history, 0, through, timelineImportanceReadLimit, true)
-		if err != nil || len(rows) == 0 {
-			break
-		}
-		chunk := make([]proto.Item, 0, len(rows))
-		for _, row := range rows {
-			chunk = append(chunk, row.Item)
-		}
-		chunks = append(chunks, chunk)
-		turnsSeen += countGenuineUserTurns(chunk)
-		firstSeq := chunk[0].Seq
-		if len(rows) < timelineImportanceReadLimit || firstSeq <= 1 || turnsSeen >= wantTurns {
-			break
-		}
-		through = firstSeq - 1
-	}
-	if len(chunks) == 0 {
-		return nil, false
-	}
-	slices.Reverse(chunks)
-	total := 0
-	for _, ch := range chunks {
-		total += len(ch)
-	}
-	all := make([]proto.Item, 0, total)
-	for _, ch := range chunks {
-		all = append(all, ch...)
-	}
-	return all, true
-}
-
-func countGenuineUserTurns(items []proto.Item) int {
-	positions := transcript.UserInputPositionsWithHighlights(items, true, nil, nil)
-	n := 0
-	for _, p := range positions {
-		if p.Origin == "" {
-			n++
-		}
-	}
-	return n
 }
 
 type timelineTurnMaterial struct {
@@ -918,18 +752,18 @@ type timelineBatchTurnInput struct {
 	Card   string                `json:"card,omitempty"`
 }
 
-type timelineBatchInput struct {
+type TimelineBatchInput struct {
 	Turns []timelineBatchTurnInput `json:"turns"`
 }
 
-type timelineBatchItemOutput struct {
+type TimelineBatchItemOutput struct {
 	Turn   proto.UserInputItemID `json:"id"`
 	Marks  []string              `json:"marks"`
 	Reason string                `json:"reason"`
 }
 
-type timelineBatchOutput struct {
-	Results []timelineBatchItemOutput `json:"results"`
+type TimelineBatchOutput struct {
+	Results []TimelineBatchItemOutput `json:"results"`
 }
 
 func renderTimelineSinglePrompt(turn timelineTurnMaterial, prev []string) (string, string, error) {
@@ -957,7 +791,7 @@ func renderTimelineBatchPrompt(turns []timelineTurnMaterial, idxs []int, cached 
 			Card:   t.card,
 		})
 	}
-	payload, err := json.Marshal(timelineBatchInput{Turns: batch})
+	payload, err := json.Marshal(TimelineBatchInput{Turns: batch})
 	if err != nil {
 		return "", "", err
 	}
@@ -981,19 +815,19 @@ func parseTimelineSingleResponse(raw string) ([]string, string, error) {
 	return marks, reason, nil
 }
 
-func parseTimelineBatchResponse(raw string, known map[proto.UserInputItemID]bool) (map[proto.UserInputItemID]timelineBatchItemOutput, error) {
+func parseTimelineBatchResponse(raw string, known map[proto.UserInputItemID]bool) (map[proto.UserInputItemID]TimelineBatchItemOutput, error) {
 	obj, err := ai.FirstObject(raw)
 	if err != nil {
 		return nil, err
 	}
-	var out timelineBatchOutput
+	var out TimelineBatchOutput
 	if err := json.Unmarshal([]byte(obj), &out); err != nil {
 		return nil, err
 	}
 	if len(out.Results) == 0 {
 		return nil, ai.ErrNoObject
 	}
-	parsed := make(map[proto.UserInputItemID]timelineBatchItemOutput, len(out.Results))
+	parsed := make(map[proto.UserInputItemID]TimelineBatchItemOutput, len(out.Results))
 	for _, item := range out.Results {
 		if known[item.Turn] {
 			parsed[item.Turn] = item
@@ -1002,13 +836,13 @@ func parseTimelineBatchResponse(raw string, known map[proto.UserInputItemID]bool
 	return parsed, nil
 }
 
-func (s *Service) judgeTimelineTurnSingle(ctx context.Context, turn timelineTurnMaterial, prev []string) ([]string, string, error) {
+func (c *Component) judgeTimelineTurnSingle(ctx context.Context, turn timelineTurnMaterial, prev []string) ([]string, string, error) {
 	system, user, err := renderTimelineSinglePrompt(turn, prev)
 	if err != nil {
 		return nil, "", err
 	}
 	var out timelineSingleOutput
-	if err := s.callTimelineImportanceJSON(ctx, system, user, timelineImportanceSingleMax, &out); err != nil {
+	if err := c.callTimelineImportanceJSON(ctx, system, user, timelineImportanceSingleMax, &out); err != nil {
 		return nil, "", err
 	}
 	marks := filterModelImportanceMarks(out.Marks)
@@ -1019,7 +853,7 @@ func (s *Service) judgeTimelineTurnSingle(ctx context.Context, turn timelineTurn
 	return marks, reason, nil
 }
 
-func (s *Service) judgeTimelineTurnsBatch(ctx context.Context, machine wireids.MachineID, session wireids.SessionID, history, modelFP string, turns []timelineTurnMaterial, idxs []int, cached map[proto.UserInputItemID]db.TimelineTurnJudgment) ([]db.TimelineTurnJudgment, error) {
+func (c *Component) judgeTimelineTurnsBatch(ctx context.Context, machine wireids.MachineID, session wireids.SessionID, history, modelFP string, turns []timelineTurnMaterial, idxs []int, cached map[proto.UserInputItemID]db.TimelineTurnJudgment) ([]db.TimelineTurnJudgment, error) {
 	known := make(map[proto.UserInputItemID]bool, len(idxs))
 	for _, idx := range idxs {
 		known[turns[idx].item] = true
@@ -1028,14 +862,14 @@ func (s *Service) judgeTimelineTurnsBatch(ctx context.Context, machine wireids.M
 	if err != nil {
 		return nil, err
 	}
-	var out timelineBatchOutput
-	if err := s.callTimelineImportanceJSON(ctx, system, user, timelineImportanceBatchMax, &out); err != nil {
+	var out TimelineBatchOutput
+	if err := c.callTimelineImportanceJSON(ctx, system, user, timelineImportanceBatchMax, &out); err != nil {
 		return nil, err
 	}
 	if len(out.Results) == 0 {
 		return nil, ai.ErrNoObject
 	}
-	parsed := make(map[proto.UserInputItemID]timelineBatchItemOutput, len(out.Results))
+	parsed := make(map[proto.UserInputItemID]TimelineBatchItemOutput, len(out.Results))
 	for _, item := range out.Results {
 		if known[item.Turn] {
 			parsed[item.Turn] = item
@@ -1061,7 +895,7 @@ func (s *Service) judgeTimelineTurnsBatch(ctx context.Context, machine wireids.M
 			ItemID:        t.item,
 			Seq:           t.seq,
 			ContentHash:   t.hash,
-			PromptVersion: timelineImportancePromptVer,
+			PromptVersion: TimelineImportancePromptVer,
 			ModelFP:       modelFP,
 			Marks:         marks,
 			Reason:        reason,
@@ -1071,8 +905,8 @@ func (s *Service) judgeTimelineTurnsBatch(ctx context.Context, machine wireids.M
 	return rows, nil
 }
 
-func (s *Service) callTimelineImportanceJSON(ctx context.Context, system, user string, maxTokens int, out any) error {
-	model := s.timelineImportanceModel()
+func (c *Component) callTimelineImportanceJSON(ctx context.Context, system, user string, maxTokens int, out any) error {
+	model := c.timelineImportanceModel()
 	room := maxTokens
 	var lastErr error
 	for attempt := 0; attempt <= timelineImportanceMaxRetries; attempt++ {
@@ -1087,10 +921,10 @@ func (s *Service) callTimelineImportanceJSON(ctx context.Context, system, user s
 		cancel()
 		if err != nil {
 			lastErr = err
-			if modelUnconfigured(err) || errors.Is(err, ai.ErrRefused) || ctx.Err() != nil {
+			if ai.IsNotConfigured(err) || errors.Is(err, ai.ErrRefused) || ctx.Err() != nil {
 				return err
 			}
-			if paused, _ := modelPaused(err); paused {
+			if paused, _ := c.host.ModelPaused(err); paused {
 				return err
 			}
 			if !ai.Transient(err) {

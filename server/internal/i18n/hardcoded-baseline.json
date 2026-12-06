@@ -48,7 +48,7 @@
   "internal/assistant/todo_titles.go": 9,
   "internal/assistant/tools.go": 13,
   "internal/assistant/tools_apps.go": 3,
-  "internal/assistant/view_actions.go": 2,
+  "internal/assistant/views/view_actions.go": 2,
   "internal/assistant/workspace_board_settings.go": 4,
   "internal/assistantwire/handler.go": 1,
   "internal/assistantwire/inbox.go": 4,

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -32,7 +33,7 @@ func TestViewsPersistAcrossAssistantRestart(t *testing.T) {
 	conversation := f.sessions["server"][0].SessionID
 	f.mu.Unlock()
 	s := newServiceOn(t, f, database)
-	out, err := s.toolView(ctx, "server", conversation, "view_show", json.RawMessage(`{"view":{"fallback":"Before","sections":[]}}`))
+	out, err := s.viewsComp().ToolView(ctx, "server", conversation, "view_show", json.RawMessage(`{"view":{"fallback":"Before","sections":[]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,24 +42,24 @@ func TestViewsPersistAcrossAssistantRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	update := json.RawMessage(`{"id":"` + made.ID + `","view":{"fallback":"After","sections":[]}}`)
-	if _, err := s.toolView(ctx, "server", conversation, "view_update", update); err != nil {
+	if _, err := s.viewsComp().ToolView(ctx, "server", conversation, "view_update", update); err != nil {
 		t.Fatal(err)
 	}
 	resumed := newServiceOn(t, f, database)
-	got, err := resumed.toolView(ctx, "server", conversation, "view_get", json.RawMessage(`{"id":"`+made.ID+`"}`))
+	got, err := resumed.viewsComp().ToolView(ctx, "server", conversation, "view_get", json.RawMessage(`{"id":"`+made.ID+`"}`))
 	if err != nil || !strings.Contains(got, `"version":2`) || !strings.Contains(got, `"fallback":"After"`) {
 		t.Fatalf("%s %v", got, err)
 	}
-	views, err := resumed.conversationViews(ctx, conversation)
+	cards, err := resumed.viewsComp().ConversationViews(ctx, conversation)
 	var card wire.AssistantView
 	if err == nil {
-		err = json.Unmarshal(views[made.ID], &card)
+		err = json.Unmarshal(cards[made.ID], &card)
 	}
-	if err != nil || len(views) != 1 || card.Version != 2 {
-		t.Fatalf("%s %v", views[made.ID], err)
+	if err != nil || len(cards) != 1 || card.Version != 2 {
+		t.Fatalf("%s %v", cards[made.ID], err)
 	}
 	items, _, err := resumed.feed(ctx, conversation, time.Time{})
-	if err != nil || len(items) != 1 || items[0].Kind != feedView || items[0].Ref != made.ID {
+	if err != nil || len(items) != 1 || items[0].Kind != views.FeedView || items[0].Ref != made.ID {
 		t.Fatalf("%+v %v", items, err)
 	}
 }
@@ -83,7 +84,7 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 		return newServiceOn(t, f, database)
 	}
 	blue, green := slot(), slot()
-	out, err := blue.toolView(ctx, "server", conversation, "view_show", json.RawMessage(`{"view":{"fallback":"Before","sections":[]}}`))
+	out, err := blue.viewsComp().ToolView(ctx, "server", conversation, "view_show", json.RawMessage(`{"view":{"fallback":"Before","sections":[]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 	}
 	snapshot := func() wire.AssistantView {
 		t.Helper()
-		views, err := blue.conversationViews(ctx, conversation)
+		views, err := blue.viewsComp().ConversationViews(ctx, conversation)
 		var card wire.AssistantView
 		if err == nil {
 			err = json.Unmarshal(views[made.ID], &card)
@@ -104,10 +105,10 @@ func TestViewsSnapshotFollowsAnotherProcess(t *testing.T) {
 		return card
 	}
 	before := snapshot()
-	if before.Version != 1 || before.View.Fallback != "Before" || len(blue.viewMemo.index) != 1 {
-		t.Fatalf("%+v, memo %d", before, len(blue.viewMemo.index))
+	if before.Version != 1 || before.View.Fallback != "Before" || blue.viewsComp().ViewMemoConversations() != 1 {
+		t.Fatalf("%+v, memo %d", before, blue.viewsComp().ViewMemoConversations())
 	}
-	if _, err := green.toolView(ctx, "server", conversation, "view_update", json.RawMessage(`{"id":"`+made.ID+`","view":{"fallback":"After","sections":[]}}`)); err != nil {
+	if _, err := green.viewsComp().ToolView(ctx, "server", conversation, "view_update", json.RawMessage(`{"id":"`+made.ID+`","view":{"fallback":"After","sections":[]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	after := snapshot()

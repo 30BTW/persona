@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -89,7 +90,7 @@ func streakToldLocked(sc *schedule, i int, wasOK bool) (t Task, n int, tell bool
 // failure notice is all the user gets (#4785).
 func (s *Service) pushStreak(t Task, count int, last ScheduleRun) bool {
 	if t.PageID != "" {
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

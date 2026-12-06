@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -64,13 +65,13 @@ func TestPageFromViewSnapshotAndKeep(t *testing.T) {
 	for _, action := range wire.Actions(preview) {
 		actions = append(actions, action.ID)
 	}
-	if !slices.Equal(actions, []string{pageOfferKeep, pageOfferKeepPin, pageOfferNotNow}) || pageItem(preview, "streak").Value != "12 days" {
+	if !slices.Equal(actions, []string{views.PageOfferKeep, views.PageOfferKeepPin, views.PageOfferNotNow}) || pageItem(preview, "streak").Value != "12 days" {
 		t.Fatalf("read-only preview and owner's choices: %s", offer.View)
 	}
 	if _, err := runPageTool(s, session, "view_update", map[string]any{"id": source, "version": ref["version"], "view": json.RawMessage(`{"fallback":"New result","sections":[]}`)}); err != nil {
 		t.Fatalf("edit the source independently: %v", err)
 	}
-	if code, out := postCardAction(t, s, session, draft.OfferView, pageOfferKeep); code != http.StatusOK {
+	if code, out := postCardAction(t, s, session, draft.OfferView, views.PageOfferKeep); code != http.StatusOK {
 		t.Fatalf("keep: %d %v", code, out)
 	}
 	got := mustCallPage(t, s, session, map[string]any{"action": "get", "id": id})

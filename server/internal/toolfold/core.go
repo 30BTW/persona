@@ -6,9 +6,10 @@ import (
 )
 
 // Protocol tool names that carry the existing loading special cases. They are stable wire names; the page feature's
-// own constant stays in the assistant package, while the loading policy's copy lives here with the rule.
+// own constant stays in the views component (assistant/views.PageToolName), while the loading policy's copy lives here
+// with the rule.
 const (
-	// PageToolName is the Dashboards page tool (assistant/pages_tool.go). A page routine keeps it direct.
+	// PageToolName is the Dashboards page tool (assistant/views/pages_tool.go). A page routine keeps it direct.
 	PageToolName = "page"
 	// SettingsToolName is the managed Settings v2 tool (assistant/settings.ToolName). With Settings v2 on it is
 	// deferred even when the legacy core table lists it.

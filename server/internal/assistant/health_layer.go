@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/healthhost"
@@ -169,7 +170,7 @@ func (h healthHost) StrengthStore() healthhost.StrengthStore {
 }
 func (h healthHost) CardShown(ctx context.Context, c assistantwire.StrengthCard) {
 	row := db.AssistantViewRow{ID: c.ID, Conversation: c.Conversation, MachineID: c.MachineID, View: c.View, Version: c.Version, CreatedAt: c.At, UpdatedAt: c.At}
-	out, err := storedView(row)
+	out, err := views.StoredView(row)
 	if err != nil {
 		h.s.logf("Health card: %v", err)
 		return
@@ -179,11 +180,11 @@ func (h healthHost) CardShown(ctx context.Context, c assistantwire.StrengthCard)
 		h.s.logf("Health card: %v", err)
 		return
 	}
-	h.s.broadcastFeedItem(ctx, c.Conversation, FeedItem{ID: c.FeedID, Conversation: c.Conversation, At: c.At, Kind: feedView, Ref: c.ID, Body: body})
+	h.s.broadcastFeedItem(ctx, c.Conversation, FeedItem{ID: c.FeedID, Conversation: c.Conversation, At: c.At, Kind: views.FeedView, Ref: c.ID, Body: body})
 }
 func (h healthHost) CardChanged(ctx context.Context, c assistantwire.StrengthCard) {
 	if c.CreatedAt.IsZero() {
-		if st, ok := h.s.store().(viewStore); ok {
+		if st, ok := h.s.store().(views.ViewStore); ok {
 			if row, err := st.AssistantView(ctx, c.Conversation, c.ID); err == nil {
 				c.CreatedAt = row.CreatedAt
 			} else {
@@ -209,7 +210,7 @@ func (h healthHost) PageLink(ctx context.Context, ui, state string) string {
 }
 
 // healthCardAction never enters the generic action outbox or starts an assistant turn.
-func (s *Service) healthCardAction(w http.ResponseWriter, r *http.Request, st viewActionStore, conversation, key string, in viewActionInput) {
+func (s *Service) healthCardAction(w http.ResponseWriter, r *http.Request, st views.ViewActionStore, conversation, key string, in views.ViewActionInput) {
 	if s.healthMod == nil {
 		apierr.WriteBody(w, http.StatusNotFound, apierr.Body(http.StatusNotFound, "not_found", i18n.Err("assistant-health_strength.unavailable")))
 		return
@@ -219,7 +220,7 @@ func (s *Service) healthCardAction(w http.ResponseWriter, r *http.Request, st vi
 		return
 	}
 	// Settlement receipts must be checked before rejecting the old version carried by a retry.
-	row, v, ok := storedCard(w, r, st, conversation, key, 0)
+	row, v, ok := views.StoredCard(w, r, st, conversation, key, 0)
 	if !ok {
 		return
 	}
@@ -241,11 +242,11 @@ func (s *Service) healthCardAction(w http.ResponseWriter, r *http.Request, st vi
 	a := db.AssistantViewActionRow{Conversation: conversation, Key: key, Action: res.Action, ClientMsgID: res.ClientMsgID, Values: json.RawMessage(`{}`), Status: "sent", At: res.At, UpdatedAt: res.At, Version: res.Version}
 	switch res.Outcome {
 	case "done":
-		apierr.WriteJSON(w, map[string]any{"action": wireViewAction(a)})
+		apierr.WriteJSON(w, map[string]any{"action": views.WireViewAction(a)})
 	case "answered":
-		writeAlreadyAnswered(w, a)
+		views.WriteAlreadyAnswered(w, a)
 	case "changed":
-		viewChangedNow(w, r, st, conversation, key)
+		views.ViewChangedNow(w, r, st, conversation, key)
 	case "invalid_draft":
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-health_strength.invalid_draft"))
 	case "not_found":

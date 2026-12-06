@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -378,7 +379,7 @@ func (s *Service) commitConversationDeletion(ctx context.Context, row deletedCon
 		if err != nil {
 			return err
 		}
-		kept := s.conversationKeptPages(ctx, machine, id)
+		kept := s.viewsComp().ConversationKeptPages(ctx, machine, id)
 		// The deletion's transaction moves the pages it kept to Recently removed (db.RemoveConversationAssistantPagesTx).
 		if err := durable.PutConversationDeletion(ctx, machine, id, raw); err != nil {
 			return err
@@ -386,9 +387,9 @@ func (s *Service) commitConversationDeletion(ctx context.Context, row deletedCon
 		s.refreshDurableConversationDeletion(ctx, machine, id, row)
 		for i, page := range kept {
 			if i == 0 {
-				s.pagesListChanged(ctx)
+				s.viewsComp().PagesListChanged(ctx)
 			}
-			s.pageChanged(page, pageContent)
+			s.viewsComp().PageChanged(page, views.PageContent)
 		}
 		return nil
 	}

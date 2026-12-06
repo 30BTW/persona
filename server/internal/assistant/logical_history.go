@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -316,7 +317,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		segCtx := withHistoryPageMeta(ctx, segMeta)
 		if seg.FrozenEnd != nil {
 			// Retired frozen segments cannot receive new sends or late native exports; keep durable history authoritative.
-			segCtx = context.WithValue(withoutLiveHistoryRead(segCtx), inlineViewSourceKey{}, nil)
+			segCtx = context.WithValue(withoutLiveHistoryRead(segCtx), views.InlineViewSourceKey{}, nil)
 			if seg.State == "retired" && seg.SourceHistory != "" {
 				segCtx = withFrozenSegmentRead(segCtx, seg.SourceHistory, *seg.FrozenEnd)
 			}
@@ -580,7 +581,7 @@ func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationS
 			if len(p.PendingToolUseIDs) > 0 {
 				params["pending_tool_use_ids"] = p.PendingToolUseIDs
 			}
-			if segStars := segmentStarredItemIDs(seg, p.StarredItemIDs); len(segStars) > 0 {
+			if segStars := views.SegmentStarredItemIDs(seg, p.StarredItemIDs); len(segStars) > 0 {
 				params["starred_item_ids"] = segStars
 			}
 		}

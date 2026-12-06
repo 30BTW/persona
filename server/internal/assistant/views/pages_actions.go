@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"context"
@@ -14,15 +14,17 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The owner's taps on a page's own buttons (Dashboards, #15017). A tap is checked against the page as stored (only a
-// declared action, only the fields it declares, 2000 characters a value, never a secret: viewReplyMessage, as for a
+// declared action, only the fields it declares, 2000 characters a value, never a secret: ViewReplyMessage, as for a
 // card), written down with the message its conversation gets (the action's words, the values, and the
 // <persona-action view="-pages/pg_…"> tag the apps already hide), and answered at once: Received. The hub's side ends
 // there (receipt); the message goes in the background to the conversation that owns the page (delivery), as the owner
@@ -59,9 +61,9 @@ func (r *pagesRuntime) wakeChan() chan struct{} {
 }
 
 // kickPages wakes the delivery loop.
-func (s *Service) kickPages() {
+func (c *Component) kickPages() {
 	select {
-	case s.pages.wakeChan() <- struct{}{}:
+	case c.pages.wakeChan() <- struct{}{}:
 	default:
 	}
 }
@@ -105,7 +107,7 @@ func (r *pageRequest) tap(ctx context.Context, p *db.AssistantPageRow) (extensio
 	case selected.Push != nil:
 		return r.pageResult(ctx, p, selected.Push.Page, "")
 	}
-	text, _, err := viewReplyMessage(root, extmgrPagesView(p.ID), wire.ViewActionInput{Action: selected.ID, Page: sub, Values: r.in.Values,
+	text, _, err := ViewReplyMessage(root, extmgrPagesView(p.ID), wire.ViewActionInput{Action: selected.ID, Page: sub, Values: r.in.Values,
 		Confirmed: true, ExpectedVersion: p.Version})
 	if err != nil {
 		return extension.ActionResult{}, &extmgr.PagesError{Status: http.StatusBadRequest, Code: "bad_request", Err: err}
@@ -129,7 +131,7 @@ func (r *pageRequest) tap(ctx context.Context, p *db.AssistantPageRow) (extensio
 
 // tapAnswer is the page with tap a's state in its footer, and Received.
 func (r *pageRequest) tapAnswer(ctx context.Context, p *db.AssistantPageRow, sub string, a *db.AssistantPageActionRow) (extension.ActionResult, error) {
-	v := drawPage(p, sub, a, r.l, r.loc, r.now, r.s.webBase(ctx))
+	v := drawPage(p, sub, a, r.l, r.loc, r.now, r.s.host.WebBase(ctx))
 	if err := r.fit(&v); err != nil {
 		return extension.ActionResult{Toast: pageWord(r.l, "received")}, nil
 	}
@@ -161,10 +163,10 @@ func (r *pageRequest) retry(ctx context.Context, p *db.AssistantPageRow, id stri
 const pageTapLease = 10 * time.Minute
 
 // deliverPageTap delivers tap id to the conversation that owns its page, unless another delivery holds it.
-func (s *Service) deliverPageTap(parent context.Context, id string) {
+func (c *Component) deliverPageTap(parent context.Context, id string) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	st, ok := s.pageStore()
+	st, ok := c.PageStore()
 	if !ok {
 		return
 	}
@@ -176,60 +178,59 @@ func (s *Service) deliverPageTap(parent context.Context, id string) {
 	if p, err := st.AssistantPage(ctx, a.PageID); err != nil {
 		d.Error = err.Error()
 	} else {
-		d = s.sendPageTap(ctx, p, a, d)
+		d = c.sendPageTap(ctx, p, a, d)
 	}
 	finish, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancelFinish()
 	settled, err := st.SettleAssistantPageDelivery(finish, d)
 	if err != nil {
-		s.logf("assistant pages: settling tap %s: %v", a.ID, err)
+		c.host.Logf("assistant pages: settling tap %s: %v", a.ID, err)
 		return
 	}
 	if settled.Status == db.AssistantPageTapSent {
-		s.awaitPageTurn(settled.TargetMachine, settled.TargetConversation)
+		c.awaitPageTurn(settled.TargetMachine, settled.TargetConversation)
 	}
 	if settled.Status != db.AssistantPageTapPending {
-		s.pageChanged(settled.PageID, pageStatus)
+		c.PageChanged(settled.PageID, PageStatus)
 	}
 }
 
 // sendPageTap sends tap a of page p to its conversation (the main one for a page of the main conversation, or for
 // one whose conversation is gone), as the owner's message waiting for the turn under way; d is its outcome.
-func (s *Service) sendPageTap(ctx context.Context, p *db.AssistantPageRow, a *db.AssistantPageActionRow, d db.AssistantPageDelivery) db.AssistantPageDelivery {
+func (c *Component) sendPageTap(ctx context.Context, p *db.AssistantPageRow, a *db.AssistantPageActionRow, d db.AssistantPageDelivery) db.AssistantPageDelivery {
 	machine, conversation := p.OwnerMachine, p.OwnerRef
 	toMain := p.OwnerKind != db.AssistantPageOwnerConversation
 	if !toMain {
-		_, found, err := s.pageConversation(ctx, machine, conversation)
+		_, found, err := c.pageConversation(ctx, machine, conversation)
 		switch {
-		case errors.Is(err, ErrNoDevice), err == nil && !found:
+		case errors.Is(err, assistantwire.ErrNoDevice), err == nil && !found:
 			toMain, d.Redirected = true, true // its conversation (or its computer) is gone: the main one takes it
 		case err != nil:
-			d.Error = i18n.T(s.lang(ctx), "assistant-view_actions.waiting_machine")
+			d.Error = i18n.T(c.host.Lang(ctx), "assistant-view_actions.waiting_machine")
 			return d
 		}
 	}
 	for attempt := 0; ; attempt++ {
 		if toMain {
-			cfg := s.settings(ctx)
-			machine, conversation = cfg.mainRouteMachine(), cfg.Main
+			machine, conversation = c.host.MainChat(ctx)
 			if conversation == "" || machine == "" {
 				d.Status, d.Error = db.AssistantPageTapFailed, "no main conversation"
 				return d
 			}
 		}
-		params, err := s.pageTapParams(ctx, machine, conversation, a)
+		params, err := c.PageTapParams(ctx, machine, conversation, a)
 		if err == nil {
 			if interject, _ := params["interject_background"].(bool); interject {
-				s.pages.preempted.Add(1) // counted, so the daily line would show it: never (pageTapParams)
+				c.pages.preempted.Add(1) // counted, so the daily line would show it: never (PageTapParams)
 			}
-			err = s.sendOnce(ctx, machine, params)
+			err = c.host.SendOnce(ctx, machine, params)
 		}
 		switch {
 		case err == nil:
 			d.Status, d.At = db.AssistantPageTapSent, time.Now()
 			d.TargetMachine, d.TargetConversation = machine, conversation
 			return d
-		case errors.Is(err, apierr.ErrOffline) || errors.Is(err, ErrNoDevice):
+		case errors.Is(err, apierr.ErrOffline) || errors.Is(err, assistantwire.ErrNoDevice):
 			d.Error = err.Error()
 			return d
 		case !toMain && attempt == 0 && pageConversationGone(err, conversation):
@@ -241,28 +242,28 @@ func (s *Service) sendPageTap(ctx context.Context, p *db.AssistantPageRow, a *db
 	}
 }
 
-// pageTapParams are the session.send_once parameters of tap a's message to conversation: the owner's own (what it runs
+// PageTapParams are the session.send_once parameters of tap a's message to conversation: the owner's own (what it runs
 // on, and they spoke), queued after the turn under way: interject_background is false whatever the owner's interject
 // setting says, and the owner's preemption of a background round (ownerInterjects) is never asked.
-func (s *Service) pageTapParams(ctx context.Context, machine, conversation string, a *db.AssistantPageActionRow) (map[string]any, error) {
+func (c *Component) PageTapParams(ctx context.Context, machine, conversation string, a *db.AssistantPageActionRow) (map[string]any, error) {
 	params := map[string]any{"session_id": conversation, "client_msg_id": a.MessageID, "text": a.Text, "resume_only": true}
-	if err := s.sendModel(ctx, machine, conversation, params, s.lang(ctx)); err != nil {
+	if err := c.host.SendModel(ctx, machine, conversation, params, c.host.Lang(ctx)); err != nil {
 		return nil, err
 	}
 	params["interject_background"] = false // sendModel set it when the owner moves work aside for their messages
-	s.UserSpoke(ctx, SessionRef{MachineID: machine, SessionID: conversation})
-	s.detachPendingApprovalsOnOwnerMessage(machine, conversation)
+	c.host.UserSpoke(ctx, assistantwire.SessionRef{MachineID: machine, SessionID: conversation})
+	c.host.DetachPendingApprovalsOnOwnerMessage(machine, conversation)
 	return params, nil
 }
 
 // pageConversation is conversation id on machine: found false when the machine answered it has none, an error when it
 // did not answer.
-func (s *Service) pageConversation(ctx context.Context, machine, id string) (proto.Session, bool, error) {
+func (c *Component) pageConversation(ctx context.Context, machine, id string) (proto.Session, bool, error) {
 	var res struct {
 		Session proto.Session `json:"session"`
 		OK      bool          `json:"ok"`
 	}
-	if err := s.call(ctx, machine, DeviceSessionGet, map[string]any{"session_id": id}, &res); err != nil {
+	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionGet, map[string]any{"session_id": id}, &res); err != nil {
 		return proto.Session{}, false, err
 	}
 	return res.Session, res.OK && res.Session.Assistant, nil
@@ -276,65 +277,58 @@ func pageConversationGone(err error, id string) bool {
 
 // ---- the turns that answer taps ----
 
-func (s *Service) canonicalMachine(machine string) string {
-	if s.devs != nil {
-		return s.devs.Canonical(machine)
-	}
-	return machine
-}
-
 // awaitPageTurn: a tap was delivered to conversation on machine; its turns are followed.
-func (s *Service) awaitPageTurn(machine, conversation string) {
-	r := &s.pages
+func (c *Component) awaitPageTurn(machine, conversation string) {
+	r := &c.pages
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.awaiting == nil {
 		r.awaiting = map[[2]string]string{}
 	}
-	r.awaiting[[2]string{s.canonicalMachine(machine), conversation}] = machine
+	r.awaiting[[2]string{c.host.CanonicalMachine(machine), conversation}] = machine
 }
 
 // loadPageTurns reads which conversations' turns are followed (after a start).
-func (s *Service) loadPageTurns(ctx context.Context, st pageStore) {
+func (c *Component) loadPageTurns(ctx context.Context, st PageStore) {
 	targets, err := st.AssistantPageTurnTargets(ctx)
 	if err != nil {
 		return
 	}
-	r := &s.pages
+	r := &c.pages
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.awaiting = map[[2]string]string{}
 	for _, t := range targets {
-		r.awaiting[[2]string{s.canonicalMachine(t.Machine), t.Conversation}] = t.Machine
+		r.awaiting[[2]string{c.host.CanonicalMachine(t.Machine), t.Conversation}] = t.Machine
 	}
 	r.loaded = true
 }
 
-// pageTurnMachine is the machine taps to conversation name, when its turns are followed.
-func (s *Service) pageTurnMachine(machine, conversation string) (string, bool) {
-	r := &s.pages
+// PageTurnMachine is the machine taps to conversation name, when its turns are followed.
+func (c *Component) PageTurnMachine(machine, conversation string) (string, bool) {
+	r := &c.pages
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	stored, ok := r.awaiting[[2]string{s.canonicalMachine(machine), conversation}]
+	stored, ok := r.awaiting[[2]string{c.host.CanonicalMachine(machine), conversation}]
 	return stored, ok
 }
 
-// pageTurnStarted: conversation started a turn; the taps delivered to it are being handled (its pages say so).
-func (s *Service) pageTurnStarted(machine, conversation string, at time.Time) {
-	s.markPageTurn(machine, conversation, at, true)
+// PageTurnStarted: conversation started a turn; the taps delivered to it are being handled (its pages say so).
+func (c *Component) PageTurnStarted(machine, conversation string, at time.Time) {
+	c.markPageTurn(machine, conversation, at, true)
 }
 
-// pageTurnEnded: conversation's turn ended; the taps it took up are answered.
-func (s *Service) pageTurnEnded(machine, conversation string, at time.Time) {
-	s.markPageTurn(machine, conversation, at, false)
+// PageTurnEnded: conversation's turn ended; the taps it took up are answered.
+func (c *Component) PageTurnEnded(machine, conversation string, at time.Time) {
+	c.markPageTurn(machine, conversation, at, false)
 }
 
-func (s *Service) markPageTurn(machine, conversation string, at time.Time, started bool) {
-	stored, ok := s.pageTurnMachine(machine, conversation)
+func (c *Component) markPageTurn(machine, conversation string, at time.Time, started bool) {
+	stored, ok := c.PageTurnMachine(machine, conversation)
 	if !ok {
 		return
 	}
-	st, ok := s.pageStore()
+	st, ok := c.PageStore()
 	if !ok {
 		return
 	}
@@ -347,7 +341,7 @@ func (s *Service) markPageTurn(machine, conversation string, at time.Time, start
 		}
 		taps, err := mark(ctx, stored, conversation, at)
 		if err != nil {
-			s.logf("assistant pages: the turn of %s: %v", short(conversation), err)
+			c.host.Logf("assistant pages: the turn of %s: %v", textfmt.Short(conversation), err)
 			return
 		}
 		var pages []string
@@ -357,7 +351,7 @@ func (s *Service) markPageTurn(machine, conversation string, at time.Time, start
 			}
 		}
 		for _, id := range pages {
-			s.pageChanged(id, pageStatus)
+			c.PageChanged(id, PageStatus)
 		}
 	}()
 }
@@ -369,28 +363,28 @@ const (
 	pageCleanEvery = time.Hour
 )
 
-// pagesLoop delivers the taps waiting (on a tick, or at once when woken), and keeps the pages' tables: drafts past
+// PagesLoop delivers the taps waiting (on a tick, or at once when woken), and keeps the pages' tables: drafts past
 // their week removed, pages removed 30 days deleted, old taps trimmed, each day's taps logged. Not on the standby
 // process of a blue-green switch.
-func (s *Service) pagesLoop(ctx context.Context) {
+func (c *Component) PagesLoop(ctx context.Context) {
 	ticker := time.NewTicker(pageLoopEvery)
 	defer ticker.Stop()
 	var cleaned time.Time
 	for {
-		if st, ok := s.pageStore(); ok && !s.hello(ctx).Assistant.Standby {
-			s.pages.mu.Lock()
-			loaded := s.pages.loaded
-			s.pages.mu.Unlock()
+		if st, ok := c.PageStore(); ok && !c.host.Hello(ctx).Assistant.Standby {
+			c.pages.mu.Lock()
+			loaded := c.pages.loaded
+			c.pages.mu.Unlock()
 			if !loaded {
-				s.loadPageTurns(ctx, st)
+				c.loadPageTurns(ctx, st)
 			}
 			if pending, err := st.PendingAssistantPageActions(ctx, 20); err == nil {
 				for _, a := range pending {
-					s.deliverPageTap(ctx, a.ID)
+					c.deliverPageTap(ctx, a.ID)
 				}
 			}
 			if time.Since(cleaned) >= pageCleanEvery {
-				s.cleanPages(ctx, st, time.Now())
+				c.CleanPages(ctx, st, time.Now())
 				cleaned = time.Now()
 			}
 		}
@@ -398,40 +392,40 @@ func (s *Service) pagesLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-s.pages.wakeChan():
+		case <-c.pages.wakeChan():
 		}
 	}
 }
 
-// cleanPages is the pages' upkeep at now, and the log of the days before today not logged yet.
-func (s *Service) cleanPages(ctx context.Context, st pageStore, now time.Time) {
+// CleanPages is the pages' upkeep at now, and the log of the days before today not logged yet.
+func (c *Component) CleanPages(ctx context.Context, st PageStore, now time.Time) {
 	if expired, err := st.ExpireAssistantDrafts(ctx, now); err != nil {
-		s.logf("assistant pages: expiring drafts: %v", err)
+		c.host.Logf("assistant pages: expiring drafts: %v", err)
 	} else if len(expired) > 0 {
-		s.logf("assistant pages: %d drafts expired", len(expired))
-		s.expirePageOffers(ctx, expired) // their cards say Expired (pages_tool.go)
+		c.host.Logf("assistant pages: %d drafts expired", len(expired))
+		c.ExpirePageOffers(ctx, expired) // their cards say Expired (pages_tool.go)
 	}
 	if n, routines, err := st.PurgeAssistantPagesWithRoutines(ctx, now); err != nil {
-		s.logf("assistant pages: purging: %v", err)
+		c.host.Logf("assistant pages: purging: %v", err)
 	} else {
 		for _, routine := range routines {
-			s.pageRoutineDeleted(ctx, "", routine) // their routines go with them
+			c.host.PageRoutineDeleted(ctx, "", routine) // their routines go with them
 		}
 		if n > 0 {
-			s.pagesListChanged(ctx) // Recently removed lost them
+			c.PagesListChanged(ctx) // Recently removed lost them
 		}
 	}
 	if _, err := st.TrimAssistantPageActions(ctx, now); err != nil {
-		s.logf("assistant pages: trimming taps: %v", err)
+		c.host.Logf("assistant pages: trimming taps: %v", err)
 	}
-	s.loadPageTurns(ctx, st)
-	s.logPageTaps(ctx, st, now)
+	c.loadPageTurns(ctx, st)
+	c.LogPageTaps(ctx, st, now)
 }
 
-// logPageTaps logs yesterday's taps (once a day): how many, the queue time (tap to delivered) and the turn wait
+// LogPageTaps logs yesterday's taps (once a day): how many, the queue time (tap to delivered) and the turn wait
 // (delivered to the turn that took them up), and the deliveries that would have interrupted a turn (always 0).
-func (s *Service) logPageTaps(ctx context.Context, st pageStore, now time.Time) {
-	zone := s.settings(ctx).Timezone // a name the database knows too; "Local" is Go's alone
+func (c *Component) LogPageTaps(ctx context.Context, st PageStore, now time.Time) {
+	zone := c.host.ZoneName(ctx) // a name the database knows too; "Local" is Go's alone
 	loc, err := time.LoadLocation(zone)
 	if zone == "" || err != nil {
 		zone, loc = "UTC", time.UTC
@@ -439,23 +433,23 @@ func (s *Service) logPageTaps(ctx context.Context, st pageStore, now time.Time) 
 	today := now.In(loc)
 	yesterday := time.Date(today.Year(), today.Month(), today.Day()-1, 0, 0, 0, 0, loc)
 	day := yesterday.Format(time.DateOnly)
-	s.pages.mu.Lock()
-	done := s.pages.logged == day
-	s.pages.logged = day
-	s.pages.mu.Unlock()
+	c.pages.mu.Lock()
+	done := c.pages.logged == day
+	c.pages.logged = day
+	c.pages.mu.Unlock()
 	if done {
 		return
 	}
 	days, err := st.AssistantPageTapDays(ctx, yesterday, zone)
 	if err != nil {
-		s.logf("assistant pages: the taps of %s: %v", day, err)
+		c.host.Logf("assistant pages: the taps of %s: %v", day, err)
 		return
 	}
 	for _, d := range days {
 		if d.Day.In(loc).Format(time.DateOnly) != day {
 			continue
 		}
-		s.logf("%s", pageTapDayLine(day, d, s.pages.preempted.Load()))
+		c.host.Logf("%s", pageTapDayLine(day, d, c.pages.preempted.Load()))
 	}
 }
 

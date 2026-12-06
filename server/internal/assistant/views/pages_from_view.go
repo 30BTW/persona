@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 
 // pageFromCard copies the definition returned by one versioned read. The page
 // has its own subsequent versions and actions, starting with its owner's Keep.
-func (s *Service) pageFromCard(ctx context.Context, pages pageStore, views viewStore, caller pageCaller, raw json.RawMessage) (*wire.View, json.RawMessage, error) {
+func (c *Component) pageFromCard(ctx context.Context, pages PageStore, views ViewStore, caller PageCaller, raw json.RawMessage) (*wire.View, json.RawMessage, error) {
 	var source struct {
 		ID      string `json:"id"`
 		Version int64  `json:"version"`
@@ -31,7 +31,7 @@ func (s *Service) pageFromCard(ctx context.Context, pages pageStore, views viewS
 		return nil, nil, errors.New("from_view: provide the id from view_show and the positive version of the card to copy")
 	}
 	row, err := views.AssistantView(ctx, caller.session, source.ID)
-	if errors.Is(err, db.ErrAssistantViewNotFound) || err == nil && (row == nil || !s.sameMachine(row.MachineID, caller.machine)) {
+	if errors.Is(err, db.ErrAssistantViewNotFound) || err == nil && (row == nil || !c.host.SameMachine(row.MachineID, caller.machine)) {
 		return nil, nil, errors.New("not_found: no such live card in this conversation on this machine")
 	}
 	if err != nil {

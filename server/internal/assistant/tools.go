@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -54,7 +55,7 @@ var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "no
 	"inbox_folders", "inbox_move", "inbox_post", "inbox_replay", "message_send", "kb_search", "kb_list", "kb_get", "kb_update", "persona_settings", "secret_run", "skill_import",
 	"model_profiles_list", "model_profile_get", "model_profile_switch", "model_profile_rollback", "model_profile_capture",
 	"model_profile_deactivate", "model_profile_clear", "model_probe", "launcher_import",
-	"repositories_list", "repository_get", "repository_add", "view_show", "view_update", "view_get", pageToolName,
+	"repositories_list", "repository_get", "repository_add", "view_show", "view_update", "view_get", views.PageToolName,
 	"conversations_list", "conversations_switch", "conversation_read", "conversation_rename", "conversation_archive", "conversation_unarchive",
 	"conversation_tags_set", source.ToolName,
 	"conversation_new", "conversation_send", "task_plan", "task_plan_withdraw", "task_review", "task_scope", "task_decided", "task_start_screen", "task_start_keys", "task_retry",
@@ -227,9 +228,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case ownerActionPrepareTool:
 		return s.toolOwnerActionPrepare(ctx, machine, self, args)
 	case "view_show", "view_update", "view_get":
-		return s.toolView(ctx, machine, self, name, args)
-	case pageToolName: // Dashboards (pages_tool.go)
-		return s.toolPage(ctx, machine, self, args)
+		return s.viewsComp().ToolView(ctx, machine, self, name, args)
+	case views.PageToolName: // Dashboards (views/pages_tool.go)
+		return s.viewsComp().ToolPage(ctx, machine, self, args)
 	case "task_plan":
 		return s.toolTaskPlanFrom(ctx, machine, self, args)
 	case "task_plan_withdraw":
@@ -482,10 +483,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		if task, ok := s.pageRoutineTask(ctx, a.ID); ok && task.PageID != "" {
-			if st, hasStore := s.pageStore(); hasStore {
-				if caller, err := s.pageCallerOf(ctx, machine, self, false); err != nil {
+			if st, hasStore := s.viewsComp().PageStore(); hasStore {
+				if caller, err := s.viewsComp().PageCallerOf(ctx, machine, self, false); err != nil {
 					return "", err
-				} else if _, err := s.writablePage(ctx, st, caller, task.PageID); err != nil {
+				} else if _, err := s.viewsComp().WritablePage(ctx, st, caller, task.PageID); err != nil {
 					return "", err
 				}
 			}

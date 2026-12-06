@@ -46,12 +46,15 @@ func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The models component (internal/assistant/models, #23574) asks nodes too.
-	component, err := filepath.Glob(filepath.Join("models", "*.go"))
-	if err != nil {
-		t.Fatal(err)
+	// The models and views components (internal/assistant/models, #23574; internal/assistant/views, #23800) ask
+	// nodes too.
+	for _, dir := range []string{"models", "views"} {
+		component, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, component...)
 	}
-	files = append(files, component...)
 	consts := map[string]string{
 		"deviceSessionRetire":        "session.retire",
 		"deviceSessionRetireGuarded": "session.retire_guarded",

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/saved"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -287,7 +288,7 @@ func TestTimelineHighlightsBusOverlayDurableAndOldNodeCompat(t *testing.T) {
 		ItemID:        "u2#0",
 		Seq:           3,
 		ContentHash:   "hash-u2",
-		PromptVersion: timelineImportancePromptVer,
+		PromptVersion: views.TimelineImportancePromptVer,
 		Marks:         []string{proto.MarkConclusion},
 		Reason:        "Final release notes summary delivered.",
 		JudgedAt:      t0.Add(12 * time.Minute),
@@ -446,7 +447,7 @@ func (d *timelineOldNodeDevices) Request(_ context.Context, method string, param
 func TestTimelineHighlightsColdNonPersistedNodeStarSeqAndFixtures(t *testing.T) {
 	ctx := t.Context()
 
-	// 1. Verify all shared cross-client star-seq fixtures against overlayTimelineHighlights
+	// 1. Verify all shared cross-client star-seq fixtures against OverlayTimelineHighlights
 	// simulating an older cold node with zero durable rows in Postgres conversation_items.
 	fixturePath := filepath.Join("..", "..", "..", "spec", "fixtures", "timeline-highlights", "star-seq-cases.json")
 	rawFixture, err := os.ReadFile(fixturePath)
@@ -579,7 +580,7 @@ func TestTimelineHighlightsColdNonPersistedNodeStarSeqAndFixtures(t *testing.T) 
 			Total:   2,
 			Inputs:  []proto.UserInputPosition{{ID: "u1#0", Seq: 1}, {ID: "u2#0", Seq: 3}},
 		})
-		rawOut := s.overlayTimelineHighlights(ctx, "server", "durable-chat", rawIn)
+		rawOut := s.viewsComp().OverlayTimelineHighlights(ctx, "server", "durable-chat", rawIn)
 		var got proto.UserInputIndex
 		if err := json.Unmarshal(rawOut, &got); err != nil {
 			t.Fatal(err)
@@ -963,19 +964,19 @@ func TestTimelineHighlightsDensityCap120TurnSupervisorFixture(t *testing.T) {
 		case i%13 == 2:
 			judgments = append(judgments, db.TimelineTurnJudgment{
 				MachineID: "server", SessionID: "sup-120", History: "h-120", ItemID: proto.UserInputItemID(uid),
-				Seq: seq - 1, ContentHash: "h", PromptVersion: timelineImportancePromptVer,
+				Seq: seq - 1, ContentHash: "h", PromptVersion: views.TimelineImportancePromptVer,
 				Marks: []string{proto.MarkDecision, proto.MarkConclusion}, JudgedAt: ts.Add(time.Minute),
 			})
 		case i%11 == 4:
 			judgments = append(judgments, db.TimelineTurnJudgment{
 				MachineID: "server", SessionID: "sup-120", History: "h-120", ItemID: proto.UserInputItemID(uid),
-				Seq: seq - 1, ContentHash: "h", PromptVersion: timelineImportancePromptVer,
+				Seq: seq - 1, ContentHash: "h", PromptVersion: views.TimelineImportancePromptVer,
 				Marks: []string{proto.MarkDecision}, JudgedAt: ts.Add(time.Minute),
 			})
 		case i%17 == 1:
 			judgments = append(judgments, db.TimelineTurnJudgment{
 				MachineID: "server", SessionID: "sup-120", History: "h-120", ItemID: proto.UserInputItemID(uid),
-				Seq: seq - 1, ContentHash: "h", PromptVersion: timelineImportancePromptVer,
+				Seq: seq - 1, ContentHash: "h", PromptVersion: views.TimelineImportancePromptVer,
 				Marks: []string{proto.MarkConclusion}, JudgedAt: ts.Add(time.Minute),
 			})
 		}
@@ -1091,7 +1092,7 @@ func TestTimelineHighlightsDensityCap120TurnSupervisorFixture(t *testing.T) {
 			{ID: "s3#0", Seq: 5, Marks: []string{proto.MarkDecision}},
 			{ID: "s4#0", Seq: 7, Marks: []string{proto.MarkNeedsYou}},
 		}
-		capTimelineImportanceDensity(shortInputs, nil)
+		views.CapTimelineImportanceDensity(shortInputs, nil)
 		if !slices.Equal(shortInputs[0].Marks, []string{proto.MarkStarred}) {
 			t.Fatalf("star lost on short chat: %v", shortInputs[0].Marks)
 		}

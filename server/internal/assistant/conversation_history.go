@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -334,7 +335,7 @@ func (p historyPage) endSeq() int {
 // leaves live execution and strict source exports on the runtime, and serves
 // user-input indexes from durable history only when coverage is complete and fresh.
 func (s *Service) historyCall(ctx context.Context, machine, method string, raw json.RawMessage) (result json.RawMessage, handled bool, err error) {
-	if ctx.Value(historySourceKey{}) != nil || liveHistoryRead(ctx) || ctx.Value(inlineViewSourceKey{}) != nil {
+	if ctx.Value(historySourceKey{}) != nil || liveHistoryRead(ctx) || ctx.Value(views.InlineViewSourceKey{}) != nil {
 		return nil, false, nil
 	}
 	if method != DeviceSessionItems && method != DeviceAssistantHandoff && method != "session.item" && method != "session.image" {

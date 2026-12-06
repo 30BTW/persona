@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"cmp"
@@ -20,9 +20,9 @@ import (
 
 func pageHistoryButton(p *db.AssistantPageRow, l i18n.Lang) wire.Component {
 	title := pageWord(l, "history")
-	state := pageState{V: p.Version, Form: "history"}
+	state := PageState{V: p.Version, Form: "history"}
 	return wire.Component{Type: wire.ComponentButton, Key: "persona.history", Title: title,
-		Action: &wire.Action{ID: "persona.history", Push: &wire.Push{UI: p.ID, State: state.encode(), Title: title}}}
+		Action: &wire.Action{ID: "persona.history", Push: &wire.Push{UI: p.ID, State: state.Encode(), Title: title}}}
 }
 
 // The history screens accept only their own navigation and restore actions. An action from a stored
@@ -37,7 +37,7 @@ func (r *pageRequest) historyAction(ctx context.Context, p *db.AssistantPageRow,
 	case "persona.history":
 		return r.versionHistory(ctx, p, "")
 	case "persona.dashboard":
-		r.state = pageState{}
+		r.state = PageState{}
 		return r.pageResult(ctx, p, "", "")
 	case "persona.version":
 		n, err := strconv.ParseInt(arg, 10, 64)
@@ -79,16 +79,16 @@ func (r *pageRequest) versionHistory(ctx context.Context, p *db.AssistantPageRow
 	rows := make([]wire.Component, 0, len(versions))
 	for _, version := range versions {
 		label := versionLabel(r.l, version.Version)
-		state := pageState{Form: "version", V: head, Rev: version.Version}
+		state := PageState{Form: "version", V: head, Rev: version.Version}
 		key := fmt.Sprintf("persona.version:%d", version.Version)
 		row := wire.Component{Type: wire.ComponentRow, Key: key, Title: label, Subtitle: versionByline(version, r.l, r.loc),
-			Action: &wire.Action{ID: key, Push: &wire.Push{UI: p.ID, State: state.encode(), Title: label}}}
+			Action: &wire.Action{ID: key, Push: &wire.Push{UI: p.ID, State: state.Encode(), Title: label}}}
 		if version.Version == head {
 			row.Value = pageWord(r.l, "version_current")
 		}
 		rows = append(rows, row)
 	}
-	v := wire.View{Title: pageWord(r.l, "history"), State: pageState{V: head, Form: "history"}.encode(),
+	v := wire.View{Title: pageWord(r.l, "history"), State: PageState{V: head, Form: "history"}.Encode(),
 		Sections: []wire.Section{{Key: "persona.history", Title: title, Items: rows}}}
 	return r.historyView(v, toast, "persona.dashboard", "back_dashboard")
 }
@@ -136,7 +136,7 @@ func (r *pageRequest) versionPreview(ctx context.Context, p *db.AssistantPageRow
 		items = append(items, wire.Component{Type: wire.ComponentButton, Key: "persona.restore_version", Title: pageWord(r.l, "version_restore"),
 			Action: &wire.Action{ID: "persona.restore_version", Confirm: i18n.T(r.l, "assistant-pages.version_confirm", i18n.Args{"number": revision})}})
 	}
-	v := wire.View{Title: versionLabel(r.l, revision), State: pageState{Form: "version", V: p.Version, Rev: revision}.encode(),
+	v := wire.View{Title: versionLabel(r.l, revision), State: PageState{Form: "version", V: p.Version, Rev: revision}.Encode(),
 		Sections: []wire.Section{{Key: "persona.preview", Title: version.Title, Items: items}}}
 	return r.historyView(v, "", "persona.history", "back_history")
 }
@@ -230,7 +230,7 @@ func (r *pageRequest) restoreVersion(ctx context.Context, p *db.AssistantPageRow
 	r.s.cancelPageRefresh(p.ID)
 	r.s.pagesTold(ctx, p.ID, true)
 	if len(restored.Watch) > 0 && restored.OnOverview {
-		r.s.pageChanged(overviewCardID(p.ID), pageContent)
+		r.s.PageChanged(OverviewCardID(p.ID), PageContent)
 	}
 	toast := pageWord(r.l, "version_restored")
 	if r.version >= 3 {

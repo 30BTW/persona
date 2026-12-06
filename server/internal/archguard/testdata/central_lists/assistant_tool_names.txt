@@ -1,5 +1,5 @@
 # The entries the toolNames literal in server/internal/assistant/tools.go may have, each by its source text (the
-# constant pageToolName bare, the rest quoted), frozen (#13401): TestCentralListsTakeNoNewName in
+# constant views.PageToolName bare, the rest quoted), frozen (#13401): TestCentralListsTakeNoNewName in
 # server/internal/archguard/central_lists_test.go fails on any other; the assistant_tool_names row is registered from
 # central_lists_assistant_test.go. A new assistant tool goes to its module's module.json mcp_tools and is served with
 # modapi.Host.AddMCPTool, or is listed through the module's provider seam (knowledgeuihost.Tools, as the
@@ -102,7 +102,7 @@
 "view_get"
 "view_show"
 "view_update"
-pageToolName
+views.PageToolName
 
 # Pending: the names the PRs open when this freeze landed were adding, each with its PRs
 # (python3 scripts/test/name_freezes.py pending --write, 2026-12-04; drafts idle more than 14 days left out).

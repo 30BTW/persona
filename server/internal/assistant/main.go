@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -473,10 +474,15 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	assistantStore := repositorystore.New(database)
 	modulesOff := ReadModuleSwitch(ctx, assistantStore, logf)
 	// The assistant's pages (Dashboards, #15017) are the built-in manager's: the hub relays the extensions' routes to
-	// the default manager, and no other has pages (pages_ui.go).
+	// the default manager, and no other has pages (views/pages_ui.go).
 	var pages extmgr.Pages
 	if o.ID == assistantwire.AssistantID {
-		pages = pagesHook{svc: func() *Service { return svc }}
+		pages = views.PagesHook(func() *views.Component {
+			if svc == nil {
+				return nil
+			}
+			return svc.viewsComp()
+		})
 	}
 	// The extensions, connectors and bots (internal/extmgr): the data directory here, its own sections in manager.json
 	// (as moveConfig read and checked them) and its own secret.key.

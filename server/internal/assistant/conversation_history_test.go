@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -80,7 +81,7 @@ func TestInlineViewSourceReadBypassesDurableHistory(t *testing.T) {
 		want string
 	}{
 		{name: "normal read", ctx: ctx, want: "a3"},
-		{name: "inline view source read", ctx: context.WithValue(ctx, inlineViewSourceKey{}, true), want: "exported#0"},
+		{name: "inline view source read", ctx: context.WithValue(ctx, views.InlineViewSourceKey{}, true), want: "exported#0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var page historyPage

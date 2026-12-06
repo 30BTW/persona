@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,10 +42,10 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	reconnected := len(before) > 0 && !connected.Equal(beforeConn)
 	var unsure []proto.Session
 	var inlineUpdates []SessionRef
-	var workingInlineUpdates []workingInlineUpdate
+	var workingInlineUpdates []views.WorkingInlineUpdate
 	var a2aIdleRefs []a2aRef
 	fm, hasMachine := s.fleetMachine(machine)
-	_, hasInlineStore := s.store().(inlineViewStore)
+	_, hasInlineStore := s.store().(views.InlineViewStore)
 	now := time.Now()
 	for i := range list {
 		list[i].MachineID = machine
@@ -125,9 +126,9 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			} else if sess.Status == proto.StatusWorking &&
 				(wasWorking || prev == proto.StatusDone || prev == proto.StatusIdle) &&
 				(sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt) || (sess.WokeByTask && !was.WokeByTask)) {
-				workingInlineUpdates = append(workingInlineUpdates, workingInlineUpdate{
-					ref: SessionRef{MachineID: machine, SessionID: sess.SessionID},
-					agy: isAntigravityInlineSession(sess.SessionID, sess),
+				workingInlineUpdates = append(workingInlineUpdates, views.WorkingInlineUpdate{
+					Ref: SessionRef{MachineID: machine, SessionID: sess.SessionID},
+					Agy: views.IsAntigravityInlineSession(sess.SessionID, sess),
 				})
 			}
 		}
@@ -169,10 +170,10 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		go s.recheckMissingReplies(context.Background(), machine, list)
 	}
 	for _, ref := range inlineUpdates {
-		s.inOrder(func() { go s.registerInlineTurn(context.Background(), ref) })
+		s.inOrder(func() { go s.viewsComp().RegisterInlineTurn(context.Background(), ref) })
 	}
 	for _, u := range workingInlineUpdates {
-		s.inOrder(func() { s.reconcileWorkingInlineTurn(s.runCtx(), u.ref, u.agy) })
+		s.inOrder(func() { s.viewsComp().ReconcileWorkingInlineTurn(s.runCtx(), u.Ref, u.Agy) })
 	}
 	for _, sess := range unsure {
 		go s.reconnectedTurnEnd(machine, sess, now)

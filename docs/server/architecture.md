@@ -1342,7 +1342,7 @@ A central list with a seam takes no new name. `server/internal/archguard/central
   - the top-level declarations of `prompts/assistant.go`, a method as `Type.Method`;
   - the `proto.Features` literal, by each entry's source text (`"locale"`, `FeatureTodoSendState`);
   - the keys of the `extwire.RouteScopes` literal in `extwire/scopes.go`, by their source text (`"GET /api/v1/kb/{kind}"`);
-  - the `toolNames` literal in `internal/assistant/tools.go`, by each entry's source text (`"kb_search"`, the bare `pageToolName`), the `assistant_tool_names` row (#13401): the literal takes no new name, and a new assistant tool goes to its module's `mcp_tools` (served with `modapi.Host.AddMCPTool`, or listed through the module's provider seam as `knowledgeuihost.Tools` does for the knowledge-history module's `kb_history_*` tools) or to an extension's `contributes.mcp_tools` (`docs/architecture/core-and-modules.md` "Slots").
+  - the `toolNames` literal in `internal/assistant/tools.go`, by each entry's source text (`"kb_search"`, the bare `views.PageToolName`), the `assistant_tool_names` row (#13401): the literal takes no new name, and a new assistant tool goes to its module's `mcp_tools` (served with `modapi.Host.AddMCPTool`, or listed through the module's provider seam as `knowledgeuihost.Tools` does for the knowledge-history module's `kb_history_*` tools) or to an extension's `contributes.mcp_tools` (`docs/architecture/core-and-modules.md` "Slots").
 
   Each later seam's PR adds its own list's row. That PR shows a planted entry failing and a registered one passing.
 - **Pending names**: `python3 scripts/test/name_freezes.py pending` lists the names that open PRs add, read from their
@@ -1410,6 +1410,26 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tests of those clusters that need no root production code are internal tests of the component, so a change to it
   runs them without compiling the root package; the key rotation's take their own database (`dbtest`) in the
   component's own `TestMain`.
+- **The views component** is `assistant/views` (#23800): the conversation cards (the view tools, their stored cards
+  and the feed snapshot's memo, the card actions and their delivery, the inline views a reply carries), the pages
+  (Dashboards: the page tool, their drawing, events, taps, alerts, Overview cards, history and refresh) and the
+  timeline's highlights and importance judge, moved with the same codemod
+  (`server/scripts/assistant_extract/views.map` has the replay command). Its state (the pages' events, taps and
+  refreshes, the card notifications and memo, the card actions waiting for their conversation, the inline views'
+  books, the importance judge's workers) is the component's; the root reaches it through `s.viewsComp()`
+  (`views_wire.go`, with its `Host`; `Service.views` is the managed rulebooks' copies). The root keeps the pages'
+  routines (`pages_routine.go`), which are the schedule's, and answers what the views ask of its settings, fleet, task
+  plans and conversation history in `views_wire.go`, so the views name none of the root's types. Two neighbours in the
+  `cards_views` test shard are not views and stay in the root too: the approval cards' routing (`card_*.go`, who answers
+  an agent's permission card through custody, ask ladders, delegation and the to-dos' supervisors) and the information
+  categories (`info_*.go`, the exit and privacy policy that 29 other root source files ask; the views ask it only for a
+  failure's wording, through their `Host`). With the card routing, the codemod's report gives the component's `Host` 128
+  of the Service's methods instead of 53, with the root's relay messages, tasks, to-dos and A2A tasks in their
+  signatures, and three methods the card files declare on the root's relay message would first have to become functions.
+  The root's integration tests of the views stay in the root while they build a `Service`, reading the views' state
+  through its `hooks.go`; the 19 tests that need no root code (the page events' budget, the page preview, the watch
+  fixture's draws, the view replies' checks, the importance judge's payload, answers and evaluation, offline and live
+  under the `eval` tag, the feed snapshot's memo) are the component's own, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

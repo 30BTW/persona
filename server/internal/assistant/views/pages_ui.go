@@ -1,10 +1,11 @@
-package assistant
+package views
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"net/http"
 	"net/url"
 	"slices"
@@ -31,15 +32,15 @@ import (
 // (`dashboards`), only on the built-in manager.
 
 const (
-	pagesIndex = "index"
+	PagesIndex = "index"
 	// pageAction starts the hub's own actions (wire.AgentPageActionPrefix): a page never has one of its own.
 	pageAction = wire.AgentPageActionPrefix
 )
 
-var pageIDPattern = lazyre.New(`^pg_[0-9a-f]{16}$`)
+var PageIDPattern = lazyre.New(`^pg_[0-9a-f]{16}$`)
 
-// pageStore is the store's part the pages need (internal/db assistant_pages.go, assistant_page_actions.go).
-type pageStore interface {
+// PageStore is the store's part the pages need (internal/db assistant_pages.go, assistant_page_actions.go).
+type PageStore interface {
 	AssistantPage(context.Context, string) (*db.AssistantPageRow, error)
 	AssistantPages(context.Context, db.AssistantPageQuery) ([]db.AssistantPageRow, error)
 	RecentlyRemovedAssistantPages(context.Context, time.Time) ([]db.AssistantPageRow, error)
@@ -95,38 +96,42 @@ type pageStore interface {
 	PurgeAssistantPagesWithRoutines(context.Context, time.Time) (int64, []string, error)
 }
 
-func (s *Service) pageStore() (pageStore, bool) {
-	st, ok := s.store().(pageStore)
+func (c *Component) PageStore() (PageStore, bool) {
+	st, ok := c.host.Store().(PageStore)
 	return st, ok
 }
 
-// pagesManager: this manager is the one with pages, the built-in one (docs/assistant/managers.md): the hub relays the
+// PagesManager: this manager is the one with pages, the built-in one (docs/assistant/managers.md): the hub relays the
 // extensions' routes to the default manager, and only the built-in manager wires the hook (main.go).
-func (s *Service) pagesManager() bool { return s.id == "" || s.id == assistantwire.AssistantID }
+func (c *Component) PagesManager() bool {
+	return c.host.AssistantID() == "" || c.host.AssistantID() == assistantwire.AssistantID
+}
 
-// withPages adds the pages' capability to the hello of manager id when it has pages: the built-in one, with a store
+// WithPages adds the pages' capability to the hello of manager id when it has pages: the built-in one, with a store
 // that keeps them, the switch on or off (the apps show the switch only while the hub lists the feature).
-func withPages(caps []string, id string, svc *Service) []string {
+func WithPages(caps []string, id string, svc *Component) []string {
 	if id != assistantwire.AssistantID {
 		return caps
 	}
 	if svc != nil {
-		if _, ok := svc.pageStore(); !ok {
+		if _, ok := svc.PageStore(); !ok {
 			return caps
 		}
 	}
 	return append(caps, assistantwire.CapabilityAssistantPages)
 }
 
-// dashboardsOn: the owner turned Dashboards on (Settings › Assistant, `dashboards`; off until then).
-func (s *Service) dashboardsOn(ctx context.Context) bool {
-	on := s.settings(ctx).Dashboards
-	return on != nil && *on && s.pagesManager()
+// DashboardsOn: the owner turned Dashboards on (Settings › Assistant, `dashboards`; off until then).
+func (c *Component) DashboardsOn(ctx context.Context) bool {
+	return c.host.DashboardsSetting(ctx) && c.PagesManager()
 }
 
 // pagesHook is the pages as extmgr draws them; svc is read when it is called (the extensions start before the
 // assistant is made, main.go).
-type pagesHook struct{ svc func() *Service }
+type pagesHook struct{ svc func() *Component }
+
+// PagesHook is the pages as extmgr draws them, from the component svc gives when they are drawn (nil: not made yet).
+func PagesHook(svc func() *Component) extmgr.Pages { return pagesHook{svc: svc} }
 
 func (h pagesHook) Places(ctx context.Context, l i18n.Lang, placement string, overview bool) []extmgr.UIPlace {
 	s := h.svc()
@@ -141,24 +146,24 @@ func (h pagesHook) UI(ctx context.Context, l i18n.Lang, ui string, in wire.UIReq
 	if s == nil {
 		return extension.ActionResult{}, pagesRefusal(http.StatusServiceUnavailable, "unavailable", "unavailable")
 	}
-	return s.pageUI(ctx, l, ui, in, device)
+	return s.PageUI(ctx, l, ui, in, device)
 }
 
 func pagesRefusal(status int, code, key string) error {
 	return &extmgr.PagesError{Status: status, Code: code, Err: i18n.Err("assistant-pages." + key)}
 }
 
-// pagePlaces are the sidebar's entries: the index while a page is kept or one waits in Recently removed, then each
+// PagePlaces are the sidebar's entries: the index while a page is kept or one waits in Recently removed, then each
 // pinned page; nothing while Dashboards are off. Never a badge (a page is no count of the app's).
-func (s *Service) pagePlaces(ctx context.Context, l i18n.Lang) []extmgr.UIPlace {
-	return s.pagePlacesFor(ctx, l, "", false)
+func (c *Component) PagePlaces(ctx context.Context, l i18n.Lang) []extmgr.UIPlace {
+	return c.pagePlacesFor(ctx, l, "", false)
 }
 
 // pagePlacesFor returns the -pages places for placement, including overview_card entries (`g_<hex>`) for kept watch
 // pages with on_overview only when overview is true (`?pages_overview=1`) and placement is empty or `overview_card`.
-func (s *Service) pagePlacesFor(ctx context.Context, l i18n.Lang, placement string, overview bool) []extmgr.UIPlace {
-	st, ok := s.pageStore()
-	if !ok || !s.dashboardsOn(ctx) {
+func (c *Component) pagePlacesFor(ctx context.Context, l i18n.Lang, placement string, overview bool) []extmgr.UIPlace {
+	st, ok := c.PageStore()
+	if !ok || !c.DashboardsOn(ctx) {
 		return nil
 	}
 	wantNav := placement == "" || extension.FullPage(placement)
@@ -168,7 +173,7 @@ func (s *Service) pagePlacesFor(ctx context.Context, l i18n.Lang, placement stri
 	}
 	kept, err := st.AssistantPages(ctx, db.AssistantPageQuery{Status: []string{db.AssistantPageActive}})
 	if err != nil {
-		s.logf("assistant pages: places: %v", err)
+		c.host.Logf("assistant pages: places: %v", err)
 		return nil
 	}
 	var out []extmgr.UIPlace
@@ -179,7 +184,7 @@ func (s *Service) pagePlacesFor(ctx context.Context, l i18n.Lang, placement stri
 			showIndex = err == nil && len(removed) > 0
 		}
 		if showIndex {
-			out = append(out, pagePlace(pagesIndex, i18n.T(l, "assistant-pages.dashboards"), wire.AgentPageIconDefault, ""))
+			out = append(out, pagePlace(PagesIndex, i18n.T(l, "assistant-pages.dashboards"), wire.AgentPageIconDefault, ""))
 			pinned := 0
 			for _, p := range kept {
 				if p.Pinned && pinned < db.AssistantPagesPinnedMost {
@@ -204,49 +209,49 @@ func pagePlace(id, title, icon, color string) extmgr.UIPlace {
 		Size: extension.SizeFull, Icon: icon, IconColor: color}
 }
 
-// pageState is what a drawn page keeps in View.state, which the apps send back with every request: the detail page
+// PageState is what a drawn page keeps in View.state, which the apps send back with every request: the detail page
 // it draws (p, "" the page itself), the page's version it was drawn from (v: a confirmed action on another one is
 // confirmed again) and the owner's form. Rev identifies the snapshot displayed in version history.
-type pageState struct {
+type PageState struct {
 	P    string `json:"p"`
 	V    int64  `json:"v"`
 	Form string `json:"form,omitempty"`
 	Rev  int64  `json:"rev,omitempty"`
 }
 
-func readPageState(raw string) pageState {
-	var st pageState
+func readPageState(raw string) PageState {
+	var st PageState
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &st)
 	}
 	return st
 }
 
-func (st pageState) encode() string {
+func (st PageState) Encode() string {
 	raw, _ := json.Marshal(st)
 	return string(raw)
 }
 
 // pageRequest is one request to the pages.
 type pageRequest struct {
-	s        *Service
-	st       pageStore
+	s        *Component
+	st       PageStore
 	l        i18n.Lang
 	version  int
 	platform string
 	device   string
 	in       wire.UIRequest
-	state    pageState
+	state    PageState
 	now      time.Time
 	loc      *time.Location
 }
 
-// pageUI answers a request to draw ui, or an action on it.
-func (s *Service) pageUI(ctx context.Context, l i18n.Lang, ui string, in wire.UIRequest, device string) (extension.ActionResult, error) {
-	if !s.dashboardsOn(ctx) {
+// PageUI answers a request to draw ui, or an action on it.
+func (c *Component) PageUI(ctx context.Context, l i18n.Lang, ui string, in wire.UIRequest, device string) (extension.ActionResult, error) {
+	if !c.DashboardsOn(ctx) {
 		return extension.ActionResult{}, pagesRefusal(http.StatusNotFound, "not_found", "off")
 	}
-	st, ok := s.pageStore()
+	st, ok := c.PageStore()
 	if !ok {
 		return extension.ActionResult{}, pagesRefusal(http.StatusServiceUnavailable, "unavailable", "unavailable")
 	}
@@ -257,13 +262,13 @@ func (s *Service) pageUI(ctx context.Context, l i18n.Lang, ui string, in wire.UI
 		platform = in.Context.Platform
 	}
 	now := time.Now()
-	s.logPageRefreshes(ctx, now)
-	r := &pageRequest{s: s, st: st, l: l.Or(s.lang(ctx)), version: min(max(version, 1), extension.UIVersion), platform: platform, device: device, in: in,
-		state: readPageState(in.State), now: now, loc: s.location(ctx)}
+	c.LogPageRefreshes(ctx, now)
+	r := &pageRequest{s: c, st: st, l: l.Or(c.host.Lang(ctx)), version: min(max(version, 1), extension.UIVersion), platform: platform, device: device, in: in,
+		state: readPageState(in.State), now: now, loc: c.host.Location(ctx)}
 	switch {
-	case ui == pagesIndex:
+	case ui == PagesIndex:
 		return r.index(ctx)
-	case pageIDPattern.MatchString(ui):
+	case PageIDPattern.MatchString(ui):
 		return r.page(ctx, ui)
 	case overviewIDPattern.MatchString(ui):
 		return r.overviewCard(ctx, ui)
@@ -292,9 +297,9 @@ func (r *pageRequest) index(ctx context.Context) (extension.ActionResult, error)
 	case "persona.open": // an app without pushes (before UI version 3) opens a row by its action
 		return r.page(ctx, arg)
 	case "persona.pin", "persona.unpin", "persona.remove":
-		return r.ownerAction(ctx, pagesIndex, action, r.in.Values["page"])
+		return r.ownerAction(ctx, PagesIndex, action, r.in.Values["page"])
 	case "persona.restore", "persona.delete":
-		return r.ownerAction(ctx, pagesIndex, action, arg)
+		return r.ownerAction(ctx, PagesIndex, action, arg)
 	}
 	return extension.ActionResult{}, pagesRefusal(http.StatusBadRequest, "bad_request", "bad_action")
 }
@@ -402,15 +407,13 @@ func (r *pageRequest) pageResult(ctx context.Context, p *db.AssistantPageRow, su
 			}
 		}
 		if p.RoutineID != "" {
-			if t, ok := r.s.taskView(ctx, p.RoutineID); ok {
-				extra.routine = &t
-			}
+			extra.routine = r.s.pageRoutineView(ctx, p.RoutineID)
 			extra.refresh = r.s.pageRefreshStatusFor(p, extra.readings, extra.routine, r.now)
 		}
-		v = drawPageWith(p, sub, last, extra, r.l, r.loc, r.now, r.s.webBase(ctx))
+		v = drawPageWith(p, sub, last, extra, r.l, r.loc, r.now, r.s.host.WebBase(ctx))
 	}
 	if err := r.fit(&v); err != nil {
-		r.s.logf("assistant pages: %s does not fit UI version %d: %v", p.ID, r.version, err)
+		r.s.host.Logf("assistant pages: %s does not fit UI version %d: %v", p.ID, r.version, err)
 		v = drawBrokenPage(p, r.l)
 		if err := r.fit(&v); err != nil {
 			return extension.ActionResult{}, err
@@ -422,12 +425,12 @@ func (r *pageRequest) pageResult(ctx context.Context, p *db.AssistantPageRow, su
 // ownerAction is one of the owner's own actions on page id, asked from ui (the index or a page): pin, unpin, rename,
 // remove (to Recently removed, with a line on the index to undo it), restore and delete (for good).
 func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) (extension.ActionResult, error) {
-	if !pageIDPattern.MatchString(id) {
+	if !PageIDPattern.MatchString(id) {
 		return extension.ActionResult{}, pagesRefusal(http.StatusNotFound, "not_found", "not_found")
 	}
 	toast := func(key string) string { return i18n.T(r.l, "assistant-pages."+key) }
 	again := func(t string) (extension.ActionResult, error) { // the page or the index as it is now
-		if from == pagesIndex {
+		if from == PagesIndex {
 			return r.indexResult(ctx, nil, t)
 		}
 		p, err := r.st.AssistantPage(ctx, from)
@@ -458,7 +461,7 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 		}
 		if err == nil && pin {
 			if err := r.s.showPagesInSidebar(ctx, id); err != nil {
-				r.s.logf("assistant pages: sidebar keys for %s: %v", id, err)
+				r.s.host.Logf("assistant pages: sidebar keys for %s: %v", id, err)
 			}
 		}
 		if err == nil {
@@ -480,12 +483,12 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 		if err == nil {
 			r.s.pagesTold(ctx, id, changed)
 			if changed && len(p.Watch) > 0 && p.OnOverview {
-				r.s.pageChanged(overviewCardID(id), pageContent)
+				r.s.PageChanged(OverviewCardID(id), PageContent)
 			}
 			if r.version >= 3 {
 				return extension.ActionResult{Pop: true, Toast: toast("renamed")}, nil
 			}
-			r.state = pageState{}
+			r.state = PageState{}
 			return r.pageResult(ctx, p, "", toast("renamed"))
 		}
 	case "persona.remove":
@@ -494,9 +497,9 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 			if changed {
 				r.s.cancelPageRefresh(id)
 				_, _, _ = r.st.ClearAssistantPageRefresh(ctx, id, r.now)
-				r.s.pageRoutineRemoved(ctx, id, p.RoutineID)
+				r.s.host.PageRoutineRemoved(ctx, id, p.RoutineID)
 				if len(p.Watch) > 0 && p.OnOverview {
-					r.s.pageChanged(overviewCardID(id), pageContent)
+					r.s.PageChanged(OverviewCardID(id), PageContent)
 				}
 			}
 			r.s.pagesTold(ctx, id, changed)
@@ -511,9 +514,9 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 			return again(toast("title_taken"))
 		case err == nil:
 			if changed {
-				r.s.pageRoutineRestored(ctx, id, p.RoutineID)
+				r.s.host.PageRoutineRestored(ctx, id, p.RoutineID)
 				if len(p.Watch) > 0 && p.OnOverview {
-					r.s.pageChanged(overviewCardID(id), pageContent)
+					r.s.PageChanged(OverviewCardID(id), PageContent)
 				}
 			}
 			r.s.pagesTold(ctx, id, changed)
@@ -525,8 +528,8 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 		if err == nil {
 			if changed {
 				r.s.cancelPageRefresh(id)
-				r.s.pageRoutineDeleted(ctx, id, routine)
-				r.s.pageChanged(overviewCardID(id), pageContent)
+				r.s.host.PageRoutineDeleted(ctx, id, routine)
+				r.s.PageChanged(OverviewCardID(id), PageContent)
 			}
 			r.s.pagesTold(ctx, id, changed)
 			return r.indexResult(ctx, nil, toast("deleted"))
@@ -542,10 +545,10 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 }
 
 // pagesTold tells the apps a change of page id's place, when there was one.
-func (s *Service) pagesTold(ctx context.Context, id string, changed bool) {
+func (c *Component) pagesTold(ctx context.Context, id string, changed bool) {
 	if changed {
-		s.pagesListChanged(ctx)
-		s.pageChanged(id, pageContent)
+		c.PagesListChanged(ctx)
+		c.PageChanged(id, PageContent)
 	}
 }
 
@@ -722,7 +725,7 @@ func drawPageWith(p *db.AssistantPageRow, sub string, last *db.AssistantPageActi
 		pageActionForExtension(a, p.ID, p.Version)
 	}
 	v.Title = p.Title
-	v.State = pageState{P: sub, V: p.Version}.encode()
+	v.State = PageState{P: sub, V: p.Version}.Encode()
 	if watch != nil && sub == "" {
 		sec := drawWatchSection(watch, parseWatchReadings(watch, extra.readings), l, loc, now, 0)
 		v.Sections = append([]wire.Section{sec}, v.Sections...)
@@ -739,7 +742,7 @@ func pageActionForExtension(a *wire.Action, id string, version int64) {
 	case a.Reply != "":
 		a.Reply = ""
 	case a.Push != nil && a.Push.Page != "":
-		a.Push = &wire.Push{UI: id, State: pageState{P: a.Push.Page, V: version}.encode()}
+		a.Push = &wire.Push{UI: id, State: PageState{P: a.Push.Page, V: version}.Encode()}
 	case a.Pop:
 		a.Pop = false
 	case a.Open != "":
@@ -770,7 +773,7 @@ func pageFooterWith(p *db.AssistantPageRow, watch *wire.PageWatch, last *db.Assi
 	}
 	items = append(items, pageHistoryButton(p, l), pin,
 		wire.Component{Type: wire.ComponentButton, Key: "persona.rename", Title: pageWord(l, "rename"),
-			Action: &wire.Action{ID: "persona.rename", Push: &wire.Push{UI: p.ID, State: pageState{V: p.Version, Form: "rename"}.encode(), Title: pageWord(l, "rename")}}},
+			Action: &wire.Action{ID: "persona.rename", Push: &wire.Push{UI: p.ID, State: PageState{V: p.Version, Form: "rename"}.Encode(), Title: pageWord(l, "rename")}}},
 		wire.Component{Type: wire.ComponentButton, Key: "persona.remove", Title: pageWord(l, "remove"), Role: wire.ButtonRoleDestructive,
 			Action: &wire.Action{ID: "persona.remove", Confirm: pageWord(l, "remove_confirm")}})
 	return wire.Section{Key: "persona.footer", Items: items}
@@ -803,7 +806,7 @@ func pageTapStatus(p *db.AssistantPageRow, a *db.AssistantPageActionRow, l i18n.
 		if a.TurnStartedAt != nil && p.ContentAt.After(*a.TurnStartedAt) {
 			return nil // the turn answered on the page
 		}
-		if link := sessionLink(web, a.TargetMachine, a.TargetConversation, true); strings.HasPrefix(link, "https://") {
+		if link := deeplink.Web(web, deeplink.Conversation(a.TargetConversation)); strings.HasPrefix(link, "https://") {
 			if u, err := url.Parse(link); err == nil && u.Host != "" {
 				return []wire.Component{{Type: wire.ComponentLink, Key: "persona.status", Title: pageWord(l, "replied"), URL: link}}
 			}
@@ -819,7 +822,7 @@ func pageTapStatus(p *db.AssistantPageRow, a *db.AssistantPageActionRow, l i18n.
 
 // drawRenameForm is the owner's form to rename page p.
 func drawRenameForm(p *db.AssistantPageRow, l i18n.Lang) wire.View {
-	return wire.View{Title: pageWord(l, "rename"), State: pageState{V: p.Version, Form: "rename"}.encode(), Sections: []wire.Section{{Key: "persona.rename", Items: []wire.Component{
+	return wire.View{Title: pageWord(l, "rename"), State: PageState{V: p.Version, Form: "rename"}.Encode(), Sections: []wire.Section{{Key: "persona.rename", Items: []wire.Component{
 		{Type: wire.ComponentField, Key: "persona.title", Name: "title", Label: pageWord(l, "title_field"), Kind: "text", Value: p.Title},
 		{Type: wire.ComponentButton, Key: "persona.save", Title: pageWord(l, "save"), Action: &wire.Action{ID: "persona.rename", Submit: true}},
 	}}}}

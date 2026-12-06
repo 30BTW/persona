@@ -829,8 +829,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		s.transcriptionReadinessChanged() // named again: probed again (the answer stands meanwhile)
 	}
 	if after := s.settings(ctx).Dashboards; in.Dashboards != nil && (before.Dashboards != nil && *before.Dashboards) != (after != nil && *after) {
-		s.pagesListChanged(ctx) // the sidebar's Dashboards come or go (pages_events.go)
-		s.mcpChanges.Notify()   // and the page tool with them, in every open conversation's list (pages_tool.go)
+		s.viewsComp().PagesListChanged(ctx) // the sidebar's Dashboards come or go (views/pages_events.go)
+		s.mcpChanges.Notify()               // and the page tool with them, in every open conversation's list (views/pages_tool.go)
 	}
 	if in.Main != "" && in.Main != "-" && in.Main != before.Main {
 		if before.Main != "" {

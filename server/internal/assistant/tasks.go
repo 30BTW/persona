@@ -1631,17 +1631,17 @@ func (s *Service) taskRoutes() {
 			if window.at != nil {
 				ctx = db.WithAssistantViewSnapshotWindow(ctx, *window.at, window.before)
 			}
-			views, err := s.conversationViews(ctx, r.PathValue("id"))
+			views, err := s.viewsComp().ConversationViews(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}
-			actions, err := s.conversationViewActions(ctx, r.PathValue("id"))
+			actions, err := s.viewsComp().ConversationViewActions(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}
-			blocks, err := s.conversationViewBlockKeys(ctx, r.PathValue("id"))
+			blocks, err := s.viewsComp().ConversationViewBlockKeys(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return

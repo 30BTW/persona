@@ -52,6 +52,11 @@ var movedClusters = []struct {
 		"models_launchers", "models_main_", "models_presets", "models_probe", "models_quota", "models_resolve",
 		"models_room", "models_routes", "models_run", "models_tier_", "models_via", "capacity.go", "compatibility.go",
 		"profile_trial", "purpose_circuit", "schedule_view_memo", "switch_level", "tier_pick"}, nil},
+	// The views component (#23800): the cards, the pages and the timeline's highlights and importance judge. The pages'
+	// routines (pages_routine.go) and views_wire.go stay in the root and match none of these prefixes.
+	{"assistant", "assistant/views", []string{"pages_actions", "pages_alert", "pages_events", "pages_from_view",
+		"pages_history", "pages_overview", "pages_patch", "pages_tool", "pages_ui", "pages_watch_ui", "timeline_highlights",
+		"timeline_importance", "view_actions", "views.go", "views_inline"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

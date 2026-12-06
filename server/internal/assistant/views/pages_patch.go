@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"bytes"
@@ -19,8 +19,8 @@ import (
 const pagePatchItemsMost = 50
 
 // pagePatchByWriter runs page patch for a conversation that owns/writes the page.
-func (s *Service) pagePatchByWriter(ctx context.Context, st pageStore, c pageCaller, in pageToolInput) (string, error) {
-	p, err := s.writablePage(ctx, st, c, in.ID)
+func (s *Component) pagePatchByWriter(ctx context.Context, st PageStore, c PageCaller, in pageToolInput) (string, error) {
+	p, err := s.WritablePage(ctx, st, c, in.ID)
 	if err != nil {
 		return "", err
 	}
@@ -30,14 +30,14 @@ func (s *Service) pagePatchByWriter(ctx context.Context, st pageStore, c pageCal
 // pagePatch writes a watch reading and/or replaces existing components of a kept, unpaused page's view by key.
 // Both writing conversations (ByAgent) and a bound routine's current run under its data-only grant (ByRoutine) pass
 // through here.
-func (s *Service) pagePatch(ctx context.Context, st pageStore, p *db.AssistantPageRow, writer db.AssistantPageWriter, in pageToolInput) (string, error) {
+func (c *Component) pagePatch(ctx context.Context, st PageStore, p *db.AssistantPageRow, writer db.AssistantPageWriter, in pageToolInput) (string, error) {
 	switch {
 	case p.Status == db.AssistantPageDraft:
-		return "", pageWriteError(db.ErrAssistantPageNotKept)
+		return "", PageWriteError(db.ErrAssistantPageNotKept)
 	case p.Status == db.AssistantPageRemoved:
-		return "", pageWriteError(db.ErrAssistantPageRemoved)
+		return "", PageWriteError(db.ErrAssistantPageRemoved)
 	case p.Paused:
-		return "", pageWriteError(db.ErrAssistantPagePaused)
+		return "", PageWriteError(db.ErrAssistantPagePaused)
 	}
 	alertText, err := pageLine("alert_text", in.AlertText, db.AssistantPageAlertTextMost)
 	if err != nil {
@@ -49,8 +49,8 @@ func (s *Service) pagePatch(ctx context.Context, st pageStore, p *db.AssistantPa
 	}
 	writer.Note = note
 
-	hasReading := hasNonNullJSON(in.Reading)
-	hasItems := hasNonNullJSON(in.Items)
+	hasReading := HasNonNullJSON(in.Reading)
+	hasItems := HasNonNullJSON(in.Items)
 
 	var storedReading json.RawMessage
 	if hasReading {
@@ -95,7 +95,7 @@ func (s *Service) pagePatch(ctx context.Context, st pageStore, p *db.AssistantPa
 			At:       now,
 		})
 		if err != nil {
-			return "", pageWriteError(err)
+			return "", PageWriteError(err)
 		}
 	}
 	if hasReading {
@@ -110,11 +110,11 @@ func (s *Service) pagePatch(ctx context.Context, st pageStore, p *db.AssistantPa
 			At:        now,
 		})
 		if err != nil {
-			return "", pageWriteError(err)
+			return "", PageWriteError(err)
 		}
-		s.pageReadingWritten(ctx, row)
+		c.PageReadingWritten(ctx, row)
 	}
-	s.pageWritten(row.ID)
+	c.pageWritten(row.ID)
 	out := map[string]any{"id": row.ID, "version": row.Version, "updated_at": row.ContentAt}
 	if hasReading {
 		out["reading"] = true
@@ -125,7 +125,7 @@ func (s *Service) pagePatch(ctx context.Context, st pageStore, p *db.AssistantPa
 	return assistantwire.ToolJSON(out)
 }
 
-func hasNonNullJSON(raw json.RawMessage) bool {
+func HasNonNullJSON(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }

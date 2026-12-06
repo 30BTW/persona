@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"testing"
@@ -18,7 +16,7 @@ func TestPagePreviewDropsCodeNavigate(t *testing.T) {
 		Navigate: &wire.Action{ID: "nav"},
 	}}}}}
 	v := pagePreview(page, "Code", "Read the code.", i18n.En)
-	if _, err := wire.ParseAssistantView(pageJSON(v)); err != nil {
+	if _, err := wire.ParseAssistantView(PageJSON(v)); err != nil {
 		t.Fatalf("preview invalid: %v", err)
 	}
 	if len(v.Sections) == 0 || len(v.Sections[0].Items) == 0 {

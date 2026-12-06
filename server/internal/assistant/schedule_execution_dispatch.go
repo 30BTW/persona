@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
@@ -93,7 +94,7 @@ func (s *Service) failTaskRun(ctx context.Context, t Task, run ScheduleRun, err 
 	id, streak := s.recordRunResult(run)
 	run.ID = id
 	if t.PageID != "" {
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 		return proto.Session{}, err
 	}
 	if !unknown && run.Execution != nil {

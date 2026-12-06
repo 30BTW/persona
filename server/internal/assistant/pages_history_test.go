@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -163,7 +164,7 @@ func TestDashboardHistoryRemovedAndLegacyNavigation(t *testing.T) {
 	if err != nil || saved.Status != db.AssistantPageRemoved || saved.Version != 2 {
 		t.Fatalf("removed dashboard: %+v %v", saved, err)
 	}
-	mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.delete:" + p.ID})
+	mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.delete:" + p.ID})
 	_, err = pagesUI(t, s, p.ID, wire.UIRequest{State: version.State})
 	if !pagesRefused(err, http.StatusNotFound) {
 		t.Fatalf("deleted dashboard preview: %v", err)

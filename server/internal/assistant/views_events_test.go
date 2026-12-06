@@ -35,7 +35,7 @@ func TestViewNotificationsCoalesceLatestVersion(t *testing.T) {
 	hub := &viewEventHub{fakeHub: f, views: make(chan wire.AssistantView, 4)}
 	setHub(s, hub)
 	for _, version := range []int64{1, 3, 2} {
-		s.viewChanged(wire.AssistantView{ID: "view_example", Conversation: "conversation-a", Version: version})
+		s.viewsComp().ViewChanged(wire.AssistantView{ID: "view_example", Conversation: "conversation-a", Version: version})
 	}
 	select {
 	case v := <-hub.views:
@@ -45,10 +45,7 @@ func TestViewNotificationsCoalesceLatestVersion(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("coalesced event timed out")
 	}
-	s.viewEvents.mu.Lock()
-	pending := len(s.viewEvents.pending)
-	s.viewEvents.mu.Unlock()
-	if pending != 0 {
+	if s.viewsComp().ViewEventsWaiting() != 0 {
 		t.Fatal("event left queued")
 	}
 }

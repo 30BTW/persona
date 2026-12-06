@@ -192,7 +192,7 @@ const (
 	PurposeSuggestNext = "suggest.next"
 	// PurposeSupervise is the model purpose the background supervisor runs under; it inherits the main chat's.
 	PurposeSupervise = "assistant.supervise"
-	// PurposeTimelineImportance judges a chat timeline's highlights (timeline_importance.go).
+	// PurposeTimelineImportance judges a chat timeline's highlights (assistant/views/timeline_importance.go).
 	PurposeTimelineImportance = "timeline.importance"
 )
 
@@ -218,7 +218,7 @@ var ModelPurposes = []ModelPurpose{
 	// until it is given its own.
 	{ID: PurposeCaptureSort, Group: "group_triage", Kind: "api", Parent: "inbox.triage"},
 	// Judging which conversation turns set direction or reach a conclusion for timeline highlights
-	// (timeline_importance.go, #18813): short calls with no tools, always on Sorting's model.
+	// (assistant/views/timeline_importance.go, #18813): short calls with no tools, always on Sorting's model.
 	{ID: PurposeTimelineImportance, Group: "group_triage", Kind: "api", Parent: "inbox.triage"},
 	{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api", Parent: "inbox.triage"}, // ownerwords/triage
 	{ID: assistantwire.PurposeOwnerWordsProgressRead, Group: "group_processing", Kind: "api", Parent: "kb"}, // ownerwords/progress

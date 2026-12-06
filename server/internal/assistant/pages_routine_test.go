@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -154,14 +155,14 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 		t.Fatalf("shows item: %+v ok=%v", shows, ok)
 	}
 	alertSwitch, ok := sectionItemByKey(preview, "persona.offer.alert")
-	if !ok || alertSwitch.Type != wire.ComponentField || alertSwitch.Kind != wire.FieldKindToggle || alertSwitch.Name != pageOfferFieldAlert || alertSwitch.Value != "false" || !strings.Contains(alertSwitch.Label, "100 USD") {
+	if !ok || alertSwitch.Type != wire.ComponentField || alertSwitch.Kind != wire.FieldKindToggle || alertSwitch.Name != views.PageOfferFieldAlert || alertSwitch.Value != "false" || !strings.Contains(alertSwitch.Label, "100 USD") {
 		t.Fatalf("alert switch: %+v ok=%v", alertSwitch, ok)
 	}
 	ovSwitch, ok := sectionItemByKey(preview, "persona.offer.overview")
-	if !ok || ovSwitch.Type != wire.ComponentField || ovSwitch.Kind != wire.FieldKindToggle || ovSwitch.Name != pageOfferFieldOverview || ovSwitch.Value != "false" || ovSwitch.Label != "Show on Overview" {
+	if !ok || ovSwitch.Type != wire.ComponentField || ovSwitch.Kind != wire.FieldKindToggle || ovSwitch.Name != views.PageOfferFieldOverview || ovSwitch.Value != "false" || ovSwitch.Label != "Show on Overview" {
 		t.Fatalf("overview switch: %+v ok=%v", ovSwitch, ok)
 	}
-	for _, btnKey := range []string{pageOfferKeep, pageOfferKeepPin, pageOfferNotNow} {
+	for _, btnKey := range []string{views.PageOfferKeep, views.PageOfferKeepPin, views.PageOfferNotNow} {
 		btn, ok := sectionItemByKey(preview, btnKey)
 		if !ok || btn.Action == nil || !btn.Action.Submit {
 			t.Fatalf("button %s must have submit=true: %+v", btnKey, btn)
@@ -232,9 +233,9 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 	}
 
 	// Owner taps Keep with alert=true and on_overview=true.
-	code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, pageOfferKeep, map[string]string{
-		pageOfferFieldAlert:    "true",
-		pageOfferFieldOverview: "true",
+	code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, views.PageOfferKeep, map[string]string{
+		views.PageOfferFieldAlert:    "true",
+		views.PageOfferFieldOverview: "true",
 	})
 	if code != http.StatusOK {
 		t.Fatalf("Keep returned HTTP %d", code)
@@ -342,8 +343,8 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	rtPurge, _ := findTaskByPage(t, s, page2)
-	code, _ = postCardActionValues(t, s, "conv-1", p2.OfferView, pageOfferKeep, map[string]string{
-		pageOfferFieldAlert: "false", pageOfferFieldOverview: "false",
+	code, _ = postCardActionValues(t, s, "conv-1", p2.OfferView, views.PageOfferKeep, map[string]string{
+		views.PageOfferFieldAlert: "false", views.PageOfferFieldOverview: "false",
 	})
 	if code != http.StatusOK {
 		t.Fatalf("Keep page2: %d", code)
@@ -391,8 +392,8 @@ func TestPageWatchDraftDiscardAndOrphanCleanup(t *testing.T) {
 
 	// 1. Not now deletes the held routine.
 	id1, offer1, _ := makeDraftWithRoutine("Draft Not Now")
-	code, _ := postCardActionValues(t, s, "conv-1", offer1, pageOfferNotNow, map[string]string{
-		pageOfferFieldOverview: "false",
+	code, _ := postCardActionValues(t, s, "conv-1", offer1, views.PageOfferNotNow, map[string]string{
+		views.PageOfferFieldOverview: "false",
 	})
 	if code != http.StatusOK {
 		t.Fatalf("Not now HTTP %d", code)
@@ -407,7 +408,7 @@ func TestPageWatchDraftDiscardAndOrphanCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.expirePageOffers(ctx, expired)
+	s.viewsComp().ExpirePageOffers(ctx, expired)
 	if _, found := findTaskByPage(t, s, id2); found {
 		t.Fatal("draft expiry left routine behind")
 	}
@@ -474,7 +475,7 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 	p, _ := database.AssistantPage(ctx, pageID)
 	// Also create a second kept page to test cross-page refusal.
 	otherID, otherOffer := createPage(t, s, database, "conv-1", "Other Page")
-	if code, _ := postCardAction(t, s, "conv-1", otherOffer, pageOfferKeep); code != http.StatusOK {
+	if code, _ := postCardAction(t, s, "conv-1", otherOffer, views.PageOfferKeep); code != http.StatusOK {
 		t.Fatalf("keep other page: %d", code)
 	}
 
@@ -484,8 +485,8 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt, _ := findTaskByPage(t, s, pageID)
-	if code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, pageOfferKeep, map[string]string{
-		pageOfferFieldAlert: "false", pageOfferFieldOverview: "false",
+	if code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, views.PageOfferKeep, map[string]string{
+		views.PageOfferFieldAlert: "false", views.PageOfferFieldOverview: "false",
 	}); code != http.StatusOK {
 		t.Fatalf("keep watch page: %d", code)
 	}
@@ -519,7 +520,7 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 		if tools[i].Name == "inbox_post" {
 			t.Fatal("inbox_post must not be listed to a page-bound routine run")
 		}
-		if tools[i].Name == pageToolName {
+		if tools[i].Name == views.PageToolName {
 			pageTool = &tools[i]
 		}
 	}
@@ -694,8 +695,8 @@ func TestPagePatchValidationAndWatchUpdate(t *testing.T) {
 	}
 
 	// Keep with alert on.
-	if code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, pageOfferKeep, map[string]string{
-		pageOfferFieldAlert: "true", pageOfferFieldOverview: "false",
+	if code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, views.PageOfferKeep, map[string]string{
+		views.PageOfferFieldAlert: "true", views.PageOfferFieldOverview: "false",
 	}); code != http.StatusOK {
 		t.Fatalf("keep failed: %d", code)
 	}
@@ -886,8 +887,8 @@ func TestPageRoutineRateLimitAndNoPush(t *testing.T) {
 	}
 
 	// Keep page, then pause -> skipped without push.
-	if code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, pageOfferKeep, map[string]string{
-		pageOfferFieldOverview: "false",
+	if code, _ := postCardActionValues(t, s, "conv-1", p.OfferView, views.PageOfferKeep, map[string]string{
+		views.PageOfferFieldOverview: "false",
 	}); code != http.StatusOK {
 		t.Fatalf("keep: %d", code)
 	}
@@ -1008,8 +1009,8 @@ func TestPageWatchPreviewLocalization(t *testing.T) {
 			Alert:    &wire.PageWatchAlert{When: wire.PageWatchAlertRows, Rows: 3},
 		}
 		task := &Task{Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 3, 5}}
-		v := pagePreviewWatch(nil, w, task, "Issues", "Track incoming issues.", lang)
-		if _, err := wire.ParseAssistantView(pageJSON(v)); err != nil {
+		v := views.PagePreviewWatch(nil, w, pageWatchScheduleText(task, lang), "Issues", "Track incoming issues.", lang)
+		if _, err := wire.ParseAssistantView(views.PageJSON(v)); err != nil {
 			t.Fatalf("%s preview invalid: %v", lang, err)
 		}
 		// Interval wording
@@ -1021,11 +1022,11 @@ func TestPageWatchPreviewLocalization(t *testing.T) {
 		}
 		// Status & below alerts
 		wStatus := &wire.PageWatch{Question: "Up?", Display: wire.PageWatchStatus, Alert: &wire.PageWatchAlert{When: wire.PageWatchAlertStatus, Status: wire.PageWatchStatusProblem}}
-		if got := pageWatchAlertLabel(wStatus, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
+		if got := views.PageWatchAlertLabel(wStatus, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
 			t.Fatalf("%s status alert: %q", lang, got)
 		}
 		wTrend := &wire.PageWatch{Question: "Temp", Display: wire.PageWatchTrend, Unit: "C", Alert: &wire.PageWatchAlert{When: wire.PageWatchAlertBelow, Number: 10}}
-		if got := pageWatchAlertLabel(wTrend, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
+		if got := views.PageWatchAlertLabel(wTrend, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
 			t.Fatalf("%s below alert: %q", lang, got)
 		}
 	}

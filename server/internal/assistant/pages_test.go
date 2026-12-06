@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -145,7 +146,7 @@ func pagesUI(t *testing.T, s *Service, ui string, in wire.UIRequest) (extension.
 	if in.Context == nil {
 		in.Context = &wire.UIContext{UIVersion: 10}
 	}
-	return s.pageUI(context.Background(), i18n.En, ui, in, "phone")
+	return s.viewsComp().PageUI(context.Background(), i18n.En, ui, in, "phone")
 }
 
 func mustPage(t *testing.T, s *Service, ui string, in wire.UIRequest) extension.ActionResult {
@@ -157,7 +158,7 @@ func mustPage(t *testing.T, s *Service, ui string, in wire.UIRequest) extension.
 	return res
 }
 
-func pageState2(p string, v int64) string { return pageState{P: p, V: v}.encode() }
+func pageState2(p string, v int64) string { return views.PageState{P: p, V: v}.Encode() }
 
 // item is the component keyed key in v ({} when it has none).
 func pageItem(v *wire.View, key string) wire.Component {
@@ -190,7 +191,7 @@ func pagesRefused(err error, status int) bool {
 func TestPagesPlacesIndexAndPage(t *testing.T) {
 	s, _, database := pagesTestService(t)
 	ctx := context.Background()
-	if got := s.pagePlaces(ctx, i18n.En); got != nil {
+	if got := s.viewsComp().PagePlaces(ctx, i18n.En); got != nil {
 		t.Fatalf("nothing kept, nothing listed: %v", got)
 	}
 	day := 25 * time.Hour
@@ -200,13 +201,13 @@ func TestPagesPlacesIndexAndPage(t *testing.T) {
 	if _, _, err := database.RemoveAssistantPage(ctx, trip.ID, db.AssistantPageRemovedByOwner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	places := s.pagePlaces(ctx, i18n.Ja)
-	if len(places) != 2 || places[0].ID != pagesIndex || places[0].Title != "ダッシュボード" || places[0].Icon != "chart" || places[0].Placement != "nav_page" ||
+	places := s.viewsComp().PagePlaces(ctx, i18n.Ja)
+	if len(places) != 2 || places[0].ID != views.PagesIndex || places[0].Title != "ダッシュボード" || places[0].Icon != "chart" || places[0].Placement != "nav_page" ||
 		places[1].ID != run.ID || places[1].Title != "Morning run" || places[1].Extension != extmgr.PagesExtension || places[1].Badge != nil {
 		t.Fatalf("the index, then the pinned page: %+v", places)
 	}
 
-	res := mustPage(t, s, pagesIndex, wire.UIRequest{})
+	res := mustPage(t, s, views.PagesIndex, wire.UIRequest{})
 	v := res.View
 	pinned, _ := pageSection(v, "pinned")
 	all, _ := pageSection(v, "all")
@@ -272,10 +273,10 @@ func TestPagesPlacesIndexAndPage(t *testing.T) {
 	}
 	// off: nothing listed, nothing drawn
 	setSettings(t, s, func(v *Settings) { v.Dashboards = nil })
-	if got := s.pagePlaces(ctx, i18n.En); got != nil {
+	if got := s.viewsComp().PagePlaces(ctx, i18n.En); got != nil {
 		t.Fatalf("off lists nothing: %v", got)
 	}
-	if _, err := pagesUI(t, s, pagesIndex, wire.UIRequest{}); !pagesRefused(err, http.StatusNotFound) {
+	if _, err := pagesUI(t, s, views.PagesIndex, wire.UIRequest{}); !pagesRefused(err, http.StatusNotFound) {
 		t.Fatalf("off draws nothing: %v", err)
 	}
 }
@@ -291,14 +292,14 @@ func TestPagesOwnerActions(t *testing.T) {
 		pages = append(pages, keptPage(t, database, title, "main", time.Now().Add(-time.Duration(i+1)*day), false))
 	}
 	for _, p := range pages[:3] {
-		if res := mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.pin", Values: map[string]string{"page": p.ID}}); res.Toast != "Pinned to the sidebar" {
+		if res := mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.pin", Values: map[string]string{"page": p.ID}}); res.Toast != "Pinned to the sidebar" {
 			t.Fatalf("pin %s: %+v", p.Title, res)
 		}
 	}
 	if res := mustPage(t, s, pages[3].ID, wire.UIRequest{Action: "persona.pin"}); res.Toast != "You can pin up to 3 pages" || pageItem(res.View, "persona.pin").Action.ID != "persona.pin" {
 		t.Fatalf("a fourth pin: %+v", res)
 	}
-	if got := s.pagePlaces(ctx, i18n.En); len(got) != 4 {
+	if got := s.viewsComp().PagePlaces(ctx, i18n.En); len(got) != 4 {
 		t.Fatalf("the index and three pinned pages: %+v", got)
 	}
 	var nav navigation
@@ -322,12 +323,12 @@ func TestPagesOwnerActions(t *testing.T) {
 	}
 
 	// rename: the form, a reserved name, one taken, then a new one
-	form := mustPage(t, s, pages[1].ID, wire.UIRequest{State: pageState{V: pages[1].Version, Form: "rename"}.encode()}).View
+	form := mustPage(t, s, pages[1].ID, wire.UIRequest{State: views.PageState{V: pages[1].Version, Form: "rename"}.Encode()}).View
 	if f := pageItem(form, "persona.title"); f.Name != "title" || f.Value != "Reading list" || pageItem(form, "persona.save").Action.ID != "persona.rename" {
 		t.Fatalf("the rename form: %+v", form)
 	}
 	rename := func(title string) extension.ActionResult {
-		return mustPage(t, s, pages[1].ID, wire.UIRequest{Action: "persona.rename", Values: map[string]string{"title": title}, State: pageState{Form: "rename"}.encode()})
+		return mustPage(t, s, pages[1].ID, wire.UIRequest{Action: "persona.rename", Values: map[string]string{"title": title}, State: views.PageState{Form: "rename"}.Encode()})
 	}
 	for title, want := range map[string]string{"Inbox": "That's the name of one of the app's own places. Choose another title.",
 		"受信トレイ": "That's the name of one of the app's own places. Choose another title.", "Morning run": "Another page already has this title",
@@ -352,18 +353,18 @@ func TestPagesOwnerActions(t *testing.T) {
 		pageItem(res.View, "persona.removed").Text != "Removed “Weekend trip”" {
 		t.Fatalf("the line to undo it: %+v", res.View.Sections)
 	}
-	if got := s.pagePlaces(ctx, i18n.En); len(got) != 2 {
+	if got := s.viewsComp().PagePlaces(ctx, i18n.En); len(got) != 2 {
 		t.Fatalf("a removed page is no longer pinned: %+v", got)
 	}
-	if res := mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.restore:" + pages[2].ID}); res.Toast != "Restored" || pageItem(res.View, "page:"+pages[2].ID).Title != "Weekend trip" {
+	if res := mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.restore:" + pages[2].ID}); res.Toast != "Restored" || pageItem(res.View, "page:"+pages[2].ID).Title != "Weekend trip" {
 		t.Fatalf("restored: %+v", res)
 	}
 	// delete for good: only a removed page
-	if res := mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.delete:" + pages[3].ID}); res.Toast != "This button can't be used on this page" {
+	if res := mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.delete:" + pages[3].ID}); res.Toast != "This button can't be used on this page" {
 		t.Fatalf("a kept page is not deleted: %+v", res)
 	}
-	mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.remove", Values: map[string]string{"page": pages[3].ID}})
-	if res := mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.delete:" + pages[3].ID}); res.Toast != "Deleted" {
+	mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.remove", Values: map[string]string{"page": pages[3].ID}})
+	if res := mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.delete:" + pages[3].ID}); res.Toast != "Deleted" {
 		t.Fatalf("deleted: %+v", res)
 	}
 	if _, err := database.AssistantPage(ctx, pages[3].ID); !errors.Is(err, db.ErrAssistantPageNotFound) {
@@ -460,7 +461,7 @@ func TestPageTapDelivery(t *testing.T) {
 		sends[0]["client_msg_id"] != tap.MessageID || sends[0]["interject_background"] != false {
 		t.Fatalf("sent as the owner's message, after the turn under way: %+v", sends)
 	}
-	if s.pages.preempted.Load() != 0 {
+	if s.viewsComp().PagesPreempted() != 0 {
 		t.Fatal("a tap preempted a turn")
 	}
 	footer := func() wire.Component {
@@ -479,19 +480,17 @@ func TestPageTapDelivery(t *testing.T) {
 	waitPending := func(ui string) {
 		t.Helper()
 		waitFor(t, "an invalidation of "+ui, func() bool {
-			s.pages.events.mu.Lock()
-			defer s.pages.events.mu.Unlock()
-			_, waiting := s.pages.events.queue.pending[ui]
-			return waiting || !s.pages.events.queue.last[ui].IsZero()
+			waiting, last := s.viewsComp().PageEventWaiting(ui)
+			return waiting || !last.IsZero()
 		})
 	}
 	waitPending(run.ID)
-	s.pageTurnStarted("server", "conv-1", time.Now())
+	s.viewsComp().PageTurnStarted("server", "conv-1", time.Now())
 	waitTap(t, database, tap.ID, func(a *db.AssistantPageActionRow) bool { return a.TurnStartedAt != nil })
 	if got := footer(); got.Text != "Persona is working" {
 		t.Fatalf("working: %+v", got)
 	}
-	s.pageTurnEnded("server", "conv-1", time.Now())
+	s.viewsComp().PageTurnEnded("server", "conv-1", time.Now())
 	waitTap(t, database, tap.ID, func(a *db.AssistantPageActionRow) bool { return a.TurnEndedAt != nil })
 	if got := footer(); got.Type != "link" || got.Title != "Persona replied in the chat" || got.URL != "https://hub.example.com/persona/conv-1" {
 		t.Fatalf("answered in the chat: %+v", got)
@@ -505,7 +504,7 @@ func TestPageTapDelivery(t *testing.T) {
 		t.Fatalf("the page answered: %+v", got)
 	}
 	// the turns of a conversation no tap went to are not followed
-	if _, ok := s.pageTurnMachine("server", "main-1"); ok {
+	if _, ok := s.viewsComp().PageTurnMachine("server", "main-1"); ok {
 		t.Fatal("main-1 is followed")
 	}
 }
@@ -587,10 +586,10 @@ func TestPagesSwitch(t *testing.T) {
 	if code, out := request("GET", "", ""); code != http.StatusOK || out["dashboards"] != false {
 		t.Fatalf("off by default: %d %v", code, out["dashboards"])
 	}
-	if code, _ := request("PUT", `{"dashboards":true}`, "answer"); code != http.StatusForbidden || s.dashboardsOn(context.Background()) {
+	if code, _ := request("PUT", `{"dashboards":true}`, "answer"); code != http.StatusForbidden || s.viewsComp().DashboardsOn(context.Background()) {
 		t.Fatalf("a device that can only answer: %d", code)
 	}
-	if code, out := request("PUT", `{"dashboards":true}`, ""); code != http.StatusOK || out["dashboards"] != true || !s.dashboardsOn(context.Background()) {
+	if code, out := request("PUT", `{"dashboards":true}`, ""); code != http.StatusOK || out["dashboards"] != true || !s.viewsComp().DashboardsOn(context.Background()) {
 		t.Fatalf("on: %d %v", code, out["dashboards"])
 	}
 	if n := len(hub.sent("assistant_pages")); n != 1 {
@@ -617,7 +616,7 @@ func TestPagesCleanup(t *testing.T) {
 		mu.Unlock()
 	})
 	ctx := context.Background()
-	st, _ := s.pageStore()
+	st, _ := s.viewsComp().PageStore()
 	now := time.Now()
 	removed := keptPage(t, database, "Old trip", "main", now.Add(-50*time.Hour), false)
 	if _, _, err := database.RemoveAssistantPage(ctx, removed.ID, db.AssistantPageRemovedByOwner, now); err != nil {
@@ -633,7 +632,7 @@ func TestPagesCleanup(t *testing.T) {
 	tap := waitTap(t, database, lastTap(t, database, kept.ID).ID, func(a *db.AssistantPageActionRow) bool { return a.Status == db.AssistantPageTapSent })
 
 	lists := len(hub.sent("assistant_pages"))
-	s.cleanPages(ctx, st, now.Add(31*24*time.Hour))
+	s.viewsComp().CleanPages(ctx, st, now.Add(31*24*time.Hour))
 	if _, err := database.AssistantPage(ctx, removed.ID); !errors.Is(err, db.ErrAssistantPageNotFound) {
 		t.Fatalf("removed 30 days ago: %v", err)
 	}
@@ -644,8 +643,8 @@ func TestPagesCleanup(t *testing.T) {
 		t.Fatal("Recently removed changed: the places are told")
 	}
 	// the day of the tap, logged once
-	s.logPageTaps(ctx, st, tap.At.AddDate(0, 0, 1))
-	s.logPageTaps(ctx, st, tap.At.AddDate(0, 0, 1))
+	s.viewsComp().LogPageTaps(ctx, st, tap.At.AddDate(0, 0, 1))
+	s.viewsComp().LogPageTaps(ctx, st, tap.At.AddDate(0, 0, 1))
 	mu.Lock()
 	defer mu.Unlock()
 	var logged []string
@@ -688,7 +687,7 @@ func pageSQL(t *testing.T, sql string, args ...any) {
 // callPage calls the page tool as conversation session on machine does.
 func callPage(s *Service, machine, session string, args map[string]any) (map[string]any, error) {
 	raw, _ := json.Marshal(args)
-	res := s.Tool(context.Background(), ToolCall{Name: pageToolName, Arguments: raw, MachineID: machine, SessionID: session})
+	res := s.Tool(context.Background(), ToolCall{Name: views.PageToolName, Arguments: raw, MachineID: machine, SessionID: session})
 	var text strings.Builder
 	for _, c := range res.Content {
 		text.WriteString(c.Text)
@@ -714,7 +713,7 @@ func mustCallPage(t *testing.T, s *Service, session string, args map[string]any)
 
 // pageListed: the page tool is in the list conversation session on machine gets.
 func pageListed(s *Service, machine, session string) bool {
-	return slices.ContainsFunc(s.ToolsFor(context.Background(), machine, session), func(t proto.Tool) bool { return t.Name == pageToolName })
+	return slices.ContainsFunc(s.ToolsFor(context.Background(), machine, session), func(t proto.Tool) bool { return t.Name == views.PageToolName })
 }
 
 func runView() json.RawMessage { return json.RawMessage(runPageView) }
@@ -799,7 +798,7 @@ func TestPageToolCallers(t *testing.T) {
 		}
 	}
 	// Health space dashboard writes confirm via privacy.Decide.
-	answerOutboundIn(t, s, "health-1", pageToolName, "Morning run", "", false)
+	answerOutboundIn(t, s, "health-1", views.PageToolName, "Morning run", "", false)
 	if _, err := callPage(s, "server", "health-1", map[string]any{"action": "create", "title": "Morning run", "view": runView()}); err == nil || !strings.Contains(err.Error(), "declined") {
 		t.Fatalf("declined health page create: %v", err)
 	}
@@ -822,11 +821,11 @@ func TestPageToolCallers(t *testing.T) {
 		}
 	}
 	// a supervision round's list never has it
-	if slices.Contains(roundToolNames, pageToolName) || slices.ContainsFunc(roundTools(s.Tools(ctx)), func(t proto.Tool) bool { return t.Name == pageToolName }) {
+	if slices.Contains(roundToolNames, views.PageToolName) || slices.ContainsFunc(roundTools(s.Tools(ctx)), func(t proto.Tool) bool { return t.Name == views.PageToolName }) {
 		t.Fatal("a supervision round lists page")
 	}
 	// the tool's registry list has it (the hub's goldens measure it), a conversation's only when it may write
-	if !slices.ContainsFunc(s.ToolsFor(ctx, "", ""), func(t proto.Tool) bool { return t.Name == pageToolName }) {
+	if !slices.ContainsFunc(s.ToolsFor(ctx, "", ""), func(t proto.Tool) bool { return t.Name == views.PageToolName }) {
 		t.Fatal("the registry's list lacks page")
 	}
 	// another manager's conversations: no pages there
@@ -890,18 +889,18 @@ func TestPageCreatePreview(t *testing.T) {
 	for _, sec := range preview.Sections {
 		keys = append(keys, sec.Key)
 	}
-	if !slices.Equal(keys, []string{"a", "c", "d", pageOfferSection}) || preview.Title != "Morning run" {
+	if !slices.Equal(keys, []string{"a", "c", "d", views.PageOfferSection}) || preview.Title != "Morning run" {
 		t.Fatalf("the first three sections with anything left, then the choices: %v", keys)
 	}
 	var ids []string
 	for _, a := range wire.Actions(preview) {
 		ids = append(ids, a.ID)
 	}
-	if !slices.Equal(ids, []string{pageOfferKeep, pageOfferKeepPin, pageOfferNotNow}) {
+	if !slices.Equal(ids, []string{views.PageOfferKeep, views.PageOfferKeepPin, views.PageOfferNotNow}) {
 		t.Fatalf("only the choices can be tapped: %v", ids)
 	}
-	if pageItem(preview, "persona.why").Text != "So you can see your streak." || pageItem(preview, pageOfferKeep).Title != "Keep in Dashboards" ||
-		pageItem(preview, pageOfferKeepPin).Title != "Keep and pin to the sidebar" || pageItem(preview, pageOfferNotNow).Title != "Not now" {
+	if pageItem(preview, "persona.why").Text != "So you can see your streak." || pageItem(preview, views.PageOfferKeep).Title != "Keep in Dashboards" ||
+		pageItem(preview, views.PageOfferKeepPin).Title != "Keep and pin to the sidebar" || pageItem(preview, views.PageOfferNotNow).Title != "Not now" {
 		t.Fatalf("the choices: %+v", preview.Sections[len(preview.Sections)-1])
 	}
 	if len(hub.sent("assistant_feed")) == 0 {
@@ -939,7 +938,7 @@ func TestPageCreatePreview(t *testing.T) {
 	}
 
 	// a kept page's title: the page that has it
-	if code, _ := postCardAction(t, s, "conv-1", p.OfferView, pageOfferKeep); code != http.StatusOK {
+	if code, _ := postCardAction(t, s, "conv-1", p.OfferView, views.PageOfferKeep); code != http.StatusOK {
 		t.Fatalf("keep: %d", code)
 	}
 	exists := mustCallPage(t, s, "main-1", map[string]any{"action": "create", "title": "morning RUN", "view": runView()})
@@ -980,7 +979,7 @@ func TestPageUpdateGetListRemove(t *testing.T) {
 		t.Fatalf("the preview follows the draft: %s", after.View)
 	}
 	for _, c := range []struct{ conversation, card string }{{"main-1", mainCard}, {"conv-1", convCard}} {
-		if code, out := postCardAction(t, s, c.conversation, c.card, pageOfferKeep); code != http.StatusOK {
+		if code, out := postCardAction(t, s, c.conversation, c.card, views.PageOfferKeep); code != http.StatusOK {
 			t.Fatalf("keep: %d %v", code, out)
 		}
 	}
@@ -1072,7 +1071,7 @@ func TestPageUpdateGetListRemove(t *testing.T) {
 	if len(hub.sent("assistant_pages")) != lists+1 {
 		t.Fatal("the places are told")
 	}
-	index := mustPage(t, s, pagesIndex, wire.UIRequest{}).View
+	index := mustPage(t, s, views.PagesIndex, wire.UIRequest{}).View
 	if row := pageItem(index, "removed:"+convPage); !strings.HasPrefix(row.Subtitle, "Removed by Persona ") || !strings.HasSuffix(row.Subtitle, ": You finished the list.") {
 		t.Fatalf("Recently removed says why: %+v", row)
 	}
@@ -1107,7 +1106,7 @@ func TestPageOfferChoices(t *testing.T) {
 	s, hub, database := pagesToolService(t)
 	ctx := context.Background()
 	pinned, pinCard := createPage(t, s, database, "main-1", "Morning run")
-	code, out := postCardAction(t, s, "main-1", pinCard, pageOfferKeepPin)
+	code, out := postCardAction(t, s, "main-1", pinCard, views.PageOfferKeepPin)
 	if code != http.StatusOK {
 		t.Fatalf("keep and pin: %d %v", code, out)
 	}
@@ -1115,8 +1114,8 @@ func TestPageOfferChoices(t *testing.T) {
 	if p.Status != db.AssistantPageActive || !p.Pinned || p.KeptDevice != "phone" {
 		t.Fatalf("kept and pinned: %+v", p)
 	}
-	places := s.pagePlaces(ctx, i18n.En)
-	if len(places) != 2 || places[0].ID != pagesIndex || places[1].ID != pinned {
+	places := s.viewsComp().PagePlaces(ctx, i18n.En)
+	if len(places) != 2 || places[0].ID != views.PagesIndex || places[1].ID != pinned {
 		t.Fatalf("the places: %+v", places)
 	}
 	if len(hub.sent("assistant_pages")) == 0 || len(hub.sent("navigation")) == 0 {
@@ -1129,12 +1128,12 @@ func TestPageOfferChoices(t *testing.T) {
 	}
 	// the answer goes to the conversation as the card's reply, as any card's
 	a := waitCardAction(t, database, "main-1", pinCard)
-	if a.Action != pageOfferKeepPin || !strings.HasPrefix(a.Reply+a.Text, "Keep and pin to the sidebar") {
+	if a.Action != views.PageOfferKeepPin || !strings.HasPrefix(a.Reply+a.Text, "Keep and pin to the sidebar") {
 		t.Fatalf("the card's answer: %+v", a)
 	}
 
 	no, noCard := createPage(t, s, database, "conv-1", "Reading list")
-	if code, _ := postCardAction(t, s, "conv-1", noCard, pageOfferNotNow); code != http.StatusOK {
+	if code, _ := postCardAction(t, s, "conv-1", noCard, views.PageOfferNotNow); code != http.StatusOK {
 		t.Fatalf("not now: %d", code)
 	}
 	if p, _ := database.AssistantPage(ctx, no); p.Status != db.AssistantPageRemoved || p.RemovedBy != db.AssistantPageRemovedByDeclined || p.Listed() {
@@ -1143,14 +1142,14 @@ func TestPageOfferChoices(t *testing.T) {
 
 	// expired: the card says so, and Keep is refused with the card as it is now
 	old, oldCard := createPage(t, s, database, "conv-2", "Weekly watch")
-	st, _ := s.pageStore()
-	s.cleanPages(ctx, st, time.Now().Add(db.AssistantPageDraftLife+time.Hour))
+	st, _ := s.viewsComp().PageStore()
+	s.viewsComp().CleanPages(ctx, st, time.Now().Add(db.AssistantPageDraftLife+time.Hour))
 	card, _ := database.AssistantView(ctx, "conv-2", oldCard)
 	v, _ := wire.ParseAssistantView(card.View)
 	if pageItem(v, "persona.closed").Text != "Expired: this draft wasn't kept within 7 days." || len(wire.Actions(v)) != 0 {
 		t.Fatalf("the expired draft's card: %s", card.View)
 	}
-	if code, out := postCardAction(t, s, "conv-2", oldCard, pageOfferKeep); code != http.StatusConflict || out["code"] != "view_changed" {
+	if code, out := postCardAction(t, s, "conv-2", oldCard, views.PageOfferKeep); code != http.StatusConflict || out["code"] != "view_changed" {
 		t.Fatalf("keep an expired draft: %d %v", code, out)
 	}
 	if p, _ := database.AssistantPage(ctx, old); p.Status != db.AssistantPageRemoved {
@@ -1160,7 +1159,7 @@ func TestPageOfferChoices(t *testing.T) {
 	// Dashboards off: nothing kept, the card not answered
 	off, offCard := createPage(t, s, database, "conv-2", "Plants")
 	setSettings(t, s, func(v *Settings) { v.Dashboards = nil })
-	if code, out := postCardAction(t, s, "conv-2", offCard, pageOfferKeep); code != http.StatusConflict || out["code"] != "dashboards_off" {
+	if code, out := postCardAction(t, s, "conv-2", offCard, views.PageOfferKeep); code != http.StatusConflict || out["code"] != "dashboards_off" {
 		t.Fatalf("off: %d %v", code, out)
 	}
 	if p, _ := database.AssistantPage(ctx, off); p.Status != db.AssistantPageDraft {
@@ -1187,7 +1186,7 @@ func TestPagesOfADeletedConversation(t *testing.T) {
 	s, hub, database := pagesToolService(t)
 	ctx := context.Background()
 	id, card := createPage(t, s, database, "conv-1", "Reading list")
-	if code, _ := postCardAction(t, s, "conv-1", card, pageOfferKeep); code != http.StatusOK {
+	if code, _ := postCardAction(t, s, "conv-1", card, views.PageOfferKeep); code != http.StatusOK {
 		t.Fatalf("keep: %d", code)
 	}
 	draft, _ := createPage(t, s, database, "conv-1", "Weekly watch")
@@ -1205,11 +1204,11 @@ func TestPagesOfADeletedConversation(t *testing.T) {
 	if len(hub.sent("assistant_pages")) <= lists {
 		t.Fatal("the places are told")
 	}
-	index := mustPage(t, s, pagesIndex, wire.UIRequest{}).View
+	index := mustPage(t, s, views.PagesIndex, wire.UIRequest{}).View
 	if row := pageItem(index, "removed:"+id); row.Title != "Reading list" {
 		t.Fatalf("listed in Recently removed: %+v", index.Sections)
 	}
-	if res := mustPage(t, s, pagesIndex, wire.UIRequest{Action: "persona.restore:" + id}); res.Toast != "Restored" {
+	if res := mustPage(t, s, views.PagesIndex, wire.UIRequest{Action: "persona.restore:" + id}); res.Toast != "Restored" {
 		t.Fatalf("restore: %+v", res)
 	}
 	p, _ = database.AssistantPage(ctx, id)
@@ -1235,7 +1234,7 @@ func TestPageWritesLimitedQuietAndUncounted(t *testing.T) {
 	}
 	ledgerBefore := ledger()
 	id, card := createPage(t, s, database, "main-1", "Morning run")
-	if code, _ := postCardAction(t, s, "main-1", card, pageOfferKeep); code != http.StatusOK {
+	if code, _ := postCardAction(t, s, "main-1", card, views.PageOfferKeep); code != http.StatusOK {
 		t.Fatalf("keep: %d", code)
 	}
 	written, limited := 0, 0
@@ -1254,9 +1253,7 @@ func TestPageWritesLimitedQuietAndUncounted(t *testing.T) {
 		t.Fatalf("written %d, limited %d", written, limited)
 	}
 	waitFor(t, "the last write told", func() bool {
-		s.pages.events.mu.Lock()
-		defer s.pages.events.mu.Unlock()
-		_, waiting := s.pages.events.queue.pending[id]
+		waiting, _ := s.viewsComp().PageEventWaiting(id)
 		return !waiting
 	})
 	var events int
@@ -1265,8 +1262,8 @@ func TestPageWritesLimitedQuietAndUncounted(t *testing.T) {
 			events++
 		}
 	}
-	if events == 0 || events > pageEventBudget {
-		t.Fatalf("%d -pages events for a thousand writes (budget %d in %v)", events, pageEventBudget, pageEventWindow)
+	if events == 0 || events > views.PageEventBudget {
+		t.Fatalf("%d -pages events for a thousand writes (budget %d in %v)", events, views.PageEventBudget, views.PageEventWindow)
 	}
 	if p := hub.fakeHub.pushed(); len(p) != 0 {
 		t.Fatalf("a draft or an update pushed: %+v", p)
@@ -1287,7 +1284,7 @@ func TestDashboardsSettingReadOnly(t *testing.T) {
 		!strings.Contains(err.Error(), "does not take") {
 		t.Fatalf("set: %v", err)
 	}
-	if !s.dashboardsOn(context.Background()) {
+	if !s.viewsComp().DashboardsOn(context.Background()) {
 		t.Fatal("changed")
 	}
 	for _, l := range i18n.Langs {
@@ -1296,13 +1293,13 @@ func TestDashboardsSettingReadOnly(t *testing.T) {
 		}
 	}
 	// the built-in manager names the capability, another manager does not
-	if caps := withPages(nil, "", s); len(caps) != 0 {
+	if caps := views.WithPages(nil, "", s.viewsComp()); len(caps) != 0 {
 		t.Fatalf("not the built-in manager's id: %v", caps)
 	}
-	if caps := withPages(nil, "assistant", s); !slices.Equal(caps, []string{"assistant_pages"}) {
+	if caps := views.WithPages(nil, "assistant", s.viewsComp()); !slices.Equal(caps, []string{"assistant_pages"}) {
 		t.Fatalf("the built-in manager: %v", caps)
 	}
-	if caps := withPages(nil, "m-0d0d0d", s); len(caps) != 0 {
+	if caps := views.WithPages(nil, "m-0d0d0d", s.viewsComp()); len(caps) != 0 {
 		t.Fatalf("another manager: %v", caps)
 	}
 }
@@ -1315,7 +1312,7 @@ func TestDashboardsEndToEnd(t *testing.T) {
 	s, hub, database := pagesToolService(t)
 	f := hub.fakeHub
 	ctx, cancel := context.WithCancel(context.Background())
-	ext := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{}, Store: database, Pages: pagesHook{svc: func() *Service { return s }}})
+	ext := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{}, Store: database, Pages: views.PagesHook(func() *views.Component { return s.viewsComp() })})
 	done := make(chan struct{})
 	go func() { _ = ext.Run(ctx); close(done) }()
 	t.Cleanup(func() {
@@ -1375,7 +1372,7 @@ func TestDashboardsEndToEnd(t *testing.T) {
 		t.Fatalf("feed: %d %v", w.Code, err)
 	}
 	p, _ := database.AssistantPage(context.Background(), id)
-	if !slices.ContainsFunc(feed.Items, func(it FeedItem) bool { return it.Kind == feedView && it.Ref == p.OfferView }) {
+	if !slices.ContainsFunc(feed.Items, func(it FeedItem) bool { return it.Kind == views.FeedView && it.Ref == p.OfferView }) {
 		t.Fatalf("the preview is in the feed: %+v", feed.Items)
 	}
 
@@ -1388,11 +1385,11 @@ func TestDashboardsEndToEnd(t *testing.T) {
 	f.nodes[DeviceSessionGet], f.nodes[DeviceSessionSendOnce] = offline, offline
 	f.mu.Unlock()
 	lists, navs := len(hub.sent("assistant_pages")), len(hub.sent("navigation"))
-	code, out := postCardAction(t, s, "main-1", p.OfferView, pageOfferKeep)
+	code, out := postCardAction(t, s, "main-1", p.OfferView, views.PageOfferKeep)
 	if code != http.StatusOK {
 		t.Fatalf("keep: %d %v", code, out)
 	}
-	if got := pagesListed(); !slices.Equal(got, []string{pagesIndex}) {
+	if got := pagesListed(); !slices.Equal(got, []string{views.PagesIndex}) {
 		t.Fatalf("the Dashboards place at once: %v", got)
 	}
 	if len(hub.sent("assistant_pages")) != lists+1 || len(hub.sent("navigation")) != navs+1 {
@@ -1410,7 +1407,7 @@ func TestDashboardsEndToEnd(t *testing.T) {
 	f.mu.Unlock()
 
 	// 3. a tap on the page: Received within its request
-	state := pageState{V: 1}.encode()
+	state := views.PageState{V: 1}.Encode()
 	code, out = extRequest(http.MethodPost, "/api/v1/extensions/-pages/-/ui/"+id,
 		`{"action":"done","values":{"minutes":"32"},"state":`+mustQuote(state)+`,"context":{"ui_version":10}}`)
 	if code != http.StatusOK || out["toast"] != "Received" {
@@ -1449,7 +1446,7 @@ func TestDashboardsEndToEnd(t *testing.T) {
 		t.Fatalf("delivered: %+v", got)
 	}
 	// 5. its turn starts: Persona is working
-	s.pageTurnStarted("server", "main-1", time.Now())
+	s.viewsComp().PageTurnStarted("server", "main-1", time.Now())
 	waitTap(t, database, tap.ID, func(a *db.AssistantPageActionRow) bool { return a.TurnStartedAt != nil })
 	if got := footer(); got.Text != "Persona is working" {
 		t.Fatalf("working: %+v", got)
@@ -1458,12 +1455,12 @@ func TestDashboardsEndToEnd(t *testing.T) {
 	told := len(pageInvalidations(hub, id))
 	mustCallPage(t, s, "main-1", map[string]any{"action": "update", "id": id, "view": runView(), "note": "32 minutes today"})
 	waitFor(t, "the page's invalidation", func() bool { return len(pageInvalidations(hub, id)) > told })
-	s.pageTurnEnded("server", "main-1", time.Now())
+	s.viewsComp().PageTurnEnded("server", "main-1", time.Now())
 	waitTap(t, database, tap.ID, func(a *db.AssistantPageActionRow) bool { return a.TurnEndedAt != nil })
 	if got := footer(); got.Type != "" {
 		t.Fatalf("the page answered, the line goes: %+v", got)
 	}
-	if s.pages.preempted.Load() != 0 {
+	if s.viewsComp().PagesPreempted() != 0 {
 		t.Fatal("a tap preempted a turn")
 	}
 }

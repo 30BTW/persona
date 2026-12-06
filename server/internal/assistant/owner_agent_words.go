@@ -95,7 +95,7 @@ func (h ownerWordsHost) ArchiveConversation(ctx context.Context, machine, id str
 	return h.s.setArchived(ctx, machine, id, true, titleByAssistant)
 }
 func (h ownerWordsHost) DrawCard(ctx context.Context, conversation, id string, v wire.View) error {
-	return h.s.rewriteView(ctx, conversation, id, func(old *wire.View) bool { *old = v; return true })
+	return h.s.viewsComp().RewriteView(ctx, conversation, id, func(old *wire.View) bool { *old = v; return true })
 }
 
 func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src *proto.MessageSource, title string) (string, string, error) {
@@ -107,9 +107,9 @@ func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src 
 }
 
 func (h ownerWordsHost) ShowCard(ctx context.Context, machine, conversation, id string, v wire.View) error {
-	st, err := h.s.viewsStore()
+	st, err := h.s.viewsComp().ViewsStore()
 	if err == nil {
-		_, err = h.s.showView(ctx, st, machine, conversation, id, &v, db.AssistantViewPinTop) // pinned: ownerwords/progress
+		_, err = h.s.viewsComp().ShowView(ctx, st, machine, conversation, id, &v, db.AssistantViewPinTop) // pinned: ownerwords/progress
 	}
 	return err
 }

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -24,56 +24,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func TestViewReplyValidatedByServer(t *testing.T) {
-	raw := []byte(`{"fallback":"Form","sections":[{"items":[{"type":"field","name":"priority","label":"优先级","kind":"choice","choices":[{"value":"normal"},{"value":"high"}]},{"type":"field","name":"notify","label":"通知","kind":"toggle"},{"type":"button","title":"Submit","action":{"id":"submit","reply":"Server reply","submit":true,"confirm":"Confirm?"}}]}]}`)
-	v, err := wire.ParseAssistantView(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := viewActionInput{Action: "submit", Values: map[string]string{"priority": "high", "notify": "true"}, ClientMsgID: "client", Confirmed: true, ExpectedVersion: 1}
-	text, values, err := viewReplyMessage(v, `item#0/1<"`, base)
-	if err != nil || !strings.HasPrefix(text, "Server reply") || !strings.Contains(text, "优先级：high") || !strings.Contains(text, `&lt;&#34;`) || !json.Valid(values) {
-		t.Fatalf("%s %s %v", text, values, err)
-	}
-	for _, change := range []func(*viewActionInput){
-		func(in *viewActionInput) { in.Confirmed = false },
-		func(in *viewActionInput) { in.ExpectedVersion = 0 }, // confirm binds the version the user saw
-		func(in *viewActionInput) { in.Action = "unknown" },
-		func(in *viewActionInput) { in.Values = map[string]string{"priority": "urgent", "notify": "true"} },
-		func(in *viewActionInput) { in.Values = map[string]string{"priority": "normal", "notify": "yes"} },
-		func(in *viewActionInput) {
-			in.Values = map[string]string{"priority": "normal", "notify": "true", "password": "secret"}
-		},
-		func(in *viewActionInput) { in.Values = map[string]string{"priority": "normal"} },
-	} {
-		in := base
-		change(&in)
-		if _, _, err := viewReplyMessage(v, "key", in); err == nil {
-			t.Fatal("invalid form accepted")
-		}
-	}
-}
-
-func TestViewReplyIdempotentResponse(t *testing.T) {
-	a := db.AssistantViewActionRow{Key: "key", Action: "yes", ClientMsgID: "client", Values: json.RawMessage(`{"a":"b"}`), Status: "sent", At: time.Now()}
-	for _, tc := range []struct {
-		in     viewActionInput
-		status int
-	}{
-		{viewActionInput{Action: "yes", ClientMsgID: "client", Values: map[string]string{"a": "b"}}, 200},
-		{viewActionInput{Action: "yes", ClientMsgID: "other", Values: map[string]string{"a": "b"}}, 409},
-		{viewActionInput{Action: "no", ClientMsgID: "client", Values: map[string]string{"a": "b"}}, 409},
-		{viewActionInput{Action: "yes", ClientMsgID: "client", Values: map[string]string{"a": "changed"}}, 409},
-		{viewActionInput{Action: "yes", ClientMsgID: "client", Values: map[string]string{"a": "b"}, ExpectedVersion: 3}, 200}, // stored before versions
-	} {
-		w := httptest.NewRecorder()
-		writeViewAction(w, a, tc.in)
-		if w.Code != tc.status {
-			t.Fatalf("status %d, wanted %d: %s", w.Code, tc.status, w.Body.String())
-		}
-	}
-}
 
 func TestViewActionRouteUsesStoredReplyAndPreservesOutbox(t *testing.T) {
 	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
@@ -360,7 +310,7 @@ func TestDeliverViewActionRetriesBusyAndCompacting(t *testing.T) {
 			})
 
 			s := newServiceOn(t, f, st)
-			s.deliverViewAction(ctx, conv, key)
+			s.viewsComp().DeliverViewAction(ctx, conv, key)
 
 			got, err := st.AssistantViewAction(ctx, conv, key)
 			if err != nil || got == nil {
@@ -377,7 +327,7 @@ func TestDeliverViewActionRetriesBusyAndCompacting(t *testing.T) {
 			sendErr = nil
 			mu.Unlock()
 
-			s.deliverViewAction(ctx, conv, key)
+			s.viewsComp().DeliverViewAction(ctx, conv, key)
 
 			got, err = st.AssistantViewAction(ctx, conv, key)
 			if err != nil || got == nil {
@@ -428,9 +378,10 @@ func TestViewActionLoopWakesOnIdleAndCompactionSettled(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			oldTick := viewActionTick
-			viewActionTick = time.Hour
-			t.Cleanup(func() { viewActionTick = oldTick })
+			tick, _ := views.ViewActionWaits()
+			oldTick := *tick
+			*tick = time.Hour
+			t.Cleanup(func() { *tick = oldTick })
 
 			conv := "main-wake"
 			key := "view_wake"
@@ -467,7 +418,7 @@ func TestViewActionLoopWakesOnIdleAndCompactionSettled(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				s.viewActionLoop(loopCtx)
+				s.viewsComp().ViewActionLoop(loopCtx)
 			}()
 			t.Cleanup(func() {
 				cancel()
@@ -487,7 +438,7 @@ func TestViewActionLoopWakesOnIdleAndCompactionSettled(t *testing.T) {
 			// Reporting the conversation as still busy/compacting must not wake the loop.
 			s.SessionsChanged(context.Background(), DeviceSessions{MachineID: "server", Sessions: []proto.Session{tc.stillBusy}})
 
-			// Conversation settles and node accepts the message: SessionsChanged wakes viewActionLoop immediately.
+			// Conversation settles and node accepts the message: SessionsChanged wakes ViewActionLoop immediately.
 			mu.Lock()
 			sendErr = nil
 			mu.Unlock()
@@ -548,8 +499,8 @@ func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
 			})
 
 			s := newServiceOn(t, f, st)
-			s.deliverViewAction(ctx, conv, key)
-			s.deliverViewAction(ctx, conv, key)
+			s.viewsComp().DeliverViewAction(ctx, conv, key)
+			s.viewsComp().DeliverViewAction(ctx, conv, key)
 
 			got, err := st.AssistantViewAction(ctx, conv, key)
 			if err != nil || got == nil {
@@ -566,6 +517,7 @@ func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
 
 	t.Run("give up after retry TTL expires on busy", func(t *testing.T) {
 		ctx := context.Background()
+		_, giveUp := views.ViewActionWaits()
 		conv := "main-expired"
 		key := "view_expired"
 		st := newMemViewActionStore(db.AssistantViewActionRow{
@@ -577,7 +529,7 @@ func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
 			MachineID:    "server",
 			Text:         "Trusted reply",
 			Status:       "pending",
-			At:           time.Now().UTC().Add(-viewActionGiveUp - time.Minute),
+			At:           time.Now().UTC().Add(-*giveUp - time.Minute),
 		})
 		f := newFakeHub().withMachine()
 		f.setSessions("server", proto.Session{SessionID: conv, MachineID: "server", Assistant: true, Status: proto.StatusWorking})
@@ -586,7 +538,7 @@ func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
 		})
 
 		s := newServiceOn(t, f, st)
-		s.deliverViewAction(ctx, conv, key)
+		s.viewsComp().DeliverViewAction(ctx, conv, key)
 
 		got, err := st.AssistantViewAction(ctx, conv, key)
 		if err != nil || got == nil {
@@ -599,6 +551,7 @@ func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
 
 	t.Run("give up after retry TTL expires when session offline", func(t *testing.T) {
 		ctx := context.Background()
+		_, giveUp := views.ViewActionWaits()
 		conv := "main-expired-offline"
 		key := "view_expired_offline"
 		st := newMemViewActionStore(db.AssistantViewActionRow{
@@ -610,11 +563,11 @@ func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
 			MachineID:    "server",
 			Text:         "Trusted reply",
 			Status:       "pending",
-			At:           time.Now().UTC().Add(-viewActionGiveUp - time.Minute),
+			At:           time.Now().UTC().Add(-*giveUp - time.Minute),
 		})
 		f := newFakeHub().withMachine()
 		s := newServiceOn(t, f, st)
-		s.deliverViewAction(ctx, conv, key)
+		s.viewsComp().DeliverViewAction(ctx, conv, key)
 
 		got, err := st.AssistantViewAction(ctx, conv, key)
 		if err != nil || got == nil {
@@ -684,14 +637,14 @@ func TestViewOutboxDeliveryAndSafeRetry(t *testing.T) {
 			if _, _, err := database.BeginAssistantViewAction(ctx, a, 1); err != nil {
 				t.Fatal(err)
 			}
-			s.deliverViewAction(ctx, conversation, id)
+			s.viewsComp().DeliverViewAction(ctx, conversation, id)
 			if tc.retry {
 				hub.lock.Lock()
 				hub.sendError = nil
 				hub.lock.Unlock()
-				s.deliverViewAction(ctx, conversation, id)
+				s.viewsComp().DeliverViewAction(ctx, conversation, id)
 			}
-			s.deliverViewAction(ctx, conversation, id)
+			s.viewsComp().DeliverViewAction(ctx, conversation, id)
 			got, err := database.AssistantViewAction(ctx, conversation, id)
 			if err != nil || got.Status != tc.want {
 				t.Fatalf("%+v %v", got, err)

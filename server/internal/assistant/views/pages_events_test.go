@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"encoding/json"
@@ -27,12 +25,12 @@ func pageEventsTold(q *pageEventQueue, start, end time.Time, write func(now time
 	return out
 }
 
-// mostInWindow is the most of times in any pageEventWindow.
+// mostInWindow is the most of times in any PageEventWindow.
 func mostInWindow(times []time.Time) int {
 	slices.SortFunc(times, func(a, b time.Time) int { return a.Compare(b) })
 	most, first := 0, 0
 	for i, t := range times {
-		for !times[first].After(t.Add(-pageEventWindow)) {
+		for !times[first].After(t.Add(-PageEventWindow)) {
 			first++
 		}
 		most = max(most, i-first+1)
@@ -49,8 +47,8 @@ func TestPageEventsBudget(t *testing.T) {
 	last := start
 	got := pageEventsTold(&q, start, start.Add(40*time.Minute), func(now time.Time) {
 		if writes < 1000 && now.Sub(start) >= time.Duration(writes)*1200*time.Millisecond {
-			q.add("pg_1", pageContent, now)
-			q.add(pagesIndex, indexTime, now)
+			q.add("pg_1", PageContent, now)
+			q.add(PagesIndex, indexTime, now)
 			writes++
 			last = now
 		}
@@ -62,10 +60,10 @@ func TestPageEventsBudget(t *testing.T) {
 	for _, times := range got {
 		all = append(all, times...)
 	}
-	if n := mostInWindow(all); n > pageEventBudget {
+	if n := mostInWindow(all); n > PageEventBudget {
 		t.Fatalf("%d events in 15 minutes", n)
 	}
-	page, index := got["pg_1"], got[pagesIndex]
+	page, index := got["pg_1"], got[PagesIndex]
 	for i := 1; i < len(page); i++ {
 		if page[i].Sub(page[i-1]) < pageEventGather {
 			t.Fatalf("the page told twice in a second: %v %v", page[i-1], page[i])
@@ -90,8 +88,8 @@ func TestPageEventsBudget(t *testing.T) {
 func TestPageEventsGatherAndDrop(t *testing.T) {
 	var q pageEventQueue
 	now := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	q.add("pg_1", pageStatus, now)
-	q.add("pg_1", pageContent, now.Add(300*time.Millisecond))
+	q.add("pg_1", PageStatus, now)
+	q.add("pg_1", PageContent, now.Add(300*time.Millisecond))
 	if uis, next := q.due(now.Add(900 * time.Millisecond)); len(uis) != 0 || !next.Equal(now.Add(time.Second)) {
 		t.Fatalf("gathered for a second: %v %v", uis, next)
 	}
@@ -99,15 +97,15 @@ func TestPageEventsGatherAndDrop(t *testing.T) {
 		t.Fatalf("one telling: %v", uis)
 	}
 	// the budget spent
-	for range pageEventBudget {
+	for range PageEventBudget {
 		q.count(now.Add(2 * time.Second))
 	}
 	at := now.Add(5 * time.Second)
-	q.add("pg_2", pageStatus, at)
-	q.add("pg_3", pageContent, at)
-	q.add(pagesIndex, indexList, at)
+	q.add("pg_2", PageStatus, at)
+	q.add("pg_3", PageContent, at)
+	q.add(PagesIndex, indexList, at)
 	uis, next := q.due(at.Add(time.Second))
-	if !slices.Equal(uis, []string{pagesIndex}) {
+	if !slices.Equal(uis, []string{PagesIndex}) {
 		t.Fatalf("only the list's change: %v", uis)
 	}
 	if _, waiting := q.pending["pg_2"]; waiting {
@@ -115,7 +113,7 @@ func TestPageEventsGatherAndDrop(t *testing.T) {
 	}
 	// the window holds pg_1's telling, the 150 counted and the list's: the contents go once that many have left it
 	for range 3 {
-		if next.Before(now.Add(pageEventWindow)) {
+		if next.Before(now.Add(PageEventWindow)) {
 			t.Fatalf("the contents went before the window made room: %v", next)
 		}
 		if uis, next = q.due(next); len(uis) > 0 {
@@ -130,7 +128,7 @@ func TestPageEventsGatherAndDrop(t *testing.T) {
 // The reserved places' keys in the code are exactly the catalogs' reserved_* keys, and every language has them.
 func TestReservedPagePlaces(t *testing.T) {
 	for _, l := range i18n.Langs {
-		raw, err := os.ReadFile(filepath.Join("..", "i18n", "locales", string(l), "assistant-pages.json"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "i18n", "locales", string(l), "assistant-pages.json"))
 		if err != nil {
 			t.Fatal(err)
 		}

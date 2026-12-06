@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cronrule"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1724,9 +1725,9 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	if _, _, _, err := untilIn(a.Until, now, loc); err != nil {
 		return "", err
 	}
-	var pageCallerVal pageCaller
+	var pageCallerVal views.PageCaller
 	var pageTarget *db.AssistantPageRow
-	var pageSt pageStore
+	var pageSt views.PageStore
 	checkPageOptions := func() error {
 		if a.Report != nil && *a.Report {
 			return errors.New("report: a dashboard routine cannot be a daily report")
@@ -1744,12 +1745,12 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	}
 	if a.ID == "" && a.PageID != nil && strings.TrimSpace(*a.PageID) != "" {
 		pageID := strings.TrimSpace(*a.PageID)
-		pageCallerVal, err = s.pageCallerOf(ctx, machine, self, false)
+		pageCallerVal, err = s.viewsComp().PageCallerOf(ctx, machine, self, false)
 		if err != nil {
 			return "", err
 		}
-		pageSt, _ = s.pageStore()
-		pageTarget, err = s.writablePage(ctx, pageSt, pageCallerVal, pageID)
+		pageSt, _ = s.viewsComp().PageStore()
+		pageTarget, err = s.viewsComp().WritablePage(ctx, pageSt, pageCallerVal, pageID)
 		if err != nil {
 			return "", err
 		}
@@ -1777,12 +1778,12 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 				return "", errors.New("page_id: a routine's page_id cannot be changed")
 			}
 			if prev.PageID != "" {
-				pageCallerVal, err = s.pageCallerOf(ctx, machine, self, false)
+				pageCallerVal, err = s.viewsComp().PageCallerOf(ctx, machine, self, false)
 				if err != nil {
 					return "", err
 				}
-				pageSt, _ = s.pageStore()
-				pageTarget, err = s.writablePage(ctx, pageSt, pageCallerVal, prev.PageID)
+				pageSt, _ = s.viewsComp().PageStore()
+				pageTarget, err = s.viewsComp().WritablePage(ctx, pageSt, pageCallerVal, prev.PageID)
 				if err != nil {
 					return "", err
 				}
@@ -2094,12 +2095,12 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 						return "", fmt.Errorf("page_has_routine: page %s already has routine %s; pass id=%q to edit it instead",
 							curPageTarget.ID, already.RoutineID, already.RoutineID)
 					}
-					return "", pageWriteError(berr)
+					return "", views.PageWriteError(berr)
 				}
 				curPageTarget = bound
 				if bound.Status == db.AssistantPageDraft {
 					if full, err := pageSt.AssistantPage(applyCtx, bound.ID); err == nil {
-						s.redrawPageOffer(applyCtx, full, nil)
+						s.viewsComp().RedrawPageOffer(applyCtx, full, nil)
 					}
 				} else {
 					if _, gerr := pageSt.GrantAssistantPageData(applyCtx, db.AssistantPageGrantRow{
@@ -2107,7 +2108,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 						GranteeKind: db.AssistantPageGrantRoutine,
 						GranteeRef:  t.ID,
 						Rights:      db.AssistantPageRightData,
-						GrantedBy:   pageConversationGranter(pageCallerVal),
+						GrantedBy:   views.PageConversationGranter(pageCallerVal),
 						CreatedAt:   applyNow,
 					}); gerr != nil {
 						_, _ = pageSt.UnbindAssistantPageByRoutine(context.WithoutCancel(applyCtx), t.ID, applyNow)
@@ -2118,12 +2119,12 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 						s.armPageRoutine(applyCtx, bound.ID, t.ID, applyNow)
 						t.Enabled = true
 					}
-					s.pageChanged(bound.ID, pageContent)
+					s.viewsComp().PageChanged(bound.ID, views.PageContent)
 				}
 			} else if curPageTarget.Status == db.AssistantPageDraft {
-				s.redrawPageOffer(applyCtx, curPageTarget, nil)
+				s.viewsComp().RedrawPageOffer(applyCtx, curPageTarget, nil)
 			} else {
-				s.pageChanged(curPageTarget.ID, pageContent)
+				s.viewsComp().PageChanged(curPageTarget.ID, views.PageContent)
 			}
 		}
 		s.broadcastSchedule()
@@ -2395,8 +2396,8 @@ func (s *Service) Run(ctx context.Context) {
 	go s.mainAutoRotateLoop(ctx)           // archiving idle main chats with a summary handoff, off by default
 	go s.autoFreshSegmentLoop(ctx)         // opt-in idle fresh_segment rotation keeping logical IDs, off by default
 	go s.memoryMergeLoop(ctx)              // telling the user what the node merged into the one memory (memory_merge.go)
-	go s.viewActionLoop(ctx)               // durable card reply outbox
-	go s.pagesLoop(ctx)                    // the taps on pages and the pages' upkeep (pages_actions.go)
+	go s.viewsComp().ViewActionLoop(ctx)   // durable card reply outbox
+	go s.viewsComp().PagesLoop(ctx)        // the taps on pages and the pages' upkeep (views/pages_actions.go)
 	go s.rulebookViewLoop(ctx)             // the managed rulebooks' copies on computers (rulebook_materialize.go)
 	go s.acceptLoop(ctx)                   // "Please verify" cards that did not go out, and reminders each morning (acceptance.go)
 	go s.admissionQueueLoop(ctx)           // plan tasks the admission gate parked: timed retries until they start or time out (task_queue.go)
@@ -3223,7 +3224,7 @@ func (s *Service) resumeOwn(ctx context.Context, machine, sid string, params map
 // supervisor or main conversation keep pushing to the owner.
 func (s *Service) notifyScheduleFailed(ctx context.Context, t Task, run ScheduleRun, m *Device, body string) {
 	if t.PageID != "" {
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 		return
 	}
 	l := s.lang(ctx)
@@ -3241,7 +3242,7 @@ func (s *Service) notifyScheduleFailed(ctx context.Context, t Task, run Schedule
 // failure-notice book (schedule_failure_notices.go). A page routine has no push; that is handled before this call.
 func (s *Service) deliverScheduleFailure(ctx context.Context, t Task, run ScheduleRun, m *Device, title, body, src string) (bool, error) {
 	if t.PageID != "" {
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 		return true, nil
 	}
 	if title == "" {
@@ -3439,7 +3440,7 @@ func (s *Service) ownQuestionOut(machine, id string) bool {
 // (run_failed): this says it did not run, not what it found.
 func (s *Service) tellWaitingSkip(ctx context.Context, t Task, m Device) {
 	if t.PageID != "" {
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 		return
 	}
 	key := ""
@@ -3585,7 +3586,7 @@ func (s *Service) recordScheduledWatchUnknown(ctx context.Context, t Task, run S
 	s.finishScheduledTodo(ctx, t, run)
 	switch {
 	case t.PageID != "":
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 	case failureNoticeTracked(t, run):
 		s.settleFailureNoticeFailure(ctx, t, run, body, streak)
 	case !streak:
@@ -3652,7 +3653,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 	if text == "" {
 		s.updateRun(run, runOK, "") // terminal success: the record path resets the deterministic backoff
 		if t.PageID != "" {
-			s.pageChanged(t.PageID, pageStatus)
+			s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 		}
 		if t.Facts {
 			s.briefReached(run.SessionID) // the briefing is in its conversation, whether or not a push follows
@@ -3693,7 +3694,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 	s.finishScheduledTodo(ctx, t, run)
 	switch {
 	case t.PageID != "":
-		s.pageChanged(t.PageID, pageStatus)
+		s.viewsComp().PageChanged(t.PageID, views.PageStatus)
 	case briefing:
 		s.briefFallback(ctx, run, t, m)
 	case failureNoticeTracked(t, run):
@@ -4607,12 +4608,12 @@ func (s *Service) scheduleRoutes() {
 			return
 		}
 		if t.PageID != "" {
-			if st, ok := s.pageStore(); ok {
+			if st, ok := s.viewsComp().PageStore(); ok {
 				if p, err := st.AssistantPage(r.Context(), t.PageID); err == nil {
 					if p.Status == db.AssistantPageDraft {
-						s.redrawPageOffer(r.Context(), p, nil)
+						s.viewsComp().RedrawPageOffer(r.Context(), p, nil)
 					} else {
-						s.pageChanged(p.ID, pageContent)
+						s.viewsComp().PageChanged(p.ID, views.PageContent)
 					}
 				}
 			}

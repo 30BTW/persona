@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_cards_views
-
-package assistant
+package views
 
 import (
 	"encoding/json"
@@ -79,7 +77,7 @@ type timelineEvalReport struct {
 
 func loadTimelineEvalDatasetFile(t *testing.T, filename string) timelineEvalDataset {
 	t.Helper()
-	path := filepath.Join("..", "..", "..", "spec", "fixtures", "timeline-importance", filename)
+	path := filepath.Join("..", "..", "..", "..", "spec", "fixtures", "timeline-importance", filename)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read eval dataset %s: %v", filename, err)
@@ -379,7 +377,7 @@ func TestTimelineImportanceEvalScorerAndPipelineRoundTrip(t *testing.T) {
 	}
 
 	f := newFakeHub().withMachine()
-	s := newServiceOn(t, f, &highlightRichStore{memHistoryStore: newMemHistoryStore()})
+	s := newComponent(t, f, nil)
 	s.timelineImportanceChat = &stubTimelineChatModel{
 		fn: func(_ int, req ai.Request) (ai.Reply, error) {
 			if !req.DisableThinking || !req.BoundOutput {
@@ -387,13 +385,13 @@ func TestTimelineImportanceEvalScorerAndPipelineRoundTrip(t *testing.T) {
 			}
 			body := req.Messages[0].Content
 			if strings.Contains(body, `"turns":[`) {
-				var in timelineBatchInput
+				var in TimelineBatchInput
 				if err := json.Unmarshal([]byte(body), &in); err != nil {
 					return ai.Reply{}, err
 				}
-				var out timelineBatchOutput
+				var out TimelineBatchOutput
 				for _, item := range in.Turns {
-					out.Results = append(out.Results, timelineBatchItemOutput{
+					out.Results = append(out.Results, TimelineBatchItemOutput{
 						Turn:  item.Turn,
 						Marks: expectedByID[string(item.Turn)],
 					})
@@ -426,8 +424,8 @@ func TestTimelineImportanceEvalScorerAndPipelineRoundTrip(t *testing.T) {
 		for i := range mats {
 			idxs[i] = i
 		}
-		for off := 0; off < len(idxs); off += timelineImportanceBatchSize {
-			end := min(off+timelineImportanceBatchSize, len(idxs))
+		for off := 0; off < len(idxs); off += TimelineImportanceBatchSize {
+			end := min(off+TimelineImportanceBatchSize, len(idxs))
 			rows, err := s.judgeTimelineTurnsBatch(ctx, wireids.MachineID("eval"), wireids.SessionID(sc.ID), "h-eval", "mock", mats, idxs[off:end], cached)
 			if err != nil {
 				t.Fatalf("batch judge %s[%d:%d]: %v", sc.ID, off, end, err)
@@ -487,8 +485,8 @@ func buildTimelineEvalPrompts(ds timelineEvalDataset) ([]timelineEvalPromptItem,
 			idxs[i] = i
 		}
 		batchIdx := 0
-		for off := 0; off < len(idxs); off += timelineImportanceBatchSize {
-			end := min(off+timelineImportanceBatchSize, len(idxs))
+		for off := 0; off < len(idxs); off += TimelineImportanceBatchSize {
+			end := min(off+TimelineImportanceBatchSize, len(idxs))
 			slice := idxs[off:end]
 			system, user, err := renderTimelineBatchPrompt(mats, slice, nil)
 			if err != nil {
@@ -623,7 +621,7 @@ func scoreTimelineEvalBatchOutputs(ds timelineEvalDataset, outputs []timelineEva
 func formatTimelineEvalReport(mode string, rep timelineEvalReport) string {
 	return fmt.Sprintf(
 		"mode=%s prompt_version=%d turns=%d marked=%d (%.1f%%) decision(P=%.1f%% [%d/%d] R=%.1f%% [%d/%d]) conclusion(P=%.1f%% [%d/%d] R=%.1f%% [%d/%d]) noiseFPR=%.1f%% (%d/%d) validJSON=%.1f%% (%d/%d)",
-		mode, timelineImportancePromptVer, rep.TotalTurns, rep.MarkedTurns, rep.Density*100,
+		mode, TimelineImportancePromptVer, rep.TotalTurns, rep.MarkedTurns, rep.Density*100,
 		rep.Decision.Precision*100, rep.Decision.TP, rep.Decision.TP+rep.Decision.FP,
 		rep.Decision.Recall*100, rep.Decision.TP, rep.Decision.TP+rep.Decision.FN,
 		rep.Conclusion.Precision*100, rep.Conclusion.TP, rep.Conclusion.TP+rep.Conclusion.FP,
@@ -693,12 +691,12 @@ func TestTimelineImportanceEvalOfflineDumpAndScoreRoundTrip(t *testing.T) {
 	}
 	totalBatchTurns := 0
 	for _, p := range batchPrompts {
-		var in timelineBatchInput
+		var in TimelineBatchInput
 		if err := json.Unmarshal([]byte(p.User), &in); err != nil {
 			t.Fatalf("invalid batch prompt JSON %s: %v", p.ID, err)
 		}
-		if len(in.Turns) == 0 || len(in.Turns) > timelineImportanceBatchSize {
-			t.Fatalf("batch %s turn count = %d, want 1..%d", p.ID, len(in.Turns), timelineImportanceBatchSize)
+		if len(in.Turns) == 0 || len(in.Turns) > TimelineImportanceBatchSize {
+			t.Fatalf("batch %s turn count = %d, want 1..%d", p.ID, len(in.Turns), TimelineImportanceBatchSize)
 		}
 		totalBatchTurns += len(in.Turns)
 	}
@@ -724,11 +722,11 @@ func TestTimelineImportanceEvalOfflineDumpAndScoreRoundTrip(t *testing.T) {
 	}
 	batchOut := make([]timelineEvalOutputItem, 0, len(batchPrompts))
 	for _, p := range batchPrompts {
-		var in timelineBatchInput
+		var in TimelineBatchInput
 		_ = json.Unmarshal([]byte(p.User), &in)
-		var out timelineBatchOutput
+		var out TimelineBatchOutput
 		for _, item := range in.Turns {
-			out.Results = append(out.Results, timelineBatchItemOutput{
+			out.Results = append(out.Results, TimelineBatchItemOutput{
 				Turn:   item.Turn,
 				Marks:  expectedByID[string(item.Turn)],
 				Reason: "synthetic",
@@ -782,7 +780,7 @@ func TestTimelineImportanceEvalOfflineDumpAndScoreRoundTrip(t *testing.T) {
 	}
 	hBatchOut := make([]timelineEvalOutputItem, 0, len(hBatchPrompts))
 	for _, p := range hBatchPrompts {
-		var in timelineBatchInput
+		var in TimelineBatchInput
 		_ = json.Unmarshal([]byte(p.User), &in)
 		results := make([]map[string]any, 0, len(in.Turns))
 		for _, item := range in.Turns {
@@ -832,7 +830,7 @@ func TestTimelineImportanceEvalDump(t *testing.T) {
 		t.Fatalf("dump holdout prompts: %v", err)
 	}
 	t.Logf("dumped prompt_version=%d primary(single=%d batch=%d) holdout(single=%d batch=%d) max_tokens(single=%d batch=%d) dir=%s",
-		timelineImportancePromptVer, singleCount, batchCount, hSingleCount, hBatchCount, timelineImportanceSingleMax, timelineImportanceBatchMax, dir)
+		TimelineImportancePromptVer, singleCount, batchCount, hSingleCount, hBatchCount, timelineImportanceSingleMax, timelineImportanceBatchMax, dir)
 }
 
 // TestTimelineImportanceEvalScore scores offline raw model outputs (outputs-single.json,

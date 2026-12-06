@@ -8,8 +8,8 @@ for `GET /api/v1/sessions/{mid}/{sid}/items?user_inputs=1&meta_only=1&highlights
 - `server/internal/proto/user_inputs.go` (`UserInputPosition`, `MergeHighlightMarks`, `SanitizeHighlightMarks`)
 - `server/internal/transcript/timeline_highlights.go` (`UserInputPositionsWithHighlights`)
 - `server/internal/assistant/saved/starred.go` (`StarInput.Seq`)
-- `server/internal/assistant/timeline_highlights.go` (`overlayTimelineHighlights`)
-- `server/internal/assistant/timeline_importance.go` (background model judgment for `decision` and `conclusion`)
+- `server/internal/assistant/views/timeline_highlights.go` (`Component.OverlayTimelineHighlights`)
+- `server/internal/assistant/views/timeline_importance.go` (background model judgment for `decision` and `conclusion`)
 - `docs/protocol/protocol.md` ("Chat navigation reads")
 
 ## Schema

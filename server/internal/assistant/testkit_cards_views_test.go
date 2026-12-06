@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -244,8 +245,8 @@ type memInlineViewStore struct {
 }
 
 var (
-	_ Store           = (*memInlineViewStore)(nil)
-	_ inlineViewStore = (*memInlineViewStore)(nil)
+	_ Store                 = (*memInlineViewStore)(nil)
+	_ views.InlineViewStore = (*memInlineViewStore)(nil)
 )
 
 func (m *memInlineViewStore) RegisterAssistantViewBlock(_ context.Context, row db.AssistantViewBlockRow) (bool, error) {
@@ -424,4 +425,4 @@ func (f *fakeViewsStore) Feed(_ context.Context, c string, since time.Time, limi
 	return out, nil
 }
 
-var _ viewStore = (*fakeViewsStore)(nil)
+var _ views.ViewStore = (*fakeViewsStore)(nil)

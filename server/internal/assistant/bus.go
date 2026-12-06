@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -204,8 +205,12 @@ func NewBusHub(o BusOptions) *BusHub {
 			b.mu.Lock()
 			svc := b.svc
 			b.mu.Unlock()
+			var pages *views.Component // nil before the assistant is made: the pages are offered anyway (views/pages_ui.go)
+			if svc != nil {
+				pages = svc.viewsComp()
+			}
 			params := map[string]any{"id": id, "host": host, "os": runtime.GOOS, "arch": runtime.GOARCH,
-				"deploy": o.Deploy, "version": o.Version, "capabilities": withPages(withHealth(withRecording(withPools(capabilities, svc), svc), svc), id, svc), "project_review_app_inputs": reviewAppInputs}
+				"deploy": o.Deploy, "version": o.Version, "capabilities": views.WithPages(withHealth(withRecording(withPools(capabilities, svc), svc), svc), id, pages), "project_review_app_inputs": reviewAppInputs}
 			if uid := b.machineUID(); uid != "" {
 				params["machine_uid"] = uid
 			}
@@ -977,12 +982,12 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if logicalSendMethod(p.Method) {
 				s.noteSendEditGroup(machine, p.Params)
 			}
-			var highlightReq highlightRequestParams
+			var highlightReq views.HighlightRequestParams
 			var highlightOn bool
 			if p.Method == DeviceSessionItems {
-				if hp, ok := parseHighlightRequest(p.Params); ok {
+				if hp, ok := views.ParseHighlightRequest(p.Params); ok {
 					highlightReq, highlightOn = hp, true
-					if enriched := s.prepareHighlightParams(pre, machine, hp, p.Params); len(enriched) != len(p.Params) || string(enriched) != string(p.Params) {
+					if enriched := s.viewsComp().PrepareHighlightParams(pre, machine, hp, p.Params); len(enriched) != len(p.Params) || string(enriched) != string(p.Params) {
 						p.Params = enriched
 						if re, err := json.Marshal(p); err == nil {
 							params = re
@@ -997,7 +1002,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 					}
 				}
 				if err == nil && highlightOn {
-					out = s.overlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
+					out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
 				}
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.overlayConversationBranches(pre, machine, p.Params, out)
@@ -1011,7 +1016,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 					}
 				}
 				if err == nil && highlightOn {
-					out = s.overlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
+					out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
 				}
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.overlayConversationBranches(pre, machine, p.Params, out)
@@ -1047,8 +1052,8 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				var p devicewire.NodeCall
 				if json.Unmarshal(params, &p) == nil && p.Method == DeviceSessionItems {
 					if raw, ok := out.(json.RawMessage); ok {
-						if hp, ok := parseHighlightRequest(p.Params); ok {
-							raw = s.overlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
+						if hp, ok := views.ParseHighlightRequest(p.Params); ok {
+							raw = s.viewsComp().OverlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
 						}
 						out = s.overlayConversationBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
 					}
@@ -1355,7 +1360,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if err := decode(&p); err != nil {
 			return err
 		}
-		go s.repairInlineViewPage(context.WithoutCancel(ctx), p)
+		go s.viewsComp().RepairInlineViewPage(context.WithoutCancel(ctx), p)
 	case assistantwire.EventSessionDelta:
 		var p SessionDelta
 		if err := decode(&p); err != nil {

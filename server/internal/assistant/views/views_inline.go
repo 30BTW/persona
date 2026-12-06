@@ -1,4 +1,4 @@
-package assistant
+package views
 
 import (
 	"context"
@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-type inlineViewStore interface {
+type InlineViewStore interface {
 	RegisterAssistantViewBlock(context.Context, db.AssistantViewBlockRow) (bool, error)
 	AssistantViewBlockKeys(context.Context, string) ([]string, error)
 	RecordAssistantViewErrors(context.Context, string, string, string, []string, time.Time) error
@@ -66,20 +67,20 @@ func (b *inlineFullBook) mark(k inlineFullKey) {
 	b.seen[k] = struct{}{}
 }
 
-func (s *Service) registerInlineViews(parent context.Context, p SessionItems) {
-	st, ok := s.store().(inlineViewStore)
+func (c *Component) RegisterInlineViews(parent context.Context, p assistantwire.SessionItems) {
+	st, ok := c.host.Store().(InlineViewStore)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	if session, known := s.session(ctx, p.MachineID, p.SessionID); !known || !session.Assistant {
+	if session, known := c.host.Session(ctx, p.MachineID, p.SessionID); !known || !session.Assistant {
 		return
 	}
-	s.registerInlineViewItems(ctx, st, p, true, nil)
+	c.registerInlineViewItems(ctx, st, p, true, nil)
 }
 
-func (s *Service) registerInlineViewItems(ctx context.Context, st inlineViewStore, p SessionItems, reportErrors bool, knownKeys map[string]struct{}) {
+func (c *Component) registerInlineViewItems(ctx context.Context, st InlineViewStore, p assistantwire.SessionItems, reportErrors bool, knownKeys map[string]struct{}) {
 	// Walk newest-first so the latest reply always gets first claim on the 15s context budget (especially when
 	// older turns have FullSize > 0 and require session.item round trips), and newer valid replies advance the
 	// pass watermark before older turns are scanned.
@@ -95,18 +96,18 @@ func (s *Service) registerInlineViewItems(ctx context.Context, st inlineViewStor
 		if it.FullSize > 0 {
 			fullKey = inlineFullKey{machine: p.MachineID, conversation: p.SessionID, itemID: it.ID, fullSize: it.FullSize}
 			// The cache records completed feedback scans. Repairs can read a fresher native item and leave feedback alone.
-			if reportErrors && s.inlineFull.has(fullKey) {
+			if reportErrors && c.inlineFull.has(fullKey) {
 				continue
 			}
 			var full proto.Item
-			if err := s.call(ctx, p.MachineID, "session.item", map[string]any{"session_id": p.SessionID, "item_id": it.ID}, &full); err != nil || full.ID != it.ID || full.Role != "assistant" || full.Kind != proto.KindText || full.FullSize > 0 {
+			if err := c.host.Call(ctx, p.MachineID, "session.item", map[string]any{"session_id": p.SessionID, "item_id": it.ID}, &full); err != nil || full.ID != it.ID || full.Role != "assistant" || full.Kind != proto.KindText || full.FullSize > 0 {
 				continue
 			}
 			it = full
 		}
 		if !wire.HasAssistantView(it.Text) {
 			if reportErrors && fullKey.fullSize > 0 {
-				s.inlineFull.mark(fullKey)
+				c.inlineFull.mark(fullKey)
 			}
 			continue
 		}
@@ -131,7 +132,7 @@ func (s *Service) registerInlineViewItems(ctx context.Context, st inlineViewStor
 			v, err := b.Parse()
 			if err != nil {
 				if reportErrors {
-					problems = append(problems, scrubViewError(scrubViewNames(fmt.Sprintf("persona-view block %d: %v", b.Index, err), b.Raw)))
+					problems = append(problems, c.host.ScrubViewError(scrubViewNames(fmt.Sprintf("persona-view block %d: %v", b.Index, err), b.Raw)))
 				}
 				continue
 			}
@@ -144,12 +145,12 @@ func (s *Service) registerInlineViewItems(ctx context.Context, st inlineViewStor
 			created, err := st.RegisterAssistantViewBlock(ctx, row)
 			if err != nil {
 				scanOK = false
-				s.logf("assistant inline view registration failed: %v", err)
+				c.host.Logf("assistant inline view registration failed: %v", err)
 				continue
 			}
 			valid++
 			if created {
-				s.event(ctx, map[string]any{"type": "assistant_view_block", "conversation": p.SessionID, "key": row.Key})
+				c.host.Event(ctx, map[string]any{"type": "assistant_view_block", "conversation": p.SessionID, "key": row.Key})
 			}
 		}
 		if !reportErrors {
@@ -158,7 +159,7 @@ func (s *Service) registerInlineViewItems(ctx context.Context, st inlineViewStor
 		if len(problems) == 0 {
 			if valid == 0 {
 				if fullKey.fullSize > 0 && scanOK {
-					s.inlineFull.mark(fullKey)
+					c.inlineFull.mark(fullKey)
 				}
 				continue // no card at all (only talks about one): it neither fails nor redoes anything
 			}
@@ -166,25 +167,25 @@ func (s *Service) registerInlineViewItems(ctx context.Context, st inlineViewStor
 		}
 		if err := st.RecordAssistantViewErrors(ctx, p.SessionID, p.MachineID, it.ID, problems, at); err != nil {
 			scanOK = false
-			s.logf("assistant view errors could not be recorded: %v", err)
+			c.host.Logf("assistant view errors could not be recorded: %v", err)
 		}
 		if fullKey.fullSize > 0 && scanOK {
-			s.inlineFull.mark(fullKey)
+			c.inlineFull.mark(fullKey)
 		}
 	}
 }
 
-// inlineViewTurns is the bounded recent-turn window scanned by registerInlineTurn / registerInlineTurnSettled.
+// InlineViewTurns is the bounded recent-turn window scanned by RegisterInlineTurn / RegisterInlineTurnSettled.
 // Scanning more than one turn ensures a reply whose native transcript flushes after TurnEnded (replacing temporary
 // live item ids with final persisted ids) — or whose TurnEnded edge was coalesced by an immediate background wake —
 // still registers its final persona-view blocks when a background task, reminder, relay, or quick follow-up starts
 // another turn before settle. All node and runtime session.items implementations cap turns at 10 (and items at 2000),
-// and registerInlineViews is idempotent on already-registered blocks and timestamp-watermarked view errors.
-const inlineViewTurns = 5
+// and RegisterInlineViews is idempotent on already-registered blocks and timestamp-watermarked view errors.
+const InlineViewTurns = 5
 
-type workingInlineUpdate struct {
-	ref SessionRef
-	agy bool
+type WorkingInlineUpdate struct {
+	Ref assistantwire.SessionRef `json:"-"`
+	Agy bool                     `json:"-"`
 }
 
 // inlineReconcileState coalesces concurrent inline-view reconciles per session (working-session ticks,
@@ -192,13 +193,13 @@ type workingInlineUpdate struct {
 // so rapid Rev/LastText ticks during queued turns never pile up or overlap.
 type inlineReconcileState struct {
 	mu           sync.Mutex
-	running      map[SessionRef]bool
-	dirty        map[SessionRef]bool
-	delayedEarly map[SessionRef]bool
-	delayedLate  map[SessionRef]bool
+	running      map[assistantwire.SessionRef]bool
+	dirty        map[assistantwire.SessionRef]bool
+	delayedEarly map[assistantwire.SessionRef]bool
+	delayedLate  map[assistantwire.SessionRef]bool
 }
 
-func isAntigravityInlineSession(sid string, sess proto.Session) bool {
+func IsAntigravityInlineSession(sid string, sess proto.Session) bool {
 	return strings.HasPrefix(sid, "agy-") || sess.Agent == "agy" || sess.Launcher == "agy"
 }
 
@@ -239,7 +240,7 @@ func hasAnyUnregisteredInlineCard(items []proto.Item, knownKeys map[string]struc
 	return false
 }
 
-func loadKnownInlineViewKeys(ctx context.Context, st inlineViewStore, conversation string) map[string]struct{} {
+func loadKnownInlineViewKeys(ctx context.Context, st InlineViewStore, conversation string) map[string]struct{} {
 	// Repeated page reads and reconciles skip immutable blocks already in the feed. A lookup failure still allows repair.
 	keys, err := st.AssistantViewBlockKeys(ctx, conversation)
 	if err != nil || len(keys) == 0 {
@@ -252,65 +253,65 @@ func loadKnownInlineViewKeys(ctx context.Context, st inlineViewStore, conversati
 	return known
 }
 
-// registerInlineTurn also registers cards when no app was watching the conversation during its reply.
-func (s *Service) registerInlineTurn(parent context.Context, r SessionRef) {
-	s.registerInlineTurnRun(parent, r, false)
+// RegisterInlineTurn also registers cards when no app was watching the conversation during its reply.
+func (c *Component) RegisterInlineTurn(parent context.Context, r assistantwire.SessionRef) {
+	c.registerInlineTurnRun(parent, r, false)
 }
 
 // Antigravity can expose its completed reply under a provisional ID until native export catches up. The
 // interim and exported session rows can have the same revision and preview, so a list change is not guaranteed.
-type inlineViewSourceKey struct{}
+type InlineViewSourceKey struct{}
 
-func (s *Service) registerInlineTurnSettled(ctx context.Context, machine, sid string) {
-	s.registerInlineTurnRun(ctx, SessionRef{MachineID: machine, SessionID: sid}, true)
+func (c *Component) RegisterInlineTurnSettled(ctx context.Context, machine, sid string) {
+	c.registerInlineTurnRun(ctx, assistantwire.SessionRef{MachineID: machine, SessionID: sid}, true)
 }
 
-func (s *Service) registerInlineTurnRun(parent context.Context, r SessionRef, scheduleAgyRetries bool) {
-	st, ok := s.store().(inlineViewStore)
+func (c *Component) registerInlineTurnRun(parent context.Context, r assistantwire.SessionRef, scheduleAgyRetries bool) {
+	st, ok := c.host.Store().(InlineViewStore)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	if s.conversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
+	if c.host.ConversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
 		return
 	}
-	session, known := s.session(ctx, r.MachineID, r.SessionID)
+	session, known := c.host.Session(ctx, r.MachineID, r.SessionID)
 	if !known || !session.Assistant {
 		return
 	}
 	// Include the preceding turns in case a quick follow-up pushed the exported reply out of the latest turn.
 	// Retry within and beyond the runtime's normal export polling window even if no app is watching.
-	if scheduleAgyRetries && isAntigravityInlineSession(r.SessionID, session) {
-		s.scheduleInlineReconcileRetries(parent, r)
+	if scheduleAgyRetries && IsAntigravityInlineSession(r.SessionID, session) {
+		c.scheduleInlineReconcileRetries(parent, r)
 	}
 	if isInlineViewActiveStatus(session.Status) {
 		// Another queued turn is already running: reconcile only provably settled prior turns through the
 		// per-session singleflight coalescer and never report errors against the open streaming turn.
-		s.runCoalescedInlineReconcile(parent, r, false)
+		c.runCoalescedInlineReconcile(parent, r, false)
 		return
 	}
 	var result struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, r.MachineID, DeviceSessionItems, map[string]any{"session_id": r.SessionID, "turns": inlineViewTurns, "lazy_images": true}, &result); err != nil {
+	if err := c.host.Call(ctx, r.MachineID, assistantwire.DeviceSessionItems, map[string]any{"session_id": r.SessionID, "turns": InlineViewTurns, "lazy_images": true}, &result); err != nil {
 		return
 	}
-	s.registerInlineViewItems(ctx, st, SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: result.Items}, true, nil)
+	c.registerInlineViewItems(ctx, st, assistantwire.SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: result.Items}, true, nil)
 }
 
-func (s *Service) scheduleInlineReconcileRetries(ctx context.Context, r SessionRef) {
+func (c *Component) scheduleInlineReconcileRetries(ctx context.Context, r assistantwire.SessionRef) {
 	if ctx.Err() != nil {
 		return
 	}
-	if _, ok := s.store().(inlineViewStore); !ok {
+	if _, ok := c.host.Store().(InlineViewStore); !ok {
 		return
 	}
-	ir := &s.inlineReconcile
+	ir := &c.inlineReconcile
 	ir.mu.Lock()
 	if ir.delayedEarly == nil {
-		ir.delayedEarly = map[SessionRef]bool{}
-		ir.delayedLate = map[SessionRef]bool{}
+		ir.delayedEarly = map[assistantwire.SessionRef]bool{}
+		ir.delayedLate = map[assistantwire.SessionRef]bool{}
 	}
 	scheduleEarly := !ir.delayedEarly[r]
 	if scheduleEarly {
@@ -327,7 +328,7 @@ func (s *Service) scheduleInlineReconcileRetries(ctx context.Context, r SessionR
 			ir.mu.Lock()
 			delete(ir.delayedEarly, r)
 			ir.mu.Unlock()
-			s.runCoalescedInlineReconcile(ctx, r, false)
+			c.runCoalescedInlineReconcile(ctx, r, false)
 		})
 	}
 	if scheduleLate {
@@ -335,30 +336,30 @@ func (s *Service) scheduleInlineReconcileRetries(ctx context.Context, r SessionR
 			ir.mu.Lock()
 			delete(ir.delayedLate, r)
 			ir.mu.Unlock()
-			s.runCoalescedInlineReconcile(ctx, r, false)
+			c.runCoalescedInlineReconcile(ctx, r, false)
 		})
 	}
 }
 
-func (s *Service) reconcileWorkingInlineTurn(ctx context.Context, r SessionRef, agy bool) {
-	if _, ok := s.store().(inlineViewStore); !ok {
+func (c *Component) ReconcileWorkingInlineTurn(ctx context.Context, r assistantwire.SessionRef, agy bool) {
+	if _, ok := c.host.Store().(InlineViewStore); !ok {
 		return
 	}
 	if agy {
-		s.scheduleInlineReconcileRetries(ctx, r)
+		c.scheduleInlineReconcileRetries(ctx, r)
 	}
-	s.runCoalescedInlineReconcile(ctx, r, true)
+	c.runCoalescedInlineReconcile(ctx, r, true)
 }
 
-func (s *Service) runCoalescedInlineReconcile(ctx context.Context, r SessionRef, async bool) {
+func (c *Component) runCoalescedInlineReconcile(ctx context.Context, r assistantwire.SessionRef, async bool) {
 	if ctx.Err() != nil {
 		return
 	}
-	ir := &s.inlineReconcile
+	ir := &c.inlineReconcile
 	ir.mu.Lock()
 	if ir.running == nil {
-		ir.running = map[SessionRef]bool{}
-		ir.dirty = map[SessionRef]bool{}
+		ir.running = map[assistantwire.SessionRef]bool{}
+		ir.dirty = map[assistantwire.SessionRef]bool{}
 	}
 	if ir.running[r] {
 		ir.dirty[r] = true
@@ -370,7 +371,7 @@ func (s *Service) runCoalescedInlineReconcile(ctx context.Context, r SessionRef,
 
 	run := func() {
 		for {
-			s.reconcileInlineTurn(ctx, r)
+			c.ReconcileInlineTurn(ctx, r)
 			ir.mu.Lock()
 			if !ir.dirty[r] || ctx.Err() != nil {
 				delete(ir.running, r)
@@ -389,23 +390,23 @@ func (s *Service) runCoalescedInlineReconcile(ctx context.Context, r SessionRef,
 	run()
 }
 
-func (s *Service) reconcileInlineTurn(parent context.Context, r SessionRef) {
+func (c *Component) ReconcileInlineTurn(parent context.Context, r assistantwire.SessionRef) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	st, activeTurn, ok := s.inlineViewRepairStore(ctx, r)
+	st, activeTurn, ok := c.inlineViewRepairStore(ctx, r)
 	if !ok {
 		return
 	}
-	s.reconcileInlineTurnWithStore(ctx, st, r, activeTurn)
+	c.reconcileInlineTurnWithStore(ctx, st, r, activeTurn)
 }
 
-func (s *Service) reconcileInlineTurnWithStore(ctx context.Context, st inlineViewStore, r SessionRef, activeTurn bool) {
-	ctx = context.WithValue(ctx, inlineViewSourceKey{}, true)
+func (c *Component) reconcileInlineTurnWithStore(ctx context.Context, st InlineViewStore, r assistantwire.SessionRef, activeTurn bool) {
+	ctx = context.WithValue(ctx, InlineViewSourceKey{}, true)
 	var result struct {
 		Items []proto.Item `json:"items"`
 	}
-	params := map[string]any{"session_id": r.SessionID, "turns": inlineViewTurns, "lazy_images": true}
-	if err := s.call(ctx, r.MachineID, DeviceSessionItems, params, &result); err != nil {
+	params := map[string]any{"session_id": r.SessionID, "turns": InlineViewTurns, "lazy_images": true}
+	if err := c.host.Call(ctx, r.MachineID, assistantwire.DeviceSessionItems, params, &result); err != nil {
 		return
 	}
 	items := result.Items
@@ -416,17 +417,17 @@ func (s *Service) reconcileInlineTurnWithStore(ctx context.Context, st inlineVie
 		return
 	}
 	knownKeys := loadKnownInlineViewKeys(ctx, st, r.SessionID)
-	s.registerInlineViewItems(ctx, st, SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: items}, false, knownKeys)
+	c.registerInlineViewItems(ctx, st, assistantwire.SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: items}, false, knownKeys)
 }
 
-func (s *Service) activeInlineTurnBoundary(ctx context.Context, r SessionRef, wantHistory string) (beforeSeq int, throughSeq int, ok bool) {
-	ctx = context.WithValue(ctx, inlineViewSourceKey{}, true)
+func (c *Component) activeInlineTurnBoundary(ctx context.Context, r assistantwire.SessionRef, wantHistory string) (beforeSeq int, throughSeq int, ok bool) {
+	ctx = context.WithValue(ctx, InlineViewSourceKey{}, true)
 	var tail struct {
 		Items   []proto.Item `json:"items"`
 		History string       `json:"history"`
 	}
 	params := map[string]any{"session_id": r.SessionID, "turns": 1, "lazy_images": true}
-	if err := s.call(ctx, r.MachineID, DeviceSessionItems, params, &tail); err != nil {
+	if err := c.host.Call(ctx, r.MachineID, assistantwire.DeviceSessionItems, params, &tail); err != nil {
 		return 0, 0, false
 	}
 	if wantHistory != "" && tail.History != wantHistory {
@@ -435,10 +436,10 @@ func (s *Service) activeInlineTurnBoundary(ctx context.Context, r SessionRef, wa
 	return transcript.ActiveTurnStartSeq(tail.Items)
 }
 
-func (s *Service) repairInlineViewPage(parent context.Context, p SessionItems) {
+func (c *Component) RepairInlineViewPage(parent context.Context, p assistantwire.SessionItems) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	st, activeTurn, ok := s.inlineViewRepairStore(ctx, SessionRef{MachineID: p.MachineID, SessionID: p.SessionID})
+	st, activeTurn, ok := c.inlineViewRepairStore(ctx, assistantwire.SessionRef{MachineID: p.MachineID, SessionID: p.SessionID})
 	if !ok {
 		return
 	}
@@ -447,7 +448,7 @@ func (s *Service) repairInlineViewPage(parent context.Context, p SessionItems) {
 			return
 		}
 		knownKeys := loadKnownInlineViewKeys(ctx, st, p.SessionID)
-		s.registerInlineViewItems(ctx, st, p, false, knownKeys)
+		c.registerInlineViewItems(ctx, st, p, false, knownKeys)
 		return
 	}
 	settledMask := transcript.SettledTurnMask(p.Items)
@@ -468,7 +469,7 @@ func (s *Service) repairInlineViewPage(parent context.Context, p SessionItems) {
 	}
 	knownKeys := loadKnownInlineViewKeys(ctx, st, p.SessionID)
 	if len(trailing) > 0 && hasAnyUnregisteredInlineCard(trailing, knownKeys) {
-		if beforeSeq, throughSeq, ok := s.activeInlineTurnBoundary(ctx, SessionRef{MachineID: p.MachineID, SessionID: p.SessionID}, p.History); ok {
+		if beforeSeq, throughSeq, ok := c.activeInlineTurnBoundary(ctx, assistantwire.SessionRef{MachineID: p.MachineID, SessionID: p.SessionID}, p.History); ok {
 			for _, it := range trailing {
 				if (throughSeq > 0 && it.Seq <= throughSeq) || (beforeSeq > 0 && it.Seq < beforeSeq) {
 					settled = append(settled, it)
@@ -479,15 +480,15 @@ func (s *Service) repairInlineViewPage(parent context.Context, p SessionItems) {
 	if len(settled) == 0 {
 		return
 	}
-	s.registerInlineViewItems(ctx, st, SessionItems{MachineID: p.MachineID, SessionID: p.SessionID, Items: settled}, false, knownKeys)
+	c.registerInlineViewItems(ctx, st, assistantwire.SessionItems{MachineID: p.MachineID, SessionID: p.SessionID, Items: settled}, false, knownKeys)
 }
 
-func (s *Service) inlineViewRepairStore(ctx context.Context, r SessionRef) (inlineViewStore, bool, bool) {
-	st, ok := s.store().(inlineViewStore)
-	if !ok || s.conversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
+func (c *Component) inlineViewRepairStore(ctx context.Context, r assistantwire.SessionRef) (InlineViewStore, bool, bool) {
+	st, ok := c.host.Store().(InlineViewStore)
+	if !ok || c.host.ConversationAvailable(ctx, r.MachineID, r.SessionID) != nil {
 		return nil, false, false
 	}
-	sess, known := s.session(ctx, r.MachineID, r.SessionID)
+	sess, known := c.host.Session(ctx, r.MachineID, r.SessionID)
 	if !known || !sess.Assistant {
 		return nil, false, false
 	}
@@ -500,8 +501,8 @@ func (s *Service) inlineViewRepairStore(ctx context.Context, r SessionRef) (inli
 	return nil, false, false
 }
 
-func (s *Service) conversationViewBlockKeys(ctx context.Context, conversation string) ([]string, error) {
-	st, ok := s.store().(inlineViewStore)
+func (c *Component) ConversationViewBlockKeys(ctx context.Context, conversation string) ([]string, error) {
+	st, ok := c.host.Store().(InlineViewStore)
 	if !ok {
 		return []string{}, nil
 	}
