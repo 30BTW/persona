@@ -521,7 +521,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 	if m == nil { // a CI run: there is nothing to read or answer, only the failure to look at
 		t.Sender, t.Preview, t.URL = "GitHub Actions", n.Subject.Title, n.Repository.HTMLURL+"/actions"
 		t.Context = fmt.Sprintf("仓库 %s 的 CI（GitHub Actions）：%s", n.Repository.FullName, n.Subject.Title)
-		t.Avatar = c.ownerAvatar(n)
+		t.Avatar = c.ownerAvatar(ctx, n)
 		return t, nil
 	}
 	repo, number := m[1], m[2]
@@ -618,7 +618,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 		}
 	}
 	sort.SliceStable(moves, func(i, j int) bool { return moves[i].at.Before(moves[j].at) })
-	t.Avatar = c.rowAvatar(moves, it.User, n, me)
+	t.Avatar = c.rowAvatar(ctx, moves, it.User, n, me)
 
 	what := "issue"
 	if pr {

@@ -29,6 +29,7 @@ const (
 	threadListPages = 5                // retain the newest 500 comments, reviews or events per list
 	threadFresh     = 15 * time.Second // a list read this recently is not asked again (the next page of the same thread)
 	etagKeep        = 400              // answers kept for If-None-Match
+	avatarKeep      = 400              // avatar URLs kept for Media
 	hunkLines       = 6                // lines of the diff shown above a comment on a line
 	checkLogTail    = 8 << 10          // the end of a failed check's log
 )
@@ -39,21 +40,71 @@ type etagCache struct {
 	m     map[string]*etagEntry
 	reads uint64           // request admission order, shared by discovery and tail pages
 	logs  map[int64]string // failed checks' log tails, by job id (a finished job's log does not change)
-	// avatars: a login's avatar URL, as the lists gave it, for Media.
-	avatars map[string]string
+	// avatars: a login's avatar URL, as the lists gave it, for Media, bounded by avatarKeep (LRU).
+	avatars   map[string]avatarEntry
+	avatarSeq uint64
 	// epoch is the account epoch (account.go) the answers were read under: one account's are never kept for,
 	// or served to, another (reset).
 	epoch uint64
 }
 
+type avatarEntry struct {
+	url  string
+	used uint64
+}
+
 // reset drops everything kept, for the account of epoch: what one account may read says nothing of what another
 // may, and GitHub's 304 only says the answer has not changed, not that this token may see it. A read still in
 // flight belongs to the epoch before: it finds the epoch moved and neither serves nor keeps its answer
-// (cachedPageSince, checkLog). c.mu is held (adopt).
+// (cachedPageSince, checkLog, putAvatar, Media). c.mu is held (adopt).
 func (e *etagCache) reset(epoch uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.m, e.logs, e.avatars, e.epoch = nil, nil, nil, epoch
+	e.m, e.logs, e.avatars, e.avatarSeq, e.epoch = nil, nil, nil, 0, epoch
+}
+
+// putAvatar keeps login's avatar URL for Media under epoch, evicting the least recently used login past avatarKeep.
+// Writes from an earlier epoch are dropped so an in-flight read cannot pollute another account's cache.
+func (e *etagCache) putAvatar(epoch uint64, login, address string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.epoch != epoch {
+		return
+	}
+	e.putAvatarLocked(login, address)
+}
+
+func (e *etagCache) putAvatarLocked(login, address string) {
+	if login == "" || address == "" {
+		return
+	}
+	if e.avatars == nil {
+		e.avatars = map[string]avatarEntry{}
+	}
+	e.avatarSeq++
+	e.avatars[login] = avatarEntry{url: address, used: e.avatarSeq}
+	for len(e.avatars) > avatarKeep {
+		var oldest string
+		var oldestUsed uint64
+		hasOldest := false
+		for k, v := range e.avatars {
+			if !hasOldest || v.used < oldestUsed {
+				oldest, oldestUsed, hasOldest = k, v.used, true
+			}
+		}
+		delete(e.avatars, oldest)
+	}
+}
+
+func (e *etagCache) avatarLocked(login string) string {
+	entry, ok := e.avatars[login]
+	if !ok {
+		return ""
+	}
+	e.avatarSeq++
+	entry.used = e.avatarSeq
+	e.avatars[login] = entry
+	return entry.url
 }
 
 type etagEntry struct {
@@ -393,7 +444,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 	}
 	me := c.Status(ctx).Account
 	chat := connectorwire.ThreadChat{ID: thread, Name: it.Title, Kind: "issue", URL: it.HTMLURL, State: it.State,
-		Author: c.threadPerson(it.User), Body: strings.TrimSpace(it.Body), BodyFormat: "markdown"}
+		Author: c.threadPerson(ctx, it.User), Body: strings.TrimSpace(it.Body), BodyFormat: "markdown"}
 	if !it.Locked {
 		chat.Reply = "github_comment"
 	}
@@ -408,7 +459,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 		return connectorwire.ThreadPage{}, err
 	}
 	for _, cm := range comments {
-		add(connectorwire.ThreadMessage{ID: "c" + strconv.FormatInt(cm.ID, 10), At: cm.CreatedAt, Sender: *c.threadPerson(cm.User),
+		add(connectorwire.ThreadMessage{ID: "c" + strconv.FormatInt(cm.ID, 10), At: cm.CreatedAt, Sender: *c.threadPerson(ctx, cm.User),
 			Mine: mine(cm.User, me), Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL})
 	}
 	events, err := cachedList[threadEvent](c, ctx, base+"/events")
@@ -426,7 +477,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 			continue
 		}
 		if text := eventText(ev); text != "" {
-			add(connectorwire.ThreadMessage{ID: "e" + strconv.FormatInt(ev.ID, 10), At: ev.CreatedAt, Sender: *c.threadPerson(ev.Actor),
+			add(connectorwire.ThreadMessage{ID: "e" + strconv.FormatInt(ev.ID, 10), At: ev.CreatedAt, Sender: *c.threadPerson(ctx, ev.Actor),
 				Mine: mine(ev.Actor, me), Event: true, Text: text})
 		}
 	}
@@ -492,7 +543,7 @@ func (c *Connector) reviewMessages(ctx context.Context, pulls, me string) ([]con
 		if state == "pending" || state == "" || state == "commented" && strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		out = append(out, connectorwire.ThreadMessage{ID: "r" + strconv.FormatInt(r.ID, 10), At: r.SubmittedAt, Sender: *c.threadPerson(r.User),
+		out = append(out, connectorwire.ThreadMessage{ID: "r" + strconv.FormatInt(r.ID, 10), At: r.SubmittedAt, Sender: *c.threadPerson(ctx, r.User),
 			Mine: mine(r.User, me), Kind: "review", Review: state, Text: r.Body, Format: "markdown", URL: r.HTMLURL})
 	}
 	lines, err := cachedList[threadComment](c, ctx, pulls+"/comments")
@@ -508,7 +559,7 @@ func (c *Connector) reviewMessages(ctx context.Context, pulls, me string) ([]con
 		if line == 0 {
 			line = cm.OriginalLine // on a line the PR no longer has
 		}
-		msg := connectorwire.ThreadMessage{ID: "rc" + strconv.FormatInt(cm.ID, 10), At: cm.CreatedAt, Sender: *c.threadPerson(cm.User),
+		msg := connectorwire.ThreadMessage{ID: "rc" + strconv.FormatInt(cm.ID, 10), At: cm.CreatedAt, Sender: *c.threadPerson(ctx, cm.User),
 			Mine: mine(cm.User, me), Kind: "code", Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL,
 			Code: &connectorwire.ThreadCode{Path: cm.Path, Line: line}}
 		if q, ok := byID[cm.InReplyTo]; ok {
@@ -649,14 +700,21 @@ func eventText(ev threadEvent) string {
 }
 
 // threadPerson is who wrote something, with their avatar's media ref ("avatar:<login>:<version>").
-func (c *Connector) threadPerson(p person) *connectorwire.ThreadPerson {
+func (c *Connector) threadPerson(ctx context.Context, p person) *connectorwire.ThreadPerson {
 	tp := &connectorwire.ThreadPerson{ID: p.Login, Name: p.Login}
 	if p.Login == "" {
 		tp.Name = "(deleted user)"
 		return tp
 	}
-	tp.Avatar = c.avatarRef(p.Login, p.AvatarURL)
+	tp.Avatar = c.avatarRef(ctx, p.Login, p.AvatarURL)
 	return tp
+}
+
+func (c *Connector) accountKnownEpoch(ctx context.Context) (uint64, bool) {
+	c.restore(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.acct.epoch, c.acct.known
 }
 
 // Media is an avatar ("avatar:<login>:<version>"), small; GitHub's avatar host gets no token.
@@ -665,16 +723,34 @@ func (c *Connector) Media(ctx context.Context, ref string) (connectorwire.Media,
 	if len(parts) != 3 || parts[0] != "avatar" || parts[1] == "" {
 		return connectorwire.Media{}, fmt.Errorf("no media %q", ref)
 	}
+	if err := ctx.Err(); err != nil {
+		return connectorwire.Media{}, err
+	}
 	login := parts[1]
-	c.etags.mu.Lock()
-	src := c.etags.avatars[login]
-	c.etags.mu.Unlock()
-	if src == "" { // not seen since the hub started: ask GitHub where it is
+	acctEpoch, known := c.accountKnownEpoch(ctx) // before e.mu: c.mu is never taken under it (adopt)
+	e := &c.etags
+	e.mu.Lock()
+	epoch, bound := boundEpoch(ctx)
+	if !bound {
+		epoch = e.epoch
+		ctx = asEpoch(ctx, epoch)
+	} else if epoch != e.epoch {
+		e.mu.Unlock()
+		return connectorwire.Media{}, errAccountChanged
+	}
+	var src string
+	if known && epoch == acctEpoch {
+		src = e.avatarLocked(login)
+	}
+	e.mu.Unlock()
+	fromLookup := false
+	if src == "" { // not seen under this account yet (or account not yet verified): ask GitHub where it is
 		var u person
 		if err := c.cachedGet(ctx, "/users/"+url.PathEscape(login), &u); err != nil {
 			return connectorwire.Media{}, err
 		}
 		src = u.AvatarURL
+		fromLookup = true
 	}
 	au, err := url.Parse(src)
 	if err != nil || au.Scheme != "https" {
@@ -702,6 +778,15 @@ func (c *Connector) Media(ctx context.Context, ref string) (connectorwire.Media,
 	if len(data) > connectorwire.MediaMost {
 		return connectorwire.Media{}, fmt.Errorf("avatar of %s is too big", login)
 	}
+	e.mu.Lock()
+	if e.epoch != epoch {
+		e.mu.Unlock()
+		return connectorwire.Media{}, errAccountChanged
+	}
+	if fromLookup {
+		e.putAvatarLocked(login, src)
+	}
+	e.mu.Unlock()
 	return connectorwire.Media{Mime: resp.Header.Get("Content-Type"), Data: data}, nil
 }
 

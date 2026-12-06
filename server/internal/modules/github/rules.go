@@ -256,7 +256,7 @@ func (c *Connector) describeCI(ctx context.Context, n notification, run ciRun, m
 	repo := n.Repository.FullName
 	t := connectorwire.InboxThing{Kind: "ci_failed", Label: "CI 失败", Sender: "GitHub Actions", Preview: n.Subject.Title, At: n.UpdatedAt,
 		Title: ciItemTitle(repo, run.branch), URL: n.Repository.HTMLURL + "/actions?query=" + url.QueryEscape("branch:"+run.branch),
-		Avatar: c.ownerAvatar(n)}
+		Avatar: c.ownerAvatar(ctx, n)}
 	def, err := c.defaultBranch(ctx, repo)
 	if err != nil {
 		return t, nil, err
