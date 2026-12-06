@@ -32,7 +32,7 @@ func (s *Service) modulePorts() modapi.Ports {
 		Prompts:  briefPromptPort{},
 
 		WeeklyReview:    weeklyReviewPort{s: s},
-		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s}), // with its triage, which the Task Workspace runs
+		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
 	}
 }
 

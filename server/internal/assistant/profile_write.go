@@ -88,7 +88,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.LabsSeen != nil {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) == nil && len(fields) == 1 {
-			if err := settings.PutLabsSeen(ctx, settingsHost{s}, labsSeen); err != nil {
+			if err := settings.PutLabsSeen(ctx, settingsHost{s, s}, labsSeen); err != nil {
 				writeSettingsSaveError(w, err)
 			} else {
 				apierr.WriteJSON(w, s.view(ctx, false))
@@ -785,7 +785,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if labsSeenChanged {
-		settings.PublishLabsSeen(ctx, settingsHost{s}, saved.LabsSeen)
+		settings.PublishLabsSeen(ctx, settingsHost{s, s}, saved.LabsSeen)
 	}
 	settingsV2Changed := saved.SettingsV2.enabled() != beforeTodoSettings.SettingsV2.enabled()
 	if guideChanged || settingsV2Changed || saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() {

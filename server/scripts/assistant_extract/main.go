@@ -15,7 +15,9 @@
 //	    exported by the move: archguard's TestDomainLayers carries both, net of what the move unexports, but not a
 //	    record written new in the new package), with a TODO list of what the tool leaves to a person.
 //	  - host prints a Host interface, a Component skeleton holding the set's state fields, and the root adapter that
-//	    implements Host by forwarding to *Service.
+//	    implements Host by forwarding to *Service. The adapter holds the Service in a field s, and as the base
+//	    interface Host embeds ({s, s}), rather than embedding *Service, which would make the compiler write it a
+//	    wrapper for each of the Service's thousands of methods (#23973).
 //	  - rewrite moves the set's files into the new directory (git mv when the tree is a git checkout), with the files
 //	    and directories their //go:embed lines name (to the same place in the new directory, so the lines stay as they
 //	    are; one the rest of the package embeds too stays, as a TODO), and rewrites them:

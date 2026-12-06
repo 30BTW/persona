@@ -248,11 +248,11 @@ func TestKBProjectPolicyAndSourceClosureLeaveCancelledTaskClosed(t *testing.T) {
 // runs it; what it then does is the component's (TestKBLarkMinutesWithoutTheLarkModule there).
 func TestKBLarkMinutesFollowTheModuleSwitch(t *testing.T) {
 	off := New(Options{Hub: newFakeHub(), Logf: testLogf(t), ModulesOff: []string{"lark"}})
-	if cliport.Available(knowledgeHost{off}.ModuleSwitch()) {
+	if cliport.Available(knowledgeHost{off, off}.ModuleSwitch()) {
 		t.Error("lark-cli is available to the knowledge base with the lark module switched off")
 	}
 	on := New(Options{Hub: newFakeHub(), Logf: testLogf(t)})
-	if got := cliport.Available(knowledgeHost{on}.ModuleSwitch()); got != cliport.InBuild() {
+	if got := cliport.Available(knowledgeHost{on, on}.ModuleSwitch()); got != cliport.InBuild() {
 		t.Errorf("lark-cli available %v with the module on, this build has the adapter %v", got, cliport.InBuild())
 	}
 }

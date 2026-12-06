@@ -130,7 +130,7 @@ func TestExternalCannotEnterProfilesTiersOrManagedProviders(t *testing.T) {
 		}
 	}
 	requireExternalError(t, models.CheckModelTiers(map[string]models.ModelTier{"standard": {Launcher: l.Name}}), "purpose_unsupported")
-	requireExternalError(t, settings.CheckTierLauncher(t.Context(), settingsHost{s}, l.Name), "purpose_unsupported")
+	requireExternalError(t, settings.CheckTierLauncher(t.Context(), settingsHost{s, s}, l.Name), "purpose_unsupported")
 	requireExternalError(t, models.LauncherInput{Name: l.Name}.Check(), "purpose_unsupported")
 	if _, err := s.models().SaveLauncher(t.Context(), models.LauncherInput{Name: l.Name}, nil); err == nil {
 		t.Fatal("external namespace became a hub-managed provider")

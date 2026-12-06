@@ -318,7 +318,7 @@ func (pl *plan) host(w io.Writer) {
 func (pl *plan) hostFiles() (comp, wire string) {
 	im, roots := imports{}, map[string]bool{}
 	var hb strings.Builder
-	if pl.baseIface != "" && pl.usesBase() {
+	if pl.embedsBase() {
 		im[pl.baseIface[:strings.Index(pl.baseIface, ".")]] = pl.baseImportPath
 		fmt.Fprintf(&hb, "\t%s\n\n", pl.baseIface)
 	}
@@ -351,14 +351,22 @@ func (pl *plan) hostFiles() (comp, wire string) {
 	rim := imports{pl.toName: pl.toPath}
 	var wb strings.Builder
 	adapter := pl.toName + "Host"
-	fmt.Fprintf(&wb, "// %s is the %s component's Host: the Service it forwards to.\ntype %s struct{ *Service }\n\n", adapter, pl.toName, adapter)
+	// The adapter holds the Service in a field s, and as the base interface Host embeds: embedding *Service would
+	// make the compiler write the adapter a wrapper for each of the Service's methods, thousands in the root (#23973).
+	held := "{ s *Service }"
+	if pl.embedsBase() {
+		rim[pl.baseIface[:strings.Index(pl.baseIface, ".")]] = pl.baseImportPath
+		held = fmt.Sprintf(" {\n\t%s\n\ts *Service\n}", pl.baseIface)
+	}
+	fmt.Fprintf(&wb, "// %s is the %s component's Host: the Service it forwards to, held in a field so that the compiler\n"+
+		"// writes the adapter no wrapper for each of the Service's methods.\ntype %s struct%s\n\n", adapter, pl.toName, adapter, held)
 	fmt.Fprintf(&wb, "var _ %s.Host = %s{}\n", pl.toName, adapter)
 	for _, e := range pl.hostEntries() {
 		if e.base {
 			continue
 		}
 		if e.sig == nil {
-			fmt.Fprintf(&wb, "\nfunc (h %s) %s() %s { return h.%s }\n", adapter, e.name, pl.typeStr(e.typ, false, rim, roots), e.member)
+			fmt.Fprintf(&wb, "\nfunc (h %s) %s() %s { return h.s.%s }\n", adapter, e.name, pl.typeStr(e.typ, false, rim, roots), e.member)
 			continue
 		}
 		params, results, args := pl.sigParts(e.sig, false, rim, roots, true)
@@ -366,15 +374,21 @@ func (pl *plan) hostFiles() (comp, wire string) {
 		if results == "" {
 			ret = ""
 		}
-		// An exported Service method keeps its name as a Host method: the adapter's own would call itself.
-		recv := "h"
-		if e.member == e.name {
-			recv = "h.Service"
-		}
-		fmt.Fprintf(&wb, "\nfunc (h %s) %s(%s)%s { %s%s.%s(%s) }\n", adapter, e.name, params, results, ret, recv, e.member, args)
+		fmt.Fprintf(&wb, "\nfunc (h %s) %s(%s)%s { %sh.s.%s(%s) }\n", adapter, e.name, params, results, ret, e.member, args)
 	}
 	wire = fmt.Sprintf("package %s\n\n%s\n%s", pl.p.types.Name(), rim.block(), wb.String())
 	return c.String(), wire
+}
+
+// embedsBase: Host embeds the base interface (-base), which the adapter holds the Service as.
+func (pl *plan) embedsBase() bool { return pl.baseIface != "" && pl.usesBase() }
+
+// adapterLit is the root adapter built on the Service s.
+func (pl *plan) adapterLit(s string) string {
+	if pl.embedsBase() {
+		return fmt.Sprintf("%sHost{%s, %s}", pl.toName, s, s)
+	}
+	return fmt.Sprintf("%sHost{%s}", pl.toName, s)
 }
 
 func (pl *plan) usesBase() bool {

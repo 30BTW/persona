@@ -122,7 +122,7 @@ func TestReportNamesWhatTheSetNeedsAndGives(t *testing.T) {
 func TestRewriteMovesTheSetAndTheResultBuilds(t *testing.T) {
 	dir := copyToy(t)
 	todo := mustRun(t, "rewrite")
-	if !strings.Contains(todo, "construct the component in New: s.knowledge = knowledge.New(knowledgeHost{s})") {
+	if !strings.Contains(todo, "construct the component in New: s.knowledge = knowledge.New(knowledgeHost{s, s})") {
 		t.Errorf("the TODO list lacks the constructor:\n%s", todo)
 	}
 	read := func(name string) string {
@@ -152,8 +152,11 @@ func TestRewriteMovesTheSetAndTheResultBuilds(t *testing.T) {
 		// Left out on this platform: moved, with only its package clause rewritten.
 		"svc/knowledge/kb_other.go": {"//go:build toyother\n\npackage knowledge\n", "func kbOther() string"},
 		"svc/knowledge/host.go":     {"\tplatform.Base\n", "RecordingDays(n int) []string", "kb   kbState", "kbMu sync.Mutex"},
-		"svc/knowledge_wire.go": {"var _ knowledge.Host = knowledgeHost{}", "func (h knowledgeHost) RecordingDays(n int) []string { return h.recordingDays(n) }",
-			"func (h knowledgeHost) Sorted() string { return h.Service.Sorted() }"},
+		// The adapter holds the Service in a field, and as the platform.Base Host embeds, rather than embedding
+		// *Service; an exported Service method it forwards to under the same name is the field's.
+		"svc/knowledge_wire.go": {"\t\"example.com/toy/svc/platform\"\n", "type knowledgeHost struct {\n\tplatform.Base\n\ts *Service\n}\n",
+			"var _ knowledge.Host = knowledgeHost{}", "func (h knowledgeHost) RecordingDays(n int) []string { return h.s.recordingDays(n) }",
+			"func (h knowledgeHost) Sorted() string { return h.s.Sorted() }"},
 		"svc/other.go": {"s.knowledge.Add(note)", `h.knowledge.Add("from the harness")`, "knowledge.Days([]string{oneLine(\"a\\nb\")})", "return s.knowledge.Notes()",
 			"n := e.At + e.Meta.At + e.Hidden", `return e.Label() + " " + e.Text`,
 			`&knowledge.Entry{Text: "t", Source: "s", Meta: knowledge.Meta{At: 1}}`, "return r.Seen + r.Day.N", "return s.knowledge.Meta().At"},
@@ -182,6 +185,29 @@ func TestRewriteMovesTheSetAndTheResultBuilds(t *testing.T) {
 	}
 	// Without -tests the package's test files are left as they were, so only its production code builds.
 	mustGo(t, dir, "build", "./...")
+}
+
+// A Host that embeds no base interface, the map having no base lines: the adapter holds only the Service, in a field.
+func TestHostWithoutABaseHoldsTheServiceInAField(t *testing.T) {
+	dir := copyToy(t)
+	var kept []string
+	for _, l := range strings.Split(readFile(t, filepath.Join(dir, "map.txt")), "\n") {
+		if !strings.HasPrefix(l, "base ") {
+			kept = append(kept, l)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "map.txt"), []byte(strings.Join(kept, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	host := mustRun(t, "host")
+	for _, want := range []string{"type knowledgeHost struct{ s *Service }", "func (h knowledgeHost) Language() string { return h.s.language() }"} {
+		if !strings.Contains(host, want) {
+			t.Errorf("host lacks %q:\n%s", want, host)
+		}
+	}
+	if strings.Contains(host, "platform") {
+		t.Errorf("host names the platform without a base:\n%s", host)
+	}
 }
 
 // With -tests the set's own test files move with it, a file the map's "stay" lines name is left in the package and

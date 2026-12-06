@@ -107,7 +107,7 @@ func (pl *plan) rewrite() error {
 			return err
 		}
 	}
-	pl.todo[fmt.Sprintf("%s: construct the component in New: s.%s = %s.New(%sHost{s})", pl.o.dir, pl.o.field, pl.toName, pl.toName)] = true
+	pl.todo[fmt.Sprintf("%s: construct the component in New: s.%s = %s.New(%s)", pl.o.dir, pl.o.field, pl.toName, pl.adapterLit("s"))] = true
 	return nil
 }
 

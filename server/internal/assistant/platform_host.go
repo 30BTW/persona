@@ -15,9 +15,10 @@ import (
 )
 
 // *Service is every component's platform.Base: each method forwards to the Service method of the same name, so a
-// component reaches the store, the hub and the log without *Service. A component's Host adapter embeds *Service and
-// adds only what the component takes from elsewhere. Nothing here holds logic: a change of behaviour goes in the
-// method it forwards to.
+// component reaches the store, the hub and the log without *Service. Nothing here holds logic: a change of behaviour
+// goes in the method it forwards to. A component's Host adapter holds the Service in a field s and as its platform.Base
+// ({s, s}), and adds only what the component takes from elsewhere; embedding *Service would make the compiler write the
+// adapter a wrapper for each of the Service's thousands of methods (#23973; closedTasksHost still does, #19908).
 var _ platform.Base = (*Service)(nil)
 
 func (s *Service) Store() Store                                  { return s.store() }
@@ -47,13 +48,16 @@ func (s *Service) RunCtx() context.Context                                { retu
 func (s *Service) Logf(format string, args ...any)                        { s.logf(format, args...) }
 func (s *Service) WebBase(ctx context.Context) string                     { return s.webBase(ctx) }
 
-// settingsHost connects settings operations to their existing profile and model owners.
-type settingsHost struct{ *Service }
+// settingsHost connects settings operations to their existing profile and model owners, the Service in a field.
+type settingsHost struct {
+	platform.Base
+	s *Service
+}
 
 var _ settings.Host = settingsHost{}
 
 func (h settingsHost) CopyManager() assistantwire.ManagerID {
-	return assistantwire.ManagerID(h.managerIdentity())
+	return assistantwire.ManagerID(h.s.managerIdentity())
 }
 func (v *Settings) copyPreferences() settings.CopyPreferences {
 	return settings.CopyPreferences{
@@ -65,29 +69,31 @@ func (v *Settings) copyPreferences() settings.CopyPreferences {
 	}
 }
 func (h settingsHost) ReadCopyPreferences(ctx context.Context) (settings.CopyPreferences, bool, error) {
-	v, ok := h.savedSettings(ctx)
+	v, ok := h.s.savedSettings(ctx)
 	if !ok {
 		return nil, false, errAssistantSettingsUnread
 	}
 	return v.copyPreferences(), v.SettingsV2.enabled(), nil
 }
 func (h settingsHost) UpdateCopyPreferences(ctx context.Context, fn func(settings.CopyPreferences, bool) error) error {
-	_, err := h.updateSettings(ctx, func(v *Settings) error { return fn(v.copyPreferences(), v.SettingsV2.enabled()) })
+	_, err := h.s.updateSettings(ctx, func(v *Settings) error { return fn(v.copyPreferences(), v.SettingsV2.enabled()) })
 	return err
 }
 func (h settingsHost) CopySettingsChanged(ctx context.Context) {
-	h.broadcastEvent(context.WithoutCancel(ctx), assistantwire.SettingsChangedEvent{Type: assistantwire.SettingsChangedEventType, Manager: h.CopyManager()})
-	h.settingsChanged(ctx)
+	h.s.broadcastEvent(context.WithoutCancel(ctx), assistantwire.SettingsChangedEvent{Type: assistantwire.SettingsChangedEventType, Manager: h.CopyManager()})
+	h.s.settingsChanged(ctx)
 }
 func (h settingsHost) RelayCopyTarget(ctx context.Context, req assistantwire.SettingsCopyRelay) (assistantwire.SettingsCopyOutcome, error) {
 	var out assistantwire.SettingsCopyOutcome
-	err := h.appCall(ctx, assistantwire.AppSettings, assistantwire.AppSettingsCopyTarget, req, &out)
+	err := h.s.appCall(ctx, assistantwire.AppSettings, assistantwire.AppSettingsCopyTarget, req, &out)
 	return out, err
 }
 
+func (h settingsHost) SettingsV2Enabled(ctx context.Context) bool { return h.s.SettingsV2Enabled(ctx) }
+
 func (h settingsHost) ManagerSettings(ctx context.Context) iter.Seq[assistantwire.Setting] {
 	return func(yield func(assistantwire.Setting) bool) {
-		for _, s := range h.managedOwnSettings(ctx) {
+		for _, s := range h.s.managedOwnSettings(ctx) {
 			if !yield(s.Setting) {
 				return
 			}
@@ -96,7 +102,7 @@ func (h settingsHost) ManagerSettings(ctx context.Context) iter.Seq[assistantwir
 }
 
 func (h settingsHost) ListExtensionSettings(ctx context.Context, filter assistantwire.SettingsFilter) (assistantwire.SettingsCatalog, error) {
-	if ext, ok := h.ext.(interface {
+	if ext, ok := h.s.ext.(interface {
 		ListExtensionSettings(context.Context, assistantwire.SettingsFilter) (assistantwire.SettingsCatalog, error)
 	}); ok {
 		return ext.ListExtensionSettings(ctx, filter)
@@ -107,23 +113,23 @@ func (h settingsHost) ListExtensionSettings(ctx context.Context, filter assistan
 func (h settingsHost) SkipLegacySetting(key string) bool { return moduleSettingKeys[key] }
 
 func (h settingsHost) RunHubSetting(ctx context.Context, call assistantwire.ToolCall) proto.ToolResult {
-	return h.appTool(ctx, AppSettings, call, call.Arguments)
+	return h.s.appTool(ctx, AppSettings, call, call.Arguments)
 }
 
 func (h settingsHost) AskSetting(ctx context.Context, card proto.Interaction) (proto.Resolution, error) {
-	return h.ask(ctx, card)
+	return h.s.ask(ctx, card)
 }
 
 func (h settingsHost) WaitSetting(ctx context.Context, card proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
-	return h.waitPreparedCard(ctx, card, op)
+	return h.s.waitPreparedCard(ctx, card, op)
 }
 
 func (h settingsHost) EnsureSettingsReadable(ctx context.Context) error {
-	return h.ensureSettingsReadable(ctx)
+	return h.s.ensureSettingsReadable(ctx)
 }
 
 func (h settingsHost) UpdateLabsSeen(ctx context.Context, update func([]string) ([]string, error)) ([]string, error) {
-	saved, err := h.updateSettings(ctx, func(v *Settings) error {
+	saved, err := h.s.updateSettings(ctx, func(v *Settings) error {
 		var err error
 		v.LabsSeen, err = update(v.LabsSeen)
 		return err
@@ -132,18 +138,18 @@ func (h settingsHost) UpdateLabsSeen(ctx context.Context, update func([]string) 
 }
 
 func (h settingsHost) BroadcastLabsSeen(ctx context.Context, event assistantwire.LabsSeenEvent) {
-	h.broadcastEvent(ctx, event)
+	h.s.broadcastEvent(ctx, event)
 }
 
 func (h settingsHost) ReadTierProfiles(ctx context.Context) (int64, []assistantwire.ModelProfile, error) {
-	h.models().LockModels()
-	defer h.models().UnlockModels()
-	ps, err := h.models().ModelProfilesLocked(ctx)
+	h.s.models().LockModels()
+	defer h.s.models().UnlockModels()
+	ps, err := h.s.models().ModelProfilesLocked(ctx)
 	return ps.Revision, ps.Profiles, err
 }
 
 func (h settingsHost) ListTierProfiles(ctx context.Context) (string, []assistantwire.ModelProfile, error) {
-	v, err := h.models().ModelProfilesView(ctx)
+	v, err := h.s.models().ModelProfilesView(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -155,7 +161,7 @@ func (h settingsHost) ListTierProfiles(ctx context.Context) (string, []assistant
 }
 
 func (h settingsHost) SaveTierProfiles(ctx context.Context, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
-	return h.models().SaveTierProfiles(ctx, edit)
+	return h.s.models().SaveTierProfiles(ctx, edit)
 }
 
 func (h settingsHost) CheckEditedTiers(tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error {
@@ -170,7 +176,7 @@ func (h settingsHost) CheckEditedTiers(tiers map[string]assistantwire.ModelTier,
 
 func (h settingsHost) ManagedTierLaunchers(ctx context.Context) iter.Seq2[string, bool] {
 	return func(yield func(string, bool) bool) {
-		for _, l := range h.models().StoredLaunchers(ctx) {
+		for _, l := range h.s.models().StoredLaunchers(ctx) {
 			if !yield(l.Name, l.Kind != "api" || models.MessagesAPI(l.API)) {
 				return
 			}
@@ -180,7 +186,7 @@ func (h settingsHost) ManagedTierLaunchers(ctx context.Context) iter.Seq2[string
 
 func (h settingsHost) ComputerTierLaunchers(ctx context.Context, refresh bool) []string {
 	var names []string
-	for _, m := range h.models().ZshrcLaunchers(ctx, refresh) {
+	for _, m := range h.s.models().ZshrcLaunchers(ctx, refresh) {
 		for _, l := range m.Launchers {
 			names = append(names, l.Name)
 		}
@@ -189,5 +195,5 @@ func (h settingsHost) ComputerTierLaunchers(ctx context.Context, refresh bool) [
 }
 
 func (h settingsHost) TierPermissionModes(ctx context.Context, launcher string) []string {
-	return h.models().PermissionModesForLauncher(ctx, "", launcher, nil)
+	return h.s.models().PermissionModesForLauncher(ctx, "", launcher, nil)
 }

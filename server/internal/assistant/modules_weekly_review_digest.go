@@ -59,7 +59,7 @@ func (p weeklyReviewPort) OwnerWords(ctx context.Context, from, to time.Time, li
 // AgentLines reads what the Agents did from their own conversations (agentdays, #23224), not the per-turn triage's
 // lines: the day digest condenses them in its one model call a day.
 func (p weeklyReviewPort) AgentLines(ctx context.Context, from, to time.Time, limit int) ([]modapi.WeeklyReviewAgentLine, error) {
-	return agentdays.New(ownerWordsHost{p.s}).Lines(ctx, from, to, limit), nil
+	return agentdays.New(ownerWordsHost{p.s, p.s}).Lines(ctx, from, to, limit), nil
 }
 
 // OwnerAgentWords reads the owner's own messages to their Agents off the work events (source.OwnerInputEvent, kept 30

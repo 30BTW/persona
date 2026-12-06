@@ -1372,11 +1372,15 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   language and the user's time zone, the hub's hello, a device or app call, the sessions and devices, publishing an
   event, a push, the run context, logging, the web base), and `platform.Store`, the store interface the root once
   declared itself. The root's `platform_host.go` forwards each one from `*Service`, so a component's `Host` interface
-  embeds `platform.Base` and declares only what it needs of the *other parts* on top of it. Its testkit,
-  `platform/platformtest`, is `MemStore` and `FakeBase` (with the calls, events, pushes and log lines it recorded), so
-  a component's tests need no fake of the root package. The root keeps `type Store = platform.Store` in
-  `aliases_platform.go`, whose alias list only shrinks: nothing new goes there, and a type a component needs is named
-  from its own package.
+  embeds `platform.Base` and declares only what it needs of the *other parts* on top of it. The root's adapter for a
+  component's `Host` (`knowledgeHost` in `knowledge_wire.go`) holds the `*Service` in a field `s` and as its
+  `platform.Base`, and its other methods call `h.s`. It does not embed `*Service`, which would make the compiler write
+  it a wrapper for each of the Service's thousands of methods: about 13,700 symbols per adapter (#23973). Only
+  `closedTasksHost` (`tasks_close.go`) still embeds it, as part of the task cluster, which is left as it is (#19908).
+  The platform's testkit, `platform/platformtest`, is `MemStore` and `FakeBase` (with the calls, events, pushes and
+  log lines it recorded), so a component's tests need no fake of the root package. The root keeps
+  `type Store = platform.Store` in `aliases_platform.go`, whose alias list only shrinks: nothing new goes there, and a
+  type a component needs is named from its own package.
 - **The first component** is `assistant/knowledge` (#22547): the knowledge base, 27 files moved out of the root with
   the codemod `server/scripts/assistant_extract` (a `report`, `host` and `rewrite` mode over `go/types`; its doc
   comment says how to replay a move). The root builds it with `knowledge.New(host, options)` (`newKnowledge` in

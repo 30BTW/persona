@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -14,9 +15,12 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
-// knowledgeHost is the knowledge component's Host (internal/assistant/knowledge): the Service it forwards to. Only
-// wiring lives here; what the knowledge base does is the component's.
-type knowledgeHost struct{ *Service }
+// knowledgeHost is the knowledge component's Host (internal/assistant/knowledge): the Service it forwards to, held in a
+// field (platform_host.go says why). Only wiring lives here; what the knowledge base does is the component's.
+type knowledgeHost struct {
+	platform.Base
+	s *Service
+}
 
 var _ knowledge.Host = knowledgeHost{}
 
@@ -26,21 +30,21 @@ func newKnowledge(s *Service, o *knowledge.Options) *knowledge.Component {
 	if o != nil {
 		opts = *o
 	}
-	return knowledge.New(knowledgeHost{s}, opts)
+	return knowledge.New(knowledgeHost{s, s}, opts)
 }
 
 func (h knowledgeHost) HandleFallback(pattern string, fn http.HandlerFunc) {
-	h.handleFallback(pattern, fn)
+	h.s.handleFallback(pattern, fn)
 }
 
 func (h knowledgeHost) Connected() bool {
-	c, ok := h.hub.(interface{ Connected() bool })
+	c, ok := h.s.hub.(interface{ Connected() bool })
 	return !ok || c.Connected()
 }
 
 // EventPublisher is the hub when it publishes the typed kb events (BusHub.KBEvent); nil for one that does not.
 func (h knowledgeHost) EventPublisher() knowledge.EventPublisher {
-	p, _ := h.hub.(knowledge.EventPublisher)
+	p, _ := h.s.hub.(knowledge.EventPublisher)
 	return p
 }
 
@@ -48,12 +52,11 @@ func (h knowledgeHost) EventPublisher() knowledge.EventPublisher {
 // BusHub publishes only these two typed KB events; they never enter the public ws.broadcast path.
 func (b *BusHub) KBEvent(event string, params any) error { return b.notifyHub(event, params) }
 
-func (h knowledgeHost) Owner(ctx context.Context) string { return h.owner(ctx) }
-
-func (h knowledgeHost) OwnerLanguage() i18n.Lang { return h.kbOwnerLanguage() }
+func (h knowledgeHost) Owner(ctx context.Context) string { return h.s.owner(ctx) }
+func (h knowledgeHost) OwnerLanguage() i18n.Lang         { return h.s.kbOwnerLanguage() }
 
 func (h knowledgeHost) SavedZone(ctx context.Context) (*time.Location, bool) {
-	v, ok := h.savedSettings(ctx)
+	v, ok := h.s.savedSettings(ctx)
 	if !ok {
 		return nil, false
 	}
@@ -61,68 +64,59 @@ func (h knowledgeHost) SavedZone(ctx context.Context) (*time.Location, bool) {
 }
 
 func (h knowledgeHost) SavedOwnerAliases(ctx context.Context) ([]string, bool) {
-	v, ok := h.savedSettings(ctx)
+	v, ok := h.s.savedSettings(ctx)
 	return v.OwnerAliases, ok
 }
 
 func (h knowledgeHost) RequestCtxLang(ctx context.Context) i18n.Lang {
-	return h.models().RequestCtxLang(ctx)
+	return h.s.models().RequestCtxLang(ctx)
 }
 
-func (h knowledgeHost) TopicsNow() bool { return h.kbTopicsNow() }
-
-func (h knowledgeHost) ModuleSwitch() moduleswitch.Set { return h.moduleSwitch }
-
-func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.models().PurposeModel(id) }
+func (h knowledgeHost) TopicsNow() bool                   { return h.s.kbTopicsNow() }
+func (h knowledgeHost) ModuleSwitch() moduleswitch.Set    { return h.s.moduleSwitch }
+func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.s.models().PurposeModel(id) }
 
 func (h knowledgeHost) ExtensionGrant(ctx context.Context, ext string) knowledge.DocGrant {
-	return h.extensionGrantOf(ctx, ext)
+	return h.s.extensionGrantOf(ctx, ext)
 }
 
 func (h knowledgeHost) OpenTodoProjects(ctx context.Context) ([]string, error) {
-	return h.openTodoProjects(ctx)
+	return h.s.openTodoProjects(ctx)
 }
 
 func (h knowledgeHost) InboxOfKBChat(ctx context.Context, c *kb.Chat) []knowledge.ChatInboxItem {
-	return h.inboxOfKBChat(ctx, c)
+	return h.s.inboxOfKBChat(ctx, c)
 }
 
-func (h knowledgeHost) AttendResume(e *kb.Engine) { h.attendResume(e) }
+func (h knowledgeHost) AttendResume(e *kb.Engine) { h.s.attendResume(e) }
 
 func (h knowledgeHost) DaySent(ctx context.Context, e *kb.Engine, p assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
-	return h.kbDaySent(ctx, e, p)
+	return h.s.kbDaySent(ctx, e, p)
 }
 
-func (h knowledgeHost) EveningClock() (int, int) { return h.eveningClock() }
-
-func (h knowledgeHost) FinalPasses(ctx context.Context) { h.finalPasses(ctx) }
-
-func (h knowledgeHost) HubSweep(e *kb.Engine) { h.hubSweep(e) }
+func (h knowledgeHost) EveningClock() (int, int)        { return h.s.eveningClock() }
+func (h knowledgeHost) FinalPasses(ctx context.Context) { h.s.finalPasses(ctx) }
+func (h knowledgeHost) HubSweep(e *kb.Engine)           { h.s.hubSweep(e) }
 
 func (h knowledgeHost) MeetingRoomsSweep(ctx context.Context, e *kb.Engine) {
-	h.meetingRoomsSweep(ctx, e)
+	h.s.meetingRoomsSweep(ctx, e)
 }
 
-func (h knowledgeHost) MinutesDaysNow() int { return h.minutesDaysNow() }
-
-func (h knowledgeHost) RecordingAudioDaysNow() int { return h.recordingAudioDaysNow() }
-
-func (h knowledgeHost) RecordingHook(e *kb.Engine) { h.recordingHook(e) }
-
-func (h knowledgeHost) RecordingOn() bool { return h.recordingOn() }
+func (h knowledgeHost) MinutesDaysNow() int        { return h.s.minutesDaysNow() }
+func (h knowledgeHost) RecordingAudioDaysNow() int { return h.s.recordingAudioDaysNow() }
+func (h knowledgeHost) RecordingHook(e *kb.Engine) { h.s.recordingHook(e) }
+func (h knowledgeHost) RecordingOn() bool          { return h.s.recordingOn() }
 
 func (h knowledgeHost) RecordingRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
-	h.recordingRoutes(engine)
+	h.s.recordingRoutes(engine)
 }
 
-func (h knowledgeHost) RecordingTextDaysNow() int { return h.recordingTextDaysNow() }
-
-func (h knowledgeHost) RecordingWait(d time.Duration) { h.recordingWait(d) }
-
-func (h knowledgeHost) TranscriptionReadyCached() bool { return h.transcriptionReadyCached() }
+func (h knowledgeHost) RecordingTextDaysNow() int      { return h.s.recordingTextDaysNow() }
+func (h knowledgeHost) RecordingWait(d time.Duration)  { h.s.recordingWait(d) }
+func (h knowledgeHost) TranscriptionReadyCached() bool { return h.s.transcriptionReadyCached() }
 
 func (h knowledgeHost) TaskLessonRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
-	h.taskLessonRoutes(engine)
+	h.s.taskLessonRoutes(engine)
 }
 
-func (h knowledgeHost) UI() knowledgeuihost.Layer { return h.ui }
+func (h knowledgeHost) UI() knowledgeuihost.Layer { return h.s.ui }
