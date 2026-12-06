@@ -33,6 +33,56 @@ const (
 // answer is checked (node): the revision covers what the window shows.
 const DialogLines = 40
 
+// DialogPaneLines reads the whole visible pane (more rows than a pane shows; a visible read is capped at 400): what
+// DialogRead picks a dialog's rows from (#23323).
+const DialogPaneLines = 400
+
+// DialogRead is the part of a whole visible pane (plain, as read) a dialog is read from: the bottom DialogLines rows,
+// which a dialog was always read from (whole false), unless they start inside a permission prompt's command (CommandCut) and the pane
+// shows the whole prompt above them. Then it is the pane from the prompt's top rule down (whole), so the prompt is read whole
+// and all of its command is in Rev (#23323: the start of a command above the bottom rows was neither shown nor
+// compared). That rule is the first one above the bottom rows, with no row of the conversation in between, and the rows
+// from it read as a whole command prompt (its title, the whole box) asking the same question with the same options.
+// Every other pane keeps the bottom rows, and with them its card and its revision: a prompt taller than the pane
+// (Claude Code clips it: "↑ 18 more lines"), whose top no read reaches, and every other dialog, of which rows above the
+// old read would let more of the conversation in (one with no rule over it: a rewind list, a model picker).
+func DialogRead(pane string) (read string, whole bool) {
+	starts := []int{0} // where each row of the pane begins
+	for i := 0; i < len(pane); i++ {
+		if pane[i] == '\n' && i+1 < len(pane) {
+			starts = append(starts, i+1)
+		}
+	}
+	bottom := max(0, len(starts)-DialogLines)
+	if bottom == 0 {
+		return pane, false
+	}
+	read = pane[starts[bottom]:]
+	cut := ParseDialog(read)
+	if cut == nil || !cut.CommandCut {
+		return read, false
+	}
+	for i := bottom - 1; i >= 0; i-- {
+		l := ""
+		if row := dialogLines(pane[starts[i]:starts[i+1]]); len(row) > 0 {
+			l = row[0]
+		}
+		if isHistory(l) {
+			return read, false
+		}
+		if !isRule(l) {
+			continue
+		}
+		d := ParseDialog(pane[starts[i]:])
+		if d == nil || d.CommandCut || d.Command == "" || d.Question != cut.Question ||
+			!slices.EqualFunc(d.Options, cut.Options, func(a, b Option) bool { return a.Key == b.Key && a.Label == b.Label }) {
+			return read, false
+		}
+		return pane[starts[i]:], true
+	}
+	return read, false
+}
+
 var numberedRE = lazyre.New(`^([ \t]*)(?:([❯›>])[ \t]*)?(?:(\[[ ✔✓xX]\])[ \t]*)?(\d)\.[ \t]+(\S.*)$`)
 
 // angleNumberedFooterRE is the Enter / Esc footer under an older numbered list drawn with an ASCII `>` cursor

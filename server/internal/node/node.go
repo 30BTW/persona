@@ -1181,6 +1181,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		PreKeys                 []string           `json:"pre_keys"`
 		Keys                    []string           `json:"keys"`
 		Lines                   int                `json:"lines"`
+		Dialog                  bool               `json:"dialog"` // session.screen: a newer hub's screen-card read (readScreen's card, #23323)
 		BeforeSeq               int                `json:"before_seq"`
 		AfterSeq                *int               `json:"after_seq"`
 		Limit                   int                `json:"limit"`
@@ -2981,7 +2982,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		return n.screenBefore(ctx, a.SessionID, a.Anchor, a.Lines, a.Loaded, a.Format == "ansi")
 	case "session.screen":
-		text, status, err := n.screen(ctx, p.SessionID, p.Lines, p.Source, p.Format == "ansi")
+		text, status, err := n.readScreen(ctx, p.SessionID, p.Lines, p.Source, p.Format == "ansi", p.Dialog)
 		res := map[string]any{"text": text, "status": status}
 		if rev := dialogRev(text, p.Lines, p.Source, p.Format); rev != "" {
 			res["dialog_rev"] = rev

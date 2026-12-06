@@ -466,13 +466,16 @@ func (s *Service) recheckScreen(machine, session, answered string) {
 }
 
 // screenDialog reads a session's screen as a screen card shows it, and the dialog on it (screencard.Dialog: its
-// revision is the node's own, the one it will check the answer against).
+// revision is the node's own, the one it will check the answer against). "dialog" asks a node for a card's read: a
+// permission prompt whose command starts above the bottom DialogLines rows is read whole when the pane shows all of
+// it (#23323). A node from before it reads the bottom rows, as it checks the answer.
 func (s *Service) screenDialog(ctx context.Context, machine, session string) (string, *screen.Dialog, error) {
 	var scr struct {
 		Text      string `json:"text"`
 		DialogRev string `json:"dialog_rev"`
 	}
-	if err := s.nodeCall(ctx, machine, "session.screen", map[string]any{"session_id": session, "lines": screen.DialogLines}, &scr); err != nil {
+	params := map[string]any{"session_id": session, "lines": screen.DialogLines, "dialog": true}
+	if err := s.nodeCall(ctx, machine, "session.screen", params, &scr); err != nil {
 		return "", nil, err
 	}
 	return scr.Text, screencard.Dialog(scr.Text, scr.DialogRev, s.lang(ctx)), nil

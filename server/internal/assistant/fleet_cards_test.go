@@ -688,7 +688,8 @@ func TestNoScreenCardWithoutATerminal(t *testing.T) {
 
 // #5538: the card carries the revision the node will check the answer against. A node says its own (dialog_rev), so
 // a hub and a node of different builds that parse the screen differently still agree; a node from before that says
-// none and checks the old formula, which the card then carries.
+// none and checks the old formula, which the card then carries. The hub asks for a card's read ("dialog"), which reads
+// a prompt taller than the bottom rows whole (#23323); a node from before it reads the bottom rows.
 func TestScreenCardTakesTheNodesRevision(t *testing.T) {
 	d := screen.ParseDialog(pickModel)
 	for _, c := range []struct {
@@ -708,6 +709,12 @@ func TestScreenCardTakesTheNodesRevision(t *testing.T) {
 			got, _ := waitCards(ft.s, 1, 5*time.Second)
 			if len(got) != 1 || got["scr_mac_s1_"+c.want] != proto.IxScreen {
 				t.Fatalf("want the card scr_mac_s1_%s: %v", c.want, got)
+			}
+			n.mu.Lock()
+			cardRead := n.cardRead
+			n.mu.Unlock()
+			if !cardRead {
+				t.Fatal("the card was not made from a card's read")
 			}
 			for _, ix := range ft.s.pendingInteractions() {
 				if ix.Dialog == nil || ix.Dialog.Rev != c.want {

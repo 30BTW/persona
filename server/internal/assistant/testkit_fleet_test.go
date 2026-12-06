@@ -2758,6 +2758,7 @@ type cardNode struct {
 	screen    string
 	dialogRev *string
 	keysErr   error // what session.keys answers
+	cardRead  bool  // session.screen was last asked for a screen card's read ("dialog", #23323)
 }
 
 func (c *cardNode) setScreen(s string) {
@@ -2783,6 +2784,7 @@ func newCardFleet(t *testing.T, store bool) (*fleetTest, *cardNode) {
 		defer c.mu.Unlock()
 		switch method {
 		case "session.screen":
+			c.cardRead = p["dialog"] == true
 			if c.screen == "node-error" {
 				return nil, errNode
 			}

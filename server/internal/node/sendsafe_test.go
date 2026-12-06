@@ -505,6 +505,72 @@ func TestDialogKeysOnACutPromptWhileTheCountdownRuns(t *testing.T) {
 	}
 }
 
+// #23323: the same prompt on a pane tall enough to show it whole (68 rows, the prompt 62), its command's first 18 rows
+// above the bottom 40. An older hub's card is made from the bottom rows (the cut prompt), and its answer checks them, as
+// before. A newer hub's card ("dialog") is made from the whole prompt: it shows the command from its first row, and an
+// answer is refused when that start changed, which the bottom rows do not show; the countdown moving still lets it in.
+// A pane herdr cannot send whole (#6039) gives the bottom rows to both, and the whole prompt's card is not answered
+// from them.
+func TestDialogCardOfAPromptTallerThanTheBottomRows(t *testing.T) {
+	pane := screenFixture(t, "claude-2.1.337-danger-tall-120.txt")
+	f := &fakePane{screens: []string{pane}, plainCutOver: 1000} // reads are the pane's last rows
+	n := &Node{hosts: herdrHosts(f.serve(t)), agents: map[string]host.Agent{"s1": {PaneID: "w1:p1"}}}
+	ctx := context.Background()
+	read := func(params map[string]any) (string, string) { // session.screen as a hub asks for a card's read
+		t.Helper()
+		res, err := request(t, n, "session.screen", params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ := res["text"].(string)
+		rev, _ := res["dialog_rev"].(string)
+		return text, rev
+	}
+	old, oldRev := read(map[string]any{"session_id": "s1", "lines": screen.DialogLines})               // an older hub's
+	card, rev := read(map[string]any{"session_id": "s1", "lines": screen.DialogLines, "dialog": true}) // a newer hub's
+	if d := screen.ParseDialog(card); d == nil || d.CommandCut || !strings.HasPrefix(d.Command, "cd ./site && python3 - <<'EOF'") ||
+		rev == "" || oldRev == "" || rev == oldRev || strings.Contains(old, "Bash command") {
+		t.Fatalf("the card's read: rev %q (bottom rows %q), %+v", rev, oldRev, d)
+	}
+	later := strings.Replace(pane, " in 1:58,", " in 1:17,", 1)
+	start := strings.Replace(pane, " │ cd ./site && python3 - <<'EOF'", " │ cd ./other && python3 - <<'EOF'", 1)
+	for _, c := range []struct {
+		what, screen, rev string
+		answered          bool
+	}{
+		{"the whole prompt's card, 41 seconds later", later, rev, true},
+		{"the bottom rows' card, 41 seconds later", later, oldRev, true},
+		{"the whole prompt's card, the command's start changed", start, rev, false},
+		{"the bottom rows' card, the command's start changed (not in them, as before)", start, oldRev, true},
+		{"the whole prompt's card, a command row in the bottom rows changed", strings.Replace(pane, `"SNAP: "`, `"SHOT: "`, 1), rev, false},
+		{"the whole prompt's card, the question changed", strings.Replace(pane, "Do you want to proceed?", "Do you want to run it?", 1), rev, false},
+	} {
+		f.screens[0] = c.screen
+		keys, _, err := n.dialogKeys(ctx, "s1", c.rev, "1")
+		if !c.answered {
+			if err == nil {
+				t.Errorf("%s: answered", c.what)
+			} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
+				t.Errorf("%s: %s", c.what, code)
+			}
+		} else if err != nil || strings.Join(keys, ",") != "1" {
+			t.Errorf("%s: %v %v", c.what, keys, err)
+		}
+	}
+	f.screens[0], f.plainCutOver = pane, screen.DialogLines // herdr cannot send the whole pane
+	if _, cutRev := read(map[string]any{"session_id": "s1", "lines": screen.DialogLines, "dialog": true}); cutRev != oldRev {
+		t.Fatalf("the card's read of a pane that cannot be read whole: %q, want the bottom rows' %q", cutRev, oldRev)
+	}
+	if _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
+		t.Fatal("the whole prompt's card answered from the bottom rows")
+	} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
+		t.Fatal(code)
+	}
+	if len(f.keys) != 0 {
+		t.Fatalf("keys pressed: %v", f.keys)
+	}
+}
+
 func screenDialogRev(t *testing.T, s string) string {
 	t.Helper()
 	d := screen.ParseDialog(s)

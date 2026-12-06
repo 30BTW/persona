@@ -91,6 +91,12 @@ A correct worktree creation result and a successful Agent reply do not prove tha
   test both directions: what moves by itself keeps `rev`, and every row of what is asked (each command row in view, the question, the
   options) changes it. A test that only checks the first can pass on a parser that compares nothing. The hub keeps every card's screen
   (`interactions.payload`), and a chain of `prompt_changed` lines in its log with the same question is the sign to look for.
+- Reading more rows than 40 is not free for every dialog: the parser walks up from the options to the first solid rule, and a dialog
+  with no rule over it (a rewind list, a model picker, a Codex approval, the usage-limit question) takes in every row above it, so a
+  whole-pane read would put the conversation into its `rev`. A plain divider in an answer (`──────`) also passes for a dialog's top
+  rule. #23323 reads the whole pane only for a permission prompt cut at the top, and only when the rows from the rule above read as a
+  whole command prompt asking the same thing. Sweep every fixture under a block of conversation (a numbered list, a drawn table, a
+  divider) and compare against the bottom 40 rows before widening any read.
 
 ## Orca's screen read lifts the input box's text out of the rows (#17042)
 

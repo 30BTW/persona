@@ -13,6 +13,13 @@ import (
 // scrollback (the phone pages it: ask for more lines until fewer come back than were asked for). ansi keeps the colors
 // (SGR escapes; rows end in \r\n).
 func (n *Node) screen(ctx context.Context, id string, lines int, source string, ansi bool) (string, string, error) {
+	return n.readScreen(ctx, id, lines, source, ansi, false)
+}
+
+// readScreen is screen. card: a newer hub's read for a screen card (session.screen's "dialog"), which reads a
+// permission prompt whose command starts above the bottom DialogLines rows from the whole pane when it shows all of it
+// (cardScreen, #23323); without it a DialogLines read is the bottom rows, as an older hub's card was made from.
+func (n *Node) readScreen(ctx context.Context, id string, lines int, source string, ansi, card bool) (string, string, error) {
 	if n.isAssistantSession(id) {
 		return "", proto.StatusIdle, nil // headless: no terminal; live text arrives as session.delta
 	}
@@ -26,7 +33,7 @@ func (n *Node) screen(ctx context.Context, id string, lines int, source string, 
 	if !ok {
 		// A claude the user started in tmux has no host agent: its own record names the pane (#2562).
 		if pane := n.outsidePaneOf(id); pane != "" {
-			return n.readOutsideScreen(ctx, id, pane, source, lines, ansi)
+			return n.readOutsideScreen(ctx, id, pane, source, lines, ansi, card)
 		}
 		pane, err := n.terminalPane(ctx, id) // also a "pane:" address (panes.go)
 		if err != nil {
@@ -60,7 +67,7 @@ func (n *Node) screen(ctx context.Context, id string, lines int, source string, 
 		return text, a.AgentStatus, err
 	}
 	if lines == screen.DialogLines && source == "visible" { // a screen card's read: what the answer will read too (#6318)
-		text, err := n.dialogScreen(ctx, a.PaneID)
+		text, err := n.dialogRead(card)(ctx, a.PaneID)
 		return text, a.AgentStatus, err
 	}
 	text, err := n.readPane(ctx, a.PaneID, source, lines)
@@ -69,7 +76,7 @@ func (n *Node) screen(ctx context.Context, id string, lines int, source string, 
 
 // readOutsideScreen reads the pane of a claude no host lists as an agent (a Claude Code the user started in tmux,
 // #2562): the same reads a host agent's pane gets, with the status its own record gives it.
-func (n *Node) readOutsideScreen(ctx context.Context, id, pane, source string, lines int, ansi bool) (string, string, error) {
+func (n *Node) readOutsideScreen(ctx context.Context, id, pane, source string, lines int, ansi, card bool) (string, string, error) {
 	status := proto.StatusUnknown
 	if c, ok := n.outsideClaude(id); ok {
 		if s, ok := claudeBgStatus[c.Status]; ok {
@@ -88,7 +95,7 @@ func (n *Node) readOutsideScreen(ctx context.Context, id, pane, source string, l
 		return text, status, err
 	}
 	if lines == screen.DialogLines && source == "visible" { // a screen card's read: what the answer will read too
-		text, err := n.dialogScreen(ctx, pane)
+		text, err := n.dialogRead(card)(ctx, pane)
 		return text, status, err
 	}
 	text, err := n.readPane(ctx, pane, source, lines)

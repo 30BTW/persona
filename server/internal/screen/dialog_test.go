@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -482,6 +483,127 @@ func TestParseCutCommandPrompt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// #23309's prompt on a pane tall enough to show it whole (68 rows, the prompt 62): its command's first 18 rows are in
+// view, above the bottom 40 rows a dialog used to be read from. DialogRead reads it from its top rule, a whole prompt:
+// its command from the first row, all of it in Rev, so a command that starts otherwise is refused (#23323). Its bottom
+// 40 rows alone are what a card made from the old read holds: the cut prompt of TestParseCutCommandPrompt, whose
+// revision is another one, so neither read's card is ever taken for the other's. A pane that does not show the
+// prompt's top rule, or shows the conversation between it and the bottom rows, keeps the bottom rows.
+func TestDialogReadTakesATallPromptWhole(t *testing.T) {
+	pane := fixture(t, "claude-2.1.337-danger-tall-120.txt")
+	rows := strings.Split(strings.TrimSuffix(pane, "\n"), "\n")
+	bottom := strings.Join(rows[len(rows)-DialogLines:], "\n") + "\n"
+	read, whole := DialogRead(pane)
+	if !whole || !strings.HasPrefix(read, strings.Repeat("─", 120)+"\n Bash command\n") || !strings.HasSuffix(pane, read) {
+		t.Fatalf("read from %q", strings.SplitN(read, "\n", 2)[0])
+	}
+	d := ParseDialog(read)
+	if d == nil {
+		t.Fatal("no dialog")
+	}
+	if d.CommandCut || !strings.HasPrefix(d.Command, "cd ./site && python3 - <<'EOF'") || !strings.HasSuffix(d.Command, "echo done") ||
+		d.Description != "Rebuild the page and snap one PNG per section" || d.Question != "Do you want to proceed?" ||
+		d.DeadlineAction != DeadlineDeny || d.DeadlineIn != 118 || len(d.Options) != 2 || d.Options[1].Label != "No" {
+		t.Fatalf("cut %v\ncommand %q\ndescription %q\nquestion %q\ndeadline %q (%s, %d s)\noptions %+v", d.CommandCut, d.Command,
+			d.Description, d.Question, d.Deadline, d.DeadlineAction, d.DeadlineIn, d.Options)
+	}
+	if all := read + d.Detail; strings.Contains(all, "one screenshot per section") || strings.Contains(all, "+35 lines") {
+		t.Fatalf("the conversation above the prompt read as part of it:\n%s", all)
+	}
+	for what, other := range map[string]string{
+		"the first command row":                  strings.Replace(pane, " │ cd ./site && python3 - <<'EOF'", " │ cd ./other && python3 - <<'EOF'", 1),
+		"a command row above the bottom 40":      strings.Replace(pane, "--bar-height: 44px", "--bar-height: 0px", 1),
+		"a command row in the bottom 40":         strings.Replace(pane, `"SNAP: "`, `"SHOT: "`, 1),
+		"the description":                        strings.Replace(pane, " Rebuild the page and snap one PNG per section\n╌", " Rebuild the page\n╌", 1),
+		"one more command row above the bottom":  strings.Replace(pane, " │ import json\n", " │ import json\n │ import os\n", 1),
+		"one command row fewer above the bottom": strings.Replace(pane, " │ import json\n", "", 1),
+	} {
+		if r, whole := DialogRead(other); other == pane || !whole || ParseDialog(r) == nil || ParseDialog(r).Rev == d.Rev {
+			t.Errorf("%s changed, same revision %s (read whole: %v)", what, d.Rev, whole)
+		}
+	}
+	if r, _ := DialogRead(strings.Replace(pane, " in 1:58,", " in 1:17,", 1)); ParseDialog(r) == nil || ParseDialog(r).Rev != d.Rev {
+		t.Errorf("the clock moved the revision: %+v", ParseDialog(r))
+	}
+	if old := ParseDialog(bottom); old == nil || !old.CommandCut || old.Rev == d.Rev {
+		t.Errorf("the bottom %d rows alone: %+v", DialogLines, old)
+	}
+	// The pane cuts the prompt (its top rows are above the pane), or shows the conversation between its rule and the
+	// bottom rows: the bottom rows, as before.
+	for what, other := range map[string]string{
+		"the prompt's top above the pane": strings.Join(rows[12:], "\n") + "\n",
+		"the conversation in between":     strings.Replace(pane, " │ data = json.loads", "⏺ data = json.loads", 1),
+	} {
+		if got, whole := DialogRead(other); whole || !strings.HasSuffix(other, got) || strings.Count(got, "\n") != DialogLines {
+			t.Errorf("%s: read %d rows from %q", what, strings.Count(got, "\n"), strings.SplitN(got, "\n", 2)[0])
+		}
+	}
+	// A pane of the bottom rows or fewer is read as it is.
+	for _, short := range []string{bottom, fixture(t, "claude-2.1.322-danger-shell-120.txt")} {
+		if got, whole := DialogRead(short); whole || got != short {
+			t.Errorf("a pane of %d rows read as %q", strings.Count(short, "\n"), got)
+		}
+	}
+}
+
+// DialogRead keeps the bottom DialogLines rows of every other pane: every fixture with a dialog, alone and under more
+// conversation (a numbered list, a drawn table), reads as its bottom rows read, the same revisions and fields, so no
+// row of the conversation is taken for part of a dialog that rows above the old read would let in: one with no rule
+// over it (a rewind list, a model picker, a Codex approval) or one cut at the top. The tall prompt is the one that
+// reads otherwise (TestDialogReadTakesATallPromptWhole).
+func TestDialogReadKeepsTheBottomRowsOfEveryOtherDialog(t *testing.T) {
+	answer := "⏺ I read the build script and the two tests that use its output.\n\n" +
+		"  The build writes everything under ./dist, and both tests read ./dist/index.html:\n\n" +
+		"  1. scripts/build.sh runs the bundler and copies the static files.\n" +
+		"  2. tests/page.test.ts opens ./dist/index.html in a headless browser.\n" +
+		"  3. tests/size.test.ts checks the size of each first-screen chunk.\n\n" +
+		"⏺ Read(scripts/build.sh)\n  ⎿  Read 42 lines\n\n" +
+		"⏺ Bash(npm run build)\n  ⎿  > site@1.0.0 build\n     > vite build\n     ✓ 212 modules transformed.\n" +
+		"     … +9 lines (ctrl+o to expand)\n\n"
+	table := "⏺ The first-screen chunks:\n\n" +
+		"  ┌──────────────┬────────┐\n  │ chunk        │ bytes  │\n  ├──────────────┼────────┤\n" +
+		"  │ index.js     │ 41,220 │\n  ├──────────────┼────────┤\n  │ vendor.js    │ 88,104 │\n" +
+		"  └──────────────┴────────┘\n" + strings.Repeat("  ──────────────────────────\n", 2) + "\n"
+	conversations := map[string]string{"nothing": "", "an answer with a list": strings.Repeat(answer, 3),
+		"a table": answer + table, "a table right above": answer + answer + table}
+	files, err := filepath.Glob(filepath.Join("testdata", "*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for _, f := range files {
+		name := filepath.Base(f)
+		if name == "claude-2.1.337-danger-tall-120.txt" {
+			continue
+		}
+		for what, above := range conversations {
+			pane := above + fixture(t, name)
+			rows := strings.Split(strings.TrimSuffix(pane, "\n"), "\n")
+			bottom := strings.Join(rows[max(0, len(rows)-DialogLines):], "\n") + "\n"
+			d := ParseDialog(bottom)
+			if d == nil {
+				continue
+			}
+			if what == "nothing" {
+				read++
+			}
+			r, whole := DialogRead(pane)
+			o := ParseDialog(r)
+			if whole || o == nil || o.Rev != d.Rev || o.LegacyRev != d.LegacyRev || o.Question != d.Question || o.Header != d.Header ||
+				o.Detail != d.Detail || o.Command != d.Command || o.Description != d.Description || o.Warning != d.Warning ||
+				o.Deadline != d.Deadline || o.CommandCut != d.CommandCut || o.Multi != d.Multi || o.Cursor != d.Cursor ||
+				!slices.EqualFunc(o.Options, d.Options, func(a, b Option) bool {
+					return a.Key == b.Key && a.Label == b.Label && a.Detail == b.Detail && a.Kind == b.Kind
+				}) {
+				t.Errorf("%s under %s reads otherwise:\nbottom rows %+v\nread %+v", name, what, d, o)
+			}
+		}
+	}
+	if read < 40 {
+		t.Fatalf("only %d fixtures show a dialog", read)
 	}
 }
 
