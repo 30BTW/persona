@@ -69,14 +69,12 @@
     <string name="chat_tray_held_reason_p2">通知せずに記録</string>
     <string name="chat_tray_held_reason_dedup">関連する通知は過去12時間以内に送信済みです</string>
     <string name="chat_tray_held_load_failed">保留された通知を読み込めませんでした。接続を確認して再試行してください。</string>
-    <string name="chat_tray_held_p2_toggle">通知なしの項目を展開または折りたたむ</string>
     <string name="chat_tray_mode_overview">概要</string>
     <string name="chat_tray_mode_details">詳細</string>
     <string name="chat_tray_overview_summary_both">進行中 %1$d件 · 外部待ち %2$d件</string>
     <string name="chat_tray_overview_summary_active">進行中 %1$d件</string>
     <string name="chat_tray_overview_summary_external">外部待ち %1$d件</string>
     <string name="chat_tray_overview_external_group">外部待ち・対応不要（%1$d件）</string>
-    <string name="chat_tray_overview_external_toggle">外部待ちの項目を展開または折りたたむ</string>
     <string name="chat_tray_overview_item_toggle">ステップを展開または折りたたむ</string>
     <string name="chat_tray_overview_progress">%1$d / %2$d</string>
     <string name="chat_tray_overview_after">前提待ち：%1$s</string>
@@ -97,7 +95,6 @@
     <string name="chat_tray_entry_parked">保留中</string>
     <string name="chat_tray_parked_empty">保留中のタスクはありません</string>
     <string name="chat_tray_not_started">未着手 · %1$d</string>
-    <string name="chat_tray_not_started_toggle">未着手のタスクを展開または折りたたむ</string>
     <plurals name="chat_tray_parked_subtasks">
         <item quantity="other">サブタスク %1$d 件</item>
     </plurals>

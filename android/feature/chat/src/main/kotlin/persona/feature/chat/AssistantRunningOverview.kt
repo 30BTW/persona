@@ -40,6 +40,7 @@ import persona.core.designsystem.AssistantTrayTone
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
+import persona.core.designsystem.JCollapsibleSectionHeader
 import persona.core.designsystem.JDisclosureButton
 import persona.core.designsystem.JDivider
 import persona.core.designsystem.JIcon
@@ -343,23 +344,14 @@ internal fun OverviewExternalGroupHeader(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("assistant-overview-external-header"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        JSectionHeader(
-            title = stringResource(R.string.chat_tray_overview_external_group, count),
-            modifier = Modifier.weight(1f),
-        )
-        JDisclosureButton(
-            open = expanded,
-            onToggle = onToggle,
-            label = stringResource(R.string.chat_tray_overview_external_toggle),
-            modifier = Modifier.testTag("assistant-overview-external-toggle"),
-        )
-    }
+    JCollapsibleSectionHeader(
+        title = stringResource(R.string.chat_tray_overview_external_group, count),
+        open = expanded,
+        onToggle = onToggle,
+        modifier = modifier.testTag("assistant-overview-external-header"),
+        toggleTestTag = "assistant-overview-external-toggle",
+        iconTestTag = "assistant-overview-external-icon",
+    )
 }
 
 @Composable
@@ -590,23 +582,14 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.runningNotStartedIte
 ) {
     if (notStarted.isEmpty()) return
     item(key = "running:not-started-header") {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("assistant-running-not-started-header"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            JSectionHeader(
-                title = stringResource(R.string.chat_tray_not_started, notStarted.size),
-                modifier = Modifier.weight(1f),
-            )
-            JDisclosureButton(
-                open = expanded,
-                onToggle = onToggle,
-                label = stringResource(R.string.chat_tray_not_started_toggle),
-                modifier = Modifier.testTag("assistant-running-not-started-toggle"),
-            )
-        }
+        JCollapsibleSectionHeader(
+            title = stringResource(R.string.chat_tray_not_started, notStarted.size),
+            open = expanded,
+            onToggle = onToggle,
+            modifier = Modifier.testTag("assistant-running-not-started-header"),
+            toggleTestTag = "assistant-running-not-started-toggle",
+            iconTestTag = "assistant-running-not-started-icon",
+        )
     }
     if (expanded) {
         items(

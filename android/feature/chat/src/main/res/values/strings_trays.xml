@@ -72,14 +72,12 @@
     <string name="chat_tray_held_reason_p2">Kept silent</string>
     <string name="chat_tray_held_reason_dedup">A related push already alerted in the last 12 hours</string>
     <string name="chat_tray_held_load_failed">Couldn\'t load held pushes. Check the connection and retry.</string>
-    <string name="chat_tray_held_p2_toggle">Show or hide quiet pushes</string>
     <string name="chat_tray_mode_overview">Overview</string>
     <string name="chat_tray_mode_details">Details</string>
     <string name="chat_tray_overview_summary_both">In progress: %1$d · Waiting external: %2$d</string>
     <string name="chat_tray_overview_summary_active">In progress: %1$d</string>
     <string name="chat_tray_overview_summary_external">Waiting external: %1$d</string>
     <string name="chat_tray_overview_external_group">Waiting external / hands-off (%1$d)</string>
-    <string name="chat_tray_overview_external_toggle">Show or hide external waiting items</string>
     <string name="chat_tray_overview_item_toggle">Show or hide steps</string>
     <string name="chat_tray_overview_progress">%1$d / %2$d</string>
     <string name="chat_tray_overview_after">Waiting on %1$s</string>
@@ -100,7 +98,6 @@
     <string name="chat_tray_entry_parked">Parked</string>
     <string name="chat_tray_parked_empty">No tasks parked</string>
     <string name="chat_tray_not_started">Not started · %1$d</string>
-    <string name="chat_tray_not_started_toggle">Expand or collapse not started tasks</string>
     <plurals name="chat_tray_parked_subtasks">
         <item quantity="one">%1$d subtask</item>
         <item quantity="other">%1$d subtasks</item>
