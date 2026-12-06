@@ -1,8 +1,11 @@
 package persona.spacepro
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
 import com.pico.spatial.ui.foundation.dsl.Form
 import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
@@ -10,13 +13,15 @@ import com.pico.spatial.ui.foundation.dsl.WindowContainer
 import com.pico.spatial.ui.foundation.dsl.WindowContainerSize
 import com.pico.spatial.ui.foundation.dsl.WorldScale
 import com.pico.spatial.ui.platform.resize.ContainerResizeType
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import persona.spacepro.hooks.PicoOsHooks
 import persona.spacepro.state.SpatialAppController
 import persona.spacepro.ui.DetachedAgentWindow
 import persona.spacepro.ui.MainCockpitWindow
 import persona.spacepro.ui.OverviewGlanceWindow
 import persona.spacepro.ui.RemoteScreenWindow
-import persona.spacepro.ui.spatialWindowColors
+import persona.spacepro.ui.SpatialWindowTheme
 import persona.spacepro.ui.VoiceOrbVolumeWindow
 
 const val MAIN_WINDOW_ID = "persona_main_window"
@@ -27,12 +32,14 @@ const val OVERVIEW_WINDOW_ID = "persona_overview_window"
 
 /**
  * Multi-container Spatial Compose entry point for Persona on PICO Space Pro (PICO OS 6 / BOM 6.3.4).
+ * Each container collects only `(spatialAppearance, selectedLanguageTag)` at its theme root so
+ * message/terminal/voice updates never recompose unrelated sibling windows.
  */
 fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
     val controller = SpatialAppController.shared
 
     DefaultWindowContainer {
-        PicoTheme(colorScheme = spatialWindowColors) {
+        ScopedSpatialTheme(controller) {
             MainCockpitWindow(
                 controller = controller,
                 modifier = Modifier.windowConstraints(minWidth = 1080.dp, minHeight = 680.dp),
@@ -50,7 +57,7 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
     ) {
         val windowMachineId = bundle?.getString(PicoOsHooks.EXTRA_MACHINE_ID)
         val windowSessionId = bundle?.getString(PicoOsHooks.EXTRA_SESSION_ID)
-        PicoTheme(colorScheme = spatialWindowColors) {
+        ScopedSpatialTheme(controller) {
             DetachedAgentWindow(
                 controller = controller,
                 bundleMachineId = windowMachineId,
@@ -69,7 +76,7 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
         enableMaterialBackground = true,
     ) {
         val boundMachineId = bundle?.getString(PicoOsHooks.EXTRA_MACHINE_ID)?.takeIf(String::isNotBlank)
-        PicoTheme(colorScheme = spatialWindowColors) {
+        ScopedSpatialTheme(controller) {
             RemoteScreenWindow(
                 controller = controller,
                 boundMachineId = boundMachineId,
@@ -81,23 +88,19 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
     WindowContainer(
         id = VOICE_ORB_WINDOW_ID,
         resizeType = ContainerResizeType.ContentSize,
-        defaultSize = WindowContainerSize(width = 540.dp, height = 520.dp, depth = 360.dp),
+        defaultSize = WindowContainerSize(width = 620.dp, height = 560.dp, depth = 380.dp),
         form = Form.Volumetric,
-        worldScale = WorldScale.Fixed,
+        worldScale = WorldScale.Dynamic,
         enableMaterialBackground = false,
     ) {
-        PicoTheme(colorScheme = spatialWindowColors) {
+        ScopedSpatialTheme(controller) {
             VoiceOrbVolumeWindow(
                 controller = controller,
-                // Upstream's volume layout; the orb (3D stage or flat sphere, SpatialTokens.OrbStage) sits in its SpatialTokens.OrbSlot.
-                modifier = Modifier.windowConstraints(width = 540.dp, height = 520.dp, depth = 360.dp),
+                modifier = Modifier.windowConstraints(width = 620.dp, height = 560.dp, depth = 380.dp),
             )
         }
     }
 
-    // The Overview glance (#21529): a small window placed anywhere and read with a head turn. PICO Spatial SDK 6.3.4
-    // has no head-locked or follow WindowContainer (Placement only sets a side of another container), so it is world
-    // fixed like every window; "Bring overview here" in the cockpit reopens it in front of the user.
     WindowContainer(
         id = OVERVIEW_WINDOW_ID,
         resizeType = ContainerResizeType.ContentSize,
@@ -106,11 +109,26 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
         worldScale = WorldScale.Dynamic,
         enableMaterialBackground = true,
     ) {
-        PicoTheme(colorScheme = spatialWindowColors) {
+        ScopedSpatialTheme(controller) {
             OverviewGlanceWindow(
                 controller = controller,
                 modifier = Modifier.windowConstraints(minWidth = 380.dp, minHeight = 520.dp),
             )
         }
     }
+}
+
+@Composable
+private fun ScopedSpatialTheme(
+    controller: SpatialAppController,
+    content: @Composable () -> Unit,
+) {
+    val initial = remember(controller) {
+        controller.state.value.let { it.spatialAppearance to it.selectedLanguageTag }
+    }
+    val prefsFlow = remember(controller) {
+        controller.state.map { it.spatialAppearance to it.selectedLanguageTag }.distinctUntilChanged()
+    }
+    val prefs by prefsFlow.collectAsState(initial = initial)
+    SpatialWindowTheme(appearance = prefs.first, languageTag = prefs.second, content = content)
 }

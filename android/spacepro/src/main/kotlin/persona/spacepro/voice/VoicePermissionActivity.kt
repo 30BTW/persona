@@ -15,7 +15,7 @@ import persona.spacepro.state.SpatialAppController
  */
 class VoicePermissionActivity : Activity() {
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(SpatialLocale.wrapContext(newBase))
+        super.attachBaseContext(SpatialLocale.wrapBaseContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

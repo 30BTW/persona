@@ -25,7 +25,7 @@ class QrPairingScanActivity : Activity() {
     private lateinit var scannerView: DecoratedBarcodeView
 
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(SpatialLocale.wrapContext(newBase))
+        super.attachBaseContext(SpatialLocale.wrapBaseContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

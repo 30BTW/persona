@@ -318,4 +318,21 @@
     <string name="spacepro_overview_needs_you_none">没有需要你处理的事</string>
     <string name="spacepro_overview_review">处理</string>
     <string name="spacepro_overview_unpaired">连接 Hub 后即可查看总览。</string>
+
+    <string name="spacepro_voice_engine_hub">Hub 转写</string>
+    <string name="spacepro_voice_engine_device">设备语音识别</string>
+    <string name="spacepro_voice_engine_mic_only">实时收音</string>
+    <string name="spacepro_voice_mic_only_ime_hint">当前未启用转写服务，可在 Hub 设置中开启听写或直接使用系统键盘语音输入。</string>
+    <string name="spacepro_sidebar_show">展开侧栏</string>
+    <string name="spacepro_sidebar_hide">收起侧栏</string>
+    <string name="spacepro_appearance_title">外观</string>
+    <string name="spacepro_appearance_system">跟随系统</string>
+    <string name="spacepro_appearance_light">浅色</string>
+    <string name="spacepro_appearance_dark">深色</string>
+    <string name="spacepro_code_copy">复制</string>
+    <string name="spacepro_code_copied">已复制</string>
+    <string name="spacepro_quick_prompt_brief">给我做个今日简报</string>
+    <string name="spacepro_quick_prompt_pending">有哪些需要我处理的事项？</string>
+    <string name="spacepro_quick_prompt_agents">总结各电脑上正在跑的 Agent</string>
+    <string name="spacepro_composer_dictate_desc">开始语音听写</string>
 </resources>

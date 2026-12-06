@@ -2,11 +2,13 @@ package persona.spacepro.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color as AndroidColor
+import android.graphics.Outline
 import android.net.Uri
 import android.net.http.SslError
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,15 +95,125 @@ fun hubWebDestinationIconRes(destination: HubWebDestination): Int = when (destin
 }
 
 /**
+ * Shared SPKI TLS pin preflight gate used by both [HubParityWebPane] and [RemoteScreenWindow]:
+ * blocks public cleartext HTTP origins and verifies SPKI fingerprints before any `#token=` URL loads.
+ */
+@Composable
+internal fun PinnedHubTlsGate(
+    hubUrl: String,
+    hubFingerprint: String?,
+    systemTrusted: Boolean,
+    reloadNonce: Int,
+    @StringRes checkingTextRes: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable (expectedPin: String?) -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    val allowedUrl = HubScreenPage.isAllowedHubUrl(hubUrl)
+    val expectedPin = hubFingerprint?.takeIf(String::isNotBlank)
+    val pinForPreflight = if (
+        allowedUrl &&
+        !systemTrusted &&
+        hubUrl.startsWith("https://", ignoreCase = true)
+    ) {
+        expectedPin
+    } else {
+        null
+    }
+
+    var pinState by remember(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
+        mutableStateOf(
+            when {
+                !allowedUrl -> HubWebPinState.Failed
+                pinForPreflight != null -> HubWebPinState.Checking
+                else -> HubWebPinState.Verified
+            },
+        )
+    }
+
+    LaunchedEffect(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
+        if (!allowedUrl) {
+            pinState = HubWebPinState.Failed
+            return@LaunchedEffect
+        }
+        if (pinForPreflight == null) {
+            pinState = HubWebPinState.Verified
+            return@LaunchedEffect
+        }
+        pinState = HubWebPinState.Checking
+        val ok = withContext(Dispatchers.IO) {
+            HubTlsPin.verifyPinnedHubTls(hubUrl, pinForPreflight)
+        }
+        pinState = if (ok) HubWebPinState.Verified else HubWebPinState.Failed
+    }
+
+    when (pinState) {
+        HubWebPinState.Checking -> Box(
+            modifier = modifier
+                .fillMaxSize()
+                .readingSurface(fill = palette.canvasSurface)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(checkingTextRes),
+                style = spatialBodyStyle(),
+                color = PicoTheme.colorScheme.labelSecondary,
+            )
+        }
+
+        HubWebPinState.Failed -> Box(
+            modifier = modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(SpatialTokens.CardRadius))
+                .background(palette.dangerContainer)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.spacepro_remote_screen_pin_failed),
+                style = spatialBodyStyle(),
+                color = palette.dangerAccent,
+            )
+        }
+
+        HubWebPinState.Verified -> content(expectedPin)
+    }
+}
+
+/**
+ * Shared origin-locked + SPKI-pinned WebViewClient for both [HubParityWebPane] and [RemoteScreenWindow].
+ */
+internal fun createPinnedHubWebViewClient(
+    allowedHubUrl: String,
+    hubFingerprint: String?,
+    onPageFinishedCallback: (WebView, String?) -> Unit = { _, _ -> },
+): WebViewClient = object : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val targetUrl = request.url?.toString()
+        // Strictly restrict navigations to the paired hub origin so `#token=` never escapes the hub.
+        return !HubScreenPage.isSameHubOrigin(targetUrl, allowedHubUrl)
+    }
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        super.onPageFinished(view, url)
+        onPageFinishedCallback(view, url)
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        val cert = error.certificate?.x509Certificate
+        val pinned = cert != null && HubTlsPin.matchesSpki(cert.publicKey.encoded, hubFingerprint)
+        if (pinned) {
+            handler.proceed()
+        } else {
+            handler.cancel()
+        }
+    }
+}
+
+/**
  * Seamless authenticated Full-Parity Embedded Hub View for long-tail main-branch pages
- * (Inbox AI triage, Todos & Calendar, Knowledge Base, Token Usage Calendar, Machines/Files/Previews,
- * Extensions Market, and full Hub Settings).
- *
- * Security posture mirrors [RemoteScreenWindow]:
- * - Blocks public cleartext HTTP origins via [HubScreenPage.isAllowedHubUrl].
- * - Verifies SPKI TLS fingerprint via [HubTlsPin.verifyPinnedHubTls] before loading `#token=`.
- * - Locks navigations to the paired hub origin via [HubScreenPage.isSameHubOrigin].
- * - Keeps bearer token strictly in the URL fragment (`#token=`), which Persona web consumes and strips immediately.
+ * (Inbox, Todos, Knowledge Base, Token Usage, Machines/Files, Extensions, and full Hub Settings).
  */
 @Composable
 fun HubParityWebPane(
@@ -109,6 +222,7 @@ fun HubParityWebPane(
     onOpenConnectionSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalSpatialPalette.current
     val access = state.hubWebAccess
     if (access == null) {
         OfflineHubParityCard(
@@ -136,7 +250,11 @@ fun HubParityWebPane(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassCardSurface(radius = SpatialTokens.ControlRadius)
+                .adaptiveGlassSurface(
+                    fill = palette.floatingGlass,
+                    rim = palette.rimLight,
+                    radius = SpatialTokens.ControlRadius,
+                )
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
@@ -165,7 +283,7 @@ fun HubParityWebPane(
                 modifier = Modifier.weight(1f),
             )
             StatusDot(
-                color = SpatialAccents.WorkingGreen,
+                color = palette.unreadDot,
                 size = 8.dp,
             )
             SpatialSecondaryIconButton(
@@ -198,7 +316,7 @@ fun HubParityWebPane(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .readingSurface(),
+                .readingSurface(fill = palette.canvasSurface),
         ) {
             VerifiedHubParityWebView(
                 access = access,
@@ -217,10 +335,11 @@ fun HubParityWebPane(
 
 @Composable
 private fun TokenUsageSummaryStrip(usage: TokenUsageSummary) {
+    val palette = LocalSpatialPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .readingSurface(fill = SpatialAccents.ReadingInset)
+            .readingSurface(fill = palette.readingInset)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -228,12 +347,12 @@ private fun TokenUsageSummaryStrip(usage: TokenUsageSummary) {
         UsageMetricPill(
             label = stringResource(R.string.spacepro_web_token_today),
             value = formatCompactTokens(usage.todayTokens),
-            accent = SpatialAccents.WorkingGreen,
+            accent = palette.unreadText,
         )
         UsageMetricPill(
             label = stringResource(R.string.spacepro_web_token_7d),
             value = formatCompactTokens(usage.last7DaysTokens),
-            accent = SpatialAccents.UnreadBlue,
+            accent = palette.needsYouText,
         )
         UsageMetricPill(
             label = stringResource(R.string.spacepro_web_token_30d),
@@ -258,8 +377,8 @@ private fun TokenUsageSummaryStrip(usage: TokenUsageSummary) {
                             .fillMaxHeight(frac)
                             .clip(RoundedCornerShape(4.dp))
                             .background(
-                                if (total > 0L) SpatialAccents.WorkingGreen.copy(alpha = 0.45f + 0.55f * frac)
-                                else SpatialAccents.ReadingSurface,
+                                if (total > 0L) palette.unreadDot.copy(alpha = 0.45f + 0.55f * frac)
+                                else palette.controlFill,
                             ),
                     )
                 }
@@ -295,6 +414,7 @@ private fun OfflineHubParityCard(
     onOpenConnectionSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalSpatialPalette.current
     Box(
         modifier = modifier.fillMaxSize().padding(32.dp),
         contentAlignment = Alignment.Center,
@@ -302,7 +422,7 @@ private fun OfflineHubParityCard(
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .readingSurface(radius = SpatialTokens.WindowRadius)
+                .readingSurface(fill = palette.cardSurface, radius = SpatialTokens.WindowRadius)
                 .padding(32.dp),
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
         ) {
@@ -345,143 +465,119 @@ private fun VerifiedHubParityWebView(
     onNavigationStateChanged: (WebView, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalSpatialPalette.current
     val hubUrl = access.hubUrl
-    val allowedUrl = HubScreenPage.isAllowedHubUrl(hubUrl)
-    val expectedPin = access.hubFingerprint?.takeIf(String::isNotBlank)
-    val pinForPreflight = if (
-        allowedUrl &&
-        !access.systemTrusted &&
-        hubUrl.startsWith("https://", ignoreCase = true)
-    ) {
-        expectedPin
-    } else {
-        null
-    }
+    val currentHubUrl by rememberUpdatedState(hubUrl)
+    val currentOnProgress by rememberUpdatedState(onProgressChanged)
+    val currentOnNav by rememberUpdatedState(onNavigationStateChanged)
 
-    var pinState by remember(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
-        mutableStateOf(
-            when {
-                !allowedUrl -> HubWebPinState.Failed
-                pinForPreflight != null -> HubWebPinState.Checking
-                else -> HubWebPinState.Verified
+    PinnedHubTlsGate(
+        hubUrl = hubUrl,
+        hubFingerprint = access.hubFingerprint,
+        systemTrusted = access.systemTrusted,
+        reloadNonce = reloadNonce,
+        checkingTextRes = R.string.spacepro_web_loading,
+        modifier = modifier,
+    ) { expectedPin ->
+        val targetUrl = remember(access, routePath) {
+            SpatialAppController.buildAuthenticatedWebUrl(access, routePath)?.let { url ->
+                Uri.parse(url).buildUpon().appendQueryParameter("spatial", "1").build().toString()
+            }
+        }
+        if (targetUrl == null) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(SpatialTokens.CardRadius))
+                    .background(palette.dangerContainer)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.spacepro_remote_screen_pin_failed),
+                    style = spatialBodyStyle(),
+                    color = palette.dangerAccent,
+                )
+            }
+            return@PinnedHubTlsGate
+        }
+        val loadKey = "$targetUrl::$reloadNonce"
+        val bgArgb = palette.webViewBackgroundArgb
+        AndroidView(
+            modifier = modifier.clip(RoundedCornerShape(SpatialTokens.CardRadius)),
+            factory = { context ->
+                val cornerRadiusPx = SpatialTokens.CardRadius.value * context.resources.displayMetrics.density
+                SpatialVisibleWebView(context).apply {
+                    setBackgroundColor(bgArgb)
+                    applyRoundedOutline(cornerRadiusPx)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            currentOnProgress(newProgress)
+                        }
+
+                        override fun onPermissionRequest(request: PermissionRequest?) {
+                            val req = request ?: return
+                            val origin = req.origin?.toString()
+                            // Read latest hubUrl via rememberUpdatedState so hub switches never validate against a stale origin.
+                            val trustedOrigin = origin != null && HubScreenPage.isSameHubOrigin(origin, currentHubUrl)
+                            if (trustedOrigin) {
+                                val allowed = req.resources.filter {
+                                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                                        it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                                }.toTypedArray()
+                                if (allowed.isNotEmpty()) req.grant(allowed) else req.deny()
+                            } else {
+                                req.deny()
+                            }
+                        }
+                    }
+                    webViewClient = createPinnedHubWebViewClient(
+                        allowedHubUrl = hubUrl,
+                        hubFingerprint = expectedPin,
+                        onPageFinishedCallback = { view, _ -> currentOnNav(view, view.canGoBack()) },
+                    )
+                    tag = loadKey
+                    loadUrl(targetUrl)
+                    onResume()
+                    resumeTimers()
+                }
+            },
+            update = { webView ->
+                webView.setBackgroundColor(bgArgb)
+                if (webView.tag != loadKey) {
+                    webView.webViewClient = createPinnedHubWebViewClient(
+                        allowedHubUrl = hubUrl,
+                        hubFingerprint = expectedPin,
+                        onPageFinishedCallback = { view, _ -> currentOnNav(view, view.canGoBack()) },
+                    )
+                    webView.tag = loadKey
+                    webView.loadUrl(targetUrl)
+                }
+            },
+            onRelease = { webView ->
+                webView.onPause()
+                webView.stopLoading()
+                webView.loadUrl("about:blank")
+                webView.destroy()
             },
         )
     }
+}
 
-    LaunchedEffect(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
-        if (!allowedUrl) {
-            pinState = HubWebPinState.Failed
-            return@LaunchedEffect
-        }
-        if (pinForPreflight == null) {
-            pinState = HubWebPinState.Verified
-            return@LaunchedEffect
-        }
-        pinState = HubWebPinState.Checking
-        val ok = withContext(Dispatchers.IO) {
-            HubTlsPin.verifyPinnedHubTls(hubUrl, pinForPreflight)
-        }
-        pinState = if (ok) HubWebPinState.Verified else HubWebPinState.Failed
-    }
-
-    when (pinState) {
-        HubWebPinState.Checking -> Box(
-            modifier = modifier.fillMaxSize().padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.spacepro_web_loading),
-                style = spatialBodyStyle(),
-                color = PicoTheme.colorScheme.labelSecondary,
-            )
-        }
-
-        HubWebPinState.Failed -> Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(SpatialAccents.DangerContainer)
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.spacepro_remote_screen_pin_failed),
-                style = spatialBodyStyle(),
-                color = SpatialAccents.DangerRed,
-            )
-        }
-
-        HubWebPinState.Verified -> {
-            val targetUrl = remember(access, routePath) {
-                SpatialAppController.buildAuthenticatedWebUrl(access, routePath)?.let { url ->
-                    Uri.parse(url).buildUpon().appendQueryParameter("spatial", "1").build().toString()
-                }
-            }
-            if (targetUrl == null) {
-                Box(
-                    modifier = modifier
-                        .fillMaxSize()
-                        .background(SpatialAccents.DangerContainer)
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.spacepro_remote_screen_pin_failed),
-                        style = spatialBodyStyle(),
-                        color = SpatialAccents.DangerRed,
-                    )
-                }
-                return
-            }
-            val loadKey = "$targetUrl::$reloadNonce"
-            AndroidView(
-                modifier = modifier.clip(RoundedCornerShape(SpatialTokens.CardRadius)),
-                factory = { context ->
-                    SpatialVisibleWebView(context).apply {
-                        setBackgroundColor(AndroidColor.WHITE)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                onProgressChanged(newProgress)
-                            }
-                        }
-                        webViewClient = createHubParityWebViewClient(
-                            allowedHubUrl = hubUrl,
-                            hubFingerprint = expectedPin,
-                            onNavigationUpdated = { view ->
-                                onNavigationStateChanged(view, view.canGoBack())
-                            },
-                        )
-                        tag = loadKey
-                        loadUrl(targetUrl)
-                        onResume()
-                        resumeTimers()
-                    }
-                },
-                update = { webView ->
-                    webView.onResume()
-                    webView.webViewClient = createHubParityWebViewClient(
-                        allowedHubUrl = hubUrl,
-                        hubFingerprint = expectedPin,
-                        onNavigationUpdated = { view ->
-                            onNavigationStateChanged(view, view.canGoBack())
-                        },
-                    )
-                    if (webView.tag != loadKey) {
-                        webView.tag = loadKey
-                        webView.loadUrl(targetUrl)
-                    }
-                },
-                onRelease = { webView ->
-                    webView.onPause()
-                    webView.stopLoading()
-                    webView.loadUrl("about:blank")
-                    webView.destroy()
-                },
-            )
+/**
+ * Clips hardware-layered Android WebViews cleanly to rounded spatial corners so square WebView edges
+ * never bleed past Cloud Crystal cards.
+ */
+internal fun View.applyRoundedOutline(radiusPx: Float) {
+    outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
         }
     }
+    clipToOutline = true
 }
 
 /**
@@ -543,32 +639,5 @@ internal class SpatialVisibleWebView(context: Context) : WebView(context) {
         onResume()
         resumeTimers()
         invalidate()
-    }
-}
-
-private fun createHubParityWebViewClient(
-    allowedHubUrl: String,
-    hubFingerprint: String?,
-    onNavigationUpdated: (WebView) -> Unit,
-): WebViewClient = object : WebViewClient() {
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        val targetUrl = request.url?.toString()
-        // Strictly restrict navigations to the paired hub origin so credentials never leave the hub.
-        return !HubScreenPage.isSameHubOrigin(targetUrl, allowedHubUrl)
-    }
-
-    override fun onPageFinished(view: WebView, url: String?) {
-        super.onPageFinished(view, url)
-        onNavigationUpdated(view)
-    }
-
-    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-        val cert = error.certificate?.x509Certificate
-        val pinned = cert != null && HubTlsPin.matchesSpki(cert.publicKey.encoded, hubFingerprint)
-        if (pinned) {
-            handler.proceed()
-        } else {
-            handler.cancel()
-        }
     }
 }

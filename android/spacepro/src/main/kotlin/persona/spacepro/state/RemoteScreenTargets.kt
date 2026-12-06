@@ -12,7 +12,10 @@ data class RemoteScreenCredentials(
     val hubFingerprint: String? = null,
     val systemTrusted: Boolean = false,
     val demoMode: Boolean = false,
-)
+) {
+    override fun toString(): String =
+        "RemoteScreenCredentials(hubUrl=$hubUrl, systemTrusted=$systemTrusted, demoMode=$demoMode, bearerToken=<redacted>)"
+}
 
 /**
  * Derives a Remote Screen target from the machine list instead of relying only on the map that

@@ -28,7 +28,7 @@ class LaunchActivity : SpatialLaunchActivity() {
     }
 
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(SpatialLocale.wrapContext(newBase))
+        super.attachBaseContext(SpatialLocale.wrapBaseContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

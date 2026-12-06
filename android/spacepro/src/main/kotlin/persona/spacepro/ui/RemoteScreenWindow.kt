@@ -2,15 +2,10 @@ package persona.spacepro.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
-import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
-import android.webkit.SslErrorHandler
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -46,12 +39,8 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.design.TitleBar
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import persona.spacepro.R
-import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.remote.HubScreenPage
-import persona.spacepro.remote.HubTlsPin
 import persona.spacepro.remote.ScreenKeysyms
 import persona.spacepro.remote.ScreenPageEvent
 import persona.spacepro.remote.ScreenPageEvents
@@ -60,16 +49,10 @@ import persona.spacepro.remote.ScreenPhase
 import persona.spacepro.state.RemoteScreenTarget
 import persona.spacepro.state.SpatialAppController
 
-private enum class PinPreflightState {
-    Checking,
-    Verified,
-    Failed,
-}
-
 /**
  * Independent floating spatial Remote Screen / VNC WindowContainer (`persona_remote_screen_window`).
- * Renders live hub-relayed `/screen/<machine>` streams (with SPKI pin verification before loading `#token=`)
- * or a clearly scoped offline Demo spatial display preview, wrapped with SpacePro localization.
+ * Renders live hub-relayed `/screen/<machine>` streams via the shared [PinnedHubTlsGate]
+ * or a clearly scoped offline Demo spatial display preview.
  */
 @Composable
 fun RemoteScreenWindow(
@@ -78,10 +61,7 @@ fun RemoteScreenWindow(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
-    val baseContext = LocalContext.current
-    val localizedContext = remember(baseContext, state.selectedLanguageTag) {
-        SpatialLocale.wrapContext(baseContext, state.selectedLanguageTag)
-    }
+    val palette = LocalSpatialPalette.current
     // Keep boundMachineId strict so switching hubs never retargets machine A's window to machine B.
     val target = if (boundMachineId != null) {
         state.remoteScreenTargetFor(boundMachineId)
@@ -93,12 +73,12 @@ fun RemoteScreenWindow(
     var typing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
     var keysNote by remember { mutableStateOf<ScreenPageScripts.KeysNote?>(null) }
-    // A "still connecting" note goes once the page reports it is live.
+
     val screenPhase = target?.phase
     LaunchedEffect(screenPhase) {
         if (screenPhase != null) keysNote = ScreenPageScripts.keysNoteAfterPhase(keysNote, screenPhase)
     }
-    // The Type bar and chord buttons reach a live page only while the user has taken control.
+
     val canType = target != null && !target.demoMode && !target.viewOnly
     val keysReachPage = target != null && target.phase.takesKeys
     val sendTyped: () -> Unit = {
@@ -106,7 +86,6 @@ fun RemoteScreenWindow(
         if (text.isNotEmpty() && keysReachPage) {
             page.evaluate(ScreenPageScripts.sendKeys(ScreenKeysyms.ofText(text, enter = true))) { result ->
                 val outcome = ScreenPageScripts.keysResult(result)
-                // Only keys the page took clear the field; anything else keeps the text to send again.
                 keysNote = ScreenPageScripts.keysNote(outcome, typedText = true)
                 if (outcome == ScreenPageScripts.KeysResult.Sent) typed = ""
             }
@@ -123,234 +102,167 @@ fun RemoteScreenWindow(
         }
     }
 
-    CompositionLocalProvider(LocalContext provides localizedContext) {
-        Column(
-            modifier = modifier.fillMaxSize().glassCardSurface(SpatialGlass.Window, SpatialTokens.WindowRadius),
-            verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-        ) {
-            TitleBar(
-                title = {
-                    Text(
-                        text = if (target != null) {
-                            stringResource(R.string.spacepro_remote_screen_title, target.machineName)
-                        } else {
-                            stringResource(R.string.spacepro_open_remote_screen)
-                        },
-                        style = spatialTitleStyle(),
-                        maxLines = 1,
-                    )
-                },
-                trailingActions = {
-                    if (target != null) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val phaseWords = if (target.demoMode) null else phaseWordsRes(target.phase)
-                            if (phaseWords != null) {
-                                Text(
-                                    text = stringResource(phaseWords),
-                                    style = spatialMetaStyle(),
-                                    color = PicoTheme.colorScheme.labelSecondary,
-                                    maxLines = 1,
-                                )
-                            }
-                            if (canType) {
-                                Button(
-                                    onClick = {
-                                        typing = !typing
-                                        // Closing the Type bar hands the keyboard back to the page.
-                                        if (!typing) page.refocus()
-                                    },
-                                    size = ButtonDefaults.Regular,
-                                    modifier = Modifier.spatialHitTarget(),
-                                    leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_keyboard) },
-                                ) {
-                                    Text(text = stringResource(R.string.spacepro_remote_screen_type), style = spatialBodyStyle(), maxLines = 1)
-                                }
-                            }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .adaptiveGlassSurface(fill = palette.windowGlass, rim = palette.rimLight, radius = SpatialTokens.WindowRadius),
+        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+    ) {
+        TitleBar(
+            title = {
+                Text(
+                    text = if (target != null) {
+                        stringResource(R.string.spacepro_remote_screen_title, target.machineName)
+                    } else {
+                        stringResource(R.string.spacepro_open_remote_screen)
+                    },
+                    style = spatialTitleStyle(),
+                    maxLines = 1,
+                )
+            },
+            trailingActions = {
+                if (target != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val phaseWords = if (target.demoMode) null else phaseWordsRes(target.phase)
+                        if (phaseWords != null) {
+                            Text(
+                                text = stringResource(phaseWords),
+                                style = spatialMetaStyle(),
+                                color = PicoTheme.colorScheme.labelSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        if (canType) {
                             Button(
-                                onClick = { controller.toggleRemoteScreenViewOnly(target.machineId) },
+                                onClick = {
+                                    typing = !typing
+                                    if (!typing) page.refocus()
+                                },
                                 size = ButtonDefaults.Regular,
                                 modifier = Modifier.spatialHitTarget(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (target.viewOnly) PicoTheme.colorScheme.fillSecondary else PicoTheme.colorScheme.fillPrimary,
-                                    contentColor = if (target.viewOnly) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelPrimaryLight,
-                                ),
+                                leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_keyboard) },
                             ) {
-                                Text(
-                                    text = stringResource(
-                                        if (target.viewOnly) R.string.spacepro_remote_screen_view_only
-                                        else R.string.spacepro_remote_screen_control,
-                                    ),
-                                    style = spatialBodyStyle(),
-                                    maxLines = 1,
-                                )
+                                Text(text = stringResource(R.string.spacepro_remote_screen_type), style = spatialBodyStyle(), maxLines = 1)
                             }
-                            if (!target.demoMode && target.phase.offersReconnect) {
-                                Button(
-                                    onClick = {
-                                        keysNote = null
-                                        controller.setRemoteScreenPhase(target.machineId, ScreenPhase.Unknown)
-                                        reloadNonce++
-                                    },
-                                    size = ButtonDefaults.Regular,
-                                    modifier = Modifier.spatialHitTarget(),
-                                    leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_refresh) },
-                                ) {
-                                    Text(text = stringResource(R.string.spacepro_remote_screen_reconnect), style = spatialBodyStyle(), maxLines = 1)
-                                }
+                        }
+                        Button(
+                            onClick = { controller.toggleRemoteScreenViewOnly(target.machineId) },
+                            size = ButtonDefaults.Regular,
+                            modifier = Modifier.spatialHitTarget(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (target.viewOnly) PicoTheme.colorScheme.fillSecondary else PicoTheme.colorScheme.fillPrimary,
+                                contentColor = if (target.viewOnly) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelPrimaryLight,
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (target.viewOnly) R.string.spacepro_remote_screen_view_only
+                                    else R.string.spacepro_remote_screen_control,
+                                ),
+                                style = spatialBodyStyle(),
+                                maxLines = 1,
+                            )
+                        }
+                        if (!target.demoMode && target.phase.offersReconnect) {
+                            Button(
+                                onClick = {
+                                    keysNote = null
+                                    controller.setRemoteScreenPhase(target.machineId, ScreenPhase.Unknown)
+                                    reloadNonce++
+                                },
+                                size = ButtonDefaults.Regular,
+                                modifier = Modifier.spatialHitTarget(),
+                                leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_refresh) },
+                            ) {
+                                Text(text = stringResource(R.string.spacepro_remote_screen_reconnect), style = spatialBodyStyle(), maxLines = 1)
                             }
                         }
                     }
-                },
-            )
-
-            if (target == null) {
-                // A bound window whose machine has not reached this client yet (cold-start deep link, reconnect) waits
-                // for it; once the hub has listed its computers and this one is not among them, it says so instead.
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(
-                            when {
-                                boundMachineId == null || state.remoteScreenCredentials == null -> R.string.spacepro_remote_screen_empty
-                                state.machines.isEmpty() -> R.string.spacepro_remote_screen_waiting_machine
-                                else -> R.string.spacepro_remote_screen_unknown_machine
-                            },
-                        ),
-                        style = spatialBodyStyle(),
-                        color = PicoTheme.colorScheme.labelSecondary,
-                    )
                 }
-                return@CompositionLocalProvider
-            }
+            },
+        )
 
-            if (canType && typing) {
-                RemoteScreenTypeBar(
-                    typed = typed,
-                    keysNote = keysNote,
-                    keysReachPage = keysReachPage,
-                    onTypedChange = { typed = it },
-                    onSend = sendTyped,
-                    onChord = pressChord,
-                    usesCtrl = ScreenKeysyms.shortcutModifier(target.os) == ScreenKeysyms.CONTROL_L,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = SpatialTokens.WindowContentInset),
+        if (target == null) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(
+                        when {
+                            boundMachineId == null || state.remoteScreenCredentials == null -> R.string.spacepro_remote_screen_empty
+                            state.machines.isEmpty() -> R.string.spacepro_remote_screen_waiting_machine
+                            else -> R.string.spacepro_remote_screen_unknown_machine
+                        },
+                    ),
+                    style = spatialBodyStyle(),
+                    color = PicoTheme.colorScheme.labelSecondary,
                 )
             }
+            return
+        }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(
-                        start = SpatialTokens.WindowContentInset,
-                        end = SpatialTokens.WindowContentInset,
-                        bottom = SpatialTokens.WindowContentInset,
-                    ),
-            ) {
-                val hubUrl = target.hubUrl
-                val bearer = target.bearerToken
-                if (!target.demoMode && !hubUrl.isNullOrBlank() && !bearer.isNullOrBlank()) {
-                    val allowedUrl = HubScreenPage.isAllowedHubUrl(hubUrl)
-                    val expectedPin = target.hubFingerprint?.takeIf(String::isNotBlank)
-                    // #21352: a system-trusted hub, or plain http on loopback, needs no SPKI preflight.
-                    val pinForPreflight = if (
-                        allowedUrl &&
-                        !target.systemTrusted &&
-                        hubUrl.startsWith("https://", ignoreCase = true)
-                    ) {
-                        expectedPin
-                    } else {
-                        null
-                    }
+        if (canType && typing) {
+            RemoteScreenTypeBar(
+                typed = typed,
+                keysNote = keysNote,
+                keysReachPage = keysReachPage,
+                onTypedChange = { typed = it },
+                onSend = sendTyped,
+                onChord = pressChord,
+                usesCtrl = ScreenKeysyms.shortcutModifier(target.os) == ScreenKeysyms.CONTROL_L,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = SpatialTokens.WindowContentInset),
+            )
+        }
 
-                    var pinState by remember(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
-                        mutableStateOf(
-                            when {
-                                !allowedUrl -> PinPreflightState.Failed
-                                pinForPreflight != null -> PinPreflightState.Checking
-                                else -> PinPreflightState.Verified
-                            },
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(
+                    start = SpatialTokens.WindowContentInset,
+                    end = SpatialTokens.WindowContentInset,
+                    bottom = SpatialTokens.WindowContentInset,
+                ),
+        ) {
+            val hubUrl = target.hubUrl
+            val bearer = target.bearerToken
+            if (!target.demoMode && !hubUrl.isNullOrBlank() && !bearer.isNullOrBlank()) {
+                PinnedHubTlsGate(
+                    hubUrl = hubUrl,
+                    hubFingerprint = target.hubFingerprint,
+                    systemTrusted = target.systemTrusted,
+                    reloadNonce = reloadNonce,
+                    checkingTextRes = R.string.spacepro_connecting_badge,
+                    modifier = Modifier.fillMaxSize(),
+                ) { expectedPin ->
+                    val streamUrl = remember(hubUrl, target.machineId, target.machineName, bearer, reloadNonce) {
+                        HubScreenPage.url(
+                            hubBaseUrl = hubUrl,
+                            machineId = target.machineId,
+                            machineName = target.machineName,
+                            token = bearer,
+                            reload = reloadNonce,
                         )
                     }
-
-                    LaunchedEffect(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
-                        if (!allowedUrl) {
-                            pinState = PinPreflightState.Failed
-                            return@LaunchedEffect
-                        }
-                        if (pinForPreflight == null) {
-                            pinState = PinPreflightState.Verified
-                            return@LaunchedEffect
-                        }
-                        pinState = PinPreflightState.Checking
-                        val ok = withContext(Dispatchers.IO) {
-                            HubTlsPin.verifyPinnedHubTls(hubUrl, pinForPreflight)
-                        }
-                        pinState = if (ok) PinPreflightState.Verified else PinPreflightState.Failed
-                    }
-
-                    when (pinState) {
-                        PinPreflightState.Checking -> Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .readingSurface()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.spacepro_connecting_badge),
-                                style = spatialBodyStyle(),
-                                color = PicoTheme.colorScheme.labelSecondary,
-                            )
-                        }
-
-                        PinPreflightState.Failed -> Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(SpatialTokens.CardRadius))
-                                .background(SpatialAccents.DangerContainer)
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.spacepro_remote_screen_pin_failed),
-                                style = spatialBodyStyle(),
-                                color = SpatialAccents.DangerRed,
-                            )
-                        }
-
-                        PinPreflightState.Verified -> {
-                            val streamUrl = remember(hubUrl, target.machineId, target.machineName, bearer, reloadNonce) {
-                                HubScreenPage.url(
-                                    hubBaseUrl = hubUrl,
-                                    machineId = target.machineId,
-                                    machineName = target.machineName,
-                                    token = bearer,
-                                    reload = reloadNonce,
-                                )
-                            }
-                            HubRemoteScreenWebView(
-                                allowedHubUrl = hubUrl,
-                                streamUrl = streamUrl,
-                                viewOnly = target.viewOnly,
-                                hubFingerprint = expectedPin,
-                                reloadNonce = reloadNonce,
-                                page = page,
-                                onPhase = { phase -> controller.setRemoteScreenPhase(target.machineId, phase) },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                } else {
-                    DemoRemoteScreenCanvas(target = target)
+                    HubRemoteScreenWebView(
+                        allowedHubUrl = hubUrl,
+                        streamUrl = streamUrl,
+                        viewOnly = target.viewOnly,
+                        hubFingerprint = expectedPin,
+                        reloadNonce = reloadNonce,
+                        page = page,
+                        onPhase = { phase -> controller.setRemoteScreenPhase(target.machineId, phase) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
+            } else {
+                DemoRemoteScreenCanvas(target = target)
             }
         }
     }
 }
 
-/** The title bar's plain state word for the page's phase; nothing before the page has said where it stands. */
 private fun phaseWordsRes(phase: ScreenPhase): Int? = when (phase) {
     ScreenPhase.Checking, ScreenPhase.Connecting -> R.string.spacepro_remote_screen_phase_connecting
     ScreenPhase.SignIn -> R.string.spacepro_remote_screen_phase_signin
@@ -360,11 +272,6 @@ private fun phaseWordsRes(phase: ScreenPhase): Int? = when (phase) {
     ScreenPhase.Unknown -> null
 }
 
-/**
- * The Type bar: the headset's system keyboard types into a field here (it cannot reach a WebView canvas), and Send
- * hands the text to the page as keysyms followed by Return. The chord buttons are the Apple client's set, with Ctrl in
- * place of ⌘ on a Linux or Windows computer.
- */
 @Composable
 private fun RemoteScreenTypeBar(
     typed: String,
@@ -376,6 +283,7 @@ private fun RemoteScreenTypeBar(
     usesCtrl: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalSpatialPalette.current
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -425,7 +333,7 @@ private fun RemoteScreenTypeBar(
                         },
                     ),
                     style = spatialMetaStyle(),
-                    color = SpatialAccents.AttentionAmber,
+                    color = palette.cautionText,
                 )
             }
         }
@@ -442,14 +350,6 @@ private fun ChordButton(label: Int, enabled: Boolean, onClick: () -> Unit) {
     ) { Text(text = stringResource(label), style = spatialMetaStyle(), maxLines = 1) }
 }
 
-/**
- * The live page's WebView, for the Type bar and chord buttons, and the control state last applied to it. Main thread
- * only (Compose and the bridge's posted events).
- *
- * A hardware keyboard types into the page because the WebView itself holds focus while the person has control:
- * [applyControl] focuses it when control is taken and again after every new load (a new window, Reconnect), and
- * [refocus] gives focus back when the Type bar closes. Nothing forwards keys from Compose.
- */
 private class ScreenPageHandle {
     var webView: WebView? = null
         private set
@@ -460,7 +360,6 @@ private class ScreenPageHandle {
         control = null
     }
 
-    /** A new page load starts with control off: the next [applyControl] must apply it again, focus included. */
     fun reloaded() {
         control = null
     }
@@ -469,10 +368,13 @@ private class ScreenPageHandle {
         if (webView === view) webView = null
     }
 
-    /** Taking control focuses the page so a hardware keyboard types there; View only lets go of the keys. */
-    fun applyControl(view: WebView, on: Boolean) {
+    /** Sends JS `setControl` and updates Android focus only when [on] actually changes (zero per-recomposition JS churn). */
+    fun applyControl(view: WebView, on: Boolean, sendJs: Boolean = true) {
         if (control == on) return
         control = on
+        if (sendJs) {
+            view.evaluateJavascript(ScreenPageScripts.setControl(on), null)
+        }
         if (on) {
             view.evaluateJavascript(ScreenPageScripts.focus(), null)
             view.requestFocus()
@@ -481,7 +383,6 @@ private class ScreenPageHandle {
         }
     }
 
-    /** Gives the keyboard back to the page after something else in the window took focus, while control is on. */
     fun refocus() {
         val view = webView ?: return
         if (control != true) return
@@ -494,10 +395,6 @@ private class ScreenPageHandle {
     }
 }
 
-/**
- * `window.personaScreenAndroid`: the page's `toApp` messages, one JSON string each. Called on WebView's own thread;
- * events are parsed with a strict shape there and handled on the main thread.
- */
 private class ScreenPageBridge(private val onEvent: (ScreenPageEvent) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -524,46 +421,38 @@ private fun HubRemoteScreenWebView(
     onPhase: (ScreenPhase) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val loadKey = "$streamUrl::$reloadNonce"
+    val loadKey = "$streamUrl::$reloadNonce::$allowedHubUrl::${hubFingerprint.orEmpty()}"
     val currentOnPhase by rememberUpdatedState(onPhase)
     val currentViewOnly by rememberUpdatedState(viewOnly)
-    // A fresh load (a new window, Reconnect) has said nothing yet; a phase left from an earlier page would mislead.
     LaunchedEffect(loadKey) { currentOnPhase(ScreenPhase.Unknown) }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(SpatialTokens.CardRadius)),
-    ) {
+    Box(modifier = modifier.clip(RoundedCornerShape(SpatialTokens.CardRadius))) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
+                val cornerRadiusPx = SpatialTokens.CardRadius.value * context.resources.displayMetrics.density
                 SpatialVisibleWebView(context).apply {
                     setBackgroundColor(AndroidColor.parseColor("#090D16"))
+                    applyRoundedOutline(cornerRadiusPx)
                     isFocusable = true
                     isFocusableInTouchMode = true
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.setSupportZoom(false)
-                    // Safe only because the pinned client below keeps every other origin out, and the bridge takes one
-                    // string it parses with a strict shape.
                     val view = this
                     addJavascriptInterface(
                         ScreenPageBridge { event ->
                             when (event) {
                                 is ScreenPageEvent.Phase -> {
-                                    // The page sets `personaScreen` just before it reports a phase, after onPageFinished
-                                    // has run, so the headset's Control state is applied again here, where it can land.
                                     if (page.webView === view) {
                                         view.evaluateJavascript(ScreenPageScripts.setControl(!currentViewOnly), null)
                                         if (!currentViewOnly) view.evaluateJavascript(ScreenPageScripts.focus(), null)
                                     }
                                     currentOnPhase(event.kind)
                                 }
-                                // The headset keeps no sign-in: the page shows its own form.
                                 ScreenPageEvent.CredentialsWanted -> if (page.webView === view) {
                                     view.evaluateJavascript(ScreenPageScripts.signInWithForm(), null)
                                 }
-                                // Nothing is kept here, so there is nothing to unlock with, store or forget.
                                 ScreenPageEvent.Unlock, ScreenPageEvent.Forget, is ScreenPageEvent.CredentialsWorked -> Unit
                             }
                         },
@@ -572,31 +461,36 @@ private fun HubRemoteScreenWebView(
                     webViewClient = createPinnedHubWebViewClient(
                         allowedHubUrl = allowedHubUrl,
                         hubFingerprint = hubFingerprint,
-                        initialViewOnly = viewOnly,
+                        onPageFinishedCallback = { v, _ ->
+                            val interactive = !currentViewOnly
+                            v.evaluateJavascript(ScreenPageScripts.setControl(interactive), null)
+                            if (interactive) v.evaluateJavascript(ScreenPageScripts.focus(), null)
+                        },
                     )
                     page.attach(this)
                     tag = loadKey
                     loadUrl(streamUrl)
-                    // The headset's window can report itself hidden; keep the stream's timers running while it shows.
                     onResume()
                     resumeTimers()
                 }
             },
             update = { webView ->
-                webView.onResume()
-                webView.webViewClient = createPinnedHubWebViewClient(
-                    allowedHubUrl = allowedHubUrl,
-                    hubFingerprint = hubFingerprint,
-                    initialViewOnly = viewOnly,
-                )
-                if (webView.tag != loadKey) {
+                val reloading = webView.tag != loadKey
+                if (reloading) {
+                    webView.webViewClient = createPinnedHubWebViewClient(
+                        allowedHubUrl = allowedHubUrl,
+                        hubFingerprint = hubFingerprint,
+                        onPageFinishedCallback = { v, _ ->
+                            val interactive = !currentViewOnly
+                            v.evaluateJavascript(ScreenPageScripts.setControl(interactive), null)
+                            if (interactive) v.evaluateJavascript(ScreenPageScripts.focus(), null)
+                        },
+                    )
                     webView.tag = loadKey
                     page.reloaded()
                     webView.loadUrl(streamUrl)
-                } else {
-                    webView.evaluateJavascript(ScreenPageScripts.setControl(!viewOnly), null)
                 }
-                page.applyControl(webView, on = !viewOnly)
+                page.applyControl(webView, on = !viewOnly, sendJs = !reloading)
             },
             onRelease = { webView ->
                 page.detach(webView)
@@ -610,63 +504,35 @@ private fun HubRemoteScreenWebView(
     }
 }
 
-private fun createPinnedHubWebViewClient(
-    allowedHubUrl: String,
-    hubFingerprint: String?,
-    initialViewOnly: Boolean,
-): WebViewClient = object : WebViewClient() {
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        val targetUrl = request.url?.toString()
-        // Block cross-origin navigations or redirects so `#token=` never escapes the paired hub origin.
-        return !HubScreenPage.isSameHubOrigin(targetUrl, allowedHubUrl)
-    }
-
-    override fun onPageFinished(view: WebView, url: String?) {
-        super.onPageFinished(view, url)
-        view.evaluateJavascript(ScreenPageScripts.setControl(!initialViewOnly), null)
-        if (!initialViewOnly) view.evaluateJavascript(ScreenPageScripts.focus(), null)
-    }
-
-    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-        val cert = error.certificate?.x509Certificate
-        val pinned = cert != null && HubTlsPin.matchesSpki(cert.publicKey.encoded, hubFingerprint)
-        if (pinned) {
-            handler.proceed()
-        } else {
-            handler.cancel()
-        }
-    }
-}
-
 @Composable
 private fun DemoRemoteScreenCanvas(
     target: RemoteScreenTarget,
 ) {
+    val palette = LocalSpatialPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .readingSurface(fill = SpatialAccents.TerminalSurface, radius = SpatialTokens.WindowRadius)
+            .readingSurface(fill = palette.terminalSurface, radius = SpatialTokens.WindowRadius)
             .padding(SpatialTokens.CardInset),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
-        // Concentric inner viewport: WindowRadius (28dp) - CardInset (12dp) = CardRadius (16dp).
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .readingSurface()
+                .readingSurface(fill = palette.canvasSurface)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
         ) {
             Text(
                 text = target.machineName,
                 style = spatialSubtitleStyle(),
-                color = SpatialAccents.TerminalPrompt,
+                color = palette.terminalPrompt,
             )
             Text(
                 text = stringResource(R.string.spacepro_remote_screen_demo_note),
                 style = spatialBodyStyle(),
-                color = SpatialAccents.TerminalText,
+                color = palette.terminalText,
             )
             Text(
                 text = stringResource(
@@ -674,7 +540,7 @@ private fun DemoRemoteScreenCanvas(
                     else R.string.spacepro_remote_screen_control,
                 ),
                 style = spatialMetaStyle(),
-                color = SpatialAccents.UnreadBlue,
+                color = palette.needsYouText,
             )
         }
     }

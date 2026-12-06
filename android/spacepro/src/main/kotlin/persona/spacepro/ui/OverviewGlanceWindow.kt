@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -40,7 +38,6 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.delay
 import persona.spacepro.R
-import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.state.GlanceComputer
 import persona.spacepro.state.GlanceDue
 import persona.spacepro.state.GlanceFollow
@@ -55,12 +52,7 @@ import java.time.format.FormatStyle
 private const val OVERVIEW_REFRESH_MS = 60_000L
 
 /**
- * The Overview glance window (`persona_overview_window`, #21529): the web Overview's morning glance as a small, compact
- * glass window the user can place anywhere and read with a head turn. Done yesterday, what to follow up (overdue
- * marked), the computers online with their load, today's and yesterday's tokens and how many things need the user.
- *
- * PICO Spatial SDK 6.3.4 has no head-locked or follow WindowContainer, so this window stays where the user puts it, as
- * every PICO window does; the cockpit's "Bring overview here" (and the system Recenter) brings it back in front.
+ * The Overview glance window (`persona_overview_window`, #21529): compact Cloud Crystal morning glance.
  */
 @Composable
 fun OverviewGlanceWindow(
@@ -68,10 +60,7 @@ fun OverviewGlanceWindow(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
-    val baseContext = LocalContext.current
-    val localizedContext = remember(baseContext, state.selectedLanguageTag) {
-        SpatialLocale.wrapContext(baseContext, state.selectedLanguageTag)
-    }
+    val palette = LocalSpatialPalette.current
     var now by remember { mutableStateOf(Instant.now()) }
 
     DisposableEffect(controller) {
@@ -88,37 +77,35 @@ fun OverviewGlanceWindow(
 
     val glance = remember(state, now) { OverviewGlance.from(state, now) }
 
-    CompositionLocalProvider(LocalContext provides localizedContext) {
+    Column(
+        modifier = modifier.fillMaxSize()
+            .adaptiveGlassSurface(fill = palette.windowGlass, rim = palette.rimLight, radius = SpatialTokens.WindowRadius)
+            .padding(SpatialTokens.CardInset),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        OverviewHeader(
+            glance = glance,
+            loading = state.hubParity.loading,
+            onRefresh = controller::refreshHubParity,
+        )
+        if (!glance.connected) {
+            Text(
+                text = stringResource(R.string.spacepro_overview_unpaired),
+                style = spatialBodyStyle(),
+                color = PicoTheme.colorScheme.labelSecondary,
+                modifier = Modifier.fillMaxWidth().readingSurface(fill = palette.cardSurface).padding(16.dp),
+            )
+            return
+        }
+        NeedsYouCard(count = glance.needsYouCount, onReview = controller::reviewNextNeedsYou)
         Column(
-            modifier = modifier.fillMaxSize()
-                .glassCardSurface(SpatialGlass.Window, radius = SpatialTokens.WindowRadius)
-                .padding(SpatialTokens.CardInset),
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OverviewHeader(
-                glance = glance,
-                loading = state.hubParity.loading,
-                onRefresh = controller::refreshHubParity,
-            )
-            if (!glance.connected) {
-                Text(
-                    text = stringResource(R.string.spacepro_overview_unpaired),
-                    style = spatialBodyStyle(),
-                    color = PicoTheme.colorScheme.labelSecondary,
-                    modifier = Modifier.fillMaxWidth().glassCardSurface().padding(16.dp),
-                )
-                return@Column
-            }
-            NeedsYouCard(count = glance.needsYouCount, onReview = controller::reviewNextNeedsYou)
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FollowUpCard(glance)
-                DoneYesterdayCard(glance)
-                ComputersCard(glance)
-                TokensCard(glance)
-            }
+            FollowUpCard(glance)
+            DoneYesterdayCard(glance)
+            ComputersCard(glance)
+            TokensCard(glance)
         }
     }
 }
@@ -148,11 +135,11 @@ private fun OverviewHeader(glance: OverviewGlance, loading: Boolean, onRefresh: 
     }
 }
 
-/** A titled compact glass card; [count] sits beside the title. */
 @Composable
 private fun GlanceCard(title: String, count: String? = null, content: @Composable () -> Unit) {
+    val palette = LocalSpatialPalette.current
     Column(
-        modifier = Modifier.fillMaxWidth().glassCardSurface().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().readingSurface(fill = palette.cardSurface).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -176,10 +163,11 @@ private fun QuietLine(text: String) {
 
 @Composable
 private fun NeedsYouCard(count: Int, onReview: () -> Unit) {
-    val accent = if (count > 0) SpatialAccents.AttentionAmber else SpatialAccents.WorkingGreen
+    val palette = LocalSpatialPalette.current
+    val accent = if (count > 0) palette.needsYouText else palette.unreadDot
     Row(
         modifier = Modifier.fillMaxWidth()
-            .glassCardSurface(SpatialGlass.Floating)
+            .adaptiveGlassSurface(fill = palette.floatingGlass, rim = palette.rimLight, elevation = 3.dp)
             .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -204,8 +192,8 @@ private fun NeedsYouCard(count: Int, onReview: () -> Unit) {
                 size = ButtonDefaults.Regular,
                 modifier = Modifier.spatialCompactHitTarget(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SpatialAccents.AttentionAmber,
-                    contentColor = PicoTheme.colorScheme.labelPrimaryLight,
+                    containerColor = palette.accent,
+                    contentColor = Color.White,
                 ),
             ) {
                 Text(text = stringResource(R.string.spacepro_overview_review), style = spatialBodyStyle(), maxLines = 1)
@@ -218,6 +206,7 @@ private fun NeedsYouCard(count: Int, onReview: () -> Unit) {
 
 @Composable
 private fun FollowUpCard(glance: OverviewGlance) {
+    val palette = LocalSpatialPalette.current
     GlanceCard(title = stringResource(R.string.spacepro_overview_follow_up)) {
         if (glance.followUps.isEmpty() && glance.moreOverdueCount == 0) {
             QuietLine(stringResource(R.string.spacepro_overview_follow_none))
@@ -227,7 +216,7 @@ private fun FollowUpCard(glance: OverviewGlance) {
             Text(
                 text = stringResource(R.string.spacepro_overview_more_overdue, glance.moreOverdueCount),
                 style = spatialMetaStyle(),
-                color = SpatialAccents.DangerRed,
+                color = palette.dangerAccent,
                 maxLines = 1,
             )
         }
@@ -236,6 +225,7 @@ private fun FollowUpCard(glance: OverviewGlance) {
 
 @Composable
 private fun FollowLine(row: GlanceFollow) {
+    val palette = LocalSpatialPalette.current
     val dueText = when (row.due) {
         GlanceDue.Overdue -> stringResource(R.string.spacepro_overview_overdue)
         GlanceDue.Today -> stringResource(R.string.spacepro_overview_due_today)
@@ -245,8 +235,8 @@ private fun FollowLine(row: GlanceFollow) {
         null -> if (row.waiting) stringResource(R.string.spacepro_overview_waiting) else null
     }
     val tone = when (row.due) {
-        GlanceDue.Overdue -> SpatialAccents.DangerRed
-        GlanceDue.Today -> SpatialAccents.AttentionAmber
+        GlanceDue.Overdue -> palette.dangerAccent
+        GlanceDue.Today -> palette.cautionText
         else -> PicoTheme.colorScheme.labelTertiary
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -267,7 +257,7 @@ private fun FollowLine(row: GlanceFollow) {
                 maxLines = 1,
                 modifier = if (row.due == GlanceDue.Overdue) {
                     Modifier.clip(RoundedCornerShape(SpatialTokens.PillRadius))
-                        .background(SpatialAccents.DangerContainer)
+                        .background(palette.dangerContainer)
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 } else Modifier,
             )
@@ -277,6 +267,7 @@ private fun FollowLine(row: GlanceFollow) {
 
 @Composable
 private fun DoneYesterdayCard(glance: OverviewGlance) {
+    val palette = LocalSpatialPalette.current
     GlanceCard(
         title = stringResource(R.string.spacepro_overview_done_yesterday),
         count = glance.doneYesterdayCount.takeIf { it > 0 }?.toString(),
@@ -288,7 +279,7 @@ private fun DoneYesterdayCard(glance: OverviewGlance) {
                     painter = painterResource(R.drawable.ic_spacepro_check),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = SpatialAccents.WorkingGreen,
+                    tint = palette.unreadDot,
                 )
                 Text(
                     text = done.title,
@@ -319,8 +310,9 @@ private fun ComputersCard(glance: OverviewGlance) {
 
 @Composable
 private fun ComputerLine(computer: GlanceComputer) {
+    val palette = LocalSpatialPalette.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatusDot(color = if (computer.online) SpatialAccents.WorkingGreen else SpatialAccents.UnavailableGrey, size = 8.dp)
+        StatusDot(color = if (computer.online) palette.unreadDot else palette.tertiaryInk, size = 8.dp)
         Text(
             text = computer.name,
             style = spatialBodyStyle(),
@@ -341,9 +333,10 @@ private fun ComputerLine(computer: GlanceComputer) {
 
 @Composable
 private fun LoadValue(label: Int, percent: Int?) {
+    val palette = LocalSpatialPalette.current
     val color: Color = when (GlanceLoad.of(percent)) {
-        GlanceLoad.High -> SpatialAccents.DangerRed
-        GlanceLoad.Raised -> SpatialAccents.AttentionAmber
+        GlanceLoad.High -> palette.dangerAccent
+        GlanceLoad.Raised -> palette.cautionText
         GlanceLoad.Normal -> PicoTheme.colorScheme.labelSecondary
     }
     Text(

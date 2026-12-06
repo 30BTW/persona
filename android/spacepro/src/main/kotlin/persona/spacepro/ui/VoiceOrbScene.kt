@@ -146,6 +146,17 @@ class VoiceOrbScene {
         applied = visual
     }
 
+    /** Smoothly modulates point-light glow from live mic RMS without restarting GPU tweens. */
+    @MainThread
+    fun updateAudioLevel(rms: Float) {
+        val visual = applied ?: return
+        val clamped = rms.coerceIn(0f, 1f)
+        lightComponent?.let { component ->
+            component.intensity = visual.lightIntensity + clamped * 1.15f
+            light?.components?.set(component)
+        }
+    }
+
     /** Stops every tween, destroys the entities and releases meshes and materials. Safe to call more than once. */
     @MainThread
     fun close() {

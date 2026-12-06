@@ -87,6 +87,7 @@
                 <action android:name="persona.spacepro.ACTION_OPEN_AGENT_WINDOW" />
                 <action android:name="persona.spacepro.ACTION_OPEN_REMOTE_SCREEN" />
                 <action android:name="persona.spacepro.ACTION_START_QR_PAIRING" />
+                <action android:name="persona.spacepro.ACTION_START_VOICE" />
                 <action android:name="persona.spacepro.ACTION_ENTER_DEMO" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>

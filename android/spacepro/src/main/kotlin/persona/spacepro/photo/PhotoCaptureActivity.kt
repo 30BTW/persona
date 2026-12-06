@@ -30,7 +30,7 @@ class PhotoCaptureActivity : Activity() {
     private var rationaleBeforeAsking = false
 
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(SpatialLocale.wrapContext(newBase))
+        super.attachBaseContext(SpatialLocale.wrapBaseContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

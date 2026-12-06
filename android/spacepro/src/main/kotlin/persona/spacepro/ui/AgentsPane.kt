@@ -1,5 +1,6 @@
 package persona.spacepro.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,11 +32,13 @@ import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Divider
+import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import kotlinx.coroutines.CancellationException
 import persona.core.contracts.AgentState
+import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentLauncher
@@ -48,10 +53,13 @@ fun AgentsPane(
     state: SpatialUiState,
     onSelectFilter: (AgentQuickFilter) -> Unit,
     onInspectSession: (SessionKey) -> Unit,
+    onPopOutSession: (SessionKey) -> Unit = {},
+    onOpenRemoteScreen: (Machine) -> Unit = {},
     loadLaunchers: suspend (String) -> List<AgentLauncher>,
     onStartQuickAgent: (String, AgentLauncher) -> Unit,
     onOpenConnectionSettings: () -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     val sessions = remember(state.sessions, state.selectedMachineFilterId, state.agentFilter) {
         state.filteredAgentSessions
     }
@@ -70,7 +78,9 @@ fun AgentsPane(
             horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
         ) {
             Row(
-                modifier = Modifier.glassCardSurface(radius = SpatialTokens.PillRadius).padding(3.dp),
+                modifier = Modifier
+                    .adaptiveGlassSurface(fill = palette.controlFill, rim = palette.rimLight, radius = SpatialTokens.PillRadius)
+                    .padding(3.dp),
             ) {
                 AgentQuickFilter.entries.forEach { filter ->
                     val title = when (filter) {
@@ -133,16 +143,29 @@ fun AgentsPane(
         } else {
             val waiting = sessions.count { it.foldedState == AgentState.NeedsYou }
             val split = state.agentFilter == AgentQuickFilter.All && waiting in 1 until sessions.size
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+            ) {
                 itemsIndexed(sessions, key = { _, session -> session.key.path }) { index, session ->
                     if (split && (index == 0 || index == waiting)) {
                         val label = if (session.foldedState == AgentState.NeedsYou) R.string.spacepro_filter_needs_you
                             else R.string.spacepro_more_sessions
-                        Text(stringResource(label), style = spatialMetaStyle(), color = PicoTheme.colorScheme.labelSecondary,
-                            modifier = Modifier.padding(horizontal = SpatialTokens.GapCozy, vertical = SpatialTokens.GapCozy))
+                        Text(
+                            stringResource(label),
+                            style = spatialMetaStyle(),
+                            color = PicoTheme.colorScheme.labelSecondary,
+                            modifier = Modifier.padding(horizontal = SpatialTokens.GapCozy, vertical = 4.dp),
+                        )
                     }
-                    AgentSessionRow(session, machines[session.machineId]?.displayName) { onInspectSession(session.key) }
-                    Divider(modifier = Modifier.fillMaxWidth())
+                    val machine = machines[session.machineId]
+                    AgentSessionRow(
+                        session = session,
+                        machine = machine,
+                        onOpen = { onInspectSession(session.key) },
+                        onPopOut = { onPopOutSession(session.key) },
+                        onOpenRemoteScreen = machine?.takeIf { it.online }?.let { m -> { onOpenRemoteScreen(m) } },
+                    )
                 }
             }
         }
@@ -150,20 +173,33 @@ fun AgentsPane(
 }
 
 @Composable
-private fun AgentSessionRow(session: Session, machineName: String?, onOpen: () -> Unit) {
+private fun AgentSessionRow(
+    session: Session,
+    machine: Machine?,
+    onOpen: () -> Unit,
+    onPopOut: () -> Unit,
+    onOpenRemoteScreen: (() -> Unit)?,
+) {
+    val palette = LocalSpatialPalette.current
+    val stateColor = agentStateColor(session.foldedState)
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(SpatialTokens.ControlRadius))
-            .spatialControlFocus().spatialHoverEffect().clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = SpatialTokens.GapCozy, vertical = SpatialTokens.GapMin),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SpatialTokens.CardRadius))
+            .background(palette.cardSurface)
+            .spatialControlFocus(SpatialTokens.CardRadius)
+            .spatialHoverEffect()
+            .clickable(role = Role.Button, onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SessionMark(R.drawable.ic_lucide_terminal)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(session.displayTitle, style = spatialSubtitleStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(session.displayTitle, style = spatialSubtitleStyle(), color = PicoTheme.colorScheme.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val context = listOfNotNull(
                 session.agentLabel.takeIf(String::isNotBlank),
-                machineName,
+                machine?.displayName,
                 session.folderName.takeIf(String::isNotBlank),
                 session.branch?.takeIf(String::isNotBlank),
             ).distinct().joinToString(" · ")
@@ -172,10 +208,44 @@ private fun AgentSessionRow(session: Session, machineName: String?, onOpen: () -
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        StatusDot(color = agentStateColor(session.foldedState), size = 7.dp)
-        Text(stringResource(agentStateLabelRes(session.foldedState)), style = spatialMetaStyle(),
-            color = PicoTheme.colorScheme.labelSecondary, maxLines = 1)
-        SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right, tint = PicoTheme.colorScheme.labelTertiary)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(SpatialTokens.PillRadius))
+                .background(agentStateDotColor(session.foldedState).copy(alpha = 0.14f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StatusDot(color = agentStateDotColor(session.foldedState), size = 7.dp)
+            Text(
+                stringResource(agentStateLabelRes(session.foldedState)),
+                style = spatialMetaStyle(),
+                color = stateColor,
+                maxLines = 1,
+            )
+        }
+        SpatialSecondaryIconButton(
+            onClick = onPopOut,
+            modifier = Modifier.spatialCompactHitTarget(),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_spacepro_popout),
+                contentDescription = stringResource(R.string.spacepro_popout_window),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        if (onOpenRemoteScreen != null) {
+            SpatialSecondaryIconButton(
+                onClick = onOpenRemoteScreen,
+                modifier = Modifier.spatialCompactHitTarget(),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_spacepro_screen),
+                    contentDescription = stringResource(R.string.spacepro_open_remote_screen),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }
 

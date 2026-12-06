@@ -336,4 +336,21 @@
     <string name="spacepro_overview_needs_you_none">Nothing needs you</string>
     <string name="spacepro_overview_review">Review</string>
     <string name="spacepro_overview_unpaired">Connect to your hub to see your overview.</string>
+
+    <string name="spacepro_voice_engine_hub">Hub dictation</string>
+    <string name="spacepro_voice_engine_device">Device speech</string>
+    <string name="spacepro_voice_engine_mic_only">Live mic</string>
+    <string name="spacepro_voice_mic_only_ime_hint">No speech transcriber active yet. Configure dictation on your Hub or use headset keyboard voice input.</string>
+    <string name="spacepro_sidebar_show">Show sidebar</string>
+    <string name="spacepro_sidebar_hide">Focus mode</string>
+    <string name="spacepro_appearance_title">Appearance</string>
+    <string name="spacepro_appearance_system">System</string>
+    <string name="spacepro_appearance_light">Light</string>
+    <string name="spacepro_appearance_dark">Dark</string>
+    <string name="spacepro_code_copy">Copy</string>
+    <string name="spacepro_code_copied">Copied</string>
+    <string name="spacepro_quick_prompt_brief">Give me a quick briefing</string>
+    <string name="spacepro_quick_prompt_pending">What needs my attention?</string>
+    <string name="spacepro_quick_prompt_agents">Summarize active agents</string>
+    <string name="spacepro_composer_dictate_desc">Dictate voice message</string>
 </resources>

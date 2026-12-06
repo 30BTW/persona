@@ -40,6 +40,7 @@ import persona.spacepro.pairing.SpaceProPasswordLogin
 import persona.spacepro.state.HubWebDestination
 import persona.spacepro.state.PairingStatus
 import persona.spacepro.state.SettingsSection
+import persona.spacepro.state.SpatialAppearance
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.WorkspaceMode
 
@@ -60,16 +61,22 @@ fun SettingsPane(
     onReconnect: () -> Unit,
     onExitDemo: () -> Unit,
     onSelectLanguage: (String) -> Unit,
+    onSelectAppearance: (SpatialAppearance) -> Unit = {},
     onLaunchSystemQr: () -> Unit,
     onOpenVoiceOrb: () -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
-        Row(modifier = Modifier.glassCardSurface(radius = SpatialTokens.PillRadius).padding(3.dp)) {
+        Row(
+            modifier = Modifier
+                .adaptiveGlassSurface(fill = palette.controlFill, rim = palette.rimLight, radius = SpatialTokens.PillRadius)
+                .padding(3.dp),
+        ) {
             SpatialSegment(
                 label = stringResource(R.string.spacepro_settings_connection),
                 selected = state.settingsSection == SettingsSection.Connection,
@@ -119,9 +126,11 @@ fun SettingsPane(
                         state = state,
                         onOpenConnectionSettings = { onSelectSection(SettingsSection.Connection) },
                     )
-                    SettingsSection.Language -> LanguageSettingsCard(
+                    SettingsSection.Language -> LanguageAndAppearanceSettingsCard(
                         selectedTag = state.selectedLanguageTag,
+                        selectedAppearance = state.spatialAppearance,
                         onSelectLanguage = onSelectLanguage,
+                        onSelectAppearance = onSelectAppearance,
                     )
                     SettingsSection.About -> AboutAndSpatialCard(
                         onLaunchSystemQr = onLaunchSystemQr,
@@ -149,13 +158,14 @@ private fun ConnectionSettingsCard(
     onReconnect: () -> Unit,
     onExitDemo: () -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     val live = state.workspaceMode as? WorkspaceMode.Live
     var changeConnection by rememberSaveable(live?.hubId) { mutableStateOf(false) }
     val showPairing = live == null || changeConnection || state.pendingPairLinkConfirmation != null
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .readingSurface()
+            .readingSurface(fill = palette.cardSurface)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
@@ -164,7 +174,7 @@ private fun ConnectionSettingsCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .readingSurface(fill = SpatialAccents.AttentionAmberContainer, radius = SpatialTokens.ControlRadius)
+                        .readingSurface(fill = palette.cautionContainer, radius = SpatialTokens.ControlRadius)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
                 ) {
@@ -197,8 +207,8 @@ private fun ConnectionSettingsCard(
                             size = ButtonDefaults.Regular,
                             modifier = Modifier.spatialHitTarget(),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = SpatialAccents.DangerContainer,
-                                contentColor = SpatialAccents.DangerRed,
+                                containerColor = palette.dangerContainer,
+                                contentColor = palette.dangerAccent,
                             ),
                         ) {
                             Text(text = stringResource(R.string.spacepro_settings_replace_hub_confirm), style = spatialBodyStyle(), maxLines = 1)
@@ -228,8 +238,8 @@ private fun ConnectionSettingsCard(
             ) {
                 StatusDot(
                     color = when {
-                        live?.connectionState == ConnectionState.Online -> SpatialAccents.WorkingGreen
-                        state.localHubProbe.detected -> SpatialAccents.WorkingGreen
+                        live?.connectionState == ConnectionState.Online -> palette.unreadDot
+                        state.localHubProbe.detected -> palette.unreadDot
                         else -> PicoTheme.colorScheme.labelTertiary
                     },
 
@@ -280,8 +290,8 @@ private fun ConnectionSettingsCard(
                 if (live != null && changeConnection) {
                     Spacer(modifier = Modifier.weight(1f))
                     Button(onClick = onDisconnectHub, modifier = Modifier.spatialHitTarget(),
-                        colors = ButtonDefaults.buttonColors(containerColor = SpatialAccents.DangerContainer,
-                            contentColor = SpatialAccents.DangerRed)) {
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.dangerContainer,
+                            contentColor = palette.dangerAccent)) {
                         Text(stringResource(R.string.spacepro_settings_disconnect), maxLines = 1)
                     }
                 }
@@ -322,12 +332,12 @@ private fun ConnectionSettingsCard(
                     is PairingStatus.Connecting -> Text(
                         text = stringResource(R.string.spacepro_connecting_badge),
                         style = spatialMetaStyle(),
-                        color = SpatialAccents.UnreadBlue,
+                        color = palette.accent,
                     )
                     is PairingStatus.Failed -> Text(
                         text = localizedPairingError(status.message),
                         style = spatialMetaStyle(),
-                        color = SpatialAccents.DangerRed,
+                        color = palette.dangerAccent,
                     )
                 }
 
@@ -363,10 +373,13 @@ private fun ConnectionSettingsCard(
 }
 
 @Composable
-private fun LanguageSettingsCard(
+private fun LanguageAndAppearanceSettingsCard(
     selectedTag: String,
+    selectedAppearance: SpatialAppearance,
     onSelectLanguage: (String) -> Unit,
+    onSelectAppearance: (SpatialAppearance) -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     val options = listOf(
         SpatialLocale.SYSTEM to stringResource(R.string.spacepro_settings_lang_system),
         SpatialLocale.ZH_HANS to stringResource(R.string.spacepro_lang_zh_hans),
@@ -376,23 +389,58 @@ private fun LanguageSettingsCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .readingSurface()
+            .readingSurface(fill = palette.cardSurface)
             .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapRelaxed),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
-            options.forEach { (tag, label) ->
-                val isSelected = selectedTag == tag
-                Button(
-                    onClick = { onSelectLanguage(tag) },
-                    size = ButtonDefaults.Regular,
-                    modifier = Modifier.spatialHitTarget(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isSelected) PicoTheme.colorScheme.fillPrimary else PicoTheme.colorScheme.fillSecondary,
-                        contentColor = if (isSelected) PicoTheme.colorScheme.labelPrimaryLight else PicoTheme.colorScheme.labelPrimary,
-                    ),
-                ) {
-                    Text(text = label, style = spatialBodyStyle(), maxLines = 1)
+        Column(verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy)) {
+            Text(
+                text = stringResource(R.string.spacepro_settings_language),
+                style = spatialSubtitleStyle(),
+                color = PicoTheme.colorScheme.labelPrimary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
+                options.forEach { (tag, label) ->
+                    val isSelected = selectedTag == tag
+                    Button(
+                        onClick = { onSelectLanguage(tag) },
+                        size = ButtonDefaults.Regular,
+                        modifier = Modifier.spatialHitTarget(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSelected) palette.accent else palette.controlFill,
+                            contentColor = if (isSelected) PicoTheme.colorScheme.labelPrimaryLight else palette.primaryInk,
+                        ),
+                    ) {
+                        Text(text = label, style = spatialBodyStyle(), maxLines = 1)
+                    }
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy)) {
+            Text(
+                text = stringResource(R.string.spacepro_appearance_title),
+                style = spatialSubtitleStyle(),
+                color = PicoTheme.colorScheme.labelPrimary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
+                SpatialAppearance.entries.forEach { appearance ->
+                    val isSelected = selectedAppearance == appearance
+                    val labelRes = when (appearance) {
+                        SpatialAppearance.System -> R.string.spacepro_appearance_system
+                        SpatialAppearance.Light -> R.string.spacepro_appearance_light
+                        SpatialAppearance.Dark -> R.string.spacepro_appearance_dark
+                    }
+                    Button(
+                        onClick = { onSelectAppearance(appearance) },
+                        size = ButtonDefaults.Regular,
+                        modifier = Modifier.spatialHitTarget(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSelected) palette.accent else palette.controlFill,
+                            contentColor = if (isSelected) PicoTheme.colorScheme.labelPrimaryLight else palette.primaryInk,
+                        ),
+                    ) {
+                        Text(text = stringResource(labelRes), style = spatialBodyStyle(), maxLines = 1)
+                    }
                 }
             }
         }
@@ -404,10 +452,11 @@ private fun AboutAndSpatialCard(
     onLaunchSystemQr: () -> Unit,
     onOpenVoiceOrb: () -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .readingSurface()
+            .readingSurface(fill = palette.cardSurface)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
@@ -437,10 +486,10 @@ private fun AboutAndSpatialCard(
                     size = ButtonDefaults.Regular,
                     modifier = Modifier.spatialHitTarget(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PicoTheme.colorScheme.fillPrimary,
+                        containerColor = palette.accent,
                         contentColor = PicoTheme.colorScheme.labelPrimaryLight,
                     ),
-                    leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_voice) },
+                    leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_voice, tint = PicoTheme.colorScheme.labelPrimaryLight) },
                 ) {
                     Text(text = stringResource(R.string.spacepro_settings_hooks_voice_orb), style = spatialBodyStyle(), maxLines = 1)
                 }

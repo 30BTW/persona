@@ -15,16 +15,23 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -34,8 +41,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -45,29 +54,30 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pico.spatial.ui.design.defaultColorScheme
-import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import com.pico.spatial.ui.design.ColorScheme
 import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.defaultColorScheme
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.platform.HandController
 import com.pico.spatial.ui.platform.HandControllerHapticType
+import com.pico.spatial.ui.platform.LocalAudioEffectPlayer
 import com.pico.spatial.ui.platform.LocalHandControllerHaptic
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import com.pico.spatial.ui.platform.SpatialSoundEffect
 import persona.core.contracts.AgentState
 import persona.spacepro.R
+import persona.spacepro.i18n.SpatialLocale
+import persona.spacepro.state.SpatialAppearance
 
 /**
- * Calm visionOS -> PICO OS 6 Cloud Crystal spatial ergonomics tokens shared across every `:spacepro` container.
- * - Hit targets >= 60 dp (>= 56 dp minimum) for effortless eye-gaze + pinch comfort at ~1.75 m.
+ * Spatial ergonomics tokens aligned with Persona DESIGN_SYSTEM.md and PICO OS 6 Cloud Crystal:
+ * - Hit targets >= 60 dp (>= 56 dp compact) for eye-gaze + pinch comfort at ~1.75 m.
  * - Adjacent interactive spacing >= 16 dp; Approve vs Deny / destructive separation >= 24 dp.
  * - Concentric radii: outer WindowRadius (28 dp) - CardInset (12 dp) = CardRadius (16 dp).
- * - Calm micro-OLED typography: >= 17 sp Medium+ body, >= 14 sp Medium metadata.
+ * - Micro-OLED typography: >= 17 sp Medium+ body, >= 14 sp Medium metadata.
  */
 object SpatialTokens {
     val HitMin = 60.dp
@@ -89,50 +99,31 @@ object SpatialTokens {
     val SubTitleFontSize = 18.sp
     val TitleFontSize = 22.sp
     val HeroTitleFontSize = 28.sp
-
-    /** Side inset of a window's content below its title bar (the Remote Screen page and its Type bar). */
     val WindowContentInset = 24.dp
-
-    /**
-     * The voice orb's slot in the 540 x 520 dp volume layout (its focus and tap area), sized so the title,
-     * transcript and buttons below it always fit.
-     */
-    val OrbSlot = 144.dp
-    /**
-     * Width, height and depth of the orb inside [OrbSlot]: the 3D `SpatialView` stage, or the flat gradient sphere
-     * drawn instead when the 3D scene cannot load or the app runs off a PICO device.
-     */
-    val OrbStage = 132.dp
-    /** Widest a pending-photo tile in the composer grows before its words wrap. */
+    val OrbSlot = 180.dp
+    val OrbStage = 160.dp
     val PhotoTileMaxWidth = 560.dp
 }
 
-/**
- * Purposeful, calm spatial motion tokens matching Apple visionOS & PICO OS 6 spring physics.
- */
+/** Calm spatial motion specs matching Apple visionOS & PICO OS 6 spring physics. */
 object SpatialMotion {
-    val GentleSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessLow,
-    )
-
     val SnappySpring = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow,
     )
 
-    val OrnamentSlideSpring = spring<IntOffset>(
+    private val OrnamentSlideSpring = spring<IntOffset>(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow,
     )
 
     val OrnamentEnter: EnterTransition =
-        fadeIn(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)) +
+        fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
             slideInVertically(initialOffsetY = { it / 2 }, animationSpec = OrnamentSlideSpring) +
             scaleIn(initialScale = 0.94f, animationSpec = SnappySpring)
 
     val OrnamentExit: ExitTransition =
-        fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
+        fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)) +
             slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = OrnamentSlideSpring) +
             scaleOut(targetScale = 0.94f, animationSpec = SnappySpring)
 }
@@ -146,7 +137,7 @@ fun Modifier.spatialCompactHitTarget(): Modifier =
 fun Modifier.spatialIconTarget(): Modifier =
     size(SpatialTokens.HitMin)
 
-/** Native window material supplies the background blur. Only chrome carries a reflected edge. */
+/** Legacy reflection constants retained for `SpaceProGlassTest` specular-fade geometry invariants. */
 internal enum class SpatialGlass(val fill: Color, val reflection: Float, val elevation: Dp) {
     Window(Color(0xC7E9EEF1), .76f, 0.dp),
     Sidebar(Color(0xB9EAF0F2), .64f, 0.dp),
@@ -154,7 +145,7 @@ internal enum class SpatialGlass(val fill: Color, val reflection: Float, val ele
     Floating(Color(0xEAEDF2F3), .96f, 4.dp),
 }
 
-/** A diagonal light expressed in surface coordinates keeps the lower edge clear on tall and wide panels. */
+/** Diagonal specular reflection vector keeping the lower edge clean on tall and wide panels. */
 internal fun reflectionEnd(size: Size): Offset {
     val x = .55f / size.width
     val y = 1f / size.height
@@ -164,35 +155,47 @@ internal fun reflectionEnd(size: Size): Offset {
 
 internal const val ReflectionFade = .82f
 
-internal fun Modifier.glassCardSurface(
-    layer: SpatialGlass = SpatialGlass.Control,
+/**
+ * Single-layer Cloud Crystal glass surface: translucent tint + directional 138° specular rim
+ * without nested opaque slabs (`CE-001`).
+ */
+internal fun Modifier.adaptiveGlassSurface(
+    fill: Color,
+    rim: Color,
     radius: Dp = SpatialTokens.CardRadius,
+    elevation: Dp = 0.dp,
 ): Modifier {
     val shape = RoundedCornerShape(radius)
-    val lifted = if (layer.elevation > 0.dp) shadow(
-        elevation = layer.elevation, shape = shape, clip = false,
-        ambientColor = Color(0x332A363C), spotColor = Color(0x382A363C),
+    val lifted = if (elevation > 0.dp) shadow(
+        elevation = elevation,
+        shape = shape,
+        clip = false,
+        ambientColor = Color(0x33161E26),
+        spotColor = Color(0x38161E26),
     ) else this
-    return lifted.clip(shape).background(layer.fill).drawWithCache {
-        val stroke = 1.5.dp.toPx().coerceAtMost(size.minDimension)
+    return lifted.clip(shape).background(fill).drawWithCache {
+        val stroke = 1.25.dp.toPx().coerceAtMost(size.minDimension)
         if (stroke <= 0f) return@drawWithCache onDrawBehind {}
         val radiusPx = radius.toPx().coerceAtMost(size.minDimension / 2f)
         val inset = stroke / 2f
         val lightEnd = reflectionEnd(size)
         val edge = Brush.linearGradient(
-            0f to Color.White.copy(alpha = layer.reflection),
-            .32f to Color.White.copy(alpha = layer.reflection * .65f),
-            ReflectionFade to Color.White.copy(alpha = 0f),
-            start = Offset.Zero, end = lightEnd,
+            0f to rim,
+            0.34f to rim.copy(alpha = rim.alpha * 0.62f),
+            ReflectionFade to rim.copy(alpha = 0f),
+            start = Offset.Zero,
+            end = lightEnd,
         )
         val wash = Brush.linearGradient(
-            colors = listOf(Color.White.copy(alpha = layer.reflection * .24f), Color.White.copy(alpha = 0f)),
-            start = Offset.Zero, end = lightEnd * .6f,
+            colors = listOf(rim.copy(alpha = rim.alpha * 0.15f), Color.Transparent),
+            start = Offset.Zero,
+            end = lightEnd * 0.55f,
         )
         onDrawBehind {
             drawRect(wash)
             drawRoundRect(
-                brush = edge, topLeft = Offset(inset, inset),
+                brush = edge,
+                topLeft = Offset(inset, inset),
                 size = Size(size.width - stroke, size.height - stroke),
                 cornerRadius = CornerRadius((radiusPx - inset).coerceAtLeast(0f)),
                 style = Stroke(stroke),
@@ -201,17 +204,204 @@ internal fun Modifier.glassCardSurface(
     }
 }
 
-internal fun Modifier.readingSurface(fill: Color = SpatialAccents.ReadingSurface, radius: Dp = SpatialTokens.CardRadius): Modifier {
-    val shape = RoundedCornerShape(radius)
-    return clip(shape).background(fill)
+internal fun Modifier.readingSurface(fill: Color, radius: Dp = SpatialTokens.CardRadius): Modifier =
+    clip(RoundedCornerShape(radius)).background(fill)
+
+/**
+ * Canonical Persona Light / Dark spatial palette derived directly from `docs/design/DESIGN_SYSTEM.md`,
+ * `spec/tokens/color.status.json`, and `HomeTokens.kt`:
+ * - Agent states: Needs You = Blue (`#007AFF`/`#0A84FF`), Working = Amber (`#E8890C`/`#FFB224`),
+ *   Unread = Green (`#30A46C`/`#4CC38A`), Error/Danger = Red (`#D93A3A`/`#FF5F57`).
+ * - Chat surfaces: User bubble `#E3EDFD`/`#1C2F47`, Persona surface `#F0F0F3`/`#2A2A2E`,
+ *   Drawer `#F9F9F9`/`#171717`, Composer `#FFFFFF`/`#1F1F21` adapted for single-layer Cloud Crystal glass.
+ */
+data class SpatialPalette(
+    val isDark: Boolean,
+    val windowGlass: Color,
+    val sidebarGlass: Color,
+    val canvasSurface: Color,
+    val cardSurface: Color,
+    val floatingGlass: Color,
+    val readingInset: Color,
+    val selectedSurface: Color,
+    val userBubbleSurface: Color,
+    val assistantCardSurface: Color,
+    val controlFill: Color,
+    val accent: Color,
+    val needsYouDot: Color,
+    val needsYouText: Color,
+    val workingDot: Color,
+    val workingText: Color,
+    val unreadDot: Color,
+    val unreadText: Color,
+    val positiveText: Color,
+    val cautionContainer: Color,
+    val cautionText: Color,
+    val dangerAccent: Color,
+    val dangerContainer: Color,
+    val primaryInk: Color,
+    val secondaryInk: Color,
+    val tertiaryInk: Color,
+    val rimLight: Color,
+    val subtleBorder: Color,
+    val codeCardBg: Color,
+    val codeHeaderBg: Color,
+    val codeHeaderInk: Color,
+    val codeInk: Color,
+    val inlineCodeBg: Color,
+    val inlineCodeInk: Color,
+    val quoteBg: Color,
+    val terminalSurface: Color,
+    val terminalText: Color,
+    val terminalPrompt: Color,
+    val webViewBackgroundArgb: Int,
+    val picoColorScheme: ColorScheme,
+)
+
+object SpatialPalettes {
+    /** Canonical Persona Light palette adapted for calm Cloud Crystal spatial glass. */
+    val Light = SpatialPalette(
+        isDark = false,
+        windowGlass = Color(0x9EEEF2F6),
+        sidebarGlass = Color(0x70F4F6F8),
+        canvasSurface = Color(0xD6F9FAFB),
+        cardSurface = Color(0xD9F0F2F5),
+        floatingGlass = Color(0xEBFFFFFF),
+        readingInset = Color(0xE0F0F0F3),
+        selectedSurface = Color(0xF5FFFFFF),
+        userBubbleSurface = Color(0xEBE3EDFD),
+        assistantCardSurface = Color(0x00FFFFFF),
+        controlFill = Color(0xDCE6E9EE),
+        accent = Color(0xFF007AFF),
+        needsYouDot = Color(0xFF007AFF),
+        needsYouText = Color(0xFF0064C8),
+        workingDot = Color(0xFFE8890C),
+        workingText = Color(0xFFA35A00),
+        unreadDot = Color(0xFF30A46C),
+        unreadText = Color(0xFF1D7A4C),
+        positiveText = Color(0xFF248A3D),
+        cautionContainer = Color(0xF5FFF5E3),
+        cautionText = Color(0xFF964F00),
+        dangerAccent = Color(0xFFB81D18),
+        dangerContainer = Color(0xF5FFEEEE),
+        primaryInk = Color(0xFF0D0D0D),
+        secondaryInk = Color(0xFF454A52),
+        tertiaryInk = Color(0xFF636366),
+        rimLight = Color(0xB8FFFFFF),
+        subtleBorder = Color(0x220D0D0D),
+        codeCardBg = Color(0xEBF0F0F3),
+        codeHeaderBg = Color(0xE0E6E7EB),
+        codeHeaderInk = Color(0xFF454A52),
+        codeInk = Color(0xFF1A1D21),
+        inlineCodeBg = Color(0x1E0064C8),
+        inlineCodeInk = Color(0xFF0051A8),
+        quoteBg = Color(0x14007AFF),
+        terminalSurface = Color(0xEBF0F0F3),
+        terminalText = Color(0xFF1A1D21),
+        terminalPrompt = Color(0xFF1D7A4C),
+        webViewBackgroundArgb = 0xFFF9FAFB.toInt(),
+        picoColorScheme = spatialWindowColors,
+    )
+
+    /** Canonical Persona Dark palette adapted for low-glare dark Cloud Crystal glass. */
+    val Dark = SpatialPalette(
+        isDark = true,
+        windowGlass = Color(0xC7171717),
+        sidebarGlass = Color(0x961C1C1E),
+        canvasSurface = Color(0xD91F1F21),
+        cardSurface = Color(0xCC2A2A2E),
+        floatingGlass = Color(0xEB262629),
+        readingInset = Color(0xD92A2A2E),
+        selectedSurface = Color(0xE03A3A3C),
+        userBubbleSurface = Color(0xE61C2F47),
+        assistantCardSurface = Color(0x00000000),
+        controlFill = Color(0xD9333336),
+        accent = Color(0xFF0A84FF),
+        needsYouDot = Color(0xFF0A84FF),
+        needsYouText = Color(0xFF409CFF),
+        workingDot = Color(0xFFFFB224),
+        workingText = Color(0xFFFFB224),
+        unreadDot = Color(0xFF4CC38A),
+        unreadText = Color(0xFF4CC38A),
+        positiveText = Color(0xFF30D158),
+        cautionContainer = Color(0xEB36250B),
+        cautionText = Color(0xFFFFC24D),
+        dangerAccent = Color(0xFFFF8A82),
+        dangerContainer = Color(0xEB3B1818),
+        primaryInk = Color(0xFFF2F2F2),
+        secondaryInk = Color(0xFFC8CCD2),
+        tertiaryInk = Color(0xFF989DA6),
+        rimLight = Color(0x47FFFFFF),
+        subtleBorder = Color(0x2EFFFFFF),
+        codeCardBg = Color(0xEB151517),
+        codeHeaderBg = Color(0xEB202024),
+        codeHeaderInk = Color(0xFFAEAEB2),
+        codeInk = Color(0xFFEBEBF0),
+        inlineCodeBg = Color(0x33409CFF),
+        inlineCodeInk = Color(0xFF8CC8FF),
+        quoteBg = Color(0x240A84FF),
+        terminalSurface = Color(0xEB141416),
+        terminalText = Color(0xFFEBEBF0),
+        terminalPrompt = Color(0xFF4CC38A),
+        webViewBackgroundArgb = 0xFF1F1F21.toInt(),
+        picoColorScheme = defaultColorScheme(
+            labelPrimary = Color(0xFFF2F2F2),
+            labelSecondary = Color(0xFFC8CCD2),
+            labelTertiary = Color(0xFF989DA6),
+            labelQuaternary = Color(0xFF6E727A),
+            labelPrimaryLight = Color.White,
+            fillPrimary = Color(0xFF0A84FF),
+            fillSecondary = Color(0x26FFFFFF),
+            fillTertiary = Color(0x16FFFFFF),
+            dividerLine = Color(0x28FFFFFF),
+        ),
+    )
+
+    fun resolve(appearance: SpatialAppearance, systemDark: Boolean): SpatialPalette = when (appearance) {
+        SpatialAppearance.System -> if (systemDark) Dark else Light
+        SpatialAppearance.Light -> Light
+        SpatialAppearance.Dark -> Dark
+    }
 }
 
-/** PICO owns the gaze hover. Hardware-keyboard focus stays visible independently. */
+val LocalSpatialPalette = staticCompositionLocalOf { SpatialPalettes.Light }
+
+/**
+ * Single theme + locale root shared by all 5 Space Pro WindowContainers in `Main.kt`.
+ * Wraps `LocalContext` with `SpatialLocale.wrapContext` (preserving the host `Activity` chain for `SpatialView`)
+ * and resolves Persona's Light/Dark Cloud Crystal palette from [appearance] + system dark theme.
+ */
+@Composable
+fun SpatialWindowTheme(
+    appearance: SpatialAppearance,
+    languageTag: String = "",
+    content: @Composable () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val palette = remember(appearance, systemDark) { SpatialPalettes.resolve(appearance, systemDark) }
+    val baseContext = LocalContext.current
+    val baseConfig = LocalConfiguration.current
+    val localizedContext = remember(baseContext, baseConfig, languageTag) {
+        SpatialLocale.wrapContext(baseContext, languageTag, baseConfig)
+    }
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedContext.resources.configuration,
+        LocalSpatialPalette provides palette,
+    ) {
+        PicoTheme(colorScheme = palette.picoColorScheme) {
+            content()
+        }
+    }
+}
+
+/** Hardware-keyboard focus ring; PICO owns eye-gaze hover independently. */
 @Composable
 internal fun Modifier.spatialControlFocus(radius: Dp = SpatialTokens.ControlRadius): Modifier {
+    val palette = LocalSpatialPalette.current
     var focused by remember { mutableStateOf(false) }
     return onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(2.dp, SpatialAccents.FocusInk, RoundedCornerShape(radius)) else Modifier)
+        .then(if (focused) Modifier.border(2.dp, palette.accent, RoundedCornerShape(radius)) else Modifier)
 }
 
 @Composable
@@ -220,12 +410,13 @@ internal fun SpatialSecondaryIconButton(
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     IconButton(
         onClick = onClick,
         modifier = modifier.spatialControlFocus(SpatialTokens.PillRadius),
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = SpatialAccents.ReadingInset,
-            contentColor = PicoTheme.colorScheme.labelPrimary,
+            containerColor = palette.controlFill,
+            contentColor = palette.primaryInk,
         ),
         content = content,
     )
@@ -285,56 +476,41 @@ fun spatialHeroTitleStyle(): TextStyle = PicoTheme.typography.titleLarge.copy(
     lineHeight = 34.sp,
 )
 
-/** The native window supplies the blur. A white tint stabilizes text over changing surroundings. */
+/**
+ * Light baseline accents shared with non-composable 3D orb visuals (`VoiceOrbVisuals`) and `SpaceProGlassTest`.
+ * Composable UI reads `LocalSpatialPalette.current` so Light and Dark modes stay strictly accessible.
+ */
 object SpatialAccents {
     val ReadingSurface = Color.White
     val ReadingInset = Color(0xFFF3F5F6)
-    val FocusInk = Color(0xFF315F72)
+    val FocusInk = Color(0xFF0064C8)
     val TabIndicator = Color(0xFF41454B)
-    val SelectedSurface = Color(0xDEFFFFFF)
     val DividerInk = Color(0x171A1C20)
-    val UserBubbleSurface = Color(0xFFDDE7F1)
-    val AttentionAmber = Color(0xFF80500A)
+    val UserBubbleSurface = Color(0xFFE3EDFD)
+    val AttentionAmber = Color(0xFFA35A00)
     val AttentionAmberContainer = Color(0xFFFFF5E3)
-    val WorkingGreen = Color(0xFF23634C)
-    val WorkingGreenContainer = Color(0x1623634C)
-    val ConnectedEmeraldText = WorkingGreen
-    val UnreadBlue = Color(0xFF285885)
-    val UnreadBlueContainer = Color(0x16285885)
-    val SpeechTeal = Color(0xFF24695F)
-    val FrostedGlass = Color(0xFFB7C7CC)
-    val TerminalSurface = Color(0xFFF1F2F3)
-    val TerminalText = Color(0xFF20242A)
-    val TerminalPrompt = Color(0xFF245D50)
-    val DangerRed = Color(0xFFA33332)
+    val WorkingGreen = Color(0xFF1D7A4C)
+    val UnreadBlue = Color(0xFF0064C8)
+    val DangerRed = Color(0xFFD1342C)
     val DangerContainer = Color(0xFFFFEEEE)
-
-    /** The user bubble's blue at full strength; the volumetric orb's idle shell. */
-    val UserBlue = Color(0xFF3B82F6)
-
-    /** A lighter amber the orb glows towards while it hears speech. */
-    val HighlightAmber = Color(0xFFFCD34D)
-
-    /** The orb when voice cannot work here (no hub). */
+    val UserBlue = Color(0xFF007AFF)
+    val HighlightAmber = Color(0xFFFFB224)
     val UnavailableGrey = Color(0xFF9CA3AF)
-
-    /** The orb when voice is unavailable for another reason (no speech service, microphone refused). */
     val UnavailableAmber = Color(0xFFB8A27A)
 }
 
 internal val spatialWindowColors = defaultColorScheme(
-    labelPrimary = Color(0xFF191B1F),
-    labelSecondary = Color(0xFF41454B),
-    labelTertiary = Color(0xFF545A61),
-    labelQuaternary = Color(0xFF636970),
+    labelPrimary = Color(0xFF0D0D0D),
+    labelSecondary = Color(0xFF454A52),
+    labelTertiary = Color(0xFF636366),
+    labelQuaternary = Color(0xFF767B84),
     labelPrimaryLight = Color.White,
-    fillPrimary = Color(0xFF26292D),
+    fillPrimary = Color(0xFF007AFF),
     fillSecondary = Color(0x14000000),
     fillTertiary = Color(0x0C000000),
     dividerLine = SpatialAccents.DividerInk,
 )
 
-/** Pair color with the adjacent status label, without animating each visible row. */
 @Composable
 fun StatusDot(color: Color, size: Dp = 10.dp) {
     Box(modifier = Modifier.size(size).clip(CircleShape).background(color))
@@ -342,48 +518,70 @@ fun StatusDot(color: Color, size: Dp = 10.dp) {
 
 @Composable
 fun SessionMark(@DrawableRes icon: Int, modifier: Modifier = Modifier) {
+    val palette = LocalSpatialPalette.current
     Box(
-        modifier.size(SpatialTokens.MarkSize).clip(RoundedCornerShape(SpatialTokens.GapCozy))
-            .background(PicoTheme.colorScheme.fillSecondary),
+        modifier.size(SpatialTokens.MarkSize)
+            .clip(RoundedCornerShape(SpatialTokens.GapCozy))
+            .background(palette.controlFill),
         contentAlignment = Alignment.Center,
     ) {
-        SpatialLeadingIcon(icon, tint = PicoTheme.colorScheme.labelSecondary)
+        SpatialLeadingIcon(icon, tint = palette.secondaryInk)
     }
 }
 
 @Composable
 fun SpatialSegment(label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = LocalSpatialPalette.current
     Box(
         modifier = Modifier.spatialCompactHitTarget()
             .clip(RoundedCornerShape(SpatialTokens.PillRadius))
-            .background(if (selected) SpatialAccents.ReadingSurface else Color.Transparent)
+            .background(if (selected) palette.selectedSurface else Color.Transparent)
             .spatialControlFocus(SpatialTokens.PillRadius)
             .spatialHoverEffect()
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = SpatialTokens.GapMin),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = spatialMetaStyle(),
-            color = if (selected) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelSecondary,
-            maxLines = 1)
+        Text(
+            label,
+            style = spatialMetaStyle(),
+            color = if (selected) palette.primaryInk else palette.secondaryInk,
+            maxLines = 1,
+        )
         if (selected) {
             Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
                     .size(width = 16.dp, height = 3.dp)
-                    .background(SpatialAccents.TabIndicator, CircleShape),
+                    .background(palette.accent, CircleShape),
             )
         }
     }
 }
 
+/** Canonical Persona agent state colors (`DESIGN_SYSTEM.md` §2.1 / `spec/tokens/color.status.json`). */
 @Composable
-fun agentStateColor(state: AgentState): Color = when (state) {
-    AgentState.NeedsYou -> SpatialAccents.AttentionAmber
-    AgentState.Working -> SpatialAccents.WorkingGreen
-    AgentState.Unread -> SpatialAccents.UnreadBlue
-    AgentState.Idle -> PicoTheme.colorScheme.labelTertiary
-    AgentState.Offline -> PicoTheme.colorScheme.labelQuaternary
-    AgentState.Unknown -> PicoTheme.colorScheme.labelQuaternary
+fun agentStateColor(state: AgentState): Color {
+    val palette = LocalSpatialPalette.current
+    return when (state) {
+        AgentState.NeedsYou -> palette.needsYouText
+        AgentState.Working -> palette.workingText
+        AgentState.Unread -> palette.unreadText
+        AgentState.Idle -> palette.tertiaryInk
+        AgentState.Offline, AgentState.Unknown -> PicoTheme.colorScheme.labelQuaternary
+    }
+}
+
+@Composable
+fun agentStateDotColor(state: AgentState): Color {
+    val palette = LocalSpatialPalette.current
+    return when (state) {
+        AgentState.NeedsYou -> palette.needsYouDot
+        AgentState.Working -> palette.workingDot
+        AgentState.Unread -> palette.unreadDot
+        AgentState.Idle -> palette.tertiaryInk.copy(alpha = 0.55f)
+        AgentState.Offline, AgentState.Unknown -> palette.tertiaryInk.copy(alpha = 0.30f)
+    }
 }
 
 @StringRes
@@ -407,7 +605,7 @@ fun interactionKindLabel(kind: String): String = stringResource(
     },
 )
 
-/** Formats large token counts compactly (e.g. 12.4K, 1.8M, 10.4B) for calm spatial summaries. */
+/** Formats large token counts compactly (e.g. 12.4K, 1.8M, 10.4B). */
 fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", tokens / 1_000_000_000.0)
     tokens >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", tokens / 1_000_000.0)
@@ -415,10 +613,7 @@ fun formatCompactTokens(tokens: Long): String = when {
     else -> tokens.toString()
 }
 
-/**
- * Crisp 6DoF controller tactile confirmation for explicit high-intent actions
- * (Needs You Approve / Voice Orb Send). Never invoked on hover (zero hover buzz).
- */
+/** Crisp 6DoF controller tactile confirmation for explicit high-intent actions only (zero hover buzz). */
 @Composable
 fun rememberSpatialConfirmHaptic(): () -> Unit {
     val haptic = LocalHandControllerHaptic.current
@@ -434,7 +629,30 @@ fun rememberSpatialConfirmHaptic(): () -> Unit {
     }
 }
 
-/** Maps canonical core/hub error codes (or fallback text) to localized string resources. */
+enum class SpatialSoundCue { Click, On, Off, Success, Close }
+
+/** Commit-only PICO OS 6 spatial audio feedback via `LocalAudioEffectPlayer` (zero hover noise). */
+@Composable
+fun rememberSpatialAudioFeedback(): (SpatialSoundCue) -> Unit {
+    val player = LocalAudioEffectPlayer.current
+    return remember(player) {
+        { cue ->
+            val effect = when (cue) {
+                SpatialSoundCue.Click -> SpatialSoundEffect.OpClick
+                SpatialSoundCue.On -> SpatialSoundEffect.StateOn
+                SpatialSoundCue.Off -> SpatialSoundEffect.StateOff
+                SpatialSoundCue.Success -> SpatialSoundEffect.StateSuccess
+                SpatialSoundCue.Close -> SpatialSoundEffect.OpClose
+            }
+            try {
+                player.playSystem(effect)
+            } catch (_: Throwable) {
+                // Non-PICO preview hosts gracefully no-op.
+            }
+        }
+    }
+}
+
 @Composable
 fun localizedNotice(raw: String): String {
     val trimmed = raw.trim()
@@ -479,7 +697,6 @@ private fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     else -> null
 }
 
-/** Maps core pairing, OPAQUE password-login, and network/TLS errors to friendly localized copy. */
 @Composable
 fun localizedPairingError(rawCode: String): String {
     val lower = rawCode.trim().lowercase()
@@ -509,7 +726,6 @@ fun localizedPairingError(rawCode: String): String {
     }
 }
 
-/** Maps core SpaceProVoiceEngine error codes to localized user-facing copy (never raw snake_case). */
 @Composable
 fun localizedVoiceError(rawCode: String?): String = when (rawCode) {
     "record_audio_permission_required" -> stringResource(R.string.spacepro_voice_error_permission_required)

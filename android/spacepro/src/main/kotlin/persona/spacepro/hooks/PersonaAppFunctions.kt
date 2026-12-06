@@ -80,6 +80,10 @@ abstract class BasePersonaAppFunctionService : AppFunctionService() {
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun startQrPairing(): HookResult = run("persona.start_qr_pairing")
 
+    /** Opens Persona's spatial voice input control so the person can dictate to their assistant or active agent. */
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun startVoiceInput(): HookResult = run("persona.start_voice_input")
+
     /**
      * Switches Persona to its local demo with sample data. Nothing is sent anywhere. Refused (accepted=false) while
      * Persona is connected to the person's hub, since switching would disconnect it and drop the unsent draft and photos.

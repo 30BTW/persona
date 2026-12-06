@@ -318,4 +318,21 @@
     <string name="spacepro_overview_needs_you_none">対応待ちはありません</string>
     <string name="spacepro_overview_review">対応</string>
     <string name="spacepro_overview_unpaired">ハブに接続すると概要が表示されます。</string>
+
+    <string name="spacepro_voice_engine_hub">Hub音声認識</string>
+    <string name="spacepro_voice_engine_device">端末音声認識</string>
+    <string name="spacepro_voice_engine_mic_only">収音中</string>
+    <string name="spacepro_voice_mic_only_ime_hint">文字起こしサービスが未設定です。Hub設定で音声入力を有効にするか、キーボード音声入力をご利用ください。</string>
+    <string name="spacepro_sidebar_show">サイドバー表示</string>
+    <string name="spacepro_sidebar_hide">サイドバーを隠す</string>
+    <string name="spacepro_appearance_title">外観</string>
+    <string name="spacepro_appearance_system">システム</string>
+    <string name="spacepro_appearance_light">ライト</string>
+    <string name="spacepro_appearance_dark">ダーク</string>
+    <string name="spacepro_code_copy">コピー</string>
+    <string name="spacepro_code_copied">コピー済み</string>
+    <string name="spacepro_quick_prompt_brief">今日のブリーフィングを教えて</string>
+    <string name="spacepro_quick_prompt_pending">対応が必要な項目を確認</string>
+    <string name="spacepro_quick_prompt_agents">稼働中のエージェントを要約</string>
+    <string name="spacepro_composer_dictate_desc">音声で入力</string>
 </resources>

@@ -145,12 +145,15 @@ object PairingInputParser {
     private fun encodeQuery(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
 
+    private val nonHttpSchemeRegex = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:(?![0-9]+(?:/|$))")
+
     fun normalizeUrl(raw: String): String? {
         val candidate = raw.trim().trimEnd('/')
         if (candidate.isEmpty() || candidate.any(Char::isWhitespace)) return null
         val withScheme = when {
             candidate.startsWith("https://", ignoreCase = true) -> candidate
             candidate.startsWith("http://", ignoreCase = true) -> candidate
+            "://" in candidate || nonHttpSchemeRegex.containsMatchIn(candidate) -> return null
             else -> "https://$candidate"
         }
         val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null

@@ -57,6 +57,7 @@ internal fun SpatialPermissionControls(
     isPrimaryCard: Boolean,
     onResolve: (AnswerAction, AnswerDraft) -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     val occurrenceKey = listOf(
         interaction.machineId,
         interaction.sessionId,
@@ -126,7 +127,7 @@ internal fun SpatialPermissionControls(
                         Text(
                             text = status,
                             style = spatialMetaStyle(),
-                            color = if (currentText.isBlank()) SpatialAccents.DangerRed else PicoTheme.colorScheme.labelSecondary,
+                            color = if (currentText.isBlank()) palette.dangerAccent else PicoTheme.colorScheme.labelSecondary,
                         )
                     }
                     if (textEdited) {
@@ -173,8 +174,8 @@ internal fun SpatialPermissionControls(
                 size = ButtonDefaults.Regular,
                 modifier = Modifier.spatialHitTarget().testTag("spacepro-permission-deny"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SpatialAccents.DangerContainer,
-                    contentColor = SpatialAccents.DangerRed,
+                    containerColor = palette.dangerContainer,
+                    contentColor = palette.dangerAccent,
                 ),
             ) { Text(text = stringResource(R.string.spacepro_deny), style = spatialBodyStyle(), maxLines = 1) }
 
@@ -193,8 +194,8 @@ internal fun SpatialPermissionControls(
                     )
                 } else {
                     ButtonDefaults.buttonColors(
-                        containerColor = SpatialAccents.AttentionAmberContainer,
-                        contentColor = SpatialAccents.AttentionAmber,
+                        containerColor = palette.cautionContainer,
+                        contentColor = palette.cautionText,
                     )
                 },
             ) { Text(text = stringResource(R.string.spacepro_allow), style = spatialBodyStyle(), maxLines = 1) }
@@ -216,6 +217,7 @@ private fun SpatialSenderPicker(
     state: OutboundSenderState,
     onSelect: (String) -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -240,7 +242,7 @@ private fun SpatialSenderPicker(
             state.allUnavailable -> Text(
                 text = state.unavailableReason ?: stringResource(R.string.spacepro_sender_none_available),
                 style = spatialMetaStyle(),
-                color = SpatialAccents.DangerRed,
+                color = palette.dangerAccent,
             )
             state.isSelectedDisabled -> {
                 val reason = state.unavailableReason
@@ -248,7 +250,7 @@ private fun SpatialSenderPicker(
                     text = if (reason != null) stringResource(R.string.spacepro_sender_unavailable_reason, reason)
                     else stringResource(R.string.spacepro_sender_unavailable_choose),
                     style = spatialMetaStyle(),
-                    color = SpatialAccents.DangerRed,
+                    color = palette.dangerAccent,
                 )
             }
             state.needsExplicitPick -> Text(
@@ -261,7 +263,7 @@ private fun SpatialSenderPicker(
                     Text(
                         text = stringResource(R.string.spacepro_sender_personal_hint),
                         style = spatialMetaStyle(),
-                        color = SpatialAccents.AttentionAmber,
+                        color = palette.cautionText,
                     )
                 }
                 state.hintText?.let { hint ->
@@ -282,6 +284,7 @@ private fun SpatialSenderOptionRow(
     selected: Boolean,
     onSelect: () -> Unit,
 ) {
+    val palette = LocalSpatialPalette.current
     val scopeLabel = when (option.chatScope) {
         "owner_dm" -> stringResource(R.string.spacepro_sender_scope_owner_dm)
         "bot_dm" -> stringResource(R.string.spacepro_sender_scope_bot_dm)
@@ -289,8 +292,8 @@ private fun SpatialSenderOptionRow(
         else -> null
     }
     val shape = RoundedCornerShape(SpatialTokens.ControlRadius)
-    val bg = if (selected && !option.disabled) SpatialAccents.AttentionAmberContainer else SpatialAccents.TerminalSurface
-    val borderColor = if (selected && !option.disabled) SpatialAccents.AttentionAmber else PicoTheme.colorScheme.labelQuaternary
+    val bg = if (selected && !option.disabled) palette.cautionContainer else palette.terminalSurface
+    val borderColor = if (selected && !option.disabled) palette.cautionText else PicoTheme.colorScheme.labelQuaternary
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -323,7 +326,7 @@ private fun SpatialSenderOptionRow(
                 Text(
                     text = stringResource(R.string.spacepro_sender_unavailable),
                     style = spatialMetaStyle(),
-                    color = SpatialAccents.DangerRed,
+                    color = palette.dangerAccent,
                 )
             }
         }
@@ -332,7 +335,7 @@ private fun SpatialSenderOptionRow(
         }
         if (option.disabled) {
             option.unavailableReason?.takeIf(String::isNotBlank)?.let { reason ->
-                Text(text = reason, style = spatialMetaStyle(), color = SpatialAccents.DangerRed)
+                Text(text = reason, style = spatialMetaStyle(), color = palette.dangerAccent)
             }
         }
     }
@@ -345,6 +348,7 @@ internal fun SpatialItemsLoadErrorBanner(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalSpatialPalette.current
     val headline = when (loadState.errorKind) {
         ItemsErrorKind.Timeout -> stringResource(R.string.spacepro_items_error_timeout)
         ItemsErrorKind.Unavailable -> stringResource(R.string.spacepro_items_error_unavailable)
@@ -353,7 +357,7 @@ internal fun SpatialItemsLoadErrorBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .readingSurface(fill = SpatialAccents.AttentionAmberContainer)
+            .readingSurface(fill = palette.cautionContainer)
             .padding(horizontal = 18.dp, vertical = 14.dp)
             .testTag("spacepro-items-error-banner"),
         verticalAlignment = Alignment.CenterVertically,

@@ -1059,6 +1059,7 @@ class SpaceProPhase2Test {
             "persona.open_agent_window" to PicoOsHooks.ResolvedIntentCommand.OpenAgentWindow("mac-a", "s1"),
             "persona.open_remote_screen" to PicoOsHooks.ResolvedIntentCommand.OpenRemoteScreen("mac-a"),
             "persona.start_qr_pairing" to PicoOsHooks.ResolvedIntentCommand.StartQrPairing,
+            "persona.start_voice_input" to PicoOsHooks.ResolvedIntentCommand.StartVoiceInput,
             "persona.enter_demo" to PicoOsHooks.ResolvedIntentCommand.EnterDemo,
         )
         assertEquals(AppFunctionDispatcher.methodNames.keys, expected.keys)

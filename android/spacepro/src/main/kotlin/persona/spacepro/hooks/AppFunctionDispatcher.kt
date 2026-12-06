@@ -34,6 +34,7 @@ object AppFunctionDispatcher {
         "persona.open_agent_window" to "openAgentWindow",
         "persona.open_remote_screen" to "openRemoteScreen",
         "persona.start_qr_pairing" to "startQrPairing",
+        "persona.start_voice_input" to "startVoiceInput",
         "persona.enter_demo" to "enterDemo",
     )
 
@@ -91,6 +92,7 @@ object AppFunctionDispatcher {
             }
             "persona.open_remote_screen" -> PicoOsHooks.ResolvedIntentCommand.OpenRemoteScreen(machine)
             "persona.start_qr_pairing" -> PicoOsHooks.ResolvedIntentCommand.StartQrPairing
+            "persona.start_voice_input" -> PicoOsHooks.ResolvedIntentCommand.StartVoiceInput
             "persona.enter_demo" -> {
                 if (connectedToHub) return Outcome.Rejected(functionId, Reason.ConnectedToHub)
                 PicoOsHooks.ResolvedIntentCommand.EnterDemo

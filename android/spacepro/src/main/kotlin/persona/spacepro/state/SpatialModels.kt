@@ -12,7 +12,6 @@ import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ItemsErrorKind
-import persona.core.contracts.api.SessionFileEntry
 import persona.core.contracts.api.UsageDay
 import persona.core.contracts.parseTime
 import persona.spacepro.photo.PendingPhoto
@@ -22,29 +21,13 @@ import persona.spacepro.remote.ScreenPhase
 import persona.spacepro.voice.VoiceOrbState as RecognitionState
 
 /** Super Rule 3: Assistant and Agents are the only primary home destinations. */
-enum class PrimaryDestination {
-    Assistant,
-    Agents,
-}
+enum class PrimaryDestination { Assistant, Agents }
 
-enum class SettingsSection {
-    Connection,
-    Language,
-    SpatialHooks,
-    About,
-}
+enum class SettingsSection { Connection, Language, SpatialHooks, About }
 
-enum class AgentQuickFilter {
-    All,
-    NeedsYou,
-    Working,
-}
+enum class AgentQuickFilter { All, NeedsYou, Working }
 
-enum class SubwindowTab {
-    Terminal,
-    Chat,
-    Approvals,
-}
+enum class SubwindowTab { Terminal, Chat, Approvals }
 
 /** Curated Hub web UI destinations for 1:1 full-parity embedded views. */
 enum class HubWebDestination(val routePath: String) {
@@ -74,19 +57,13 @@ sealed interface WorkspaceMode {
     ) : WorkspaceMode
 }
 
-enum class OptimisticStatus {
-    Processing,
-    Held,
-    Delivered,
-    Failed,
-}
+enum class OptimisticStatus { Processing, Held, Delivered, Failed }
 
 data class OptimisticMessage(
     val clientMessageId: String,
     val text: String,
     val status: OptimisticStatus,
     val error: String? = null,
-    /** The photos this message carries, as paths on the computer; the bubble counts them. */
     val photoPaths: List<String> = emptyList(),
 )
 
@@ -99,9 +76,7 @@ data class RemoteScreenTarget(
     val systemTrusted: Boolean = false,
     val demoMode: Boolean = false,
     val viewOnly: Boolean = true,
-    /** Where the hub's `/screen` page stands, as the page last said; [ScreenPhase.Unknown] until it says. */
     val phase: ScreenPhase = ScreenPhase.Unknown,
-    /** The computer's system as its node reported it; picks ⌘ or Ctrl for the copy / paste buttons. Null when unknown. */
     val os: ComputerOs? = null,
 ) {
     override fun toString(): String =
@@ -134,23 +109,61 @@ data class LocalHubProbeState(
     val lastError: String? = null,
 )
 
-enum class VoiceCaptureStatus {
-    Idle,
-    PermissionRequired,
-    Listening,
-    Processing,
-    Error,
+enum class VoiceCaptureStatus { Idle, PermissionRequired, Listening, Processing, Error }
+
+/** Which speech-to-text backend is currently transcribing microphone audio (provider-agnostic). */
+enum class VoiceEngineSource { None, HubDictation, DeviceRecognizer, MicOnly }
+
+/** Hub dictation capability advertised by `GET /api/v1/assistant` (`docs/protocol/protocol.md` #18439). */
+data class HubDictationSettings(
+    val mode: String = "auto",
+    val ready: Boolean = false,
+) {
+    val shouldUseHub: Boolean get() = mode == "hub" || (mode == "auto" && ready)
+    val allowDeviceFallback: Boolean get() = mode != "hub"
 }
 
-/** Real-time AudioRecord + speech dictation state powering the 3D Voice Orb. */
+/**
+ * High-frequency (~30 Hz) microphone amplitude & waveform frame published on a dedicated `StateFlow`
+ * so live audio meters never force root recomposition across all 5 spatial windows.
+ */
+data class VoiceMeterFrame(
+    val rms: Float = 0f,
+    val bands: List<Float> = EMPTY_BANDS,
+    val speechDetected: Boolean = false,
+    val aecAttached: Boolean = false,
+) {
+    companion object {
+        val EMPTY_BANDS: List<Float> = List(16) { 0f }
+        val Silent = VoiceMeterFrame()
+    }
+}
+
+/** Canonical Persona appearance preference (`DESIGN_SYSTEM.md` §2.1: System / Light / Dark). */
+enum class SpatialAppearance(val prefKey: String) {
+    System("system"),
+    Light("light"),
+    Dark("dark");
+
+    companion object {
+        fun fromPrefKey(raw: String?): SpatialAppearance = when (raw?.trim()?.lowercase()) {
+            "light", "frost", "solid" -> Light
+            "dark", "midnight" -> Dark
+            else -> System
+        }
+    }
+}
+
+/** Discrete voice capture & dictation state (high-frequency RMS updates live in [VoiceMeterFrame]). */
 data class VoiceOrbState(
     val status: VoiceCaptureStatus = VoiceCaptureStatus.Idle,
     val isListening: Boolean = false,
     val rmsAmplitude: Float = 0f,
-    val waveformBands: List<Float> = List(16) { 0f },
+    val waveformBands: List<Float> = VoiceMeterFrame.EMPTY_BANDS,
     val aecAttached: Boolean = false,
     val isSpeechDetected: Boolean = false,
     val speechRecognizerAvailable: Boolean = true,
+    val engineSource: VoiceEngineSource = VoiceEngineSource.None,
     val permissionRequired: Boolean = false,
     val partialTranscript: String = "",
     val finalTranscript: String = "",
@@ -164,7 +177,7 @@ data class VoiceOrbState(
 
 private fun VoiceOrbState.recognitionState(): RecognitionState = when {
     status == VoiceCaptureStatus.PermissionRequired -> RecognitionState.Unavailable(RecognitionState.Reason.Permission)
-    !speechRecognizerAvailable -> RecognitionState.Unavailable(RecognitionState.Reason.Recognizer)
+    !speechRecognizerAvailable && engineSource != VoiceEngineSource.HubDictation -> RecognitionState.Unavailable(RecognitionState.Reason.Recognizer)
     status == VoiceCaptureStatus.Error -> RecognitionState.Error(android.speech.SpeechRecognizer.ERROR_CLIENT)
     isListening -> RecognitionState.Listening(activeTranscript)
     status == VoiceCaptureStatus.Processing -> RecognitionState.Dispatching(activeTranscript)
@@ -214,32 +227,15 @@ data class HubParitySnapshot(
     val directions: List<DirectionSummary> = emptyList(),
     val tokenUsage: TokenUsageSummary = TokenUsageSummary(),
     val extensions: List<HubExtension> = emptyList(),
-    /** Each computer's latest load sample by machine id (`/metrics`, the web Overview's Computers section); empty from a hub without it. */
     val machineLoads: Map<String, MetricSample> = emptyMap(),
     val loading: Boolean = false,
-    val lastSyncedAtMs: Long = 0L,
 ) {
-    val openInboxCount: Int
-        get() = inboxItems.count { !it.done }
-
-    val unreadInboxCount: Int
-        get() = inboxItems.count { !it.done && it.unread }
-
-    val openTodosCount: Int
-        get() = todos.count { it.doneAt.isNullOrBlank() }
-
-    val enabledExtensionsCount: Int
-        get() = extensions.count { it.enabled == true || (it.enabled == null && it.status == "running") }
+    val openInboxCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) { inboxItems.count { !it.done } }
+    val openTodosCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) { todos.count { it.doneAt.isNullOrBlank() } }
+    val enabledExtensionsCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        extensions.count { it.enabled == true || (it.enabled == null && it.status == "running") }
+    }
 }
-
-data class RemoteFileBrowserState(
-    val machineId: String? = null,
-    val cwd: String = "~",
-    val path: String = "",
-    val entries: List<SessionFileEntry> = emptyList(),
-    val loading: Boolean = false,
-    val error: String? = null,
-)
 
 data class AgentWorktreeGroup(
     val worktreeLabel: String,
@@ -275,10 +271,7 @@ sealed interface PairingStatus {
     data class Failed(val message: String) : PairingStatus
 }
 
-/**
- * Transcript projection enforcing Super Rule 2:
- * consecutive tool_use / tool_result / thinking / fold items collapse by default into a single expandable summary line.
- */
+/** Transcript projection enforcing Super Rule 2 (collapsed tool steps). */
 sealed interface TranscriptRow {
     val stableId: String
 
@@ -286,9 +279,8 @@ sealed interface TranscriptRow {
         override val stableId: String,
         val isUser: Boolean,
         val text: String,
-        val timestamp: String?,
+        val timestamp: String? = null,
         val optimisticStatus: OptimisticStatus? = null,
-        /** Photos the message carried in its `<attached_images>` block, shown as a count, never as the raw block. */
         val imageCount: Int = 0,
     ) : TranscriptRow
 
@@ -334,89 +326,106 @@ data class SpatialUiState(
     val subwindowMode: SubwindowMode = SubwindowMode.None,
     val poppedAgentWindowKey: SessionKey? = null,
     val remoteScreenTargets: Map<String, RemoteScreenTarget> = emptyMap(),
-    /** Recorded when the workspace connects, so Remote Screen windows can hydrate from [machines] (#21529). */
     val remoteScreenCredentials: RemoteScreenCredentials? = null,
     val activeRemoteScreenMachineId: String? = null,
     val hubWebAccess: HubWebAccess? = null,
     val activeWebDestination: HubWebDestination? = null,
     val localHubProbe: LocalHubProbeState = LocalHubProbeState(),
     val autoPairingInProgress: Boolean = false,
-    val passwordLoginInProgress: Boolean = false,
     val startingQuickAgent: Boolean = false,
     val hubParity: HubParitySnapshot = HubParitySnapshot(),
-    val remoteFiles: RemoteFileBrowserState = RemoteFileBrowserState(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
-    /** Headset photos waiting in each conversation's composer (#21529). */
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),
-    /** Photos of a message the hub has not answered yet; they keep the composer's photo slot until it does. */
     val sendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),
-    /**
-     * A photo problem the notice strip explains in plain words; localized by the pane. The strip shows the banner first,
-     * so dismissing it clears only the banner; a new capture attempt or a captured photo clears this.
-     */
     val photoNotice: PhotoFailure? = null,
     val expandedToolGroups: Set<String> = emptySet(),
     val terminalSnapshots: Map<SessionKey, TerminalSnapshot> = emptyMap(),
     val voiceState: VoiceOrbState = VoiceOrbState(),
     val voiceOrb: RecognitionState = voiceState.recognitionState(),
     val voiceListening: Boolean = voiceState.isListening || voiceOrb.isListening,
+    /** Session currently dictating inline inside its composer (null when Voice Orb or idle). */
+    val activeDictationSessionKey: SessionKey? = null,
+    val dictationSettings: HubDictationSettings = HubDictationSettings(),
+    val sidebarCollapsed: Boolean = false,
+    val spatialAppearance: SpatialAppearance = SpatialAppearance.System,
     val selectedLanguageTag: String = "",
     val pairingLinkInput: String = "",
     val pairingTokenInput: String = "",
     val pairingStatus: PairingStatus = PairingStatus.Idle,
     val pendingPairLinkConfirmation: String? = null,
     val bannerNotice: String? = null,
-    /** Structured localized confirmation echo for the latest resolved permission card. */
     val approvalReceipt: SpatialApprovalReceipt? = null,
-    /** Whether the Overview glance window is open now; the cockpit's button then brings it back in front instead (#21529). */
     val overviewWindowOpen: Boolean = false,
 ) {
-    /** The state after the notice strip's dismiss: only the notice on screen goes ([bannerNotice], then [photoNotice], then [approvalReceipt]). */
+    /** Clears strictly the top-most visible notice (`bannerNotice`, then `photoNotice`, then `approvalReceipt`). */
     fun withShownNoticeDismissed(): SpatialUiState = when {
         bannerNotice != null -> copy(bannerNotice = null)
         photoNotice != null -> copy(photoNotice = null)
         else -> copy(approvalReceipt = null)
     }
 
-    /** Fallback active remote screen target when a detached window opens without an explicit bundle machine_id. */
     val remoteScreenTarget: RemoteScreenTarget?
         get() = RemoteScreenTargets.resolveUnbound(this)
 
-    /** The target for a window bound to [machineId]: explicit, else hydrated from the machine list; never another machine. */
     fun remoteScreenTargetFor(machineId: String): RemoteScreenTarget? = RemoteScreenTargets.resolve(this, machineId)
 
-    /** Authoritative pending interactions sorted oldest-first (matching visionOS Needs You order). */
-    val actionableInteractions: List<Interaction>
-        get() = pendingInteractions
+    /** Memoized per-snapshot index of assistant session keys (O(1) reuse across badge & filter reads). */
+    private val assistantSessionKeySet: Set<SessionKey> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        sessions.asSequence().filter { it.assistant }.map { it.key }.toHashSet()
+    }
+
+    /** Authoritative pending interactions sorted oldest-first (memoized once per immutable snapshot). */
+    val actionableInteractions: List<Interaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        pendingInteractions
             .filterNot { it.isDisplayMirror || it.isSupervisorHeld }
-            .sortedBy { parseTime(it.createdAt)?.toEpochMilli() ?: Long.MAX_VALUE }
+            .map { it to (parseTime(it.createdAt)?.toEpochMilli() ?: Long.MAX_VALUE) }
+            .sortedBy { it.second }
+            .map { it.first }
+    }
 
-    val assistantNeedsYouCount: Int
-        get() {
-            val assistantKeys = sessions.asSequence().filter { it.assistant }.map { it.key }.toSet()
-            return actionableInteractions.count { it.sessionKey in assistantKeys }
-        }
+    /** Actionable count indexed per session key (O(1) lookup for sidebar rows). */
+    val actionableCountBySession: Map<SessionKey, Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        actionableInteractions.groupingBy { it.sessionKey }.eachCount()
+    }
 
-    val agentNeedsYouCount: Int
-        get() {
-            val assistantKeys = sessions.asSequence().filter { it.assistant }.map { it.key }.toSet()
-            return actionableInteractions.count { it.sessionKey !in assistantKeys }
-        }
+    /** Actionable count indexed per machine id (O(1) lookup for machine sidebar rows). */
+    val actionableCountByMachine: Map<String, Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        actionableInteractions.groupingBy { it.sessionKey.machineId }.eachCount()
+    }
 
-    val needsYouCount: Int
-        get() = actionableInteractions.size
+    val assistantNeedsYouCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val keys = assistantSessionKeySet
+        actionableInteractions.count { it.sessionKey in keys }
+    }
 
-    val assistantSessions: List<Session>
-        get() = sessions.filter { it.assistant }.sortedByDescending { parseTime(it.updatedAt)?.toEpochMilli() ?: 0L }
+    val agentNeedsYouCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val keys = assistantSessionKeySet
+        actionableInteractions.count { it.sessionKey !in keys }
+    }
 
-    val agentSessions: List<Session>
-        get() = sessions
+    val needsYouCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        pendingInteractions.count { !it.isDisplayMirror && !it.isSupervisorHeld }
+    }
+
+    val assistantSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        sessions
+            .filter { it.assistant }
+            .map { it to (parseTime(it.updatedAt)?.toEpochMilli() ?: 0L) }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    val agentSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        sessions
             .filter { !it.assistant }
-            .sortedWith(compareBy<Session>({ it.foldedState.priority }, { -(parseTime(it.updatedAt)?.toEpochMilli() ?: 0L) }))
+            .map { it to (parseTime(it.updatedAt)?.toEpochMilli() ?: 0L) }
+            .sortedWith(compareBy<Pair<Session, Long>>({ it.first.foldedState.priority }, { -it.second }))
+            .map { it.first }
+    }
 
-    val filteredAgentSessions: List<Session>
-        get() = agentSessions.filter { session ->
+    val filteredAgentSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        agentSessions.filter { session ->
             val machineOk = selectedMachineFilterId == null || session.machineId == selectedMachineFilterId
             val stateOk = when (agentFilter) {
                 AgentQuickFilter.All -> true
@@ -425,15 +434,26 @@ data class SpatialUiState(
             }
             machineOk && stateOk
         }
+    }
 
-    /** Hierarchical Computer -> Repository -> Worktree -> Live Agent sessions projection. */
-    val agentTree: List<MachineAgentTree>
-        get() = buildAgentTree(machines, filteredAgentSessions)
+    val agentTree: List<MachineAgentTree> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildAgentTree(machines, filteredAgentSessions)
+    }
 
-    val activeAssistantSession: Session?
-        get() = selectedAssistantSessionKey?.let { key -> assistantSessions.firstOrNull { it.key == key } }
-            ?: mainAssistantSessionId?.let { id -> assistantSessions.firstOrNull { it.sessionId == id } }
-            ?: assistantSessions.firstOrNull()
+    val activeAssistantSession: Session? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val list = assistantSessions
+        selectedAssistantSessionKey?.let { key -> list.firstOrNull { it.key == key } }
+            ?: mainAssistantSessionId?.let { id -> list.firstOrNull { it.sessionId == id } }
+            ?: list.firstOrNull()
+    }
+
+    val activeConversationSession: Session? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val inspected = (subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey
+            ?.let { key -> sessions.firstOrNull { it.key == key } }
+        inspected
+            ?: activeDictationSessionKey?.let { key -> sessions.firstOrNull { it.key == key } }
+            ?: activeAssistantSession
+    }
 }
 
 private fun pathBasename(path: String?): String {
@@ -449,6 +469,7 @@ internal fun buildAgentTree(
 ): List<MachineAgentTree> {
     if (sessions.isEmpty()) return emptyList()
     val machineLookup = machines.associateBy { it.id }
+    val updatedMs = sessions.associate { it.key to (parseTime(it.updatedAt)?.toEpochMilli() ?: 0L) }
     return sessions
         .groupBy { it.machineId }
         .entries
@@ -477,10 +498,7 @@ internal fun buildAgentTree(
                                 worktreeLabel = wtKey.first,
                                 cwd = wtKey.second,
                                 sessions = wtSessions.sortedWith(
-                                    compareBy<Session>(
-                                        { it.foldedState.priority },
-                                        { -(parseTime(it.updatedAt)?.toEpochMilli() ?: 0L) },
-                                    ),
+                                    compareBy<Session>({ it.foldedState.priority }, { -(updatedMs[it.key] ?: 0L) }),
                                 ),
                             )
                         }
@@ -511,13 +529,7 @@ internal fun buildAgentTree(
         )
 }
 
-/**
- * How many photos the user's text item at [index] of [sorted] carried. The `<attached_images>` paths count, `path:`
- * lines included (what a Claude Code transcript keeps). When an agent dropped every path line but the block is still
- * there, the pictures it turned into `image` items next to the text (before or after it) count instead.
- */
-private fun userPhotoCount(sorted: List<Item>, index: Int): Int {
-    val raw = sorted[index].text.orEmpty()
+private fun userPhotoCount(sorted: List<Item>, index: Int, raw: String): Int {
     val paths = PhotoMessage.echoedPaths(raw)
     if (paths.isNotEmpty() || !PhotoMessage.hasImageBlock(raw)) return paths.size
     fun isUserImage(i: Int) = sorted.getOrNull(i)?.let { it.role == "user" && it.kind == "image" } == true
@@ -529,6 +541,13 @@ private fun userPhotoCount(sorted: List<Item>, index: Int): Int {
     return count
 }
 
+private fun isSeqSorted(items: List<Item>): Boolean {
+    for (i in 1 until items.size) {
+        if (items[i].seq < items[i - 1].seq) return false
+    }
+    return true
+}
+
 /**
  * Projects raw wire items + optimistic local bubbles into UI rows while enforcing Super Rule 2:
  * tool calls, thinking, and folded runs collapse into a single summary row by default.
@@ -537,18 +556,19 @@ fun projectTranscriptRows(
     items: List<Item>,
     optimistic: List<OptimisticMessage>,
 ): List<TranscriptRow> {
-    val rows = mutableListOf<TranscriptRow>()
+    if (items.isEmpty() && optimistic.isEmpty()) return emptyList()
+    val rows = ArrayList<TranscriptRow>(items.size + optimistic.size)
     val pendingSteps = mutableListOf<ToolStepSummary>()
 
     fun flushTools() {
         if (pendingSteps.isEmpty()) return
-        val groupId = "tools-${pendingSteps.first().id}"
-        rows += TranscriptRow.ToolGroupRow(stableId = groupId, steps = pendingSteps.toList())
+        rows += TranscriptRow.ToolGroupRow(stableId = "tools-${pendingSteps.first().id}", steps = pendingSteps.toList())
         pendingSteps.clear()
     }
 
-    val sorted = items.sortedBy { it.seq }
-    for ((index, item) in sorted.withIndex()) {
+    val sorted = if (isSeqSorted(items)) items else items.sortedBy { it.seq }
+    for (index in sorted.indices) {
+        val item = sorted[index]
         when (item.kind) {
             "tool_use", "tool_result", "thinking", "fold" -> {
                 val count = item.fold?.let { maxOf(1, it.tools + it.thoughts + it.items) } ?: 1
@@ -574,10 +594,10 @@ fun projectTranscriptRows(
             }
             "text", "notice", "recap" -> {
                 val isUser = item.role == "user"
-                // A user's message carries its photos as an `<attached_images>` block: count them, never draw the XML.
-                val shown = if (isUser && item.kind == "text") PhotoMessage.shown(item.text.orEmpty()) else null
-                val body = (shown?.text ?: item.text)?.trim().orEmpty()
-                val imageCount = if (shown != null) userPhotoCount(sorted, index) else 0
+                val raw = item.text.orEmpty()
+                val shown = if (isUser && item.kind == "text") PhotoMessage.shown(raw) else null
+                val body = (shown?.text ?: raw).trim()
+                val imageCount = if (isUser && item.kind == "text") userPhotoCount(sorted, index, raw) else 0
                 if (body.isEmpty() && imageCount == 0) continue
                 flushTools()
                 rows += TranscriptRow.MessageRow(
@@ -593,22 +613,25 @@ fun projectTranscriptRows(
     }
     flushTools()
 
-    val echoedIds = items.mapNotNull { it.clientMsgId ?: it.id }.toSet()
-    for (msg in optimistic) {
-        if (msg.clientMessageId in echoedIds) continue
-        rows += TranscriptRow.MessageRow(
-            stableId = "opt-${msg.clientMessageId}",
-            isUser = true,
-            text = msg.text,
-            timestamp = null,
-            optimisticStatus = msg.status,
-            imageCount = msg.photoPaths.size,
-        )
+    if (optimistic.isNotEmpty()) {
+        val echoedIds = HashSet<String>(items.size)
+        for (item in items) {
+            echoedIds.add(item.clientMsgId ?: item.id)
+        }
+        for (msg in optimistic) {
+            if (msg.clientMessageId in echoedIds) continue
+            rows += TranscriptRow.MessageRow(
+                stableId = "opt-${msg.clientMessageId}",
+                isUser = true,
+                text = msg.text,
+                optimisticStatus = msg.status,
+                imageCount = msg.photoPaths.size,
+            )
+        }
     }
     return rows
 }
 
-/** Structured approval resolution echo surfaced by SpacePro windows in localized copy. */
 data class SpatialApprovalReceipt(
     val sessionKey: SessionKey,
     val interactionId: String,

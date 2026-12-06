@@ -28,6 +28,7 @@ object PicoOsHooks {
     const val ACTION_OPEN_AGENT_WINDOW = "persona.spacepro.ACTION_OPEN_AGENT_WINDOW"
     const val ACTION_OPEN_REMOTE_SCREEN = "persona.spacepro.ACTION_OPEN_REMOTE_SCREEN"
     const val ACTION_START_QR_PAIRING = "persona.spacepro.ACTION_START_QR_PAIRING"
+    const val ACTION_START_VOICE = "persona.spacepro.ACTION_START_VOICE"
     const val ACTION_ENTER_DEMO = "persona.spacepro.ACTION_ENTER_DEMO"
 
     const val EXTRA_MACHINE_ID = "machine_id"
@@ -55,6 +56,7 @@ object PicoOsHooks {
         AppFunctionSpec("persona.open_agent_window", ACTION_OPEN_AGENT_WINDOW, "navigation"),
         AppFunctionSpec("persona.open_remote_screen", ACTION_OPEN_REMOTE_SCREEN, "navigation"),
         AppFunctionSpec("persona.start_qr_pairing", ACTION_START_QR_PAIRING, "navigation"),
+        AppFunctionSpec("persona.start_voice_input", ACTION_START_VOICE, "navigation"),
         AppFunctionSpec("persona.enter_demo", ACTION_ENTER_DEMO, "local_demo"),
     )
 
@@ -65,6 +67,7 @@ object PicoOsHooks {
         data class OpenAgentWindow(val machineId: String?, val sessionId: String?) : ResolvedIntentCommand
         data class OpenRemoteScreen(val machineId: String?) : ResolvedIntentCommand
         data object StartQrPairing : ResolvedIntentCommand
+        data object StartVoiceInput : ResolvedIntentCommand
         data object EnterDemo : ResolvedIntentCommand
         data class PairLink(val link: String) : ResolvedIntentCommand
     }
@@ -78,6 +81,7 @@ object PicoOsHooks {
                 "pair" -> ResolvedIntentCommand.PairLink(full)
                 "agents" -> ResolvedIntentCommand.OpenAgents
                 "needs-you" -> ResolvedIntentCommand.ReviewNeedsYou
+                "voice" -> ResolvedIntentCommand.StartVoiceInput
                 "demo" -> ResolvedIntentCommand.EnterDemo
                 "screen" -> ResolvedIntentCommand.OpenRemoteScreen(dataUri.pathSegments.firstOrNull())
                 else -> ResolvedIntentCommand.OpenAssistant
@@ -94,6 +98,7 @@ object PicoOsHooks {
         ACTION_OPEN_AGENT_WINDOW -> ResolvedIntentCommand.OpenAgentWindow(machineId = machineId, sessionId = sessionId)
         ACTION_OPEN_REMOTE_SCREEN -> ResolvedIntentCommand.OpenRemoteScreen(machineId = machineId)
         ACTION_START_QR_PAIRING -> ResolvedIntentCommand.StartQrPairing
+        ACTION_START_VOICE -> ResolvedIntentCommand.StartVoiceInput
         ACTION_ENTER_DEMO -> ResolvedIntentCommand.EnterDemo
         else -> null
     }
