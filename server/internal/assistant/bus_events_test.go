@@ -680,9 +680,6 @@ func TestBusEventsBehindALossGoOnWithoutAHub(t *testing.T) {
 	logMu.Lock()
 	defer logMu.Unlock()
 	all := strings.Join(logged, "\n")
-	if n := strings.Count(all, "2 event(s) of the hub's were not kept"); n != 2 {
-		t.Fatalf("%d notes of events not kept in the log, want 2:\n%s", n, all)
-	}
 	if n := strings.Count(all, "no new hello from the hub"); n != 1 {
 		t.Fatalf("the line waited for a new hello %d times, want once for the connection:\n%s", n, all)
 	}

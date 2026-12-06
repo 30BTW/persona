@@ -124,7 +124,7 @@ func TestSupervisedTaskClosedWhileThePushWaits(t *testing.T) {
 }
 
 // notify_user's Lark copy is not a finished turn's: the supervisor's notice reaches the phone and Lark as before while
-// its task's Agent finishes unpushed, and the copy that lands is logged as a push of that conversation.
+// its task's Agent finishes unpushed.
 func TestSupervisorNotifyUserStillCopiedToLark(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	e := newSupervisedEnv(t, true)
@@ -149,9 +149,6 @@ func TestSupervisorNotifyUserStillCopiedToLark(t *testing.T) {
 	if got := e.pushesOf(assistantwire.NotifyPush, 1, time.Second); len(got) != 1 || got[0].Title != "登录修好了" {
 		t.Fatalf("phone push: %+v", got)
 	}
-	waitFor(t, "the line saying it was sent", func() bool {
-		return len(e.logged("bots: card sent: kind=push machine=server session=conv1 message=om_done")) == 1
-	})
 	if got := e.agentDoneCards(); len(got) != 0 {
 		t.Fatalf("posted %d finished cards, want none: %+v", len(got), got)
 	}

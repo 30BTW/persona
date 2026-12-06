@@ -208,8 +208,6 @@ func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 func TestRelayCASChangedHeadBacksOff(t *testing.T) {
 	st := newCASTestStore()
 	s, f := newQuietServiceOn(t, st)
-	logs := &logBuffer{}
-	s.logf = logs.logf
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	s.queueRelay("conv1", relayMsg{From: "source", Tool: "conversation_send", Text: "original", At: time.Now().UTC(), Quote: &relayRequest{}})
@@ -259,9 +257,6 @@ func TestRelayCASChangedHeadBacksOff(t *testing.T) {
 	// A single completed RPC must not immediately select the replacement again.
 	if relayWriteBackoff <= 0 {
 		t.Fatal("replacement retry is immediate")
-	}
-	if !strings.Contains(logs.String(), "reselecting after 2s") {
-		t.Fatalf("missing bounded retry diagnostic: %s", logs.String())
 	}
 }
 

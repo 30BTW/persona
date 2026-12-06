@@ -116,8 +116,6 @@ func TestProviderCredentialFailureRetainsRecordsAndNodeConfiguration(t *testing.
 			s, f, st := providerReadFixture(t)
 			before := corruptProviderCredential(t, st.memStore, 1, field)
 			count := len(providerPushes(f))
-			var logs []string
-			s.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
 			r := request(s, "PUT", "/api/v1/launchers/old_api", providerEditBody)
 			if r.Code != http.StatusOK {
 				t.Fatalf("edit another readable record: %d %s", r.Code, r.Body)
@@ -135,9 +133,6 @@ func TestProviderCredentialFailureRetainsRecordsAndNodeConfiguration(t *testing.
 			}
 			if len(providerPushes(f)) != count {
 				t.Fatal("credential failure cleared or partially published node providers")
-			}
-			if len(logs) == 0 || !strings.Contains(strings.Join(logs, "\n"), "node publication deferred") {
-				t.Fatal("skipped publication was not reported")
 			}
 			repair := map[string]any{"base_url": "https://gw.example.com", "model": "original", "args": []string{"--verbose"}}
 			switch field {

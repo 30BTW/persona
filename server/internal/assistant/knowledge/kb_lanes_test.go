@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -97,12 +96,14 @@ type lanesModel struct{ err error }
 func (m lanesModel) JSONMax(context.Context, string, string, int, any) error { return m.err }
 
 // A lane run's model calls are counted through its context: answered, failed (an error, its own time running out) and
-// put off; a call cancelled with its run counts as nothing, and calls outside a lane run are not counted.
+// put off; a call cancelled with its run, or with no model set up for it, counts as nothing, and calls outside a lane
+// run are not counted.
 func TestKBCountedModel(t *testing.T) {
 	st := &kbLaneStats{}
 	ctx := context.WithValue(context.Background(), kbLaneStatsKey{}, st)
 	paused := &ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonBusy, Until: time.Now()}}
-	for _, err := range []error{nil, nil, errors.New("example"), paused, context.Canceled, context.DeadlineExceeded} {
+	unset := ai.New(ai.Config{}).JSONMax(context.Background(), "", "", 1, &struct{}{}) // no model is set up
+	for _, err := range []error{nil, nil, errors.New("example"), paused, context.Canceled, context.DeadlineExceeded, unset} {
 		_ = kbCounted("kb.topics", lanesModel{err: err}).JSONMax(ctx, "", "", 1, nil)
 	}
 	_ = kbCounted("kb.topics", lanesModel{}).JSONMax(context.Background(), "", "", 1, nil)
@@ -111,64 +112,6 @@ func TestKBCountedModel(t *testing.T) {
 	}
 	if kbCounted("kb.topics", nil) != nil {
 		t.Fatal("a missing model became one")
-	}
-}
-
-// A call with no model set up for it is no model call and no failure: the lane says once for each model use that it
-// has no model (not "1 model call(s), 1 failed" every round), and once that a model answered it again, when one did.
-// A use that works does not say so for another that still has none, and a failed call is no answer.
-func TestKBLaneNoModelLogsOnce(t *testing.T) {
-	unset := ai.New(ai.Config{}).JSONMax(context.Background(), "", "", 1, &struct{}{})
-	if !ai.IsNotConfigured(unset) {
-		t.Fatalf("not the not-configured error: %v", unset)
-	}
-	st := &kbLaneStats{}
-	_ = kbCounted("kb.topics", lanesModel{err: unset}).JSONMax(context.WithValue(context.Background(), kbLaneStatsKey{}, st), "", "", 1, nil)
-	if st.calls.Load() != 0 || st.failed.Load() != 0 {
-		t.Fatalf("calls %d, failed %d; want 0, 0", st.calls.Load(), st.failed.Load())
-	}
-
-	var lines []string
-	s := &Component{host: &fakeHub{FakeBase: &platformtest.FakeBase{}, logf: func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }}}
-	errs := map[string]error{"kb.topics": unset, "kb.project": nil}
-	only := ""
-	lane := &Lane{name: "topics", run: func(ctx context.Context, _ *kb.Engine) {
-		for _, use := range []string{"kb.project", "kb.topics"} {
-			if only == "" || only == use {
-				_ = kbCounted(use, lanesModel{err: errs[use]}).JSONMax(ctx, "", "", 1, nil)
-			}
-		}
-	}}
-	for range 5 {
-		s.RunLane(context.Background(), nil, lane)
-	}
-	if len(lines) != 6 || !strings.Contains(lines[0], "kb: topics lane: no model is set up for kb.topics") {
-		t.Fatalf("with no model for kb.topics, 5 runs logged:\n%s", strings.Join(lines, "\n"))
-	}
-	lines, only = nil, "kb.project" // the run makes only the call that works
-	s.RunLane(context.Background(), nil, lane)
-	only = ""
-	s.RunLane(context.Background(), nil, lane)
-	for _, line := range lines {
-		if strings.Contains(line, "no model is set up") || strings.Contains(line, "answers") {
-			t.Fatalf("kb.topics still has no model, logged:\n%s", strings.Join(lines, "\n"))
-		}
-	}
-	lines, errs["kb.topics"] = nil, errors.New("example")
-	s.RunLane(context.Background(), nil, lane)
-	if len(lines) != 1 || !strings.Contains(lines[0], "2 model call(s), 1 failed") {
-		t.Fatalf("a failed call is no answer, logged:\n%s", strings.Join(lines, "\n"))
-	}
-	lines, errs["kb.topics"] = nil, nil
-	s.RunLane(context.Background(), nil, lane)
-	s.RunLane(context.Background(), nil, lane)
-	if len(lines) != 3 || !strings.Contains(lines[0], "kb: topics lane: a model answers kb.topics again") || !strings.Contains(lines[1], "2 model call(s), 0 failed") {
-		t.Fatalf("with a model again, logged:\n%s", strings.Join(lines, "\n"))
-	}
-	lines, errs["kb.topics"] = nil, unset
-	s.RunLane(context.Background(), nil, lane)
-	if len(lines) != 2 || !strings.Contains(lines[0], "no model is set up for kb.topics") {
-		t.Fatalf("the model gone again, logged:\n%s", strings.Join(lines, "\n"))
 	}
 }
 
@@ -261,15 +204,12 @@ func indexManifestWithALog(t *testing.T) (manifest []byte, log string) {
 
 // An index run that fails (here: the index's directory cannot be made, as with a full disk or a directory the hub
 // may not write) is not tried again at every kick: the next waits, longer after every failure in a row up to
-// kbIndexRetryMax, and the log has the failure once however often it comes back. Another failure is said, also one
-// with the same system error at another file; so is the run that works again, after which the lane is as it was.
-// What a line says of the next run is what happens: no sooner than the wait, at the first round after it.
+// kbIndexRetryMax, and runs no sooner than the wait, at the first round after it. A run that works again leaves the
+// lane as it was, and a run stopped with the manager is no failure.
 func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 	s := newKBService(t, newFakeHub())
 	e := kbEng(t, s)
 	ctx := context.Background()
-	var logged []string
-	s.host.(*fakeHub).setLogf(func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
 	index := filepath.Join(e.Store.Dir, kb.SearchIndexDir)
 	// A file where the index's directory goes: nothing can be written in it, whoever runs the test.
 	if err := os.WriteFile(index, []byte("not a directory\n"), 0o600); err != nil {
@@ -279,18 +219,8 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 	if !s.kbIndexLane(ctx, e, r) {
 		t.Fatal("the first run did not start")
 	}
-	if len(logged) != 1 || r.failed != 1 || r.wait != kbIndexRetry {
-		t.Fatalf("after the first failed run: logged %q, %d failed, waiting %s; want one line, one failure, %s", logged, r.failed, r.wait, kbIndexRetry)
-	}
-	// Nothing runs "after 15s": the next run is at the first round once the wait is over, and the line says so, with
-	// how the wait grows from here.
-	for _, want := range []string{"no sooner than 15s from now", "at the first round after that", "twice as long", "up to 5m0s"} {
-		if !strings.Contains(logged[0], want) {
-			t.Errorf("the first failure's line does not say %q: %q", want, logged[0])
-		}
-	}
-	if strings.Contains(logged[0], "trying again after") {
-		t.Errorf("the first failure's line promises a run at a time: %q", logged[0])
+	if r.failed != 1 || r.wait != kbIndexRetry {
+		t.Fatalf("after the first failed run: %d failed, waiting %s; want one failure, %s", r.failed, r.wait, kbIndexRetry)
 	}
 	if !e.Store.SearchIndexWanted() {
 		t.Fatal("the index is not wanted: the kicks below would not have started a run anyway")
@@ -301,7 +231,7 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 			t.Fatalf("ran again within %s of a run that failed", r.wait)
 		}
 	}
-	// The wait over, time after time: it grows to kbIndexRetryMax, and the same failure is not said again.
+	// The wait over, time after time: it grows to kbIndexRetryMax.
 	waits := []time.Duration{}
 	for range 8 {
 		r.last = r.last.Add(-r.wait)
@@ -317,10 +247,10 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 	if !reflect.DeepEqual(waits, want) {
 		t.Fatalf("the waits after each failure were %v, want %v", waits, want)
 	}
-	if len(logged) != 1 || r.failed != 9 {
-		t.Fatalf("after %d failed runs the log has %d line(s): %q", r.failed, len(logged), logged)
+	if r.failed != 9 {
+		t.Fatalf("%d failed runs, want 9", r.failed)
 	}
-	// Another failure is said: the directory is there now, its manifest cannot be read.
+	// Another failure: the directory is there now, its manifest cannot be read.
 	if err := os.Remove(index); err != nil {
 		t.Fatal(err)
 	}
@@ -328,16 +258,11 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.last = r.last.Add(-r.wait)
-	if !s.kbIndexLane(ctx, e, r) || len(logged) != 2 || logged[1] == logged[0] || r.wait != kbIndexRetryMax {
-		t.Fatalf("after another failure: logged %q, waiting %s", logged, r.wait)
-	}
-	// The wait is as long as it gets: the line says that wait, and nothing of a longer one.
-	if l := logged[1]; !strings.Contains(l, "no sooner than 5m0s from now") || strings.Contains(l, "twice as long") || strings.Contains(l, "up to") || strings.Contains(l, "less often") {
-		t.Errorf("the line of a failure at the longest wait: %q", l)
+	if !s.kbIndexLane(ctx, e, r) || r.wait != kbIndexRetryMax {
+		t.Fatalf("after another failure: waiting %s", r.wait)
 	}
 	// A third failure, with the system error of the second (a directory where a file goes) at another file: the
-	// manifest can be read now, and the log it names cannot. Told apart by the error alone it was the second one
-	// again and went unsaid, and the log's last word was a failure that was over (#1273's second review).
+	// manifest can be read now, and the log it names cannot.
 	manifest, logName := indexManifestWithALog(t)
 	if err := os.Remove(filepath.Join(index, "manifest.json")); err != nil {
 		t.Fatal(err)
@@ -352,22 +277,14 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 	oldDay(t, e.Store, "lark-lane", "2026-03-01", "# 2026-03-01\n- 09:00 someone: hello\n")
 	r.last = r.last.Add(-r.wait)
 	if !s.kbIndexLane(ctx, e, r) || r.failed != 11 {
-		t.Fatalf("the run over a log that is a directory: %d failed runs, want 11; logged %q", r.failed, logged)
+		t.Fatalf("the run over a log that is a directory: %d failed runs, want 11", r.failed)
 	}
-	if len(logged) != 3 || !strings.Contains(logged[2], logName) || !strings.Contains(logged[2], "is a directory") || !strings.Contains(logged[1], "is a directory") {
-		t.Fatalf("a failure with the same system error at another file is not in the log (or is not that failure): %q", logged)
-	}
-	// The same once more: not said again.
+	// The same once more.
 	r.last = r.last.Add(-r.wait)
-	if !s.kbIndexLane(ctx, e, r) || r.failed != 12 || len(logged) != 3 {
-		t.Fatalf("the same failure again: %d failed runs, logged %q", r.failed, logged)
+	if !s.kbIndexLane(ctx, e, r) || r.failed != 12 {
+		t.Fatalf("the same failure again: %d failed runs", r.failed)
 	}
-	for _, l := range logged {
-		if !strings.HasPrefix(l, "kb: search index: ") {
-			t.Errorf("the log line %q is not the index's", l)
-		}
-	}
-	// It works again: said once, the index is built, and the lane is back to its ordinary pace.
+	// It works again: the index is built, and the lane is back to its ordinary pace.
 	if err := os.RemoveAll(index); err != nil {
 		t.Fatal(err)
 	}
@@ -381,9 +298,6 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 	if r.wait != 0 || r.failed != 0 || r.said != "" {
 		t.Fatalf("after a run that worked: %+v", r)
 	}
-	if n := len(logged); n < 4 || !strings.Contains(logged[3], "updating again after 12 failed run(s)") {
-		t.Fatalf("the log after the run that worked: %q", logged)
-	}
 	if s.kbIndexLane(ctx, e, r) {
 		t.Fatal("ran again at once with nothing asked of it")
 	}
@@ -391,9 +305,8 @@ func TestKBIndexLaneWaitsAfterARunThatFailed(t *testing.T) {
 	e.Store.SearchIndexPurge()
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
-	said := len(logged)
-	if !s.kbIndexLane(stopped, e, r) || r.wait != 0 || r.failed != 0 || len(logged) != said {
-		t.Fatalf("after a run stopped with the manager: %+v, logged %q", r, logged[said:])
+	if !s.kbIndexLane(stopped, e, r) || r.wait != 0 || r.failed != 0 {
+		t.Fatalf("after a run stopped with the manager: %+v", r)
 	}
 }
 

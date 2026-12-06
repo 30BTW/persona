@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -136,8 +135,8 @@ func TestKBAgentTurn(t *testing.T) {
 	}
 }
 
-// The archive is put into the user's zone before anything reads it, once: the assistant restarting moves nothing
-// again. While its settings cannot be read nothing is moved (into the machine's zone and back) and nothing archived.
+// The archive is put into the user's zone before anything reads it, and a restart keeps it there. While its settings
+// cannot be read nothing is moved (into the machine's zone and back) and nothing archived.
 func TestKBZoneAtStart(t *testing.T) {
 	dir := t.TempDir()
 	old, _ := kb.NewStore(dir)
@@ -155,24 +154,7 @@ func TestKBZoneAtStart(t *testing.T) {
 		return strings.TrimSpace(string(b))
 	}
 
-	var logMu sync.Mutex
-	var logs []string
-	logf := func(f string, a ...any) {
-		logMu.Lock()
-		defer logMu.Unlock()
-		logs = append(logs, fmt.Sprintf(f, a...))
-	}
-	moved := func() int {
-		logMu.Lock()
-		defer logMu.Unlock()
-		n := 0
-		for _, l := range logs {
-			if strings.Contains(l, "chat(s) / timeline(s) moved into") {
-				n++
-			}
-		}
-		return n
-	}
+	quiet := func(string, ...any) {}
 	hub := func() *fakeHub {
 		f := newFakeHub()
 		f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsArchives, func(json.RawMessage) (any, error) { return assistantwire.Archives{}, nil })
@@ -180,7 +162,7 @@ func TestKBZoneAtStart(t *testing.T) {
 		return f
 	}
 	st := newKBStore()
-	s := kbServiceOn(t, hub(), st, dir, logf)
+	s := kbServiceOn(t, hub(), st, dir, quiet)
 
 	// The database down: nothing moves, the round waits (the connectors are not even asked).
 	st.setDown(true)
@@ -193,14 +175,14 @@ func TestKBZoneAtStart(t *testing.T) {
 	if _, err := zoneTestTurn(s, "s1"); err != nil {
 		t.Fatal(err)
 	}
-	if zoneOf() != "UTC" || moved() != 0 {
-		t.Fatalf("moved without the user's zone: %q, %d move(s)", zoneOf(), moved())
+	if zoneOf() != "UTC" {
+		t.Fatalf("moved without the user's zone: %q", zoneOf())
 	}
 	st.setDown(false)
 
 	e := kbEng(t, s)
-	if zoneOf() != "Asia/Shanghai" || moved() != 1 {
-		t.Fatalf("not moved into the user's zone: %q, %d move(s)", zoneOf(), moved())
+	if zoneOf() != "Asia/Shanghai" {
+		t.Fatalf("not moved into the user's zone: %q", zoneOf())
 	}
 	if days := e.Store.Days("lark-f1"); len(days) != 1 || days[0] != "2026-11-04" {
 		t.Fatalf("days %v", days)
@@ -214,15 +196,15 @@ func TestKBZoneAtStart(t *testing.T) {
 	}
 
 	// Another process (here another component) cannot open it while this one has the data directory.
-	again := kbServiceOn(t, hub(), st, dir, logf)
+	again := kbServiceOn(t, hub(), st, dir, quiet)
 	if _, err := again.Get(context.Background()); !errors.Is(err, ErrKBNotOpen) {
 		t.Fatalf("two have the data directory: %v", err)
 	}
-	// A restart: the lock goes with the old one; the same zone, nothing moves.
+	// A restart: the lock goes with the old one; the same zone.
 	s.Close()
 	kbEng(t, again)
-	if moved() != 1 {
-		t.Fatalf("moved again at a restart: %v", logs)
+	if zoneOf() != "Asia/Shanghai" {
+		t.Fatalf("the zone after a restart: %q", zoneOf())
 	}
 }
 

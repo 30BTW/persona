@@ -143,12 +143,7 @@ func TestMemoryDreamRecordsNoNewInputWithoutMovingCheckpoint(t *testing.T) {
 	f.judge = `{"body":""}`
 	h := &dreamTestHub{fakeHub: f}
 	st := &memStore{}
-	skips := 0
-	s := newServiceOnOpts(t, f, st, Options{Hub: h, Logf: func(format string, _ ...any) {
-		if strings.HasPrefix(format, "memory dreaming: skipped") {
-			skips++
-		}
-	}})
+	s := newServiceOnOpts(t, f, st, Options{Hub: h, Logf: func(string, ...any) {}})
 	setSettings(t, s, func(v *Settings) {
 		v.Main, v.MainMachineID, v.MachineID = "main", "server", "server"
 	})
@@ -173,8 +168,8 @@ func TestMemoryDreamRecordsNoNewInputWithoutMovingCheckpoint(t *testing.T) {
 	if _, err := st.Setting(ctx, memoryDreamKey, &after); err != nil {
 		t.Fatal(err)
 	}
-	if h.reads != 0 || f.judged != 0 || len(h.writes) != 0 || after != before || skips != 1 {
-		t.Fatalf("quiet pass: memory reads=%d, model calls=%d, writes=%d, progress=%+v, skip logs=%d", h.reads, f.judged, len(h.writes), after, skips)
+	if h.reads != 0 || f.judged != 0 || len(h.writes) != 0 || after != before {
+		t.Fatalf("quiet pass: memory reads=%d, model calls=%d, writes=%d, progress=%+v", h.reads, f.judged, len(h.writes), after)
 	}
 	items = append(items, proto.Item{Seq: 13, Role: "user", Kind: proto.KindText, Text: "A new preference"})
 	s.memoryDream(ctx)

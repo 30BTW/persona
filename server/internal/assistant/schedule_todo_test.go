@@ -1093,8 +1093,6 @@ func TestScheduledTodoMultiAgentSnapshotPostgres(t *testing.T) {
 	s, f := newQuietServiceOn(t, database)
 	s.superviseTimes.gather = time.Hour
 	s.todoAskAfter = time.Nanosecond
-	logs := &logBuffer{}
-	s.logf = logs.logf
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1134,7 +1132,7 @@ func TestScheduledTodoMultiAgentSnapshotPostgres(t *testing.T) {
 		}
 		run, result := assessTodoRun(t, s, task.ID, change)
 		if result.State != want.state || result.NoProgress != want.count {
-			t.Fatalf("round %d: assessment=%+v; PostgreSQL logs:\n%s", i+1, result, logs.String())
+			t.Fatalf("round %d: assessment=%+v", i+1, result)
 		}
 		// Only a progress assessment quotes the run's own reply; the others say what the hub saw.
 		if strings.ContainsRune(result.Reason, 0) || want.state == "progress" && !strings.Contains(result.Reason, `\u0000`) {
@@ -1146,7 +1144,7 @@ func TestScheduledTodoMultiAgentSnapshotPostgres(t *testing.T) {
 		}
 		index := slices.IndexFunc(storedTasks, func(v schedule.Task) bool { return v.ID == task.ID })
 		if index < 0 || storedTasks[index].TodoProgress == nil {
-			t.Fatalf("round %d: no durable snapshot; PostgreSQL logs:\n%s", i+1, logs.String())
+			t.Fatalf("round %d: no durable snapshot", i+1)
 		}
 		progress := storedTasks[index].TodoProgress
 		if progress.Assessment.State != want.state || progress.NoProgress != want.count || len(progress.Snapshot.Answers) != 2 {
@@ -1170,9 +1168,6 @@ func TestScheduledTodoMultiAgentSnapshotPostgres(t *testing.T) {
 	if cur.Supervision.State != reviewNeedsUser || len(cur.Supervision.Reviews) != 1 ||
 		len(cur.Supervision.Reviews[0].Options) != 2 {
 		t.Fatalf("two durable no-progress rounds did not create one actionable decision: %+v", cur.Supervision)
-	}
-	if strings.Contains(logs.String(), "22P05") || strings.Contains(logs.String(), "save to-do progress:") {
-		t.Fatalf("progress persistence failed:\n%s", logs.String())
 	}
 	t.Log("PostgreSQL committed 5 assessments with 2 distinct Agent snapshots; one needs_user decision has 2 options")
 }

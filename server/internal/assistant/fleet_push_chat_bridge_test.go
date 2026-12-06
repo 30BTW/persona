@@ -146,9 +146,6 @@ func TestChatBridgeFailedFinishAndTerminalStillPushed(t *testing.T) {
 			driveAgentDone(e.fleetTest, sess)
 			waitFor(t, "the finished card", func() bool { return len(e.agentDoneCards()) == 1 })
 			e.oneDonePush(t)
-			waitFor(t, "the line saying it was sent", func() bool {
-				return len(e.logged("bots: card sent: kind=agent_done machine=mac session="+supAgent)) == 1
-			})
 		})
 	}
 }

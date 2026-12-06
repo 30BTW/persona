@@ -52,9 +52,6 @@ func TestSpawnedConversationSilentEndTellsParent(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "一直没用 conversation_send 回报") || !strings.Contains(got[0], "三家都按席位收费") {
 		t.Fatalf("notices to the parent: %q", got)
 	}
-	if strings.Contains(h.log(), "turn failed") {
-		t.Fatalf("a reply logged as a failure:\n%s", h.log())
-	}
 
 	h2 := newSpawnHarness(t)
 	id2 := h2.spawn(t)

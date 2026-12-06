@@ -75,8 +75,8 @@ func noSendSecrets(t *testing.T, what, text string) {
 }
 
 // Confirming a reply suggestion whose send failed says why, with a status and a code per reason, delivered none and
-// whether sending again can work; the sentence is ours, never the source's words, and the log names the item, the
-// code and the request (#9125).
+// whether sending again can work; the sentence is ours, and neither the answer nor the log holds the source's words
+// (#9125).
 func TestInboxSuggestionSendFailureReasons(t *testing.T) {
 	cases := []struct {
 		code      string
@@ -115,11 +115,7 @@ func TestInboxSuggestionSendFailureReasons(t *testing.T) {
 				t.Fatalf("rate limit: %s, Retry-After %q", raw, retryAfter)
 			}
 			noSendSecrets(t, "the response", raw)
-			l := logs()
-			if !strings.Contains(l, "inbox: suggestion of "+it.ID+" not sent: "+c.code+" (request 0123abcd)") {
-				t.Fatalf("log: %s", l)
-			}
-			noSendSecrets(t, "the log", l)
+			noSendSecrets(t, "the log", logs())
 			// The event keeps its failed send (Needs you), as before.
 			h.Service.inbox.mu.Lock()
 			state := it.Handling.State

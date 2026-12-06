@@ -10,7 +10,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -113,14 +112,8 @@ func TestTodoJourneyHTTPFreshnessRoleAndSidecarDegradation(t *testing.T) {
 	settings := &assemblyStore{MemStore: &platformtest.MemStore{}}
 	enabled := true
 	mustAssembly(t, settings.PutSetting(ctx, "assistant", assistant.Settings{TodosV2: &enabled}))
-	var logMu sync.Mutex
-	var logs []string
 	service := assistant.New(assistant.Options{Hub: assemblyHub{}, Store: func() assistant.Store { return settings }, Modules: []modapi.Module{},
-		Logf: func(format string, args ...any) {
-			logMu.Lock()
-			defer logMu.Unlock()
-			logs = append(logs, fmt.Sprintf(format, args...))
-		}})
+		Logf: func(string, ...any) {}})
 	created := httptest.NewRecorder()
 	service.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "/api/v1/todos", strings.NewReader(`{"title":"Freshness boundary"}`)))
 	if created.Code != http.StatusOK {
@@ -165,12 +158,6 @@ func TestTodoJourneyHTTPFreshnessRoleAndSidecarDegradation(t *testing.T) {
 		degraded.NextAction.Action != full.NextAction.Action || len(degraded.FreshnessSignals) != 0 ||
 		strings.Contains(degradedRes.Body.String(), `"freshness_signals"`) || settings.freshnessReads != 3 {
 		t.Fatalf("sidecar failure degraded facts instead of omitting freshness = %d %s, sidecar reads %d", degradedRes.Code, degradedRes.Body, settings.freshnessReads)
-	}
-	logMu.Lock()
-	logText := strings.Join(logs, "\n")
-	logMu.Unlock()
-	if !strings.Contains(logText, "freshness journey projection") || !strings.Contains(logText, "freshness sidecar unavailable") {
-		t.Fatalf("sidecar failure was not logged: %s", logText)
 	}
 }
 

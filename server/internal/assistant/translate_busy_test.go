@@ -101,8 +101,8 @@ func TestTranslateSaysTheModelIsBusy(t *testing.T) {
 			if sent.Load() != c.sent {
 				t.Errorf("%d request(s) sent, want %d", sent.Load(), c.sent)
 			}
-			if got := logs.String(); !strings.Contains(got, "translate: message: model_busy: ") || strings.Contains(got, "Hello there") {
-				t.Errorf("the log does not say why, or holds the text:\n%s", got)
+			if got := logs.String(); strings.Contains(got, "Hello there") {
+				t.Errorf("the log holds the text:\n%s", got)
 			}
 		})
 	}

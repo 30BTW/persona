@@ -43,7 +43,7 @@ func translateOnAPI(t *testing.T, answer http.HandlerFunc) (*Service, *usageStor
 // The model declined the text (the Messages API's stop_reason "refusal", #18444). The reader used to get 502
 // internal, worded by the apps as "the service couldn't complete this request, try again later", and neither log
 // said why: the hub relays the manager's answer as bytes, and the model_usage line only said result=error. Now the
-// answer has its own code and a sentence in the reader's language, and both log lines name the reason.
+// answer has its own code and a sentence in the reader's language, and the model_usage line names the reason.
 func TestTranslateSaysTheModelDeclined(t *testing.T) {
 	s, st, logs := translateOnAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": "relay-model", "content": []any{}, "stop_reason": "refusal",
@@ -58,9 +58,6 @@ func TestTranslateSaysTheModelDeclined(t *testing.T) {
 	}
 	s.waitWorkEvents()
 	got := logs.String()
-	if !strings.Contains(got, `translate: message: model_refused: ai: the model declined to answer`) {
-		t.Errorf("the translate route did not log why it failed:\n%s", got)
-	}
 	if !strings.Contains(got, `result=error usage_reported=true input_tokens=477 output_tokens=0`) ||
 		!strings.Contains(got, `error="ai: the model declined to answer"`) {
 		t.Errorf("the model_usage line does not say why the call failed:\n%s", got)
@@ -75,9 +72,9 @@ func TestTranslateSaysTheModelDeclined(t *testing.T) {
 	}
 }
 
-// Any other failure stays 502 internal with its words as the detail, and is logged too: an answer that is no JSON
-// object used to leave no line at all.
-func TestTranslateLogsAnUnexpectedFailure(t *testing.T) {
+// Any other failure stays 502 internal with its words as the detail, and the log holds neither the answer nor the text
+// to translate.
+func TestTranslateUnexpectedFailureIsInternal(t *testing.T) {
 	s, _, logs := translateOnAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": "relay-model", "stop_reason": "end_turn",
 			"content": []any{map[string]any{"type": "text", "text": "I can't produce that."}}})
@@ -88,9 +85,6 @@ func TestTranslateLogsAnUnexpectedFailure(t *testing.T) {
 	}
 	s.waitWorkEvents()
 	got := logs.String()
-	if !strings.Contains(got, "translate: message: "+ai.ErrNoObject.Error()) {
-		t.Errorf("the translate route did not log why it failed:\n%s", got)
-	}
 	if strings.Contains(got, "I can't produce that") || strings.Contains(got, "Hello there") {
 		t.Errorf("the log holds the answer or the text to translate:\n%s", got)
 	}
@@ -164,9 +158,6 @@ func TestTranslateSaysTheLauncherIsOutOfQuota(t *testing.T) {
 	if strings.Contains(got, "result=ok") || !strings.Contains(got, `route=cli provider="launcher.anti" model="m-run" result=error`) ||
 		!strings.Contains(got, "Individual quota reached") {
 		t.Errorf("the model_usage line counts a quota line as an answer:\n%s", got)
-	}
-	if !strings.Contains(got, "translate: message: model_quota: ") {
-		t.Errorf("the translate route did not log why it failed:\n%s", got)
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()

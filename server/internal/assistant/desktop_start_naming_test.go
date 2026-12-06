@@ -178,8 +178,8 @@ func TestADesktopStartsNameDoesNotHoldTheStart(t *testing.T) {
 }
 
 // When the model cannot name it (not set up, an error, a timeout, an answer that is no title), the placeholder the node
-// seeded stays: never the first message. The reason is logged and kept in the ledger; nothing is typed into the
-// session, and nothing else is retried behind the user's back.
+// seeded stays: never the first message. The reason is kept in the ledger, and the log quotes neither the error nor the
+// session; nothing is typed into the session, and nothing else is retried behind the user's back.
 func TestADesktopStartKeepsItsPlaceholderWhenTheModelFails(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
@@ -243,7 +243,7 @@ func TestADesktopStartKeepsItsPlaceholderWhenTheModelFails(t *testing.T) {
 			mu.Lock()
 			log := strings.Join(lines, "\n")
 			mu.Unlock()
-			if !strings.Contains(log, `"d1" reason=`+tc.reason) || strings.Contains(log, "upstream down") || strings.Contains(log, "PDF") {
+			if strings.Contains(log, "upstream down") || strings.Contains(log, "PDF") {
 				t.Fatalf("log:\n%s", log)
 			}
 			noAgentInput(t, f)

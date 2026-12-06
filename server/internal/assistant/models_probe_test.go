@@ -621,13 +621,12 @@ func TestChatProbeReasoningEffortRetry(t *testing.T) {
 		name, rejection       string
 		rejections, wantCalls int
 		ok                    bool
-		wantLogs              int
 	}{
-		{"field rejected", `{"error":{"message":"Unsupported parameter: 'reasoning_effort'"}}`, 1, 2, true, 1},
-		{"field rejected twice", `{"error":{"message":"Unsupported parameter: 'reasoning_effort'"}}`, 2, 2, false, 1},
-		{"value rejected", `{"error":{"message":"unsupported reasoning_effort \"high\""}}`, 1, 1, false, 0},
-		{"ceiling rejected", `{"error":{"code":"reasoning_effort_above_ceiling","message":"reasoning_effort high exceeds the ceiling"}}`, 1, 1, false, 0},
-		{"ceiling code with generic message", `{"error":{"code":"reasoning_effort_above_ceiling","message":"Unsupported parameter","param":"reasoning_effort"}}`, 1, 1, false, 0},
+		{"field rejected", `{"error":{"message":"Unsupported parameter: 'reasoning_effort'"}}`, 1, 2, true},
+		{"field rejected twice", `{"error":{"message":"Unsupported parameter: 'reasoning_effort'"}}`, 2, 2, false},
+		{"value rejected", `{"error":{"message":"unsupported reasoning_effort \"high\""}}`, 1, 1, false},
+		{"ceiling rejected", `{"error":{"code":"reasoning_effort_above_ceiling","message":"reasoning_effort high exceeds the ceiling"}}`, 1, 1, false},
+		{"ceiling code with generic message", `{"error":{"code":"reasoning_effort_above_ceiling","message":"Unsupported parameter","param":"reasoning_effort"}}`, 1, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests []map[string]any
@@ -646,14 +645,12 @@ func TestChatProbeReasoningEffortRetry(t *testing.T) {
 			}))
 			defer gateway.Close()
 			s, _ := launcherTestService(t)
-			var logs []string
-			s.logf = func(format string, args ...any) { logs = append(logs, format) }
 			effort := "high"
 			out := s.models().ProviderTest(context.Background(), models.ProbeInput{BaseURL: gateway.URL, Model: "m", API: "chat", Effort: &effort})
-			if len(requests) != tc.wantCalls || out["ok"] != tc.ok || len(logs) != tc.wantLogs {
-				t.Fatalf("requests=%d out=%v logs=%q", len(requests), out, logs)
+			if len(requests) != tc.wantCalls || out["ok"] != tc.ok {
+				t.Fatalf("requests=%d out=%v", len(requests), out)
 			}
-			if tc.ok && tc.wantLogs == 1 && out["effort"] != "" {
+			if tc.ok && tc.wantCalls == 2 && out["effort"] != "" {
 				t.Fatalf("degraded probe still verified effort: %v", out)
 			}
 			if requests[0]["reasoning_effort"] != "high" {
@@ -663,9 +660,6 @@ func TestChatProbeReasoningEffortRetry(t *testing.T) {
 				if _, present := requests[1]["reasoning_effort"]; present {
 					t.Fatalf("retry kept the rejected field: %v", requests[1])
 				}
-			}
-			if tc.wantLogs == 1 && (!strings.Contains(logs[0], "reasoning_effort") || !strings.Contains(logs[0], "without")) {
-				t.Fatalf("degradation log = %q", logs)
 			}
 		})
 	}

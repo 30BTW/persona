@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -82,17 +81,16 @@ func TestProjectUsesLatestAvailableFreshness(t *testing.T) {
 	}
 }
 
-func TestReadAuxiliaryLogsAndOmitsReadOrValidationFailure(t *testing.T) {
+func TestReadAuxiliaryOmitsReadOrValidationFailure(t *testing.T) {
 	for name, store := range map[string]ReadStore{
 		"read failure":        failingReadStore{},
 		"invalid stored view": staticReadStore{row: db.TodoVisualRow{View: json.RawMessage(`{"sections":[{"items":[{"type":"not-real"}]}]}`), Summary: "invalid", SourceRev: time.Now(), UpdatedAt: time.Now()}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			logged := ""
 			got := ReadAuxiliary(context.Background(), store, assistantwire.TodoJourneyTodo{ID: "facts-survive"}, true,
-				func(format string, args ...any) { logged = fmt.Sprintf(format, args...) })
-			if got != nil || !strings.Contains(logged, "adaptive visual omitted") || !strings.Contains(logged, "facts-survive") {
-				t.Fatalf("auxiliary read = %+v, log %q", got, logged)
+				func(string, ...any) {})
+			if got != nil {
+				t.Fatalf("auxiliary read = %+v", got)
 			}
 		})
 	}

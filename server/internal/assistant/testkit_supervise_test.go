@@ -2152,25 +2152,6 @@ func mustSupervisionInstructions(t *testing.T, s *Service, ctx context.Context, 
 	return text
 }
 
-func captureServiceLogs(s *Service) func() []string {
-	var mu sync.Mutex
-	var lines []string
-	prev := s.logf
-	s.logf = func(format string, args ...any) {
-		mu.Lock()
-		lines = append(lines, fmt.Sprintf(format, args...))
-		mu.Unlock()
-		if prev != nil {
-			prev(format, args...)
-		}
-	}
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(lines)
-	}
-}
-
 func reviewAs(s *Service, self, todo string, fields map[string]any) (string, error) {
 	fields["todo_id"] = todo
 	raw, _ := json.Marshal(fields)

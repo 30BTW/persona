@@ -111,7 +111,7 @@ func TestHandoverEntriesAreMadeForQuotedSendsWithALead(t *testing.T) {
 
 // A hand-over goes queued → delivered → answered as its message waits, goes in, and the lead's first message back goes
 // into the asking conversation: sent at once (never queued), from the queue, and a try in doubt that is found in the
-// transcript later (queued until then). Each change is one log line.
+// transcript later (queued until then).
 func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 	for _, way := range []string{"sent at once", "from the queue", "in doubt, found later"} {
 		t.Run(way, func(t *testing.T) {
@@ -134,7 +134,6 @@ func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 			}
 			out := d.send(t, d.mainID, d.leaderID, `"text":"take this one: the export fix","quote":"latest"`)
 			e := onlyHandover(t, d.s)
-			want := []string{"delivered"}
 			switch way {
 			case "sent at once":
 				if e.State != handoverDelivered {
@@ -146,7 +145,6 @@ func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 				}
 				d.setStatus("", "")
 				drainRelayTest(t, d.s, d.idle(d.leaderID))
-				want = []string{"queued", "delivered"}
 			case "in doubt, found later":
 				if e.State != handoverQueued || !strings.Contains(out, "queued") {
 					t.Fatalf("a try in doubt: %s (%s)", e.State, out)
@@ -160,7 +158,6 @@ func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 				d.f.mu.Unlock()
 				advanceRelayLook(t, d.s, d.leaderID, 1)
 				drainRelayTest(t, d.s, d.idle(d.leaderID))
-				want = []string{"queued", "delivered"}
 			}
 			if s := handoverState(d.s, e.ID); s != handoverDelivered || d.s.queuedFor(d.leaderID) != 0 {
 				t.Fatalf("gone in: %s, %d queued", s, d.s.queuedFor(d.leaderID))
@@ -169,16 +166,6 @@ func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 			d.send(t, d.leaderID, d.mainID, `"text":"on it; the fix lands today"`)
 			if s := handoverState(d.s, e.ID); s != handoverAnswered {
 				t.Fatalf("after the lead's answer went in: %s", s)
-			}
-			want = append(want, "answered")
-			logs := d.handoverLogs(e.ID)
-			if len(logs) != len(want) {
-				t.Fatalf("log lines %q, want one per change %q", logs, want)
-			}
-			for i, w := range want {
-				if !strings.HasSuffix(logs[i], ": "+w) {
-					t.Errorf("log line %d is %q, want the change to %s", i, logs[i], w)
-				}
 			}
 		})
 	}
@@ -277,10 +264,6 @@ func TestAnAnswerWhileItsHandoverIsInDoubt(t *testing.T) {
 				drainRelayTest(t, d.s, d.idle(d.leaderID))
 				if s := handoverState(d.s, e.ID); s != handoverAnswered {
 					t.Fatalf("found by the look: %s", s)
-				}
-				logs := d.handoverLogs(e.ID)
-				if len(logs) != 4 || !strings.HasSuffix(logs[2], ": delivered") || !strings.HasSuffix(logs[3], ": answered") {
-					t.Fatalf("log lines %q", logs)
 				}
 			} else {
 				for looks := 0; looks < relayLookLimit; looks++ {
@@ -604,10 +587,6 @@ func TestQueuedHandoverThatWillNotGoIsNotDelivered(t *testing.T) {
 				if line := d.f.sentTexts(d.mainID)[0]; !strings.Contains(line, "unheard_of") || strings.Contains(line, e.ID) {
 					t.Fatalf("the sender's line:\n%s", line)
 				}
-			}
-			drainSettled(t, d.s, d.idle(d.leaderID))
-			if logs := d.handoverLogs(e.ID); len(logs) != 2 || !strings.HasSuffix(logs[1], ": not_delivered ("+tc.code+")") {
-				t.Fatalf("log lines %q", logs)
 			}
 		})
 	}

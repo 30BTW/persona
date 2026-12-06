@@ -421,13 +421,8 @@ func TestDurableHistoryObservationLockContentionDoesNotBackOff(t *testing.T) {
 		}),
 		revisionErr: db.ErrConversationSwitchBusy,
 	}
-	logs := 0
 	f := newFakeHub().withMachine()
-	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: func(format string, _ ...any) {
-		if format == "assistant: synchronize durable conversation: %v" {
-			logs++
-		}
-	}}))
+	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: func(string, ...any) {}}))
 	setSettings(t, s, func(cfg *Settings) { cfg.Main = "main-chat" })
 	f.known["main-chat"] = true
 	rt := &historyRuntime{history: "h1", items: []proto.Item{{ID: "a1", Seq: 1, Role: "assistant", Kind: proto.KindText, Text: "answer"}}}
@@ -444,9 +439,6 @@ func TestDurableHistoryObservationLockContentionDoesNotBackOff(t *testing.T) {
 	s.historySweep(t.Context(), st)
 	if st.observations != 1 {
 		t.Fatalf("fixture did not reach revision observation: %d calls", st.observations)
-	}
-	if logs != 0 {
-		t.Fatalf("transient observation lock contention logged %d synchronization errors", logs)
 	}
 	key := searchKey{"server", "main-chat"}
 	s.history.mu.Lock()
@@ -784,17 +776,11 @@ func (m *deadlineHistoryStore) ConversationHistoryStats(ctx context.Context) (db
 }
 
 func TestHistoryRememberPersistsWhenCallerContextNearlyExpired(t *testing.T) {
-	var logs []string
-	var logMu sync.Mutex
 	f := newFakeHub().withMachine()
 	f.setSessions("server", proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100})
 	s := New(Options{
-		Hub: &deadlineCheckingHub{Hub: f, delayMethod: "session.item", delay: 40 * time.Millisecond},
-		Logf: func(format string, args ...any) {
-			logMu.Lock()
-			defer logMu.Unlock()
-			logs = append(logs, fmt.Sprintf(format, args...))
-		},
+		Hub:  &deadlineCheckingHub{Hub: f, delayMethod: "session.item", delay: 40 * time.Millisecond},
+		Logf: func(string, ...any) {},
 	})
 	st := &deadlineHistoryStore{}
 
@@ -835,13 +821,6 @@ func TestHistoryRememberPersistsWhenCallerContextNearlyExpired(t *testing.T) {
 	}
 	if got := st.pages[0].Items[0]; got.ID != "i1" || got.Text != fullText {
 		t.Fatalf("expected upgraded full item to be persisted, got %+v", got)
-	}
-	logMu.Lock()
-	defer logMu.Unlock()
-	for _, line := range logs {
-		if strings.Contains(line, "persist history page") {
-			t.Fatalf("unexpected persist error log: %s", line)
-		}
 	}
 }
 

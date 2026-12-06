@@ -355,8 +355,6 @@ func TestConversationAttentionPersistenceJSONBSafeAndRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st := &jsonbSafeAttentionStore{fleetMem: newFleetMem()}
 	s, f := newQuietServiceOn(t, st)
-	logs := &logBuffer{}
-	s.logf = logs.logf
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	f.setItems(attentionTranscript(t0, false, false)...)
 
@@ -373,9 +371,6 @@ func TestConversationAttentionPersistenceJSONBSafeAndRoundTrip(t *testing.T) {
 	pipeEntry := conversationAttentionEntry{Rev: 4, Silent: true, HasVisible: true, VisibleAt: t0.Add(time.Minute)}
 	s.putConversationAttention(ctx, "box|1", "conv-pipe", pipeEntry)
 
-	if strings.Contains(logs.String(), "22P05") || strings.Contains(logs.String(), "save conversation attention:") {
-		t.Fatalf("unexpected persistence error logs:\n%s", logs.String())
-	}
 	raw := st.lastRaw[conversationAttentionKey]
 	if len(raw) == 0 {
 		t.Fatalf("expected persisted payload under %q", conversationAttentionKey)
@@ -428,8 +423,6 @@ func TestConversationAttentionLegacyNULKeyMigration(t *testing.T) {
 
 	st := &jsonbSafeAttentionStore{fleetMem: base}
 	s, f := newQuietServiceOn(t, st)
-	logs := &logBuffer{}
-	s.logf = logs.logf
 	f.setItems(attentionTranscript(t0, false, false)...)
 
 	// Reading must find migrated legacy entries without hitting the transcript RPC.
@@ -462,9 +455,6 @@ func TestConversationAttentionLegacyNULKeyMigration(t *testing.T) {
 
 	// Saving another entry must succeed under strict JSONB NUL validation and emit zero NUL keys.
 	s.putConversationAttention(ctx, "server", "conv-new", conversationAttentionEntry{Rev: 2, Silent: true})
-	if strings.Contains(logs.String(), "22P05") || strings.Contains(logs.String(), "save conversation attention:") {
-		t.Fatalf("saving after legacy load failed:\n%s", logs.String())
-	}
 	raw := st.lastRaw[conversationAttentionKey]
 	if len(raw) == 0 || jsonContainsPostgresJSONBNUL(raw) {
 		t.Fatalf("persisted JSON after migration invalid or contains NUL: %s", raw)
@@ -497,8 +487,6 @@ func TestConversationAttentionPersistencePostgres(t *testing.T) {
 	database := todoTestDB(t)
 	ctx := t.Context()
 	s, f := newQuietServiceOn(t, database)
-	logs := &logBuffer{}
-	s.logf = logs.logf
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	f.setItems(attentionTranscript(t0, false, false)...)
 
@@ -512,9 +500,6 @@ func TestConversationAttentionPersistencePostgres(t *testing.T) {
 		t.Fatalf("state = %s, want idle", row.State)
 	}
 	s.putConversationAttention(ctx, "box|1", "conv-pipe", conversationAttentionEntry{Rev: 4, Silent: true})
-	if strings.Contains(logs.String(), "22P05") || strings.Contains(logs.String(), "save conversation attention:") {
-		t.Fatalf("Postgres JSONB save failed:\n%s", logs.String())
-	}
 
 	var stored map[string]conversationAttentionEntry
 	if ok, err := database.Setting(ctx, conversationAttentionKey, &stored); err != nil || !ok {

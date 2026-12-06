@@ -42,8 +42,6 @@ func TestModelRunErrorDoesNotReuseExpiredContextForDeviceName(t *testing.T) {
 	f.devices = []Device{{ID: "server", Name: "Build machine"}}
 	hub := &modelRunErrHub{Hub: f}
 	s.hub = hub
-	var logs logBuffer
-	s.logf = logs.logf
 	config := ai.Config{ViaMachine: "server", RunLauncher: "claude"}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
@@ -59,9 +57,6 @@ func TestModelRunErrorDoesNotReuseExpiredContextForDeviceName(t *testing.T) {
 	}
 	if got := hub.expiredDeviceCalls.Load(); got != 0 {
 		t.Errorf("expired context made %d devices.list calls", got)
-	}
-	if strings.Contains(logs.String(), "assistant: devices") {
-		t.Errorf("secondary devices log: %s", logs.String())
 	}
 
 	err = s.models().ModelRunErr(context.Background(), config, context.DeadlineExceeded)

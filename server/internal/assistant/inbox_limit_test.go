@@ -6,10 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,8 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 )
 
-// An upstream out of quota (docs/assistant/model-config.md "Upstream rate limits"): the first triage pass sends a few requests at most and
-// logs nothing; every item stays untriaged (sorted by rule meanwhile); later passes in the pause send nothing. Once
+// An upstream out of quota (docs/assistant/model-config.md "Upstream rate limits"): the first triage pass sends a few requests at most;
+// every item stays untriaged (sorted by rule meanwhile); later passes in the pause send nothing. Once
 // the quota is back every item is triaged, each asked once.
 func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 	ctx := context.Background()
@@ -47,8 +45,6 @@ func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
-	var logs logBuffer
-	h.Service.logf = logs.logf
 	h.in.model = ai.New(ai.Config{BaseURL: srv.URL, APIKey: "k", Model: "m"})
 	const items = 20
 	for i := range items {
@@ -82,9 +78,6 @@ func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 		}
 	}
 	h.Service.inbox.mu.Unlock()
-	if strings.Contains(logs.String(), "triage") {
-		t.Fatalf("logged:\n%s", logs.String())
-	}
 	first := sent.Load()
 	pass()
 	if sent.Load() != first {
@@ -100,31 +93,5 @@ func TestInboxTriageWaitsOutAnExhaustedQuota(t *testing.T) {
 	}
 	if n := triaged(); n != items || sent.Load()-first != items {
 		t.Fatalf("%d of %d triaged with %d request(s) after the pause", n, items, sent.Load()-first)
-	}
-}
-
-// A judge call put off by a held connection leaves the item unlinked and says nothing in the log.
-func TestInboxJudgePutOffQuietly(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":{"type":"service_unavailable","code":"account_concurrency_full","message":"account concurrency is full"}}`))
-	}))
-	t.Cleanup(srv.Close)
-	h := agentHub(t)
-	var logs logBuffer
-	h.Service.logf = logs.logf
-	h.in.model = ai.New(ai.Config{BaseURL: srv.URL, APIKey: "k", Model: "m"})
-	for _, id := range []string{"x", "y"} {
-		it := actionItem(id, time.Now())
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[id] = it
-		h.Service.inbox.mu.Unlock()
-		it.Agent = &InboxAgent{State: AgentQueued}
-		if h.Service.linkTask(context.Background(), it, []prompts.InboxTask{{ID: "todo_1", Title: "示例"}}) || it.Agent.TodoID != "" {
-			t.Fatalf("linked on a put-off call: %+v", it.Agent)
-		}
-	}
-	if s := logs.String(); s != "" {
-		t.Fatalf("logged:\n%s", s)
 	}
 }

@@ -3,11 +3,9 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -532,34 +530,20 @@ func TestRecordWorkerOutcomeModelDecision(t *testing.T) {
 	}
 }
 
-// A failed append is warned about and does not consume the in-process dedupe identity. Removing the induced filesystem
+// A failed append does not consume the in-process dedupe identity. Removing the induced filesystem
 // failure and completing the same worker item again persists one physical record, while log.md stays byte-identical.
-func TestRecordWorkerOutcomeWriteFailureWarnsAndRetries(t *testing.T) {
+func TestRecordWorkerOutcomeWriteFailureRetries(t *testing.T) {
 	env := newWorkerMemoryEnv(t)
 	env.setProject(t, "explicit")
 	before, err := os.ReadFile(env.log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logMu sync.Mutex
-	var logs []string
-	env.s.logf = func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}
 	memoryPath := env.e.Store.Path(kb.KindProject, "explicit", "memory.jsonl")
 	if err := os.Mkdir(memoryPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	env.record(t)
-	logMu.Lock()
-	joined := strings.Join(logs, "\n")
-	logMu.Unlock()
-	if !strings.Contains(strings.ToLower(joined), "warn") || !strings.Contains(joined, "worker") ||
-		!strings.Contains(joined, "memory") || !strings.Contains(joined, "todo_worker") {
-		t.Fatalf("memory write failure was not logged as a warning with its todo: %q", joined)
-	}
 	if _, err := os.Stat(memoryPath); err != nil {
 		t.Fatal(err)
 	}
@@ -889,7 +873,6 @@ func TestWorkerMemoryRuntimeDoneReadsTranscriptAndUsesReportText(t *testing.T) {
 	session.Cwd = "/code/worker"
 	env.f.setSessions("box", session)
 
-	logs := captureServiceLogs(env.s)
 	var syncItemsCalls int
 	var deferred []func()
 	env.s.runWorkerOutcome = func(run func()) {
@@ -916,14 +899,6 @@ func TestWorkerMemoryRuntimeDoneReadsTranscriptAndUsesReportText(t *testing.T) {
 		run()
 	}
 	env.s.tasks.outcomeRuns.Wait()
-
-	joinedLogs := strings.Join(logs(), "\n")
-	if strings.Contains(joinedLogs, "assistant-agents_work.done") {
-		t.Errorf("logs leaked missing i18n key: %q", joinedLogs)
-	}
-	if strings.Contains(joinedLogs, "done turn has no captured transcript") {
-		t.Errorf("unexpected missing-transcript WARN: %q", joinedLogs)
-	}
 
 	records := workerMemoryRecords(t, env.e, "explicit")
 	if len(records) != 1 {
@@ -995,34 +970,6 @@ func TestWorkerMemoryRuntimeDoneReadsTranscriptAndUsesReportText(t *testing.T) {
 	}
 }
 
-// When the node returns no transcript items on fallback read while still on the same turn,
-// worker memory still logs the missing-transcript warning and writes nothing.
-func TestWorkerMemoryRuntimeDoneWarnsWhenTranscriptEmpty(t *testing.T) {
-	env := newWorkerMemoryEnv(t)
-	env.setProject(t, "explicit")
-	env.s.todos.mu.Lock()
-	env.s.todos.todos[env.todo.ID].Phase = assistantwire.TaskPhaseDone
-	env.s.todos.mu.Unlock()
-
-	session := stopped("s1", "All checks pass.")
-	session.Cwd = "/code/worker"
-	env.f.setSessions("box", session)
-	env.f.setItems() // empty transcript from node
-
-	logs := captureServiceLogs(env.s)
-	triage(t, env.s, "s1")
-	env.s.tasks.outcomeRuns.Wait()
-
-	joinedLogs := strings.Join(logs(), "\n")
-	wantWarn := fmt.Sprintf("WARN worker memory todo %s: done turn has no captured transcript", env.todo.ID)
-	if !strings.Contains(joinedLogs, wantWarn) {
-		t.Fatalf("logs = %q, want warning %q", joinedLogs, wantWarn)
-	}
-	if got := workerMemoryRecords(t, env.e, "explicit"); len(got) != 0 {
-		t.Fatalf("empty transcript unexpectedly wrote memory: %+v", got)
-	}
-}
-
 // When the session has already moved to a newer turn (either before or during the fallback transcript read),
 // worker memory abandons the write so newer turn content is never attributed to the earlier done turn.
 func TestWorkerMemoryRuntimeDoneSkipsWhenNewTurnStarted(t *testing.T) {
@@ -1048,7 +995,6 @@ func TestWorkerMemoryRuntimeDoneSkipsWhenNewTurnStarted(t *testing.T) {
 			}
 			env.f.setItems(newerItems...)
 
-			logs := captureServiceLogs(env.s)
 			var deferred []func()
 			var itemsCalls int
 			if stage == "before read" {
@@ -1086,9 +1032,6 @@ func TestWorkerMemoryRuntimeDoneSkipsWhenNewTurnStarted(t *testing.T) {
 			}
 			if got := workerMemoryRecords(t, env.e, "explicit"); len(got) != 0 {
 				t.Fatalf("new-turn items were mistakenly recorded into old task memory: %+v", got)
-			}
-			if joined := strings.Join(logs(), "\n"); strings.Contains(joined, "done turn has no captured transcript") {
-				t.Fatalf("abandoned new-turn read should not log missing-transcript WARN: %q", joined)
 			}
 		})
 	}

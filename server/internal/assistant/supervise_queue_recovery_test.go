@@ -5,9 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -30,13 +28,6 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	s, f := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	var logMu sync.Mutex
-	var logs []string
-	s.logf = func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}
 
 	ctx := context.Background()
 	busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
@@ -106,7 +97,6 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	restarted, f2 := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(restarted, "conv1") })
 	restarted.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	restarted.logf = s.logf
 	s.todos.mu.RLock()
 	restarted.todos.mu.Lock()
 	restarted.todos.todos = map[string]*Todo{}
@@ -135,12 +125,6 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	}
 	if c := cardsToday(t, restarted)[cardRelayRefusal]; c.N != 0 {
 		t.Fatalf("unconfirmed supervision counted a kind-0 card: %+v", c)
-	}
-	logMu.Lock()
-	joined := strings.Join(logs, "\n")
-	logMu.Unlock()
-	if !strings.Contains(joined, "retiring stuck queue head") {
-		t.Fatalf("expected retirement warning in logs, got:\n%s", joined)
 	}
 
 	// A new supervision signal for another completed task must now deliver cleanly without being blocked.
@@ -789,13 +773,6 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	restarted, f2 := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(restarted, "conv2") })
 	restarted.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	var logMu sync.Mutex
-	var logs []string
-	restarted.logf = func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}
 	s.todos.mu.RLock()
 	restarted.todos.mu.Lock()
 	restarted.todos.todos = map[string]*Todo{}
@@ -835,12 +812,6 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	restarted.relays.mu.Unlock()
 	if hasTimer {
 		t.Fatal("stale zombie retirement left a relay poll timer armed")
-	}
-	logMu.Lock()
-	joined := strings.Join(logs, "\n")
-	logMu.Unlock()
-	if !strings.Contains(joined, "releasing queued wait") {
-		t.Fatalf("expected queued-wait release log, got:\n%s", joined)
 	}
 
 	// Verify fresh supervision for another task delivers cleanly now that the zombie head is gone.

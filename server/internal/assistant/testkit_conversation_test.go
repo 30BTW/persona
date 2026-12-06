@@ -2000,17 +2000,6 @@ func (d *dispatchPolicyHarness) send(t *testing.T, from, to, args string) string
 	return res.Content[0].Text
 }
 
-// handoverLogs are the log lines about hand-over id.
-func (d *dispatchPolicyHarness) handoverLogs(id string) []string {
-	var out []string
-	for _, line := range strings.Split(d.log(), "\n") {
-		if strings.HasPrefix(line, "hand-over "+id+" ") {
-			out = append(out, line)
-		}
-	}
-	return out
-}
-
 // relayTries records the once_id of every assistant.send try into conversation to.
 // countingRelayStore wraps memStore to count PutSetting calls on relayKey and inspect its serialized size.
 type countingRelayStore struct {

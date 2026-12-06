@@ -416,7 +416,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 			return newTestService(t, f), f
 		}, map[string]any{"outcome": "unknown", "reason": "request timeout"}, 1, "failed", "feishu", "feishu api 503 unavailable"},
 		{"lark module off", func(t *testing.T) (*Service, *fakeHub) {
-			s, _ := serviceWithLarkOff(t)
+			s := serviceWithLarkOff(t)
 			f := s.hub.(*fakeHub)
 			f.withMachine()
 			prep(f)
