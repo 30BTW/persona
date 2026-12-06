@@ -283,10 +283,7 @@ func (n *Node) ternClaudeStatus(id, pane string, hasFile bool) string {
 // dialogs and the dialogs it recognises as blocked, any other as the turn being over (#17042); its plain screen text
 // is enough to read a dialog. botmux sessions have no screen of theirs to read.
 func restingClaude(a host.Agent, status string) bool {
-	if a.Agent != "claude" || a.PaneID == "" {
-		return false
-	}
-	if k := host.ParsePane(a.PaneID).Kind; k != host.Herdr && k != host.HerdrCore && k != host.Tern && k != host.Rex && k != host.Orca {
+	if a.Agent != "claude" || a.PaneID == "" || !screenPolledPane(a.PaneID) {
 		return false
 	}
 	return status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown

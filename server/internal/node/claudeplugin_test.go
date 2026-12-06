@@ -70,7 +70,8 @@ func TestClaudeConfigDirInUse(t *testing.T) {
 		}
 	}
 	procs := map[int]procEnv{}
-	inUse := claudeConfigDirInUse(home, func() map[int]procEnv { return procs })
+	answered := map[int]bool{}
+	inUse := claudeConfigDirInUse(home, func() map[int]procEnv { return procs }, func(pid int) bool { return answered[pid] })
 	if inUse(def) || inUse(profile) {
 		t.Fatal("in use with no Claude Code running")
 	}
@@ -79,5 +80,22 @@ func TestClaudeConfigDirInUse(t *testing.T) {
 	procs[12] = procEnv{Cmd: true, ConfigDir: filepath.Join(home, "x")} // a directory not managed here
 	if !inUse(def) || !inUse(profile) || inUse(idle) {
 		t.Fatalf("in use: default %v, profile %v, idle %v", inUse(def), inUse(profile), inUse(idle))
+	}
+
+	// #24553: a session whose question the node answers holds nothing back; one it cannot answer still does.
+	answered[11] = true
+	if inUse(profile) {
+		t.Fatal("the profile's only session is answered by the node, yet the install waits")
+	}
+	procs[13] = procEnv{Cmd: true, ConfigDir: profile} // another session there, in a terminal the node does not drive
+	if !inUse(profile) {
+		t.Fatal("a session the node cannot answer no longer holds the install back")
+	}
+	answered[13] = true
+	if inUse(profile) || !inUse(def) {
+		t.Fatalf("all answered: profile %v; default (not answered) %v", inUse(profile), inUse(def))
+	}
+	if !claudeConfigDirInUse(home, func() map[int]procEnv { return procs }, nil)(profile) {
+		t.Fatal("without the node every session holds the install back")
 	}
 }

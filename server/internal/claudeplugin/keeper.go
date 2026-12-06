@@ -96,6 +96,20 @@ func (k *Keeper) Subscribe(f func(proto.ClaudePlugin)) func() {
 	}
 }
 
+// PluginID is the id of the plugin this build carries ("" when it carries none).
+func (k *Keeper) PluginID() string {
+	if k.m.Bundle == nil {
+		return ""
+	}
+	return k.m.Bundle.ID()
+}
+
+// Owns is the manager's Owns: whether the plugin id that a session of config directory dir is asked to turn on is
+// this build's own, installed from the node's own folder.
+func (k *Keeper) Owns(ctx context.Context, id, dir string) (bool, string) {
+	return k.m.Owns(ctx, id, dir)
+}
+
 // Wake asks for a check now.
 func (k *Keeper) Wake() {
 	select {

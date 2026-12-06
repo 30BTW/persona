@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -66,6 +67,9 @@ type Manager struct {
 	// to turn a plugin installed since it started on, a question only a person can answer, and the session waits on it
 	// (#24458). Updates of an installed plugin and an install someone asks for go ahead.
 	InUse func(dir string) bool
+
+	// mu keeps this process's checks and Owns apart (FindClaude may change Dirs); the lock file keeps processes apart.
+	mu sync.Mutex
 }
 
 func (m *Manager) logf(format string, args ...any) {
@@ -90,6 +94,8 @@ func (m *Manager) Do(ctx context.Context, op Op) (proto.ClaudePlugin, error) {
 	if err := os.MkdirAll(m.DataDir, 0o755); err != nil {
 		return proto.ClaudePlugin{State: proto.ClaudePluginError, Error: err.Error()}, err
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	unlock, err := lockFile(filepath.Join(m.DataDir, lockName))
 	if err != nil {
 		return proto.ClaudePlugin{State: proto.ClaudePluginError, Error: err.Error()}, err

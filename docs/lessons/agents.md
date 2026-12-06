@@ -857,9 +857,20 @@ Measured with `claude plugin … --json` in throwaway `CLAUDE_CONFIG_DIR`s while
   session's first turn is joined silently. No user-scope setting turns the question off.
 - Once the node kept the plugin in every Claude launcher's config directory too (#22142), its next hourly check
   installed the plugin for the first time in directories with sessions open, and each of them showed the question; the
-  owner saw Agents held by it. The node now installs into a directory only at a check when no Claude Code process runs
-  with it (#24458,
-  `docs/operations/link.md` "Claude Code plugin").
+  owner saw Agents held by it. The node holds a first install back while a Claude Code process runs with the directory
+  (#24458) and answers the question itself, with "Turn it on", in the terminals it drives (#24553,
+  `docs/operations/link.md` "Claude Code plugin"). A directory that always has a session open would otherwise never get
+  the plugin, and `persona-link plugin install` asks every open session there whatever the keeper waits for.
+- Answering a question Claude Code marks as one only a person may answer is worth it for Persona's own plugin and
+  nothing else, so each condition is checked against the screen and the CLI, never inferred: the question's words and
+  its plugin id (a question about several plugins, or one that updates another along with it, is a different question
+  and is left alone), the pane being one the node lists in an engine whose screens it reads, and
+  `claude plugin list --json` plus `claude plugin marketplace list --json` showing that plugin on at the bundled
+  version from the node's own folder, whose files are compared with the bundle. The screen is read again right before
+  the key goes, so a dialog that changed in between is not answered.
+- The free-text field trap: the question picker's parser reads the choice above "Chat about this" as
+  AskUserQuestion's free-text field with typed text in it (`screen.typedOption`), so "Turn it on" arrives as
+  `Kind: type_something, Text: "Turn it on"` rather than as its label. Matching on the label alone never fired.
 
 ## A plugin update reaches only sessions that start again; the inbox can lose a message silently (2026-11-22)
 

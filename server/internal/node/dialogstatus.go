@@ -108,6 +108,7 @@ func (n *Node) readDialog(pane string, p *paneDialog) {
 	cancel()
 	head := ""
 	if err == nil {
+		n.seePluginAsk(p.session, pane, text) // "Turn on the plugin …?" for this build's plugin (claudeplugin_ask.go)
 		if p.report.State == dialogwire.OSC7501Blocked &&
 			(p.report.Kind == dialogwire.OSC7501Permission || p.report.Kind == dialogwire.OSC7501Question) {
 			if dialog := screen.ParseDialog(text); dialog != nil && len(dialog.Options) > 0 {

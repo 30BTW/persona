@@ -240,6 +240,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			if head := n.claudeDialogOn(id, a, resting); head != "" {
 				s.Status, s.AttentionReason = proto.StatusBlocked, head
 			}
+		} else if s.Status == proto.StatusBlocked && !onList[id] && !n.isDriving(id) {
+			n.lookForPluginAsk(id, a) // the read above skips it: only for "Turn on the plugin …?" (claudeplugin_ask.go)
 		}
 		// An allow its Claude did not take: the dialog it left holds the terminal, whatever herdr says (allowwatch.go).
 		if head := n.allowDialog(id); head != "" && !onList[id] && !n.isDriving(id) {
