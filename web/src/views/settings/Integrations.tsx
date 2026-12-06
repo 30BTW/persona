@@ -889,7 +889,7 @@ function IntegrationsForManager({
         !loaded && items.length === 0 ? (
           <Group anchor="integrations">
             <div className="px-2 py-1">
-              <ListError text={t("settings-integrations.projection_load_error", { error: catalogError })} onRetry={retryCatalog} />
+              <ListError text={t("settings-integrations.projection_load_failed")} original={catalogError} onRetry={retryCatalog} />
             </div>
           </Group>
         ) : (

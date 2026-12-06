@@ -646,7 +646,9 @@ describe("Integrations server catalog", () => {
     await flush();
     expect(host.querySelector("[data-integrations-empty]")).toBeNull();
     const alert = host.querySelector('[data-settings-group="integrations"] [role="alert"]')!;
-    expect(alert).not.toBeNull();
+    // the plain words in the red line, the error as it came folded under Original (#24539)
+    expect(alert.textContent).toBe(t("settings-integrations.projection_load_failed"));
+    expect(host.textContent).not.toContain("temporarily unavailable");
     failed = false;
     await act(async () => alert.parentElement?.querySelector("button")?.click());
     await flush();

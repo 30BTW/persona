@@ -947,13 +947,10 @@ type AgentsBlockProps = { workspaceActions?: WorkspaceTreeActions; reg: RegFn; h
  *  status for now, saying why with Retry (TodosUnread); a later read that answers brings it back. */
 const useTodosUnread = () => useStore((s) => s.todosError !== null && s.todos.length === 0);
 
-/** A failed read of the Agents list, the complete one's or the paged one's (audit item 4): the same words either way. */
-const agentsReadFailed = (error: string) => t("sidebar.agents_read_failed", { error });
-
 /** By to-do while its to-dos cannot be read: why the list is by status instead, and Retry. */
 function TodosUnread() {
   const error = useStore((s) => s.todosError) ?? "";
-  return <ListError text={t("sidebar.todos_read_failed", { error })} onRetry={() => void refreshTodos()} />;
+  return <ListError text={t("sidebar.todos_read_failed")} original={error || undefined} onRetry={() => void refreshTodos()} />;
 }
 
 let highlightsUnsupported = false;
@@ -1157,7 +1154,7 @@ function HighlightsAgentsBlock({
           <Collapse open={!folded} sidebarFold unclipped>
             <div inert={folded || undefined}>
               {error ? (
-                <ListError text={agentsReadFailed(error.message)} onRetry={error.chunk ? reloadPage : retry} />
+                <ListError text={t("sidebar.agents_read_failed")} original={error.message} onRetry={error.chunk ? reloadPage : retry} />
               ) : mod ? (
                 <mod.HighlightsList
                   groupsRef={groupsRef}
@@ -1625,7 +1622,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       </Section>}
       <PagedSessionList root={runtimeAgents} path={RUNTIME_AGENTS_PATH} identity={runtimeIdentity} compare={runtimeOrder} removeIdentity={runtimeRemoval} parentOf={sideFold ? undefined : runtimeParentIdentity} excludeIdentities={inFlightLaunchIds} event="sessions_list" grouping={pagedGrouping}
         activeAt={runtimeActiveAt} needsYou={rowNeedsYou} isOpen={(s) => activeKey === `s:${s.machine_id}/${s.session_id}`}
-        catalog={catalog} justFinished={justFinished} placeOf={runtimePlace} failureText={agentsReadFailed} holdCounts={holdCounts}
+        catalog={catalog} justFinished={justFinished} placeOf={runtimePlace} holdCounts={holdCounts}
         machineOrder={machineOrder} label={(dimension, id) => dimension === "machine" ? machineWithHub(id, machines) : id}
         renderRow={(s, within, group) => {
           const k = `s:${s.machine_id}/${s.session_id}`;
@@ -1956,11 +1953,11 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // Keep showing progress until the grouping inputs and session list are ready. On an older hub the socket's rows
   // can already be shown while the first GET /sessions is still in flight (#2812).
   const listNote = snapshot ? null : hubUnreachable ? <p className="px-2 py-1 text-xs leading-normal text-ink-3">{t("sidebar.agents_offline")}</p>
-    : !loaded && listError ? <ListError text={agentsReadFailed(listError)} onRetry={retryFullAgentSessions} />
+    : !loaded && listError ? <ListError text={t("sidebar.agents_read_failed")} original={listError} onRetry={retryFullAgentSessions} />
     : shownGrouping === "repo" && !chatList && agentRepos.error ? (
       agentRepos.error.chunk
         ? <ListError text={t("pageboundary.chunk_title")} action={t("pageboundary.reload")} onRetry={reloadPage} />
-        : <ListError text={agentsReadFailed(agentRepos.error.message)} onRetry={agentRepos.retry} />
+        : <ListError text={t("sidebar.agents_read_failed")} original={agentRepos.error.message} onRetry={agentRepos.retry} />
     )
     : todosPending || todoTreePending || (shownGrouping === "repo" && !chatList && !agentRepos.mod) || chatRowsPending || (!loaded && every.length === 0) ? <ListLoading />
     : null;

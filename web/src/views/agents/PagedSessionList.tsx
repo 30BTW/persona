@@ -78,9 +78,6 @@ export interface PagedSessionListProps<T> {
    *  complete list does, with no value pill or search field of its own. A search lists its matches flat. `label` names
    *  the dimension. */
   grouping?: PagedGrouping<T>;
-  /** The words a failed read of the list's rows or groups is said in, given its reason (the reason alone by default): the
-   *  sidebar's says it could not read the Agents list, as its complete list does. */
-  failureText?: (reason: string) => string;
   /** The hub's counts of this list's scope as the page shows them, given rows read in that scope: the sidebar's leaves
    *  out of Unread an agent seen on this page that those rows, and so the counts read with them, still have Unread
    *  (lib/seen-outbox.ts heldCounts). The chips' numbers and By state's sections follow it. */
@@ -129,8 +126,6 @@ const browseBy = (stored: string | null, personal: boolean): GroupDimension | ""
 /** A counts query in a stable key order, so the same scope reached through different filters compares equal. */
 const countsQuery = (filters: ListFilters) => filterQuery(filters);
 
-const sameText = (reason: string) => reason;
-
 export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   for (let p = el?.parentElement; p; p = p.parentElement) {
     if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p;
@@ -138,7 +133,7 @@ export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, parentOf, excludeIdentities, grouping, failureText = sameText, holdCounts }: PagedSessionListProps<T>) {
+export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, parentOf, excludeIdentities, grouping, holdCounts }: PagedSessionListProps<T>) {
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
   // the sidebar's groupings take ⌘K's words (#6589); every other list its own field's, once typing pauses
@@ -617,7 +612,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
             renderRow={renderRow} groupName={groupName} groupLead={groupLead} groupTip={groupTip} machineName={machineName} open={openPlace} foldScope={grouping?.foldScope} heldSeen={heldSeen} placeOf={placeOf} justFinished={justFinished} chipless={chipless} byComputer={byComputer} machineOrder={machineOrder} />
         </Suspense>}
         {!displayGroups && !grouped.error && loadingLine}
-        {grouped.error && <ListError text={failureText(grouped.error)} onRetry={grouped.retry} />}
+        {grouped.error && <ListError text={t("sidebar.agents_read_failed")} original={grouped.error} onRetry={grouped.retry} />}
         {displayGroups && !displayGroups.length && !grouped.error && <p className="px-2 py-2 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
       </>}
       {!sections && <><div ref={container} data-virtual-sessions className="relative" style={{ height: totalSize }}>
@@ -633,7 +628,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
       </div>
       {/* a background refresh moves nothing: only a first read or a page someone asked for says Loading (#9215) */}
       {page.loading && (!page.loaded || page.loadingMore) && loadingLine}
-      {page.error && <ListError text={failureText(page.error)} onRetry={() => void list.retry().catch(() => {})} />}
+      {page.error && <ListError text={t("sidebar.agents_read_failed")} original={page.error} onRetry={() => void list.retry().catch(() => {})} />}
       {page.loaded && !page.loading && !page.error && !pageRows.length && <p className="px-2 py-2 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
       {hasMore && !page.loadingMore && !page.error && <ShowMoreRow label={t("paged-agents.more")} onClick={() => void list.more().catch(() => {})} />}
       </>}

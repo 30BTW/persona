@@ -308,7 +308,7 @@ export function HighlightsList({
       )}
 
       {!loading && !data && error && (
-        <ListError text={t("sidebar.agents_read_failed", { error })} onRetry={() => load(true)} />
+        <ListError text={t("sidebar.agents_read_failed")} original={error} onRetry={() => load(true)} />
       )}
 
       {!loading && data && rawGroups.length === 0 && (

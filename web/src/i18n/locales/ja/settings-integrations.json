@@ -45,6 +45,7 @@
   "browse_market_compact": "マーケット",
   "list_partial_error": "一部の連携を読み込めませんでした：{error}",
   "projection_load_error": "連携を読み込めませんでした：{error}",
+  "projection_load_failed": "連携を読み込めませんでした。",
   "projection_temporarily_unavailable": "このアシスタントは一時的に利用できません。",
   "projection_detail_error": "この連携を読み込めませんでした：{error}",
   "projection_section_error": "この設定を読み込めませんでした。",

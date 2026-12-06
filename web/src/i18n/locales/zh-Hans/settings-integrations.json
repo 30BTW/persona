@@ -45,6 +45,7 @@
   "browse_market_compact": "市场",
   "list_partial_error": "部分集成未能加载：{error}",
   "projection_load_error": "无法加载集成：{error}",
+  "projection_load_failed": "无法加载集成。",
   "projection_temporarily_unavailable": "此助手暂时不可用。",
   "projection_detail_error": "无法加载此集成：{error}",
   "projection_section_error": "无法加载这些设置。",

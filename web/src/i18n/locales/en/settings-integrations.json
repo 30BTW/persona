@@ -47,6 +47,7 @@
   "browse_market_compact": "Marketplace",
   "list_partial_error": "Some integrations couldn't be loaded: {error}",
   "projection_load_error": "Couldn't load integrations: {error}",
+  "projection_load_failed": "Couldn't load integrations.",
   "projection_temporarily_unavailable": "This assistant is temporarily unavailable.",
   "projection_detail_error": "Couldn't load this integration: {error}",
   "projection_section_error": "Couldn't load these settings.",

@@ -80,13 +80,13 @@ function ActivityReader({ cardID, currentCards, onOpenCard }: {
       <Button disabled={state.loading || state.loadingMore} onClick={() => void model.refresh()}>{word("show_latest")}</Button>
     </div>}
     {(!started || state.loading) && <Loading label={word("loading")} />}
-    {state.error && <ListError text={state.error} onRetry={() => void model.refresh()} />}
+    {state.error && <ListError text={word("load_failed")} original={state.error} onRetry={() => void model.refresh()} />}
     {started && !state.loading && !state.error && !state.entries.length && <p className="rounded-control bg-inset px-3 py-4 text-sm text-ink-2">{word("empty")}</p>}
     <ol className="min-w-0 divide-y divide-line">
       {state.entries.map((entry) => <ActivityEntry key={entry.revision} entry={entry} detail={state.details.get(entry.revision)} now={now} refreshing={state.loading} allChanges={Boolean(cardID)} cards={cards} onOpenCard={onOpenCard}
         onExpand={() => void model.detail(entry.revision)} onMore={() => void model.moreDetails(entry.revision)} />)}
     </ol>
-    {state.moreError && <ListError text={state.moreError} onRetry={() => void model.more()} />}
+    {state.moreError && <ListError text={word("load_more_failed")} original={state.moreError} onRetry={() => void model.more()} />}
     {state.nextCursor && <Button disabled={state.loading || state.loadingMore} busy={state.loadingMore} onClick={() => void model.more()}>{word("load_more")}</Button>}
     {state.retentionLimit > 0 && <p className="text-xs text-ink-3" data-activity-retention>{word("retention", { count: state.retentionLimit })}</p>}
   </section>;
@@ -130,7 +130,7 @@ function ActivityEntry({ entry, detail, now, refreshing, allChanges, cards, onOp
     {expanded && <div id={id} className="min-w-0 space-y-3 border-l border-line pl-3">
       {allChanges && <p className="text-xs font-medium text-ink-2">{word("all_changes")}</p>}
       {detail?.loading && <Loading label={word("loading_details")} />}
-      {detail?.error && <ListError text={detail.error} onRetry={detail.changes.length ? onMore : onExpand} />}
+      {detail?.error && <ListError text={word("details_failed")} original={detail.error} onRetry={detail.changes.length ? onMore : onExpand} />}
       {detail && <ol className="min-w-0 space-y-3">{detail.changes.map((change, index) => <ChangeRow key={`${change.kind}:${change.id ?? ""}:${index}`} change={change} cards={cards} onOpenCard={onOpenCard} />)}</ol>}
       {detail?.nextOffset !== undefined && <Button disabled={detail.loading} busy={detail.loading} onClick={onMore}>{word("more_details", { count: Math.max(0, detail.total - detail.changes.length) })}</Button>}
     </div>}

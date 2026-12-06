@@ -514,7 +514,11 @@ describe("a list by group whose first read fails", () => {
     await settle();
     expect(host.querySelector('[role="status"]')).toBeNull();
     const alerts = [...host.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
-    expect(alerts).toEqual(["HTTP 500"]);
+    // the plain words in the red line, the error as it came under Original (#24539)
+    expect(alerts).toEqual([t("sidebar.agents_read_failed")]);
+    const original = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes(t("ui-disclosure.raw")))!;
+    await act(async () => original.click());
+    expect(host.querySelector("pre")?.textContent).toBe("HTTP 500");
     vi.mocked(api).mockImplementation(answer);
     const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === t("sidebar.retry"))!;
     await act(async () => retry.click());

@@ -82,6 +82,13 @@ const flush = async () => {
 const checked = () => checkedGrouping(host);
 const agentsBlock = () => host.querySelector<HTMLElement>("[data-sidebar-agents]")!;
 const alerts = () => [...agentsBlock().querySelectorAll('[role="alert"]')].map((el) => el.textContent);
+/** The errors as they came, folded under "Original" beside Retry (#24539): every fold opened, their texts. */
+const originals = async () => {
+  for (const fold of agentsBlock().querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')) {
+    if (fold.textContent?.includes(t("ui-disclosure.raw"))) await act(async () => fold.click());
+  }
+  return [...agentsBlock().querySelectorAll("pre")].map((el) => el.textContent ?? "");
+};
 const retryButton = () => [...agentsBlock().querySelectorAll("button")].find((b) => b.textContent === t("sidebar.retry"));
 const render = async () => {
   act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
@@ -145,8 +152,10 @@ describe("the complete Agents list's read fails (audit item 4)", () => {
     await render();
     expect(getState().pins.sessions).toEqual(["mac/s1"]);
     const [said] = alerts();
-    expect(said).toContain(t("sidebar.agents_read_failed", { error: "" }).replace(/[:：]\s*$/, ""));
-    expect(said).toMatch(/500/);
+    expect(said).toContain(t("sidebar.agents_read_failed"));
+    // the plain words in the red line, the error as it came under Original
+    expect(said).not.toMatch(/500/);
+    expect((await originals()).join(" ")).toMatch(/500/);
     expect(agentsBlock().textContent).not.toContain(t("sidebar.loading"));
     sessions = () => json({ sessions: [agent], total: 1, has_more: false, revision: "r1" });
     await act(async () => retryButton()!.click());
@@ -167,8 +176,9 @@ describe("By to-do whose to-dos cannot be read (audit item 27)", () => {
     expect(await checked()).toBe("按状态");
     expect(localStorage.getItem("persona.agentGrouping")).toBeNull();
     const [said] = alerts();
-    expect(said).toContain(t("sidebar.todos_read_failed", { error: "" }).replace(/[:：]\s*$/, ""));
-    expect(said).toMatch(/500/);
+    expect(said).toContain(t("sidebar.todos_read_failed"));
+    expect(said).not.toMatch(/500/);
+    expect((await originals()).join(" ")).toMatch(/500/);
     expect(agentsBlock().textContent).toContain("改发布脚本");
     expect(agentsBlock().textContent).not.toContain("没挂待办的");
     todos = () => json({ todos: [todo] });
@@ -185,7 +195,7 @@ describe("By to-do whose to-dos cannot be read (audit item 27)", () => {
     await render();
     expect(host.querySelector("[data-paged-sessions]")).toBeNull();
     expect(await checked()).toBe("按状态");
-    expect(alerts().some((a) => a?.includes(t("sidebar.todos_read_failed", { error: "" }).replace(/[:：]\s*$/, "")))).toBe(true);
+    expect(alerts().some((a) => a?.includes(t("sidebar.todos_read_failed")))).toBe(true);
   });
 });
 
@@ -223,8 +233,9 @@ describe("the paged Agents list's read fails (audit item 4)", () => {
     expect(host.querySelector("[data-paged-sessions]")).not.toBeNull();
     const said = alerts();
     expect(said.length).toBeGreaterThan(0);
-    for (const a of said) expect(a).toContain(t("sidebar.agents_read_failed", { error: "" }).replace(/[:：]\s*$/, ""));
-    expect(said.some((a) => /500/.test(a ?? ""))).toBe(true);
+    for (const a of said) expect(a).toContain(t("sidebar.agents_read_failed"));
+    expect(said.some((a) => /500/.test(a ?? ""))).toBe(false);
+    expect((await originals()).some((o) => /500/.test(o))).toBe(true);
     const readsBeforeRetry = countReads();
     unavailable = false;
     await act(async () => retryButton()!.click());
