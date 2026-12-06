@@ -879,6 +879,9 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 		return fmt.Errorf("%s: %w", m.name(), errOffline)
 	default:
 	}
+	if method == devicewire.ProjectionMethod && !slices.Contains(info.Capabilities, devicewire.ProjectionCapability) {
+		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "sharing.node_outdated")}
+	}
 	if method == "node.configure" {
 		params = m.withClaudeDirs(ctx, params)
 	}
@@ -984,6 +987,19 @@ var firstWait = 20 * time.Second
 
 // firstTried: the first try to connect ended, one way or the other.
 func (m *Machine) firstTried() { m.firstOnce.Do(func() { close(m.first) }) }
+
+// firstDone reports whether the machine has finished its first connection try (or has no initial wait channel).
+func (m *Machine) firstDone() bool {
+	if m.first == nil {
+		return true
+	}
+	select {
+	case <-m.first:
+		return true
+	default:
+		return false
+	}
+}
 
 // waitFirst waits, for a call made before the machine's first try to connect ended, until it did (true: there is a
 // connection now), at most firstWait.

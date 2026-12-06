@@ -108,6 +108,9 @@ func (d *Devices) shareCatalog(w http.ResponseWriter, r *http.Request) error {
 		if snap.Machine != r.PathValue("mid") || snap.Session != r.PathValue("sid") || !ownerMatches(devicewire.CallerOf(r.Context()), snap.Owner) {
 			return shareMissing()
 		}
+		if d.isAssistantSession(snap.Machine, snap.Session) {
+			return shareFail("source_unsupported")
+		}
 		if _, err := d.requireAuthority(r.Context(), snap.Owner); err != nil {
 			return err
 		}
@@ -180,6 +183,9 @@ func (d *Devices) sharePreviewRead(w http.ResponseWriter, r *http.Request) error
 		if v.Snapshot.Machine != r.PathValue("mid") || v.Snapshot.Session != r.PathValue("sid") {
 			return shareMissing()
 		}
+		if d.isAssistantSession(v.Snapshot.Machine, v.Snapshot.Session) {
+			return shareFail("source_unsupported")
+		}
 		if _, err := d.requireAuthority(r.Context(), v.Snapshot.Owner); err != nil {
 			return err
 		}
@@ -247,10 +253,16 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			futureOwner, err = ownedShareTransaction(r.Context(), t, req.Machine, req.Session)
-			if err == nil && futureOwner != v.Snapshot.Owner {
+			if err != nil {
+				return err
+			}
+			if d.isAssistantSession(req.Machine, req.Session) {
+				return shareFail("source_unsupported")
+			}
+			if futureOwner != v.Snapshot.Owner {
 				return shareFail("snapshot_changed")
 			}
-			return err
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -286,6 +298,9 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 		owner, err := ownedShareTransaction(r.Context(), t, req.Machine, req.Session)
 		if err != nil {
 			return err
+		}
+		if d.isAssistantSession(req.Machine, req.Session) {
+			return shareFail("source_unsupported")
 		}
 		if owner != v.Snapshot.Owner {
 			return shareFail("snapshot_changed")
@@ -401,12 +416,21 @@ func (d *Devices) shareGet(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		_, err = d.requireAuthority(r.Context(), s.Owner)
 		var reason any
-		if err != nil {
-			reason = "authority_unavailable"
+		canWiden := s.Meta.Status == "active"
+		if d.isAssistantSession(s.Owner.Machine, s.Owner.SessionID) {
+			canWiden = false
+			reason = "source_unsupported"
+		} else if _, err = d.requireAuthority(r.Context(), s.Owner); err != nil {
+			canWiden = false
+			var f shareFault
+			if errors.As(err, &f) {
+				reason = f.code
+			} else {
+				reason = "authority_unavailable"
+			}
 		}
-		body = map[string]any{"share": s.Meta, "can_widen": err == nil && s.Meta.Status == "active", "reason": reason}
+		body = map[string]any{"share": s.Meta, "can_widen": canWiden, "reason": reason}
 		return nil
 	})
 	if err != nil {
@@ -471,6 +495,9 @@ func (d *Devices) sharePatch(w http.ResponseWriter, r *http.Request) error {
 			if s.Meta.Status != "active" {
 				return shareMissing()
 			}
+			if d.isAssistantSession(s.Owner.Machine, s.Owner.SessionID) {
+				return shareFail("source_unsupported")
+			}
 			if req.Revision != s.Meta.Revision || (req.ContentVersion != 0 && req.ContentVersion != s.Meta.ContentVersion) {
 				return shareFail("revision_conflict")
 			}
@@ -509,6 +536,9 @@ func (d *Devices) sharePatch(w http.ResponseWriter, r *http.Request) error {
 		}
 		if s.Meta.Status != "active" {
 			return shareMissing()
+		}
+		if d.isAssistantSession(s.Owner.Machine, s.Owner.SessionID) {
+			return shareFail("source_unsupported")
 		}
 		if req.Revision != s.Meta.Revision || (req.ContentVersion != 0 && req.ContentVersion != s.Meta.ContentVersion) {
 			return shareFail("revision_conflict")
@@ -669,6 +699,9 @@ func (d *Devices) shareReadPublic(w http.ResponseWriter, r *http.Request) error 
 			return shareMissing()
 		}
 		if _, err = d.requireAuthority(r.Context(), s.Owner); err != nil {
+			return shareMissing()
+		}
+		if d.isAssistantSession(s.Owner.Machine, s.Owner.SessionID) {
 			return shareMissing()
 		}
 		page, next, err := sharePage(t, r, "public:"+row.Hash, s.Meta.ID, shareVersion(s), sharePublic(s.Messages, s.Meta.Tools, "public:"+s.Meta.ID))
@@ -841,9 +874,15 @@ type shareInspection struct {
 func (d *Devices) shareInspect(w http.ResponseWriter, r *http.Request) error {
 	c := devicewire.CallerOf(r.Context())
 	machine, session := r.PathValue("mid"), r.PathValue("sid")
+	if d.isDerivedMachine(machine) {
+		return shareFail("mesh_machine_unsupported")
+	}
 	a, ok := d.currentShareAuthority(machine)
 	if !ok || a.Issuer != c.Issuer || devicewire.ShareAuthorityOf(r.Context()) != a {
 		return shareFail("authority_unavailable")
+	}
+	if d.isAssistantSession(machine, session) {
+		return shareFail("source_unsupported")
 	}
 	owner, err := d.shareDB().SessionShareOwner(r.Context(), machine, session)
 	if err != nil {
@@ -909,8 +948,24 @@ func (d *Devices) shareAttribute(w http.ResponseWriter, r *http.Request) error {
 	if snap.Version != req.Version || snap.Machine != r.PathValue("mid") || snap.Session != r.PathValue("sid") || inspection.Admin != string(c.CredentialID) {
 		return shareFail("inspection_changed")
 	}
+	if d.isDerivedMachine(snap.Machine) {
+		return shareFail("mesh_machine_unsupported")
+	}
+	if d.isAssistantSession(snap.Machine, snap.Session) {
+		return shareFail("source_unsupported")
+	}
 	p, err := d.projectShare(r.Context(), snap.Owner, &snap.Projection.Frontier)
-	if err != nil || shareValueHash(p) != shareValueHash(snap.Projection) {
+	if err != nil {
+		var f shareFault
+		if errors.As(err, &f) {
+			switch f.code {
+			case "source_unsupported", "source_incomplete", "source_limit", proto.CodeNodeOutdated, devicewire.CodeMachineOffline, "mesh_machine_unsupported", "manager_unsupported", "authority_unavailable":
+				return err
+			}
+		}
+		return shareFail("inspection_changed")
+	}
+	if shareValueHash(p) != shareValueHash(snap.Projection) {
 		return shareFail("inspection_changed")
 	}
 	o := snap.Owner

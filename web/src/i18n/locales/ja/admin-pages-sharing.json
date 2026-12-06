@@ -84,7 +84,7 @@
   "inspect_expired": "プレビューの期限が切れました。再プレビューしてから確定してください",
   "inspect_already_owned_title": "すでに帰属済みです",
   "inspect_already_owned_body": "このセッションはすでに「{owner}」に帰属しています。既存の所有権は変更できません。",
-  "inspect_incomplete_warning": "このソースは不完全なため、完全な記録が確認できるまで帰属できません。",
+  "inspect_incomplete_warning": "この種類の会話は共有できません。",
   "inspect_preview_heading": "編集済みプレビュー",
   "inspect_preview_empty": "プレビューに表示できるメッセージがありません。",
   "inspect_role_user": "あなた",

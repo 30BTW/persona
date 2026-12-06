@@ -14,7 +14,7 @@ import { SharingModel } from "./model";
 import type { PublicMessage, Selection } from "./types";
 
 const label = (key: string, params?: Record<string, string | number>) => t(`agent-sharing.${key}`, params);
-const reasons = new Set(["ownership_unbound", "owner_enrollment_required", "not_owner", "source_unsupported", "source_incomplete", "source_limit", "authority_unavailable", "manager_unsupported", "public_origin_unavailable", "scope_changed", "lost"]);
+const reasons = new Set(["ownership_unbound", "owner_enrollment_required", "not_owner", "source_unsupported", "source_incomplete", "source_limit", "node_outdated", "machine_offline", "mesh_machine_unsupported", "authority_unavailable", "manager_unsupported", "public_origin_unavailable", "scope_changed", "lost"]);
 const GUIDANCE_KEYS = {
   ownership_unbound: {
     title: "ownership_unbound_title",

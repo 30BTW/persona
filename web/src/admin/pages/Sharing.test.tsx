@@ -7,7 +7,9 @@ vi.hoisted(() => {
   window.matchMedia ??= ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
 });
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
+import { initI18n } from "../../i18n";
 import { setCsrf, setTransport } from "../api";
+import { adminCatalog } from "../catalog";
 import { share } from "../store";
 import type { AdminMachine, AdminOwnerOverviewResponse, AdminSessionsResponse, OwnershipInspection } from "../types";
 import { Sharing } from "./Sharing";
@@ -315,10 +317,10 @@ describe("Sharing Admin page", () => {
     await act(async () => root.render(<Sharing />));
     await flush();
 
-    // 1. 409 source_incomplete during inspection blocks claiming and explains why.
+    // 1. 409 source_incomplete during inspection blocks claiming with plain-language message.
     await act(async () => findButton(host, "查看并认领")!.click());
     await flush();
-    expect(dialog()!.textContent).toContain("不完整");
+    expect(dialog()!.textContent).toContain("这类会话不支持分享");
 
     // 2. Retry succeeds, then POST returns 409 inspection_changed (stale preview).
     inspectMode = "ok";
@@ -358,5 +360,74 @@ describe("Sharing Admin page", () => {
     expect(host.textContent).toContain("书房 NAS");
     expect(findButton(host, "新建所有者")).toBeUndefined();
     expect(findButton(host, "查看并认领")).toBeUndefined();
+  });
+
+  it.each([
+    {
+      lang: "zh-Hans",
+      reviewBtn: "查看并认领",
+      retryBtn: "重新预览",
+      unsupported: "这类会话不支持分享",
+      outdated: "这台电脑上的 Persona 需要更新",
+      offline: "电脑当前不可用",
+      mesh: "通过其他 hub 连接的电脑暂不支持分享",
+    },
+    {
+      lang: "en",
+      reviewBtn: "Review & claim",
+      retryBtn: "Re-inspect",
+      unsupported: "This kind of conversation can't be shared",
+      outdated: "Persona on this computer needs an update",
+      offline: "This computer is currently unavailable",
+      mesh: "connected through another hub",
+    },
+    {
+      lang: "ja",
+      reviewBtn: "プレビューして帰属",
+      retryBtn: "再プレビュー",
+      unsupported: "この種類の会話は共有できません",
+      outdated: "このコンピューターの Persona の更新が必要です",
+      offline: "コンピューターは現在利用できません",
+      mesh: "別のハブ経由で接続されたコンピューター",
+    },
+  ])("shows plain-language claim preview errors for every failure class in $lang", async ({ lang, reviewBtn, retryBtn, unsupported, outdated, offline, mesh }) => {
+    await initI18n(lang, adminCatalog);
+    try {
+      let failure: { status: number; code: string } = { status: 409, code: "source_unsupported" };
+      setTransport(async (url) => {
+        if (url === "/api/v1/admin/owner-subjects/overview") return new Response(JSON.stringify(SAMPLE_OVERVIEW), { status: 200 });
+        if (url === "/api/v1/admin/machines") return new Response(JSON.stringify({ machines: SAMPLE_MACHINES, tls: false, restart: { required: false, reasons: [] } }), { status: 200 });
+        if (url.startsWith("/api/v1/admin/sessions?machine_id=workstation")) return new Response(JSON.stringify(SAMPLE_SESSIONS), { status: 200 });
+        if (url === "/api/v1/admin/sessions/workstation/sess-legacy/ownership-inspection") {
+          return new Response(JSON.stringify({ code: failure.code, error: "generic raw error" }), { status: failure.status });
+        }
+        return new Response("{}", { status: 200 });
+      });
+
+      history.replaceState(null, "", "/admin/sharing?tab=claim");
+      await act(async () => root.render(<Sharing />));
+      await flush();
+
+      const steps: Array<{ status: number; code: string; want: string }> = [
+        { status: 409, code: "source_unsupported", want: unsupported },
+        { status: 409, code: "source_incomplete", want: unsupported },
+        { status: 409, code: "node_outdated", want: outdated },
+        { status: 503, code: "machine_offline", want: offline },
+        { status: 409, code: "mesh_machine_unsupported", want: mesh },
+      ];
+      failure = { status: steps[0].status, code: steps[0].code };
+      await act(async () => findButton(host, reviewBtn)!.click());
+      await flush();
+      expect(dialog()!.textContent).toContain(steps[0].want);
+
+      for (const next of steps.slice(1)) {
+        failure = { status: next.status, code: next.code };
+        await act(async () => findButton(dialog()!, retryBtn)!.click());
+        await flush();
+        expect(dialog()!.textContent).toContain(next.want);
+      }
+    } finally {
+      await initI18n("zh-Hans", adminCatalog);
+    }
   });
 });

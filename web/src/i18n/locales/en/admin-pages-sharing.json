@@ -85,7 +85,7 @@
   "inspect_expired": "Preview expired — refresh before confirming",
   "inspect_already_owned_title": "Already attributed",
   "inspect_already_owned_body": "This session already belongs to \"{owner}\". Existing session ownership cannot be changed.",
-  "inspect_incomplete_warning": "This source is incomplete and cannot be claimed until its complete transcript can be verified.",
+  "inspect_incomplete_warning": "This kind of conversation can't be shared.",
   "inspect_preview_heading": "Sanitized preview",
   "inspect_preview_empty": "This session has no selectable messages in the preview.",
   "inspect_role_user": "You",

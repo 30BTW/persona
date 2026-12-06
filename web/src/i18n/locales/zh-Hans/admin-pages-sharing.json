@@ -84,7 +84,7 @@
   "inspect_expired": "预览已过期，请重新预览后再确认",
   "inspect_already_owned_title": "此会话已有所有者",
   "inspect_already_owned_body": "此会话已归属给「{owner}」。会话归属确定后不可更改。",
-  "inspect_incomplete_warning": "此会话来源记录不完整，无法在核验完整前认领。",
+  "inspect_incomplete_warning": "这类会话不支持分享。",
   "inspect_preview_heading": "脱敏预览内容",
   "inspect_preview_empty": "此预览中没有可展示的消息。",
   "inspect_role_user": "你",

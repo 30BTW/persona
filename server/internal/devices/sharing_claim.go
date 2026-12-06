@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type shareClaimInspection struct {
@@ -83,6 +84,9 @@ func (d *Devices) canClaimSession(ctx context.Context, machine, session string) 
 	if store == nil || c.Kind != devicewire.CallerKindDevice || c.Issuer == "" || c.OwnerSubject == "" || c.BindingRevision < 1 || c.AdmissionID == "" {
 		return devicewire.ShareAuthority{}, false
 	}
+	if d.isAssistantSession(machine, session) || d.isDerivedMachine(machine) {
+		return devicewire.ShareAuthority{}, false
+	}
 	owner, err := store.SessionShareOwner(ctx, machine, session)
 	if err != nil || owner != nil {
 		return devicewire.ShareAuthority{}, false
@@ -119,6 +123,12 @@ func (d *Devices) claimCandidateContext(ctx context.Context, machine, session st
 	}
 	if cand == nil || cand.Issuer != c.Issuer || cand.CandidateSubject != c.OwnerSubject {
 		return db.SessionShareClaimCandidate{}, devicewire.ShareAuthority{}, shareMissing()
+	}
+	if d.isAssistantSession(machine, session) {
+		return db.SessionShareClaimCandidate{}, devicewire.ShareAuthority{}, shareFail("source_unsupported")
+	}
+	if d.isDerivedMachine(machine) {
+		return db.SessionShareClaimCandidate{}, devicewire.ShareAuthority{}, shareFail("mesh_machine_unsupported")
 	}
 	a, ok := d.currentShareAuthority(machine)
 	if !ok || a.Issuer != cand.Issuer || a.Generation != cand.Generation {
@@ -257,8 +267,11 @@ func (d *Devices) shareClaimConfirm(w http.ResponseWriter, r *http.Request) erro
 	p, err := d.projectShare(r.Context(), snap.Owner, &snap.Projection.Frontier)
 	if err != nil {
 		var f shareFault
-		if errors.As(err, &f) && f.code == "source_changed" {
-			return err
+		if errors.As(err, &f) {
+			switch f.code {
+			case "source_changed", "source_unsupported", "source_incomplete", "source_limit", proto.CodeNodeOutdated, devicewire.CodeMachineOffline, "mesh_machine_unsupported", "manager_unsupported", "authority_unavailable":
+				return err
+			}
 		}
 		return shareFail("inspection_changed")
 	}

@@ -269,4 +269,73 @@ describe("sharing uses the frozen HTTP contract", () => {
       await initI18n("zh-Hans");
     }
   });
+
+  it.each([
+    {
+      lang: "zh-Hans",
+      newBtn: "新建链接",
+      unsupported: "这类会话不支持分享",
+      outdated: "这台电脑上的 Persona 需要更新",
+      offline: "电脑当前不可用",
+      mesh: "通过其他 hub 连接的电脑暂不支持分享",
+    },
+    {
+      lang: "en",
+      newBtn: "New link",
+      unsupported: "This kind of conversation can't be shared",
+      outdated: "Persona on this computer needs an update",
+      offline: "This computer is currently unavailable",
+      mesh: "connected through another hub",
+    },
+    {
+      lang: "ja",
+      newBtn: "新しいリンク",
+      unsupported: "この種類の会話は共有できません",
+      outdated: "このコンピューターの Persona の更新が必要です",
+      offline: "コンピューターは現在利用できません",
+      mesh: "別のハブ経由で接続されたコンピューター",
+    },
+  ])("maps unshareable, outdated node, offline computer, and mesh-carried computer failures in $lang", async ({ lang, newBtn, unsupported, outdated, offline, mesh }) => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n(lang);
+    try {
+      expect(sharingError("source_unsupported")).toContain(unsupported);
+      expect(sharingError("source_incomplete")).toContain(unsupported);
+      expect(sharingError("node_outdated")).toContain(outdated);
+      expect(sharingError("machine_offline")).toContain(offline);
+      expect(sharingError("mesh_machine_unsupported")).toContain(mesh);
+
+      const sess = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+      for (const [reason, expected] of [
+        ["source_unsupported", unsupported],
+        ["source_incomplete", unsupported],
+        ["node_outdated", outdated],
+        ["machine_offline", offline],
+        ["mesh_machine_unsupported", mesh],
+      ] as const) {
+        vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (url) => {
+          if (String(url).includes("share-catalog")) {
+            return response({ can_share: false, reason, can_include_future: false, messages: [] });
+          }
+          return response({ shares: [] });
+        }));
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        try {
+          await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+          for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+          const btn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === newBtn)!;
+          await act(async () => btn.click());
+          for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+          expect(document.body.textContent).toContain(expected);
+        } finally {
+          await act(async () => root.unmount());
+          host.remove();
+        }
+      }
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
 });

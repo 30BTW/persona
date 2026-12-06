@@ -11,17 +11,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -62,6 +68,24 @@ func shareReport(w http.ResponseWriter, a devicewire.ShareAuthority) {
 		x.SetShareAuthority(a)
 	}
 }
+func shareErrorKey(code string) string {
+	switch code {
+	case "owner_enrollment_required":
+		return "sharing.enrollment_required"
+	case "source_unsupported", "source_incomplete":
+		return "sharing.source_unsupported"
+	case proto.CodeNodeOutdated:
+		return "sharing.node_outdated"
+	case devicewire.CodeMachineOffline:
+		return "sharing.machine_offline"
+	case "mesh_machine_unsupported":
+		return "sharing.mesh_machine_unsupported"
+	case "not_found":
+		return "sharing.not_found"
+	default:
+		return "sharing.unavailable"
+	}
+}
 func shareError(w http.ResponseWriter, err error) {
 	var f shareFault
 	if !errors.As(err, &f) {
@@ -69,7 +93,7 @@ func shareError(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(f.status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"code": f.code, "error": i18n.Localize(i18n.Err("sharing.unavailable"), i18n.En)})
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": f.code, "error": i18n.Localize(i18n.Err(shareErrorKey(f.code)), i18n.En)})
 }
 
 type shareSnapshot struct {
@@ -158,7 +182,45 @@ func (d *Devices) sharingOrigin() (string, []byte) {
 	defer d.mu.Unlock()
 	return d.cfg.SharePublicOrigin, append([]byte(nil), d.cfg.ShareRoutingHandle...)
 }
+func (d *Devices) isDerivedMachine(machine string) bool {
+	m := d.machineByID(machine)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	derived := m.derived
+	m.mu.Unlock()
+	return derived || m.cfg.Kind == kindHub
+}
+
+func isMeetingRoomShareCwd(cwd string) bool {
+	if cwd == "" {
+		return false
+	}
+	clean := path.Clean(strings.ReplaceAll(cwd, "\\", "/"))
+	if path.Base(path.Dir(clean)) != "guest-meeting" {
+		return false
+	}
+	name := path.Base(clean)
+	return name != "" && name != "." && name != "/"
+}
+
+// isAssistantSession reports whether (machine, session) is known to be an
+// assistant conversation (main, direction/space, meeting, or ordinary
+// assistant chat). Agent sharing refuses these fail-closed until a dedicated
+// assistant-conversation sharing pipeline exists.
+func (d *Devices) isAssistantSession(machine, session string) bool {
+	s, ok := d.Session(machine, session)
+	if !ok {
+		return false
+	}
+	return s.Assistant || (s.PaneID == "" && (identity.IsAssistantDir(s.Cwd) || s.Origin == "meeting" || isMeetingRoomShareCwd(s.Cwd)))
+}
+
 func (d *Devices) requireAuthority(ctx context.Context, o db.SessionShareOwnership) (devicewire.ShareAuthority, error) {
+	if d.isDerivedMachine(o.Machine) {
+		return devicewire.ShareAuthority{}, shareFail("mesh_machine_unsupported")
+	}
 	a, ok := d.currentShareAuthority(o.Machine)
 	if !ok || a.Issuer != o.Issuer || a.Generation != o.Generation {
 		return a, shareFail("authority_unavailable")
@@ -197,32 +259,90 @@ func checkedShareOwner(ctx context.Context, o *db.SessionShareOwnership, err err
 	}
 	return *o, nil
 }
+func classifyShareProjectionReason(reason string) error {
+	switch reason {
+	case "source_unsupported", "source_incomplete", "source_limit", "source_changed":
+		return shareFail(reason)
+	case "branch_changed":
+		return shareFail("source_changed")
+	default:
+		return shareFail("source_unsupported")
+	}
+}
+
+func classifyShareProjectionCallErr(m *Machine, err error) error {
+	var coded *rpc.Error
+	hasRPC := errors.As(err, &coded)
+	switch {
+	case isOffline(err), restartingError(err),
+		errors.Is(err, rpc.ErrClosed), errors.Is(err, rpc.ErrDropped), errors.Is(err, rpc.ErrSuspended),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
+	case hasRPC && (coded.Code == devicewire.CodeMachineOffline ||
+		coded.Code == devicewire.CodeDeadline ||
+		coded.Code == devicewire.CodeNodeClosed ||
+		coded.Code == devicewire.CodeNodeReconnecting ||
+		coded.Code == "node_unreachable" ||
+		coded.Code == "no_device" ||
+		coded.Message == context.DeadlineExceeded.Error() ||
+		coded.Message == apierr.ErrOffline.Error() ||
+		coded.Message == apierr.ErrReconnecting.Error() ||
+		coded.Message == rpc.ErrSuspended.Error()):
+		return shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
+	case hasRPC && (coded.Code == proto.CodeNodeOutdated ||
+		coded.Code == "method_not_found" ||
+		strings.Contains(strings.ToLower(coded.Message), "unknown method")):
+		if m != nil {
+			m.mu.Lock()
+			info := m.info
+			m.mu.Unlock()
+			if compatOf(info).Incompatible == incompatibleNodeNew {
+				return shareFail("manager_unsupported")
+			}
+		}
+		return shareFail(proto.CodeNodeOutdated)
+	case errors.Is(err, rpc.ErrMessageTooLarge):
+		return shareFail("source_limit")
+	default:
+		return shareFail("source_unsupported")
+	}
+}
+
 func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
 	if _, err := d.requireAuthority(ctx, o); err != nil {
 		return devicewire.ShareProjection{}, err
 	}
+	if d.isAssistantSession(o.Machine, o.SessionID) {
+		return devicewire.ShareProjection{}, shareFail("source_unsupported")
+	}
 	m := d.machineByID(o.Machine)
 	if m == nil {
-		return devicewire.ShareProjection{}, shareFail("authority_unavailable")
+		return devicewire.ShareProjection{}, shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
+	}
+	if !m.reachable() && m.firstDone() {
+		return devicewire.ShareProjection{}, shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
 	}
 	m.mu.Lock()
-	caps := append([]string(nil), m.info.Capabilities...)
+	peer := m.peer
+	info := m.info
 	m.mu.Unlock()
-	capable := false
-	for _, c := range caps {
-		if c == devicewire.ProjectionCapability {
-			capable = true
+	if peer != nil {
+		if c := compatOf(info); c.Incompatible == incompatibleNodeNew {
+			return devicewire.ShareProjection{}, shareFail("manager_unsupported")
+		} else if c.Incompatible == incompatibleNodeOld {
+			return devicewire.ShareProjection{}, shareFail(proto.CodeNodeOutdated)
 		}
-	}
-	if !capable {
-		return devicewire.ShareProjection{}, shareFail("source_unsupported")
+		if !slices.Contains(info.Capabilities, devicewire.ProjectionCapability) {
+			return devicewire.ShareProjection{}, shareFail(proto.CodeNodeOutdated)
+		}
 	}
 	var p devicewire.ShareProjection
 	if err := m.call(ctx, devicewire.ProjectionMethod, devicewire.ShareProjectionRequest{Inspect: o.Subject == "", SessionID: wireids.SessionID(o.SessionID), Incarnation: o.Incarnation, Previous: previous}, &p); err != nil {
-		return p, shareFail("authority_unavailable")
+		return p, classifyShareProjectionCallErr(m, err)
 	}
 	if !p.Complete {
-		return p, shareFail(p.Reason)
+		return p, classifyShareProjectionReason(p.Reason)
 	}
 	receipts, err := d.shareDB().ShareSubmissions(ctx, o.Machine, o.SessionID, p.Frontier.Incarnation)
 	if err != nil {
@@ -258,7 +378,19 @@ func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, 
 func (d *Devices) newSnapshot(ctx context.Context, machine, session string) (shareSnapshot, error) {
 	o, err := d.owned(ctx, machine, session)
 	if err != nil {
+		var f shareFault
+		if errors.As(err, &f) && f.code == "ownership_unbound" {
+			if d.isAssistantSession(machine, session) {
+				return shareSnapshot{}, shareFail("source_unsupported")
+			}
+			if d.isDerivedMachine(machine) {
+				return shareSnapshot{}, shareFail("mesh_machine_unsupported")
+			}
+		}
 		return shareSnapshot{}, err
+	}
+	if d.isAssistantSession(machine, session) {
+		return shareSnapshot{}, shareFail("source_unsupported")
 	}
 	a, err := d.requireAuthority(ctx, o)
 	if err != nil {
@@ -527,6 +659,9 @@ func (d *Devices) preparePreview(ctx context.Context, t *db.ShareTx, p sharePoli
 		if snap.Version != p.SnapshotVersion || snap.Machine != machine || snap.Session != session {
 			return sharePreview{}, shareFail("snapshot_changed")
 		}
+		if !ownerMatches(devicewire.CallerOf(ctx), snap.Owner) {
+			return sharePreview{}, shareMissing()
+		}
 		messages, err = selectShare(snap.Projection.Messages, *p.Selection)
 		if err != nil {
 			return sharePreview{}, err
@@ -534,6 +669,9 @@ func (d *Devices) preparePreview(ctx context.Context, t *db.ShareTx, p sharePoli
 	} else {
 		snap = shareSnapshot{Machine: machine, Session: session, Owner: sealed.Owner, Authority: sealed.Authority}
 		messages = append([]devicewire.ShareProjectionMessage(nil), sealed.Messages...)
+	}
+	if d.isAssistantSession(machine, session) {
+		return sharePreview{}, shareFail("source_unsupported")
 	}
 	if _, err = d.requireAuthority(ctx, snap.Owner); err != nil {
 		return sharePreview{}, err

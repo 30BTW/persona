@@ -7,7 +7,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -99,6 +101,19 @@ func (n *Node) creationResultWithTodo(s *proto.Session, err error, resume, creat
 	return out, nil
 }
 
+func (n *Node) isAssistantShareSession(sessionID, runtimeTranscript, path string) bool {
+	if n.isAssistantSession(sessionID) || n.ownedAssistantSource(sessionID) {
+		return true
+	}
+	if runtimeTranscript != "" && (n.isAssistantSession(runtimeTranscript) || n.ownedAssistantSource(runtimeTranscript)) {
+		return true
+	}
+	if s, _, ok := n.runtimes.rowOf(sessionID); ok && (s.Assistant || identity.IsAssistantDir(s.Cwd)) {
+		return true
+	}
+	return path != "" && compat.IsAssistantTranscript(path)
+}
+
 func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (devicewire.ShareProjection, error) {
 	var p devicewire.ShareProjectionRequest
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -108,8 +123,11 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 		return devicewire.ShareProjection{Reason: reason, Messages: []devicewire.ShareProjectionMessage{}}, nil
 	}
 	sessionID := string(p.SessionID)
-	_, codex := n.codexSource(sessionID)
 	runtimeTranscript := n.runtimes.transcriptOf(sessionID)
+	if n.isAssistantShareSession(sessionID, runtimeTranscript, "") {
+		return deny("source_unsupported")
+	}
+	_, codex := n.codexSource(sessionID)
 	if p.Incarnation == "" || (!validID(sessionID) && !codex && runtimeTranscript == "") {
 		return deny("source_unsupported")
 	}
@@ -125,6 +143,9 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 	path := n.transcriptPath(sessionID)
 	if path == "" {
 		return deny("source_incomplete")
+	}
+	if n.isAssistantShareSession(sessionID, runtimeTranscript, path) {
+		return deny("source_unsupported")
 	}
 	return transcript.CaptureShareProjection(ctx, path, p.Incarnation, p.Previous)
 }

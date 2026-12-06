@@ -152,7 +152,7 @@ export class SharingModel {
           this.state.publicURL = result.public_url; this.state.target = result.share; this.state.stage = "created"; this.invalidate();
         } catch (e) {
           this.invalidate();
-          if (e instanceof ShareError && ["public_origin_unavailable", "revision_conflict", "owner_enrollment_required", "not_owner", "scope_changed"].includes(e.code)) throw e;
+          if (e instanceof ShareError && ["public_origin_unavailable", "revision_conflict", "owner_enrollment_required", "not_owner", "scope_changed", "source_unsupported", "source_incomplete", "source_limit", "node_outdated", "machine_offline", "mesh_machine_unsupported", "manager_unsupported"].includes(e.code)) throw e;
           throw new ShareError("lost");
         }
       } else {
