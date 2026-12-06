@@ -39,8 +39,9 @@ import (
 // What agy keeps of a conversation, under <agy data>/brain/<conversation>/.system_generated/:
 //
 //	tasks/task-N.log     the task's output as its pseudo-terminal wrote it, a prompt last and no newline after it
-//	messages/<id>.json   messages to the conversation: "Task id \"<conversation>/task-N\" finished with result: ..."
-//	                     from <conversation>/task-N when a task ends, a notice from "system" when a restart stopped them
+//	messages/<id>.json   messages to the conversation: "Task id \"<conversation>/task-N\" finished with result: ..." or
+//	                     "... was canceled with result: ..." from <conversation>/task-N when a task ends, a notice from
+//	                     "system" when a restart stopped them
 //	logs/transcript.jsonl the step that started a task ("... background task with task id: <conversation>/task-N",
 //	                     then "Task Description: <command>")
 
@@ -732,7 +733,8 @@ type agyMessageNote struct {
 }
 
 // readAgyMessage reads one message file of conversation: the task whose end it reports (from <conversation>/task-N,
-// "Task id … finished"), or the time of a restart notice (from system, "… stopped due to server restart").
+// "Task id … finished" or "Task id … was canceled"), or the time of a restart notice (from system,
+// "… stopped due to server restart").
 func readAgyMessage(path, conversation string) (m agyMessageNote) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -745,7 +747,7 @@ func readAgyMessage(path, conversation string) (m agyMessageNote) {
 	sender := agyMsgField(head, "sender")
 	content := agyMsgField(head, "content")
 	switch {
-	case strings.HasPrefix(sender, conversation+"/") && strings.HasPrefix(content, "Task id ") && strings.Contains(content, " finished"):
+	case strings.HasPrefix(sender, conversation+"/") && agyTaskEndedContent(content):
 		if task := strings.TrimPrefix(sender, conversation+"/"); agyTaskRe.MatchString(task) {
 			m.task = task
 		}
@@ -755,6 +757,18 @@ func readAgyMessage(path, conversation string) (m agyMessageNote) {
 		}
 	}
 	return m
+}
+
+// agyTaskEndedContent reports whether a task message's content announces that the task has ended (finished or
+// canceled). Only the first line is checked so command output after a newline cannot match.
+func agyTaskEndedContent(content string) bool {
+	if !strings.HasPrefix(content, "Task id ") {
+		return false
+	}
+	line, _, _ := strings.Cut(content, "\n")
+	return strings.Contains(line, " finished") ||
+		strings.Contains(line, " was canceled") ||
+		strings.Contains(line, " was cancelled")
 }
 
 // agyMsgField is a string field of a message file's first bytes, read up to the cut when the file is longer: its

@@ -169,6 +169,27 @@ func TestAgyTaskThatIsNotRunningIsNoCard(t *testing.T) {
 			t.Fatalf("an ended task asked: %+v", got)
 		}
 	})
+	t.Run("canceled", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestSignIn)
+		fx.message(t, "c1.json", map[string]any{"id": "c1", "recipient": agyTestID, "sender": agyTestID + "/task-7",
+			"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+			"content":   "Task id \"" + agyTestID + "/task-7\" was canceled with result:\nTool execution was canceled\n"})
+		if got := fx.waiting(t, time.Now(), false); len(got) != 0 {
+			t.Fatalf("a canceled task asked: %+v", got)
+		}
+		if cards := fx.n.commandInputCards(context.Background()); len(cards) != 0 {
+			t.Fatalf("a canceled task produced cards: %+v", cards)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestSignIn)
+		fx.message(t, "c2.json", map[string]any{"id": "c2", "recipient": agyTestID, "sender": agyTestID + "/task-7",
+			"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+			"content":   "Task id \"" + agyTestID + "/task-7\" was cancelled with result:\nTool execution was cancelled\n"})
+		if got := fx.waiting(t, time.Now(), false); len(got) != 0 {
+			t.Fatalf("a cancelled task asked: %+v", got)
+		}
+	})
 	t.Run("restarted", func(t *testing.T) {
 		fx := newAgyInputFixture(t, agyTestSignIn)
 		fx.message(t, "r1.json", map[string]any{"id": "r1", "recipient": agyTestID, "sender": "system",
@@ -445,13 +466,23 @@ func TestReadAgyMessage(t *testing.T) {
 	if m := readAgyMessage(ended, agyTestID); m.task != "task-52" || !m.restart.IsZero() {
 		t.Fatalf("end: %+v", m)
 	}
+	canceled := write("c1.json", `{"id":"c1", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-53", "priority":"MESSAGE_PRIORITY_HIGH", "content":"Task id \"`+agyTestID+`/task-53\" was canceled with result:\nTool execution was canceled\n"}`)
+	if m := readAgyMessage(canceled, agyTestID); m.task != "task-53" || !m.restart.IsZero() {
+		t.Fatalf("canceled: %+v", m)
+	}
+	cancelled := write("c2.json", `{"id":"c2", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-54", "priority":"MESSAGE_PRIORITY_HIGH", "content":"Task id \"`+agyTestID+`/task-54\" was cancelled with result:\nTool execution was cancelled\n"}`)
+	if m := readAgyMessage(cancelled, agyTestID); m.task != "task-54" || !m.restart.IsZero() {
+		t.Fatalf("cancelled: %+v", m)
+	}
 	restart := write("r.json", `{"id":"r", "recipient":"`+agyTestID+`", "sender":"system", "timestamp":"2026-11-24T06:15:30.537038Z", "content":"[Notice] All your subagents and background tasks have been stopped due to server restart."}`)
 	if m := readAgyMessage(restart, agyTestID); m.task != "" || !m.restart.Equal(time.Date(2026, 11, 24, 6, 15, 30, 537038000, time.UTC)) {
 		t.Fatalf("restart: %+v", m)
 	}
 	user := write("u.json", `{"id":"u", "recipient":"`+agyTestID+`", "sender":"user", "content":"Task id is what?"}`)
 	other := write("o.json", `{"id":"o", "recipient":"`+agyTestID+`", "sender":"`+agyOtherTestID+`/task-1", "content":"Task id \"x\" finished"}`)
-	for _, p := range []string{user, other} {
+	otherCanceled := write("oc.json", `{"id":"oc", "recipient":"`+agyTestID+`", "sender":"`+agyOtherTestID+`/task-2", "content":"Task id \"x\" was canceled with result:\nTool execution was canceled"}`)
+	stillRunning := write("s.json", `{"id":"s", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-55", "content":"Task id \"`+agyTestID+`/task-55\" is still running:\nprevious step was canceled"}`)
+	for _, p := range []string{user, other, otherCanceled, stillRunning} {
 		if m := readAgyMessage(p, agyTestID); m.task != "" || !m.restart.IsZero() {
 			t.Fatalf("%s: %+v", p, m)
 		}
