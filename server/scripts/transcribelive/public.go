@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,7 +22,7 @@ import (
 // and resampled to 16 kHz, and its Praat TextGrid in the long text format with one interval tier per speaker (as
 // AliMeeting and AISHELL-4 ship them). Each non-empty interval is a line said by its tier's speaker, in lang ("en…":
 // English, else Chinese). With minutes > 0 the meeting is cut to its first minutes, keeping the lines that end by
-// then. It returns the lines and the seconds of audio.
+// then. Quiet audio is raised (louder). It returns the lines and the seconds of audio.
 func importPublic(wavPath, gridPath, lang string, minutes float64, out string) ([]line, float64, error) {
 	wb, err := os.ReadFile(wavPath)
 	if err != nil {
@@ -55,6 +57,10 @@ func importPublic(wavPath, gridPath, lang string, minutes float64, out string) (
 	}
 	if len(lines) == 0 {
 		return nil, 0, errors.New("no line in the meeting's span")
+	}
+	pcm, gain := louder(pcm)
+	if gain > 1 {
+		log.Printf("raised %.1f times", gain)
 	}
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return nil, 0, err
@@ -110,6 +116,31 @@ func wavFirstChannel16k(b []byte) ([]byte, error) {
 		mono = append(mono, data[p], data[p+1])
 	}
 	return to16k(mono, rate), nil
+}
+
+// fullGain caps how much louder makes a recording, so that a near-silent one is not made all noise.
+const fullGain = 16
+
+// louder raises PCM16 whose loudest sample is under half of full scale to it, at most fullGain times, as a phone's
+// automatic gain would: a far-field channel of a meeting corpus is often far quieter than a phone on the table. It
+// returns the audio and the gain (1: unchanged).
+func louder(pcm []byte) ([]byte, float64) {
+	peak := 0
+	for p := 0; p+1 < len(pcm); p += 2 {
+		v := int(int16(binary.LittleEndian.Uint16(pcm[p:])))
+		peak = max(peak, v, -v)
+	}
+	const half = 1 << 14
+	if peak == 0 || peak >= half {
+		return pcm, 1
+	}
+	gain := min(float64(half)/float64(peak), fullGain)
+	out := make([]byte, len(pcm))
+	for p := 0; p+1 < len(pcm); p += 2 {
+		v := float64(int16(binary.LittleEndian.Uint16(pcm[p:]))) * gain
+		binary.LittleEndian.PutUint16(out[p:], uint16(int16(max(-32768, min(32767, math.Round(v))))))
+	}
+	return out, gain
 }
 
 // parseTextGrid reads a Praat TextGrid in the long text format: every non-empty interval of an interval tier is a

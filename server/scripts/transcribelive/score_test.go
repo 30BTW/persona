@@ -556,7 +556,7 @@ func TestRunAudioSocketRaceAndDuplicateReady(t *testing.T) {
 		Title: "Race Test",
 		Lines: []line{{Voice: "F", Lang: "en", Text: "hello", Start: 0, End: 0.1}},
 	}
-	report, _ := run(c, &m, make([]byte, 3200), "en-US", "listener", kbDir, outDir, false)
+	report, _ := run(c, &m, make([]byte, 3200), "en-US", "listener", hubFiles{c: c, kbDir: kbDir}, outDir, false, false)
 	<-wsDone
 
 	liveLines, ok := report["live_lines"].([]map[string]any)

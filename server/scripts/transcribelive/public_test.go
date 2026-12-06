@@ -124,6 +124,29 @@ func samples(pcm []byte) []int16 {
 	return out
 }
 
+// Quiet audio is raised to half of full scale, at most fullGain times; audio already that loud, or silent, is kept.
+func TestLouder(t *testing.T) {
+	pcm16 := func(v ...int16) []byte {
+		b := make([]byte, 2*len(v))
+		for i, x := range v {
+			binary.LittleEndian.PutUint16(b[2*i:], uint16(x))
+		}
+		return b
+	}
+	got, gain := louder(pcm16(1024, -2048, 0))
+	if gain != 8 || !slices.Equal(samples(got), []int16{8192, -16384, 0}) {
+		t.Fatalf("raised %v x%v", samples(got), gain)
+	}
+	if got, gain := louder(pcm16(1, -1)); gain != fullGain || !slices.Equal(samples(got), []int16{16, -16}) {
+		t.Fatalf("capped %v x%v", samples(got), gain)
+	}
+	for _, in := range [][]byte{pcm16(20000, 3), pcm16(0, 0), nil} {
+		if got, gain := louder(in); gain != 1 || !slices.Equal(got, in) {
+			t.Fatalf("kept %v: %v x%v", samples(in), samples(got), gain)
+		}
+	}
+}
+
 func TestWavFirstChannel16k(t *testing.T) {
 	pcm, err := wavFirstChannel16k(wav(2, 16000, 16, [][]int16{{1, 100}, {2, 200}, {-3, 300}}))
 	if err != nil || !slices.Equal(samples(pcm), []int16{1, 2, -3}) {
@@ -141,7 +164,8 @@ func TestWavFirstChannel16k(t *testing.T) {
 	}
 }
 
-// An import writes what a run reuses: the audio to the minutes asked for, and the lines that end by then.
+// An import writes what a run reuses: the audio to the minutes asked for, raised when quiet, and the lines that end
+// by then.
 func TestImportPublic(t *testing.T) {
 	dir := t.TempDir()
 	frames := make([][]int16, 6*16000)
@@ -161,7 +185,7 @@ func TestImportPublic(t *testing.T) {
 		t.Fatalf("import: %+v %.2f s (%v)", lines, sec, err)
 	}
 	pcm, err := os.ReadFile(filepath.Join(out, "meeting.pcm"))
-	if err != nil || len(pcm) != 4*32000 || samples(pcm)[999] != 999 {
+	if err != nil || len(pcm) != 4*32000 || samples(pcm)[999] != 999*fullGain { // quiet: raised
 		t.Fatalf("meeting.pcm: %d bytes (%v)", len(pcm), err)
 	}
 	sb, err := os.ReadFile(filepath.Join(out, "script.json"))
