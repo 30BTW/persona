@@ -147,6 +147,11 @@ func TestLauncherListCacheServesStaleWhileRefreshing(t *testing.T) {
 }
 
 func TestLauncherBackgroundRefreshReadsFreshDevices(t *testing.T) {
+	t.Run("request-memo", func(t *testing.T) { testLauncherBackgroundRefreshReadsFreshDevices(t, false) })
+	t.Run("cached-devices", func(t *testing.T) { testLauncherBackgroundRefreshReadsFreshDevices(t, true) })
+}
+
+func testLauncherBackgroundRefreshReadsFreshDevices(t *testing.T, cached bool) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.devices = []Device{{ID: "server"}}
@@ -155,6 +160,9 @@ func TestLauncherBackgroundRefreshReadsFreshDevices(t *testing.T) {
 		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
+		if cached {
+			ctx = withCachedDevices(ctx)
+		}
 		ctx = withRequestDeviceMemo(ctx)
 		if d, ok := s.device(ctx, "server"); !ok || d.Online {
 			t.Fatalf("request device = %+v, found = %v, want offline server", d, ok)

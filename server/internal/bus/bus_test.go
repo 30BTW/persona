@@ -1,11 +1,9 @@
 package bus
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 // A WebSocket carries the rpc protocol both ways, one line per message, large lines included.
@@ -119,41 +118,7 @@ func TestKeepaliveDropsOnlyAfterConsecutiveMissedPongs(t *testing.T) {
 	})
 }
 
-// busPipeTransport runs a WebSocket upgrade over an in-memory pipe so synctest can advance both ends' timers.
-type busPipeTransport http.HandlerFunc
-
-func (h busPipeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	client, server := net.Pipe()
-	return h.roundTripPipe(r, client, server)
-}
-
-func (h busPipeTransport) roundTripPipe(r *http.Request, client, server net.Conn) (*http.Response, error) {
-	w := &busPipeWriter{ResponseRecorder: httptest.NewRecorder(), conn: server, ready: make(chan struct{})}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer server.Close()
-		h(w, r)
-	}()
-	select {
-	case <-w.ready:
-		return &http.Response{StatusCode: w.Code, Header: w.Header().Clone(), Body: client}, nil
-	case <-done:
-		_ = client.Close()
-		return w.Result(), nil
-	}
-}
-
-type busPipeWriter struct {
-	*httptest.ResponseRecorder
-	conn  net.Conn
-	ready chan struct{}
-}
-
-func (w *busPipeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	close(w.ready)
-	return w.conn, bufio.NewReadWriter(bufio.NewReader(w.conn), bufio.NewWriter(w.conn)), nil
-}
+type busPipeTransport = testkit.PipeTransport
 
 type stalledBusUpgrade struct{}
 

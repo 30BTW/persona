@@ -210,6 +210,5 @@ func (h modelsHost) WithRequestDevices(ctx context.Context, devs ...Device) cont
 }
 
 func (h modelsHost) InRequestDeviceMemo(ctx context.Context) bool {
-	_, ok := ctx.Value(requestDeviceMemoKey{}).(*requestDeviceMemo)
-	return ok
+	return requestDevicesMemo(ctx) != nil
 }

@@ -994,6 +994,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			var highlightReq views.HighlightRequestParams
 			var highlightOn bool
 			if p.Method == DeviceSessionItems {
+				pre = withCachedDevices(pre)
 				if hp, ok := views.ParseHighlightRequest(p.Params); ok {
 					highlightReq, highlightOn = hp, true
 					if enriched := s.viewsComp().PrepareHighlightParams(pre, machine, hp, p.Params); len(enriched) != len(p.Params) || string(enriched) != string(p.Params) {

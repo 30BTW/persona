@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func readModelRouteWithDeviceMemo(t *testing.T, s *Service, f *fakeHub, path string) []byte {
+func readModelRouteWithDeviceMemo(t *testing.T, s *Service, f *fakeHub, path string, wantDeviceReads int) []byte {
 	t.Helper()
 	var calls []DeviceCall
 	ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &calls)
@@ -25,17 +25,13 @@ func readModelRouteWithDeviceMemo(t *testing.T, s *Service, f *fakeHub, path str
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	deviceReads, launcherReads := 0, 0
+	reads := make(map[string]int)
 	for _, call := range calls {
-		switch call.Method {
-		case DeviceDevicesList:
-			deviceReads++
-		case DeviceLaunchersList:
-			launcherReads++
-		}
+		reads[call.Method]++
 	}
-	if deviceReads != 1 || launcherReads != 0 {
-		t.Fatalf("GET %s sent %d devices.list and %d launchers.list calls, want 1 and 0", path, deviceReads, launcherReads)
+	if reads[DeviceDevicesList] != wantDeviceReads || reads[DeviceLaunchersList] != 0 {
+		t.Fatalf("GET %s sent %d devices.list and %d launchers.list calls, want %d and 0",
+			path, reads[DeviceDevicesList], reads[DeviceLaunchersList], wantDeviceReads)
 	}
 	return w.Body.Bytes()
 }
@@ -65,7 +61,7 @@ func TestModelConfigRequestDeviceMemo(t *testing.T) {
 			Providers []models.ModelProvider `json:"providers"`
 			Purposes  []models.ModelPurpose  `json:"purposes"`
 		}
-		if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path), &out); err != nil {
+		if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path, 1), &out); err != nil {
 			t.Fatal(err)
 		}
 		i := slices.IndexFunc(out.Providers, func(p models.ModelProvider) bool { return p.ID == "launcher.claude" })
@@ -95,7 +91,7 @@ func TestModelConfigRequestDeviceMemo(t *testing.T) {
 	var detail struct {
 		Purpose models.ModelPurpose `json:"purpose"`
 	}
-	if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path+"/purposes/"+purposeMeetingRoom), &detail); err != nil {
+	if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path+"/purposes/"+purposeMeetingRoom, 1), &detail); err != nil {
 		t.Fatal(err)
 	}
 	checkBinding(detail.Purpose, room)
@@ -107,6 +103,7 @@ func TestMachineLaunchersRequestDeviceMemo(t *testing.T) {
 	f.ownModels = true
 	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "claude"}}}
 	s := newTestService(t, f)
+	freezeDeviceListCache(s)
 	launcherListTestClock(s)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude"})
 	s.models().ZshrcLaunchers(t.Context(), false)
@@ -114,20 +111,20 @@ func TestMachineLaunchersRequestDeviceMemo(t *testing.T) {
 		t.Fatalf("cache warm-up sent %d launchers.list calls, want 1", n)
 	}
 
-	// Even on a launcher cache hit, Assistant used to read the inventory at entry, in
-	// machineLaunchersFrom, in mainChatUnavailable, and for the built-in launcher's default.
+	// With launchers already cached, each picker needs one inventory read on a miss and none on a hit.
 	for _, suffix := range []string{"?purpose=assistant", ""} {
-		var out struct {
-			Launchers []ConfiguredLauncher `json:"launchers"`
-			Default   struct {
-				Provider string `json:"provider"`
-			} `json:"default"`
-		}
-		if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path+suffix), &out); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.ContainsFunc(out.Launchers, func(l ConfiguredLauncher) bool { return l.Name == "claude" }) || out.Default.Provider != "claude" {
-			t.Fatalf("GET %s returned %+v, want Claude in the list and as the default", path+suffix, out)
+		s.invalidateDevicesList()
+		for _, wantDeviceReads := range []int{1, 0} {
+			var out struct {
+				Launchers []ConfiguredLauncher `json:"launchers"`
+				Default   map[string]any       `json:"default"`
+			}
+			if err := json.Unmarshal(readModelRouteWithDeviceMemo(t, s, f, path+suffix, wantDeviceReads), &out); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(out.Launchers, func(l ConfiguredLauncher) bool { return l.Name == "claude" }) || out.Default["provider"] != "claude" {
+				t.Fatalf("GET %s returned %+v, want Claude in the list and as the default", path+suffix, out)
+			}
 		}
 	}
 }

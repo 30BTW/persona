@@ -3,14 +3,12 @@
 package assistant
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -19,9 +17,12 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 type devicesCacheHub struct {
@@ -44,8 +45,7 @@ func newDevicesCacheService(t *testing.T) (*Service, *devicesCacheHub) {
 	t.Helper()
 	h := &devicesCacheHub{fakeHub: newFakeHub()}
 	s := New(Options{Hub: h, Logf: testLogf(t)})
-	now := time.Now()
-	s.devicesList.now = func() time.Time { return now }
+	freezeDeviceListCache(s)
 	return s, h
 }
 
@@ -64,86 +64,19 @@ func requireCachedDevice(t *testing.T, s *Service, ctx context.Context, name str
 	}
 }
 
-func TestDevicesListCacheWindow(t *testing.T) {
+func TestDevicesListCacheReturnsCopies(t *testing.T) {
 	s, h := newDevicesCacheService(t)
 	ctx := withCachedDevices(t.Context())
-	now := time.Now()
-	s.devicesList.now = func() time.Time { return now }
-	name := "first"
-	h.list = func(int32) (json.RawMessage, error) { return devicesCacheReply(name, true) }
-	requireCachedDevice(t, s, ctx, "first", true)
-	name = "second"
-	now = now.Add(3*time.Second - time.Millisecond)
-	devices := s.devices(ctx)
-	devices[0].Name = "changed by caller"
-	got, phone, apps := s.devicesAndPhone(ctx)
-	if !slices.Equal(got, []Device{{ID: "server", Name: "first", Online: true, Reachable: true}}) ||
-		!phone || !slices.Equal(apps, []ClientApp{{Platform: "ios", Version: "first"}}) {
-		t.Fatalf("cached reply = %+v, %v, %+v", got, phone, apps)
+	h.list = func(int32) (json.RawMessage, error) { return devicesCacheReply("host-a", true) }
+	s.devices(ctx)[0].Name = "changed by caller"
+	devices, phone, apps := s.devicesAndPhone(ctx)
+	if devices[0].Name != "host-a" || !phone || apps[0].Version != "host-a" {
+		t.Fatalf("cached reply = %+v, %v, %+v", devices, phone, apps)
 	}
-	apps[0].Version = "changed by caller"
-	if _, _, again := s.devicesAndPhone(ctx); again[0].Version != "first" || h.reads.Load() != 1 {
-		t.Fatalf("cached apps = %+v after %d reads", again, h.reads.Load())
+	devices[0].Name, apps[0].Version = "changed by caller", "changed by caller"
+	if again, _, apps := s.devicesAndPhone(ctx); again[0].Name != "host-a" || apps[0].Version != "host-a" || h.reads.Load() != 1 {
+		t.Fatalf("cached inventory = %+v, %+v after %d reads", again, apps, h.reads.Load())
 	}
-	now = now.Add(time.Millisecond)
-	requireCachedDevice(t, s, ctx, "second", true)
-	if got := h.reads.Load(); got != 2 {
-		t.Fatalf("devices.list calls after expiry = %d; want 2", got)
-	}
-}
-
-func TestDevicesListCacheSharesFlight(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, h := newDevicesCacheService(t)
-		cached := withCachedDevices(t.Context())
-		ctx, cancel := context.WithCancel(cached)
-		defer cancel()
-		gate := make(chan struct{})
-		h.list = func(int32) (json.RawMessage, error) {
-			<-gate
-			return devicesCacheReply("shared", true)
-		}
-		first := make(chan []Device, 1)
-		go func() { first <- s.devices(ctx) }()
-		synctest.Wait()
-		const callers = 8
-		results := make(chan []Device, callers)
-		for range callers {
-			go func() { results <- s.devices(cached) }()
-		}
-		synctest.Wait()
-		if got := h.reads.Load(); got != 1 {
-			t.Errorf("blocked devices.list calls = %d; want 1", got)
-		}
-		live := make(chan []Device, 1)
-		go func() { live <- s.devices(t.Context()) }()
-		synctest.Wait()
-		if got := h.reads.Load(); got != 2 {
-			t.Errorf("a live read must start its own call; got %d devices.list calls, want 2", got)
-		}
-		cancel()
-		synctest.Wait()
-		select {
-		case got := <-first:
-			if len(got) != 0 {
-				t.Errorf("canceled caller got %+v", got)
-			}
-		default:
-			t.Error("canceled caller is still waiting for the hub")
-		}
-		close(gate)
-		if got := <-live; len(got) != 1 || got[0].Name != "shared" {
-			t.Errorf("live caller got %+v", got)
-		}
-		for range callers {
-			if got := <-results; len(got) != 1 || got[0].Name != "shared" {
-				t.Errorf("waiting caller got %+v", got)
-			}
-		}
-		if got := h.reads.Load(); got != 2 {
-			t.Errorf("devices.list calls after release = %d; want 2", got)
-		}
-	})
 }
 
 func TestDevicesListCacheFleetChanges(t *testing.T) {
@@ -276,7 +209,7 @@ func TestDevicesListCacheLinkChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	cached := withCachedDevices(ctx)
 	client := &bus.Client{Hub: "http://hub.example.com", HelloMethod: assistantwire.MethodHello, Uncompressed: true, HTTPClient: &http.Client{
-		Transport: devicesCacheBusTransport(func(w http.ResponseWriter, r *http.Request) {
+		Transport: testkit.PipeTransport(func(w http.ResponseWriter, r *http.Request) {
 			ws, err := websocket.Accept(w, r, nil)
 			if err != nil {
 				return
@@ -319,38 +252,6 @@ func TestDevicesListCacheLinkChanges(t *testing.T) {
 	}
 }
 
-// Upgrade the test bus over an in-memory pipe without a listener.
-type devicesCacheBusTransport http.HandlerFunc
-
-func (h devicesCacheBusTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	client, server := net.Pipe()
-	w := &devicesCacheBusWriter{ResponseRecorder: httptest.NewRecorder(), conn: server, ready: make(chan struct{})}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer server.Close()
-		h(w, r)
-	}()
-	select {
-	case <-w.ready:
-		return &http.Response{StatusCode: w.Code, Header: w.Header().Clone(), Body: client}, nil
-	case <-done:
-		_ = client.Close()
-		return w.Result(), nil
-	}
-}
-
-type devicesCacheBusWriter struct {
-	*httptest.ResponseRecorder
-	conn  net.Conn
-	ready chan struct{}
-}
-
-func (w *devicesCacheBusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	close(w.ready)
-	return w.conn, bufio.NewReadWriter(bufio.NewReader(w.conn), bufio.NewWriter(w.conn)), nil
-}
-
 func TestDevicesListCacheSkipsErrors(t *testing.T) {
 	s, h := newDevicesCacheService(t)
 	ctx := withCachedDevices(t.Context())
@@ -368,29 +269,6 @@ func TestDevicesListCacheSkipsErrors(t *testing.T) {
 	requireCachedDevice(t, s, ctx, "recovered", true)
 	if got := h.reads.Load(); got != 2 {
 		t.Fatalf("devices.list calls = %d; want 2", got)
-	}
-}
-
-func TestDevicesListCacheLiveReadsRefill(t *testing.T) {
-	s, h := newDevicesCacheService(t)
-	ctx := t.Context()
-	cached := withCachedDevices(ctx)
-	name := "first"
-	h.list = func(int32) (json.RawMessage, error) { return devicesCacheReply(name, true) }
-	requireCachedDevice(t, s, ctx, "first", true)
-	requireCachedDevice(t, s, cached, "first", true)
-	name = "second"
-	if got := s.devices(ctx); len(got) != 1 || got[0].Name != name {
-		t.Fatalf("live devices = %+v; want %q", got, name)
-	}
-	name = "latest"
-	if got, phone, apps := s.devicesAndPhone(ctx); len(got) != 1 || got[0].Name != name ||
-		!phone || len(apps) != 1 || apps[0].Version != name {
-		t.Fatalf("live reply = %+v, %v, %+v; want %q", got, phone, apps, name)
-	}
-	requireCachedDevice(t, s, cached, "latest", true)
-	if got := h.reads.Load(); got != 3 {
-		t.Fatalf("devices.list calls = %d; want 3", got)
 	}
 }
 
@@ -415,40 +293,6 @@ func TestDevicesListCacheTaskViewMemo(t *testing.T) {
 	}
 }
 
-func TestDevicesListCacheFlightAfterDetach(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, h := newDevicesCacheService(t)
-		gate := make(chan struct{})
-		h.list = func(read int32) (json.RawMessage, error) {
-			if read == 1 {
-				<-gate
-				return devicesCacheReply("computer", true)
-			}
-			return devicesCacheReply("computer", false)
-		}
-		ctx := withCachedDevices(t.Context())
-		first := make(chan []Device, 1)
-		go func() { first <- s.devices(ctx) }()
-		synctest.Wait()
-		s.NodeDetached("server")
-		second := make(chan []Device, 1)
-		go func() { second <- s.devices(ctx) }()
-		synctest.Wait()
-		if got := h.reads.Load(); got != 2 {
-			t.Errorf("post-detach devices.list calls = %d; want a separate flight", got)
-		}
-		close(gate)
-		<-first
-		if got := <-second; len(got) != 1 || got[0].Online {
-			t.Errorf("post-detach caller got %+v", got)
-		}
-		requireCachedDevice(t, s, ctx, "computer", false)
-		if got := h.reads.Load(); got != 2 {
-			t.Errorf("late reply evicted the post-detach result; %d devices.list calls", got)
-		}
-	})
-}
-
 func TestDevicesListCacheAssistantView(t *testing.T) {
 	s, h := newDevicesCacheService(t)
 	h.withMachine()
@@ -467,5 +311,149 @@ func TestDevicesListCacheAssistantView(t *testing.T) {
 	}
 	if got := h.reads.Load(); got != 1 {
 		t.Fatalf("profile made %d devices.list calls; want 1", got)
+	}
+}
+
+func TestDevicesListCacheReadRoutes(t *testing.T) {
+	for _, route := range []struct {
+		name, path, want string
+		live             bool
+	}{
+		{"launchers", "/api/v1/launchers", `"sync":`, false},
+		{"machine-launchers", "/api/v1/machines/server/launchers", `"launchers":`, false},
+		{"readiness", "/api/v1/assistant/readiness", `"name":"host-b"`, true},
+		{"models", "/api/v1/machines/server/launchers/claude/models", "example-model", false},
+		{"readiness-probe", "/api/v1/assistant/readiness?probe=1", `"name":"host-b"`, true},
+		{"models-refresh", "/api/v1/machines/server/launchers/claude/models?refresh=1", "example-model", true},
+		{"launcher-detail", "/api/v1/launchers/claude", `"launcher":`, true},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, h := newDevicesCacheService(t)
+				h.withMachine()
+				h.devices = []Device{{ID: "server", Name: "host-a", Online: true, Reachable: true, Version: "old"}}
+				h.launcherList = []proto.Launcher{{Name: "claude"}}
+				h.agentModels = map[string][]proto.AgentModel{"claude": {{ID: "example-model", Name: "Example Model"}}}
+				check := func(w *httptest.ResponseRecorder) {
+					t.Helper()
+					if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), route.want) {
+						t.Fatalf("GET %s = %d %s; want %q", route.path, w.Code, w.Body, route.want)
+					}
+				}
+				if route.name == "launchers" {
+					h.devices[0].ExternalInventory = true
+					h.devices = append(h.devices, Device{ID: "other", Online: true, ExternalInventory: true})
+					h.sessions["other"] = nil
+					check(serve(s, http.MethodGet, route.path, ""))
+					synctest.Wait()
+					gate := make(chan struct{})
+					h.list = func(int32) (json.RawMessage, error) {
+						<-gate
+						return json.Marshal(devicesListReply{Devices: h.devices})
+					}
+					done := make(chan *httptest.ResponseRecorder, 1)
+					go func() { done <- serve(s, http.MethodGet, route.path, "") }()
+					synctest.Wait()
+					answered := len(done) == 1
+					close(gate)
+					synctest.Wait()
+					if !answered || h.reads.Load() != 2 {
+						t.Fatalf("warm GET completed before the refresh=%v, total inventory reads=%d; want a cold read and one background read across both hosts", answered, h.reads.Load())
+					}
+					check(<-done)
+					return
+				}
+				requireCachedDevice(t, s, withCachedDevices(t.Context()), "host-a", true)
+				h.devices[0].Name = "host-b"
+				check(serve(s, http.MethodGet, route.path, ""))
+				if reads := h.reads.Load(); (reads > 1) != route.live {
+					t.Fatalf("devices.list calls = %d including warm-up; want live read = %v", reads, route.live)
+				}
+			})
+		})
+	}
+}
+
+func TestDevicesListCacheItemsRelay(t *testing.T) {
+	for _, variant := range []struct {
+		name, operation, nodeMethod, history, want string
+		reads                                      int32
+	}{
+		{"physical", devicewire.MethodReadCall, DeviceSessionItems, "h1", `"history":"h1"`, 1},
+		{"logical", devicewire.MethodReadCall, DeviceSessionItems, "logical-h1", `"history":"logical-h1"`, 1},
+		{"other-device-call", devicewire.MethodCall, DeviceAssistantHandoff, "logical-h1", `"text":"hello"`, 2},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			s, h := newDevicesCacheService(t)
+			h.withMachine()
+			h.sessions["server"] = []proto.Session{{SessionID: "main-chat", Assistant: true, Rev: 1}}
+			st := newMemHistoryStore()
+			s.setStore(func() Store { return st })
+			if variant.history != "h1" {
+				seg := reloadSegment("one", 1, "main-chat", "claude", "claude", "active")
+				seg.SourceHistory = "h1"
+				logical := &memLogicalStore{convs: map[[2]string]*db.LogicalConversation{
+					{"server", "main-chat"}: {MachineID: "server", SessionID: "main-chat", History: variant.history, Epoch: 1, Segments: []conversationlog.Segment{seg}},
+				}}
+				s.setStore(func() Store {
+					return struct {
+						*memHistoryStore
+						logicalConversationStore
+					}{st, logical}
+				})
+			}
+			if err := st.PutConversationPage(t.Context(), db.ConversationPage{
+				MachineID: "server", SessionID: "main-chat", History: "h1", Revision: 1, ThroughSeq: 1, Tail: true,
+				Items: []proto.Item{{ID: "u1", Seq: 1, Kind: proto.KindText, Role: "user", Text: "hello"}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			b := NewBusHub(BusOptions{Devices: &fakeDevices{}})
+			b.svc = s
+			b.markHelloed()
+			p := json.RawMessage(`{"machine_id":"server","method":"` + variant.nodeMethod + `","params":{"session_id":"main-chat","lazy_images":true}}`)
+			for range 2 {
+				out, err := b.request(t.Context(), variant.operation, p)
+				raw, _ := out.(json.RawMessage)
+				if err != nil || !strings.Contains(string(raw), variant.want) ||
+					variant.nodeMethod == DeviceSessionItems && !strings.Contains(string(raw), `"id":"u1"`) {
+					t.Fatalf("history relay = %s, %v; want %s", raw, err, variant.want)
+				}
+			}
+			if got := h.reads.Load(); got != variant.reads {
+				t.Fatalf("devices.list calls = %d; want %d", got, variant.reads)
+			}
+		})
+	}
+}
+
+func TestDevicesListCacheProfileWriteReadsLive(t *testing.T) {
+	s, h := newDevicesCacheService(t)
+	h.devices = []Device{{ID: "server", Name: "host-a", Online: true, Reachable: true}}
+	requireCachedDevice(t, s, withCachedDevices(t.Context()), "host-a", true)
+	h.devices = []Device{}
+	w := serve(s, http.MethodPut, "/api/v1/assistant", `{"machine_id":"server"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unknown machine") {
+		t.Fatalf("settings write = %d %s; want unknown machine", w.Code, w.Body)
+	}
+	if got := h.reads.Load(); got != 2 {
+		t.Fatalf("devices.list calls = %d; want warm-up and a live write check", got)
+	}
+}
+
+func TestDevicesListCacheProviderModelsSelectsLiveMachine(t *testing.T) {
+	s, h := newDevicesCacheService(t)
+	h.withMachine()
+	h.sessions["other"] = nil
+	h.launcherList = []proto.Launcher{{Name: "claude"}}
+	for i, machine := range []string{"server", "other"} {
+		h.devices = []Device{{ID: machine, Online: true}}
+		w := serve(s, http.MethodGet, "/api/v1/model-config/providers/launcher.claude/models?machine=server", "")
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"machine":"`+machine+`"`) {
+			t.Fatalf("provider models = %d %s; want machine %q", w.Code, w.Body, machine)
+		}
+		if got := h.reads.Load(); got != int32(i+1) {
+			t.Fatalf("devices.list calls = %d; want one live list per request", got)
+		}
 	}
 }

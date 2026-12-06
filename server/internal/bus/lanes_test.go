@@ -120,7 +120,7 @@ func TestManagerLanesKeepaliveReplyActivity(t *testing.T) {
 				})
 				transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					client, server := netshape.Pipe(netshape.Config{}, downlink)
-					return hub.roundTripPipe(r, client, server)
+					return hub.RoundTripPipe(r, client, server)
 				})
 				ws, err := Dial(ctx, "http://hub.example.com", "test-token", &http.Client{Transport: transport})
 				requireNoError(t, err)

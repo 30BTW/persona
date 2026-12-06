@@ -160,7 +160,7 @@ func (s *Service) prepareSpace(ctx context.Context, machine, space string) (stri
 // build. A new build may embed different built-in skills. Plugin skill files always go through because
 // plugins.assistant hands them out once.
 func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onlyChanged bool) (string, bool, error) {
-	if memo, _ := ctx.Value(requestDeviceMemoKey{}).(*requestDeviceMemo); memo == nil {
+	if requestDevicesMemo(ctx) == nil {
 		ctx = withRequestDeviceMemo(ctx)
 	}
 	// Read settings and publish both instruction files in the same per-directory order.

@@ -226,7 +226,7 @@ costs 0.1–0.5 s of CPU, and it ran every minute. When the list changes:
   at the next ask after it sees one changed, so such an edit shows within about a minute, as before.
 - **Any other change** (a file those source, a function file, a program newly on PATH, a wrapper script): within 10 minutes, or at once when an app
   asks for a fresh list (`GET /api/v1/machines/{mid}/launchers?refresh=1`, the picker's Retry: `launchers.list` with `refresh`), and whenever the
-  node's extra PATH changes.
+  node's extra PATH changes. The Retry reads the hub's current device list before choosing where to scan.
 - **A failed read** (the shell hung or exited early) keeps the last list and tries again after a minute.
 
 The script frames what it prints with begin/end markers, and node reads only between them: what rc files print while the shell starts (Ubuntu's `/etc/bash.bashrc` sudo hint) or an exit trap prints afterwards is never a launcher (#6310).

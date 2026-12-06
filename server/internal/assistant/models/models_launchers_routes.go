@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -22,13 +23,15 @@ import (
 
 func (c *Component) LauncherRoutes() {
 	c.host.Handle("GET /api/v1/launchers", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), LauncherSyncTimeout+5*time.Second)
+		ctx, cancel := context.WithTimeout(devicelist.WithCachedDevices(r.Context()), LauncherSyncTimeout+5*time.Second)
 		defer cancel()
+		ctx = c.host.WithRequestDeviceMemo(ctx)
 		// A last-seen snapshot answers at once; a first-ever list still fills before it answers.
 		zshrc, cached := c.ZshrcLaunchersLastSeen(ctx)
 		if cached {
-			c.RefreshZshrcLaunchers(r.Context())
+			c.RefreshZshrcLaunchers(ctx)
 		} else {
+			ctx, _ = devicelist.LiveContext(ctx)
 			zshrc = c.ZshrcLaunchers(ctx, true)
 		}
 		views := c.withKeyMachines(ctx, c.launcherViewsOf(ctx, zshrc))
@@ -517,6 +520,10 @@ func (c *Component) MachineLauncherRoutes() {
 	c.host.Handle("GET /api/v1/machines/{mid}/launchers", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
+		refresh := queryRefresh(r)
+		if !refresh {
+			ctx = devicelist.WithCachedDevices(ctx)
+		}
 		ctx = c.host.WithRequestDeviceMemo(ctx)
 		mid := r.PathValue("mid")
 		d, ok := c.host.Device(ctx, mid)
@@ -528,7 +535,6 @@ func (c *Component) MachineLauncherRoutes() {
 		// engine that runs only its own launchers (Paseo), its providers alone (#8140). The main chat's menu lists the
 		// computer's own launchers: the assistant runs them on its command line, whatever the engine.
 		purpose := r.URL.Query().Get("purpose")
-		refresh := queryRefresh(r)
 		host := ""
 		if purpose == "" || purpose == "agent.new" {
 			host = AgentStartHost(d, r.URL.Query().Get("host"))
@@ -648,6 +654,11 @@ func (c *Component) MachineLauncherRoutes() {
 	c.host.Handle("GET /api/v1/machines/{mid}/launchers/{name}/models", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(WithLauncherPurpose(r.Context(), r.URL.Query().Get("purpose")), 70*time.Second)
 		defer cancel()
+		refresh := r.URL.Query().Get("refresh") == "1"
+		if !refresh {
+			ctx = devicelist.WithCachedDevices(ctx)
+		}
+		ctx = c.host.WithRequestDeviceMemo(ctx)
 		mid := r.PathValue("mid")
 		if _, ok := c.host.Device(ctx, mid); !ok {
 			apierr.Write(w, http.StatusNotFound, ErrUnknownMachine)
@@ -656,7 +667,7 @@ func (c *Component) MachineLauncherRoutes() {
 		if host := r.URL.Query().Get("host"); launcherPurpose(ctx) == "" && (host == "agy" || proto.IsEngineHost(host)) {
 			ctx = context.WithValue(ctx, LauncherModelHostKey{}, host)
 		}
-		res, err := c.AskLauncherModels(ctx, mid, r.PathValue("name"), r.URL.Query().Get("refresh") == "1")
+		res, err := c.AskLauncherModels(ctx, mid, r.PathValue("name"), refresh)
 		if err != nil {
 			writeLauncherModelsErr(w, err)
 			return
@@ -703,6 +714,8 @@ func (c *Component) pickMachine(ctx context.Context, has []string, want string) 
 func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
 	defer cancel()
+	// pickMachine chooses the node to query from a live inventory. WithRequestDeviceMemo also enables WithSettingsMemo.
+	ctx = c.host.WithRequestDeviceMemo(ctx)
 	name, ok := strings.CutPrefix(r.PathValue("id"), "launcher.")
 	if !ok || name == "" {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_models"))

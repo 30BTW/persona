@@ -17,6 +17,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+type launcherSyncReply struct {
+	Launchers []models.LauncherView `json:"launchers"`
+	Sync      []models.LauncherSync `json:"sync"`
+}
+
 // 设置 › 模型供应商 with a bash machine, an offline one and one too slow to answer (#2854): the bash machine's
 // launchers come with their rc file, plain claude shows as the built-in launcher by machine, every machine says how
 // its list came in, and the page never waits past the per-machine timeout.
@@ -45,10 +50,7 @@ func TestLauncherListSaysHowEachMachineSynced(t *testing.T) {
 	if took := time.Since(started); took > 2*time.Second {
 		t.Errorf("the list waited %v for the slow machine", took)
 	}
-	var res struct {
-		Launchers []models.LauncherView `json:"launchers"`
-		Sync      []models.LauncherSync `json:"sync"`
-	}
+	var res launcherSyncReply
 	if code != http.StatusOK || json.Unmarshal([]byte(raw), &res) != nil {
 		t.Fatalf("%d %s", code, raw)
 	}
@@ -128,10 +130,7 @@ func TestOfflineMachinesLaunchersAreStale(t *testing.T) {
 	var raw string
 	waitFor(t, "the offline launcher refresh", func() bool {
 		_, raw = launcherCall(t, s, "GET", "/api/v1/launchers", "")
-		var res struct {
-			Launchers []models.LauncherView `json:"launchers"`
-			Sync      []models.LauncherSync `json:"sync"`
-		}
+		var res launcherSyncReply
 		_ = json.Unmarshal([]byte(raw), &res)
 		i := slices.IndexFunc(res.Launchers, func(v models.LauncherView) bool { return v.Name == "kcc" })
 		return i >= 0 && slices.Equal(res.Launchers[i].Stale, []string{"away"}) && slices.Equal(res.Launchers[i].RCFiles, []string{"~/.zshrc"}) &&
@@ -142,6 +141,7 @@ func TestOfflineMachinesLaunchersAreStale(t *testing.T) {
 // A restored snapshot still names an offline machine before its background refresh can answer (#3198).
 func TestRestoredLauncherListKeepsOfflineStale(t *testing.T) {
 	s, f, _ := modelService(t)
+	freezeDeviceListCache(s)
 	f.mu.Lock()
 	f.devices = []Device{{ID: "away", Name: "Away", Online: true, Reachable: true}}
 	f.zshrc = map[string][]proto.Launcher{"away": {{Name: "kcc", BaseURL: "https://gw.example.com", Source: "zshrc"}}}
@@ -151,15 +151,14 @@ func TestRestoredLauncherListKeepsOfflineStale(t *testing.T) {
 	s.models().ModelsConfigState().ZshrcMu.Lock()
 	s.models().ModelsConfigState().Zshrc, s.models().ModelsConfigState().ZshrcSync = nil, nil
 	s.models().ModelsConfigState().ZshrcMu.Unlock()
+	s.invalidateDevicesList()                 // The detach callback can run before the hub applies the offline report.
+	s.devices(withCachedDevices(t.Context())) // A display read in that window can cache the last online state again.
 	f.mu.Lock()
 	f.devices = []Device{{ID: "away", Name: "Away"}}
 	f.mu.Unlock()
 
 	code, raw := launcherCall(t, s, "GET", "/api/v1/launchers", "")
-	var res struct {
-		Launchers []models.LauncherView `json:"launchers"`
-		Sync      []models.LauncherSync `json:"sync"`
-	}
+	var res launcherSyncReply
 	if code != http.StatusOK || json.Unmarshal([]byte(raw), &res) != nil {
 		t.Fatalf("%d %s", code, raw)
 	}

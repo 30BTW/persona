@@ -1,5 +1,12 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A background launcher refresh chooses its nodes from one live inventory and shares it across the external sources
+  it saves (#24676). Detaching cancellation preserves context values, so remove both the display cache opt-in and the
+  request memo before the refresh. A main runtime lookup also needs live ownership because the hub applies a move
+  before managers receive the updated configuration. Restoring launcher sync labels and checking readiness use the
+  hub's live inventory: a local node connection callback and the hub's application of its state report can happen
+  in either order.
+
 - An `ask_user` question with no explicit deadline has a zero `askTodo.Deadline`, so `askTodoDeadlineDue` can never select it. The independent `todos.review_at` clock is the review path for those cards; do not invent a deadline that would also trigger default answers or overdue pushes. An expiry-only lifecycle claim needs its own observation fence, and finishing a claimed round must compare against that claim's `review_at` lease rather than a value reread after another worker may have stolen the lease.
 
 - A copy of an assistant chat is an ordinary chat with every tool unless its origin says otherwise. Branch to new chat

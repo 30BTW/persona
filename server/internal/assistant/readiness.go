@@ -312,6 +312,7 @@ func (s *Service) readinessRoutes() {
 		q := r.URL.Query().Get("probe")
 		// A probe spends tokens: only a full device starts one (the hub relays this route for full devices alone).
 		probe := (q == "1" || q == "true") && fullRole(r)
+		// The hub can apply a connection report before the local callback clears the cache.
 		apierr.WriteJSON(w, s.readiness(r.Context(), probe, readinessWaitGet))
 	})
 	s.handle("POST /api/v1/assistant/readiness/dismiss", func(w http.ResponseWriter, r *http.Request) {

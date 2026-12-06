@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -193,6 +194,11 @@ func countLauncherListRPCs(f *fakeHub, machine string) int {
 		}
 	}
 	return n
+}
+
+func freezeDeviceListCache(s *Service) {
+	now := time.Now()
+	s.devicesList = devicelist.New[devicesListReply](func() time.Time { return now })
 }
 
 func launcherListTestClock(s *Service) func(time.Duration) {

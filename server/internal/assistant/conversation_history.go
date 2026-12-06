@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -534,6 +535,7 @@ func (s *Service) historySharedRead(ctx context.Context, machine string, params 
 	}
 	sid, _ := params["session_id"].(string)
 	return s.history.reads.Do(ctx, s.runCtx(), string(key), machine+"\x00"+sid, func(readCtx context.Context) (read historyPage, err error) {
+		readCtx, _ = devicelist.LiveContext(readCtx)
 		err = s.historySource(readCtx, machine, DeviceSessionItems, params, &read)
 		return read, err
 	}, func(shared historyPage) historyPage {
@@ -563,6 +565,7 @@ func (s *Service) historyRememberLater(ctx context.Context, st conversationHisto
 	s.history.mu.Lock()
 	done := s.history.remembered
 	s.history.mu.Unlock()
+	ctx, _ = devicelist.LiveContext(ctx)
 	ctx = db.Background(context.WithoutCancel(ctx)) // historyRemember bounds itself and stops with the service; folds never edit items
 	go func() {
 		defer close(ended)

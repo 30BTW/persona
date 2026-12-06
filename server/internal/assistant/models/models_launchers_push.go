@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -198,6 +200,10 @@ func (c *Component) ZshrcLaunchersLastSeen(ctx context.Context, preloaded ...ass
 	cached := seen != nil
 	devices := preloaded
 	if len(devices) == 0 {
+		if seen == nil {
+			// Restoring offline labels needs the hub's latest connection state.
+			ctx, _ = devicelist.LiveContext(ctx)
+		}
 		devices = c.host.Devices(ctx)
 	}
 	if seen == nil {
@@ -246,7 +252,8 @@ func (c *Component) RefreshZshrcLaunchers(ctx context.Context, only ...string) {
 	st.ZshrcRefreshing = true
 	st.ZshrcMu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.host.WithoutRequestDeviceMemo(ctx)), LauncherSyncTimeout+5*time.Second)
+		live, _ := devicelist.LiveContext(ctx)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.host.WithoutRequestDeviceMemo(live)), LauncherSyncTimeout+5*time.Second)
 		defer cancel()
 		defer func() {
 			st.ZshrcMu.Lock()
@@ -273,9 +280,18 @@ func (c *Component) ZshrcLaunchers(ctx context.Context, refresh bool, only ...st
 	devices := c.host.Devices(ctx)
 	selected := func(d assistantwire.Device) bool { return len(only) == 0 || only[0] == "" || d.ID == only[0] }
 	if seen == nil || refresh {
-		for _, d := range devices {
-			if selected(d) {
-				c.refreshExternalDirectory(ctx, d, false) // enabled sources do not queue behind a slow login shell
+		if slices.ContainsFunc(devices, func(d assistantwire.Device) bool { return selected(d) && d.ExternalInventory }) {
+			live, cached := devicelist.LiveContext(ctx)
+			externalDevices := devices
+			if cached {
+				externalDevices = c.host.Devices(live)
+			}
+			// All external workers share this refresh's live inventory and may outlive its caller.
+			externalCtx := c.host.WithRequestDevices(c.host.WithoutRequestDeviceMemo(live), externalDevices...)
+			for _, d := range externalDevices {
+				if selected(d) && d.ExternalInventory {
+					c.refreshExternalDirectory(externalCtx, d, false) // never queue behind a slow login shell
+				}
 			}
 		}
 		seen = map[string][]proto.Launcher{}
