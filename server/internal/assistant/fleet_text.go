@@ -76,10 +76,12 @@ func runtimeFailureText(l i18n.Lang, s string) string {
 	return s
 }
 
-// localizeSession rewrites s's node-written lines in l: its activity, a runtime bridge's last words for a failure, a
+// localizeSession sets s's activity summary and original and rewrites s's node-written lines in l: its activity, a runtime bridge's last words for a failure, a
 // background command's stand-in description, the sender of a queued message, what its workflow agents' and subagents'
 // latest tool calls do. The node's slices are shared: changed ones are copied.
 func localizeSession(l i18n.Lang, s *proto.Session) {
+	summary, original := transcript.ActivityParts(s.Activity) // the owner's words apart from the Agent's (#24549)
+	s.SetActivityParts(activityText(l, summary), original)
 	if l == i18n.ZhHans || !i18n.Valid(l) {
 		return
 	}

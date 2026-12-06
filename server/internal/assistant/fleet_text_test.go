@@ -47,14 +47,14 @@ func TestLocalizedActivity(t *testing.T) {
 func TestLocalizeSession(t *testing.T) {
 	bg := []proto.BackgroundTask{{ID: "b1", Kind: "shell", Description: "超时转到后台的命令"}}
 	queued := []string{"【来自 另一个会话】look at this", "my own line"}
-	s := proto.Session{Activity: "在跑测试", Background: bg, Queued: queued}
+	s := proto.Session{Activity: "在跑 Say hi", Background: bg, Queued: queued} // its words apart in either language (#24549)
 	zh := s
 	localizeSession(i18n.ZhHans, &zh)
-	if zh.Activity != "在跑测试" || zh.Background[0].Description != "超时转到后台的命令" || zh.Queued[0] != queued[0] {
+	if zh.Activity != "在跑 Say hi" || zh.ActivitySummary() != "在跑命令" || zh.ActivityOriginal() != "Say hi" || zh.Background[0].Description != "超时转到后台的命令" || zh.Queued[0] != queued[0] {
 		t.Fatalf("zh-Hans changed it: %+v", zh)
 	}
 	localizeSession(i18n.En, &s)
-	if s.Activity != "Running tests" || s.Background[0].Description != "Command moved to the background after a timeout" ||
+	if s.Activity != "Running Say hi" || s.ActivitySummary() != "Running a command" || s.ActivityOriginal() != "Say hi" || s.Background[0].Description != "Command moved to the background after a timeout" ||
 		!slices.Equal(s.Queued, []string{"[From Another session] look at this", "my own line"}) {
 		t.Fatalf("%+v", s)
 	}

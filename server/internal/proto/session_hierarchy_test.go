@@ -522,3 +522,38 @@ func TestParseBotmuxOwnerUnionID(t *testing.T) {
 		}
 	}
 }
+
+// An activity's summary and the Agent's own words (#24549) are top-level wire keys kept in the row's hierarchy, so a
+// Session stays its size: the hand-written encoder writes what the reflect one does, they come back from the wire,
+// setting them copies the hierarchy rather than writing a copy's, setting the same again allocates nothing, and
+// clearing them on a row with no other rare field leaves no hierarchy.
+func TestSessionActivityPartsWire(t *testing.T) {
+	var s Session
+	s.SessionID, s.Activity = "s1", "Running Send the group message"
+	s.SetActivityParts("Running a command", "Send the group message")
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"activity_summary":"Running a command","activity_original":"Send the group message"`) {
+		t.Fatalf("wire: %s", b)
+	}
+	if ref, _ := json.Marshal(wireOf((*sessionJSON)(&s))); string(ref) != string(b) {
+		t.Fatalf("hand-written wire differs from reflect:\n got %s\nwant %s", b, ref)
+	}
+	var back Session
+	if err := json.Unmarshal(b, &back); err != nil || back.ActivitySummary() != "Running a command" || back.ActivityOriginal() != "Send the group message" {
+		t.Fatalf("round trip: %+v %v", back.Hierarchy, err)
+	}
+	clone, kept := s, s.Hierarchy
+	s.SetActivityParts("Running tests", "")
+	if clone.Hierarchy != kept || clone.ActivitySummary() != "Running a command" || s.ActivitySummary() != "Running tests" {
+		t.Fatal("setting the parts wrote the copy's hierarchy")
+	}
+	if n := testing.AllocsPerRun(100, func() { s.SetActivityParts("Running tests", "") }); n != 0 {
+		t.Fatalf("setting the same parts allocated %v times", n)
+	}
+	if s.SetActivityParts("", ""); s.Hierarchy != nil {
+		t.Fatalf("no parts and no other rare field left a hierarchy: %+v", s.Hierarchy)
+	}
+}

@@ -192,3 +192,44 @@ func TestGitHubReadActivityHasVerbKey(t *testing.T) {
 		t.Fatalf("ActivityKey(%q) = %q, %v; want act_github_read, true", verb, key, isVerb)
 	}
 }
+
+// An activity line splits into a line the hub words in the owner's language and the Agent's own words it quotes
+// (#24549): a fixed line and a verb on something named are the line itself; a command's description or the command, a
+// gh command, a subtask's description or name, a web search and a search or file pattern are the Agent's words, and
+// the line says only what kind of step it is. Every summary is one the hub has words for; a line it does not know has
+// neither part.
+func TestActivityPartsKeepTheAgentsWordsApart(t *testing.T) {
+	for _, c := range []struct {
+		tool, input, summary, original string
+	}{
+		{"Bash", `{"command":"go test ./...","description":"Run the tests"}`, "在跑测试", ""},
+		{"Bash", `{"command":"./notify.sh","description":"Send the LSRBench group message"}`, "在跑命令", "Send the LSRBench group message"},
+		{"Bash", `{"command":"./notify.sh --group bench"}`, "在跑命令", "./notify.sh --group bench"},
+		{"Bash", `{"command":"gh pr view 123 --json state"}`, "在查", "gh pr view 123 --json state"},
+		{"Read", `{"file_path":"/work/app/tasks.go"}`, "在读 tasks.go", ""},
+		{"WebFetch", `{"url":"https://example.com/docs"}`, "在看网页 example.com", ""},
+		{"Skill", `{"skill":"release"}`, "在用技能 release", ""},
+		{"mcp__lark__send_message", `{}`, "在调用 send_message", ""},
+		{"Task", `{"description":"Review the export retry"}`, "在派子任务", "Review the export retry"},
+		{"subagent", `{"name":"review_api","event":"completed"}`, "子任务完成", "review_api"},
+		{"WebSearch", `{"query":"lsrbench leaderboard"}`, "在搜网页", "lsrbench leaderboard"},
+		{"Grep", `{"pattern":"func Activity"}`, "在搜代码", "func Activity"},
+		{"Glob", `{"pattern":"**/*.go"}`, "在找文件", "**/*.go"},
+		{"TodoWrite", `{}`, "在更新计划", ""},
+	} {
+		line := Activity(c.tool, json.RawMessage(c.input))
+		summary, original := ActivityParts(line)
+		if summary != c.summary || original != c.original {
+			t.Errorf("%s %s: ActivityParts(%q) = %q, %q; want %q, %q", c.tool, c.input, line, summary, original, c.summary, c.original)
+		}
+		verb, _, _ := strings.Cut(summary, " ")
+		if key, _ := ActivityKey(summary); key == "" {
+			if _, isVerb := ActivityKey(verb); !isVerb {
+				t.Errorf("%s: the hub has no words for %q", c.tool, summary)
+			}
+		}
+	}
+	if summary, original := ActivityParts("在做一件新事"); summary != "" || original != "" {
+		t.Errorf("a line it does not know: %q, %q", summary, original)
+	}
+}

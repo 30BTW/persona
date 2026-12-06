@@ -487,10 +487,7 @@ func holdsOff(label string) bool {
 		if !hasHoldOffPrefix(trimmed, w) {
 			continue
 		}
-		if risky(trimmed) || delegateRedLine(trimmed) {
-			return false
-		}
-		return true
+		return !risky(trimmed) && !delegateRedLine(trimmed)
 	}
 	for _, w := range holdOffNegatedPrefixes {
 		if !hasHoldOffPrefix(trimmed, w) {

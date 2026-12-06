@@ -162,6 +162,14 @@ type SessionHierarchy struct {
 	// conversation. Stored here so ordinary Session rows stay inside their 1,536-byte allocation size class; encoded as
 	// top-level "execution_machine_id" only when set. Use Session.ExecutionMachineID / SetExecutionMachineID.
 	ExecutionMachineID wireids.MachineID `json:"execution_machine_id,omitempty"`
+	// ActivitySummary is Activity in the owner's language without the Agent's own words, and ActivityOriginal those
+	// words as the line quotes them (#24549, transcript.ActivityParts): a fixed line or a step on something named is
+	// its summary alone ("Running tests", "Reading tasks.go"); a step quoting the Agent (a command's description or the
+	// command, a subtask's description, a web search, a search pattern) says what kind of step it is ("Running a
+	// command") and keeps the words apart. Set by the manager, only on a row with an activity; no summary for a line it
+	// does not know. Use Session.ActivitySummary / ActivityOriginal / SetActivityParts.
+	ActivitySummary  string `json:"activity_summary,omitempty"`
+	ActivityOriginal string `json:"activity_original,omitempty"`
 }
 
 // ConversationTopicSummary is the lightweight Conversation Topics rollup attached to an assistant conversation row
@@ -307,7 +315,8 @@ func (h *SessionHierarchy) empty() bool {
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
-		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && h.TopicSummary == nil && h.ExecutionMachineID == ""
+		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
+		h.ActivitySummary == "" && h.ActivityOriginal == ""
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.
@@ -427,6 +436,32 @@ func (s *Session) SetDeleted(deleted bool) {
 	}
 	h := s.hierarchy()
 	h.Deleted = deleted
+	s.setHierarchy(h)
+}
+
+// ActivitySummary is Activity in the owner's language without the Agent's own words, and ActivityOriginal those words
+// (SessionHierarchy.ActivitySummary); "" for none.
+func (s *Session) ActivitySummary() string {
+	if s.Hierarchy == nil {
+		return ""
+	}
+	return s.Hierarchy.ActivitySummary
+}
+
+func (s *Session) ActivityOriginal() string {
+	if s.Hierarchy == nil {
+		return ""
+	}
+	return s.Hierarchy.ActivityOriginal
+}
+
+// SetActivityParts sets ActivitySummary and ActivityOriginal, copy-on-write like the other rare fields.
+func (s *Session) SetActivityParts(summary, original string) {
+	if s.ActivitySummary() == summary && s.ActivityOriginal() == original {
+		return
+	}
+	h := s.hierarchy()
+	h.ActivitySummary, h.ActivityOriginal = summary, original
 	s.setHierarchy(h)
 }
 

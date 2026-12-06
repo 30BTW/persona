@@ -560,6 +560,17 @@ changes in it, and polling needs no new route, capability or event.
 | Older client, new manager | Without `stream` the route answers `{text}` exactly as before. |
 | Any hub | Unchanged: the route was already forwarded to the manager, and each poll is an ordinary request. |
 
+### An activity's summary and the Agent's own words (`activity_summary`, `activity_original`, #24549)
+
+Two optional session fields the manager works out from the node's `activity` line, with words the hub already has in
+each language; `activity` itself is unchanged. No route, capability or node change.
+
+| Pair | What happens |
+| --- | --- |
+| New manager, older client | The client ignores both fields and shows `activity` as before. |
+| New client, older manager | No summary: the client shows "Step n/m" from `plan`, or `activity` without a plan, as it decides. |
+| New manager, older or newer node | A line the manager does not know (another node version's wording) gets no summary and no original; `activity` passes as before. |
+
 ### A pending card's class and actions (`card`, #24104)
 
 `card` (`PendingCard`: `card_class` and the ordered `actions`) is a new optional field on an Agent's card (written by

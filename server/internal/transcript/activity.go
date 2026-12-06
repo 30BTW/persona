@@ -209,6 +209,30 @@ var (
 	}
 )
 
+// activityQuotes are the verbs whose what is the Agent's own words (a command's description or the command, a gh
+// command, a subtask's description or name, a web search, a search or file pattern), each with the line that says what
+// kind of step it is without them: one of the fixed lines, or the verb alone.
+var activityQuotes = map[string]string{"在跑": "在跑命令", "在查": "在查", "在派子任务": "在派子任务", "在联系子任务": "在联系子任务",
+	"子任务完成": "子任务完成", "在搜网页": "在搜网页", "在搜": "在搜代码", "在找文件": "在找文件"}
+
+// ActivityParts splits an activity line (Activity's) into a line the hub words in the owner's language without the
+// Agent's own words (ActivityKey knows it: a fixed line, a verb on something named, a file's, a host's, a skill's or a
+// tool's, or the kind of step a line quoting the Agent is) and the Agent's own words it quotes, as written (#24549).
+// Both are "" for a line it does not know (an older or newer node's wording); original is "" when it quotes none.
+func ActivityParts(s string) (summary, original string) {
+	if _, ok := activityPhrases[s]; ok {
+		return s, ""
+	}
+	verb, what, _ := strings.Cut(s, " ")
+	if kind, ok := activityQuotes[verb]; ok {
+		return kind, what
+	}
+	if _, ok := activityVerbs[verb]; ok {
+		return s, ""
+	}
+	return "", ""
+}
+
 // ActivityKey is the key of an activity line's words in the hub's transcript texts (i18n hub-transcript_text.<key>):
 // one of its fixed lines, or a verb alone (verb: with what it acts on, <key>_what). "" for one it does not know (an
 // older or newer node's wording).
