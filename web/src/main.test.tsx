@@ -7,6 +7,7 @@ import type { ErrorReport } from "./lib/extension-wire";
 
 let root: Root | undefined;
 let finishDiagnostics: (() => void) | undefined;
+let finishCatalog: (() => void) | undefined;
 let listen: ReturnType<typeof spyOnWindow>;
 let unlisten: ReturnType<typeof spyOnWindowRemoval>;
 let hub: { conn: string; features: string[] };
@@ -87,10 +88,12 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   finishDiagnostics?.();
+  finishCatalog?.();
   await vi.dynamicImportSettled();
   root?.unmount();
   root = undefined;
   finishDiagnostics = undefined;
+  finishCatalog = undefined;
   vi.doUnmock("./App");
   vi.doUnmock("./lib/error-reports-start");
   for (const [type, listener] of listen.mock.calls) window.removeEventListener(type, listener);
@@ -106,9 +109,11 @@ it.each([["/persona", 1], ["/settings", 0]] as const)(
     localStorage.setItem("persona.token", "saved-token");
     vi.stubEnv("DEV", false);
     const i18n = await import("./i18n");
-    let finishCatalog!: () => void;
+    let catalogStarted!: () => void;
+    const called = new Promise<void>((resolve) => { catalogStarted = resolve; });
     const held = new Promise<void>((resolve) => { finishCatalog = resolve; });
     vi.spyOn(i18n, "startI18n").mockImplementation(async () => {
+      catalogStarted();
       await held;
       return i18n.initI18n("zh-Hans");
     });
@@ -117,10 +122,11 @@ it.each([["/persona", 1], ["/settings", 0]] as const)(
     vi.doMock("./lib/error-reports-start", () => ({ startDiagnostics: () => {} }));
     const main = import("./main");
     try {
-      await vi.waitFor(() => expect(i18n.startI18n).toHaveBeenCalledOnce());
+      await Promise.race([called, main.then(() => { throw new Error("main finished without starting the catalog"); })]);
+      expect(i18n.startI18n).toHaveBeenCalledOnce();
       expect(posted.mock.calls.filter(([path]) => path === "/assistant")).toHaveLength(expected);
     } finally {
-      finishCatalog();
+      finishCatalog?.();
       await main;
     }
   },
