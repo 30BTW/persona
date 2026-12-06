@@ -605,9 +605,32 @@ func (s *Session) udpLoop(t *transport) {
 	}
 }
 
-// probeDue is when t's next tail probe goes, if one is owed: video sent and not all acknowledged.
+// probeMessageLocked is the newest sent message still in ch's buffer, with its offset, for a tail probe.
+func probeMessageLocked(ch *channel) (uint64, []byte, bool) {
+	end := ch.base + uint64(len(ch.buf))
+	limit := min(ch.sent, end)
+	for i := len(ch.marks) - 1; i >= 0; i-- {
+		off := ch.marks[i].off
+		if off < ch.base || off >= limit {
+			continue
+		}
+		next := end
+		if i+1 < len(ch.marks) {
+			next = min(ch.marks[i+1].off, end)
+		}
+		if next > off {
+			return off, ch.buf[off-ch.base : next-ch.base], true
+		}
+	}
+	return 0, nil, false
+}
+
+// probeDue is when t's next tail probe goes, if one is owed: a sent message boundary is still unacknowledged.
 func (s *Session) probeDue(t *transport, ch *channel) (time.Time, bool) {
 	if ch == nil || ch.active != t || ch.finished || ch.sent <= ch.base || t.sentAt.IsZero() {
+		return time.Time{}, false
+	}
+	if _, _, ok := probeMessageLocked(ch); !ok {
 		return time.Time{}, false
 	}
 	return t.sentAt.Add(min(udpProbeAfter<<min(t.probes, 8), udpProbeMax)), true
@@ -704,13 +727,7 @@ func (s *Session) nextUDPLocked(t *transport) (udpJob, bool) {
 	}
 	if due, ok := s.probeDue(t, ch); ok && !time.Now().Before(due) {
 		// Tail probe: the newest message sent, its last data shard again.
-		var last uint64
-		for _, mk := range ch.marks {
-			if mk.off < ch.sent && mk.off >= ch.base {
-				last = mk.off
-			}
-		}
-		if msg := messageLocked(ch, last); msg != nil {
+		if last, msg, ok := probeMessageLocked(ch); ok {
 			t.sentAt = time.Now()
 			t.probes++
 			blocks := udpBlocks(len(msg))

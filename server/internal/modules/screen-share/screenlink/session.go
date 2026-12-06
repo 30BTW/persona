@@ -784,6 +784,14 @@ func (s *Session) handle(t *transport, typ byte, body []byte) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if ch := s.chans[id]; ch != nil && !ch.finished {
+			if off > ch.base+uint64(len(ch.buf)) {
+				return false
+			}
+			// Ignore stale TCP acknowledgements while a UDP flow carries the channel: a mid-message TCP ack can race
+			// behind udpUse's rewind to a message boundary and move ch.base past marks[0].off.
+			if ch.active != nil && ch.active.flow != nil {
+				return true
+			}
 			return s.phoneAckedLocked(ch, off)
 		}
 		return true
