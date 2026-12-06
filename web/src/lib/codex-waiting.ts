@@ -2,9 +2,11 @@ import { activityOf } from "./format";
 import { useStore } from "./store";
 import type { Session } from "./types";
 
-/** A Codex opened with no first message (docs/integrations/codex.md "Starting without a first message"). */
-export function waitsForFirstMessage(s: Pick<Session, "awaiting_first_message"> | undefined): boolean {
-  return s?.awaiting_first_message === true;
+/** A Codex opened with no first message (docs/integrations/codex.md "Starting without a first message"). The flag alone
+ *  is not enough: a prepared assistant conversation (a new segment after a compaction or a model switch) also waits for
+ *  its first message, and it keeps the assistant's own placeholder and empty state, not Codex's words. */
+export function waitsForFirstMessage(s: Pick<Session, "awaiting_first_message" | "agent" | "assistant"> | undefined): boolean {
+  return s?.awaiting_first_message === true && s.agent === "codex" && !s.assistant;
 }
 
 /** The session a waiting Codex row became: the row the same pane lists now, once Codex has a thread (its first message
