@@ -2,7 +2,6 @@ package segmentrotate
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -70,17 +69,6 @@ func openTodoPriority(status, blocker string) int {
 	}
 }
 
-func openTodoLabels(language string) (header, omissionFmt string) {
-	switch language {
-	case "zh-Hans":
-		return "未结待办指针：", "… 另省略 %d 条未结待办"
-	case "ja":
-		return "未完了タスクのポインタ：", "… 他 %d 件の未完了タスクを省略"
-	default:
-		return "Open to-do pointers:", "... (%d more open to-dos omitted)"
-	}
-}
-
 // FormatOpenTodoPointers formats open to-do pointers into a concise, sanitized section strictly
 // bounded to <= OpenTodosMaxBytes (2048) valid UTF-8 bytes. Returns "" when items has no usable
 // open to-dos so conversations without open to-dos incur zero handoff overhead.
@@ -129,7 +117,7 @@ func FormatOpenTodoPointers(language string, items []OpenTodoPointer) string {
 		}
 		return cmp.Compare(a.id, b.id)
 	})
-	header, omissionFmt := openTodoLabels(language)
+	header := prompts.RenderSegmentOpenTodosHeader(language)
 	formatLine := func(it cleanedItem) string {
 		var b strings.Builder
 		b.WriteString("- ")
@@ -158,7 +146,7 @@ func FormatOpenTodoPointers(language string, items []OpenTodoPointer) string {
 		remainingAfter := len(cleaned) - (i + 1)
 		reserve := 0
 		if remainingAfter > 0 {
-			reserve = 1 + len(fmt.Sprintf(omissionFmt, remainingAfter))
+			reserve = 1 + len(prompts.RenderSegmentOpenTodosOmitted(language, remainingAfter))
 		}
 		if len(out)+1+len(line)+reserve <= OpenTodosMaxBytes {
 			out += "\n" + line
@@ -175,7 +163,7 @@ func FormatOpenTodoPointers(language string, items []OpenTodoPointer) string {
 		break
 	}
 	if omitted := len(cleaned) - included; omitted > 0 {
-		footer := fmt.Sprintf(omissionFmt, omitted)
+		footer := prompts.RenderSegmentOpenTodosOmitted(language, omitted)
 		if len(out)+1+len(footer) <= OpenTodosMaxBytes {
 			out += "\n" + footer
 		} else {

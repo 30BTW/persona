@@ -92,10 +92,10 @@ func (s *Service) nodeExecutable(ctx context.Context, machine string) string {
 	return string(encoded)
 }
 
-var workerChecklistMarker = lazyre.New(`^(?:(?:[-*+•]|\p{Nd}+[.)]) +|\p{Nd}+[、．）] *)?(?:\[[ xX]\] +)?`)
+var workerChecklistMarker = lazyre.New(`^(?:(?:[-*+•]|\p{Nd}+[.)]) +|\p{Nd}+[、．）] *)?(?:\[[ xX]\] +)?`) // i18n-ignore: CJK list numbering a task's checklist lines use, matched in its own text
 var workerCriterionMarkup = lazyre.New("(`+[^`]+`+)|" + `\*\*([^*]+)\*\*|__([^_]+)__`)
 
-const workerCriterionPunctuation = ".,;:!?…。，、；：！？"
+const workerCriterionPunctuation = ".,;:!?…。，、；：！？" // i18n-ignore: CJK punctuation trimmed from criteria in the task's own words
 
 // workerPromptCriteria removes criteria already supplied as checklist lines or longer clauses in the assignment.
 // The supervisor keeps the original criteria and the worker sees the original wording of any remaining criteria.
