@@ -3,6 +3,11 @@ import { isPagePrompt, page, type PageParams, type PageResult, type RuntimeItem 
 const MAX_HISTORY_BYTES = 24 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 1024 * 1024;
 const MAX_ENTRIES = 256;
+// A tip is what an unchanged conversation's history ends with (its history token and last seq), kept apart from the
+// tails and for every transcript size: a read after the tip of a transcript that has not changed (the Hub probes
+// each conversation's tail every 30 s) is answered from it without reading or parsing the transcript again.
+const MAX_TIPS = 4096;
+const MAX_TIP_BYTES = 16 * 1024;
 
 export interface ColdMappedSnapshot {
   items: RuntimeItem[];
@@ -51,8 +56,19 @@ function countPagePrompts(items: readonly RuntimeItem[]): number {
   return turns;
 }
 
+export interface ColdHistoryTip {
+  history: string;
+  toSeq: number;
+  lastSeq: number;
+  minSeq: number;
+  [key: string]: unknown;
+}
+
 export interface ColdHistoryCache {
   get(key: string): ColdHistoryEntry | undefined;
+  tip(key: string): ColdHistoryTip | undefined;
+  saveTip(key: string, entry: ColdHistoryMetadata, mapped: ColdMappedSnapshot): void;
+  readonly tips: number;
   saveTail(key: string, entry: ColdHistoryMetadata, mapped: ColdMappedSnapshot): void;
   saveItem(key: string, entry: ColdHistoryMetadata, item: RuntimeItem): void;
   clear(): void;
@@ -60,6 +76,7 @@ export interface ColdHistoryCache {
 
 export function createColdHistoryCache(): ColdHistoryCache {
   const entries = new Map<string, ColdHistoryEntry>();
+  const tips = new Map<string, ColdHistoryTip>();
   let bytes = 0;
 
   function remove(key: string): void {
@@ -88,6 +105,48 @@ export function createColdHistoryCache(): ColdHistoryCache {
         entries.set(key, entry);
       }
       return entry;
+    },
+    tip(key: string): ColdHistoryTip | undefined {
+      const entry = tips.get(key);
+      if (entry) {
+        tips.delete(key);
+        tips.set(key, entry);
+      }
+      return entry;
+    },
+    saveTip(key: string, entry: ColdHistoryMetadata, mapped: ColdMappedSnapshot): void {
+      let lastSeq = 0;
+      let minSeq = Infinity;
+      for (const item of mapped.items) {
+        if (!item) continue;
+        if (item.seq > lastSeq) lastSeq = item.seq;
+        if (item.seq < minSeq) minSeq = item.seq;
+      }
+      const tip: ColdHistoryTip = {
+        ...entry,
+        history: mapped.history,
+        toSeq: mapped.toSeq,
+        lastSeq,
+        minSeq: Number.isFinite(minSeq) ? minSeq : 1,
+      };
+      tips.delete(key);
+      let size = 0;
+      try {
+        // The revision is the transcript's shared revision record, held elsewhere too: it is not the tip's own size.
+        size = JSON.stringify(tip, (name: string, value: unknown) => (name === "revision" ? undefined : value)).length;
+      } catch {
+        return;
+      }
+      if (size > MAX_TIP_BYTES) return;
+      while (tips.size >= MAX_TIPS) {
+        const oldest = tips.keys().next();
+        if (oldest.done) break;
+        tips.delete(oldest.value);
+      }
+      tips.set(key, tip);
+    },
+    get tips(): number {
+      return tips.size;
     },
     saveTail(key: string, entry: ColdHistoryMetadata, mapped: ColdMappedSnapshot): void {
       const { items, history, toSeq } = mapped;
@@ -153,6 +212,7 @@ export function createColdHistoryCache(): ColdHistoryCache {
     },
     clear(): void {
       entries.clear();
+      tips.clear();
       bytes = 0;
     },
   };
@@ -195,5 +255,18 @@ export function coldTailPage(
   }
   const want = Math.min(params.turns, 10);
   if (result.has_more && countPagePrompts(result.items) >= want) return result;
+  return undefined;
+}
+
+// coldTipPage answers, from the tip of an unchanged transcript, the reads that end past it: after_seq at or beyond the
+// last seq (the Hub's tail probe; page() would find nothing after it), or the empty older page before seq 1 (the
+// history-token probe). Anything that needs items is left to the full read.
+export function coldTipPage(entry: ColdHistoryTip | undefined, params: PageParams): PageResult | undefined {
+  if (!entry) return undefined;
+  if (typeof params.through_seq === "number" && params.through_seq > 0) return undefined;
+  if (params.after_seq != null) {
+    return params.after_seq >= entry.toSeq && params.after_seq >= entry.lastSeq ? page([], params, entry) : undefined;
+  }
+  if (params.before_seq === 1 && entry.minSeq >= 1) return page([], params, entry);
   return undefined;
 }

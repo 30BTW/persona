@@ -231,7 +231,9 @@ func TestDistBudget(t *testing.T) {
 	// Merged MCP tool folding in antigravity mcp-proxy.mjs (#23885) adds 1,311 B (414,733 B -> 416,044 B).
 	// Mapping Antigravity fork rewind cuts to dense native steps, reconciling odd/stale cuts before fork, and rejecting
 	// interrupt/close/modes while rewinding or forking (#23966) add 1,706 B (416,044 B -> 417,750 B).
-	const budget = 417_750
+	// Measured on main before #24118: 418,380 B. Answering the hub's tail probes of unchanged Antigravity transcripts
+	// from a size-independent cold-history tip (#24118) adds 564 B (418,380 B -> 418,944 B).
+	const budget = 418_944
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

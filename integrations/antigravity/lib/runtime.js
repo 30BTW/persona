@@ -1,4 +1,4 @@
-import { coldTailPage, createColdHistoryCache } from "./cold-history.js";
+import { coldTailPage, coldTipPage, createColdHistoryCache } from "./cold-history.js";
 import {
   boundedOption,
   createColdStartGate,
@@ -1081,9 +1081,18 @@ function coldHistoryHit(rawId, key, context) {
   if (cached?.key === context.key && coldHistoryCanSkipNative(rawId, context.native, cached)) return cached;
 }
 
+// coldTipHit is the tip kept for an unchanged transcript of any size (coldTipPage), under the same evidence as a tail.
+function coldTipHit(rawId, context) {
+  if (!context) return;
+  const cached = coldHistory.tip(rawId);
+  touchTranscriptRevision(context.version.target, cached?.revision ?? listedTranscriptCache.get(rawId)?.revision);
+  if (cached?.key === context.key && coldHistoryCanSkipNative(rawId, context.native, cached)) return cached;
+}
+
 function coldHistoryEvidence(rawId, initial, transcript) {
   if (!initial || stopped || archived.has(rawId)) return;
-  const context = coldHistoryContext(rawId);
+  // initial was taken under its caller's size floor; the same key is the same file, so no floor is needed again.
+  const context = coldHistoryContext(rawId, { minBytes: 0 });
   const source = preparedSources.get(transcript);
   if (!context || context.key !== initial.key || transcript.synthetic || !source ||
       transcript.steps !== source.raw.steps || nativeHistoryKey(source.native) !== nativeHistoryKey(context.native) ||
@@ -1108,7 +1117,8 @@ function prepareTranscript(rawId, { checkError = true, signal, priority = "norma
   return joinCoalescedFlight(prepareFlights, key, priority, signal, async (ctrl) => {
     const bDir = brainDirOf(rawId);
     let native = nativeStateOf(rawId);
-    const savedRevision = coldHistory.get(rawId)?.revision ?? listedTranscriptCache.get(rawId)?.revision;
+    const savedRevision = coldHistory.get(rawId)?.revision ?? coldHistory.tip(rawId)?.revision ??
+      listedTranscriptCache.get(rawId)?.revision;
     if (savedRevision) touchTranscriptRevision(savedRevision.target, savedRevision);
     const readOpts = () => ({
       signal: ctrl.signal,
@@ -1164,7 +1174,12 @@ function loadItemsSnapshot(rawId, { full = false, includeMedia = true, cold, sig
       ? stepsMaxSeq(transcript.steps.slice(0, transcript.immutablePrefix)) : undefined;
     const result = { ...mapped, history: transcript.history, committedToSeq };
     const evidence = coldHistoryEvidence(rawId, cold, transcript);
-    if (evidence && coldHistory.get(rawId)?.key !== evidence.key) coldHistory.saveTail(rawId, evidence, result);
+    if (evidence) {
+      coldHistory.saveTip(rawId, evidence, result);
+      if (cold.version.size >= MIN_COLD_HISTORY_BYTES && coldHistory.get(rawId)?.key !== evidence.key) {
+        coldHistory.saveTail(rawId, evidence, result);
+      }
+    }
     return result;
   });
 }
@@ -1173,8 +1188,12 @@ const appendPollStamps=new Map,appendPollStats={checks:0,skips:0};function appen
   if (ctx?.signal?.aborted) throw abortErr(ctx.signal);
   const rawId = ownedId(params.session_id);
   if (!conversationExists(rawId)) throw new RpcError("Antigravity session not found", "not_found");
-  const lookupCold = coldHistoryContext(rawId, { allowWatched: true });
-  const tail = coldTailPage(coldHistoryHit(rawId, rawId, lookupCold), params);
+  // Tails are kept for large transcripts only; the tip of any unchanged transcript answers a read past its end (the
+  // Hub's 30 s tail probe) without reading the file again.
+  const lookupCold = coldHistoryContext(rawId, { allowWatched: true, minBytes: 0 });
+  const tailCold = lookupCold && lookupCold.version.size >= MIN_COLD_HISTORY_BYTES ? lookupCold : null;
+  const tail = coldTailPage(coldHistoryHit(rawId, rawId, tailCold), params) ??
+    coldTipPage(coldTipHit(rawId, lookupCold), params);
   if (tail) return tail;
   maybePinPaging(rawId);
   const cold = watchedRawIds.has(rawId) ? null : lookupCold;
@@ -1196,7 +1215,7 @@ async function cursor(sessionId, ctx = {}) {
   const pid = toPersonaId(rawId);
   const lookupCold = coldHistoryContext(rawId, { allowWatched: true, minBytes: 0 });
   if (lookupCold) {
-    const coldHit = coldHistoryHit(rawId, rawId, lookupCold);
+    const coldHit = coldHistoryHit(rawId, rawId, lookupCold) ?? coldTipHit(rawId, lookupCold);
     if (coldHit) {
       if (!lastPushedSeq.has(pid) && !lastPushedHistory.has(pid)) {
         lastPushedSeq.set(pid, coldHit.toSeq);
