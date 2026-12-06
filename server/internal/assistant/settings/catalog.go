@@ -620,7 +620,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.admission": {
 			Title: "Execution Agent admission gate",
-			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core, min_memory_bytes, " +
+			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core (hard gate skipped on macOS, where load per core stays a selection tie-breaker), min_memory_bytes (defaults to 4 GiB on macOS, 2.5 GiB on a non-macOS hub, 2 GiB elsewhere; explicit overrides always win), " +
 				"max_claude_procs, max_swap_percent (and the hub machine's own hub_* lines, per-machine overrides), and the per-direction cap. " +
 				"direction_cap_by_direction keys are a supervisor conversation id or a direction's displayed name and win over " +
 				"direction_cap_by_project, which wins over direction_cap. The global direction_cap defaults to 0 (unlimited); " +

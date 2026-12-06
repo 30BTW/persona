@@ -315,10 +315,15 @@ bind to the requested computer. They take no admission claim. Assistant conversa
 Available memory (total minus used), load1 and core count come from the retained node sample. The concurrency line
 counts working sessions in the latest fleet snapshot on every platform, including a snapshot with zero working sessions.
 Only when the manager has no session snapshot does the node's optional `claude_procs` reading stand in.
-In-flight claims count toward concurrency. Defaults in `assistant.admission` are 2.5 GiB free on the hub computer,
-2 GiB elsewhere, 20 working sessions, load1 at most four times the core count and eight running Agents per direction.
-A direction override takes precedence over a project override. A retained computer with missing or stale metrics
-(older than 30 seconds), unknown cores or ambiguous memory fails admission. Missing optional load or process readings
+In-flight claims count toward concurrency. Defaults in `assistant.admission` are 4 GiB free on macOS (`darwin`) when
+no explicit memory floor is configured (#22207), 2.5 GiB free on a non-macOS hub computer, 2 GiB free on other
+non-macOS computers, 20 working sessions, load1 at most four times the core count on non-macOS computers, and unlimited
+running Agents per direction (`direction_cap: 0`). Explicit global, hub, or per-machine `min_memory_bytes` overrides
+continue to apply on every OS. On macOS, `vm.loadavg` frequently spikes from background efficiency-core queues,
+indexing, and sleep/wake bursts while CPU capacity and memory are healthy, so macOS skips the hard 1-minute load
+refusal and uses load per core only as a low-priority tie-breaker during automatic selection. A direction override takes
+precedence over a project override. A retained computer with missing or stale metrics
+(older than 30 seconds), unknown cores or ambiguous memory fails admission on every OS. Missing optional load or process readings
 skip their respective lines. A computer outside the resource layer skips machine checks.
 
 The swap line (#16757, #18742) refuses a computer whose swap reaches `max_swap_percent` (80 by default, settable for
@@ -331,10 +336,10 @@ reports dynamically sized 1 GiB swapfiles whose `total` tracks `used` closely (s
 under normal pressure and can even rise when swap is freed); there, `max_swap_percent` scales a reference swap budget of
 40% of physical memory (32% of physical memory at the default 80%, e.g. 5.1 GiB on a 16 GiB Mac or 11.5 GiB on a 36 GiB
 Mac), keeping the check monotonic in `swap_used` and responsive to global and per-machine overrides. A sample with no
-swap (none configured, or not readable) or a swap reading out of range skips the line; it never refuses. The load
-multiplier stays four for every computer: memory is the swap line's job, and a load line scaled by memory size would
-also hold back CPU-light Agents on a small computer that has room. A computer that needs a tighter load line sets
-`machines.<id>.load_per_core`.
+swap (none configured, or not readable) or a swap reading out of range skips the line; it never refuses. On non-macOS
+computers the load multiplier stays four by default (memory is the swap line's job, and a load line scaled by memory
+size would hold back CPU-light Agents on a small computer that has room); a non-macOS computer that needs a tighter
+load line sets `machines.<id>.load_per_core`. macOS skips the hard 1-minute load refusal (#22207).
 
 The health line (#20496) refuses a computer whose latest sample carries a machine problem that would make every start
 fail there ([machines.md](machines.md) "Health problems"): the user's processes or the node's open files at their limit,

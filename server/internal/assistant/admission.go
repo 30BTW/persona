@@ -36,20 +36,13 @@ const admissionSettingsKey = "assistant.admission"
 // the tighter memory line and its own process cap; every other computer gets the generic line. All are overridable in
 // the setting, per machine, without naming any machine in code.
 const (
-	admissionLoadPerCore = 4.0
-	// admissionMaxSwapPercent is the swap line (#16757): a computer whose swap is at least this full while less than
-	// admissionline.SwapFreeShare of its memory is available takes no new Agent. Past physical memory a machine does
-	// not slow down evenly, it falls off a cliff (every build an Agent starts swaps), and the load line only sees that
-	// once load1 is far past it. The memory condition keeps a computer whose swap holds stale pages but whose memory is
-	// free (a long-running Linux box) admitting.
-	admissionMaxSwapPercent = 80.0
-	// The macOS swap budget (admissionline), named here too for the gate's tests.
-	admissionDarwinSwapBudgetNum, admissionDarwinSwapBudgetDen = admissionline.DarwinSwapBudgetNum, admissionline.DarwinSwapBudgetDen
-	// admissionDirectionCap is the fallback when no direction, project or global setting names a positive line.
-	// Zero leaves direction concurrency unlimited; a positive configured value opts in to a limit.
-	admissionDirectionCap   = 0
-	admissionMinMemoryBytes = int64(2) * 1024 * 1024 * 1024        // 2 GiB
-	admissionHubMinMemory   = int64(2.5 * float64(1024*1024*1024)) // 2.5 GiB
+	admissionLoadPerCore         = admissionline.DefaultLoadPerCore
+	admissionMaxSwapPercent      = admissionline.DefaultMaxSwapPercent
+	admissionDarwinSwapBudgetNum = admissionline.DarwinSwapBudgetNum
+	admissionDarwinSwapBudgetDen = admissionline.DarwinSwapBudgetDen
+	admissionDirectionCap        = 0
+	admissionMinMemoryBytes      = admissionline.DefaultMinMemoryBytes
+	admissionHubMinMemory        = admissionline.DefaultHubMinMemoryBytes
 	// recommendMinMemoryBytes is the healthy-candidate available memory floor (4 GiB) for automatic selection
 	// when the effective admission floor is lower.
 	recommendMinMemoryBytes = int64(4) * 1024 * 1024 * 1024 // 4 GiB
@@ -70,7 +63,8 @@ const (
 type AdmissionSettings struct {
 	// Enabled nil means on. Set it false to switch the whole gate off without redeploying.
 	Enabled *bool `json:"enabled,omitempty"`
-	// LoadPerCore refuses when load1 exceeds cores times this (4 by default).
+	// LoadPerCore refuses non-macOS starts when load1 exceeds cores times this (4 by default); macOS skips the hard
+	// 1-minute load gate and uses load per core only as a low-priority tie-breaker (#22207).
 	LoadPerCore *float64 `json:"load_per_core,omitempty"`
 	// MaxSwapPercent refuses when swap usage reaches this percent (80 by default) while less than a quarter of memory
 	// is available. Fixed-swap systems compare swap_used against swap_total; macOS compares swap_used against 40% of
@@ -220,20 +214,23 @@ func (s *Service) admissionEnabled(ctx context.Context) bool {
 // limitsFor resolves the lines for machineID and the starting task's direction and project.
 func (s *Service) limitsFor(ctx context.Context, machineID, direction, project string, cfg AdmissionSettings) admissionLimits {
 	hubMachine := s.settings(ctx).MachineID
-	minMemory := admissionline.PositiveOr64(cfg.MinMemoryBytes, admissionMinMemoryBytes)
+	var osName string
+	if s.devs != nil {
+		if m, _, _ := s.devs.MachineResources(machineID); m != nil {
+			osName = machinePlatformOS(m)
+		}
+	}
+	over, hasOver := cfg.Machines[machineID]
+	minMemory := admissionline.ResolveMinMemoryBytes(osName, machineID == hubMachine, cfg.MinMemoryBytes, cfg.HubMinMemoryBytes, over.MinMemoryBytes)
 	maxProcs := admissionline.PositiveOrInt(cfg.MaxClaudeProcs, admissionMaxClaudeProcs)
 	if machineID == hubMachine {
-		minMemory = admissionline.PositiveOr64(cfg.HubMinMemoryBytes, admissionHubMinMemory)
 		maxProcs = admissionline.PositiveOrInt(cfg.HubMaxClaudeProcs, admissionHubMaxClaudeProcs)
-	}
-	if over, ok := cfg.Machines[machineID]; ok {
-		minMemory = admissionline.PositiveOr64(over.MinMemoryBytes, minMemory)
-		maxProcs = admissionline.PositiveOrInt(over.MaxClaudeProcs, maxProcs)
 	}
 	directionCap := s.directionCap(ctx, direction, project, cfg)
 	loadPerCore := admissionline.PositiveOrFloat(cfg.LoadPerCore, admissionLoadPerCore)
 	maxSwap := admissionline.PercentOr(cfg.MaxSwapPercent, admissionMaxSwapPercent)
-	if over, ok := cfg.Machines[machineID]; ok {
+	if hasOver {
+		maxProcs = admissionline.PositiveOrInt(over.MaxClaudeProcs, maxProcs)
 		loadPerCore = admissionline.PositiveOrFloat(over.LoadPerCore, loadPerCore)
 		maxSwap = admissionline.PercentOr(over.MaxSwapPercent, maxSwap)
 	}
@@ -408,7 +405,7 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 		hit(admissionMessage("assistant-tasks.admission_procs", i18n.Args{
 			"count": *facts.claudeProcs + claims, "limit": lim.maxProcs}))
 	}
-	if facts.load1 != nil && *facts.load1 > float64(facts.cores)*lim.loadPerCore {
+	if admissionline.EnforcesLoadGate(facts.os) && facts.load1 != nil && *facts.load1 > float64(facts.cores)*lim.loadPerCore {
 		hit(admissionMessage("assistant-tasks.admission_load", i18n.Args{
 			"load": fmt.Sprintf("%.1f", *facts.load1), "cores": facts.cores, "multiplier": lim.loadPerCore}))
 	}

@@ -16,7 +16,7 @@ import (
 func TestAdmissionQueueRecoveryFlexibleReroutesOnRetry(t *testing.T) {
 	s, f, d := supervisedQueueHub(t)
 	stopSupervisionTimers(s)
-	swapSampleOS(d, "darwin", 16*gib, 13*gib, 58*gib/10, 6*gib)
+	swapSampleOS(d, "darwin", 36*gib, 30*gib, 12*gib, 16*gib)
 	healthyIdle(d) // Healthy, but outside the task's allowed computers.
 	f.mu.Lock()
 	f.devices = append(f.devices, Device{ID: "spare", Name: "Spare", Home: "/home/spare", Online: true, Reachable: true})
@@ -59,7 +59,7 @@ func TestAdmissionQueueRecoveryPinnedSignalsOnce(t *testing.T) {
 		d.samples["busy"].MemUsed = 15 * gib
 	}
 	swapPressure := func(d *resourceDevs) {
-		swapSampleOS(d, "darwin", 16*gib, 13*gib, 58*gib/10, 6*gib)
+		swapSampleOS(d, "darwin", 36*gib, 30*gib, 12*gib, 16*gib)
 	}
 	for _, tc := range []struct {
 		name, key, policy string
