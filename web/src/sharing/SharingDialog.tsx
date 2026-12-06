@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { formatDate, t } from "../i18n";
 import { credentialOwner, onCredentialChange } from "../lib/api";
 import { defaultKnown, defaultManager, onManagerChoice, shownManager } from "../lib/manager-choice";
@@ -15,6 +15,33 @@ import type { PublicMessage, Selection } from "./types";
 
 const label = (key: string, params?: Record<string, string | number>) => t(`agent-sharing.${key}`, params);
 const reasons = new Set(["ownership_unbound", "owner_enrollment_required", "not_owner", "source_unsupported", "source_incomplete", "source_limit", "authority_unavailable", "manager_unsupported", "public_origin_unavailable", "scope_changed", "lost"]);
+const GUIDANCE_KEYS = {
+  ownership_unbound: {
+    title: "ownership_unbound_title",
+    why: "ownership_unbound_why",
+    next: "ownership_unbound_next",
+  },
+  owner_enrollment_required: {
+    title: "owner_enrollment_required_title",
+    why: "owner_enrollment_required_why",
+    next: "owner_enrollment_required_next",
+  },
+} as const;
+type GuidanceCode = keyof typeof GUIDANCE_KEYS;
+function isGuidanceCode(code: string | null | undefined): code is GuidanceCode {
+  return code === "ownership_unbound" || code === "owner_enrollment_required";
+}
+function OwnershipGuidance({ code, alert, action }: { code: GuidanceCode; alert?: boolean; action?: ReactNode }) {
+  const keys = GUIDANCE_KEYS[code];
+  return (
+    <div className="share-stack share-box" data-sharing-guidance={code}>
+      <h3 className={alert ? "share-error" : undefined}>{label(keys.title)}</h3>
+      <p className="share-label share-text">{label(keys.why)}</p>
+      <p className="share-label share-text">{label(keys.next)}</p>
+      {action && <div className="share-buttons">{action}</div>}
+    </div>
+  );
+}
 export function sharingError(code: string | null) {
   if (!code) return "";
   return label(reasons.has(code) ? code : /conflict|expired|changed|stale/.test(code) ? "conflict" : "failure");
@@ -75,7 +102,9 @@ export default function SharingDialog({ session, onClose }: { session: Session; 
     </div>}>
       <div className="share-stack">
         <p className="share-label">{label("intro")}</p>
-        {state?.error && <div role="alert" className="share-error share-text">{sharingError(state.error)} <Button disabled={state.busy} onClick={() => state.stage === "edit" && state.target ? void model?.edit(state.target.share_id) : state.stage === "create" ? void model?.refreshCatalog() : void model?.list()}>{label("refresh")}</Button></div>}
+        {state?.error && (isGuidanceCode(state.error)
+          ? <div role="alert"><OwnershipGuidance code={state.error} alert action={<Button disabled={state.busy} onClick={() => state.stage === "edit" && state.target ? void model?.edit(state.target.share_id) : state.stage === "create" ? void model?.refreshCatalog() : void model?.list()}>{label("refresh")}</Button>} /></div>
+          : <div role="alert" className="share-error share-text">{sharingError(state.error)} <Button disabled={state.busy} onClick={() => state.stage === "edit" && state.target ? void model?.edit(state.target.share_id) : state.stage === "create" ? void model?.refreshCatalog() : void model?.list()}>{label("refresh")}</Button></div>)}
         {(!state || state.busy) && <div role="status" className="share-label">{t("common.loading")}</div>}
         {state?.stage === "list" && <section className="share-stack">
           <h3>{label("links")}</h3>
@@ -164,7 +193,11 @@ function CatalogSelection({ model }: { model: SharingModel }) {
   const [wasBrowsing, setWasBrowsing] = useState(browsing);
   if (wasBrowsing !== browsing) { setWasBrowsing(browsing); setCatalogOpen(browsing); }
   if (!c) return null;
-  if (!c.can_share) return <p className="share-label">{sharingError(c.reason || "unavailable")}</p>;
+  if (!c.can_share) {
+    return isGuidanceCode(c.reason)
+      ? <OwnershipGuidance code={c.reason} />
+      : <p className="share-label">{sharingError(c.reason || "unavailable")}</p>;
+  }
   const modes: Selection["mode"][] = ["all", "from", "individual"];
   const pick = (mode: Selection["mode"]): Selection => mode === "all" ? { mode } : mode === "from" ? { mode, from_message_id: "" } : { mode, message_ids: [] };
   return <section className="share-stack">

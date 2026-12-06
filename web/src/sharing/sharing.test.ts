@@ -2,11 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../i18n";
 import { setToken } from "../lib/api";
 import type { Session } from "../lib/types";
 import { SharesClient } from "./client";
 import { SharingModel } from "./model";
-import SharingDialog, { displayTime, isoTime, localTime, selectedCount } from "./SharingDialog";
+import SharingDialog, { displayTime, isoTime, localTime, selectedCount, sharingError } from "./SharingDialog";
 import type { Catalog, ShareMetadata } from "./types";
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const now = () => new Date(Date.now() + 600000).toISOString();
@@ -183,6 +184,89 @@ describe("sharing uses the frozen HTTP contract", () => {
     } finally {
       await act(async () => root.unmount());
       host.remove();
+    }
+  });
+
+  it.each([
+    {
+      lang: "zh-Hans",
+      newBtn: "新建链接",
+      unboundCause: /登记之前|助手|Agent/,
+      unboundNext: /认领会话/,
+      enrollNext: /设备/,
+    },
+    {
+      lang: "en",
+      newBtn: "New link",
+      unboundCause: /before your device was enrolled|assistant or Agent/,
+      unboundNext: /Claim sessions/,
+      enrollNext: /Devices/,
+    },
+    {
+      lang: "ja",
+      newBtn: "新しいリンク",
+      unboundCause: /登録する前|アシスタント|Agent/,
+      unboundNext: /セッションを帰属/,
+      enrollNext: /デバイス/,
+    },
+  ])("shows plain-language ownership_unbound and owner_enrollment_required guidance in $lang", async ({ lang, newBtn, unboundCause, unboundNext, enrollNext }) => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n(lang);
+    try {
+      // Direct sharingError() text also explains both causes and next steps.
+      expect(sharingError("ownership_unbound")).toMatch(unboundCause);
+      expect(sharingError("ownership_unbound")).toMatch(unboundNext);
+      expect(sharingError("owner_enrollment_required")).toMatch(enrollNext);
+
+      const sess = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+
+      // 1. ownership_unbound from share-catalog renders structured guidance without extra fetches.
+      const unboundFetch = vi.fn<typeof globalThis.fetch>(async (url) => {
+        if (String(url).includes("share-catalog")) {
+          return response({ can_share: false, reason: "ownership_unbound", can_include_future: false, messages: [] });
+        }
+        return response({ shares: [] });
+      });
+      vi.stubGlobal("fetch", unboundFetch);
+      const host1 = document.createElement("div");
+      document.body.append(host1);
+      const root1 = createRoot(host1);
+      try {
+        await act(async () => root1.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+        for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+        const btn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === newBtn)!;
+        expect(btn).toBeTruthy();
+        await act(async () => btn.click());
+        for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+        const box = document.querySelector('[data-sharing-guidance="ownership_unbound"]');
+        expect(box).toBeTruthy();
+        expect(box?.textContent).toMatch(unboundCause);
+        expect(box?.textContent).toMatch(unboundNext);
+        expect(unboundFetch).toHaveBeenCalledTimes(2);
+      } finally {
+        await act(async () => root1.unmount());
+        host1.remove();
+      }
+
+      // 2. owner_enrollment_required from /api/v1/agent-shares renders structured guidance inside alert.
+      const enrollFetch = vi.fn<typeof globalThis.fetch>(async () => response({ code: "owner_enrollment_required", error: "Device not enrolled" }, 403));
+      vi.stubGlobal("fetch", enrollFetch);
+      const host2 = document.createElement("div");
+      document.body.append(host2);
+      const root2 = createRoot(host2);
+      try {
+        await act(async () => root2.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+        for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+        const alertBox = document.querySelector('[role="alert"] [data-sharing-guidance="owner_enrollment_required"]');
+        expect(alertBox).toBeTruthy();
+        expect(alertBox?.textContent).toMatch(enrollNext);
+        expect(enrollFetch).toHaveBeenCalledTimes(1);
+      } finally {
+        await act(async () => root2.unmount());
+        host2.remove();
+      }
+    } finally {
+      await initI18n("zh-Hans");
     }
   });
 });
