@@ -83,11 +83,14 @@ func wireFill(v reflect.Value, path string, depth int) {
 	case reflect.TypeOf(time.Time{}):
 		v.Set(reflect.ValueOf(wireCorpusTime))
 		return
-	case reflect.TypeOf(json.RawMessage{}):
-		v.Set(reflect.ValueOf(json.RawMessage(`"raw` + path + `"`)))
-		return
 	case reflect.TypeOf(json.Number("")):
 		v.SetString(fmt.Sprint(len(path)))
+		return
+	}
+	// Raw JSON, json.RawMessage or a type over it that writes its bytes as they are (wire.ContextViewJSON), is a JSON
+	// string: one byte would not be JSON. A plain []byte has no MarshalJSON and stays a list (base64).
+	if raw := reflect.TypeOf(json.RawMessage{}); v.Kind() == reflect.Slice && v.Type().ConvertibleTo(raw) && v.Type().Implements(reflect.TypeOf((*json.Marshaler)(nil)).Elem()) {
+		v.Set(reflect.ValueOf(json.RawMessage(`"raw` + path + `"`)).Convert(v.Type()))
 		return
 	}
 	switch v.Kind() {
