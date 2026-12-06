@@ -94,6 +94,8 @@ import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.core.hub.HubNetwork
 import persona.core.hub.HubPairingClient
+import persona.core.hub.PairedHub
+import persona.core.hub.endpointKey
 import persona.core.hub.HubTerminalTransport
 import persona.core.hub.OkHttpHubConnection
 import persona.core.terminal.ScrollbackGrid
@@ -1524,12 +1526,7 @@ class SpatialAppController(
                 }
             }
             val activation = pairing.whileCurrent(attempt) {
-                val rawAllowed = filterAllowedHubUrls(paired.address, paired.candidates)
-                val allowedUrls = if (isLoopbackInitiated) {
-                    prioritizeLoopbackUrls(rawAllowed + addresses.mapNotNull(PairingInputParser::normalizeUrl))
-                } else {
-                    rawAllowed
-                }
+                val allowedUrls = pairedHubUrls(paired, SecureHubStore.load(context), isLoopbackInitiated)
                 if (allowedUrls.isEmpty()) {
                     _state.update {
                         it.copy(
@@ -3581,16 +3578,20 @@ class SpatialAppController(
 
         internal fun filterAllowedHubUrls(address: String, candidates: List<String> = emptyList()): List<String> =
             (listOf(address) + candidates)
-                .mapNotNull { raw ->
-                    PairingInputParser.normalizeUrl(raw)?.takeIf(HubScreenPage::isAllowedHubUrl)
-                }
-                .distinct()
+                .mapNotNull(PairingInputParser::normalizeConnectionUrl)
+                .distinctBy(::endpointKey)
+
+        internal fun pairedHubUrls(paired: PairedHub, previous: SecureHubStore.StoredHub?, loopback: Boolean): List<String> {
+            val saved = previous?.takeIf { it.hubId == paired.hubId }
+            val urls = filterAllowedHubUrls(paired.address, paired.candidates + listOfNotNull(saved?.address) + saved?.candidates.orEmpty())
+            return if (loopback) prioritizeLoopbackUrls(urls) else urls
+        }
 
         /** Keeps loopback endpoints ahead of LAN/remote fallbacks when paired over wireless adb reverse. */
         internal fun prioritizeLoopbackUrls(urls: List<String>): List<String> {
             val allowed = urls
-                .mapNotNull { PairingInputParser.normalizeUrl(it)?.takeIf(HubScreenPage::isAllowedHubUrl) }
-                .distinct()
+                .mapNotNull(PairingInputParser::normalizeConnectionUrl)
+                .distinctBy(::endpointKey)
             val loopback = allowed.filter(PairingInputParser::isLoopbackUrl)
             val others = allowed.filterNot(PairingInputParser::isLoopbackUrl)
             return (loopback + others).distinct()

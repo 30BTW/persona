@@ -168,7 +168,7 @@ class OkHttpHubConnection(
         }
     }
     private val _endpoints = MutableStateFlow(config.endpoints)
-    /** The pairing's candidates until the hub sends its own list (hello, endpoints events); manual ones are separate. */
+    /** The saved pairing candidates and the hub's latest advertised list. Manual candidates are separate. */
     val endpoints = _endpoints.asStateFlow()
     private val _advertised = MutableStateFlow<Set<String>>(emptySet())
     /** Keys of the list the hub sent most recently: tells the hub's candidates from the pairing's. */
@@ -450,6 +450,14 @@ class OkHttpHubConnection(
         if (value == _endpoints.value) return
         _endpoints.value = value.toList()
         reconnect()
+    }
+
+    private fun setAdvertisedEndpoints(value: List<Endpoint>): Boolean {
+        val merged = (value + config.endpoints).distinctBy { endpointKey(it.url) }
+        val changed = _endpoints.value != merged
+        _endpoints.value = merged
+        _advertised.value = value.mapTo(HashSet()) { endpointKey(it.url) }
+        return changed
     }
 
     /** Manual candidates first, then the pairing's or the hub's, deduplicated by key; disabled ones included. */
@@ -1124,8 +1132,7 @@ class OkHttpHubConnection(
                             // hello.event_seq now would skip them if this socket dropped during the replay.
                             if (event.endpoints.isNotEmpty()) {
                                 if (owner.home) {
-                                    _endpoints.value = event.endpoints
-                                    _advertised.value = event.endpoints.mapTo(HashSet()) { endpointKey(it.url) }
+                                    setAdvertisedEndpoints(event.endpoints)
                                 } else _memberEndpoints.update { it + (owner.hubId!! to event.endpoints) }
                             }
                             if ("client_hello" in features) {
@@ -1170,11 +1177,7 @@ class OkHttpHubConnection(
                                 continue
                             }
                             deliver(event)
-                            _advertised.value = event.endpoints.mapTo(HashSet()) { endpointKey(it.url) }
-                            if (_endpoints.value != event.endpoints) {
-                                _endpoints.value = event.endpoints
-                                throw HubFailure(HubError.Transport)
-                            }
+                            if (setAdvertisedEndpoints(event.endpoints)) throw HubFailure(HubError.Transport)
                             continue
                         }
                         is MessageSendStateEvent -> if (!receivedHello ||
@@ -1297,9 +1300,11 @@ class OkHttpHubConnection(
             }
         }
 
-    /** A member's manual candidates, then what it sent while connected through it, else what the group knew of it. */
-    private fun memberCandidates(member: HubMember): List<Endpoint> = mergeEndpoints(member.overrides.manual,
-        _memberEndpoints.value[member.hubId]?.takeIf { it.isNotEmpty() } ?: member.endpoints, http.localAddressPolicy)
+    private fun memberCandidates(member: HubMember): List<Endpoint> {
+        val advertised = _memberEndpoints.value[member.hubId].orEmpty()
+        val base = if (member.token != null || advertised.isEmpty()) advertised + member.endpoints else advertised
+        return mergeEndpoints(member.overrides.manual, base, http.localAddressPolicy)
+    }
 
     /** Who answers at [endpoint], with which credential: this hub unless the group lists it under another hub. */
     private fun ownerFor(endpoint: Endpoint): Owner = tunnelRoutes[endpointKey(endpoint.url)]?.second

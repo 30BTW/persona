@@ -58,7 +58,7 @@ class HubEndpointConnectionTest {
         }
     }
 
-    @Test fun theHubsListReplacesThePairingsButKeepsTheRouteChoices() = runBlocking<Unit> {
+    @Test fun hubAdvertisementsKeepSavedPairingRoutesAndRouteChoices() = runBlocking<Unit> {
         LoopbackHub().use { listed ->
             LoopbackHub().use { disabled ->
                 lateinit var advertised: String
@@ -71,10 +71,9 @@ class HubEndpointConnectionTest {
                         connection.updateOverrides(choices)
                         connection.updateNetwork(HubNetwork("network"))
                         connection.awaitRoute(manual.url)
-                        // hello replaced the pairing's list without touching the choices
                         withTimeout(5000) { connection.advertised.first { it == setOf(listed.url, disabled.url) } }
-                        assertEquals(listOf(manual.url, listed.url, disabled.url), connection.candidates().map { it.url })
-                        assertEquals(listOf(manual.url, listed.url, disabled.url), arranged())
+                        assertEquals(listOf(manual.url, listed.url, disabled.url, pairing.url), connection.candidates().map { it.url })
+                        assertEquals(listOf(manual.url, listed.url, disabled.url, endpointKey(pairing.url)), arranged())
                         // An endpoints event replaces it again and reconnects: the user's order first, the hub's new
                         // https address before its http ones (the default rule), the disabled one untouched.
                         val firstSocket = manual.sockets.get()
@@ -84,9 +83,30 @@ class HubEndpointConnectionTest {
                         connection.awaitRoute(manual.url)
                         assertEquals(choices, connection.overrides.value)
                         assertEquals(3, connection.advertised.value.size)
-                        assertEquals(listOf(manual.url, "https://[2001:db8::1]:18662", listed.url, disabled.url), arranged())
+                        assertEquals(listOf(manual.url, "https://[2001:db8::1]:18662", listed.url, disabled.url, endpointKey(pairing.url)), arranged())
                         assertEquals(0, disabled.probes.get())
                     }
+                }
+            }
+        }
+    }
+
+    @Test fun networkChangeCanUseASavedAlternateMissingFromHello() = runBlocking<Unit> {
+        lateinit var advertised: String
+        LoopbackHub(endpoints = { advertised }).use { primary ->
+            LoopbackHub().use { alternate ->
+                advertised = "[${primary.wire("lan")}]"
+                connection(listOf(primary.endpoint("lan"), alternate.endpoint("lan"))).use { connection ->
+                    connection.updateNetwork(HubNetwork("wifi", transport = HubNetworkTransport.Wifi))
+                    connection.awaitRoute(primary.url)
+                    connection.awaitOnline()
+                    withTimeout(5000) { connection.advertised.first { it == setOf(primary.url) } }
+
+                    primary.healthy = false
+                    connection.updateNetwork(HubNetwork("cellular", transport = HubNetworkTransport.Cellular))
+                    connection.awaitRoute(alternate.url)
+                    eventually { alternate.opened.get() == 1 }
+                    assertEquals("Bearer test-token", alternate.authorizations.single { it.first == "/api/v1/ws" }.second)
                 }
             }
         }

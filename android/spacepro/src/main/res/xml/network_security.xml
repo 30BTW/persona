@@ -1,15 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Loopback tunnels may use HTTP. LAN and remote hubs require HTTPS. -->
+<!-- Android's domain allowlist cannot express private IP ranges. HubHttpClient checks the resolved peer for native
+     HTTP, and authenticated WebViews enforce HTTPS or explicit loopback tunnels at their entry points. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">::1</domain>
-        <domain includeSubdomains="false">[::1]</domain>
-    </domain-config>
 </network-security-config>

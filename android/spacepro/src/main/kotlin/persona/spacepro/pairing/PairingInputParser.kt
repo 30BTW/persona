@@ -2,11 +2,11 @@ package persona.spacepro.pairing
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import persona.core.contracts.api.PairingRequest
 import persona.core.domain.Pairing
 import persona.core.hub.HubPairingClient
+import persona.core.hub.HubPairingLink
+import persona.core.hub.endpointKey
 import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -34,27 +34,19 @@ object PairingInputParser {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
 
-        Pairing.parse(trimmed)?.let { parsed ->
-            val request = PairingRequest(
-                url = parsed.url,
-                token = parsed.token,
-                hub = parsed.hub,
-                fp = parsed.fp,
-                tls = parsed.tls,
-                alt = parsed.alt,
-            )
-            val rawAddresses = runCatching { HubPairingClient.addresses(request) }.getOrNull() ?: return null
-            val candidates = rawAddresses
-                .mapNotNull(::normalizeUrl)
-                .distinct()
+        if (Pairing.isLink(trimmed)) {
+            val request = runCatching { HubPairingLink.parse(trimmed) }.getOrNull() ?: return null
+            val candidates = HubPairingClient.addresses(request)
+                .mapNotNull(::normalizeConnectionUrl)
+                .distinctBy(::endpointKey)
             val primary = candidates.firstOrNull() ?: return null
             val systemOrigins = setOfNotNull(HubPairingClient.systemTrustedOrigin(request))
             return ParsedPairingInput(
                 url = primary,
-                token = parsed.token,
-                hubId = parsed.hub?.takeIf(String::isNotBlank),
-                fingerprint = parsed.fp?.takeIf(String::isNotBlank),
-                tlsPort = parsed.tls,
+                token = request.token,
+                hubId = request.hub,
+                fingerprint = request.fp,
+                tlsPort = request.tls,
                 alternates = candidates.drop(1),
                 systemOrigins = systemOrigins,
             )
@@ -108,46 +100,35 @@ object PairingInputParser {
         if (!uri.scheme.equals("persona", ignoreCase = true) || !uri.host.equals("pair", ignoreCase = true)) {
             return null
         }
-        val query = uri.rawQuery?.takeIf(String::isNotBlank) ?: return null
-        val params = mutableListOf<Pair<String, String>>()
-        for (pair in query.split('&')) {
-            if (pair.isEmpty()) continue
-            val eq = pair.indexOf('=')
-            val key = decodeQuery(if (eq >= 0) pair.substring(0, eq) else pair)
-            val value = if (eq >= 0) decodeQuery(pair.substring(eq + 1)) else ""
-            params += key to value
-        }
-        val token = params.firstOrNull { it.first == "token" }?.second?.takeIf(String::isNotBlank) ?: return null
-        val hub = params.firstOrNull { it.first == "hub" }?.second?.takeIf(String::isNotBlank)
-        val fp = params.firstOrNull { it.first == "fp" }?.second?.takeIf(String::isNotBlank)
+        val parsed = parse(trimmed) ?: return null
 
         val loopbackHttp = "http://127.0.0.1:$httpPort"
         val outParams = mutableListOf<Pair<String, String>>()
         outParams += "url" to loopbackHttp
-        outParams += "token" to token
-        hub?.let { outParams += "hub" to it }
-        fp?.let {
+        outParams += "token" to parsed.token
+        parsed.hubId?.let { outParams += "hub" to it }
+        parsed.fingerprint?.let {
             outParams += "fp" to it
             outParams += "tls" to tlsPort.toString()
         }
         // Preserve the original hub's pinned HTTPS candidate when the tunnel becomes the primary address.
-        val parsed = parse(trimmed)
-        val preservedAlts = parsed?.let { listOf(it.url) + it.alternates }.orEmpty().filterNot(::isLoopbackUrl)
+        val preservedAlts = (listOf(parsed.url) + parsed.alternates).filterNot(::isLoopbackUrl)
         preservedAlts.forEach { outParams += "alt" to it }
 
         val encodedQuery = outParams.joinToString("&") { (k, v) -> "${encodeQuery(k)}=${encodeQuery(v)}" }
         return "persona://pair?$encodedQuery"
     }
 
-    private fun decodeQuery(raw: String): String =
-        URLDecoder.decode(raw, StandardCharsets.UTF_8.name())
-
     private fun encodeQuery(raw: String): String =
         URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
 
     private val nonHttpSchemeRegex = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:(?![0-9]+(?:/|$))")
 
-    fun normalizeUrl(raw: String): String? {
+    fun normalizeUrl(raw: String): String? = normalizeUrl(raw, allowLan = false)
+
+    internal fun normalizeConnectionUrl(raw: String): String? = normalizeUrl(raw, allowLan = true)
+
+    private fun normalizeUrl(raw: String, allowLan: Boolean): String? {
         val candidate = raw.trim().trimEnd('/')
         if (candidate.isEmpty() || candidate.any(Char::isWhitespace)) return null
         val withScheme = when {
@@ -157,17 +138,18 @@ object PairingInputParser {
             else -> "https://$candidate"
         }
         val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
-        return normalizedHubTransport(uri)
+        return normalizedHubTransport(uri, allowLan)
     }
 
-    /** Pairing, restored endpoints and WebViews share Android's loopback-only cleartext policy. */
-    internal fun normalizedHubTransport(uri: URI): String? {
+    /** Native routes can use LAN HTTP. Authenticated WebViews accept HTTPS and explicit loopback tunnels. */
+    internal fun normalizedHubTransport(uri: URI, allowLan: Boolean = false): String? {
         val host = uri.host ?: return null
         if (uri.rawUserInfo != null || '%' in host || hasAmbiguousNumericHost(host)) return null
         val parsed = uri.toString().toHttpUrlOrNull() ?: return null
-        if (parsed.isHttps) return uri.toString()
+        if (allowLan && (uri.rawQuery != null || uri.rawFragment != null)) return null
+        if (parsed.isHttps || (allowLan && HubPairingLink.isLanHost(parsed.host))) return parsed.toString().trimEnd('/')
 
-        // Use a spelling present in the OS cleartext allowlist even for expanded or mapped loopback.
+        // Canonicalize expanded and IPv4-mapped loopback.
         val loopback = canonicalLoopbackHost(parsed.host) ?: return null
         return uri.toString().replaceFirst(host, loopback)
     }

@@ -101,7 +101,7 @@ class WiredPairingService @Inject constructor(application: Application, private 
 
     override suspend fun pair(request: PairingRequest) = pair(request) {}
 
-    // Storage discards the old pairings, including when pairing with the same hub again.
+    // The runtime replaces the pairing and carries over the same hub's saved routes.
     override suspend fun pair(request: PairingRequest, progress: (PairingProgress) -> Unit) = pair(request, progress) { it, access -> runtime.pair(it, access) }
 
     /** Pairs one more hub next to the existing ones (settings › hub › "Add hub"); the same checks as [pair]. */

@@ -43,8 +43,7 @@ object HubScreenPage {
     }
 
     /**
-     * Allows only the hub transports pairing accepts (`PairingInputParser.normalizedHubTransport`), so a cleartext or
-     * non-canonical address is refused before a WebView can send the authenticated `#token=` fragment.
+     * Accepts HTTPS and explicit loopback tunnels for the authenticated `#token=` fragment.
      */
     fun isAllowedHubUrl(rawUrl: String): Boolean {
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false

@@ -5,14 +5,17 @@ import persona.core.contracts.CoreText
 import persona.core.contracts.*
 import persona.core.contracts.api.*
 import java.io.OutputStream
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -39,6 +42,7 @@ class HubPairingClient private constructor(
     private val systemOrigins: Set<String> = emptySet(),
     /** Tests: where system trust comes from. */
     systemTrust: () -> javax.net.ssl.X509TrustManager = ::systemTrustManager,
+    dns: Dns = Dns.SYSTEM,
 ) : AutoCloseable {
     /**
      * Pairing uses temporary credentials before a live connection exists. [access] is the Cloudflare Access service token
@@ -46,8 +50,9 @@ class HubPairingClient private constructor(
      * [systemOrigins]: the link's proxied `url`, checked with system trust ([systemTrustedOrigin]).
      */
     constructor(expectedHubId: String?, fingerprint: String?, addresses: List<String>, version: String, access: HubAccess? = null,
-        systemOrigins: Set<String> = emptySet(), systemTrust: () -> javax.net.ssl.X509TrustManager = ::systemTrustManager) :
-        this(expectedHubId, fingerprint, addresses, version, connection = null, systemOrigins, systemTrust) {
+        systemOrigins: Set<String> = emptySet(), systemTrust: () -> javax.net.ssl.X509TrustManager = ::systemTrustManager,
+        dns: Dns = Dns.SYSTEM) :
+        this(expectedHubId, fingerprint, addresses, version, connection = null, systemOrigins, systemTrust, dns) {
         if (access != null) http.access = { url -> access.takeIf { endpoints.any { it.url.toHttpUrl().sameOrigin(url) } } }
     }
 
@@ -55,9 +60,15 @@ class HubPairingClient private constructor(
     constructor(connection: OkHttpHubConnection) : this(connection.http.hubId, connection.http.fingerprint,
         connection.candidates().map { it.url }, "", connection)
 
-    val http = connection?.http ?: HubHttpClient(expectedHubId, fingerprint, version, systemTrust = systemTrust, systemOrigins = systemOrigins)
+    // Keep the peer from the unauthenticated probe through credential exchange, including for plaintext mDNS.
+    private val resolved = ConcurrentHashMap<String, List<InetAddress>>()
+    val http = connection?.http ?: HubHttpClient(expectedHubId, fingerprint, version,
+        dns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> = resolved.computeIfAbsent(hostname, dns::lookup)
+        },
+        systemTrust = systemTrust, systemOrigins = systemOrigins)
     private val selector = HubRouteSelector(http)
-    private var endpoints = addresses.distinct().map(::endpoint)
+    private var endpoints = addresses.distinctBy(::endpointKey).map(::endpoint)
     private var pairedAddress: String = endpoints.first().url
     val address: String get() = connection?.activeRoute()?.endpoint?.url ?: pairedAddress
     private var candidates = endpoints.map { ConnectionCandidate(it.url, it.kind, CoreText.of(Key.ProbeNotYet)) }
@@ -223,19 +234,16 @@ class HubPairingClient private constructor(
     override fun close() { if (connection == null) http.close() }
 
     companion object {
-        fun addresses(request: PairingRequest): List<String> {
-            require(request.token.isNotBlank())
-            require(request.hub?.matches(Regex("[A-Za-z0-9_-]{1,128}")) != false)
-            require(request.tls == null || request.tls in 1..65535)
-            SpkiTrustManager(request.fp)
+        fun addresses(input: PairingRequest): List<String> {
+            val request = HubPairingLink.validate(input)
             val primary = endpoint(request.url).url.toHttpUrl()
             val urls = buildList {
                 request.tls?.let { port ->
                     if (request.fp != null) add(primary.newBuilder().scheme("https").port(port).build().toString())
                 }
-                add(primary.toString())
+                if (primary.isHttps || HubPairingLink.isLocalHost(primary.host)) add(primary.toString())
                 addAll(request.alt.map { endpoint(it).url })
-            }.distinct()
+            }.distinctBy(::endpointKey)
             // HTTPS without `fp` (a hub behind a reverse proxy with a public CA's certificate, `https://host/prefix`) is
             // checked against the system CAs and the host name instead of a pinned key; see SpkiTrustManager.
             return urls

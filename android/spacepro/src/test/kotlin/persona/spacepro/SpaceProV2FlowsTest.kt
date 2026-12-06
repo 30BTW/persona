@@ -105,7 +105,7 @@ class SpaceProV2FlowsTest {
             assertEquals("http://127.0.0.1:$port", parsed!!.url)
             assertEquals("jp_ephemeral_claim_code", parsed.token)
             assertEquals("hub-mac-local", parsed.hubId)
-            assertFalse("http://$lanHost:18660" in parsed.alternates)
+            assertTrue("http://$lanHost:18660" in parsed.alternates)
             assertFalse("ParsedPairingInput.toString must redact pairing token", parsed.toString().contains("jp_ephemeral_claim_code"))
 
             // Custom ephemeral loopback port requires explicitAutoPair=true; default ports 18660/18662 do not.
@@ -154,7 +154,7 @@ class SpaceProV2FlowsTest {
             val prioritized = SpatialAppController.prioritizeLoopbackUrls(allowed)
             assertEquals("http://127.0.0.1:$port", prioritized.first())
             assertTrue("https://hub.example.com:18662" in prioritized)
-            assertFalse("http://$lanHost:18660" in prioritized)
+            assertTrue("http://$lanHost:18660" in prioritized)
 
             val webAccess = SpatialAppController.resolveHubWebAccess(
                 liveUrl = prioritized.first(),
@@ -234,7 +234,7 @@ class SpaceProV2FlowsTest {
         assertEquals(18662, parsedWithFp.tlsPort)
         assertEquals(validPin, parsedWithFp.fingerprint)
         assertTrue("http://127.0.0.1:18660" in parsedWithFp.alternates)
-        assertFalse("http://$lanHost:18660" in parsedWithFp.alternates)
+        assertTrue("http://$lanHost:18660" in parsedWithFp.alternates)
         assertTrue("https://hub.example.com" in parsedWithFp.alternates)
         // Ensure no duplicate alternates.
         assertEquals(parsedWithFp.alternates.size, parsedWithFp.alternates.distinct().size)

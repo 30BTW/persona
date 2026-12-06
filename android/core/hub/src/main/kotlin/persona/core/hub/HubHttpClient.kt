@@ -205,9 +205,16 @@ const val PROXY_CERTIFICATE = "proxy_certificate"
 /** Additional VPN ranges must be supplied by the caller; endpoint labels are not trusted. */
 class LocalAddressPolicy(private val isVpnAddress: (InetAddress) -> Boolean = { false }) {
     fun allows(address: InetAddress): Boolean {
+        return address.isLoopbackAddress || address.isLinkLocalAddress || privateAddress(address) || isVpnAddress(address)
+    }
+
+    /** A discovered mDNS name may resolve only to a private peer for plaintext hub traffic. */
+    internal fun allowsCleartextPeer(host: String, address: InetAddress): Boolean =
+        if (host.removeSuffix(".").endsWith(".local")) privateAddress(address) else allows(address)
+
+    private fun privateAddress(address: InetAddress): Boolean {
         val bytes = address.address
-        val ula = bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
-        return address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress || ula || isVpnAddress(address)
+        return address.isSiteLocalAddress || (bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc)
     }
 }
 
@@ -328,7 +335,7 @@ class HubHttpClient(
                 if (!url.isHttps) {
                     // WebSocket upgrades skip network interceptors. Freeze the checked DNS
                     // result into the URL so the upgrade cannot resolve to a different peer.
-                    val peer = dns.lookup(url.host).firstOrNull(localAddressPolicy::allows)
+                    val peer = dns.lookup(url.host).firstOrNull { localAddressPolicy.allowsCleartextPeer(url.host, it) }
                         ?: throw HubFailure(HubError.TlsRequired, retryable = false)
                     val authority = url.toString().substringAfter("://").substringBefore('/')
                     builder.url(url.newBuilder().host(peer.hostAddress!!).build()).header("Host", authority)

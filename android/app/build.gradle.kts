@@ -198,6 +198,7 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.robolectric:robolectric:4.17")
     testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("androidx.work:work-testing:${libs.versions.work.get()}")
 }
 
 // Only DEBUG can link the separately compiled answer observer. Release never evaluates a shadow/native dependency.
