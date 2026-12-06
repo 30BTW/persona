@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -57,42 +58,43 @@ func TestResolveTagsTheWaitingTurnOnDemand(t *testing.T) {
 
 // Callers at the same time (several sends, the settle timer) share one tagging run.
 func TestResolveSharesOneRun(t *testing.T) {
-	var b Book
-	b.Set("qa-1", true)
-	release := make(chan struct{})
-	var calls atomic.Int32
-	tag := func(context.Context) bool {
-		calls.Add(1)
-		<-release
-		return true
-	}
-	const callers = 5
-	var wg sync.WaitGroup
-	results := make(chan bool, callers)
-	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results <- b.Resolve(context.Background(), "qa-1", 5*time.Second, tag)
-		}()
-	}
-	// Every caller joins before the run is let go.
-	deadline := time.Now().Add(5 * time.Second)
-	for calls.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond)
-	close(release)
-	wg.Wait()
-	close(results)
-	for ok := range results {
-		if !ok {
-			t.Fatal("every joined caller must see the shared run settle the wait")
+	synctest.Test(t, func(t *testing.T) {
+		var b Book
+		b.Set("qa-1", true)
+		release := make(chan struct{})
+		var calls atomic.Int32
+		tag := func(context.Context) bool {
+			calls.Add(1)
+			<-release
+			return true
 		}
-	}
-	if n := calls.Load(); n != 1 {
-		t.Fatalf("tag ran %d times, want once", n)
-	}
+		const callers = 5
+		var wg sync.WaitGroup
+		results := make(chan bool, callers)
+		for range callers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results <- b.Resolve(context.Background(), "qa-1", 5*time.Second, tag)
+			}()
+		}
+		// Every caller joins before the run is let go: each one waits on the run, which waits on release.
+		synctest.Wait()
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("tag started %d times before the run was let go, want once", n)
+		}
+		close(release)
+		wg.Wait()
+		close(results)
+		for ok := range results {
+			if !ok {
+				t.Fatal("every joined caller must see the shared run settle the wait")
+			}
+		}
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("tag ran %d times, want once", n)
+		}
+	})
 }
 
 // A turn that ends while its predecessor is being tagged is a new wait: the older run does not clear it.
@@ -114,48 +116,48 @@ func TestResolveKeepsATurnThatEndedDuringTheRun(t *testing.T) {
 // A caller waits a bounded time: past it the send goes on unknown (fail-closed), while the run goes on and settles
 // the wait for the next caller. A caller whose context ends gives up too, without cutting the run.
 func TestResolveIsBoundedAndTheRunOutlivesTheCaller(t *testing.T) {
-	var b Book
-	b.Set("qa-1", true)
-	release := make(chan struct{})
-	finished := make(chan struct{})
-	var runCtxErr error
-	tag := func(ctx context.Context) bool {
-		<-release
-		runCtxErr = ctx.Err()
-		close(finished)
-		return true
-	}
-	start := time.Now()
-	if b.Resolve(context.Background(), "qa-1", 30*time.Millisecond, tag) {
-		t.Fatal("a run not over within the wait must not report settled")
-	}
-	if waited := time.Since(start); waited > 2*time.Second {
-		t.Fatalf("the caller waited %v, want about the bound", waited)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if b.Resolve(ctx, "qa-1", time.Second, tag) {
-		t.Fatal("a caller whose context ended must not report settled")
-	}
-	close(release)
-	select {
-	case <-finished:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the run never finished")
-	}
-	if runCtxErr != nil {
-		t.Fatalf("the run must not be cut by its caller: %v", runCtxErr)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for b.Has("qa-1") && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if b.Has("qa-1") {
-		t.Fatal("the run that outlived its caller must still settle the wait")
-	}
-	if !b.Resolve(context.Background(), "qa-1", time.Second, func(context.Context) bool { t.Fatal("no tag once settled"); return false }) {
-		t.Fatal("the next caller must find the wait settled")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var b Book
+		b.Set("qa-1", true)
+		release := make(chan struct{})
+		finished := make(chan struct{})
+		var runCtxErr error
+		tag := func(ctx context.Context) bool {
+			<-release
+			runCtxErr = ctx.Err()
+			close(finished)
+			return true
+		}
+		start := time.Now()
+		if b.Resolve(context.Background(), "qa-1", 30*time.Millisecond, tag) {
+			t.Fatal("a run not over within the wait must not report settled")
+		}
+		if waited := time.Since(start); waited != 30*time.Millisecond {
+			t.Fatalf("the caller waited %v, want the bound", waited)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if b.Resolve(ctx, "qa-1", time.Second, tag) {
+			t.Fatal("a caller whose context ended must not report settled")
+		}
+		close(release)
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the run never finished")
+		}
+		if runCtxErr != nil {
+			t.Fatalf("the run must not be cut by its caller: %v", runCtxErr)
+		}
+		// The run clears the wait once its tagging returns.
+		synctest.Wait()
+		if b.Has("qa-1") {
+			t.Fatal("the run that outlived its caller must still settle the wait")
+		}
+		if !b.Resolve(context.Background(), "qa-1", time.Second, func(context.Context) bool { t.Fatal("no tag once settled"); return false }) {
+			t.Fatal("the next caller must find the wait settled")
+		}
+	})
 }
 
 // A tagging that panics still ends its run: the wait stays, and a later caller runs a new tagging.
