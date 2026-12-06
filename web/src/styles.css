@@ -628,6 +628,12 @@ body {
 :root { --sidebar-row: 32px; --sidebar-row-pad: 4px; --sidebar-indent: 12px; }
 @utility sidebar-indent { padding-inline-start: var(--sidebar-indent); }
 @utility sidebar-row { min-height: var(--sidebar-row); padding-block: var(--sidebar-row-pad); line-height: 18px; }
+:root { --sidebar-inline-menu-size: --spacing(5); }
+@media (hover: none) { :root { --sidebar-inline-menu-size: --spacing(11); } }
+/* Match the direction's trailing text: its link padding plus the wrapper padding and the in-flow menu, when present. */
+.sidebar-direction:has(> [data-sidebar-trailing="plain"]) { --sidebar-direction-end: --spacing(3); }
+.sidebar-direction:has(> [data-sidebar-trailing="menu"]) { --sidebar-direction-end: calc(--spacing(2.5) + var(--sidebar-inline-menu-size)); }
+@utility sidebar-direction-end { padding-inline-end: var(--sidebar-direction-end, --spacing(2)); }
 /* The sidebar's top-level headings (#10637): Pages, Persona chats, Personal Agents and Agents each take a box this tall,
    whatever they carry beside their title, so they stand evenly apart, folded or not (iOS's SidebarHeadingBox, #10561).
    24px is the tallest control a heading carries, the Agents title row's fold-all button (`size-6`); a touch screen's 44

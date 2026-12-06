@@ -129,9 +129,9 @@ function BranchEnd({ n, state, label }: { n: number; state?: TreeState; label?: 
  * unpositioned there, takes the row as its box, under the positioned controls that keep their own taps (the to-do's link,
  * the ⓘ) and over the words, the count and the state.
  */
-export function TreeBranch({ branch, top, folded, onToggle, toggleLabel, icon, title, info, end, empty, children }: { branch: string; top?: boolean; folded: boolean; /** None: nothing to unfold, the title stays in the column. */ onToggle?: () => void; toggleLabel: string; icon?: IconName; title: React.ReactNode; info?: React.ReactNode; end: React.ReactNode; empty?: string; children?: React.ReactNode }) {
+export function TreeBranch({ branch, top, folded, onToggle, toggleLabel, icon, title, info, end, empty, alignDirectionEnd, children }: { branch: string; top?: boolean; folded: boolean; /** None: nothing to unfold, the title stays in the column. */ onToggle?: () => void; toggleLabel: string; icon?: IconName; title: React.ReactNode; info?: React.ReactNode; end: React.ReactNode; empty?: string; alignDirectionEnd?: boolean; children?: React.ReactNode }) {
   const row = (
-    <div data-tree-branch-row className="relative z-10 flex w-full min-w-0 select-none items-center gap-1.5 rounded-control py-1 pl-2 pr-2 text-label text-ink-2 hover:bg-hover [@media(pointer:coarse)]:min-h-11">
+    <div data-tree-branch-row className={cx("relative z-10 flex w-full min-w-0 select-none items-center gap-1.5 rounded-control py-1 pl-2 text-label text-ink-2 hover:bg-hover [@media(pointer:coarse)]:min-h-11", alignDirectionEnd ? "sidebar-direction-end" : "pr-2")}>
       {onToggle ? (
         <button type="button" aria-expanded={!folded} aria-label={toggleLabel} onClick={onToggle} className="touch-hit flex shrink-0 items-center [@media(pointer:coarse)]:static">
           <BranchChevron folded={folded} />
@@ -209,7 +209,7 @@ const LooseBranch = memo(function LooseBranch({ g, section, ...p }: { g: LooseGr
 
 /** One todo and its agents under its own folding line (`top`: at the list's top level, "By to-do"); a direction tree's
  *  task (#4352) says its task state. */
-export const TreeTodoRows = memo(function TreeTodoRows({ td, top, ...p }: { td: TreeTodo; top?: boolean } & TreeRowProps) {
+export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirectionEnd, ...p }: { td: TreeTodo; top?: boolean; alignDirectionEnd?: boolean } & TreeRowProps) {
   const [folded, toggle] = useFolded(td.key, td.folded, { follow: true, holds: holdsRow(td.sessions, p.activeKey) });
   const count = td.sessions.length;
   const single = td.taskState && count === 1 ? td.sessions[0] : undefined;
@@ -232,6 +232,7 @@ export const TreeTodoRows = memo(function TreeTodoRows({ td, top, ...p }: { td: 
     <TreeBranch
       branch={td.todoId ? `todo:${td.todoId}` : td.key}
       top={top}
+      alignDirectionEnd={alignDirectionEnd}
       folded={folded}
       onToggle={unfolds ? toggle : undefined}
       toggleLabel={t("sidebar.task_agents", { name: td.name })}

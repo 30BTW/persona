@@ -216,8 +216,8 @@ describe("opening an Agent under a to-do (#21604)", () => {
   });
 });
 
-describe("direction_sessions filed rows and View all (#22441)", () => {
-  it("renders live filed sessions below tasks and View all link when direction_sessions is enabled", async () => {
+describe("direction_sessions filed rows and details link (#24314)", () => {
+  it("opens directions with tasks or live filed sessions and leaves an empty direction without a disclosure", async () => {
     const withSessions: DirectionTree = {
       directions: [
         {
@@ -228,15 +228,16 @@ describe("direction_sessions filed rows and View all (#22441)", () => {
           ],
         },
         TREE.directions[1],
+        { ...TREE.directions[0], id: "tasks-only" },
+        { ...TREE.directions[1], id: "sessions-only", sessions: [
+          { machine_id: "mac", session_id: "linked", title: "Linked session", source: "owner", state: "working" },
+        ] },
       ],
     };
     act(() => {
       root.render(
         <SidebarDirectionsSection
-          directions={[
-            { id: "lead-a", conversation: conversation("lead-a", "Product") },
-            { id: "lead-b", conversation: conversation("lead-b", "Infrastructure") },
-          ]}
+          directions={withSessions.directions.map(({ id, name }) => ({ id, conversation: conversation(id, name) }))}
           nameOf={(d) => d.conversation?.title ?? d.id}
           renderRow={(d) => <span>{d.conversation?.title}</span>}
           reg={() => () => {}}
@@ -250,11 +251,11 @@ describe("direction_sessions filed rows and View all (#22441)", () => {
     });
     await flush();
 
-    // Both directions get a disclosure when direction_sessions is enabled (even lead-b with 0 tasks)
     expect(disclosure("lead-a").getAttribute("aria-expanded")).toBe("false");
-    expect(disclosure("lead-b").getAttribute("aria-expanded")).toBe("false");
+    expect(disclosure("lead-b")).toBeNull();
+    expect(direction("lead-b")!.querySelector("[data-direction-view-all]")).toBeNull();
 
-    // Expand lead-a: tasks remain separate above, filed sessions appear below ordered needs_you first, then View all
+    // Tasks remain separate above the filed sessions, followed by the detail link.
     act(() => disclosure("lead-a").click());
     await vi.waitFor(() => expect(direction("lead-a")!.querySelector("[data-direction-view-all]")).not.toBeNull());
     const leadA = direction("lead-a")!;
@@ -266,10 +267,14 @@ describe("direction_sessions filed rows and View all (#22441)", () => {
     expect(filedLinks[1].textContent).toContain("External audit");
     const viewAll = leadA.querySelector<HTMLAnchorElement>('[data-direction-view-all="lead-a"]')!;
     expect(viewAll.getAttribute("href")).toBe("/todos?direction=lead-a");
+    expect(viewAll.textContent).toBe(t("external-sources.direction_details"));
 
-    // Expand lead-b (0 tasks, 0 live sessions): still shows View all › to inspect quiet/offline filed sessions
-    act(() => disclosure("lead-b").click());
-    await vi.waitFor(() => expect(direction("lead-b")!.querySelector('[data-direction-view-all="lead-b"]')).not.toBeNull());
+    for (const id of ["tasks-only", "sessions-only"]) {
+      act(() => disclosure(id).click());
+      await vi.waitFor(() => expect(direction(id)!.querySelector("[data-direction-view-all]")?.getAttribute("href")).toBe(`/todos?direction=${id}`));
+    }
+    expect(direction("tasks-only")!.querySelector("[data-task-state]")).not.toBeNull();
+    expect(direction("sessions-only")!.querySelector("[data-direction-filed]")?.textContent).toContain("Linked session");
   });
 });
 

@@ -227,9 +227,8 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   // which owns the open row (highlight, scroll to it): these register under their own keys and are never the open one
   const [folded, toggle] = useFolded(`direction:${id}`, true);
   const sessionsEnabled = useDirectionSessionsOn(features);
-  const canFile = !node.secretary && sessionsEnabled;
-  const tasks = node.tasks?.length ?? 0;
-  const hasDisclosure = tasks > 0 || canFile;
+  const showDetailLink = sessionsEnabled && !node.secretary;
+  const hasDisclosure = Boolean(node.tasks?.length || (showDetailLink && node.sessions?.length));
   // leading inside the row's highlight container, matching TreeBranch's chevron grammar (size 9, stroke 2.4) with a
   // 20×20 rounded-chip inner hit target and a 44px touch-hit box on coarse pointers. The label says the
   // action in words (#6214): a bare glyph alone read as a dead "fork" icon.
@@ -244,7 +243,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
     <span aria-hidden className={cx(chevron, "invisible")} />
   );
   return (
-    <div data-direction={id}>
+    <div data-direction={id} className="sidebar-direction">
       {typeof row === "function" ? row(disclosure) : (
         <div className="flex items-center">
           {disclosure}
@@ -255,7 +254,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
         <Collapse open={!folded} sidebarFold>
           <div className="flex flex-col gap-px sidebar-indent" inert={folded || undefined}>
             <Suspense fallback={null}>
-              <SidebarDirectionContents node={node} name={name} agentSessions={agentSessions} showFiled={canFile && !folded} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
+              <SidebarDirectionContents node={node} agentSessions={agentSessions} showDetailLink={showDetailLink && !folded} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
             </Suspense>
           </div>
         </Collapse>
