@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { t } from "../../../i18n";
+import type { UIView } from "../../../lib/extension-ui";
 import { useStore } from "../../../lib/store";
+import { resolvePageBindings } from "../../../lib/view-expr";
 import { Dialog, IconButton, cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { When } from "../../../ui/When";
@@ -48,6 +50,9 @@ export function VisualCanvas({
     setModel(journey.adaptive_visual?.view.model ?? {});
   }, [journey.todo_id, journey.adaptive_visual?.updated_at, defaultMode]);
   const activeMode = chosenMode === "adaptive" && !adaptive || chosenMode === "relationships" && !children ? "facts" : chosenMode;
+  const resolvedAdaptive = useMemo(() => adaptive ? resolvePageBindings(
+    adaptive.view as unknown as Record<string, unknown>, model,
+  ).resolved as unknown as UIView : undefined, [adaptive, model]);
   const signals = journey.freshness_signals;
   const latest = latestJourneyFreshnessSignal(journey);
   const freshness = signals !== undefined && (
@@ -70,10 +75,10 @@ export function VisualCanvas({
   );
   if (isMinimalJourney(journey, personal, Boolean(fallback)) || activeMode !== "facts" && !children && !adaptive) return null;
   const facts = (full = false) => <>{fallback && <p data-testid="todo-adaptive-summary" className="border-b border-line/60 px-3 py-2 text-meta leading-relaxed text-ink-2">{fallback.summary}</p>}<TodoJourneyTimeline events={journey.events} full={full} /></>;
-  const generated = adaptive && (
+  const generated = adaptive && resolvedAdaptive && (
     <div data-testid="todo-adaptive-visual" className="min-w-0">
       <ViewSections
-        view={adaptive.view}
+        view={resolvedAdaptive}
         embedded
         compact
         unified

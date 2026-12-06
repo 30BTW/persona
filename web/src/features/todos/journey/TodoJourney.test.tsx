@@ -53,6 +53,8 @@ function adaptiveJourney(stale = false) {
     sections: [{ items: [{ type: "diagram", alt: "Verification progress", view_box: [0, 0, 120, 40], nodes: [
       { kind: "rect", x: 4, y: 4, w: { $expr: ["get", "progress"] }, h: 12, fill_color: "blue" },
       { kind: "text", x: 4, y: 32, text: "Verified" },
+    ] }, { type: "control_bar", kind: "pills", label: "Progress", bind: "progress", options: [
+      { label: "32", value: 32 }, { label: "64", value: 64 },
     ] }] }],
   } as unknown as UIView;
   return journeyFixture({ adaptive_visual: { view, summary: "Verified conclusion", stale, updated_at: "2026-12-05T09:00:00Z", sensitivity: "sensitive" } });
@@ -183,6 +185,9 @@ describe("todo journey components", () => {
     expect(view.querySelector("[data-testid='todo-visual-canvas-mode-relationships']")).toBeTruthy();
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(view.querySelector("[data-v14-component='diagram'] svg")).not.toBeNull();
+    expect(view.querySelector("[data-v14-component='diagram'] rect")?.getAttribute("width")).toBe("32");
+    await click(Array.from(view.querySelectorAll("button")).find((button) => button.textContent === "64"));
+    expect(view.querySelector("[data-v14-component='diagram'] rect")?.getAttribute("width")).toBe("64");
     expect(view.textContent).toContain("AI generated");
     await click(view.querySelector("[data-testid='todo-adaptive-back-facts']"));
     expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("facts");
