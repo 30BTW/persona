@@ -149,3 +149,59 @@ func TestAnotherPersonasProfileIsNotScanned(t *testing.T) {
 		t.Error("a profiles directory is told by its data directory: a state directory's name, or a node's machine-uid")
 	}
 }
+
+// Offline assistant conversations of a non-default manager (<data dir>/assistant-m-<hex> and health-m-<hex>)
+// belong to this node's Persona stack, so scanOffline keeps them in the assistant bucket, isAssistantSession
+// recognizes them, and markStopped leaves them writable rather than marking them as stopped terminal agents.
+// Another Persona's non-default manager directory under a different home stays excluded (#22961).
+func TestOtherManagerOfflineAssistantNotMarkedStopped(t *testing.T) {
+	t.Setenv("PERSONA_HOME", "")
+	n, _, _ := herdrNode(t)
+	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	other := filepath.Join(t.TempDir(), "dev-home")
+	projects := filepath.Join(n.home, ".claude", "projects")
+	ownMgrDir := filepath.Join(n.home, ".persona", "assistant-m-0123456789ab")
+	ownHealthDir := filepath.Join(n.home, ".persona", "health-m-0123456789ab")
+	otherMgrDir := filepath.Join(other, ".persona", "assistant-m-0123456789ab")
+	const (
+		ownMgr    = "aaaaaaaa-2222-4222-8222-000000000001"
+		ownHealth = "aaaaaaaa-2222-4222-8222-000000000002"
+		foreign   = "bbbbbbbb-2222-4222-8222-000000000003"
+		agent     = "cccccccc-2222-4222-8222-000000000004"
+	)
+	writePersonaTranscript(t, projects, projectName(ownMgrDir), ownMgr, ownMgrDir, "sdk-cli")
+	writePersonaTranscript(t, projects, projectName(ownHealthDir), ownHealth, ownHealthDir, "sdk-cli")
+	writePersonaTranscript(t, projects, projectName(otherMgrDir), foreign, otherMgrDir, "sdk-cli")
+	writePersonaTranscript(t, projects, "-src-app", agent, "/src/app", "cli")
+
+	offlineCache.Lock()
+	offlineCache.at = time.Time{}
+	offlineCache.Unlock()
+	rows := byID(n.sessionList(t.Context(), false))
+	for _, id := range []string{ownMgr, ownHealth} {
+		row, ok := rows[id]
+		if !ok {
+			t.Fatalf("other manager assistant conversation %s missing from sessionList", id)
+		}
+		if !n.isAssistantSession(id) {
+			t.Errorf("isAssistantSession(%s) = false, want true", id)
+		}
+		if row.ReadOnlyReason != "" || (row.Capabilities != nil && !row.Capabilities.Send) {
+			t.Errorf("other manager assistant %s marked read-only: caps=%+v reason=%q", id, row.Capabilities, row.ReadOnlyReason)
+		}
+	}
+	if s, ok := rows[foreign]; ok {
+		t.Errorf("another Persona's non-default manager conversation %s must not be listed (cwd %s)", foreign, s.Cwd)
+	}
+	if n.isAssistantSession(foreign) {
+		t.Errorf("isAssistantSession(%s) = true, want false for another Persona", foreign)
+	}
+	// Ordinary stopped terminal agent is still marked read-only by markStopped.
+	agentRow, ok := rows[agent]
+	if !ok {
+		t.Fatalf("ordinary agent %s missing from sessionList", agent)
+	}
+	if agentRow.Capabilities == nil || agentRow.Capabilities.Send || !agentRow.Capabilities.Terminal || agentRow.ReadOnlyReason != stoppedReason {
+		t.Errorf("ordinary stopped agent must stay read-only: caps=%+v reason=%q", agentRow.Capabilities, agentRow.ReadOnlyReason)
+	}
+}

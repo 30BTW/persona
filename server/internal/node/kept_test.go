@@ -155,24 +155,47 @@ func TestIsAssistantProject(t *testing.T) {
 	}
 	h, r := projectName(home), projectName(resolved)
 	for base, want := range map[string]bool{
-		h + "--persona-assistant":              true,
-		h + "-" + former + "-assistant":        true, // the former state directory (#1423)
-		h + "-" + former + "-health":           true,
-		r + "--persona-assistant":              true, // the same home through its link
-		r + "--persona-health":                 true,
-		"-opt-persona-state-assistant":         true,
-		"-opt-persona-state-health":            true,
-		h + "--persona-health":                 true, // the health space (docs/assistant/health.md)
-		h + "--persona-assistant-worklog-data": false,
-		h + "--persona-health-notes":           false,
-		"-home-other--persona-assistant":       false, // another Persona's on this computer (#22961)
-		"-tmp-dev-home--persona-assistant":     false,
-		"-home-other-" + former + "-assistant": false,
-		"-tmp":                                 false,
-		"-src-assistant":                       false,
+		h + "--persona-assistant":                       true,
+		h + "--persona-assistant-m-0123456789ab":        true, // another manager's assistant directory
+		h + "--persona-health-m-0123456789ab":           true, // another manager's health space
+		h + "-" + former + "-assistant":                 true, // the former state directory (#1423)
+		h + "-" + former + "-assistant-m-a1b2c3":        true,
+		h + "-" + former + "-health":                    true,
+		h + "-" + former + "-health-m-a1b2c3":           true,
+		r + "--persona-assistant":                       true, // the same home through its link
+		r + "--persona-assistant-m-0123456789ab":        true,
+		r + "--persona-health":                          true,
+		r + "--persona-health-m-0123456789ab":           true,
+		"-opt-persona-state-assistant":                  true,
+		"-opt-persona-state-assistant-m-0123456789ab":   true,
+		"-opt-persona-state-health":                     true,
+		"-opt-persona-state-health-m-0123456789ab":      true,
+		h + "--persona-health":                          true, // the health space (docs/assistant/health.md)
+		h + "--persona-assistant-worklog-data":          false,
+		h + "--persona-assistant-m-0123456789ab-sub":    false, // subdirectory under another manager's assistant
+		h + "--persona-assistant-m-nothex":              false,
+		h + "--persona-health-notes":                    false,
+		h + "--persona-health-m-0123456789ab-notes":     false,
+		"-home-other--persona-assistant":                false, // another Persona's on this computer (#22961)
+		"-home-other--persona-assistant-m-0123456789ab": false,
+		"-tmp-dev-home--persona-assistant":              false,
+		"-home-other-" + former + "-assistant":          false,
+		"-tmp":                                          false,
+		"-src-assistant":                                false,
 	} {
 		if got := own.assistantProject(base); got != want {
 			t.Errorf("assistantProject(%q) = %v, want %v", base, got, want)
+		}
+	}
+	for base, want := range map[string]bool{
+		"-home-other--persona-assistant-m-0123456789ab": true,
+		"-home-other--persona-health-m-a1b2c3":          true,
+		"-home-other-" + former + "-assistant-m-a1b2c3": true,
+		"-home-other--persona-assistant-m-a1b2c3-sub":   false,
+		"-home-other--persona-assistant-m-xyz":          false,
+	} {
+		if got := assistantShapedProject(base); got != want {
+			t.Errorf("assistantShapedProject(%q) = %v, want %v", base, got, want)
 		}
 	}
 }

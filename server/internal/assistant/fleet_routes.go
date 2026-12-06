@@ -305,6 +305,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 				sess, ok = proto.Session{}, false
 			}
 			if ok {
+				clearStoppedAgentFromAssistant(&sess)
 				s.applyAssistantRewindSwitch(ctx, &sess)
 			}
 		}

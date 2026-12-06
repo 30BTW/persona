@@ -711,6 +711,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 				kept := slices.Clone(u) // the owner's messages that could not go in (undelivered.go, #10194)
 				list[i].Undelivered = &kept
 			}
+			clearStoppedAgentFromAssistant(&list[i])
 			s.applyAssistantRewindSwitch(context.Background(), &list[i])
 		} else if u := held[list[i].SessionID]; len(u) > 0 {
 			kept := u // an Agent's, fresh from HeldMessages; its own variable, so only a row with some is allocated
@@ -917,6 +918,30 @@ func (s *Service) supervisedSessionDigested(machine, session string) bool {
 		return false
 	}
 	return true
+}
+
+// clearStoppedAgentFromAssistant strips terminal stopped-agent read-only capabilities that an older node
+// mistakenly applied to a non-default manager's offline assistant conversation (when the node's
+// ownPersona.assistantProject did not recognize assistant-m-<hex> / health-m-<hex> directories).
+func clearStoppedAgentFromAssistant(row *proto.Session) {
+	if row == nil || !row.Assistant || row.LogicalPlaceholder || row.PaneID != "" || row.SourceKind != "" {
+		return
+	}
+	if row.Status != proto.StatusOffline && row.Status != proto.StatusInterrupted {
+		return
+	}
+	c := row.Capabilities
+	if c == nil || !c.Read || c.Send || !c.Terminal {
+		return
+	}
+	caps := *c
+	caps.Send = true
+	caps.Interrupt = true
+	caps.Approve = true
+	caps.Terminal = false
+	caps.StopCause = ""
+	row.Capabilities = &caps
+	row.ReadOnlyReason = ""
 }
 
 // applySupervisedQuietUnread keeps opt-in supervisor-digested task sessions out of Unread while preserving
