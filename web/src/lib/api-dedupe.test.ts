@@ -267,8 +267,7 @@ describe("api in-flight GET deduplication", () => {
     }));
 
     connect();
-    // 250ms fallback fires before hello arrives; overlapping passive view-mount reads coalesce with it.
-    await vi.advanceTimersByTimeAsync(250);
+    // Passive view mounts share the startup reads while the socket connects.
     void refreshTodos({ coalesce: true });
     void refreshAssistant({ coalesce: true }).catch(() => {});
     expect(counts["/api/v1/todos"]).toBe(1);

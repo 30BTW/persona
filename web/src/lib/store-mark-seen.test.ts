@@ -138,7 +138,10 @@ describe("marking fallback-only sessions seen", () => {
       { type: "seen", machine_id: left.machine_id, session_id: left.session_id },
       { type: "seen", machine_id: right.machine_id, session_id: right.session_id },
     ]);
-    expect(api).not.toHaveBeenCalled();
+    const nonStartupCalls = vi.mocked(api).mock.calls.filter(([path, init]) =>
+      (path !== "/assistant" && path !== "/todos") || (init?.method ?? "GET") !== "GET",
+    );
+    expect(nonStartupCalls).toEqual([]);
     expect(getState().sessions.demo[0].state).toBe("idle");
     expect(getState().sessions["demo/part"][0].state).toBe("idle");
   });

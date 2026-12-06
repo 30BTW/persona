@@ -424,18 +424,34 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     .map(([, init]) => new Headers(init?.headers).get("If-None-Match"));
   const todoValidators = () => validators("/todos");
 
-  it("lets a fast hello supply the only initial sidebar reads", async () => {
-    online();
-    await vi.advanceTimersByTimeAsync(300);
-    expect(fetched(fetcher).filter((p) => p === "/api/v1/assistant")).toHaveLength(1);
-    expect(fetched(fetcher).filter((p) => p === "/api/v1/todos")).toHaveLength(1);
+  it("starts both cold sidebar reads before the socket opens and waits for them on hello", async () => {
+    const turns = holdFetch(["/assistant", "/todos"]);
+    connect();
+    const sock = last();
+    expect(sock.readyState).toBe(0);
+    expect(turns["/assistant"]).toHaveLength(1);
+    expect(turns["/todos"]).toHaveLength(1);
+
+    sock.open();
+    sock.push({ type: "hello" });
+    await settle();
+    expect(turns["/assistant"]).toHaveLength(1);
+    expect(turns["/todos"]).toHaveLength(1);
+
+    turns["/assistant"][0]({ main: "initial" });
+    turns["/todos"][0]({ todos: [] });
+    await settle();
+    expect(turns["/assistant"]).toHaveLength(2);
+    expect(turns["/todos"]).toHaveLength(2);
+    turns["/assistant"][1]({ main: "current" });
+    turns["/todos"][1]({ todos: [] });
+    await settle();
   });
 
   it("shows cold sidebar data before a slow hello and refreshes again on hello", async () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
     expect(turns["/assistant"]).toHaveLength(1);
     expect(turns["/todos"]).toHaveLength(1);
     turns["/assistant"][0]({ main: "initial" });
@@ -458,7 +474,6 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
     expect(todoValidators()).toEqual([null]);
     expect(turns["/assistant"]).toHaveLength(1);
     last().push({ type: "hello" });
@@ -496,7 +511,6 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
     last().push({ type: "hello" });
     turns["/assistant"][0]({}, { status: 503 });
     turns["/todos"][0]({}, { status: 503 });
@@ -516,7 +530,6 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
     expect(turns["/assistant"]).toHaveLength(1);
     expect(turns["/todos"]).toHaveLength(1);
     reconnectNow();
@@ -535,12 +548,10 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(getState().loaded).toBe(true);
   });
 
-  it("coalesces passive pre-hello reads with the cold timer, but detaches them on a non-resumed reconnect", async () => {
+  it("coalesces passive pre-hello reads with the startup reads and detaches them on a non-resumed reconnect", async () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
-    // Passive mounts in the same pre-hello boundary coalesce with the 250ms fallback timer.
     void refreshAssistant({ coalesce: true }).catch(() => {});
     void refreshTodos({ coalesce: true });
     expect(turns["/assistant"]).toHaveLength(1);
@@ -572,7 +583,7 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     fetcher.mockImplementation(async () => new Response("{}", { status: 503 }));
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
+    await settle();
     expect(getState().assistantError).toBeTruthy();
     expect(getState().todosError).toBeTruthy();
     holdFetch([], { "/assistant": { main: "recovered" }, "/todos": { todos: [{ id: "recovered" }] } });
@@ -587,7 +598,6 @@ describe("a slow refresh() does not put back an older snapshot", () => {
   it("drops cold sidebar responses after the credential changes", async () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
-    await vi.advanceTimersByTimeAsync(300);
     vi.stubGlobal("localStorage", { getItem: () => "other-token" });
     turns["/assistant"][0]({ main: "old" });
     turns["/todos"][0]({ todos: [{ id: "old" }] });
@@ -597,11 +607,10 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(getState().todosLoaded).toBe(false);
   });
 
-  it("does not wait for cold reads from a previous credential at hello", async () => {
+  it("does not wait for cold reads from a previous credential at hello", () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
     vi.stubGlobal("localStorage", { getItem: () => "other-token" });
     last().push({ type: "hello" });
     expect(turns["/assistant"]).toHaveLength(2);
@@ -615,7 +624,6 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     const turns = holdFetch(["/assistant", "/todos"]);
     connect();
     last().open();
-    await vi.advanceTimersByTimeAsync(300);
     last().push({ type: "hello" });
     retire();
     turns["/assistant"][0]({ main: "initial" });

@@ -67,17 +67,19 @@ const recent = () => {
 };
 const kept = (id: string) => getState().sessions.hub?.find((s) => s.session_id === id);
 
-async function listMode() {
+async function connectAndSettle(features = ["sessions_list", "sessions_lookup"]) {
   connect();
-  Socket.last.push({ type: "hello", features: ["sessions_list", "sessions_lookup"] });
+  Socket.last.push({ type: "hello", features });
   await settle();
   await settle();
   expect(conversation("leader")?.state).toBe("working");
+  expect(assistantReads).toBe(2); // One read at connect and one after hello.
+  assistantReads = 0; // Count the reads triggered by subsequent events separately from startup.
 }
 
 describe("the assistant's conversations follow the list (#9049)", () => {
   it("a conversation read mid-turn shows finished once a hint's read says its turn ended", async () => {
-    await listMode();
+    await connectAndSettle();
     changed = [row("leader", { assistant: true, waiting: false, last_text: "Done." })];
     Socket.last.push({ type: "sessions_list", revision: "r2" });
     await settle();
@@ -87,11 +89,11 @@ describe("the assistant's conversations follow the list (#9049)", () => {
     expect(conversation("leader")?.turn_error).toBeUndefined();
     expect(conversation("leader")?.turn_error_kind).toBeUndefined();
     expect(conversation("main")?.state).toBe("working"); // not in the change: as it was
-    expect(assistantReads).toBe(1); // a listed conversation's change is laid over it: the assistant is not read again
+    expect(assistantReads).toBe(0); // a listed conversation's change is laid over it: the assistant is not read again
   });
 
   it("the detail kept of a conversation takes the change and keeps what a summary never carries", async () => {
-    await listMode();
+    await connectAndSettle();
     applyCompleteSessions([working("leader", { queued: ["next"], background: [{ id: "bg", kind: "shell", description: "watch" }] }), row("agent", { state: "working", status: "working" })]);
     changed = [row("leader", { assistant: true, waiting: false }), row("agent", { waiting: false })];
     Socket.last.push({ type: "sessions_list", revision: "r2" });
@@ -103,7 +105,7 @@ describe("the assistant's conversations follow the list (#9049)", () => {
   });
 
   it("rows of another machine or not among the conversations change nothing", async () => {
-    await listMode();
+    await connectAndSettle();
     const before = getState().assistant;
     changed = [row("leader", { machine_id: "laptop", waiting: false }), row("stranger", { waiting: false }),
       // an assistant conversation of another machine's, and a new Agent: neither is this assistant's to read about
@@ -113,7 +115,7 @@ describe("the assistant's conversations follow the list (#9049)", () => {
     await settle();
     await settle();
     expect(getState().assistant).toBe(before);
-    expect(assistantReads).toBe(1);
+    expect(assistantReads).toBe(0);
   });
 });
 
@@ -132,21 +134,21 @@ describe("a conversation made elsewhere comes into Recent (#10190)", () => {
   }
 
   it("an integration's new conversation has the assistant read again and shows in Recent", async () => {
-    await listMode();
+    await connectAndSettle();
     expect(recent()).toEqual(["leader"]);
     // the hub knows it now: the next answer lists it, with what the list's row lacks (its whole detail)
     conversations = [...conversations, lark({ title: "Weekly report", queued: ["next"] })];
     changed = [lark({ title: "Weekly report", waiting: false })];
     await hint("r2");
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     expect(recent()).toEqual(["lark", "leader"]);
     expect(conversation("lark")).toMatchObject({ title: "Weekly report", origin: "lark_agent", manager: "m-1", queued: ["next"] });
   });
 
   // review of #10199: the hub can list a new conversation a moment after its row comes
   it("asks again at its next rows while the answer does not list it, three reads in all", async () => {
-    await listMode();
-    for (const [i, reads] of [[2, 2], [3, 3], [4, 4], [5, 4], [6, 4]]) {
+    await connectAndSettle();
+    for (const [i, reads] of [[2, 1], [3, 2], [4, 3], [5, 3], [6, 3]]) {
       changed = [lark({ state: i % 2 ? "working" : "idle", status: i % 2 ? "working" : "idle", waiting: false })];
       await hint(`r${i}`);
       expect(assistantReads).toBe(reads);
@@ -155,62 +157,62 @@ describe("a conversation made elsewhere comes into Recent (#10190)", () => {
   });
 
   it("once the answer lists it, its later rows read nothing more", async () => {
-    await listMode();
+    await connectAndSettle();
     conversations = [...conversations, lark()];
     changed = [lark({ waiting: false })];
     await hint("r2");
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     expect(recent()).toEqual(["lark", "leader"]);
     changed = [lark({ state: "working", status: "working", waiting: false })];
     await hint("r3");
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
   });
 
   // review of #10199: a row that comes while the read is on its way is newer than that read's answer
   it("a row of it that comes while its read is on its way has it read again: archived meanwhile, it leaves Recent", async () => {
-    await listMode();
+    await connectAndSettle();
     conversations = [...conversations, lark()];
     let release!: () => void;
     assistantHeld = new Promise<void>((r) => (release = r));
     changed = [lark({ waiting: false })];
     await hint("r2"); // its read waits, with the conversation as the hub had it then
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     conversations = conversations.map((c) => (c.session_id === "lark" ? { ...c, archived: true } : c));
     changed = [lark({ archived: true, waiting: false })];
     await hint("r3"); // archived on another device
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     release();
     await settle();
     await settle();
     await settle();
-    expect(assistantReads).toBe(3);
+    expect(assistantReads).toBe(2);
     expect(recent()).toEqual(["leader"]);
   });
 
   // review of #10199: the once-for-each guard was one for every manager's page, and for a read that failed
   it("one whose read failed is asked about again at its next row", async () => {
-    await listMode();
+    await connectAndSettle();
     assistantFails = 1;
     conversations = [...conversations, lark()];
     changed = [lark({ waiting: false })];
     await hint("r2");
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     expect(recent()).toEqual(["leader"]);
     changed = [lark({ state: "working", status: "working", waiting: false })];
     await hint("r3");
-    expect(assistantReads).toBe(3);
+    expect(assistantReads).toBe(2);
     expect(recent()).toEqual(["lark", "leader"]);
   });
 
   it("one whose answer was not taken (a later one was in place) is asked about again at its next row", async () => {
-    await listMode();
+    await connectAndSettle();
     let release!: () => void;
     assistantHeld = new Promise<void>((r) => (release = r));
     changed = [lark({ waiting: false })];
     await hint("r2"); // its read waits
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     await refreshAssistant(); // a later read (a send, opening a chat) is answered first, before the hub listed it
-    expect(assistantReads).toBe(3);
+    expect(assistantReads).toBe(2);
     release();
     await settle();
     await settle();
@@ -218,25 +220,25 @@ describe("a conversation made elsewhere comes into Recent (#10190)", () => {
     conversations = [...conversations, lark()];
     changed = [lark({ state: "working", status: "working", waiting: false })];
     await hint("r3");
-    expect(assistantReads).toBe(4);
+    expect(assistantReads).toBe(3);
     expect(recent()).toEqual(["lark", "leader"]);
   });
 
   it("another manager's page asks about it for its own answer", async () => {
-    await listMode();
+    await connectAndSettle();
     changed = [lark({ waiting: false })]; // the default's page: its answer does not list it
     await hint("r2");
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     try {
       chooseManager("m-2"); // another manager's page, read before its hub listed the conversation
       await settle();
       await settle();
-      expect(assistantReads).toBe(3);
+      expect(assistantReads).toBe(2);
       expect(recent()).toEqual(["leader"]);
       conversations = [...conversations, lark()];
       changed = [lark({ state: "working", status: "working", waiting: false })];
       await hint("r3");
-      expect(assistantReads).toBe(4);
+      expect(assistantReads).toBe(3);
       expect(recent()).toEqual(["lark", "leader"]);
     } finally {
       chooseManager(null);
@@ -244,37 +246,33 @@ describe("a conversation made elsewhere comes into Recent (#10190)", () => {
   });
 
   it("the main conversation and the background supervisor read nothing and stay out of Recent", async () => {
-    await listMode();
+    await connectAndSettle();
     changed = [row("main", { assistant: true, waiting: false }), row("bg", { assistant: true, origin: "task", waiting: false })];
     await hint("r2");
-    expect(assistantReads).toBe(1);
+    expect(assistantReads).toBe(0);
     expect(recent()).toEqual(["leader"]);
   });
 
   it("a pushed new conversation does the same on a hub without the list (sessions_delta)", async () => {
-    connect();
-    Socket.last.push({ type: "hello", features: ["sessions_delta"] });
-    await settle();
-    await settle();
-    expect(assistantReads).toBe(1);
+    await connectAndSettle(["sessions_delta"]);
     // a listed conversation's change is laid over it
     Socket.last.push({ type: "sessions_delta", machine_id: "hub", upsert: [row("leader", { assistant: true })], remove: [] });
     await settle();
     expect(conversation("leader")?.state).toBe("idle");
-    expect(assistantReads).toBe(1);
+    expect(assistantReads).toBe(0);
     // another machine's and an Agent's read nothing
     Socket.last.push({ type: "sessions_delta", machine_id: "laptop", upsert: [row("elsewhere", { machine_id: "laptop", assistant: true })], remove: [] });
     Socket.last.push({ type: "sessions_delta", machine_id: "hub", upsert: [row("agent", { assistant: false })], remove: [] });
     await settle();
-    expect(assistantReads).toBe(1);
+    expect(assistantReads).toBe(0);
     conversations = [...conversations, lark()];
     Socket.last.push({ type: "sessions_delta", machine_id: "hub", upsert: [lark()], remove: [] });
     await settle();
     await settle();
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
     expect(recent()).toEqual(["lark", "leader"]);
     Socket.last.push({ type: "sessions_delta", machine_id: "hub", upsert: [lark({ state: "working", status: "working" })], remove: [] });
     await settle();
-    expect(assistantReads).toBe(2);
+    expect(assistantReads).toBe(1);
   });
 });
