@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // What the main conversation still needs (docs/assistant/onboarding.md 4.4, 5.1, 5.2): which step the card shows, what the send
 // button says, a refused start's card, a turn's model error that the user must fix.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement, act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getState } from "./store";
 import { ApiError, setToken } from "./api";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "./manager-choice";
@@ -489,5 +491,89 @@ describe("asking again", () => {
 
     expect(currentReadiness()).toBeNull();
     expect(readinessPending()).toBe(true);
+  });
+});
+
+describe("the first readiness read", () => {
+  let gate: typeof import("./first-screen-gate");
+  let readiness: typeof import("./readiness");
+  let managers: typeof import("./manager-choice");
+  let root: Root;
+  const fetchReadiness = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(ready("full", [step("computer", "ok")])));
+  function Probe() {
+    readiness.useReadiness();
+    return null;
+  }
+  const mount = () => act(() => root.render(createElement(Probe)));
+  const release = () => act(async () => gate.openFirstScreenGate());
+
+  beforeEach(async () => {
+    vi.resetModules();
+    gate = await import("./first-screen-gate");
+    const { getState } = await import("./store");
+    readiness = await import("./readiness");
+    managers = await import("./manager-choice");
+    Object.assign(getState(), { features: ["assistant_readiness"] });
+    fetchReadiness.mockClear();
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(url).endsWith("/assistant/readiness")
+      ? fetchReadiness(url, init) : Promise.resolve(Response.json({})));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    root = createRoot(document.createElement("div"));
+  });
+
+  afterEach(async () => {
+    act(() => root.unmount());
+    await release();
+    managers.resetManagerChoice();
+    readiness.resetReadiness();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["persona", "settings"] as const)("reads readiness at the right time on the %s route", async (route) => {
+    gate.openFirstScreenGateForRoute({ name: route });
+    mount();
+    expect(fetchReadiness).toHaveBeenCalledTimes(route === "persona" ? 0 : 1);
+
+    await release();
+    expect(fetchReadiness).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the pending read when the readiness consumer unmounts", async () => {
+    gate.openFirstScreenGateForRoute({ name: "persona" });
+    mount();
+
+    act(() => root.render(null));
+    await release();
+    expect(fetchReadiness).not.toHaveBeenCalled();
+  });
+
+  it("reads readiness once for the latest manager after two changes during startup", async () => {
+    gate.openFirstScreenGateForRoute({ name: "persona" });
+    mount();
+    act(() => managers.chooseManager("m-work"));
+    act(() => managers.chooseManager("m-personal"));
+    expect(fetchReadiness).not.toHaveBeenCalled();
+
+    await release();
+    expect(fetchReadiness).toHaveBeenCalledOnce();
+    expect(new Headers(fetchReadiness.mock.calls[0][1]?.headers).get(MANAGER_HEADER)).toBe("m-personal");
+  });
+
+  it.each(["visibilitychange", "focus"] as const)("skips %s refreshes until the first messages arrive", async (event) => {
+    gate.openFirstScreenGateForRoute({ name: "persona" });
+    mount();
+
+    const target = event === "focus" ? window : document;
+    const dispatch = () => act(async () => { target.dispatchEvent(new Event(event)); });
+    expect(document.visibilityState).toBe("visible");
+    await dispatch();
+    expect(fetchReadiness).not.toHaveBeenCalled();
+
+    await release();
+    expect(fetchReadiness).toHaveBeenCalledOnce();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_001);
+    await dispatch();
+    expect(fetchReadiness).toHaveBeenCalledTimes(2);
   });
 });

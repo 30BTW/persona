@@ -58,6 +58,19 @@ export function afterFirstMessages(): Promise<void> {
   return firstMessages;
 }
 
+/** Run now unless the main conversation's first messages are pending. */
+export function whenFirstMessages(run: () => void): () => void {
+  if (!isMainFirstScreenPending()) {
+    run();
+    return () => {};
+  }
+  let cancelled = false;
+  void afterFirstMessages().then(() => {
+    if (!cancelled) run();
+  });
+  return () => { cancelled = true; };
+}
+
 export function startFirstScreenItemsCap(): void {
   if (release) itemsTimer ??= setTimeout(releaseSidebar, ITEMS_WAIT_MS);
 }

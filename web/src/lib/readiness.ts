@@ -6,6 +6,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { api, ApiError, credentialOwner, errorText, invalidateInFlightGets, isAbort, onCredentialChange, pastHub, subscribeCredentialOwner } from "./api";
+import { isMainFirstScreenPending, whenFirstMessages } from "./first-screen-gate";
 import { onManagerChoice, shownManager } from "./manager-choice";
 import { navigate } from "./router";
 import { getState, hubHas, useStore } from "./store";
@@ -561,11 +562,14 @@ export function useReadiness(enabled = true): { readiness: Readiness | null; pro
     const scopeOnly = prev.current.mounted && prev.current.scope !== scope && prev.current.machines === machines;
     prev.current = { scope, machines, mounted: true };
     if (!supported) return;
-    void refreshReadiness(scopeOnly ? {} : { force: true });
+    return whenFirstMessages(() => { void refreshReadiness(scopeOnly ? {} : { force: true }); });
   }, [supported, machines, scope]);
   useEffect(() => {
     if (!supported) return;
-    const on = () => document.visibilityState === "visible" && void refreshReadiness();
+    const on = () => {
+      if (isMainFirstScreenPending()) return;
+      if (document.visibilityState === "visible") void refreshReadiness();
+    };
     document.addEventListener("visibilitychange", on);
     window.addEventListener("focus", on);
     return () => {

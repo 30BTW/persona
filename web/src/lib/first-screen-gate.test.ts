@@ -50,17 +50,58 @@ it.each([
   { name: "agents" },
   { name: "settings" },
 ] satisfies Route[])("opens immediately on $name ($sid)", async (route) => {
-  const { afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, openFirstScreenGateForRoute } = await import("./first-screen-gate");
+  const { afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, openFirstScreenGateForRoute, whenFirstMessages } = await import("./first-screen-gate");
   const ready = vi.fn();
   void afterFirstMessages().then(ready);
   const catalogReady = vi.fn();
   void deferMainRestCatalog()!.then(catalogReady);
   openFirstScreenGateForRoute(route);
   expect(isFirstScreenGateOpen()).toBe(true);
+  const run = vi.fn();
+  whenFirstMessages(run);
+  expect(run).toHaveBeenCalledOnce();
   await Promise.resolve();
   expect(ready).toHaveBeenCalledOnce();
   expect(catalogReady).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([false, true])("runs synchronously without a pending main conversation (gate opened: %s)", async (opened) => {
+  const { openFirstScreenGate, openFirstScreenGateForRoute, whenFirstMessages } = await import("./first-screen-gate");
+  if (opened) {
+    openFirstScreenGateForRoute({ name: "persona" });
+    openFirstScreenGate();
+  }
+  const run = vi.fn();
+  const cancel = whenFirstMessages(run);
+  expect(run).toHaveBeenCalledOnce();
+  cancel();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("runs a pending callback once after the first messages", async () => {
+  const { openFirstScreenGate, openFirstScreenGateForRoute, whenFirstMessages } = await import("./first-screen-gate");
+  openFirstScreenGateForRoute({ name: "persona" });
+  const run = vi.fn();
+  whenFirstMessages(run);
+  await Promise.resolve();
+  expect(run).not.toHaveBeenCalled();
+  openFirstScreenGate();
+  await Promise.resolve();
+  openFirstScreenGate();
+  await Promise.resolve();
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it("skips a pending callback cancelled before the first messages", async () => {
+  const { openFirstScreenGate, openFirstScreenGateForRoute, whenFirstMessages } = await import("./first-screen-gate");
+  openFirstScreenGateForRoute({ name: "persona" });
+  const run = vi.fn();
+  const cancel = whenFirstMessages(run);
+  cancel();
+  openFirstScreenGate();
+  await Promise.resolve();
+  expect(run).not.toHaveBeenCalled();
 });
 
 it("gives the rest catalog ten seconds after startup when the sidebar's items cap expires", async () => {
