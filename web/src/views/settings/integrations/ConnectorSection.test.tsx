@@ -246,4 +246,116 @@ describe("ConnectorConnectionBlock", () => {
     expect(host.textContent).not.toContain(t("lib-connectors.sign_in_footer"));
     expect(host.textContent).not.toContain(t("settings-hubconnector.starting", { name: "Extension Chat" }));
   });
+
+  // ── Unified connector status model: a transient error on an already bound account is not a signed-out state ──
+
+  const signInStartLabel = (name: string) => t("settings-hubconnector.sign_in_to", { name });
+  const signInTitle = () => t("settings-hubconnector.sign_in");
+  const recheckLabel = () => t("settings-hubconnector.recheck");
+  const signOutLabel = () => t("settings-hubconnector.sign_out");
+
+  const blockButtons = (): HTMLButtonElement[] => Array.from(host.querySelectorAll("button"));
+  const buttonWithExactText = (text: string): HTMLButtonElement | undefined =>
+    blockButtons().find((b) => (b.textContent ?? "").trim() === text);
+  const groupTitles = (): string[] =>
+    Array.from(host.querySelectorAll("h2[data-group-title]")).map((h) => (h.textContent ?? "").trim());
+  const renderBlock = (connector: HubConnector, reload: () => Promise<void> = vi.fn(async () => {})) => {
+    act(() => {
+      root.render(<ConnectorConnectionBlock manager="assistant" connector={connector} reload={reload} />);
+    });
+  };
+  /** A generic, vendor-neutral login-capable chat bridge fixture (no real vendor names in tests). */
+  const chatBridge = (status: string, extra: Partial<HubConnector> = {}): HubConnector => ({
+    id: "chatbridge",
+    name: "Chat Bridge",
+    status,
+    enabled: true,
+    capabilities: ["status", "login"],
+    ...extra,
+  });
+
+  it("error with a bound account and no guide: no SignInSteps, but a clickable Recheck and Sign out", () => {
+    const reload = vi.fn(async () => {});
+    renderBlock(chatBridge("error", {
+      account: "bridge-user",
+      last_sync: "2026-12-05T01:00:00Z",
+      error: "Upstream service is restarting; the connector is not ready yet.",
+    }), reload);
+
+    expect(host.textContent).toContain(t("lib-connectors.state_error"));
+    expect(host.textContent).toContain("bridge-user");
+    // The big blue sign-in card (its section title and its start button) must not appear.
+    expect(groupTitles()).not.toContain(signInTitle());
+    expect(blockButtons().some((b) => (b.textContent ?? "").trim() === signInStartLabel("Chat Bridge"))).toBe(false);
+    // The guide-less failure still gets an in-context Recheck that reloads the connector.
+    const recheck = buttonWithExactText(recheckLabel());
+    expect(recheck).toBeTruthy();
+    act(() => recheck!.click());
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Manual sign-out stays available in the secondary DataGroup for a deliberate re-login.
+    expect(buttonWithExactText(signOutLabel())).toBeTruthy();
+  });
+
+  it("error with a bound account and a guide: keeps the numbered fix guide and its single Recheck, no SignInSteps", () => {
+    const reload = vi.fn(async () => {});
+    renderBlock(chatBridge("error", {
+      account: "bridge-user",
+      error: "Upstream temporarily unavailable.",
+      guide: ["Wait for the upstream service to finish restarting.", "Press Check again to verify the status."],
+    }), reload);
+
+    expect(groupTitles()).toContain(t("settings-hubconnector.fix_title"));
+    expect(host.textContent).toContain("Wait for the upstream service to finish restarting.");
+    expect(groupTitles()).not.toContain(signInTitle());
+    expect(blockButtons().filter((b) => (b.textContent ?? "").trim() === recheckLabel())).toHaveLength(1);
+    act(() => buttonWithExactText(recheckLabel())!.click());
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(blockButtons().some((b) => (b.textContent ?? "").trim() === signInStartLabel("Chat Bridge"))).toBe(false);
+  });
+
+  it("error with no account and explicit signed-out wording still renders SignInSteps", () => {
+    renderBlock(chatBridge("error", {
+      account: "",
+      error: "The connector is not signed in anymore.",
+      guide: ["Start sign-in to reconnect the account."],
+    }));
+
+    expect(groupTitles()).toContain(signInTitle());
+    expect(buttonWithExactText(signInStartLabel("Chat Bridge"))).toBeTruthy();
+    // The recovery guide with its Recheck stays alongside the sign-in flow.
+    expect(groupTitles()).toContain(t("settings-hubconnector.fix_title"));
+  });
+
+  it("not_signed_in and not_configured login connectors render SignInSteps as before", () => {
+    for (const status of ["not_signed_in", "not_configured"] as const) {
+      renderBlock(chatBridge(status));
+      expect(groupTitles()).toContain(signInTitle());
+      expect(buttonWithExactText(signInStartLabel("Chat Bridge"))).toBeTruthy();
+    }
+  });
+
+  it("no_permission with a bound account stays in recovery: no SignInSteps, Recheck and Sign out remain", () => {
+    renderBlock(chatBridge("no_permission", {
+      account: "bridge-user",
+      error: "Missing required permission: messages.read",
+    }));
+
+    expect(host.textContent).toContain(t("lib-connectors.state_no_permission"));
+    expect(groupTitles()).not.toContain(signInTitle());
+    expect(blockButtons().some((b) => (b.textContent ?? "").trim() === signInStartLabel("Chat Bridge"))).toBe(false);
+    expect(buttonWithExactText(recheckLabel())).toBeTruthy();
+    expect(buttonWithExactText(signOutLabel())).toBeTruthy();
+  });
+
+  it("rate_limited with a guide keeps the recovery guide and never the sign-in block", () => {
+    renderBlock(chatBridge("rate_limited", {
+      account: "bridge-user",
+      error: "upstream throttled the sync",
+      guide: ["Wait a minute, then press Check again."],
+    }));
+
+    expect(groupTitles()).toContain(t("settings-hubconnector.fix_title"));
+    expect(groupTitles()).not.toContain(signInTitle());
+    expect(blockButtons().some((b) => (b.textContent ?? "").trim() === signInStartLabel("Chat Bridge"))).toBe(false);
+  });
 });

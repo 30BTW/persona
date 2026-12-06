@@ -3,8 +3,8 @@ import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import {
   CI_MODES, connectorLogout, deleteConnectorData, deletedLine, feedsFooter, githubAuth, githubInboxFooter,
-  githubMachineLine, githubMachineWarns, githubScopeAdvice, isEnabled, isSignedIn, logoutMessage, mutableRepo,
-  setConnector, setGitHubAuth, signsInHere, storesData, switchFooter, switchLabel, undescribed,
+  githubMachineLine, githubMachineWarns, githubScopeAdvice, hasBoundAccount, isEnabled, isSignedIn, logoutMessage,
+  mutableRepo, setConnector, setGitHubAuth, signsInHere, storesData, switchFooter, switchLabel, undescribed,
   type GitHubAuth, type GitHubInboxOptions, type HubConnector, type LarkCLIInboxOptions,
 } from "../../../lib/connectors";
 import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
@@ -110,7 +110,9 @@ export function FeedsGroup({ c, a }: { c: HubConnector; a: Actions }) {
 export function DataGroup({ c, a, logout }: { c: HubConnector; a: Actions; logout: boolean }) {
   const [confirm, setConfirm] = useState<"" | "logout" | "delete">("");
   const [deleted, setDeleted] = useState("");
-  const showsLogout = logout && (isSignedIn(c) || !!c.via);
+  // A bound account is a session the user may still want to forget (to re-sign manually) even while the coarse
+  // status is a transient `error` from a restarting upstream; the sign-out action must not vanish with green status.
+  const showsLogout = logout && (isSignedIn(c) || !!c.via || hasBoundAccount(c));
   const stores = storesData(c); // a chat bot (WeChat) keeps nothing to delete
   if (!showsLogout && !stores) return null;
   return (

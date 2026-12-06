@@ -13,8 +13,8 @@ import { isExternalSourcesUnsupported } from "../../features/external-sources/ap
 import { errorText, isAbort } from "../../lib/api";
 import { canBind, isBound, type ChannelDetail } from "../../lib/channels";
 import {
-  connectorLogout, connectorState, connectorTone, deleteConnectorArchive, deleteConnectorData, deletedLine, imessageAIFooter,
-  isEnabled, isSignedIn, needsSignIn as connectorNeedsSignIn, logoutMessage, signsInHere, storesData, undescribed, type ConnectorTone, type HubConnector,
+  connectorLogout, connectorState, connectorTone, deleteConnectorArchive, deleteConnectorData, deletedLine, hasBoundAccount,
+  imessageAIFooter, isEnabled, isSignedIn, needsSignIn as connectorNeedsSignIn, logoutMessage, signsInHere, storesData, undescribed, type ConnectorTone, type HubConnector,
 } from "../../lib/connectors";
 import { authLogout, authStateText, canSignOut, needsSignIn, shownPages, signInAsked, signInLabel, takeSignIn } from "../../lib/extension-auth";
 import { marketOf } from "../../lib/extension-market";
@@ -503,7 +503,8 @@ function BuiltinCapabilityDetail({
   const badge = originBadgeLabel(model.item?.origin, "builtin");
 
   const canConnectorLogout = Boolean(
-    editConnector && connector && connector.id !== "imessage" && hasConnectorEnableSwitch(connector) && (isSignedIn(connector) || !!connector.via),
+    editConnector && connector && connector.id !== "imessage" && hasConnectorEnableSwitch(connector) &&
+      (isSignedIn(connector) || !!connector.via || hasBoundAccount(connector)),
   );
   const canConnectorDeleteData = Boolean(
     editConnector && connector && connector.id !== "imessage" && hasConnectorEnableSwitch(connector) && storesData(connector),
@@ -1292,7 +1293,9 @@ function ExtensionCapabilityResource({
     channelCtl.detail && !channelCtl.detail.read_only && channelCtl.detail.source !== "market" && isBound(channelCtl.detail),
   );
   const editableConnectors = connectors.filter((c) => c.id !== "imessage" && editConnector(c.id));
-  const logoutConnectors = showAuth ? [] : editableConnectors.filter((c) => signsInHere(c) && (isSignedIn(c) || !!c.via));
+  const logoutConnectors = showAuth
+    ? []
+    : editableConnectors.filter((c) => signsInHere(c) && (isSignedIn(c) || !!c.via || hasBoundAccount(c)));
   const dataConnectors = editableConnectors.filter((c) => storesData(c));
   const archiveConnectors = editableConnectors.filter((c) => c.archive !== undefined);
   const showUninstall = Boolean(

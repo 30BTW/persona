@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  canSendStep, chatHeadline, connectorBrand, connectorOpenTitle, connectorState, connectorSummary, connectorTone, deletedLine, feedsFooter, fieldInput, githubInboxFooter, githubMachineLine,
-  githubOptions, githubScopeAdvice, deleteIMessageData, imessageAIFooter, setIMessageAI, isPolledStep, isSignedIn, isStarting, labelColor, listConnectors, logoutMessage, mediaLine, mergeNewest, mergeOlder, mutableRepo,
+  canSendStep, chatHeadline, connectorBrand, connectorNeedsRecheck, connectorOpenTitle, connectorReportsSignedOut, connectorState,
+  connectorSummary, connectorTone, deletedLine, feedsFooter, fieldInput, githubInboxFooter, githubMachineLine,
+  githubOptions, githubScopeAdvice, deleteIMessageData, imessageAIFooter, hasBoundAccount, hasSignedOutContradiction, setIMessageAI,
+  isPolledStep, isSignedIn, isStarting, labelColor, listConnectors, logoutMessage, mediaLine, mergeNewest, mergeOlder, mutableRepo,
   otherConnectors, reachMessage, setGitHubAuth, signInFooter, signsInHere, needsSignIn, startsGroup, stepView, storesData, switchFooter, switchLabel, undescribed,
   type HubConnector, type ThreadMessage, type ThreadPage,
 } from "./connectors";
@@ -128,6 +130,86 @@ describe("连接器的状态", () => {
     expect(feedsFooter(conn("ok"))).toBe("");
     expect(deletedLine({ chats: 3, people: 5, inbox: 2 })).toBe("已删除。知识库：3 个会话、5 人；收件箱：2 条。");
     expect(deletedLine({ chats: 1 }, false)).toBe("已删除。知识库：1 个会话、0 人。");
+  });
+});
+
+describe("connector sign-in policy: status plus bound account", () => {
+  // Generic, vendor-neutral fixtures: a chat bridge that signs in through the web and reports the eight wire states.
+  const bridge = (status: string, extra: Partial<HubConnector> = {}): HubConnector =>
+    conn(status, { id: "chatbridge", name: "Chat Bridge", capabilities: ["status", "login"], ...extra });
+
+  it("routes the explicit credential-missing statuses to the sign-in block", () => {
+    expect(needsSignIn(bridge("not_signed_in"))).toBe(true);
+    expect(needsSignIn(bridge("not_configured"))).toBe(true);
+    expect(connectorNeedsRecheck(bridge("not_signed_in"))).toBe(false);
+    expect(connectorNeedsRecheck(bridge("not_configured"))).toBe(false);
+  });
+
+  it("keeps a transient error with a bound account out of the sign-in block and offers recheck", () => {
+    const withGuide = bridge("error", {
+      account: "bridge-user",
+      error: "Upstream service is restarting; not ready yet.",
+      guide: ["Wait for the upstream service to be ready."],
+    });
+    expect(hasBoundAccount(withGuide)).toBe(true);
+    expect(connectorReportsSignedOut(withGuide)).toBe(false);
+    expect(hasSignedOutContradiction(withGuide)).toBe(false); // the contradiction heuristic is ok-only
+    expect(needsSignIn(withGuide)).toBe(false);
+    expect(connectorNeedsRecheck(withGuide)).toBe(true);
+
+    const withoutGuide = bridge("error", { account: "bridge-user", error: "connection refused: upstream unavailable" });
+    expect(needsSignIn(withoutGuide)).toBe(false);
+    expect(connectorNeedsRecheck(withoutGuide)).toBe(true);
+  });
+
+  it("shows the sign-in block for an error payload with no account and explicit signed-out wording", () => {
+    const english = bridge("error", {
+      account: "",
+      error: "The connector is not signed in anymore.",
+      guide: ["Sign in again to reconnect."],
+    });
+    expect(connectorReportsSignedOut(english)).toBe(true);
+    expect(needsSignIn(english)).toBe(true);
+    expect(connectorNeedsRecheck(english)).toBe(false);
+
+    // The CJK signed-out phrases the hub/extensions may send are covered by the same wording rule.
+    const cjk = bridge("error", { account: undefined, error: "登录已过期，请重新登录" });
+    expect(connectorReportsSignedOut(cjk)).toBe(true);
+    expect(needsSignIn(cjk)).toBe(true);
+  });
+
+  it("treats a guide-less error with no account and no signed-out wording as recovery, not sign-in", () => {
+    const transient = bridge("error", { account: "", error: "upstream temporarily unreachable" });
+    expect(hasBoundAccount(transient)).toBe(false);
+    expect(connectorReportsSignedOut(transient)).toBe(false);
+    expect(needsSignIn(transient)).toBe(false);
+    expect(connectorNeedsRecheck(transient)).toBe(true);
+  });
+
+  it("keeps no_permission with a bound account in the recovery path", () => {
+    const missingScopes = bridge("no_permission", { account: "bridge-user", error: "missing required scope: messages.read" });
+    expect(needsSignIn(missingScopes)).toBe(false);
+    expect(connectorNeedsRecheck(missingScopes)).toBe(true);
+
+    const signedOutWithoutAccount = bridge("no_permission", { account: "", error: "not signed in" });
+    expect(needsSignIn(signedOutWithoutAccount)).toBe(true);
+    expect(connectorNeedsRecheck(signedOutWithoutAccount)).toBe(false);
+  });
+
+  it("preserves the #20212 ok contradiction and the starting/rate-limited/disabled regressions", () => {
+    const contradiction = bridge("ok", { account: "", error: "not signed in", guide: ["sign in"] });
+    expect(hasSignedOutContradiction(contradiction)).toBe(true);
+    expect(needsSignIn(contradiction)).toBe(true);
+
+    expect(needsSignIn(bridge("ok", { account: "bridge-user" }))).toBe(false);
+    expect(needsSignIn(bridge("ok"))).toBe(false); // legacy status-only ok payload
+    expect(needsSignIn(bridge("starting"))).toBe(false); // the view draws the calm starting notice
+    expect(needsSignIn(bridge("rate_limited", { account: "bridge-user", guide: ["wait a moment"] }))).toBe(false);
+    expect(needsSignIn(bridge("disabled", { enabled: false }))).toBe(false);
+    expect(needsSignIn(bridge("future_status"))).toBe(false); // a newer hub's unknown state is not a login gate
+    expect(connectorNeedsRecheck(bridge("starting"))).toBe(false);
+    expect(connectorNeedsRecheck(bridge("rate_limited"))).toBe(false);
+    expect(connectorNeedsRecheck(bridge("disabled", { enabled: false }))).toBe(false);
   });
 });
 

@@ -208,23 +208,69 @@ export function isSignedIn(c: HubConnector): boolean {
 }
 
 /** Signed-out wording a connector/extension may put in `error`/`guide` even when its coarse status is `ok`
- *  (a secondary host integration keeps the status green while the chat account is signed out, #20212). */
+ *  (a secondary host integration keeps the status green while the chat account is signed out, #20212), or when an
+ *  `error` payload really means the saved session was dropped. */
 const SIGNED_OUT_TEXT = /not\s*signed\s*in|signed\s*out|sign[-\s]?in\s*(?:is\s*)?(?:required|expired|invalid)|未登录|还没登录|登录失效|登录已过期|请先登录|重新登录/i;
 
-/** The narrow #20212 contradiction: a `login`-capable connector whose coarse status is `ok`, has no account, and
- *  whose error/guide carries signed-out wording (e.g. lark-bridge reporting `state:"ok"` because a host lark-cli
- *  integration is present while the chat login expired). The plain `status === "ok"` gate hid SignInSteps. */
-export function hasSignedOutContradiction(c: HubConnector): boolean {
-  if (c.status !== "ok" || !signsInHere(c)) return false;
-  if (c.account && c.account.trim()) return false;
+/** The connector already has a bound account name in the hub's list. A transient `error` from its upstream
+ *  (a restart, a not-ready service) does not erase that binding, so the detail must not present the whole
+ *  first-time sign-in flow as if the account were gone. */
+export function hasBoundAccount(c: HubConnector): boolean {
+  return Boolean(c.account && c.account.trim());
+}
+
+/** Whether the connector's own `error`/`guide` text explicitly says the sign-in was lost (the #20212 signal). */
+export function connectorReportsSignedOut(c: HubConnector): boolean {
   const signals = [c.error ?? "", ...(c.guide ?? [])];
   return signals.some((s) => SIGNED_OUT_TEXT.test(String(s ?? "")));
 }
 
-/** Whether the Settings sign-in section should be visible: the ordinary `!isSignedIn` status gate (which also
- *  covers `starting`/undescribed connectors showing their poll message) plus the contradictory `ok` payload. */
+/** The narrow #20212 contradiction: a `login`-capable connector whose coarse status is `ok`, has no account, and
+ *  whose error/guide carries signed-out wording (e.g. a chat bridge reporting `state:"ok"` because a host CLI
+ *  integration is present while the chat login expired). The plain `status === "ok"` gate hid SignInSteps. */
+export function hasSignedOutContradiction(c: HubConnector): boolean {
+  if (c.status !== "ok" || !signsInHere(c)) return false;
+  if (hasBoundAccount(c)) return false;
+  return connectorReportsSignedOut(c);
+}
+
+/**
+ * Whether the Settings detail should render the guided `<SignInSteps />` block for `c`.
+ *
+ * The coarse `status` is the hub's operational verdict and is not itself a login verdict. Equating this with
+ * `!isSignedIn(c)` made a connector with a bound account pop the full sign-in card whenever its upstream briefly
+ * restarted and reported `error`, and made `no_permission` (an account that lacks scopes) look like a logged-out
+ * state. The sign-in block is reserved for the cases that genuinely ask for credentials:
+ *  - `not_signed_in` / `not_configured`: the hub says no sign-in is in place;
+ *  - the #20212 contradictory `ok` payload (no account plus explicit signed-out wording);
+ *  - `error` / `no_permission` with no bound account AND explicit signed-out wording.
+ *
+ * `starting` and undescribed connectors keep their calm starting notice in the view; `ok` / `rate_limited` with a
+ * session do not render the block. A transient `error` / `no_permission` with a bound account (or without
+ * signed-out wording) is a recovery state: the error text, the hub's fix guide and a Recheck action cover it.
+ */
 export function needsSignIn(c: HubConnector): boolean {
-  return !isSignedIn(c) || hasSignedOutContradiction(c);
+  switch (c.status) {
+    case "not_signed_in":
+    case "not_configured":
+      return true;
+    case "ok":
+      return hasSignedOutContradiction(c);
+    case "error":
+    case "no_permission":
+      return !hasBoundAccount(c) && connectorReportsSignedOut(c);
+    default:
+      // starting / rate_limited / disabled / an unknown newer-hub status: no guided sign-in block from this gate.
+      return false;
+  }
+}
+
+/** A broken or permission-limited connector whose detail should offer an in-context Recheck instead of the
+ *  sign-in flow: `error` / `no_permission` states that `needsSignIn` does not route to SignInSteps. When the hub
+ *  sent a `guide`, the fix-guide group already carries the Recheck button; the view adds the same entry for a
+ *  guide-less failure so the user always has a refresh action beside the error. */
+export function connectorNeedsRecheck(c: HubConnector): boolean {
+  return (c.status === "error" || c.status === "no_permission") && !needsSignIn(c);
 }
 
 /** True when `c.error` is a calm progress/wait notice rather than a failure alert. */
