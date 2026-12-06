@@ -90,12 +90,7 @@
     return Boolean(el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'));
   }
 
-  function makeAttemptId() {
-    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
-      return `bext-${globalThis.crypto.randomUUID()}`;
-    }
-    return `bext-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-  }
+
 
   const STYLE_TEXT = `
     :host {
@@ -344,7 +339,9 @@
       word-break: break-word;
     }
 
-    .popover-footer {
+    .send-destination { margin: 8px 0; }
+    .send-destination select { max-width: 100%; color: inherit; font: inherit; }
+    .popover-footer { flex-wrap: wrap;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -459,8 +456,12 @@
   let currentRect = null;
   let currentPageTitle = "";
   let currentPageUrl = "";
-  let currentAttemptId = "";
-  let preserveOpId = false;
+  const drafts = globalThis.PersonaDrafts;
+  let quickSend = drafts.sender();
+  let currentRange = null;
+  let activeRange = null;
+  let targetControl = null;
+  let addDraftBtn = null;
   let sending = false;
   let selectionTimer = null;
   let toastTimer = null;
@@ -487,11 +488,13 @@
       e.stopPropagation();
     });
     floatingBtn.addEventListener("click", (e) => {
+      if (!e.isTrusted) return;
       e.preventDefault();
       e.stopPropagation();
       openPopover({
         selectionText: currentSelection,
         rect: currentRect,
+        range: currentRange,
         pageTitle: document.title || "",
         pageUrl: location.href,
       });
@@ -518,11 +521,13 @@
           <div class="quote-text"></div>
         </div>
         <textarea class="comment-input" rows="3"></textarea>
+        <div class="send-destination"></div>
         <div class="error-box" role="alert" hidden></div>
         <div class="popover-footer">
           <span class="shortcut-hint"></span>
           <div class="actions">
             <button type="button" class="btn btn-secondary cancel-btn"></button>
+            <button type="button" class="btn btn-secondary draft-btn"></button>
             <button type="button" class="btn btn-primary send-btn"></button>
           </div>
         </div>
@@ -546,6 +551,20 @@
     popoverEl.querySelector(".shortcut-hint").textContent = msg("popoverHintShortcut");
     cancelBtn = popoverEl.querySelector(".cancel-btn");
     cancelBtn.textContent = msg("popoverCancel");
+    addDraftBtn = popoverEl.querySelector(".draft-btn");
+    addDraftBtn.textContent = msg("draftAdd");
+    addDraftBtn.addEventListener("click", (event) => {
+      if (!event.isTrusted || quickSend.locked() || sending) return;
+      const range = activeRange;
+      const selection = currentSelection;
+      const live = () => range?.commonAncestorContainer.isConnected && range.toString().trim() === selection;
+      const error = drafts.add({ kind: "selection", selection, comment: commentInput.value }, {
+        rect: () => live() ? range.getBoundingClientRect() : null,
+        visit: () => { if (live()) range.startContainer.parentElement?.scrollIntoView({ block: "nearest" }); },
+      });
+      if (!error) closePopover();
+      else { errorBox.textContent = error; errorBox.hidden = false; }
+    });
     sendBtn = popoverEl.querySelector(".send-btn");
     sendBtn.textContent = msg("popoverSend");
 
@@ -564,8 +583,8 @@
     cancelBtn.addEventListener("click", () => {
       if (!sending) closePopover();
     });
-    sendBtn.addEventListener("click", () => {
-      void submitComment();
+    sendBtn.addEventListener("click", (event) => {
+      if (event.isTrusted) void submitComment();
     });
     commentInput.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !sending) {
@@ -573,7 +592,7 @@
         closePopover();
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      if (e.isTrusted && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
         void submitComment();
       }
@@ -608,8 +627,9 @@
       errorBox.textContent = "";
     }
     sending = false;
-    preserveOpId = false;
-    currentAttemptId = "";
+    quickSend = drafts.sender();
+    targetControl?.dispose();
+    targetControl = null;
     if (sendBtn) {
       sendBtn.disabled = false;
       sendBtn.textContent = msg("popoverSend");
@@ -637,10 +657,10 @@
     const range = sel.getRangeAt(0);
     const rect = range.getBoundingClientRect();
     if (!rect || (rect.width === 0 && rect.height === 0)) return null;
-    return { text, rect };
+    return { text, rect, range: range.cloneRange() };
   }
 
-  function openPopover({ selectionText, rect, pageTitle, pageUrl }) {
+  function openPopover({ selectionText, rect, range, pageTitle, pageUrl }) {
     ensureUI();
     hideFloatingButton();
     const cleanText = String(selectionText || "").trim();
@@ -649,8 +669,12 @@
     currentSelection = cleanText;
     currentPageTitle = String(pageTitle || document.title || "").trim();
     currentPageUrl = String(pageUrl || location.href || "").trim();
-    currentAttemptId = "";
-    preserveOpId = false;
+    quickSend = drafts.sender();
+    activeRange = range;
+    targetControl?.dispose();
+    targetControl = drafts.destinationControl();
+    popoverEl.querySelector(".send-destination").replaceChildren(targetControl.section);
+    addDraftBtn.disabled = false;
     sending = false;
 
     quoteTitleEl.textContent = currentPageTitle || currentPageUrl;
@@ -712,75 +736,31 @@
 
   async function submitComment() {
     if (sending) return;
+    const sender = quickSend;
     sending = true;
     errorBox.hidden = true;
-    errorBox.textContent = "";
     sendBtn.disabled = true;
     sendBtn.textContent = msg("popoverSending");
     cancelBtn.disabled = true;
+    addDraftBtn.disabled = true;
+    targetControl.list.disabled = true;
     commentInput.disabled = true;
-
-    const attemptId = preserveOpId && currentAttemptId ? currentAttemptId : makeAttemptId();
-    currentAttemptId = attemptId;
-
-    try {
-      const response = await new Promise((resolve) => {
-        chrome.runtime.sendMessage(
-          {
-            type: "persona.sendComment",
-            selection: currentSelection,
-            comment: commentInput.value,
-            title: currentPageTitle,
-            url: currentPageUrl,
-            clientMsgId: attemptId,
-          },
-          (res) => {
-            if (chrome.runtime.lastError) {
-              const message = chrome.runtime.lastError.message || "";
-              const invalidated = contextInvalidated() ||
-                /context invalidated|extension context|receiving end does not exist/i.test(message);
-              resolve({
-                ok: false,
-                preserveOpId: !invalidated,
-                error: invalidated ? msg("errorContextInvalidated") : msg("errorSendFailed", [message || "Extension unavailable"]),
-              });
-              return;
-            }
-            resolve(res || { ok: false, preserveOpId: true, error: msg("errorSendFailed", ["No response"]) });
-          },
-        );
-      });
-
-      if (response.ok) {
-        closePopover();
-        showToast(msg("popoverSentToast"));
-        return;
-      }
-
-      // Failure: keep the popover open with the user's draft intact so nothing is lost.
-      sending = false;
-      preserveOpId = Boolean(response.preserveOpId);
-      errorBox.textContent = response.error || msg("errorSendFailed", ["Unknown error"]);
-      errorBox.hidden = false;
-      sendBtn.disabled = false;
-      sendBtn.textContent = msg("popoverRetry");
-      cancelBtn.disabled = false;
-      commentInput.disabled = false;
-      commentInput.focus();
-    } catch (err) {
-      sending = false;
-      const invalidated = contextInvalidated() ||
-        /context invalidated|extension context/i.test(err?.message || "");
-      preserveOpId = !invalidated;
-      errorBox.textContent = invalidated
-        ? msg("errorContextInvalidated")
-        : msg("errorSendFailed", [err?.message || "Unexpected error"]);
-      errorBox.hidden = false;
-      sendBtn.disabled = false;
-      sendBtn.textContent = msg("popoverRetry");
-      cancelBtn.disabled = false;
-      commentInput.disabled = false;
+    const response = await sender.send(() => ({ selection: currentSelection, comment: commentInput.value,
+      title: currentPageTitle, url: currentPageUrl }), drafts.destination());
+    if (sender !== quickSend) return;
+    if (response?.ok) {
+      closePopover();
+      showToast(msg("popoverSentToast"));
+      return;
     }
+    sending = false;
+    errorBox.textContent = response?.error || msg("errorSendUncertain");
+    errorBox.hidden = false;
+    sendBtn.disabled = false;
+    sendBtn.textContent = msg("popoverRetry");
+    cancelBtn.disabled = false;
+    addDraftBtn.disabled = targetControl.list.disabled = commentInput.disabled = sender.locked();
+    if (!sender.locked()) commentInput.focus();
   }
 
   // Detects a first-party Persona Web page independently of the configured hub
@@ -839,6 +819,7 @@
       ensureUI();
       currentSelection = snap.text;
       currentRect = snap.rect;
+      currentRange = snap.range;
       const pos = clampPosition(snap.rect, BUTTON_WIDTH, BUTTON_HEIGHT, 8);
       floatingBtn.style.left = `${pos.left}px`;
       floatingBtn.style.top = `${pos.top}px`;
@@ -924,6 +905,7 @@
     openPopover({
       selectionText: text,
       rect: snap?.rect || null,
+      range: snap?.text === text ? snap?.range : null,
       pageTitle: message.pageTitle || document.title || "",
       pageUrl: message.pageUrl || location.href,
     });

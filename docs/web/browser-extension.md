@@ -1,8 +1,12 @@
 # Browser extension
 
-Who this serves: everyday people reading webpages who want to highlight a passage, write a short comment or question, and send it straight to their Persona main conversation without leaving the page.
+Who this serves: people who want to send a passage or a set of review notes to Persona without leaving the page.
 
-The unpacked Manifest V3 extension lives in `browser-extension/` (no build step required for development or loading unpacked in Chromium-based browsers).
+## Install in Chromium
+
+In Persona Web, open **Settings → Devices → Browser extension** and download the ZIP for the running Web build. Extract it, copy `chrome://extensions` into the address bar, turn on **Developer mode**, and use **Load unpacked** to pick the extracted folder. Enter the Hub address shown in Settings and follow the pairing steps below. If the installed Web build does not include the ZIP, Settings shows an error instead of downloading the Web page.
+
+The unpacked Manifest V3 source in `browser-extension/` can also be loaded directly for development. Settings lists standard extension pairings by their recorded device names and lets you revoke them using the usual device controls. Names organize the list; they do not grant access. A pairing with a different name is still managed under Browsers.
 
 ## Pairing and credentials
 
@@ -38,10 +42,9 @@ The unpacked Manifest V3 extension lives in `browser-extension/` (no build step 
   ```
 
   Any literal `<persona-context>` / `</persona-context>` tag inside the selected text, and the pre-rename context tag a hub still reads (`browser-extension/lib/compatibility.js`), is escaped (`&lt;…`), attributes are XML-escaped, and only `http://` / `https://` URLs are included in `url`.
-- **Delivery and failure recovery**:
-  - Resolves the main conversation via `GET /api/v1/assistant`, then sends to `POST /api/v1/sessions/{mid}/{sid}/messages` with `client_msg_id` and `X-Persona-Op-Id` (or `POST /api/v1/assistant/conversations` with `main: true` when no main conversation exists yet).
-  - Never navigates away from the current page.
-  - Shows immediate local `Sending…` feedback, confirms with an in-page toast on receipt, and retains the comment draft on failure with clear error feedback and idempotent retry (reusing `client_msg_id` on uncertain network/5xx errors, minting a new ID after explicit 4xx refusals, and prompting re-sign-in on `401`).
+- **Review multiple drafts**: Choose **Add to drafts** instead of sending immediately. The numbered markers follow anchors that still exist; a missing anchor never discards its note. Use the numbered list to review or edit a note, remove an item, clear the list, or undo the last removal or clear. **Send all** makes one ordered `<persona-context>` message with separate excerpts and notes. There are at most 20 drafts, 16,000 Unicode code points per batch and four bounded image attachments. Source URLs omit credentials, query strings and fragments. Drafts and the selected destination belong to the current page only; navigating or refreshing does not restore them.
+- **Choose where to send**: The popup and page composers default to the main conversation and share the current page's choice. They also list active Persona conversations and Agent sessions, using the hub's regular session lists rather than message history. The hub checks availability again at send time.
+- **Delivery and failure recovery**: The main conversation uses the existing send or initial-create path. For an explicit selection, `POST /api/v1/sessions/{mid}/{sid}/annotation-messages` checks the exact target against the hub's current view before using the normal send path. It never chooses another conversation for you. Failure leaves the drafts on the page, even when the selected target disappears or an older hub does not support the route. After an uncertain outcome, retry uses the same target, body, and UUID in both `client_msg_id` and `X-Persona-Op-Id`. Only a confirmed delivery clears the drafts.
 
 ## Localization
 

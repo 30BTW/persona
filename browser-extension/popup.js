@@ -168,11 +168,65 @@ function renderConnected(current) {
   }
   renderRuleChips(current.urlRules || "");
   refreshCurrentSiteButton();
+  void refreshAnnotationDestination();
   refreshShortcutLabel();
   forceLocalSignOut = false;
   signOutConfirm.hidden = true;
   connectedActions.hidden = false;
   showView("connected");
+}
+
+const annotationDestination = document.getElementById("annotation-destination");
+const annotationDestinationStatus = document.getElementById("annotation-destination-status");
+let annotationDestinationVersion = 0;
+
+async function refreshAnnotationDestination() {
+  const version = ++annotationDestinationVersion;
+  annotationDestination.onchange = null;
+  let targets;
+  try {
+    const [tab] = await chrome.tabs.query({ currentWindow: true, active: true });
+    if (!tab?.id || !/^https?:/.test(tab.url || "")) return;
+    const current = await chrome.tabs.sendMessage(tab.id, { type: "persona.getDestination" });
+    if (!current?.ok || version !== annotationDestinationVersion) return;
+    let selected = current.target;
+    const key = (target) => target ? JSON.stringify([target.hubUrl, target.machineId, target.sessionId]) : "";
+    const render = () => {
+      const retained = selected && !targets?.some((item) => key(item) === key(selected)) ? [selected] : [];
+      annotationDestination.replaceChildren(new Option(msg("draftMain"), ""), ...[...(targets || []), ...retained].map((item) =>
+        new Option(item.label, key(item))));
+      annotationDestination.value = key(selected);
+    };
+    render();
+    let loading = false;
+    const load = async () => {
+      if (targets || loading) return;
+      loading = true;
+      try {
+        const result = await chrome.runtime.sendMessage({ type: "persona.listDestinations" });
+        if (version !== annotationDestinationVersion) return;
+        if (!result?.ok) { annotationDestinationStatus.textContent = result?.error || msg("errorTargetUnavailable"); return; }
+        targets = result.targets;
+        annotationDestinationStatus.textContent = "";
+        render();
+      } catch { annotationDestinationStatus.textContent = msg("errorTargetUnavailable"); }
+      finally { loading = false; }
+    };
+    annotationDestination.disabled = false;
+    annotationDestination.onfocus = load;
+    annotationDestination.onchange = async () => {
+      const value = annotationDestination.value;
+      const target = value ? targets?.find((item) => key(item) === value) : null;
+      if (value && !target) { render(); return; }
+      annotationDestination.disabled = true;
+      try {
+        const reply = await chrome.tabs.sendMessage(tab.id, { type: "persona.setDestination", pageKey: current.pageKey, target });
+        if (!reply?.ok) annotationDestinationStatus.textContent = reply?.error || msg("errorTargetUnavailable");
+        else { selected = reply.target; annotationDestinationStatus.textContent = ""; }
+      } catch { annotationDestinationStatus.textContent = msg("errorTargetUnavailable"); }
+      finally { render(); annotationDestination.disabled = false; }
+    };
+  } catch { /* No content script in this tab. Keep the selector disabled. */ }
 }
 
 function refreshCurrentSiteButton() {

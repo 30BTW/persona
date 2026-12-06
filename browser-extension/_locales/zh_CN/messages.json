@@ -299,5 +299,53 @@
   },
   "annotationSendFailed": {
     "message": "标注发送失败"
+  },
+  "draftSendTo": {
+    "message": "发送到"
+  },
+  "draftMain": {
+    "message": "主对话"
+  },
+  "draftTitle": {
+    "message": "批注草稿"
+  },
+  "draftHeading": {
+    "message": "批注草稿（$1）"
+  },
+  "draftEdit": {
+    "message": "查看第 $1 条批注"
+  },
+  "draftNote": {
+    "message": "备注"
+  },
+  "draftRegion": {
+    "message": "框选区域"
+  },
+  "draftSave": {
+    "message": "保存备注"
+  },
+  "draftRemove": {
+    "message": "删除草稿"
+  },
+  "draftSendAll": {
+    "message": "发送全部"
+  },
+  "draftClear": {
+    "message": "清空草稿"
+  },
+  "draftUndo": {
+    "message": "撤销"
+  },
+  "draftAdd": {
+    "message": "加入草稿"
+  },
+  "errorBatchBudget": {
+    "message": "草稿总长度或数量超出上限。请缩短备注或移除一条草稿后重试。"
+  },
+  "errorTargetUnavailable": {
+    "message": "此收件会话不可用。未改发到其他会话。"
+  },
+  "errorSendUncertain": {
+    "message": "无法确认是否送达。重试将检查同一次发送，不会更换收件会话。"
   }
 }

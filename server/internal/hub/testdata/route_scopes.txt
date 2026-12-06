@@ -976,6 +976,7 @@ push.grading         POST /api/v1/push/grading/preview
 -                    POST /api/v1/saved-agent-searches
 agents.control       POST /api/v1/sessions
 -                    POST /api/v1/sessions/{mid}/{sid}/agent-messages
+-                    POST /api/v1/sessions/{mid}/{sid}/annotation-messages
 -                    POST /api/v1/sessions/{mid}/{sid}/archive
 agents.archive_idle  POST /api/v1/sessions/{mid}/{sid}/archive-idle
 -                    POST /api/v1/sessions/{mid}/{sid}/attach

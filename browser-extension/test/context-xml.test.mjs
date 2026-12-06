@@ -33,7 +33,7 @@ test("escapeAttr escapes &, quotes, <, and >", () => {
 });
 
 test("safeHttpUrl keeps http/https and drops unsafe or invalid URLs", () => {
-  assert.equal(safeHttpUrl("https://example.com/article?a=1#top"), "https://example.com/article?a=1#top");
+  assert.equal(safeHttpUrl("https://user:pass@example.com/article?a=1#top"), "https://example.com/article");
   assert.equal(safeHttpUrl("http://127.0.0.1:8080/page"), "http://127.0.0.1:8080/page");
   assert.equal(safeHttpUrl("javascript:alert(1)"), "");
   assert.equal(safeHttpUrl("chrome://extensions"), "");
@@ -49,7 +49,7 @@ test("formatSelectionMessage matches canonical iOS/Android/Web <persona-context>
   });
   assert.equal(
     msg,
-    '<persona-context kind="context" title="Design &quot;Notes&quot; Line 2" url="https://example.com/docs?tab=1&amp;view=full">\n' +
+    '<persona-context kind="context" title="Design &quot;Notes&quot; Line 2" url="https://example.com/docs">\n' +
       "Key paragraph with &lt;/persona-context> inside.\n" +
       "</persona-context>\n\n" +
       "Please summarize this claim.",

@@ -1,6 +1,7 @@
 // Canonical `<persona-context>` formatting matching web/src/lib/context-body.ts and web/src/lib/context-xml.ts.
 
 import "./compatibility.js";
+import "./annotation-logic.js";
 
 const { legacyContextTag } = globalThis.PersonaCompatibility;
 export const CONTEXT_TAG_RE = new RegExp(`<(\\s*\\/?\\s*(?:persona-context|${legacyContextTag})\\b)`, "gi");
@@ -32,6 +33,10 @@ export function safeHttpUrl(raw) {
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      parsed.username = "";
+      parsed.password = "";
+      parsed.search = "";
+      parsed.hash = "";
       return parsed.toString();
     }
   } catch {
@@ -62,5 +67,28 @@ export function formatSelectionMessage({ title = "", url = "", selection = "", c
   const cleanUrl = safeHttpUrl(url);
   const body = String(comment ?? "").trim() || String(defaultComment ?? DEFAULT_COMMENT).trim() || DEFAULT_COMMENT;
   const xml = `<persona-context kind="context" title="${escapeAttr(cleanTitle)}" url="${escapeAttr(cleanUrl)}">\n${contextBody(quote)}\n</persona-context>`;
-  return `${xml}\n\n${body}`;
+  return `${xml}\n\n${contextBody(body)}`;
+}
+
+export const MAX_DRAFTS = 20;
+
+/** A single ordered context block. Page content cannot forge an item or a note boundary. */
+export function formatDraftBatch({ title, url, batch }) {
+  if (!Array.isArray(batch) || !batch.length || batch.length > MAX_DRAFTS) throw new RangeError("Batch size");
+  const cleanTitle = String(title ?? "").replace(/[\r\n]+/g, " ").trim();
+  const items = batch.map(({ kind, selection, comment, target, targets }, i) => {
+    let excerpt;
+    if (kind === "selection") {
+      excerpt = clampSelection(selection);
+    } else if (kind === "element" || kind === "region") {
+      const block = globalThis.PersonaAnnotationLogic.formatAnnotationMessage({ kind, target, targets });
+      excerpt = block.slice(block.indexOf("\n") + 1, block.lastIndexOf("\n</persona-context>"));
+    } else {
+      throw new Error("Unknown annotation kind");
+    }
+    return `<annotation n="${i + 1}" kind="${kind}">\n<excerpt>${escapeAttr(excerpt)}</excerpt>\n<note>${escapeAttr(String(comment ?? "").trim())}</note>\n</annotation>`;
+  });
+  const text = `<persona-context kind="annotation" title="${escapeAttr(cleanTitle)}" url="${escapeAttr(safeHttpUrl(url))}">\n${items.join("\n")}\n</persona-context>`;
+  if ([...text].length > MAX_SELECTION_CHARS) throw new RangeError("Batch text budget");
+  return text;
 }

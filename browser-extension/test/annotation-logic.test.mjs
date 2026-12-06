@@ -51,7 +51,7 @@ test("picked-element message uses the same kind=context envelope as text selecti
     },
   });
   // Same envelope as formatSelectionMessage: kind="context", quote body first.
-  assert.match(text, /^<persona-context kind="context" title="T" url="https:\/\/example\.com">\nGo\n/);
+  assert.match(text, /^<persona-context kind="context" title="T" url="https:\/\/example\.com\/">\nGo\n/);
   assert.match(text, /Tree path: main > form > button#go/);
   assert.match(text, /Tag: <button> id="go" class="btn primary"/);
   assert.match(text, /Aria-label: Go/);

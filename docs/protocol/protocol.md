@@ -680,7 +680,7 @@ Once the server declares `client_ops`, clients may send `X-Persona-Op-Id: <UUID>
 
 | Operation kind | Path |
 | --- | --- |
-| `message` | `POST /api/v1/sessions/{mid}/{sid}/messages` or the full-device Agent-only `/agent-messages` route (`agent_terminal_send`) |
+| `message` | `POST /api/v1/sessions/{mid}/{sid}/messages`, the full-device Agent-only `/agent-messages` route (`agent_terminal_send`), or the paired-device `/annotation-messages` route |
 | `start` | `POST /api/v1/sessions` |
 | `assistant_start` | `POST /api/v1/assistant/conversations` (hub feature `assistant_start_ops`) |
 | `resolve` | `POST /api/v1/interactions/{id}/resolve` |
@@ -698,6 +698,8 @@ Once the server declares `client_ops`, clients may send `X-Persona-Op-Id: <UUID>
 Every session write either keeps a receipt or repeats harmlessly; `server/internal/hub/session_write_receipts_test.go` lists which and why, and a new session write route must be added to one of its lists.
 
 The UUID is case-insensitive. The hub builds a digest from the operation kind, path, normalized query parameters and JSON parameters, then claims the ID atomically. A repeated request reuses the receipt only for the same device, target and parameters; a conflict returns `409 {"code":"op_id_reused"}`. Message requests set `client_msg_id` to the operation UUID, overriding any value of that name in the body. Without the header or a route-specific body receipt ID, the old behavior stays, including old iOS's non-UUID `client_msg_id` and `sent_messages` dedup.
+
+For `/annotation-messages`, a paired full device and the UUID header are required. The body accepts `text`, optional `images`, and `client_msg_id` (set from the header). The hub admits only the exact machine and session in its current visible, writable view before entering the ordinary send path. This is a snapshot check, not a lock against changes on another process. A confirmed send returns `200 {"delivered":"yes","machine_id":"…","session_id":"…"}`; a queued or uncertain result is not confirmation. An older hub's 404 does not authorize retrying through `/messages` or selecting another destination.
 
 `GET /api/v1/ops/{id}` returns the record `{id,device_id,kind,target,digest,state,result,created_at,updated_at}`. `target` contains `path` / `query`. Once recorded, `result` is `{status,body,content_type?}`, where `body` is the base64 of the original HTTP response bytes. It returns 404 when the record doesn't exist or doesn't belong to the current device credential. The master token has no device ID, so its queries are not filtered by device ownership.
 

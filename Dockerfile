@@ -40,6 +40,8 @@ RUN if grep -E '"resolved": "' package-lock.json | grep -v '"file:vendor/' | gre
     fi \
  && npm ci --no-audit --no-fund
 COPY web/ ./
+# The Web build packages its matching extension for Settings.
+COPY browser-extension/ /src/browser-extension/
 COPY server/go.mod server/go.sum /src/server/
 COPY sdk/go/ /src/sdk/go/
 COPY server/internal/passwordpake/ /src/server/internal/passwordpake/

@@ -1,9 +1,9 @@
-import { formatSelectionMessage } from "./lib/context-xml.js";
-import { createClientMsgId, HubRequestError, sendToMainConversation } from "./lib/hub-client.js";
+import { formatDraftBatch, formatSelectionMessage, MAX_SELECTION_CHARS } from "./lib/context-xml.js";
+import { listAnnotationDestinations, prepareDelivery, submitDelivery } from "./lib/hub-client.js";
 // url-rules.js installs globalThis.PersonaUrlRules (no ESM exports) so the same
 // file also runs as a classic content script; import it for its side effect.
 import "./lib/url-rules.js";
-import { saveUrlRules, readState, toggleShowSelectionButton, clearPairing } from "./lib/storage.js";
+import { saveUrlRules, readState, toggleShowSelectionButton } from "./lib/storage.js";
 
 const { appendRule, hostRuleForUrl } = globalThis.PersonaUrlRules;
 
@@ -112,84 +112,87 @@ if (chrome.commands?.onCommand) {
   });
 }
 
-async function handleSendComment(payload) {
+function paired(state) {
+  return Boolean(state.hubUrl && state.token && state.deviceId);
+}
+
+function sendError(err, retry = false) {
+  const preserveOpId = retry || Boolean(err?.preserveOpId);
+  const key = preserveOpId ? "errorSendUncertain" :
+    err?.needsAuth ? "errorSessionExpired" :
+    [403, 404].includes(err?.status) || err?.code === "annotation_target_unavailable" ? "errorTargetUnavailable" : "errorSendFailed";
+  // Do not echo remote URLs or arbitrary server response text into the page.
+  return { ok: false, preserveOpId, error: key === "errorSendFailed" ? msg(key, [String(err?.status || "—")]) : msg(key) };
+}
+
+async function prepareComment(payload) {
   const state = await readState();
-  if (!state.hubUrl || !state.token) {
-    return {
-      ok: false,
-      needsAuth: true,
-      preserveOpId: false,
-      error: msg("errorNotSignedIn"),
-    };
-  }
-
-  // Annotation requests already carry a complete formatted block as payload.text
-  // and may have no selection; only selection comments need formatSelectionMessage.
-  let formatted = "";
-  if (typeof payload.text !== "string" || !payload.text) {
-    try {
-      formatted = formatSelectionMessage({
-        title: payload.title || "",
-        url: payload.url || "",
-        selection: payload.selection || "",
-        comment: payload.comment || "",
-        defaultComment: msg("popoverDefaultComment"),
-      });
-    } catch {
-      return {
-        ok: false,
-        needsAuth: false,
-        preserveOpId: false,
-        error: msg("errorNoSelection"),
-      };
-    }
-  }
-
-  const clientMsgId = typeof payload.clientMsgId === "string" && payload.clientMsgId.trim()
-    ? payload.clientMsgId.trim()
-    : createClientMsgId();
-
-  // Annotation messages already carry a formatted <persona-context kind="annotation">
-  // block as payload.text; selection comments go through formatSelectionMessage above.
-  const finalText = typeof payload.text === "string" && payload.text ? payload.text : formatted;
-  const images = Array.isArray(payload.images)
-    ? payload.images
-        .filter((im) => im && typeof im.data === "string" && im.data)
-        .slice(0, 4)
-        .map((im) => ({ mime: im.mime || "image/png", data: im.data }))
-    : undefined;
-
+  if (!paired(state)) return { ok: false, error: msg("errorNotSignedIn") };
+  let text;
   try {
-    const result = await sendToMainConversation({
-      hubUrl: state.hubUrl,
-      token: state.token,
-      text: finalText,
-      clientMsgId,
-      images,
+    text = payload.batch ? formatDraftBatch(payload) : payload.text || formatSelectionMessage({
+      ...payload, defaultComment: msg("popoverDefaultComment"),
     });
-    return {
-      ok: true,
-      clientMsgId: result.clientMsgId,
-      sessionId: result.sessionId,
-      machineId: result.machineId,
-    };
   } catch (err) {
-    if (err instanceof HubRequestError && err.needsAuth) {
-      await clearPairing();
-      return {
-        ok: false,
-        needsAuth: true,
-        preserveOpId: false,
-        error: msg("errorSessionExpired"),
-      };
-    }
-    const reason = err?.message || "Unknown error";
-    return {
-      ok: false,
-      needsAuth: false,
-      preserveOpId: Boolean(err instanceof HubRequestError && err.preserveOpId),
-      error: msg("errorSendFailed", [reason]),
-    };
+    return { ok: false, error: msg(err instanceof RangeError ? "errorBatchBudget" : "errorNoSelection") };
+  }
+  // The selected quote's existing limit is on its excerpt. For batches it is on the whole serialized block.
+  if (!text || [...text].length > MAX_SELECTION_CHARS + (payload.batch ? 0 : 4096)) {
+    return { ok: false, error: msg("errorBatchBudget") };
+  }
+  let remaining = 2 * 1024 * 1024; // base64 characters, not decoded bytes
+  const images = [];
+  for (const im of Array.isArray(payload.images) ? payload.images : []) {
+    if (images.length === 4) break;
+    if (!im || !["image/jpeg", "image/png"].includes(im.mime) || typeof im.data !== "string" ||
+        im.data.length > 512 * 1024 || im.data.length > remaining || !/^[A-Za-z0-9+/]+={0,2}$/.test(im.data)) continue;
+    images.push({ mime: im.mime, data: im.data });
+    remaining -= im.data.length;
+  }
+  try {
+    return { ok: true, attempt: await prepareDelivery({ ...state, text, images, target: payload.target }) };
+  } catch (err) {
+    return { ...sendError(err), preserveOpId: false };
+  }
+}
+
+async function submitComment({ attempt, retry }) {
+  const state = await readState();
+  if (!paired(state)) return { ok: false, preserveOpId: Boolean(retry), error: msg(retry ? "errorSendUncertain" : "errorNotSignedIn") };
+  try {
+    return await submitDelivery(attempt, { ...state, retry });
+  } catch (err) {
+    return sendError(err, retry);
+  }
+}
+
+async function captureDocument(sender) {
+  const { id, windowId } = sender.tab || {};
+  const { documentId } = sender;
+  if (!Number.isInteger(id) || !Number.isInteger(windowId) || sender.frameId !== 0 || !documentId) return null;
+  let invalidated = false;
+  const activated = (event) => { if (event.windowId === windowId) invalidated = true; };
+  const updated = (tabId, changes) => { if (tabId === id && (changes.url || changes.status === "loading")) invalidated = true; };
+  const removed = (tabId) => { if (tabId === id) invalidated = true; };
+  chrome.tabs.onActivated.addListener(activated);
+  chrome.tabs.onUpdated.addListener(updated);
+  chrome.tabs.onRemoved.addListener(removed);
+  const current = async () => {
+    try {
+      const [active] = await chrome.tabs.query({ active: true, windowId });
+      if (invalidated || active?.id !== id || active.url !== sender.url) return false;
+      const reply = await chrome.tabs.sendMessage(id, { type: "persona.captureDocument" }, { documentId });
+      return !invalidated && reply?.ok === true;
+    } catch { return false; }
+  };
+  try {
+    if (!await current()) return null;
+    const image = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+    return await current() ? image : null;
+  } finally {
+    chrome.tabs.onActivated.removeListener(activated);
+    chrome.tabs.onUpdated.removeListener(updated);
+    chrome.tabs.onRemoved.removeListener(removed);
   }
 }
 
@@ -248,25 +251,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "persona.captureScreenshot") {
-    // dataUrl of the visible viewport; the content script crops it to the annotated
-    // region/element. Aim at the requesting content script's own window: when the
-    // user has multiple Chrome windows, `undefined` would capture whichever window
-    // currently has OS focus (and can even hit a chrome:// page -> permission error).
-    const windowId = sender?.tab?.windowId;
-    const capture = (winId) => {
-      try {
-        chrome.tabs.captureVisibleTab(winId, { format: "png" }, (dataUrl) => {
-          if (chrome.runtime.lastError || !dataUrl) {
-            sendResponse({ ok: false, error: chrome.runtime.lastError?.message || "capture failed" });
-          } else {
-            sendResponse({ ok: true, dataUrl });
-          }
-        });
-      } catch (err) {
-        sendResponse({ ok: false, error: err?.message || "capture threw" });
-      }
-    };
-    capture(typeof windowId === "number" ? windowId : undefined);
+    captureDocument(sender)
+      .then((dataUrl) => sendResponse(dataUrl ? { ok: true, dataUrl } : { ok: false }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message.type === "persona.listDestinations") {
+    readState().then(async (state) => ({ ok: true, targets: await listAnnotationDestinations(state) }))
+      .then(sendResponse).catch((err) => sendResponse({ ...sendError(err), preserveOpId: false }));
     return true;
   }
 
@@ -277,17 +270,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "persona.sendComment") {
-    handleSendComment(message)
-      .then((res) => sendResponse(res))
-      .catch((err) => {
-        sendResponse({
-          ok: false,
-          needsAuth: false,
-          preserveOpId: true,
-          error: msg("errorSendFailed", [err?.message || "Unexpected error"]),
-        });
-      });
+  if (message.type === "persona.prepareComment" || message.type === "persona.submitComment") {
+    const prepare = message.type === "persona.prepareComment";
+    const operation = prepare ? prepareComment(message) : submitComment(message);
+    operation.then(sendResponse).catch((err) => sendResponse(sendError(err, !prepare)));
     return true;
   }
 

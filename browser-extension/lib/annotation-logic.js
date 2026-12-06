@@ -242,6 +242,15 @@
     if (target.selector) lines.push(`Selector: ${metaValue(target.selector)}`);
   }
 
+  function sourceUrl(raw) {
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+      url.username = url.password = url.search = url.hash = "";
+      return url.href;
+    } catch { return ""; }
+  }
+
   /**
    * Builds the delivered message. Picked elements use the exact same envelope as
    * selection comments (`<persona-context kind="context" title url>` + quote body +
@@ -251,11 +260,11 @@
   function formatAnnotationMessage({ title = "", url = "", comment = "", target = null, targets = null, kind = "element" }) {
     const list = Array.isArray(targets) && targets.length ? targets : (target ? [target] : []);
     const cleanTitle = String(title ?? "").replace(/[\r\n]+/g, " ").trim();
-    const body = String(comment ?? "").trim();
+    const body = contextBody(String(comment ?? "").trim());
 
     if (kind === "region") {
       const lines = [];
-      lines.push(`<persona-context kind="annotation" title="${escapeAttr(cleanTitle)}" url="${escapeAttr(url)}">`);
+      lines.push(`<persona-context kind="annotation" title="${escapeAttr(cleanTitle)}" url="${escapeAttr(sourceUrl(url))}">`);
       lines.push("Annotation target: dragged region");
       if (target?.rect) {
         const r = target.rect;
@@ -266,7 +275,7 @@
     }
 
     const lines = [];
-    lines.push(`<persona-context kind="context" title="${escapeAttr(cleanTitle)}" url="${escapeAttr(url)}">`);
+    lines.push(`<persona-context kind="context" title="${escapeAttr(cleanTitle)}" url="${escapeAttr(sourceUrl(url))}">`);
     // Quote body first, exactly like a text selection (escaped, bounded upstream).
     const quotes = list.map((t) => contextBody(t?.text || "")).filter((s) => s.trim());
     if (quotes.length) {

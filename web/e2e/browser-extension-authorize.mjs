@@ -15,7 +15,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { expect } from "@playwright/test";
 import { chromium } from "playwright-core";
+
+const waitUntil = (check) => expect.poll(check, { timeout: 20_000 }).toBe(true);
 
 const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(e2eDir, "../..");
@@ -111,6 +114,16 @@ function createTestHubServer() {
   const extDeviceId = "dev_ext_1";
   const flows = new Map();
   const receivedMessages = [];
+  const annotationRequests = [];
+  const annotationReceipts = new Map();
+  const target = {
+    machine_id: "hub-machine", session_id: "review-session", title: "Review conversation", assistant: true, status: "idle",
+  };
+  const agent = {
+    machine_id: "agent-machine", session_id: "agent-session", title: "Review agent", agent: "claude", status: "done", capabilities: { send: true },
+  };
+  const agentMessages = [];
+  let rejectAnnotation = true;
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url, "http://127.0.0.1");
@@ -261,7 +274,38 @@ function createTestHubServer() {
         sendJson(res, 401, { code: "unauthorized", error: "unauthorized" });
         return;
       }
-      sendJson(res, 200, { machine_id: "hub-machine", main: "main-conv-1" });
+      sendJson(res, 200, { machine_id: "hub-machine", main: "main-conv-1", conversations: [target] });
+      return;
+    }
+
+    if (reqUrl.pathname === "/api/v1/sessions/hub-machine/review-session/annotation-messages" && req.method === "POST") {
+      assert.equal(auth, `Bearer ${extToken}`);
+      const body = await readBody(req);
+      const id = req.headers["x-persona-op-id"];
+      assert.equal(id, body.client_msg_id);
+      annotationRequests.push(body);
+      if (rejectAnnotation) {
+        rejectAnnotation = false;
+        sendJson(res, 404, { code: "annotation_target_unavailable" });
+      } else if (!annotationReceipts.has(id)) {
+        annotationReceipts.set(id, body);
+        // Send an incomplete response after the write. Chromium can retry a stale
+        // keep-alive connection itself if the peer closes before any headers.
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 128 });
+        res.write("{", () => res.destroy());
+      } else {
+        assert.deepEqual(body, annotationReceipts.get(id));
+        sendJson(res, 200, { delivered: "yes", machine_id: target.machine_id, session_id: target.session_id });
+      }
+      return;
+    }
+
+    if (reqUrl.pathname === "/api/v1/sessions/agent-machine/agent-session/annotation-messages" && req.method === "POST") {
+      assert.equal(auth, `Bearer ${extToken}`);
+      const body = await readBody(req);
+      assert.equal(req.headers["x-persona-op-id"], body.client_msg_id);
+      agentMessages.push(body);
+      sendJson(res, 200, { delivered: "yes", machine_id: agent.machine_id, session_id: agent.session_id });
       return;
     }
 
@@ -295,7 +339,7 @@ function createTestHubServer() {
         return;
       }
       if (reqUrl.pathname === "/api/v1/sessions") {
-        sendJson(res, 200, { sessions: [] });
+        sendJson(res, 200, { sessions: [target, agent] });
         return;
       }
       if (reqUrl.pathname === "/api/v1/auth/tokens") {
@@ -354,6 +398,9 @@ function createTestHubServer() {
     extDeviceId,
     flows,
     receivedMessages,
+    annotationRequests,
+    annotationReceipts,
+    agentMessages,
   };
 }
 
@@ -515,21 +562,10 @@ try {
   const articlePage = await context.newPage();
   await articlePage.goto(articleUrl, { waitUntil: "domcontentloaded" });
   await selectQuoteAndWaitForButton(articlePage);
-  await articlePage.evaluate(() => {
-    document.querySelector("#persona-selection-ext-host").shadowRoot.querySelector(".floating-btn").click();
-  });
-
-  await articlePage.waitForFunction(() => {
-    const host = document.querySelector("#persona-selection-ext-host");
-    return Boolean(host?.shadowRoot?.querySelector("textarea"));
-  });
-  await articlePage.evaluate(() => {
-    const host = document.querySelector("#persona-selection-ext-host");
-    const textarea = host.shadowRoot.querySelector("textarea");
-    textarea.value = "Summarize this security guarantee";
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    host.shadowRoot.querySelector(".send-btn").click();
-  });
+  const composer = articlePage.locator("#persona-selection-ext-host");
+  await composer.locator(".floating-btn").click();
+  await composer.locator("textarea").fill("Summarize this security guarantee");
+  await composer.locator(".send-btn").click();
 
   await articlePage.waitForFunction(() => {
     const host = document.querySelector("#persona-selection-ext-host");
@@ -551,6 +587,110 @@ try {
     delivered.text,
     `<persona-context kind="context" title="E2E Extension Article" url="${articleUrl}">\nPersona keeps each browser extension credential independent and revocable from Settings.\n</persona-context>\n\nSummarize this security guarantee`,
   );
+
+  // The draft bar is in a closed shadow root. Exercise it with trusted pointer
+  // events at the rendered accessibility node, not page-script click events.
+  const cdp = await context.newCDPSession(articlePage);
+  const axNode = async (name, role) => {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    return nodes.find((node) => !node.ignored && node.name?.value === name && node.role?.value === role);
+  };
+  async function clickDraft(name) {
+    const node = await axNode(name, "button");
+    assert.ok(node?.backendDOMNodeId, `Missing draft action: ${name}`);
+    const { model: { border } } = await cdp.send("DOM.getBoxModel", { backendNodeId: node.backendDOMNodeId });
+    await articlePage.mouse.click((border[0] + border[4]) / 2, (border[1] + border[5]) / 2);
+  }
+  async function openQuote() {
+    await selectQuoteAndWaitForButton(articlePage);
+    await composer.locator(".floating-btn").click();
+  }
+  await openQuote();
+  await composer.locator("textarea").fill("First note");
+  await composer.locator(".draft-btn").click();
+  await openQuote();
+  await composer.locator(".pick-element-btn").click();
+  const picker = articlePage.locator("#persona-annotation-host");
+  await picker.locator(".mode-toggle").waitFor();
+  const heading = await articlePage.locator("article h1").boundingBox();
+  await articlePage.mouse.click(heading.x + 20, heading.y + 14);
+  await picker.locator("textarea").fill("Second note");
+  await picker.locator(".draft").click();
+  await openQuote();
+  await composer.locator(".pick-element-btn").click();
+  await picker.locator(".mode-toggle").click();
+  await articlePage.mouse.move(350, 240);
+  await articlePage.mouse.down();
+  await articlePage.mouse.move(500, 340);
+  await articlePage.mouse.up();
+  await picker.locator("textarea").fill("Third note");
+  const destination = picker.locator("select");
+  await destination.focus();
+  await destination.locator('option:has-text("Review conversation")').waitFor({ state: "attached" });
+  await destination.press("ArrowDown");
+  assert.equal(await destination.locator("option:checked").textContent(), "Review conversation");
+  await picker.locator(".draft").click();
+  await clickDraft("Review annotation 2");
+  await articlePage.keyboard.press("End");
+  await articlePage.keyboard.insertText(" revised");
+  await clickDraft("Save note");
+  await clickDraft("Review annotation 1");
+  await clickDraft("Remove draft");
+  await clickDraft("Undo");
+  assert.ok(await axNode("Annotation drafts (3)", "StaticText"));
+
+  await clickDraft("Send all");
+  await waitUntil(async () => Boolean(await axNode("This destination is not available. Nothing was sent to another conversation.", "StaticText")));
+  assert.equal(hub.receivedMessages.length, 1, "a refused explicit destination must not fall back to main");
+  assert.ok(await axNode("Annotation drafts (3)", "StaticText"));
+  await clickDraft("Send all");
+  await waitUntil(async () => Boolean(await axNode("Retry", "button")));
+  assert.ok(await axNode("Annotation drafts (3)", "StaticText"));
+  await clickDraft("Retry");
+  await waitUntil(async () => !(await axNode("Send all", "button")) && !(await axNode("Retry", "button")) && !(await axNode("Annotation drafts (3)", "StaticText")));
+  assert.equal(hub.annotationRequests.length, 3);
+  assert.equal(hub.annotationReceipts.size, 1);
+  assert.deepEqual(hub.annotationRequests[1], hub.annotationRequests[2]);
+  const batch = hub.annotationRequests[1].text;
+  assert.deepEqual([...batch.matchAll(/<annotation n="(\d+)" kind="(\w+)">/g)].map((match) => match.slice(1)),
+    [["1", "selection"], ["2", "element"], ["3", "region"]]);
+  assert.match(batch, /First note[\s\S]+Second note revised[\s\S]+Third note/);
+  assert.equal(hub.receivedMessages.length, 1);
+
+  // The element and region pickers still send a single note without the draft bar.
+  await openQuote();
+  await composer.locator(".pick-element-btn").click();
+  await picker.locator(".mode-toggle").waitFor();
+  await articlePage.mouse.click(heading.x + 20, heading.y + 14);
+  await picker.locator("textarea").fill("Send this element to the Agent");
+  await destination.focus();
+  await destination.locator('option:has-text("Review agent")').waitFor({ state: "attached" });
+  await destination.press("End");
+  await destination.locator('option:checked:has-text("Review agent")').waitFor({ state: "attached" });
+  await picker.locator(".send").click();
+  await picker.waitFor({ state: "detached" });
+  assert.equal(hub.agentMessages.length, 1);
+  assert.match(hub.agentMessages[0].text, /Send this element to the Agent/);
+  assert.doesNotMatch(hub.agentMessages[0].text, /<annotation n=/);
+
+  await openQuote();
+  await composer.locator(".pick-element-btn").click();
+  await picker.locator(".mode-toggle").click();
+  await articlePage.mouse.move(350, 240);
+  await articlePage.mouse.down();
+  await articlePage.mouse.move(500, 340);
+  await articlePage.mouse.up();
+  await picker.locator("textarea").fill("Send this region to the main conversation");
+  await destination.focus();
+  await destination.locator('option:has-text("Review conversation")').waitFor({ state: "attached" });
+  await destination.press("Home");
+  assert.equal(await destination.inputValue(), "");
+  await picker.locator(".send").click();
+  await picker.waitFor({ state: "detached" });
+  assert.equal(hub.receivedMessages.length, 2);
+  assert.match(hub.receivedMessages[1].text, /<persona-context kind="annotation"[\s\S]+Send this region to the main conversation/);
+  assert.doesNotMatch(hub.receivedMessages[1].text, /<annotation n=/);
+  await cdp.detach();
 
   // 6. URL rules in the popup: blacklist hides a matching site; whitelist shows only matches.
   await popupReopened.bringToFront();

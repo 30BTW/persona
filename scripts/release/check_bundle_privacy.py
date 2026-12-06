@@ -47,6 +47,7 @@ import datetime
 import hashlib
 import ipaddress
 import itertools
+import json
 import os
 import plistlib
 import re
@@ -988,6 +989,27 @@ def public_archive_dependencies(path, whole_short):
     return go_dependencies(path) if match else set()
 
 
+def browser_extension_members(path):
+    """Read every member of the Web build's exact extension archive, without extracting it."""
+    runtime_list = os.path.join(os.path.dirname(__file__), "..", "..", "browser-extension", "runtime-files.json")
+    with open(runtime_list, encoding="utf-8") as source:
+        expected = set(json.load(source))
+    limit = 4 * 1024 * 1024
+    if os.path.getsize(path) > limit + 65536:
+        raise ValueError("browser extension ZIP too large")
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        if (len(entries) != len(expected) or {entry.filename for entry in entries} != expected
+                or sum(entry.file_size for entry in entries) > limit):
+            raise ValueError("invalid browser extension ZIP inventory")
+        for entry in entries:
+            mode = (entry.external_attr >> 16) & 0o170000
+            if (entry.is_dir() or entry.orig_filename != entry.filename or mode not in (0, 0o100000)
+                    or entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                raise ValueError("invalid browser extension ZIP member")
+            yield entry.filename, archive.read(entry)
+
+
 def archive_members(path):
     """Yield safe, bounded executable members only, keeping archive traversal out of the release scanner."""
     if path.endswith(".zip"):
@@ -1053,17 +1075,21 @@ def main():
                 continue
             path = os.path.join(dirpath, f)
             members = [(path, None)]
+            extension = f == "browser-extension.zip"
             archive = whole_short and path.endswith(".zip") or whole_short and path.endswith(".tar.gz") and not path.endswith("-web.tar.gz")
-            if archive:
+            if extension or archive:
                 try:
-                    members = [(os.path.join(dirpath, name), data) for name, data in archive_members(path)]
-                except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as error:
+                    if extension:
+                        members += [(os.path.join(path, name), data) for name, data in browser_extension_members(path)]
+                    else:
+                        members = [(os.path.join(dirpath, name), data) for name, data in archive_members(path)]
+                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error):
                     bad.append((os.path.relpath(path, root), "invalid release archive"))
                     continue
             for member_path, member_data in members:
                 kinds = set()
                 dependencies = go_dependencies(member_path) if whole_short and not archive else set()
-                if member_data is not None and archive:
+                if member_data is not None and archive and not extension:
                     # A nested member needs a real executable file for Go's metadata reader, not an archive-name exemption.
                     import tempfile
                     with tempfile.TemporaryDirectory(prefix="persona-release-scan-") as temporary:

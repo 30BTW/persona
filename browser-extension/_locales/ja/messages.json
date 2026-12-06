@@ -299,5 +299,53 @@
   },
   "annotationSendFailed": {
     "message": "注釈を送信できませんでした"
+  },
+  "draftSendTo": {
+    "message": "送信先"
+  },
+  "draftMain": {
+    "message": "メイン会話"
+  },
+  "draftTitle": {
+    "message": "注釈の下書き"
+  },
+  "draftHeading": {
+    "message": "注釈の下書き（$1）"
+  },
+  "draftEdit": {
+    "message": "注釈 $1 を確認"
+  },
+  "draftNote": {
+    "message": "メモ"
+  },
+  "draftRegion": {
+    "message": "選択した範囲"
+  },
+  "draftSave": {
+    "message": "メモを保存"
+  },
+  "draftRemove": {
+    "message": "下書きを削除"
+  },
+  "draftSendAll": {
+    "message": "すべて送信"
+  },
+  "draftClear": {
+    "message": "下書きをすべて削除"
+  },
+  "draftUndo": {
+    "message": "元に戻す"
+  },
+  "draftAdd": {
+    "message": "下書きに追加"
+  },
+  "errorBatchBudget": {
+    "message": "下書きの長さまたは件数が上限を超えました。メモを短くするか下書きを削除して、もう一度お試しください。"
+  },
+  "errorTargetUnavailable": {
+    "message": "この送信先は使用できません。別の会話には送信されていません。"
+  },
+  "errorSendUncertain": {
+    "message": "送信を確認できませんでした。再試行すると、送信先を変更せず同じ送信を確認します。"
   }
 }

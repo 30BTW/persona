@@ -299,5 +299,53 @@
   },
   "annotationSendFailed": {
     "message": "Couldn't send annotation"
+  },
+  "draftSendTo": {
+    "message": "Send to"
+  },
+  "draftMain": {
+    "message": "Main conversation"
+  },
+  "draftTitle": {
+    "message": "Annotation drafts"
+  },
+  "draftHeading": {
+    "message": "Annotation drafts ($1)"
+  },
+  "draftEdit": {
+    "message": "Review annotation $1"
+  },
+  "draftNote": {
+    "message": "Note"
+  },
+  "draftRegion": {
+    "message": "Selected region"
+  },
+  "draftSave": {
+    "message": "Save note"
+  },
+  "draftRemove": {
+    "message": "Remove draft"
+  },
+  "draftSendAll": {
+    "message": "Send all"
+  },
+  "draftClear": {
+    "message": "Clear drafts"
+  },
+  "draftUndo": {
+    "message": "Undo"
+  },
+  "draftAdd": {
+    "message": "Add to drafts"
+  },
+  "errorBatchBudget": {
+    "message": "The drafts are too long or too numerous. Shorten the notes or remove a draft and try again."
+  },
+  "errorTargetUnavailable": {
+    "message": "This destination is not available. Nothing was sent to another conversation."
+  },
+  "errorSendUncertain": {
+    "message": "Delivery could not be confirmed. Retry to check the same send without changing the destination."
   }
 }

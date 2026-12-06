@@ -60,6 +60,7 @@ import { NotificationSettings } from "./settings/NotificationSettings";
 import { DesktopSettings } from "./settings/DesktopSettings";
 import { DevModeRows } from "./settings/DevModeSettings";
 import { ConnectDevice } from "./settings/ConnectDevice";
+import { isBrowserExtensionToken } from "./settings/browser-extension-credentials";
 import { settingsTarget } from "../lib/channels";
 import { otherManager, pinManagerAt, sameManager, useChosenManager, useShownManager } from "../lib/manager-choice";
 import { HubSettings } from "./settings/HubSettings";
@@ -170,6 +171,7 @@ const LauncherExtensionSections = lazyPage(() => import("./settings/ExtensionVie
 const LabsSettings = lazyPage(() => import("./settings/Labs").then((m) => m.LabsSettings));
 const MessagesSettings = lazyPage(() => import("./settings/MessagesSettings").then((m) => m.MessagesSettings));
 const ModuleFeaturesForm = lazyPage(() => import("./settings/configuration/ConfigurationForm").then((m) => m.ConfigurationForm));
+const BrowserExtensionCard = lazyPage(() => import("./settings/BrowserExtensionCard").then((m) => m.BrowserExtensionCard), { listed: false });
 const TAB_PAGES: Partial<Record<Tab, { preload: () => Promise<unknown> }>> = { integrations: Integrations, messaging: MessagesSettings };
 // a failed load is not kept (lazyPage): opening the page asks again, and PageBoundary shows the failure then
 const preloadTab = (k: Tab) => void TAB_PAGES[k]?.preload().catch(() => {});
@@ -1836,8 +1838,13 @@ function Devices() {
       toast(errorText(e), "error");
     }
   };
-  const { groups, revoked } = groupDevices(data?.tokens ?? [], data?.current, data?.online);
-  const otherBrowsers = (groups.find((g) => g.key === "browsers")?.items ?? []).filter((tok) => tok.id !== data?.current);
+  const { groups: grouped, revoked } = groupDevices(data?.tokens ?? [], data?.current, data?.online);
+  // Give active extension credentials one home. Their placement does not change the scope of bulk browser revocation.
+  const extensions = grouped.flatMap(({ items }) => items.filter(isBrowserExtensionToken));
+  const groups = grouped.map(({ key, items }) => ({ key, items: items.filter((tok) => !isBrowserExtensionToken(tok)) }))
+    .filter(({ items }) => items.length > 0);
+  const otherBrowsers = (grouped.find((g) => g.key === "browsers")?.items ?? []).filter((tok) => tok.id !== data?.current);
+  const hasBrowsersGroup = groups.some(({ key }) => key === "browsers");
   const revokeOtherBrowsers = async () => {
     if (revokingOthers || otherBrowsers.length === 0) return;
     setRevokingOthers(true);
@@ -1879,17 +1886,18 @@ function Devices() {
     tok.kind === "phone" ? "phone" : tok.kind === "watch" ? "watch" : tok.kind === "web" ? "web" : tok.kind === "link" ? "link" : "key";
 
   // A revoked credential is shown greyed, with when it was revoked and no "Revoke" (iOS DeviceCredentials.swift).
-  const row = (tok: DeviceToken, gone: boolean) => (
+  const row = (tok: DeviceToken, gone: boolean, extension = false) => (
     <div key={tok.id} className="flex items-center gap-3 px-4 py-2.5">
       <Icon name={iconFor(tok)} size={15} className="shrink-0 text-ink-3" />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className={cx("flex items-center gap-2", extension && "flex-wrap")}>
           <span className={cx("truncate text-[13px]", gone ? "text-ink-3" : "text-ink")}>{tok.name || tok.id}</span>
+          {extension && <Pill>{t("settings-browser-extension.paired_status")}</Pill>}
           {tok.id === data?.current && <Pill tone="green">{t("settings.this_browser")}</Pill>}
           {!gone && tok.id !== data?.current && data?.online.has(tok.id) && <Pill tone="green">{t("settings.device_online")}</Pill>}
           {tok.role !== "full" && <Pill>{roles[tok.role] ?? tok.role}</Pill>}
         </div>
-        <div className="mt-0.5 truncate text-[11.5px] text-ink-3">
+        <div className={cx("mt-0.5 text-[11.5px] text-ink-3", extension ? "break-words" : "truncate")}>
           {kind[tok.kind] ?? tok.kind}
           {gone && tok.revoked_at ? ` · ${t("settings.revoked_ago", { time: ago(tok.revoked_at) })}` : ""}
           {!gone && tok.last_seen ? ` · ${t("settings.used_ago", { time: ago(tok.last_seen) })}` : ""}
@@ -1898,6 +1906,9 @@ function Devices() {
         {tok.scopes?.length ? (
           <div className="mt-0.5 break-words text-xs text-ink-3">{tok.scopes.join(" · ")}</div>
         ) : null}
+        {extension && confirm === tok.id && (
+          <p role="status" className="mt-0.5 break-words text-meta text-ink-2">{t("settings-browser-extension.revoke_effect")}</p>
+        )}
       </div>
       {!gone && tok.id !== data?.current && (
         <RowConfirm
@@ -1941,6 +1952,18 @@ function Devices() {
 
   return (
     <>
+      <Suspense fallback={null}>
+        <BrowserExtensionCard>
+          {data && (
+            <div className="divide-y divide-line">
+              <h3 className="px-4 py-2.5 text-meta font-medium text-ink">{t("settings-browser-extension.paired")}</h3>
+              {extensions.length > 0
+                ? extensions.map((tok) => row(tok, false, true))
+                : <p className="px-4 py-3 text-meta text-ink-2">{t("settings-browser-extension.none")}</p>}
+            </div>
+          )}
+        </BrowserExtensionCard>
+      </Suspense>
       {!data && !error && <Loading />}
       {error && <div className="mb-4 flex items-center gap-3">
         <p role="alert" className="min-w-0 flex-1 text-[13px] break-words text-red">{error}</p>
@@ -1951,7 +1974,7 @@ function Devices() {
           anchor="devices"
           title={t("settings.devices_title", { count: 0 })}
           footer={t("settings.devices_footer")}
-          right={connectButton}
+          right={revokeOthersControl ? <div className="flex flex-wrap items-center gap-2">{revokeOthersControl}{connectButton}</div> : connectButton}
         >
           <p className="px-4 py-3 text-[12.5px] text-ink-3">{t("settings.no_devices")}</p>
         </Group>
@@ -1959,8 +1982,8 @@ function Devices() {
       {data && groups.map((group, idx) => {
         const isFirst = idx === 0;
         const isLast = idx === groups.length - 1;
-        const right = isFirst && group.key === "browsers" && revokeOthersControl
-          ? <div className="flex items-center gap-2">{revokeOthersControl}{connectButton}</div>
+        const right = isFirst && (group.key === "browsers" || !hasBrowsersGroup) && revokeOthersControl
+          ? <div className="flex flex-wrap items-center gap-2">{revokeOthersControl}{connectButton}</div>
           : isFirst
             ? connectButton
             : group.key === "browsers"

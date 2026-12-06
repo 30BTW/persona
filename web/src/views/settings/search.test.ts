@@ -111,6 +111,15 @@ describe("the settings search's index", () => {
     }
   });
 
+  it.each(languages)("finds the browser extension download and setup under Devices in $lang", ({ lang, t, searchSettings }) => {
+    const download = { en: "download", "zh-Hans": "下载", ja: "ダウンロード" };
+    for (const query of [t("settings-browser-extension.title"), download[lang as keyof typeof download], "chrome"]) {
+      expect(searchSettings(query).groups, query).toContainEqual(expect.objectContaining({
+        tab: "devices", anchor: "browser-extension", group: t("settings-browser-extension.title"),
+      }));
+    }
+  });
+
   it("reads the pages' row labels (the scan finds what it should)", () => {
     expect(labels).toEqual(expect.arrayContaining([
       "settings-assistantsettings.timezone", "settings-triagesettings.auto_continue", "settings-notifications.quiet",

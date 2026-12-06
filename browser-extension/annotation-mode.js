@@ -56,7 +56,13 @@
   .composer img{width:100%;max-height:190px;object-fit:contain;border-radius:9px;border:1px solid rgba(0,0,0,.1);background:#f5f5f7}
   .composer textarea{width:100%;min-height:64px;resize:vertical;border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:8px 10px;font:inherit;outline:none}
   .meta{font-size:11.5px;color:#52525b;max-height:64px;overflow:auto;word-break:break-all}
-  .row{display:flex;justify-content:flex-end;gap:8px}
+  .row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+  .composer select{font:inherit;color:inherit;max-width:100%}
+  @media (prefers-color-scheme: dark) {
+    .composer,.composer textarea,.row button {background:Canvas;color:CanvasText;border-color:GrayText;color-scheme:dark}
+    .row .send {background:Highlight;color:HighlightText;border-color:Highlight}
+    .composer .meta {color:GrayText}
+  }
   .row button{height:30px;padding:0 13px;border-radius:8px;border:1px solid rgba(0,0,0,.16);background:#fff;cursor:pointer;font-weight:600}
   .row .send{background:#111827;color:#fff;border-color:#111827}
   .err{color:#b91c1c;font-size:12px}
@@ -73,7 +79,10 @@
     (document.documentElement || document.body).appendChild(host);
   }
 
+  let composerDestination;
   function removeHost() {
+    composerDestination?.dispose();
+    composerDestination = null;
     host?.remove();
     host = null;
     shadow = null;
@@ -441,7 +450,11 @@
       canvas.height = sh;
       canvas.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
       // Cap payload size for the hub JSON image contract.
-      return { mime: "image/jpeg", dataUrl: canvas.toDataURL("image/jpeg", 0.82) };
+      for (const quality of [0.82, 0.65, 0.45]) {
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        if (dataUrl.length <= 512 * 1024) return { mime: "image/jpeg", dataUrl };
+      }
+      return null;
     } catch {
       return null;
     }
@@ -460,27 +473,46 @@
     const kind = els.length ? "element" : "region";
     // Open the composer immediately with element/region metadata; attach the
     // cropped screenshot asynchronously so a slow/failed capture never blocks note-taking.
+    const capturedUrl = location.href;
+    const viewport = () => JSON.stringify([location.href, scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]);
+    const geometry = viewport();
     const shotPromise = (async () => {
-      const veil = shadow?.querySelector(".veil");
-      const bar = shadow?.querySelector(".bar");
-      if (veil) veil.style.visibility = "hidden";
-      if (bar) bar.style.visibility = "hidden";
-      await new Promise((r) => setTimeout(r, 60));
-      const full = await requestScreenshot();
-      const shot = await cropScreenshot(full, rect);
-      if (veil) veil.style.visibility = "";
-      if (bar) bar.style.visibility = "";
-      return shot;
+      const currentHost = host;
+      const restoreDrafts = globalThis.PersonaDrafts.hideForCapture();
+      if (currentHost) currentHost.style.setProperty("visibility", "hidden", "important");
+      try {
+        await new Promise((r) => setTimeout(r, 60));
+        if (document.hidden || geometry !== viewport()) return null;
+        const full = await requestScreenshot();
+        if (document.hidden || geometry !== viewport()) return null;
+        return await cropScreenshot(full, rect);
+      } finally {
+        restoreDrafts();
+        currentHost?.style.removeProperty("visibility");
+      }
     })();
-    openComposer({ target, targets, rect, kind, shot: null, shotPromise });
+    const origin = { x: rect.x + scrollX, y: rect.y + scrollY };
+    const anchor = {
+      rect: () => location.href !== capturedUrl ? null : els.length
+        ? els.every((el) => el.isConnected) && logic().unionRect(els.map((el) => el.getBoundingClientRect()))
+        : new DOMRect(origin.x - scrollX, origin.y - scrollY, rect.width, rect.height),
+      visit: () => els.length
+        ? els[0].isConnected && els[0].scrollIntoView({ block: "nearest" })
+        : scrollTo({ top: Math.max(0, origin.y - innerHeight / 3), left: scrollX }),
+    };
+    openComposer({ target, targets, anchor, kind, shotPromise, capturedUrl });
   }
 
-  function openComposer({ target, targets, kind, shot, shotPromise }) {
+  function openComposer({ target, targets, anchor, kind, shotPromise, capturedUrl }) {
     // Replace any prior composer.
     shadow?.querySelector(".composer")?.remove();
     const box = document.createElement("div");
     box.className = "composer";
     box.setAttribute("data-persona-role", "annotation-composer");
+    const drafts = globalThis.PersonaDrafts;
+    const destination = drafts.destinationControl();
+    composerDestination?.dispose();
+    composerDestination = destination;
     const title = i18n("annotationComposerTitle", "Send annotation to Persona");
     const list = Array.isArray(targets) && targets.length ? targets : [target];
     const meta = kind === "element"
@@ -490,28 +522,26 @@
       : `region ${target?.rect?.width || 0}×${target?.rect?.height || 0}`;
     box.innerHTML = `
       <h4></h4>
-      ${shot ? '<img alt="annotation crop" />' : ""}
       <div class="meta"></div>
       <textarea placeholder="${i18n("annotationPlaceholder", "Add a note about this annotation…")}"></textarea>
-      <div class="err" hidden></div>
+      <div class="destination"></div>
+      <div class="err" role="alert" hidden></div>
       <div class="row">
         <button type="button" class="cancel">${i18n("annotationCancel2", "Cancel")}</button>
+        <button type="button" class="draft"></button>
         <button type="button" class="send">${i18n("annotationSend", "Send")}</button>
       </div>`;
     box.querySelector("h4").textContent = title;
+    box.querySelector(".destination").append(destination.section);
     box.querySelector(".meta").textContent = meta;
-    let resolvedShot = shot || null;
-    if (resolvedShot) {
-      const img = box.querySelector("img");
-      if (img) img.src = resolvedShot.dataUrl;
-    }
+    let resolvedShot = null;
     // Attach the crop whenever capture finishes; send awaits it if still pending.
     if (shotPromise) {
       shotPromise.then((s) => {
         resolvedShot = s;
         if (s && box.isConnected && !box.querySelector("img")) {
           const img = document.createElement("img");
-          img.alt = "annotation crop";
+          img.alt = "";
           img.src = s.dataUrl;
           box.insertBefore(img, box.querySelector(".meta"));
         }
@@ -531,57 +561,48 @@
     setTimeout(() => ta.focus(), 30);
 
     box.querySelector(".cancel").addEventListener("click", () => { box.remove(); stopAnnotation(); });
-    // Idempotent retry: keep one attempt id across uncertain failures (timeout,
-    // 5xx/429/network), whose response sets preserveOpId, so a manual retry sends
-    // the same X-Persona-Op-Id and the hub dedupes instead of posting twice.
-    let annotationAttemptId = "";
-    let preserveAnnotationOpId = false;
-    function makeAnnotationAttemptId() {
-      if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
-        return `bext-${globalThis.crypto.randomUUID()}`;
-      }
-      return `bext-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-    }
-    box.querySelector(".send").addEventListener("click", async () => {
-      const sendBtn = box.querySelector(".send");
-      sendBtn.disabled = true;
-      if (!(preserveAnnotationOpId && annotationAttemptId)) {
-        annotationAttemptId = makeAnnotationAttemptId();
-      }
-      const attemptId = annotationAttemptId;
-      // If the user sends before the crop resolves, wait briefly for it (it has its own timeout).
-      if (!resolvedShot && shotPromise) {
-        try { resolvedShot = await Promise.race([shotPromise, new Promise((r) => setTimeout(() => r(null), 2600))]); } catch { resolvedShot = null; }
-      }
-      const text = logic().formatAnnotationMessage({
-        title: document.title, url: location.href, comment: ta.value, target, targets: list, kind,
-      });
-      const images = resolvedShot ? [{ mime: resolvedShot.mime, data: base64FromDataUrl(resolvedShot.dataUrl) }] : undefined;
-      const res = await new Promise((resolve) => {
-        try {
-          chrome.runtime.sendMessage({ type: "persona.sendComment", text, images, clientMsgId: attemptId }, (r) => {
-            if (chrome.runtime.lastError) resolve({ ok: false, preserveOpId: true, error: chrome.runtime.lastError.message });
-            else resolve(r || { ok: false, preserveOpId: true, error: "no response" });
-          });
-        } catch (e) { resolve({ ok: false, preserveOpId: true, error: String(e?.message || e) }); }
-      });
-      if (res?.ok) {
-        box.remove();
-        stopAnnotation();
-        // Reuse content.js toast if its host exists; otherwise transient bar text.
-        try { globalThis.dispatchEvent(new CustomEvent("persona:annotation-sent")); } catch { /* noop */ }
-      } else {
-        // Only reuse the op id for uncertain outcomes; a definite rejection
-        // (4xx/validation/auth) starts a fresh id on the next attempt.
-        preserveAnnotationOpId = Boolean(res?.preserveOpId);
-        sendBtn.disabled = false;
-        err.hidden = false;
-        err.textContent = res?.error || i18n("annotationSendFailed", "Couldn't send annotation");
-      }
+    const sender = drafts.sender();
+    const sendBtn = box.querySelector(".send");
+    const addBtn = box.querySelector(".draft");
+    const image = () => resolvedShot ? [{ mime: resolvedShot.mime, data: base64FromDataUrl(resolvedShot.dataUrl) }] : [];
+    const error = (message) => { err.hidden = false; err.textContent = message; };
+    addBtn.textContent = i18n("draftAdd", "Add to drafts");
+    addBtn.addEventListener("click", (event) => {
+      if (!event.isTrusted || sender.locked() || sendBtn.disabled || location.href !== capturedUrl) return;
+      const failed = drafts.add({ kind, target, targets: list, comment: ta.value }, anchor, image);
+      if (failed) error(failed);
+      else stopAnnotation();
     });
+    async function submit() {
+      if (sendBtn.disabled || location.href !== capturedUrl) return;
+      sendBtn.disabled = addBtn.disabled = destination.list.disabled = ta.disabled = true;
+      err.hidden = true;
+      const note = ta.value;
+      const picked = drafts.destination();
+      if (!sender.locked()) {
+        try { await shotPromise; } catch { /* retain the note without an image */ }
+      }
+      if (!box.isConnected || location.href !== capturedUrl) return;
+      const res = await sender.send(() => ({
+        text: logic().formatAnnotationMessage({ title: document.title, url: capturedUrl, comment: note, target, targets: list, kind }),
+        images: image(),
+      }), picked);
+      if (!box.isConnected) return;
+      if (res?.ok) {
+        stopAnnotation();
+        globalThis.dispatchEvent(new CustomEvent("persona:annotation-sent"));
+      } else {
+        sendBtn.disabled = false;
+        sendBtn.textContent = i18n("popoverRetry", "Retry");
+        addBtn.disabled = destination.list.disabled = ta.disabled = sender.locked();
+        error(res?.error || i18n("annotationSendFailed", "Couldn't send annotation"));
+      }
+    }
+    sendBtn.addEventListener("click", (event) => { if (event.isTrusted) void submit(); });
     ta.addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") box.querySelector(".send").click();
-      if (e.key === "Escape") { box.remove(); stopAnnotation(); }
+      if (!e.isTrusted) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void submit(); }
+      if (e.key === "Escape") stopAnnotation();
     });
   }
 

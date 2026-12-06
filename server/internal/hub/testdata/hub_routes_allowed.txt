@@ -223,6 +223,7 @@ POST /api/v1/notify
 POST /api/v1/phone/runtime-cli
 POST /api/v1/sessions
 POST /api/v1/sessions/{mid}/{sid}/agent-messages
+POST /api/v1/sessions/{mid}/{sid}/annotation-messages # paired-device admission and receipt for the existing message relay
 POST /api/v1/sessions/{mid}/{sid}/attach
 POST /api/v1/sessions/{mid}/{sid}/clear
 POST /api/v1/sessions/{mid}/{sid}/close

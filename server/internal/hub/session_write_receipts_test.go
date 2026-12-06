@@ -19,6 +19,7 @@ import (
 var sessionWritesWithReceipts = []string{
 	"POST /api/v1/sessions",
 	"POST /api/v1/sessions/{mid}/{sid}/messages",
+	"POST /api/v1/sessions/{mid}/{sid}/annotation-messages",
 	"POST /api/v1/sessions/{mid}/{sid}/agent-messages",
 	"POST /api/v1/sessions/{mid}/{sid}/interrupt",
 	"POST /api/v1/sessions/{mid}/{sid}/keys",

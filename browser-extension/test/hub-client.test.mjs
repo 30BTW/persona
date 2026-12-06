@@ -161,7 +161,7 @@ test("sendToMainConversation creates main conversation when assistant has no mai
   });
   assert.equal(res.sessionId, "new-main");
   assert.equal(calls[1].url, "https://hub.example.com/api/v1/assistant/conversations");
-  assert.deepEqual(calls[1].body, { prompt: "hello", main: true });
+  assert.deepEqual(calls[1].body, { prompt: "hello", main: true, client_msg_id: res.clientMsgId });
 });
 
 test("sendToMainConversation classifies 401 as needsAuth, 5xx/network as preserveOpId, 400 as non-preserveOpId", async () => {

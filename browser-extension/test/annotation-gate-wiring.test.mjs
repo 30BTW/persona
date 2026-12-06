@@ -50,15 +50,9 @@ test("off-state CTA stays clickable (aria-disabled) and explains instead of a de
   assert.match(launchBody, /popupPickElementDisabledHint/);
 });
 
-test("annotation composer reuses one clientMsgId across uncertain retries (P3 duplicate guard)", () => {
-  // The old code sent clientMsgId: undefined on every click, so a manual retry
-  // after a timeout/5xx/429 minted a new op id and could double-post.
-  assert.doesNotMatch(annotationMode, /clientMsgId:\s*undefined/);
-  assert.match(annotationMode, /let annotationAttemptId/);
-  assert.match(annotationMode, /preserveAnnotationOpId/);
-  assert.match(annotationMode, /clientMsgId:\s*attemptId/);
-  // Uncertain transport/no-response outcomes must request preservation.
-  assert.match(annotationMode, /resolve\(\{\s*ok:\s*false,\s*preserveOpId:\s*true/);
+test("quick annotation and text selection use the same frozen delivery as drafts", () => {
+  assert.match(annotationMode, /const sender = drafts\.sender\(\)/);
+  assert.match(content, /let quickSend = drafts\.sender\(\)/);
 });
 
 test("health capability treats a missing features list as unknown (P1 public /health)", async () => {
