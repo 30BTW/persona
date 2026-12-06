@@ -184,6 +184,29 @@ func TestWithInjectedAskLater(t *testing.T) {
 	}
 }
 
+// How the to-do an ask_user question became ended (assistant/ask_answer) shows in the viewer's language (#24324).
+func TestWithInjectedAskTodoAnswer(t *testing.T) {
+	h := &Hub{}
+	text := prompts.RenderAskTodoAnswer(prompts.AskTodoAnswer{When: "12-02 20:30", TodoID: "todo_ask_0a1b2c",
+		Questions: []string{"几点出发？"}, Dropped: true})
+	got := h.withInjected([]proto.Item{{ID: "1", Role: "user", Kind: proto.KindText, Text: text}})
+	in := got[0].Injected
+	if in == nil || in.State != "ask_todo_dropped" || got[0].Text != text {
+		t.Fatalf("ask_answer: %+v", in)
+	}
+	for l, want := range map[i18n.Lang]string{i18n.En: "The to-do your question became was closed without an answer",
+		i18n.Ja: "質問から作られた ToDo は回答なしで閉じられました", i18n.ZhHans: "问题转成的待办关了，没有答案"} {
+		if line := injectedLine(l, in); line != want {
+			t.Errorf("%s: %q, want %q", l, line, want)
+		}
+	}
+	for _, state := range []string{"ask_todo_answered", "ask_todo_defaulted"} {
+		if line := injectedLine(i18n.En, &proto.Injected{Kind: proto.InjectedSystem, State: state}); line == "" || line == "injected."+state {
+			t.Errorf("%s: %q", state, line)
+		}
+	}
+}
+
 func TestWithLocalizedInboxKeepsTextAndUserIdentity(t *testing.T) {
 	h := &Hub{}
 	text := prompts.RenderInboxHandoffNote(prompts.InboxHandoffNote{Language: "English", ID: "event_1", Title: "sample build", Note: "Original notice"})

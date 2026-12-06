@@ -26,6 +26,8 @@ var (
 	superviseRe    = lazyre.New(`^📋 督办：你派出去的任务有 (\d+) 个要你处理$`)
 	inboxHeadRe    = lazyre.New(`^📥 收件箱事件「(.+)」有了下文$`)
 	askLaterHeadRe = lazyre.New(`^🔔 你 .+ 用 ask_user 问过用户（wait: false，当时没有等回答）：$`)
+	// assistant/ask_answer: how the to-do a question became ended (#24324)
+	askAnswerHeadRe = lazyre.New(`^🔔 你 .+ 用 ask_user 问过用户，到点没人回，转成了待办 (\S+)。当时问的是：$`)
 )
 
 // RoutedCardInjectedLine is the canonical zh-Hans summary line for a routed internal card-review prompt.
@@ -205,10 +207,16 @@ func ParseInjected(text string) *proto.Injected {
 		return &proto.Injected{Kind: proto.InjectedSystem, State: "inbox", Title: m[1], Line: "收件箱「" + m[1] + "」有了下文"}
 	case strings.HasPrefix(head, "🔔 你 "):
 		// Only hubs that write it mark it: it is not in the shared fixtures the apps' own recognition runs.
-		if !askLaterHeadRe.MatchString(head) || !strings.HasSuffix(rest, askLaterMarker) {
+		if !strings.HasSuffix(rest, askLaterMarker) {
 			return nil
 		}
-		return askLaterInjected(rest)
+		if askLaterHeadRe.MatchString(head) {
+			return askLaterInjected(rest)
+		}
+		if askAnswerHeadRe.MatchString(head) {
+			return askAnswerInjected(rest)
+		}
+		return nil
 	case strings.HasPrefix(head, lostTasksHead):
 		n := 0
 		for _, l := range strings.Split(rest, "\n") {
@@ -420,6 +428,26 @@ func ParseAskLaterAnswers(text string) []AskTodoChoice {
 		return out
 	}
 	return nil
+}
+
+// The lines of assistant/ask_answer that say how a question that became a to-do ended: closed without an answer, or
+// its recommended options taken at the deadline; any other ending is the owner's answer.
+const (
+	askTodoDropped   = "用户把这条待办关了，没有在待办里给答案。"
+	askTodoDefaulted = "，所以按你推荐的默认选项执行了，已作为决定记在这条待办上："
+)
+
+// askAnswerInjected is how the to-do of an assistant/ask_answer message (its text after the first line) ended
+// (#24324): the manager tells the conversation that asked when the to-do its question became is answered, taken by
+// default or closed.
+func askAnswerInjected(rest string) *proto.Injected {
+	switch {
+	case strings.Contains(rest, "\n"+askTodoDropped):
+		return &proto.Injected{Kind: proto.InjectedSystem, State: "ask_todo_dropped", Line: "问题转成的待办关了，没有答案"}
+	case strings.Contains(rest, askTodoDefaulted):
+		return &proto.Injected{Kind: proto.InjectedSystem, State: "ask_todo_defaulted", Line: "问题转成的待办到期，按默认选项执行了"}
+	}
+	return &proto.Injected{Kind: proto.InjectedSystem, State: "ask_todo_answered", Line: "问题转成的待办有了答复"}
 }
 
 // askLaterInjected is how the card of an ask_later message (its text after the first line) ended (#6421): the

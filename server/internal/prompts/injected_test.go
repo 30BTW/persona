@@ -280,6 +280,34 @@ func TestParseInjectedAskLater(t *testing.T) {
 	}
 }
 
+// The message telling a conversation how the to-do its question became ended (assistant/ask_answer) is Persona's,
+// in each of its forms; the owner's own words that only start like it are not (#24324).
+func TestParseInjectedAskTodoAnswer(t *testing.T) {
+	q := []string{"出发前要提醒你带伞吗？", "几点出发？"}
+	choices := []AskTodoChoice{{Question: q[0], Choice: "要"}, {Question: q[1], Choice: "八点", Reason: "赶车"}}
+	for _, c := range []struct {
+		name  string
+		a     AskTodoAnswer
+		state string
+	}{
+		{"answered in the to-do", AskTodoAnswer{Questions: q, Choices: choices, Several: true}, "ask_todo_answered"},
+		{"answered in its topic", AskTodoAnswer{Questions: q[:1], Choices: []AskTodoChoice{{Choice: "要"}}, Thread: true}, "ask_todo_answered"},
+		{"taken by default", AskTodoAnswer{Questions: q, Choices: choices, Defaulted: true, Deadline: "12-02 21:00"}, "ask_todo_defaulted"},
+		{"closed without an answer", AskTodoAnswer{Questions: q, Dropped: true}, "ask_todo_dropped"},
+	} {
+		c.a.When, c.a.TodoID = "12-02 20:30", "todo_ask_0a1b2c"
+		text := RenderAskTodoAnswer(c.a)
+		got := ParseInjected(text)
+		if got == nil || got.Kind != proto.InjectedSystem || got.State != c.state || got.Line == "" {
+			t.Errorf("%s: ParseInjected = %+v\n%s", c.name, got, text)
+		}
+	}
+	head := "🔔 你 12-02 20:30 用 ask_user 问过用户，到点没人回，转成了待办 todo_ask_0a1b2c。当时问的是：\n"
+	if ParseInjected(head+"- 我自己写的") != nil {
+		t.Fatal("the owner's text with the notice's first line taken for the notice")
+	}
+}
+
 func TestParseAskLaterAnswers(t *testing.T) {
 	raw := RenderAskLater(AskLater{
 		When:      "12-03 21:00",
