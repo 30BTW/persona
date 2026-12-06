@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { refreshAgentsDisplay, retryAgentsDisplay, saveAgentsDisplay, useAgentsDisplay } from "../../lib/agents-display";
+import { setBotmuxMode, useBotmuxMode } from "../../lib/botmux-mode";
 import { href } from "../../lib/router";
 import { refreshTurnChangesSetting, retryTurnChangesSetting, setTurnChangesShown, useTurnChangesSetting } from "../../lib/turn-changes-shown";
 import { Spinner } from "../../ui/atoms";
@@ -13,6 +14,7 @@ const BotmuxOwnerField = lazy(() => import("./BotmuxOwnerField").then((m) => ({ 
 
 export function AgentsDisplayRow() {
   const { value, saving, error, change } = useAgentsDisplay();
+  const botmuxMode = useBotmuxMode();
   const turnChanges = useTurnChangesSetting();
   useEffect(() => { void refreshAgentsDisplay(); void refreshTurnChangesSetting(); }, []);
   return <>
@@ -25,6 +27,9 @@ export function AgentsDisplayRow() {
     <Row label={t("settings.show_botmux")} hint={t("settings.show_botmux_hint")} wrapHint anchor="botmux-display">
       {value ? <Switch on={value.show_botmux} disabled={saving} onChange={(on) => void saveAgentsDisplay(on)} label={t("settings.show_botmux")} /> : !error && <Spinner />}
     </Row>
+    {value?.show_botmux && <Row label={t("settings.show_raw_botmux")} hint={t("settings.show_raw_botmux_hint")} wrapHint anchor="botmux-transcript-format">
+      <Switch on={botmuxMode === "all"} onChange={(on) => setBotmuxMode(on ? "all" : "decode")} label={t("settings.show_raw_botmux")} />
+    </Row>}
     <SettingsHint>{t("settings.show_botmux_inventory")} <a className="text-accent hover:underline" href={href({ name: "machines" })}>{t("settings.show_botmux_computers")}</a></SettingsHint>
     {value?.show_botmux && value.botmux_owner_union_id !== undefined && <DisclosureSection
       headerClassName="touch-hit flex w-full min-w-0 items-center gap-2 px-4 py-2 text-meta text-ink-2" header={t("settings.botmux_owner_details")}>

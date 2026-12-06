@@ -202,6 +202,8 @@
   "pi_too_title": "pi on the computers in its scope can use this provider too, without a models.json",
   "show_botmux": "Show chat app sessions (BotMux) in Agents",
   "show_botmux_hint": "Syncs across devices on this hub. Hiding sessions here keeps them available for tasks.",
+  "show_raw_botmux": "Show original chat app messages",
+  "show_raw_botmux_hint": "Show messages as received in this browser.",
   "use_herdr_tab_name": "Use the tab name as the session name",
   "use_herdr_tab_name_hint": "Shows the name of the tab the agent runs in. Syncs across your devices.",
   "herdr_tab_name_saving": "Saving session naming preference…",

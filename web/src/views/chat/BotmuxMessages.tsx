@@ -1,5 +1,5 @@
 // BotMux sessions as in Lark (lib/botmux.ts): a message as written there with its tags and its original on request,
-// and the replies the agent sent to Lark under an exchange. Drawn while the sidebar's botmux chip decodes
+// and the replies the agent sent to Lark under an exchange. Drawn when the transcript format is decoded
 // (lib/botmux-mode.ts); loaded with the first botmux session opened, not with the first screen.
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { t } from "../../i18n";

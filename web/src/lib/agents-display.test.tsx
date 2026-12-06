@@ -41,6 +41,42 @@ it("saves the Settings › Agents name switch and follows later hub reads", asyn
   expect(nameSwitch().getAttribute("aria-checked")).toBe("false");
   await act(async () => { root.unmount(); });
 });
+
+it("shows the local BotMux transcript switch only while the hub shows BotMux sessions", async () => {
+  saved = false;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const rawRow = () => host.querySelector('[data-settings-row="botmux-transcript-format"]');
+  const rawSwitch = () => rawRow()?.querySelector<HTMLButtonElement>('[role="switch"]');
+  const visibilityRow = () => host.querySelector('[data-settings-row="botmux-display"]')!;
+  const visibilitySwitch = () => visibilityRow().querySelector<HTMLButtonElement>('[role="switch"]')!;
+
+  await act(async () => { root.render(<AgentsDisplayRow />); });
+  expect(rawRow()).toBeNull();
+
+  await act(async () => { visibilitySwitch().click(); });
+  expect(visibilityRow().nextElementSibling).toBe(rawRow());
+  expect(rawSwitch()?.getAttribute("aria-label")).toBe(t("settings.show_raw_botmux"));
+  expect(rawSwitch()?.getAttribute("aria-checked")).toBe("false");
+
+  const requestsBeforeFormatChange = requests.length;
+  await act(async () => { rawSwitch()!.click(); });
+  expect(rawSwitch()?.getAttribute("aria-checked")).toBe("true");
+  expect(localStorage.getItem("persona.agentBotmuxMode")).toBe("all");
+  expect(requests).toHaveLength(requestsBeforeFormatChange);
+
+  await act(async () => { visibilitySwitch().click(); });
+  expect(rawRow()).toBeNull();
+  expect(localStorage.getItem("persona.agentBotmuxMode")).toBe("all");
+  await act(async () => { visibilitySwitch().click(); });
+  expect(rawSwitch()?.getAttribute("aria-checked")).toBe("true");
+
+  await act(async () => { rawSwitch()!.click(); });
+  expect(rawSwitch()?.getAttribute("aria-checked")).toBe("false");
+  expect(localStorage.getItem("persona.agentBotmuxMode")).toBe("decode");
+  await act(async () => { root.unmount(); });
+});
+
 it("fresh default, conditional legacy migration, explicit choice wins and clearing storage preserves it", async () => {
  await refreshAgentsDisplay(); expect(saved).toBeUndefined(); expect(requests).toHaveLength(1);
  localStorage.setItem("persona.agentHideBotmux","1"); await refreshAgentsDisplay();

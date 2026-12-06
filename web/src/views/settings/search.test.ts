@@ -130,6 +130,7 @@ describe("the settings search's index", () => {
     const finds = (q: string, tab: string, anchor: string) => expect(searchSettings(q).groups, q).toContainEqual(expect.objectContaining({ tab, anchor }));
     finds(t("settings.main_chat_return_position"), "general", "main-chat-return-position");
     finds(t("settings.main_chat_return_restore"), "general", "main-chat-return-position");
+    finds(t("settings.show_raw_botmux"), "agents", "botmux-transcript-format");
     finds(t("lib-agent-settings.setting_effortLevel"), "agents", "settings-claude");
     finds(t("lib-agent-settings.setting_model_reasoning_effort"), "agents", "settings-codex");
     finds(t("settings-modelconfiguration.effort"), "models", "settings-model-config");

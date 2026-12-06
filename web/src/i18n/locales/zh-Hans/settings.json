@@ -199,6 +199,8 @@
   "pi_too_title": "适用范围内的电脑上的 pi 也可直接使用此供应商，无需配置 models.json",
   "show_botmux": "在 Agents 中显示聊天应用会话（BotMux）",
   "show_botmux_hint": "在连接此 hub 的设备间同步。隐藏列表项不会影响任务继续使用这些会话。",
+  "show_raw_botmux": "显示聊天应用消息原文",
+  "show_raw_botmux_hint": "在此浏览器中显示收到的消息原文。",
   "use_herdr_tab_name": "使用标签页名称作为会话名",
   "use_herdr_tab_name_hint": "显示 Agent 所在的标签页名称。此设置会在你的设备间同步。",
   "herdr_tab_name_saving": "正在保存会话命名设置…",

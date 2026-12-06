@@ -199,6 +199,8 @@
   "pi_too_title": "対象のコンピュータの pi も models.json なしでこのプロバイダを使えます",
   "show_botmux": "Agentsにチャットアプリセッション（BotMux）を表示",
   "show_botmux_hint": "このハブのデバイス間で同期します。非表示にしてもタスクには利用できます。",
+  "show_raw_botmux": "チャットアプリのメッセージを原文で表示",
+  "show_raw_botmux_hint": "このブラウザーで受信時のメッセージを表示します。",
   "use_herdr_tab_name": "タブ名をセッション名として使う",
   "use_herdr_tab_name_hint": "エージェントが動いているタブの名前を表示します。この設定はデバイス間で同期されます。",
   "herdr_tab_name_saving": "セッション名の設定を保存中…",
