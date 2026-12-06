@@ -113,29 +113,43 @@ func TestPromptRuntimeSlimSupervisionBoundary(t *testing.T) {
 	}
 }
 
+// TestPromptRuntimeSlimSettings covers the off-by-default prompt switches: assistant.prompt_runtime_slim and
+// assistant.conversation_topics_context (#24589).
 func TestPromptRuntimeSlimSettings(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		saved func(Settings) *bool
+	}{
+		{"prompt_runtime_slim", func(v Settings) *bool { return v.PromptRuntimeSlim }},
+		{"conversation_topics_context", func(v Settings) *bool { return v.ConversationTopicsContext }},
+	} {
+		t.Run(tc.field, func(t *testing.T) { testOffByDefaultSetting(t, tc.field, tc.saved) })
+	}
+}
+
+func testOffByDefaultSetting(t *testing.T, field string, saved func(Settings) *bool) {
 	s := newTestService(t, newFakeHub().withMachine())
 	ctx := t.Context()
+	key := "assistant." + field
 	request := func(method, body string) bool {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/v1/assistant?manager=assistant", strings.NewReader(body)).WithContext(ctx)
 		r.Header.Set(RoleHeader, "full")
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
-		var profile struct {
-			PromptRuntimeSlim *bool `json:"prompt_runtime_slim"`
-		}
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &profile) != nil || profile.PromptRuntimeSlim == nil {
+		var profile map[string]json.RawMessage
+		var on bool
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &profile) != nil || json.Unmarshal(profile[field], &on) != nil {
 			t.Fatalf("%s profile = %d %s", method, w.Code, w.Body.String())
 		}
-		return *profile.PromptRuntimeSlim
+		return on
 	}
 	tool := func(args string) proto.ToolResult {
 		return s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(args)})
 	}
 	get := func(want bool) {
 		t.Helper()
-		out := tool(`{"action":"get","key":"assistant.prompt_runtime_slim"}`)
+		out := tool(`{"action":"get","key":"` + key + `"}`)
 		if out.IsError || len(out.Content) != 1 || out.Content[0].Text != strconv.FormatBool(want) {
 			t.Fatalf("persona_settings get = %+v, want %t", out, want)
 		}
@@ -144,20 +158,20 @@ func TestPromptRuntimeSlimSettings(t *testing.T) {
 		t.Fatal("the switch is on by default")
 	}
 	get(false)
-	if !request(http.MethodPatch, `{"prompt_runtime_slim":true}`) {
+	if !request(http.MethodPatch, `{"`+field+`":true}`) {
 		t.Fatal("PATCH did not enable the switch")
 	}
 	get(true)
-	if !tool(`{"action":"set","key":"assistant.prompt_runtime_slim","value":null}`).IsError {
+	if !tool(`{"action":"set","key":"` + key + `","value":null}`).IsError {
 		t.Fatal("persona_settings accepted null as a boolean")
 	}
 
 	done := make(chan proto.ToolResult, 1)
 	go func() {
-		done <- tool(`{"action":"set","key":"assistant.prompt_runtime_slim","value":false}`)
+		done <- tool(`{"action":"set","key":"` + key + `","value":false}`)
 	}()
 	card, ok := awaitCard(s)
-	if !ok || !strings.Contains(string(card.ToolInput), promptRuntimeSlimKey) {
+	if !ok || !strings.Contains(string(card.ToolInput), key) {
 		t.Fatal("persona_settings did not ask the owner to approve the change")
 	}
 	if !request(http.MethodGet, "") {
@@ -175,8 +189,8 @@ func TestPromptRuntimeSlimSettings(t *testing.T) {
 		t.Fatal("persona_settings did not finish after approval")
 	}
 	get(false)
-	var saved Settings
-	if _, err := s.store().Setting(ctx, settingsKey, &saved); err != nil || saved.PromptRuntimeSlim == nil || *saved.PromptRuntimeSlim {
+	var v Settings
+	if _, err := s.store().Setting(ctx, settingsKey, &v); err != nil || saved(v) == nil || *saved(v) {
 		t.Fatalf("approved false value was not persisted: %v", err)
 	}
 }

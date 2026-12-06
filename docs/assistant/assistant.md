@@ -1411,10 +1411,13 @@ before the next message, Claude Code thinks the window is exceeded and auto-comp
 
 ### Memory recovery after compaction
 
-For the main and direction conversations, the first input after a compaction carries a recovery context of at most
-6 KiB of UTF-8, including its markup. Task workers use at most 3 KiB. The node persists a checkpoint when the runtime
+For the main and direction conversations, and the owner's other Assistant conversations on the assistant's machine
+(not guests or clean scheduled rounds, #24669), the first input after a compaction carries a recovery context of at
+most 6 KiB of UTF-8, including its markup. Task workers use at most 3 KiB. Another conversation reads only its own
+scope: the to-dos it started, their decisions, user decisions that are global, sourced from it or relayed via it, and
+its latest user inputs. The node persists a checkpoint when the runtime
 reports a compaction and consumes it only when an input carrying the matching recovery block is delivered. Failed
-sends retain it; a restart retains it; an older delivery cannot clear a newer checkpoint. A snapshot prefetched before
+sends retain it; a node restart retains it through the hub's copy (#24652); an older delivery cannot clear a newer checkpoint. A snapshot prefetched before
 idle-aware compaction is refreshed at delivery only when that input originally requested context. Intentionally
 omitted guest/public context never triggers a recovery fetch. The block accompanies the next real input and does not start a turn.
 

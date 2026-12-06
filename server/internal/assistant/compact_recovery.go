@@ -145,7 +145,8 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 	}
 	_ = s.ensureTodosLoaded(ctx)
 	worker, isWorker := s.openTodoOfAgent(p.MachineID, p.SessionID)
-	if !main && !leader && !isWorker {
+	// The owner's other conversations read their own scope, as a leader does, once the budget admits them (#24669).
+	if !main && !leader && !isWorker && s.compactRecoveryBudget(ctx, p) == 0 {
 		return out
 	}
 	var todos []Todo
@@ -247,7 +248,7 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 			Text:   r.Choice,
 		})
 	}
-	if main || leader {
+	if !isWorker {
 		projectSlug := ""
 		if leader {
 			projectSlug, _ = s.leaderBoundProject(ctx, p.SessionID)
@@ -291,7 +292,8 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 	return out
 }
 
-// Only platform-owned roles get recovery. A machine/session pair must match the recorded owner.
+// Platform-owned roles and the owner's other Assistant conversations (not guests) get recovery. A machine/session
+// pair must match the recorded owner.
 func (s *Service) compactRecoveryBudget(ctx context.Context, p ContextParams) int {
 	if p.SessionID == "" || len(p.RecoveryID) > 128 {
 		return 0
@@ -308,6 +310,11 @@ func (s *Service) compactRecoveryBudget(ctx context.Context, p ContextParams) in
 	if s.ensureTodosLoaded(ctx) == nil {
 		if _, ok := s.openTodoOfAgent(p.MachineID, p.SessionID); ok {
 			return 3 * 1024
+		}
+	}
+	if p.MachineID == cfg.MachineID && !s.isGuest(ctx, p.MachineID, p.SessionID) {
+		if c, ok := s.session(ctx, p.MachineID, p.SessionID); ok && c.Assistant {
+			return compactRecoveryBytes
 		}
 	}
 	return 0

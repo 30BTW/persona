@@ -23,6 +23,22 @@ func Clip(s string, n int) string {
 	return s
 }
 
+// ClipBytes is s in at most maxBytes bytes of valid UTF-8: as it is when it fits, else cut at a rune boundary, trimmed
+// and ended with an ellipsis (the ellipsis counted). A budget of 3 bytes or less leaves nothing.
+func ClipBytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 3 {
+		return ""
+	}
+	n := maxBytes - 3
+	for n > 0 && !utf8.ValidString(s[:n]) {
+		n--
+	}
+	return strings.TrimSpace(s[:n]) + "…"
+}
+
 // Cut is s cut to its first n runes, without an ellipsis; a string of at most n runes comes back as it is, without a
 // copy.
 func Cut(s string, n int) string {

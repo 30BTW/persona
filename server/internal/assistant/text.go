@@ -18,6 +18,7 @@ var (
 	clipMarkdown  = textfmt.ClipMarkdown
 	clip          = textfmt.Clip
 	oneLine       = textfmt.OneLine
+	clipUTF8Bytes = textfmt.ClipBytes
 	firstLine     = textfmt.FirstLine
 	firstNonEmpty = textfmt.FirstNonEmpty
 	planTitle     = textfmt.PlanTitle

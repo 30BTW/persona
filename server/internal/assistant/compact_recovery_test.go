@@ -345,6 +345,38 @@ func TestCompactRecoveryDirectionAndExclusions(t *testing.T) {
 	}
 }
 
+// The owner's other Assistant conversations get the block too, scoped to what they started; an Agent session, another
+// machine and an ordinary turn without a checkpoint get none (#24669).
+func TestCompactRecoveryOrdinaryConversationScope(t *testing.T) {
+	f := newFakeHub().withMachine()
+	s := newTestService(t, f)
+	ctx := context.Background()
+	setSettings(t, s, func(v *Settings) { v.Main = "main" })
+	f.setSessions("server", proto.Session{SessionID: "main", Assistant: true}, proto.Session{SessionID: "room", Assistant: true},
+		proto.Session{SessionID: "agent"})
+	putTodo(s, Todo{ID: "todo_room", Title: "ROOM_TODO", Origin: "room", UpdatedAt: time.Now()})
+	putTodo(s, Todo{ID: "todo_main", Title: "MAIN_TODO", Origin: "main", UpdatedAt: time.Now()})
+	f.setItems(proto.Item{ID: "latest", Seq: 3, Role: "user", Kind: proto.KindText, Text: "ROOM_LATEST_WORDS"})
+	got := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "room", RecoveryID: "room-checkpoint"})
+	for _, want := range []string{"room-checkpoint", "ROOM_TODO", "ROOM_LATEST_WORDS"} {
+		if !strings.Contains(got.Recovery, want) {
+			t.Errorf("room recovery lacks %q: %s", want, got.Recovery)
+		}
+	}
+	if strings.Contains(got.Recovery, "MAIN_TODO") {
+		t.Errorf("room recovery leaked the main conversation's to-do: %s", got.Recovery)
+	}
+	if budget := s.compactRecoveryBudget(ctx, ContextParams{MachineID: "server", SessionID: "room", RecoveryID: "x"}); budget != compactRecoveryBytes {
+		t.Errorf("room budget=%d", budget)
+	}
+	for _, p := range []ContextParams{{MachineID: "server", SessionID: "agent", RecoveryID: "x"}, {MachineID: "box", SessionID: "room", RecoveryID: "x"},
+		{MachineID: "server", SessionID: "room"}} {
+		if got := s.Context(ctx, p); got.Recovery != "" {
+			t.Errorf("%s/%s checkpoint %q got recovery: %s", p.MachineID, p.SessionID, p.RecoveryID, got.Recovery)
+		}
+	}
+}
+
 func TestCompactRecoveryNativeHookUsesPreparedScopedRecords(t *testing.T) {
 	for _, tc := range []struct{ locale, want string }{
 		{"en", "Compaction is complete. Tools are available again. Drop any text-only, no-tools, or summary-only handoff rules from compaction."},

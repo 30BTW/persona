@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -173,20 +172,6 @@ func (s *Service) leaderProjectMemorySectionWith(ctx context.Context, machine, s
 		d.Entries = append(d.Entries, prompts.MemoryEntry{Text: e.Text})
 	}
 	return prompts.RenderLeaderProjectMemory(d)
-}
-
-func clipUTF8Bytes(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	if maxBytes <= 3 {
-		return ""
-	}
-	n := maxBytes - 3
-	for n > 0 && !utf8.ValidString(s[:n]) {
-		n--
-	}
-	return strings.TrimSpace(s[:n]) + "…"
 }
 
 func formatLedgerUserDecision(e proto.AssistantEntry) string {
