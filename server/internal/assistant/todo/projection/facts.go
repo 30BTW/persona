@@ -278,13 +278,32 @@ const (
 var somedayNoDate = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 
 // closed: the to-do's lifecycle is closed. A failed start keeps done_at as stored but reads as open, unless its work
-// is covered by a related active or finished to-do (6.2 invariant 1; #10226).
+// is covered by a related active or finished to-do (6.2 invariant 1; #10226) or its supervisor cancelled it (#24264).
 func (f *Facts) closed() bool {
 	if f.Canonical != nil {
 		return f.Canonical.Lifecycle == "closed" || f.Canonical.Lifecycle == "cancelled" ||
-			f.Canonical.ExecutionState == "start_failed" && f.Superseded
+			f.Canonical.ExecutionState == "start_failed" && (f.Superseded || f.cancelledStart())
 	}
-	return f.DoneAt != nil && (f.StartError == "" || f.Superseded)
+	return f.DoneAt != nil && (f.StartError == "" || f.Superseded || f.cancelledStart())
+}
+
+// CancelledFailedStart says whether a start that failed (a start_error and done_at, no done_by) was cancelled by its
+// supervisor after it failed: the ledger's last review is that cancellation, at or after the failure. Since #5322 such
+// a review closes the start as cancelled; one written before left the row failed, and it reads cancelled all the same,
+// with no backfill (#24264). A cancellation older than the failure belongs to an earlier round of a reopened task.
+// The manager's Todo.Cancelled reads the same rows the same way.
+func CancelledFailedStart(startError, doneBy string, doneAt *time.Time, lastVerdict string, lastAt time.Time) bool {
+	return startError != "" && doneBy == "" && doneAt != nil && lastVerdict == reviewCancelled && !lastAt.Before(*doneAt)
+}
+
+// cancelledStart: CancelledFailedStart for f, whose ledger says cancelled.
+func (f *Facts) cancelledStart() bool {
+	v := f.Supervision
+	if v == nil || v.State != reviewCancelled || len(v.Reviews) == 0 {
+		return false
+	}
+	last := v.Reviews[len(v.Reviews)-1]
+	return CancelledFailedStart(f.StartError, f.DoneBy, f.DoneAt, last.Verdict, last.At)
 }
 
 // outsideDecisionRow has its own answer home: part_of associates it with

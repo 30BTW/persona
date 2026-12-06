@@ -67,13 +67,17 @@ func (r *reading) canonicalPlace() placement {
 			}
 		}
 	}
-	if state.ExecutionState == "start_failed" && f.Superseded && section != "cancelled" {
+	if state.ExecutionState == "start_failed" && (f.Superseded || f.cancelledStart()) && section != "cancelled" {
 		at := r.completionTime()
 		p.Phase = assistantwire.TodoPhaseDone
 		p.Section = assistantwire.TodoListSectionDone
 		p.boardSection = "done"
 		p.Reason = assistantwire.TodoReasonSuperseded
 		p.Line = line(assistantwire.TodoLineKeySuperseded, "todo_id", f.SupersededBy, "todo_title", f.SupersededByTitle)
+		if f.cancelledStart() { // its supervisor's cancellation wins over a covering to-do, as in outcome (#24264)
+			p.boardSection, p.Reason = "cancelled", assistantwire.TodoReasonCanceled
+			p.Line = line(assistantwire.TodoLineKeyCanceled, "reason", cancelNote(f))
+		}
 		p.Since = utc(at)
 		p.Seen = r.seenSince(at)
 		p.Asks = nil

@@ -16,6 +16,9 @@ func TestCountUsesTheProjectedCorePhase(t *testing.T) {
 	ready := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseReady}
 	waiting := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWaiting}
 	gate := &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindExternalEvent}
+	// A failed start its supervisor cancelled before #5322 closed one at the review: the view reads it cancelled (#24264).
+	cancelledStart := todoview.Facts{DoneAt: &done, StartError: "Worker did not start", Supervision: &todoview.Supervision{
+		Supervisor: "conv", State: "cancelled", Reviews: []todoview.Review{{At: done.Add(time.Minute), Verdict: "cancelled"}}}}
 	for _, tc := range []struct {
 		name     string
 		facts    todoview.Facts
@@ -70,6 +73,11 @@ func TestCountUsesTheProjectedCorePhase(t *testing.T) {
 		{
 			name: "cancelled", view: waiting, wait: gate,
 			facts: todoview.Facts{DoneAt: &done, CancelledAt: &done},
+			phase: assistantwire.CoreTaskPhaseCancelled, counts: assistantwire.TaskListCounts{Closed: 1},
+		},
+		{
+			name: "failed start its supervisor cancelled", view: todoview.View(cancelledStart, done.Add(30*24*time.Hour)),
+			facts: cancelledStart,
 			phase: assistantwire.CoreTaskPhaseCancelled, counts: assistantwire.TaskListCounts{Closed: 1},
 		},
 		{

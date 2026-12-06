@@ -48,7 +48,7 @@ The first rule that holds wins.
 
 | # | Rule | Condition | Section |
 | :--- | :--- | :--- | :--- |
-| 0 | `cancelled` | The API cancellation projection or a legacy cancelled supervision state | Cancelled, with its reason; this wins over closed, accepted and agent states |
+| 0 | `cancelled` | The API cancellation projection or a legacy cancelled supervision state, including a failed start its supervisor cancelled after it failed before #5322 closed such a start at the review (read so, not backfilled; #24264) | Cancelled, with its reason; this wins over closed, accepted, superseded and agent states |
 | 1 | `failed_start` | The task's agent never started (`start_error`) | Waiting for you; Done once 48 hours passed |
 | 1a | `superseded` | Rule 1, and a related non-cancelled, non-failed-start to-do covers the work: either an active/open replacement matching on work identity (PR URL, issue number or normalized title, never `plan_id` alone so multi-task siblings stay independent) or a finished to-do in the closed row (#3713, #21809) | Done immediately, behind that to-do in the row, never leading it |
 | 2 | `agent_asks` | An agent waits on the owner (question, approval, plan) or was cut off by a model error | Waiting for you |
