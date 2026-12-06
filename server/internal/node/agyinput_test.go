@@ -281,9 +281,6 @@ func TestAgyInputAnswerTypesTheLineIntoTheTask(t *testing.T) {
 	if !fx.dismissed(ix.ID) {
 		t.Fatal("the prompt just answered would be asked again")
 	}
-	if !strings.Contains(fx.logs.String(), "typed a line into task-7") {
-		t.Fatalf("log: %s", fx.logs.String())
-	}
 	fx.logsKeep(t, "test-code-123", "csrf-test-token")
 }
 

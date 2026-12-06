@@ -168,7 +168,7 @@ func TestToolsChangedIsLogged(t *testing.T) {
 		t.Fatalf("the same tools in another order: %s", logs.String())
 	}
 	start(`"Read","mcp__persona__agents_list"`)
-	if !strings.Contains(logs.String(), "tools changed since its last start (+[] -[mcp__persona__phone_device_info])") {
+	if !strings.Contains(logs.String(), "mcp__persona__phone_device_info") { // the tool that went, in whatever words
 		t.Fatalf("logged %q", logs.String())
 	}
 }

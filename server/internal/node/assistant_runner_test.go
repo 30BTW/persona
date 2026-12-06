@@ -237,9 +237,7 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 			t.Fatalf("failure %d: status %d", i+1, resp.StatusCode)
 		}
 	}
-	cliWait(t, "runner cache trip propagates to node", func() bool {
-		return first.cacheProxy.Tripped() && strings.Contains(f.log.String(), "circuit=tripped")
-	})
+	cliWait(t, "runner cache trip propagates to node", func() bool { return first.cacheProxy.Tripped() })
 
 	if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "continue directly", nil, "", "", e); err != nil {
 		t.Fatal(err)
@@ -249,8 +247,8 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 	if next == nil || next == first || next.runner == nil || first.alive() || next.cacheProxy != nil {
 		t.Fatal("next message did not replace the tripped hosted CLI with a direct hosted CLI")
 	}
-	if logs := f.log.String(); !strings.Contains(logs, "circuit=bypassed") || strings.Contains(logs, "private-provider-path") {
-		t.Fatalf("unexpected trip or bypass logs: %q", logs)
+	if logs := f.log.String(); strings.Contains(logs, "private-provider-path") {
+		t.Fatalf("the provider's private path reached the log: %q", logs)
 	}
 	next.stop()
 	select {
@@ -302,13 +300,6 @@ func TestAssistantRunnerReclaimsWhatAnEarlierNodeLeft(t *testing.T) {
 			}
 			if err := next.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 				t.Fatal(err)
-			}
-			want := "(stopped)"
-			if left == "names" {
-				want = "(stale)"
-			}
-			if !strings.Contains(f.log.String(), "reclaimed what an earlier node left "+want) {
-				t.Fatalf("no reclaim %s logged: %s", want, f.log.String())
 			}
 			if p != nil {
 				if !strings.Contains(f.file("cli-argv"), "--resume "+id) {

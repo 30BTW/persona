@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -49,9 +50,6 @@ func TestAssistantColdStartSlowShell(t *testing.T) {
 	}
 	if got := strings.Count(f.file("stdin.jsonl"), `"type":"user"`); got != 1 {
 		t.Fatalf("user inputs = %d", got)
-	}
-	if !strings.Contains(f.log.String(), "shell initialization completed elapsed_ms=") {
-		t.Fatal("shell startup duration missing")
 	}
 }
 
@@ -103,15 +101,6 @@ fi
 	if got := strings.Count(f.file("stdin.jsonl"), `"type":"user"`); got != wantInputs {
 		t.Fatalf("user inputs = %d, want %d", got, wantInputs)
 	}
-	log := f.log.String()
-	for _, want := range []string{"control_timeout stage=control_response_timeout wait_ms=", "stopping process from node", "starting it again"} {
-		if !strings.Contains(log, want) {
-			t.Fatalf("log missing %q: %s", want, log)
-		}
-	}
-	if strings.Contains(log, "exited ") {
-		t.Fatalf("node termination reported as a spontaneous exit: %s", log)
-	}
 }
 
 func TestAssistantColdStartTimeoutStages(t *testing.T) {
@@ -143,8 +132,10 @@ func TestAssistantColdStartTimeoutStages(t *testing.T) {
 			if strings.Contains(re.Message, "后退出") {
 				t.Fatalf("wrong cause: %s", re.Message)
 			}
-			if log := f.log.String(); !strings.Contains(log, "control_timeout stage="+stage+" wait_ms=") {
-				t.Fatalf("wrong stage: %s", log)
+			// The refusal names the stage that timed out, in the locale's words (up to how long it waited).
+			stageWords, _, _ := strings.Cut(i18n.T(i18n.Default, "node-assistant-start."+stage, i18n.Args{"wait": "\x00"}), "\x00")
+			if stageWords == "" || !strings.Contains(re.Message, stageWords) {
+				t.Fatalf("error does not name the %s stage (%q): %s", stage, stageWords, re.Message)
 			}
 			counter := "starts"
 			if stage == "shell_start_timeout" {

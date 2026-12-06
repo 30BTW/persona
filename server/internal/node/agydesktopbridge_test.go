@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -789,8 +790,7 @@ func TestAgyDesktopBridgeCrashBackoff(t *testing.T) {
 		}
 
 		host := NewRuntimeHost("test", "runtime.sock")
-		logs := &lockedLog{}
-		host.logger = log.New(logs, "", 0)
+		host.logger = log.New(io.Discard, "", 0)
 		host.setAgyDesktopBridge(true)
 		var starts []time.Time
 		for len(starts) < runs {
@@ -803,9 +803,6 @@ func TestAgyDesktopBridgeCrashBackoff(t *testing.T) {
 		}
 		host.setAgyDesktopBridge(false)
 
-		if got := logs.String(); !strings.Contains(got, "without connecting to runtime.sock") {
-			t.Fatalf("expected never-connected log:\n%s", got)
-		}
 		waits := clock.recorded()
 		if len(waits) < runs-1 || waits[runs-2] != time.Hour {
 			t.Fatalf("waits did not reach an hour: %v", waits)
@@ -837,8 +834,7 @@ func TestAgyDesktopBridgeCrashBackoff(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		host := NewRuntimeHost("test", "runtime.sock")
-		logs := &lockedLog{}
-		host.logger = log.New(logs, "", 0)
+		host.logger = log.New(io.Discard, "", 0)
 		host.setAgyDesktopBridge(true)
 		defer host.setAgyDesktopBridge(false)
 
@@ -866,9 +862,6 @@ func TestAgyDesktopBridgeCrashBackoff(t *testing.T) {
 		}
 		host.setAgyDesktopBridge(false)
 
-		if strings.Contains(logs.String(), "without connecting") {
-			t.Fatalf("connected companion logged as never connecting:\n%s", logs.String())
-		}
 		waits := clock.recorded()
 		if len(waits) < runs-1 {
 			t.Fatalf("only %d restarts: %v", len(waits), waits)

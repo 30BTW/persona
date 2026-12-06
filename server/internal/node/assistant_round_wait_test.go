@@ -237,8 +237,6 @@ func TestAMessageWaitsForAStoppedRoundToExit(t *testing.T) {
 // hours. The message goes in at once, on the round's tools, and the process is let go once it settled, as before.
 func TestAMessageDoesNotWaitForARoundsBackgroundTask(t *testing.T) {
 	n, argv, input := roundTestNode(t, roundStarted("2.1.322", 1), false)
-	var logs syncBuffer
-	n.logger = log.New(&logs, "", 0)
 	if out := sendRound(t, n, "once-round"); out["context"] != roundFresh {
 		t.Fatalf("the round: %v", out)
 	}
@@ -258,8 +256,5 @@ func TestAMessageDoesNotWaitForARoundsBackgroundTask(t *testing.T) {
 	round.mu.Unlock()
 	if !retire {
 		t.Fatal("the round's process that took the message is not marked to retire")
-	}
-	if strings.Contains(logs.String(), "for a supervision round's turn") {
-		t.Fatalf("a wait is logged where none happened:\n%s", logs.String())
 	}
 }

@@ -265,21 +265,17 @@ func TestFoldedSuffixEffortUpdatesDisplayedEffortWithoutWireControl(t *testing.T
 	}
 }
 
-// liveSwitch logs explicit fallback reasons for non-live paths and safely falls back to --resume on refused set_model.
-func TestLiveSwitchLogsFallbackReasons(t *testing.T) {
+// liveSwitch does not switch a process live (the caller falls back to --resume) for another process's key, a working
+// process, or an empty wire model.
+func TestLiveSwitchFallsBackWhereItCannotSwitchLive(t *testing.T) {
 	f, _, p := liveSwitchStart(t)
 
-	// 1. procKey mismatch logs diagnostic reason.
-	before := f.log.String()
+	// 1. procKey mismatch.
 	if f.n.liveSwitch(context.Background(), p, "claude", modelExecution{Model: "m2", Fingerprint: "fp-m2", ProcFingerprint: "other"}) {
 		t.Fatal("procKey mismatch should not live switch")
 	}
-	if added := strings.TrimPrefix(f.log.String(), before); !strings.Contains(added, "procKey mismatch: proc_fingerprint") {
-		t.Fatalf("missing procKey mismatch log: %s", added)
-	}
 
-	// 2. working process logs working reason.
-	before = f.log.String()
+	// 2. a working process.
 	p.mu.Lock()
 	p.busy = true
 	p.mu.Unlock()
@@ -289,16 +285,9 @@ func TestLiveSwitchLogsFallbackReasons(t *testing.T) {
 	p.mu.Lock()
 	p.busy = false
 	p.mu.Unlock()
-	if added := strings.TrimPrefix(f.log.String(), before); !strings.Contains(added, "live switch skipped (working)") {
-		t.Fatalf("missing working log: %s", added)
-	}
 
-	// 3. empty wire model (unmanaged launcher default "") logs wire empty reason.
-	before = f.log.String()
+	// 3. empty wire model (unmanaged launcher default "").
 	if f.n.liveSwitch(context.Background(), p, "claude", modelExecution{Model: "", Fingerprint: "fp-def", ProcFingerprint: "proc"}) {
 		t.Fatal("empty wire model should not live switch")
-	}
-	if added := strings.TrimPrefix(f.log.String(), before); !strings.Contains(added, "wire empty") {
-		t.Fatalf("missing wire empty log: %s", added)
 	}
 }

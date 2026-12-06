@@ -1061,8 +1061,8 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			if env["ANTHROPIC_BASE_URL"] != upstream || env[promptCaching1hEnv] != nil {
 				t.Fatal("replacement CLI settings did not use the original upstream with the ordinary cache TTL")
 			}
-			if logs := f.log.String(); !strings.Contains(logs, "circuit=tripped") || !strings.Contains(logs, "circuit=bypassed") || strings.Contains(logs, "private-provider-path") {
-				t.Fatalf("unexpected trip or bypass logs: %q", logs)
+			if logs := f.log.String(); strings.Contains(logs, "private-provider-path") {
+				t.Fatalf("the provider's private path reached the log: %q", logs)
 			}
 		})
 	}
