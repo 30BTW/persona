@@ -5,9 +5,10 @@
 // their content hash, so a new build always names another one. That covers a web-only deploy, which leaves the hub's
 // own version (hello `server_version`, /api/v1/health) unchanged.
 //
-// A new build reloads the page by itself when nothing would be lost: the page is idle (no key or pointer for a while,
-// or hidden), no text field has a draft and no dialog or menu is open. Otherwise a toast that stays says so, with a
-// button that reloads at once; the check keeps waiting for a quiet moment and reloads then.
+// When a new build is found, the page asks the service worker to cache its shell and startup files. The page reloads
+// by itself once preparation finishes or 20 seconds pass, and when nothing would be lost. The page must be idle
+// (no key or pointer for a while, or hidden), with no draft or open dialog or menu. A busy page shows a toast right
+// away and keeps looking for a quiet moment. Its Reload button skips the preparation wait.
 //
 // Something live that a reload would end holds it (holdReload, #22594): a meeting recorded in this page looks idle to
 // the checks above (nobody types, the tab is often hidden), and a reload would end it behind the owner's back. While held
@@ -24,6 +25,10 @@ export const CHECK_EVERY_MS = 5 * 60_000;
 export const CHECK_GAP_MS = 20_000;
 /** While a new build waits for a quiet moment, how often the page looks again. */
 export const WAIT_TICK_MS = 15_000;
+/** How long automatic reload waits for the worker to prepare the new shell. */
+export const PREPARE_MAX_MS = 20_000;
+/** A copy of sw-shell.ts KEEP_SHELL_MESSAGE. A shared import would create a chunk the classic worker can't load. */
+export const KEEP_SHELL_MESSAGE = "persona.keep-shell";
 
 /** The entry script a shell loads (its `<script type="module" src="./assets/…">`), null when it has none: not the
  *  app's shell (a sign-in page of a layer in front of the hub) or a dev server. */
@@ -126,6 +131,7 @@ export function pageCalm(): Calm {
 export interface NewVersionDeps {
   running: () => string | null;
   fetchShell: () => Promise<string>;
+  prepare?: () => Promise<unknown>;
   calm: () => Calm;
   reload: () => void;
   /** Says a new build waits, with the reload at hand; `held`: what holds it (holdReload), in the holder's words. */
@@ -133,12 +139,13 @@ export interface NewVersionDeps {
   now: () => number;
 }
 
-/** One page's checker: `check` asks for the shell, `tick` reloads a waiting build once the page is calm. */
+/** One page's checker: `check` asks for the shell, `tick` reloads once preparation is done and the page is calm. */
 export function newVersionChecker(deps: NewVersionDeps) {
   let last = -Infinity;
   // the shell of this page's own build as the hub first served it: what a later shell is compared with in full
   let baseline = "";
   let waiting = false;
+  let prepared = !deps.prepare;
   let told = false;
   let gone = false;
   const reloadNow = () => {
@@ -149,11 +156,28 @@ export function newVersionChecker(deps: NewVersionDeps) {
   const tick = () => {
     if (!waiting || gone) return;
     const calm = deps.calm();
-    if (mayReload(calm)) return reloadNow();
+    if (mayReload(calm)) {
+      if (prepared) reloadNow();
+      return;
+    }
     if (!told) {
       told = true;
       deps.notify(reloadNow, calm.held);
     }
+  };
+  const startWaiting = () => {
+    if (waiting) return;
+    waiting = true;
+    const { prepare } = deps;
+    if (!prepare) return;
+    const finish = () => {
+      if (prepared) return;
+      prepared = true;
+      clearTimeout(timer);
+      tick();
+    };
+    const timer = setTimeout(finish, PREPARE_MAX_MS);
+    void Promise.resolve().then(prepare).then(finish, finish);
   };
   const check = async (force = false) => {
     const now = deps.now();
@@ -167,10 +191,10 @@ export function newVersionChecker(deps: NewVersionDeps) {
     }
     const entry = shellEntry(html);
     const print = shellFingerprint(html);
-    if (isNewBuild(deps.running(), entry)) waiting = true;
+    if (isNewBuild(deps.running(), entry)) startWaiting();
     else if (entry && entry === deps.running()) {
       if (!baseline) baseline = print;
-      else if (print !== baseline) waiting = true;
+      else if (print !== baseline) startWaiting();
     }
     tick();
   };
@@ -186,6 +210,33 @@ export function runningEntry(doc: Document): string | null {
   return null;
 }
 
+/** Ask the active worker to cache the current shell and its startup files. Any reply ends the wait. */
+export async function prepareShell(): Promise<void> {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  const deadline = performance.now() + PREPARE_MAX_MS;
+  const reg = await sw.getRegistration();
+  if (!reg) return;
+  await reg.update().catch(() => {});
+  const active = reg.active;
+  const remaining = deadline - performance.now();
+  if (!active || remaining <= 0) return;
+
+  const { port1, port2 } = new MessageChannel();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, remaining);
+      port1.onmessage = () => resolve();
+      active.postMessage({ type: KEEP_SHELL_MESSAGE }, [port2]);
+    });
+  } finally {
+    clearTimeout(timer);
+    port1.close();
+    port2.close();
+  }
+}
+
 function begin(notify: (reloadNow: () => void, held?: string) => void) {
   if (!import.meta.env.PROD || typeof document === "undefined") return;
   const running = runningEntry(document);
@@ -198,9 +249,10 @@ function begin(notify: (reloadNow: () => void, held?: string) => void) {
       if (!r.ok || r.redirected) throw new Error(String(r.status));
       return r.text();
     },
+    prepare: prepareShell,
     calm: pageCalm,
     reload: () => {
-      // the worker fetches the new shell and its files first, so the reload is quick and the next start offline is new too
+      // Give the browser up to three seconds to check for a newer service worker before navigating.
       const sw = navigator.serviceWorker;
       const update = sw ? sw.getRegistration().then((reg) => reg?.update()).catch(() => {}) : Promise.resolve();
       void Promise.race([update, new Promise((r) => setTimeout(r, 3000))]).then(() => location.reload());

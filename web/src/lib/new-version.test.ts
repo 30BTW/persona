@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // An open page picks up a new web build (#4331): the shell's entry script tells the build; the page reloads by itself
 // only when nothing would be lost, else it says so once and reloads at the next quiet moment.
-import { describe, expect, it } from "vitest";
-import { CHECK_GAP_MS, hasDraft, hasOverlay, holdReload, isNewBuild, mayReload, newVersionChecker, QUIET_MS, reloadHeld, runningEntry, shellEntry, shellFingerprint, type Calm } from "./new-version";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHECK_GAP_MS, hasDraft, hasOverlay, holdReload, isNewBuild, KEEP_SHELL_MESSAGE, mayReload, newVersionChecker, PREPARE_MAX_MS, prepareShell, QUIET_MS, reloadHeld, runningEntry, shellEntry, shellFingerprint, type Calm } from "./new-version";
+import { KEEP_SHELL_MESSAGE as WORKER_KEEP_SHELL_MESSAGE } from "./sw-shell";
 
 const shell = (entry: string, css = "styles-CCCC.css") =>
   `<!doctype html><html><head><base href="/"><script type="module" crossorigin src="./assets/${entry}"></script><link rel="modulepreload" crossorigin href="./assets/react-AAAA.js"><link rel="stylesheet" href="./assets/${css}"></head><body><div id="root"></div></body></html>`;
@@ -77,7 +78,7 @@ describe("the page's drafts and dialogs", () => {
 });
 
 describe("the checker", () => {
-  function setup(o: { served?: string | Error; calm?: Partial<Calm> } = {}) {
+  function setup(o: { served?: string | Error; calm?: Partial<Calm>; prepare?: () => Promise<unknown> } = {}) {
     const log: string[] = [];
     let now = 1_000_000;
     let served: string | Error = o.served ?? shell("index-A.js");
@@ -89,6 +90,7 @@ describe("the checker", () => {
         if (served instanceof Error) throw served;
         return served;
       },
+      prepare: o.prepare,
       calm: () => calm,
       reload: () => log.push("reload"),
       notify: (reloadNow, held) => {
@@ -175,6 +177,116 @@ describe("the checker", () => {
     await t.c.check(true);
     expect(t.log).toEqual(["fetch", "fetch", "fetch"]);
     expect(t.c.waiting()).toBe(false);
+  });
+
+  describe("preparing a new build", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    function pendingPreparation() {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => { finish = resolve; });
+      return { prepare: vi.fn(() => pending), finish };
+    }
+
+    it("waits quietly for preparation before reloading an idle page once", async () => {
+      const { prepare, finish } = pendingPreparation();
+      const t = setup({ served: shell("index-B.js"), prepare });
+      await t.c.check(true);
+      t.c.tick();
+      expect(t.log).toEqual(["fetch"]);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.log).toEqual(["fetch", "reload"]);
+      await vi.advanceTimersByTimeAsync(PREPARE_MAX_MS);
+      expect(t.log).toEqual(["fetch", "reload"]);
+    });
+
+    it("reloads at the preparation deadline when preparation never finishes", async () => {
+      const { prepare } = pendingPreparation();
+      const t = setup({ served: shell("index-B.js"), prepare });
+      await t.c.check(true);
+      await vi.advanceTimersByTimeAsync(PREPARE_MAX_MS - 1);
+      expect(t.log).toEqual(["fetch"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(t.log).toEqual(["fetch", "reload"]);
+    });
+
+    it("reloads when preparation rejects", async () => {
+      const t = setup({ served: shell("index-B.js"), prepare: vi.fn().mockRejectedValue(new Error("unavailable")) });
+      await t.c.check(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.log).toEqual(["fetch", "reload"]);
+    });
+
+    it("shows the notice over a draft and reloads on click while preparation is pending", async () => {
+      const { prepare, finish } = pendingPreparation();
+      const t = setup({ served: shell("index-B.js"), calm: { draft: true }, prepare });
+      await t.c.check(true);
+      expect(t.log).toEqual(["fetch", "notify"]);
+      t.click();
+      expect(t.log).toEqual(["fetch", "notify", "reload"]);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.log).toEqual(["fetch", "notify", "reload"]);
+    });
+
+    it("prepares only once across repeated and overlapping forced checks", async () => {
+      const { prepare } = pendingPreparation();
+      const t = setup({ served: shell("index-B.js"), prepare });
+      await Promise.all([t.c.check(true), t.c.check(true)]);
+      await t.c.check(true);
+      await t.c.check(true);
+      expect(prepare).toHaveBeenCalledTimes(1);
+    });
+
+    it("prepares a new build that changed only its stylesheet", async () => {
+      const { prepare } = pendingPreparation();
+      const t = setup({ prepare });
+      await t.c.check(true);
+      expect(prepare).not.toHaveBeenCalled();
+      t.serve(shell("index-A.js", "styles-NEW.css"));
+      await t.c.check(true);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(t.log).toEqual(["fetch", "fetch"]);
+    });
+  });
+});
+
+describe("asking the service worker to prepare the shell", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the same message type as the worker", () => {
+    expect(KEEP_SHELL_MESSAGE).toBe(WORKER_KEEP_SHELL_MESSAGE);
+  });
+
+  it("ends immediately without a service worker", async () => {
+    vi.stubGlobal("navigator", {});
+    await expect(prepareShell()).resolves.toBeUndefined();
+  });
+
+  it("asks the active worker after checking for an update and ends on any reply", async () => {
+    const postMessage = vi.fn((_message: unknown, _ports: MessagePort[]) => {});
+    const update = vi.fn().mockImplementation(async () => {
+      registration.active = { postMessage };
+      throw new Error("offline");
+    });
+    const registration = { update, active: null as { postMessage: typeof postMessage } | null };
+    const getRegistration = vi.fn().mockResolvedValue(registration);
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration } });
+    const prepared = vi.fn();
+    const pending = prepareShell().then(prepared);
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+    expect(getRegistration).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledBefore(postMessage);
+    const [[message, ports]] = postMessage.mock.calls;
+    expect(message).toEqual({ type: "persona.keep-shell" });
+    expect(ports).toHaveLength(1);
+    expect(ports[0]).toBeInstanceOf(MessagePort);
+    expect(prepared).not.toHaveBeenCalled();
+    ports[0].postMessage({ ok: false });
+    await pending;
+    expect(prepared).toHaveBeenCalledOnce();
   });
 });
 
