@@ -217,12 +217,15 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
   // (its checklist's step, what it runs, what it last said) and the conversation's report
   const said = settled ? undefined : conclusion ?? limit ?? subtaskLine ?? liveLine ?? parked ?? waits ?? nobody ?? stopped ?? progressText ?? ask;
   const agentWords = settled || said !== undefined ? undefined : task?.lead?.plan?.current?.trim() || progressOf(task?.lead)?.text?.trim() || undefined;
-  // Q4 (#24551): a row that opens keeps the Agent's own words for its opened part, as the original, and its folded
-  // line says only the step it is at, until the hub sends a line in the owner's language for it
-  const original = steps && todo ? agentWords : undefined;
+  // Q4 (#24549, #24551): the hub works the Agent's step into one line in the owner's language and sends the words it
+  // quotes apart, so the folded line can say what is happening without the Agent's own words. The summary follows the
+  // step count on the line; the original belongs to the opened row. An older hub sends neither: the line then says
+  // the count alone, as before, and a row that opens keeps the Agent's words for its opened part.
+  const summary = settled ? undefined : task?.lead?.activity_summary?.trim() || undefined;
+  const original = steps && todo ? (task?.lead?.activity_original?.trim() || (summary ? undefined : agentWords)) : undefined;
   const detail = state === "cancelled" ? review?.note ?? todo?.done_reason ?? (receipt && field(receipt, "summary"))
     : todoFinished ? finishedDetail
-    : original ? said : said ?? agentWords ?? (report && field(report, "text"));
+    : said ?? summary ?? (steps && todo ? undefined : agentWords) ?? (report && field(report, "text"));
   const shownMeter = !finished && state !== "cancelled" ? meter : undefined;
   // the count is said once, on this line (#24551): a report that already leads with its step ("Step 2/4 · …",
   // lib/supervision reportLine) keeps its own; otherwise the count leads what the line says

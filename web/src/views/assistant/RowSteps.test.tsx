@@ -376,6 +376,41 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     expect(openTaskSpy).toHaveBeenCalledWith("solo-legacy-node");
   });
 
+  // #24549: the hub works the Agent's step into the owner's language (activity_summary) and sends the words it quotes
+  // apart (activity_original). An older hub sends neither.
+  it("says the step count with the hub's summary, and keeps the Agent's words for the opened row", async () => {
+    const at = new Date().toISOString();
+    const withSummary = makeTodo({ id: "summarised", title: "跑四个模型的对比评测", created_at: at, updated_at: at,
+      agents: [{ machine_id: "m1", session_id: "s-sum", linked_at: at }] });
+    const older = makeTodo({ id: "older-hub", title: "更新帮助文档", created_at: at, updated_at: at,
+      agents: [{ machine_id: "m1", session_id: "s-old", linked_at: at }] });
+    await serveTodos([withSummary, older]);
+    upsertSession(makeSession({ machine_id: "m1", session_id: "s-sum", updated_at: at,
+      activity: "在跑 Send the results to the group chat",
+      activity_summary: "Running a command",
+      activity_original: "Send the results to the group chat",
+      plan: { done: 2, total: 5, current: "Send the results to the group chat" } }));
+    // an older hub: no summary, no original, the Agent's own words still on the session
+    upsertSession(makeSession({ machine_id: "m1", session_id: "s-old", updated_at: at,
+      activity: "在整理 Update the help docs", plan: { done: 3, total: 4, current: "Update the help docs" } }));
+    await renderRunningTray(trayEntries([taskRow(withSummary), taskRow(older)]));
+
+    // the line: the count, then the hub's line; the Agent's own words are not on it
+    const summarised = row("summarised")!;
+    expect(summarised.textContent).toContain(`${t("assistant-tasks.progress_steps", { value: 2, total: 5 })} · Running a command`);
+    expect(summarised.textContent).not.toContain("Send the results to the group chat");
+    act(() => summarised.click());
+    expect(host.querySelector("[data-row-steps=summarised] [data-row-original]")?.textContent)
+      .toBe(`${t("ui-disclosure.raw")}Send the results to the group chat`);
+
+    // an older hub: the count alone on the line, the Agent's words still the opened row's original
+    const old = row("older-hub")!;
+    expect(old.textContent).toContain(t("assistant-tasks.progress_steps", { value: 3, total: 4 }));
+    expect(old.textContent).not.toContain("Update the help docs");
+    act(() => old.click());
+    expect(host.querySelector("[data-row-steps=older-hub] [data-row-original]")?.textContent).toContain("Update the help docs");
+  });
+
   it("keeps every word it uses in en, ja and zh-Hans", () => {
     const requiredKeys = [
       "all_tasks",
