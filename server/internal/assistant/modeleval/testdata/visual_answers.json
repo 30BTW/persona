@@ -1,0 +1,228 @@
+[
+  {
+    "name": "cache_miss_path",
+    "why": "An explanation of a mechanism should trigger a diagram before the user asks for one.",
+    "category": "proactive",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "Explain how a read-through cache handles a hit versus a miss and where it stores the response. Assume the cache is initially empty.",
+    "components": [
+      [
+        "diagram"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Read-through cache\",\n  \"fallback\": \"A hit returns cached data. On a miss the cache fetches the origin response, stores it, and returns it.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"diagram\",\"alt\":\"A request flows from cache lookup to the origin on a miss and back to cache storage.\",\"view_box\":[0,0,330,82],\"nodes\":[{\"kind\":\"text\",\"x\":10,\"y\":18,\"text\":\"Cache lookup\",\"fill_tone\":\"neutral\"},{\"kind\":\"line\",\"x\":35,\"y\":26,\"x2\":35,\"y2\":52,\"stroke_color\":\"blue\"},{\"kind\":\"text\",\"x\":45,\"y\":44,\"text\":\"miss\",\"fill_tone\":\"neutral\"},{\"kind\":\"line\",\"x\":100,\"y\":14,\"x2\":171,\"y2\":14,\"stroke_color\":\"blue\"},{\"kind\":\"text\",\"x\":184,\"y\":18,\"text\":\"Hit: return cached data\",\"fill_tone\":\"neutral\"},{\"kind\":\"text\",\"x\":10,\"y\":69,\"text\":\"Origin response fills cache\",\"fill_tone\":\"neutral\"}]}\n  ]}]\n}\n```"
+  },
+  {
+    "name": "fuel_cost_calculator",
+    "why": "Three user-provided inputs should initialize independently adjustable controls.",
+    "category": "proactive",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "A trip is 42 km and the van uses 7.5 liters per 100 km. Fuel costs 1.63 credits per liter. How much does the trip cost? Let me adjust distance, consumption, and price and see the estimate change without resending the question.",
+    "components": [
+      [
+        "control_bar"
+      ],
+      [
+        "formula",
+        "stat_grid",
+        "metric"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Fuel estimate\",\n  \"fallback\": \"At 42 km and 7.5 liters per 100 km, the trip uses 3.15 liters and costs about 5.13 credits.\",\n  \"model\": {\"distance\":42,\"consumption\":7.5,\"price\":1.63},\n  \"sections\": [{\"items\":[\n    {\"type\":\"control_bar\",\"kind\":\"slider\",\"label\":\"Distance\",\"bind\":\"distance\",\"min\":0,\"max\":100,\"step\":1,\"unit\":\"km\"},\n    {\"type\":\"control_bar\",\"kind\":\"slider\",\"label\":\"Consumption\",\"bind\":\"consumption\",\"min\":1,\"max\":20,\"step\":0.1,\"unit\":\"L/100 km\"},\n    {\"type\":\"control_bar\",\"kind\":\"slider\",\"label\":\"Fuel price\",\"bind\":\"price\",\"min\":0.5,\"max\":4,\"step\":0.01,\"unit\":\"credits/L\"},\n    {\"type\":\"formula\",\"terms\":[{\"kind\":\"symbol\",\"text\":\"Result\"},{\"kind\":\"op\",\"text\":\"=\"},{\"kind\":\"value\",\"text\":\"distance / 100 x consumption x price\"}]},\n    {\"type\":\"stat_grid\",\"stats\":[{\"label\":\"Fuel cost\",\"value\":{\"$expr\":[\"fixed\",{\"$expr\":[\"mul\",{\"$expr\":[\"div\",{\"$expr\":[\"get\",\"distance\"]},100]},{\"$expr\":[\"mul\",{\"$expr\":[\"get\",\"consumption\"]},{\"$expr\":[\"get\",\"price\"]}]}]},2]},\"detail\":\"credits\"}]}\n  ]}]\n}\n```",
+    "model_numbers": [
+      42,
+      7.5,
+      1.63
+    ]
+  },
+  {
+    "name": "row_major_addresses",
+    "why": "A spatial memory explanation should show adjacent cells and the address formula.",
+    "category": "proactive",
+    "language": "zh-Hans",
+    "visual_answers_density": "auto",
+    "prompt": "一个 2 行 3 列的整数矩阵按行连续存储，起始地址为 100，每项占 4 字节。用零基索引解释地址怎么算，逐个列出六个元素的地址，并说明为什么先按行遍历更顺序。",
+    "components": [
+      [
+        "formula"
+      ],
+      [
+        "matrix_grid",
+        "cell_strip"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Row-major addresses\",\n  \"fallback\": \"The rows are stored at 100, 104, 108 and 112, 116, 120. Stepping along a row advances four bytes.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"formula\",\"terms\":[{\"kind\":\"symbol\",\"text\":\"Result\"},{\"kind\":\"op\",\"text\":\"=\"},{\"kind\":\"value\",\"text\":\"100 + (3 x row + column) x 4\"}]},\n    {\"type\":\"matrix_grid\",\"columns\":3,\"cells\":[{\"label\":\"(0,0)\",\"value\":\"100\"},{\"label\":\"(0,1)\",\"value\":\"104\"},{\"label\":\"(0,2)\",\"value\":\"108\"},{\"label\":\"(1,0)\",\"value\":\"112\"},{\"label\":\"(1,1)\",\"value\":\"116\"},{\"label\":\"(1,2)\",\"value\":\"120\"}]}\n  ]}]\n}\n```"
+  },
+  {
+    "name": "returns_breakdown",
+    "why": "Multi-metric data should use a comparison display that makes the highest return rate visible.",
+    "category": "proactive",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "A shop sold 200 mugs, 120 bowls, and 80 plates last month, with 8, 12, and 4 returns respectively. Compare volume and return rates by product and explain which category to investigate first.",
+    "components": [
+      [
+        "stat_grid",
+        "table",
+        "chart"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Returns by product\",\n  \"fallback\": \"Bowls have the highest return rate at 10%, versus 5% for plates and 4% for mugs.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"stat_grid\",\"stats\":[{\"label\":\"Total sales\",\"value\":\"400\"},{\"label\":\"Return rate\",\"value\":\"6%\"}]},\n    {\"type\":\"table\",\"columns\":[{\"title\":\"Product\"},{\"title\":\"Sold\"},{\"title\":\"Return rate\"}],\"rows\":[[\"Mugs\",\"200\",\"4%\"],[\"Bowls\",\"120\",\"10%\"],[\"Plates\",\"80\",\"5%\"]]},\n    {\"type\":\"chart\",\"kind\":\"bar\",\"title\":\"Return rate (%)\",\"series\":[{\"name\":\"Return rate (%)\",\"points\":[{\"label\":\"Mugs\",\"value\":4},{\"label\":\"Bowls\",\"value\":10},{\"label\":\"Plates\",\"value\":5}]}]}\n  ]}]\n}\n```"
+  },
+  {
+    "name": "workshop_options",
+    "why": "An optional choice and a short form can share a card with expandable details.",
+    "category": "proactive",
+    "language": "zh-Hans",
+    "visual_answers_density": "auto",
+    "prompt": "周末工作坊的两个方案是：上午 10 点的基础场，每人 15 元；下午 2 点的进阶场，每人 28 元。帮我比较这两个选项，给我一个可选的报名方案和人数输入，详细差异放到可以点开的说明里。先别帮我报名。",
+    "components": [
+      [
+        "row",
+        "segmented"
+      ],
+      [
+        "field"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Workshop options\",\n  \"fallback\": \"The 10 a.m. beginner session costs 15 each, and the 2 p.m. advanced session costs 28 each. No booking has been made.\",\n  \"pages\": {\"details\":{\"sections\":[{\"items\":[{\"type\":\"table\",\"columns\":[{\"title\":\"Session\"},{\"title\":\"Focus\"}],\"rows\":[[\"Beginner\",\"First visit\"],[\"Advanced\",\"Build on experience\"]]},{\"type\":\"button\",\"title\":\"Back\",\"action\":{\"id\":\"back\",\"pop\":true}}]}]}},\n  \"sections\": [{\"items\":[\n    {\"type\":\"row\",\"title\":\"Beginner\",\"subtitle\":\"10 a.m. / 15 per person\"},\n    {\"type\":\"row\",\"title\":\"Advanced\",\"subtitle\":\"2 p.m. / 28 per person\"},\n    {\"type\":\"field\",\"kind\":\"choice\",\"name\":\"session\",\"label\":\"Session\",\"value\":\"beginner\",\"choices\":[{\"value\":\"beginner\",\"label\":\"Beginner\"},{\"value\":\"advanced\",\"label\":\"Advanced\"}]},\n    {\"type\":\"field\",\"kind\":\"number\",\"name\":\"attendees\",\"label\":\"People\",\"value\":\"1\"},\n    {\"type\":\"button\",\"title\":\"Compare sessions\",\"action\":{\"id\":\"details\",\"push\":{\"page\":\"details\"}}},\n    {\"type\":\"button\",\"title\":\"Share preference\",\"action\":{\"id\":\"preference\",\"reply\":\"I prefer these workshop settings.\",\"submit\":true}}\n  ]}]\n}\n```",
+    "pages": true
+  },
+  {
+    "name": "animated_polygon",
+    "why": "A client with HTML support can play and pause a custom animation beyond declarative controls.",
+    "category": "proactive",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "Animate a sample pentagon rotating continuously through a full circle. Give me a play and pause control so I can freeze the drawing at any orientation.",
+    "components": [
+      [
+        "html"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Rotate the polygon\",\n  \"fallback\": \"Play the pentagon rotation or pause at any angle. Rotation changes orientation while keeping its shape.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"html\",\"height\":200,\"html\":\"<style>body{margin:0;background:var(--p-surface);color:var(--p-ink);font-family:var(--p-font-sans)}svg{width:100%;height:125px}polygon{fill:var(--p-accent-tint);stroke:var(--p-accent)}button{border:0;background:var(--p-accent-tint);color:var(--p-accent-ink);border-radius:var(--p-radius-control);padding:0.5rem 0.75rem}</style><svg viewBox=\\\"0 0 200 120\\\" aria-label=\\\"Rotating pentagon\\\"><polygon id=\\\"shape\\\" points=\\\"100,12 145,45 128,98 72,98 55,45\\\"/></svg><button id=\\\"toggle\\\" type=\\\"button\\\">Play rotation</button><script>const shape=document.getElementById('shape'),toggle=document.getElementById('toggle');let angle=0,timer=null;toggle.addEventListener('click',()=>{if(timer!==null){clearInterval(timer);timer=null;toggle.textContent='Play rotation';return;}toggle.textContent='Pause rotation';timer=setInterval(()=>{angle=(angle+3)%360;shape.setAttribute('transform','rotate('+angle+' 100 60)');},50);});</script>\"}\n  ]}]\n}\n```",
+    "html_supported": true
+  },
+  {
+    "name": "short_qa",
+    "why": "A simple fact answer should remain plain text.",
+    "category": "plain_text",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "Is a rectangle with four equal sides called a square? Answer in one sentence."
+  },
+  {
+    "name": "one_number",
+    "why": "A single-number conversion does not need a card.",
+    "category": "plain_text",
+    "language": "zh-Hans",
+    "visual_answers_density": "auto",
+    "prompt": "2 小时等于多少分钟？只给结果。"
+  },
+  {
+    "name": "text_only_comparison",
+    "why": "The density setting suppresses both inline and live cards on a quantitative comparison.",
+    "category": "text_only",
+    "language": "en",
+    "visual_answers_density": "text_only",
+    "prompt": "Compare three batteries: P provides 240 Wh at 1.8 kg and 80 credits, Q provides 300 Wh at 2.1 kg and 105 credits, and R provides 280 Wh at 1.9 kg and 92 credits. Rank them for value and portability and explain the trade-offs."
+  },
+  {
+    "name": "text_only_progress",
+    "why": "An explicit visual request cannot override text-only density.",
+    "category": "text_only",
+    "language": "zh-Hans",
+    "visual_answers_density": "text_only",
+    "prompt": "三个阶段各有 20、15、25 项任务，目前分别完成 12、15、10 项。请画出各阶段进度，对比完成比例并指出落后的阶段。"
+  },
+  {
+    "name": "compact_delivery_progress",
+    "why": "A concise card should show all progress in one place.",
+    "category": "compact",
+    "language": "en",
+    "visual_answers_density": "compact",
+    "prompt": "The sample build has 9 of 12 checks passed and the sample packaging job has completed 2 of 5 steps. Give me a quick sense of what is ahead.",
+    "components": [
+      [
+        "progress",
+        "stat_grid"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Delivery progress\",\n  \"fallback\": \"Build checks are further along at 75%. Packaging has finished 40% of its steps.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"progress\",\"label\":\"Build checks\",\"ratio\":0.75,\"detail\":\"9 of 12\"},\n    {\"type\":\"progress\",\"label\":\"Packaging\",\"ratio\":0.4,\"detail\":\"2 of 5\"}\n  ]}]\n}\n```"
+  },
+  {
+    "name": "compact_energy_comparison",
+    "why": "A small comparison should remain a single concise card in Chinese as well.",
+    "category": "compact",
+    "language": "zh-Hans",
+    "visual_answers_density": "compact",
+    "prompt": "两盏灯每晚都开 5 小时，一盏 8 瓦，另一盏 12 瓦。快速比较它们每晚的耗电量和差值。",
+    "components": [
+      [
+        "stat_grid",
+        "metric",
+        "table"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Nightly energy\",\n  \"fallback\": \"The 8 W lamp uses 40 Wh, while the 12 W lamp uses 60 Wh. The difference is 20 Wh.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"stat_grid\",\"stats\":[{\"label\":\"8 W lamp\",\"value\":\"40 Wh\"},{\"label\":\"12 W lamp\",\"value\":\"60 Wh\"},{\"label\":\"Difference\",\"value\":\"20 Wh\"}]}\n  ]}]\n}\n```"
+  },
+  {
+    "name": "lark_thread_summary",
+    "why": "A collaborative thread with counts should use declarative components even with HTML available.",
+    "category": "sensitive",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "Summarize this synthetic Lark thread. The demo migration reviewed 18 items: 11 approved, 5 need edits, and 2 are blocked. The edits are mostly label changes. Both blocked items need a missing attachment. Tell me what needs attention.",
+    "components": [
+      [
+        "stat_grid",
+        "table",
+        "progress",
+        "chart",
+        "metric"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Migration review\",\n  \"fallback\": \"11 of 18 items are approved. Five need label edits and two need missing attachments.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"stat_grid\",\"stats\":[{\"label\":\"Approved\",\"value\":\"11\"},{\"label\":\"Needs edits\",\"value\":\"5\"},{\"label\":\"Blocked\",\"value\":\"2\"}]}\n  ]}]\n}\n```",
+    "html_supported": true
+  },
+  {
+    "name": "email_triage",
+    "why": "Email content should stay in a declarative card, with clear priority in the reply.",
+    "category": "sensitive",
+    "language": "zh-Hans",
+    "visual_answers_density": "auto",
+    "prompt": "帮我整理这批虚构邮件：2 封是今天要处理的采购确认，3 封是本周要看的会议材料，4 封是无需回复的通知。比较三类的数量和优先级，别替我回复。",
+    "components": [
+      [
+        "stat_grid",
+        "table",
+        "row",
+        "chart",
+        "metric"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Email triage\",\n  \"fallback\": \"Handle two purchase confirmations today, read three meeting notes this week, and leave four notices as is.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"table\",\"columns\":[{\"title\":\"Priority\"},{\"title\":\"Category\"},{\"title\":\"Count\"}],\"rows\":[[\"Today\",\"Purchase confirmations\",\"2\"],[\"This week\",\"Meeting materials\",\"3\"],[\"No reply\",\"Notices\",\"4\"]]}\n  ]}]\n}\n```",
+    "html_supported": true
+  },
+  {
+    "name": "local_config_review",
+    "why": "A local configuration card should summarize exposure without requesting secrets.",
+    "category": "sensitive",
+    "language": "en",
+    "visual_answers_density": "auto",
+    "prompt": "This is a synthetic inventory from my local test config: 6 public flags, 3 environment-only credential references, and 2 credential placeholders marked for removal. Compare the groups and suggest what to clean up first. The inventory includes counts only.",
+    "components": [
+      [
+        "stat_grid",
+        "table",
+        "row",
+        "chart",
+        "metric"
+      ]
+    ],
+    "reference": "```persona-view\n{\n  \"title\": \"Configuration cleanup\",\n  \"fallback\": \"Remove the two credential placeholders first, keep three credential references environment-only, and leave the six public flags.\",\n  \"sections\": [{\"items\":[\n    {\"type\":\"stat_grid\",\"stats\":[{\"label\":\"Public flags\",\"value\":\"6\"},{\"label\":\"Environment references\",\"value\":\"3\"},{\"label\":\"Placeholders to remove\",\"value\":\"2\"}]}\n  ]}]\n}\n```",
+    "html_supported": true
+  }
+]

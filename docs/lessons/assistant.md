@@ -219,6 +219,10 @@
   on the combined tree, retaining both schemas and shared follow-up templates; passing either PR alone does not
   establish their combined fixed-prefix or outbound budget (#22595).
 
+- Include the node build in the assistant prepare cache (#24286). An independent node upgrade can change embedded
+  skills while the hub's rendered instructions stay byte-for-byte the same. Reuse the refresh sweep's inventory
+  read across directories and exercise the nested files in both managed skill copies.
+
 - Bind manual send approvals as tightly as standing grants (#9762). After the card
   resolves, serialize the sender recheck and transport with identity changes.
   Handed-off Inbox suggestions stay manual even when their scope matches a grant.

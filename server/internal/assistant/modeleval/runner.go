@@ -89,6 +89,25 @@ func (u Usage) Add(v Usage) Usage {
 // until it stops calling tools or after 12 model calls. It returns every tool call in order. The system prompt and the
 // tool list are marked for prompt caching, as Claude Code does, so repeated runs pay for them once.
 func Run(cfg ai.Config, system, event string, tools []map[string]any, results map[string]string) ([]Call, Usage, error) {
+	trace, spent, err := runModel(cfg, system, event, tools, func(call Call) string {
+		if result, ok := results[call.Tool]; ok {
+			return result
+		}
+		return `{"ok":true}`
+	})
+	return trace.calls, spent, err
+}
+
+// modelTrace keeps assistant text per Messages API response so an evaluation can inspect inline output and tool
+// arguments from every attempt, including an invalid card the model later corrects.
+type modelTrace struct {
+	calls   []Call
+	replies []string
+	stop    string
+}
+
+func runModel(cfg ai.Config, system, event string, tools []map[string]any, simulate func(Call) string) (modelTrace, Usage, error) {
+	var trace modelTrace
 	var spent Usage
 	key := cfg.APIKey
 	if key == "" {
@@ -99,7 +118,7 @@ func Run(cfg ai.Config, system, event string, tools []map[string]any, results ma
 		}
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return nil, spent, err
+			return trace, spent, err
 		}
 		key = strings.TrimSpace(string(b))
 	}
@@ -113,7 +132,6 @@ func Run(cfg ai.Config, system, event string, tools []map[string]any, results ma
 	cached[len(cached)-1] = last
 	systemBlocks := []textBlock{{Type: "text", Text: system, CacheControl: ephemeral}}
 	messages := []map[string]any{{"role": "user", "content": event}}
-	var calls []Call
 	for range 12 {
 		body := map[string]any{"model": cfg.Model, "max_tokens": 4096, "system": systemBlocks, "tools": cached, "messages": messages}
 		if cfg.ReasoningEffort != "" {
@@ -132,13 +150,13 @@ func Run(cfg ai.Config, system, event string, tools []map[string]any, results ma
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			cancel()
-			return calls, spent, err
+			return trace, spent, err
 		}
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		cancel()
 		if resp.StatusCode != 200 {
-			return calls, spent, fmt.Errorf("status %d: %.300s", resp.StatusCode, raw)
+			return trace, spent, fmt.Errorf("status %d: %.300s", resp.StatusCode, raw)
 		}
 		var reply struct {
 			Content    []map[string]any `json:"content"`
@@ -151,29 +169,34 @@ func Run(cfg ai.Config, system, event string, tools []map[string]any, results ma
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal(raw, &reply); err != nil {
-			return calls, spent, err
+			return trace, spent, err
 		}
 		spent = spent.Add(Usage{1, reply.Usage.Input, reply.Usage.CacheWrite, reply.Usage.CacheRead, reply.Usage.Output})
 		messages = append(messages, map[string]any{"role": "assistant", "content": reply.Content})
 		var outs []toolResult
+		var assistantText []string
 		for _, block := range reply.Content {
+			if block["type"] == "text" {
+				if text, ok := block["text"].(string); ok {
+					assistantText = append(assistantText, text)
+				}
+			}
 			if block["type"] != "tool_use" {
 				continue
 			}
 			name, _ := block["name"].(string)
 			args, _ := block["input"].(map[string]any)
 			id, _ := block["id"].(string)
-			calls = append(calls, Call{Tool: name, Args: args})
-			result, ok := results[name]
-			if !ok {
-				result = `{"ok":true}`
-			}
-			outs = append(outs, toolResult{Type: "tool_result", ToolUseID: id, Content: result})
+			call := Call{Tool: name, Args: args}
+			trace.calls = append(trace.calls, call)
+			outs = append(outs, toolResult{Type: "tool_result", ToolUseID: id, Content: simulate(call)})
 		}
+		trace.replies = append(trace.replies, strings.Join(assistantText, "\n"))
+		trace.stop = reply.StopReason
 		if len(outs) == 0 {
-			return calls, spent, nil
+			return trace, spent, nil
 		}
 		messages = append(messages, map[string]any{"role": "user", "content": outs})
 	}
-	return calls, spent, nil
+	return trace, spent, nil
 }

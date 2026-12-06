@@ -8,47 +8,47 @@ import (
 	"testing"
 )
 
-// The CLAUDE.md of the assistant and of the health space are written on the assistant's machine right after the hub
-// starts, again only when what they say changes, and not while the machine is offline (refreshInstructions).
 func TestRefreshInstructions(t *testing.T) {
-	ctx := context.Background()
 	f := healthHub()
-	f.devices[0].Online = true
 	s := newTestService(t, f)
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-
-	s.refreshInstructions(ctx)
-	if len(f.prepared) != 2 || f.prepared[0]["dir"] != s.assistantRel() || f.prepared[1]["dir"] != s.healthRel() {
-		t.Fatalf("after start: %v", f.prepared)
+	main, health := s.assistantRel(), s.healthRel()
+	refresh := func(online bool, version string, want ...string) {
+		t.Helper()
+		f.mu.Lock()
+		f.devices[0].Online, f.devices[0].Version = online, version
+		f.mu.Unlock()
+		before := len(f.prepared)
+		reads := countDeviceCalls(f, DeviceAll, DeviceDevicesList)
+		s.refreshInstructions(t.Context())
+		var dirs []string
+		for _, params := range f.prepared[before:] {
+			dir, _ := params["dir"].(string)
+			dirs = append(dirs, dir)
+		}
+		if added := countDeviceCalls(f, DeviceAll, DeviceDevicesList) - reads; !slices.Equal(dirs, want) || added != 1 {
+			t.Fatalf("build %q: prepared %v, want %v, with %d inventory reads, want 1", version, dirs, want, added)
+		}
 	}
-	s.refreshInstructions(ctx)
-	if len(f.prepared) != 2 {
-		t.Fatalf("unchanged, written again: %d", len(f.prepared))
+	refresh(false, "")
+	refresh(true, "", main, health)
+	refresh(true, "")
+	for _, version := range []string{"v1", "v2"} { // First reported build, then an independent upgrade.
+		refresh(true, version, main, health)
+		for _, dir := range []string{main, health} {
+			if got := s.prepared["server\x00"+dir].nodeVersion; got != version {
+				t.Errorf("cached build for %s = %q, want %q", dir, got, version)
+			}
+		}
+		refresh(true, version)
 	}
-	// What the machine has is not what this hub renders (an older hub's prompts): only that one is written.
-	s.preparedMu.Lock()
-	s.prepared["server\x00"+s.healthRel()] = preparedState{md: "old prompt"}
-	s.preparedMu.Unlock()
-	s.refreshInstructions(ctx)
-	if len(f.prepared) != 3 || f.prepared[2]["dir"] != s.healthRel() {
-		t.Fatalf("changed: %v", f.prepared[2:])
+	s.prepared["server\x00"+health] = preparedState{md: "old prompt", nodeVersion: "v2"}
+	refresh(true, "v2", health)
+	before := len(f.prepared)
+	if _, err := s.prepare(t.Context(), "server"); err != nil || len(f.prepared) != before+1 {
+		t.Fatalf("conversation prepare: %v, wrote %d directories", err, len(f.prepared)-before)
 	}
-	// A conversation started in between writes it too and counts as written.
-	if _, err := s.prepare(ctx, "server"); err != nil {
-		t.Fatal(err)
-	}
-	s.refreshInstructions(ctx)
-	if len(f.prepared) != 4 {
-		t.Fatalf("after prepare: %d", len(f.prepared))
-	}
-
-	off := healthHub() // Online false
-	s = newTestService(t, off)
-	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	s.refreshInstructions(ctx)
-	if len(off.prepared) != 0 {
-		t.Fatalf("offline machine: %v", off.prepared)
-	}
+	refresh(true, "v2")
 }
 
 // The assistant's own space asks for the extensions' instructions with the digest of the hub's own part, so their data
