@@ -28,6 +28,28 @@ const maxTitleBody = 4 << 10
 // maxPhoneDays is the longest days GET /api/v1/recordings says: phones take 1–365 there (#16412).
 const maxPhoneDays = 365
 
+// backgroundFromRequest runs fn after a request returns. Request cancellation does not interrupt it, but module shutdown
+// does, and Recordings.Wait does not return until it ends. A second tracked goroutine propagates module cancellation and
+// also ends when fn completes, so neither the worker nor its cancellation watcher can escape the shutdown barrier.
+func (s *Recordings) backgroundFromRequest(request context.Context, fn func(context.Context)) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(request))
+	runCtx := s.runCtx()
+	s.hubTr.wg.Add(2)
+	go func() {
+		defer s.hubTr.wg.Done()
+		defer cancel()
+		fn(ctx)
+	}()
+	go func() {
+		defer s.hubTr.wg.Done()
+		select {
+		case <-runCtx.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+}
+
 func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
 	s.handle("PUT /api/v1/recordings/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var u recordingwire.RecordingUpload
@@ -135,7 +157,7 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 			return
 		}
 		if deleted { // its room goes with it (meeting_room.go); the retention pass asks again if the node is away
-			go s.meetingRoomsSweep(context.WithoutCancel(r.Context()), e)
+			s.backgroundFromRequest(r.Context(), func(ctx context.Context) { s.meetingRoomsSweep(ctx, e) })
 			s.hubStop(r.PathValue("id"), codeRecordingDeleted) // its audio socket and job (meeting_transcribe.go)
 		}
 		apierr.WriteJSON(w, map[string]any{"deleted": deleted})

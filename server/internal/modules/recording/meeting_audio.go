@@ -90,7 +90,7 @@ func (s *Recordings) audioSocket(w http.ResponseWriter, r *http.Request) {
 	defer s.hubTr.wg.Done()
 	var helpers sync.WaitGroup // the socket's own goroutines, ended before it returns
 	defer helpers.Wait()
-	p := newPhoneSocket(c)
+	p := newPhoneSocket(s.runCtx(), c, &s.hubTr.wg)
 	defer p.wait()
 	id := r.PathValue("id")
 	aw, err := writersOf(e).AudioOpen(id)
@@ -121,21 +121,23 @@ func (s *Recordings) audioSocket(w http.ResponseWriter, r *http.Request) {
 	helpers.Add(1)
 	go func() {
 		defer helpers.Done()
-		p.keepAlive(heard, s.tm().audioPingEvery)
+		p.keepAlive(heard, s.tm().audioPingEvery, &helpers)
 	}()
 
-	// start, within audioStartWait; no audio before ready.
+	// start, within audioStartWait; no audio before ready. The timer callback is one of the socket's helpers, and every
+	// exit stops it or waits for it before the socket returns.
 	var start phoneFrame
-	timer := time.AfterFunc(s.tm().audioStartWait, func() { p.fail(codeBadFrame) })
+	stopStart := trackedAfterFunc(&helpers, s.tm().audioStartWait, func() { p.fail(codeBadFrame) })
+	defer stopStart()
 	for {
 		typ, raw, err := c.Read(ctx)
 		if err != nil {
-			timer.Stop()
+			stopStart()
 			return
 		}
 		note()
 		if typ != websocket.MessageText || len(raw) > maxAudioText || json.Unmarshal(raw, &start) != nil {
-			timer.Stop()
+			stopStart()
 			p.fail(codeBadFrame)
 			return
 		}
@@ -143,7 +145,7 @@ func (s *Recordings) audioSocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if !timer.Stop() {
+	if !stopStart() {
 		return // too late: refused
 	}
 	var tl *recordingwire.Timeline
@@ -368,6 +370,9 @@ func audioWriteCode(err error) string {
 // the last one; a phone that does not keep up is closed (it reads what it missed with GET …/live?from=).
 type phoneSocket struct {
 	c      *websocket.Conn
+	ctx    context.Context // the module's run, ended by the writer when this socket ends
+	cancel context.CancelFunc
+	ping   func(context.Context) error
 	out    chan phoneOut
 	done   chan struct{} // closed once the writer ended (the socket is closed)
 	mu     sync.Mutex
@@ -381,20 +386,26 @@ type phoneOut struct {
 	status websocket.StatusCode
 }
 
-func newPhoneSocket(c *websocket.Conn) *phoneSocket {
-	p := &phoneSocket{c: c, out: make(chan phoneOut, audioSendQueue), done: make(chan struct{})}
-	go p.writeLoop()
+func newPhoneSocket(ctx context.Context, c *websocket.Conn, wg *sync.WaitGroup) *phoneSocket {
+	ctx, cancel := context.WithCancel(ctx)
+	p := &phoneSocket{c: c, ctx: ctx, cancel: cancel, ping: c.Ping, out: make(chan phoneOut, audioSendQueue), done: make(chan struct{})}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		p.writeLoop()
+	}()
 	return p
 }
 
 func (p *phoneSocket) writeLoop() {
 	defer close(p.done)
+	defer p.cancel()
 	for out := range p.out {
 		if out.close {
 			_ = p.c.Close(out.status, "")
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), transcribejob.WriteWait)
+		ctx, cancel := context.WithTimeout(p.ctx, transcribejob.WriteWait)
 		err := p.c.Write(ctx, websocket.MessageText, out.frame)
 		cancel()
 		if err != nil {
@@ -464,12 +475,14 @@ func (p *phoneSocket) wait() {
 
 // keepAlive pings the phone every audioPingEvery and closes a socket that sent nothing, not even a ping or a pong,
 // for audioSilentMost.
-func (p *phoneSocket) keepAlive(heard *atomic.Int64, ping time.Duration) {
+func (p *phoneSocket) keepAlive(heard *atomic.Int64, ping time.Duration, helpers *sync.WaitGroup) {
 	t := time.NewTicker(min(ping, audioSilentMost/2))
 	defer t.Stop()
 	for {
 		select {
 		case <-p.done:
+			return
+		case <-p.ctx.Done():
 			return
 		case <-t.C:
 		}
@@ -478,10 +491,12 @@ func (p *phoneSocket) keepAlive(heard *atomic.Int64, ping time.Duration) {
 			return
 		}
 		wait := ping
+		helpers.Add(1)
 		go func() { // the pong is read by the socket's reader
-			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			defer helpers.Done()
+			ctx, cancel := context.WithTimeout(p.ctx, wait)
 			defer cancel()
-			_ = p.c.Ping(ctx)
+			_ = p.ping(ctx)
 		}()
 	}
 }
