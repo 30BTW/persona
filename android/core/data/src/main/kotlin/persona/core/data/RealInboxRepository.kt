@@ -921,16 +921,18 @@ class RealInboxRepository(
     override suspend fun actOnSuggestion(request: SuggestionRequest): SuggestionOutcome {
         val transport = requireTransport()
         val old = recordOf(request.itemId)
+        val requestHubId = old?.hubItemId ?: InboxItemKey.hubId(request.itemId)
         val effectiveSender = if (request.action == SuggestionAction.Confirm) request.selectedSender else null
         val (item, outcome) = try {
             asItem(old) {
-                val id = old?.hubItemId ?: request.itemId
                 if (effectiveSender.isNullOrBlank()) {
-                    transport.suggestion(id, request.version, request.action.wire, request.text, request.clientId)
+                    transport.suggestion(requestHubId, request.version, request.action.wire, request.text, request.clientId)
                 } else {
-                    transport.suggestion(id, request.version, request.action.wire, request.text, request.clientId, effectiveSender)
+                    transport.suggestion(requestHubId, request.version, request.action.wire, request.text, request.clientId, effectiveSender)
                 }
             } to SuggestionOutcome.Done
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: InboxSuggestionStale) {
             e.item to SuggestionOutcome.Stale
         } catch (e: Exception) {
@@ -944,17 +946,70 @@ class RealInboxRepository(
             ) {
                 invalidateInboxSenders(request.itemId)
             }
+            if (owns(transport)) {
+                embeddedSuggestionItem(coded?.rawBody)?.let { embedded ->
+                    try {
+                        applySuggestionItem(transport, request, old, requestHubId, embedded)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A malformed embedded item must never mask the refusal itself.
+                    }
+                }
+            }
             throw e
         }
         if (!owns(transport)) throw CancellationException("Pairing changed")
         // The hub answers with the item as it now is (a new suggestion, Waiting for reply, or filed): the page redraws from it.
-        (item?.obj("item") ?: item)?.takeIf { it.optional("id") == (old?.hubItemId ?: request.itemId) }?.let { data ->
-            refreshLock.withLock {
-                versions[request.itemId] = data.obj("agent")?.toString().orEmpty()
-                replaceRecord(record(data, transport, old))
+        applySuggestionItem(transport, request, old, requestHubId, item?.obj("item") ?: item)
+        return outcome
+    }
+
+    private fun embeddedSuggestionItem(body: String?): JsonObject? {
+        val raw = body?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return runCatching { (JsonCodec.parseToJsonElement(raw) as? JsonObject)?.get("item") as? JsonObject }.getOrNull()
+    }
+
+    private suspend fun applySuggestionItem(
+        transport: InboxAssistantTransport,
+        request: SuggestionRequest,
+        old: InboxRecord?,
+        expectedHubId: String,
+        data: JsonObject?,
+    ) {
+        if (data == null || !owns(transport)) return
+        val dataId = (data["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (expectedHubId.isBlank() || dataId.isNullOrBlank() || dataId != expectedHubId) return
+        if (data.containsKey("manager") && data["manager"] != JsonNull) {
+            val managerPrimitive = data["manager"] as? JsonPrimitive
+            if (managerPrimitive == null || !managerPrimitive.isString) return
+            val rawManager = managerPrimitive.content
+            if (rawManager.isNotEmpty() && rawManager.isBlank()) return
+            val incomingManager = rawManager.trim().takeIf { it.isNotEmpty() }
+            if (incomingManager != null) {
+                val expectedManager = (old?.manager ?: InboxItemKey.managerOf(request.itemId))
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: AssistantManagerChoice.current.value.defaultId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+                if (incomingManager != expectedManager) return
             }
         }
-        return outcome
+        refreshLock.withLock {
+            if (!owns(transport)) return
+            val base = if (old != null) {
+                current.value.records.firstOrNull { it.item.id == old.item.id } ?: old
+            } else {
+                current.value.records.firstOrNull { it.item.id == request.itemId } ?: pagedBackRecord(request.itemId)
+            }
+            val ownerManager = base?.manager ?: InboxItemKey.managerOf(request.itemId)
+            val targetAppId = base?.item?.id ?: InboxItemKey.appId(expectedHubId, ownerManager)
+            val updated = record(data, transport, base)
+            val normalized = updated.copy(
+                item = updated.item.copy(id = targetAppId),
+                manager = updated.manager ?: ownerManager,
+            )
+            versions[normalized.item.id] = data.obj("agent")?.toString().orEmpty()
+            replaceRecord(normalized)
+        }
     }
 
     override suspend fun inboxLine(item: InboxRecord): InboxLineage? {

@@ -72,6 +72,7 @@ import persona.core.contracts.api.TerminalSize
 import persona.core.contracts.api.UsageDay
 import persona.core.demo.DemoHub
 import persona.core.demo.fromAssets
+import persona.core.domain.ServerWordedRefusalCodes
 import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerBuilder
 import persona.core.domain.answer.AnswerContext
@@ -3775,13 +3776,33 @@ class SpatialAppController(
                 return formatCoreText(coreFailure.text, effective)
             }
             val failure = HubFailure.from(error)
+            failure.userMessage?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
             if (OutboundSenderRules.isPermissionSenderError(failure.status, failure.code, failure.message)) {
                 return "hub_err_sender_invalid"
             }
             if (OutboundSenderRules.isPermissionEditedTextError(failure.status, failure.code, failure.message)) {
                 return "hub_err_edited_text_invalid"
             }
-            failure.userMessage?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+            val authOrTransportBoundary = failure.kind in setOf(
+                HubError.PairingExpired, HubError.HubMismatch, HubError.CertificateMismatch,
+                HubError.Incompatible, HubError.TlsRequired, HubError.LocalNetworkPermission,
+                HubError.AccessRequired, HubError.AccessRejected,
+            )
+            if (!authOrTransportBoundary) {
+                if (failure.delivered == "unknown" || failure.code == "assistant_in_doubt") {
+                    return "hub_err_unknown"
+                }
+                if (failure.code == "node_unreachable") {
+                    return "hub_err_computer_offline"
+                }
+                if (failure.code == "node_reconnecting") {
+                    return "hub_err_computer_reconnecting"
+                }
+                val status = failure.status
+                if (status != null && status !in 500..599 && failure.code in ServerWordedRefusalCodes && failure.delivered != "yes") {
+                    failure.message.trim().takeIf { it.isNotEmpty() && !it.startsWith("HTTP ") }?.let { return it }
+                }
+            }
 
             val rawMessage = error.message?.trim().orEmpty()
             val httpStatus = HTTP_STATUS_CODE_REGEX.matchEntire(rawMessage)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -3791,7 +3812,10 @@ class SpatialAppController(
                 httpStatus != null -> HubError.Server
                 else -> failure.kind
             }
-            if (effective == SpatialLocale.EN && effectiveKind == HubError.Server) {
+            val is5xx = (failure.status ?: httpStatus ?: 0) in 500..599
+            if (effective == SpatialLocale.EN && effectiveKind == HubError.Server &&
+                !is5xx && failure.code != "internal" && failure.delivered != "yes"
+            ) {
                 val candidate = failure.detail?.trim()?.takeIf(String::isNotEmpty)
                     ?: failure.message.trim().takeIf(String::isNotEmpty)
                 if (candidate != null && isCleanHumanErrorMessage(candidate)) {

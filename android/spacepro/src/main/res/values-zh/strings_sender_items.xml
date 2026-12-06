@@ -21,6 +21,9 @@
 
     <string name="spacepro_err_sender_invalid">所选发送身份已失效或不可用，请重新选择后再试。</string>
     <string name="spacepro_err_edited_text_invalid">编辑后的正文未通过校验，请检查后重新允许。</string>
+    <string name="spacepro_err_hub_unknown">操作结果待确认，请回到会话核对。</string>
+    <string name="spacepro_err_hub_computer_offline">你的电脑现在不在线，可能睡着了或 Persona Link 没开。</string>
+    <string name="spacepro_err_hub_computer_reconnecting">和这台电脑的连接刚断开，正在重连，这次请求还没有发出。请稍等几秒再试。</string>
 
     <string name="spacepro_items_error_timeout">历史消息加载超时，聊天记录未丢失。</string>
     <string name="spacepro_items_error_failed">历史消息加载失败，聊天记录未丢失。</string>

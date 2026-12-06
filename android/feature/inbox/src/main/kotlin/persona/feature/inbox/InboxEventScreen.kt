@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import persona.core.contracts.InboxSuggestion
 import persona.core.designsystem.*
@@ -78,11 +79,32 @@ fun InboxEventScreen(
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var markingDone by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember(route.itemId) { mutableStateOf<String?>(null) }
+    var errorSuggestionVersion by remember(route.itemId) { mutableStateOf<Long?>(null) }
+    var errorHandOffPhase by remember(route.itemId) { mutableStateOf<HandOffBarPhase?>(null) }
     var stale by rememberSaveable(route.itemId) { mutableStateOf(false) }
+    val currentItemId by rememberUpdatedState(route.itemId)
     var lineageRevision by remember(route.itemId) { mutableIntStateOf(0) }
     val open = LocalLarkLinkOpener.current
     val handOff = rememberInboxHandOffBarModel(repository, route.itemId)
+    val handOffPhase = handOff?.state?.collectAsStateWithLifecycle()?.value?.phase
+    fun setError(message: String?) {
+        error = message
+        errorSuggestionVersion = if (message == null) null
+            else (repository.snapshot.value.records.inboxRecord(route.itemId) ?: record)?.event?.suggestion?.version
+        errorHandOffPhase = if (message == null) null else handOff?.state?.value?.phase ?: handOffPhase
+    }
+    val currentSuggestionVersion = record?.event?.suggestion?.version
+    LaunchedEffect(route.itemId, currentSuggestionVersion, handOffPhase) {
+        if (error == null) return@LaunchedEffect
+        val newSuggestionArrived = currentSuggestionVersion != null && currentSuggestionVersion != errorSuggestionVersion
+        val handOffTriggered = handOffPhase != null && handOffPhase != errorHandOffPhase && handOffPhase !is HandOffBarPhase.Idle
+        if (newSuggestionArrived || handOffTriggered) {
+            error = null
+            errorSuggestionVersion = null
+            errorHandOffPhase = null
+        }
+    }
     val composers = rememberReplyComposers(repository)
     var drafting by rememberSaveable(route.itemId) { mutableStateOf(false) }
     val mailAccess = LocalMailAccess.current
@@ -113,7 +135,12 @@ fun InboxEventScreen(
         }
     }
     val sayAction: (@Composable () -> Unit)? = record?.takeIf { !it.item.isDone && it.event.suggestion == null }?.let { current ->
-        { InboxSayAction(repository, current, oldMark, onStale = { stale = it }) }
+        val capturedRouteId = route.itemId
+        { InboxSayAction(repository, current, oldMark,
+            onStale = { if (currentItemId == capturedRouteId) stale = it },
+            actionScope = scope,
+            onError = { if (currentItemId == capturedRouteId) setError(it) },
+            isRouteActive = { currentItemId == capturedRouteId }) }
     }
     val stateActions: (@Composable () -> Unit)? = if (sayAction == null) processingAction else ({
         FlowRow {
@@ -141,6 +168,7 @@ fun InboxEventScreen(
                 refreshing = true
                 try {
                     repository.refreshNow()
+                    setError(null)
                     if (record == null) lookupAttempt++
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { } finally { refreshing = false }
             }
@@ -149,10 +177,11 @@ fun InboxEventScreen(
             if (record != null) JIconButton(PhIcons.CheckCircle, stringResource(if (record.item.isDone) R.string.inbox_move_back else R.string.inbox_done),
                 enabled = !markingDone, onClick = {
                     markingDone = true
+                    val capturedRouteId = route.itemId
                     scope.launch {
-                        try { repository.setDone(record.item.id, !record.item.isDone); error = null; navigator.back() }
+                        try { repository.setDone(record.item.id, !record.item.isDone); if (currentItemId == capturedRouteId) setError(null); navigator.back() }
                         catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { if (feedback?.failure(e, operation = true) != true) error = res.getString(R.string.inbox_failed_retry) }
+                        catch (e: Exception) { if (currentItemId == capturedRouteId && feedback?.failure(e, operation = true) != true) setError(res.getString(R.string.inbox_failed_retry)) }
                         finally { markingDone = false }
                     }
                 })
@@ -164,8 +193,8 @@ fun InboxEventScreen(
                 model = handOff,
                 // A completed item opened from history can still be handed off; live Done rows stay read-only.
                 enabled = !record.item.isDone || listedRecord == null,
-                onDraftReply = if (draftComposer != null) ({ drafting = true }) else null,
-                onOpen = ::openHandOff,
+                onDraftReply = if (draftComposer != null) ({ setError(null); drafting = true }) else null,
+                onOpen = { destination -> setError(null); openHandOff(destination) },
             )
         }),
     ) {
@@ -215,11 +244,15 @@ fun InboxEventScreen(
         if (stale && !record.item.isDone) item("event-stale") {
             JNotice(stringResource(R.string.inbox_suggestion_stale), Modifier.padding(bottom = Tokens.Space.s), icon = PhIcons.ArrowsClockwise)
         }
-        if (suggestion != null && !record.item.isDone) item("event-suggestion:${suggestion.version}") {
+        if (suggestion != null && !record.item.isDone) item("event-suggestion:${record.item.id}:${suggestion.version}") {
+            val capturedRouteId = route.itemId
             SuggestionCard(repository, record.item.id, suggestion, Modifier.padding(bottom = Tokens.Space.s),
                 needsYou = record.item.needsYou,
                 eligibleForSenders = record.isEligibleForInboxSenders && suggestion.kind == "reply",
-                onStale = { stale = it })
+                onStale = { if (currentItemId == capturedRouteId) stale = it },
+                actionScope = scope,
+                onError = { if (currentItemId == capturedRouteId) setError(it) },
+                isRouteActive = { currentItemId == capturedRouteId })
         }
         error?.let { message -> item("event-error") { StatusText(message, isError = true) } }
         record.event.recap?.let { recap ->
@@ -246,7 +279,7 @@ fun InboxEventScreen(
         item("event-end") { Spacer(Modifier.padding(top = Tokens.Space.xxl)) }
     }
     if (drafting && record != null && draftComposer != null) {
-        InboxDraftSheet(repository, record, draftComposer, navigator, onDismiss = { drafting = false })
+        InboxDraftSheet(repository, record, draftComposer, navigator, onDismiss = { drafting = false; setError(null) })
     }
 }
 
@@ -388,44 +421,65 @@ internal fun SuggestionCard(repository: InboxRepository, itemId: String, suggest
     eligibleForSenders: Boolean = false,
     /** True when the answer found a newer suggestion (the page says "Suggestion updated"), false when the user answers again. */
     onStale: (Boolean) -> Unit = {},
+    /** Host scope that outlives this card so error feedback still runs when an error payload clears or files the item. */
+    actionScope: CoroutineScope = rememberCoroutineScope(),
+    /** Optional page-level error slot shown even after the card unmounts (e.g. `502 assistant_in_doubt` or `409 inbox_item_done`). */
+    onError: ((String?) -> Unit)? = null,
+    /** False once the host screen has switched to a different item (e.g. Tablet detail switch), suppressing stale UI/toast side effects. */
+    isRouteActive: () -> Boolean = { true },
 ) {
     val palette = PersonaTheme.palette
     val feedback = LocalAppFeedback.current
     val res = LocalResources.current
-    val scope = rememberCoroutineScope()
     val buttons = suggestionButtons(suggestion)
     val senders = rememberInboxSenders(repository, itemId, suggestion.version, enabled = eligibleForSenders)
     val senderSelection = senders.selection
-    var busy by remember(suggestion.version) { mutableStateOf<SuggestionAction?>(null) }
-    var editing by rememberSaveable(suggestion.version) { mutableStateOf(false) }
-    var notice by remember(suggestion.version) { mutableStateOf<String?>(null) }
-    var last by remember(suggestion.version) { mutableStateOf<SuggestionRequest?>(null) }
+    var busy by remember(itemId, suggestion.version) { mutableStateOf<SuggestionAction?>(null) }
+    var editing by rememberSaveable(itemId, suggestion.version) { mutableStateOf(false) }
+    var notice by remember(itemId, suggestion.version) { mutableStateOf<String?>(null) }
+    var last by remember(itemId, suggestion.version) { mutableStateOf<SuggestionRequest?>(null) }
     fun act(action: SuggestionAction, text: String?) {
         if (busy != null) return
         if (action == SuggestionAction.Confirm && !senderSelection.canSend) return
         val chosenSender = if (action == SuggestionAction.Confirm && senderSelection.hasOptions) senderSelection.effectiveKey else null
-        val request = last?.takeIf { it.action == action && it.text == text && it.selectedSender == chosenSender }
-            ?: SuggestionRequest(itemId, suggestion.version, action, text, selectedSender = chosenSender)
+        val request = last?.takeIf {
+            it.itemId == itemId && it.version == suggestion.version &&
+                it.action == action && it.text == text && it.selectedSender == chosenSender
+        } ?: SuggestionRequest(itemId, suggestion.version, action, text, selectedSender = chosenSender)
         last = request
         busy = action
+        notice = null
+        onError?.invoke(null)
         onStale(false)
-        scope.launch {
+        actionScope.launch {
             try {
                 val outcome = repository.actOnSuggestion(request)
+                if (!isRouteActive()) return@launch
                 editing = false
                 notice = null
+                onError?.invoke(null)
                 onStale(outcome == SuggestionOutcome.Stale)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                if (!isRouteActive()) return@launch
+                val latest = repository.snapshot.value.records.inboxRecord(itemId)
+                val cardGone = latest != null && (latest.item.isDone || latest.event.suggestion?.version != suggestion.version)
+                if (cardGone) editing = false
                 if (action == SuggestionAction.Confirm && isInboxSenderInvalidation(e, chosenSender != null)) {
                     last = null
                     senders.refreshAfterInvalidation()
-                    notice = res.getString(R.string.inbox_sender_refreshed_notice)
-                } else if (feedback?.failure(e, operation = true) != true) {
-                    notice = res.getString(R.string.inbox_failed_retry)
+                    val refreshed = res.getString(R.string.inbox_sender_refreshed_notice)
+                    if (cardGone && onError != null) onError(refreshed) else notice = refreshed
+                } else {
+                    val handled = feedback?.failure(e, operation = true) == true
+                    if (cardGone || !handled) {
+                        val message = operationFeedback(e).text.resolve(res)
+                        if (cardGone && onError != null) onError(message)
+                        else if (!handled) notice = message
+                    }
                 }
             }
-            finally { busy = null }
+            finally { if (isRouteActive()) busy = null }
         }
     }
     JCard(modifier, status = if (needsYou) Status.NeedsYou else null) {
@@ -448,36 +502,39 @@ internal fun SuggestionCard(repository: InboxRepository, itemId: String, suggest
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             JButton(stringResource(buttons.confirm), { act(SuggestionAction.Confirm, null) }, Modifier.weight(1f), size = JButtonSize.Small,
                 enabled = busy == null && senderSelection.canSend, loading = busy == SuggestionAction.Confirm)
-            if (buttons.editable) JButton(stringResource(R.string.inbox_suggestion_edit), { editing = true }, Modifier.weight(1f),
+            if (buttons.editable) JButton(stringResource(R.string.inbox_suggestion_edit), { notice = null; editing = true }, Modifier.weight(1f),
                 kind = JButtonKind.Secondary, size = JButtonSize.Small, enabled = busy == null)
             JButton(stringResource(R.string.inbox_suggestion_reject), { act(SuggestionAction.Reject, null) }, Modifier.weight(1f),
                 kind = JButtonKind.Quiet, size = JButtonSize.Small, enabled = busy == null, loading = busy == SuggestionAction.Reject)
         }
     }
-    if (editing) SuggestionEditor(suggestion, buttons, senders, busy,
+    if (editing) SuggestionEditor(itemId, suggestion, buttons, senders, busy, notice = notice,
         onConfirm = { text -> act(SuggestionAction.Confirm, confirmText(suggestion, text)) },
         onInstruct = { words -> act(SuggestionAction.Instruct, words.trim()) },
-        onDismiss = { if (busy == null) editing = false })
+        onDismiss = { if (busy == null) { editing = false; notice = null } })
 }
 
 /** Edit: the suggestion's text to change and confirm, or "Say something" to tell the processing conversation instead. */
 @Composable
 private fun SuggestionEditor(
+    itemId: String,
     suggestion: InboxSuggestion,
     buttons: SuggestionButtons,
     senders: OutboundSenderPickerState,
     busy: SuggestionAction?,
+    notice: String? = null,
     onConfirm: (String) -> Unit,
     onInstruct: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var text by rememberSaveable(suggestion.version) { mutableStateOf(suggestion.text) }
-    var words by rememberSaveable(suggestion.version) { mutableStateOf("") }
+    var text by rememberSaveable(itemId, suggestion.version) { mutableStateOf(suggestion.text) }
+    var words by rememberSaveable(itemId, suggestion.version) { mutableStateOf("") }
     val senderSelection = senders.selection
     JSheet(onDismiss = onDismiss, title = stringResource(R.string.inbox_suggestion_editor_title), dismissible = busy == null, scrollable = true) {
         Column(Modifier.fillMaxWidth().imePadding(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             if (senderSelection.hasOptions || senderSelection.loading) OutboundSenderPicker(senders, enabled = busy == null)
             JTextField(text, { text = it }, Modifier.fillMaxWidth(), label = stringResource(suggestionKindLabel(suggestion)), minLines = 3, maxLines = 10)
+            notice?.let { JNotice(it, status = Status.NeedsYou) }
             JButton(stringResource(buttons.confirm), { onConfirm(text) }, Modifier.fillMaxWidth(), size = JButtonSize.Medium,
                 enabled = busy == null && text.isNotBlank() && senderSelection.canSend, loading = busy == SuggestionAction.Confirm)
             JDivider()

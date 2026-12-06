@@ -758,5 +758,110 @@ class SpaceProCoreLogicTest {
                 "zh-Hans",
             ),
         )
+
+        // Non-5xx server-worded refusal codes pass through localized messages across all locales; 5xx/blank fall back.
+        for ((code, message) in listOf(
+            "busy" to "目标对话正忙，请稍后重试。",
+            "conversation_busy" to "对话正在处理中，请稍后再试。",
+            "compacting" to "会話の圧縮中です。しばらくしてから再試行してください。",
+            "handoff_target_unavailable" to "目标会话已不可用，未转交。",
+        )) {
+            assertEquals(
+                message,
+                SpatialAppController.formatUserFacingError(
+                    HubFailure(HubError.Server, message, status = 409, code = code, delivered = "none"),
+                    "zh-Hans",
+                ),
+            )
+            assertEquals(
+                "hub_err_server",
+                SpatialAppController.formatUserFacingError(
+                    HubFailure(HubError.Server, "raw 5xx diagnostic", status = 502, code = code, delivered = "none"),
+                    "zh-Hans",
+                ),
+            )
+            assertEquals(
+                "hub_err_server",
+                SpatialAppController.formatUserFacingError(
+                    HubFailure(HubError.Server, "   ", status = 409, code = code, delivered = "none"),
+                    "zh-Hans",
+                ),
+            )
+            assertEquals(
+                "Studio is busy",
+                SpatialAppController.formatUserFacingError(
+                    HubFailure(HubError.Server, message, status = 409, code = code, delivered = "none", userMessage = "Studio is busy"),
+                    "zh-Hans",
+                ),
+            )
+        }
+
+        // Dedicated node/delivery codes map cleanly without leaking raw 5xx diagnostics.
+        assertEquals(
+            "hub_err_computer_offline",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "rpc: closed", status = 503, code = "node_unreachable", delivered = "none"),
+                "zh-Hans",
+            ),
+        )
+        assertEquals(
+            "hub_err_computer_reconnecting",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "reconnecting", status = 503, code = "node_reconnecting", delivered = "none"),
+                "zh-Hans",
+            ),
+        )
+        assertEquals(
+            "hub_err_unknown",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "rpc: timeout", status = 502, code = "assistant_in_doubt", delivered = "unknown"),
+                "en",
+            ),
+        )
+        // assistant_in_doubt with omitted delivered still maps to hub_err_unknown.
+        assertEquals(
+            "hub_err_unknown",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "rpc: uncertain", status = 502, code = "assistant_in_doubt", delivered = null),
+                "en",
+            ),
+        )
+        // 409 busy with delivered == "unknown" prioritizes delivery uncertainty over server message.
+        assertEquals(
+            "hub_err_unknown",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "Conversation is busy", status = 409, code = "busy", delivered = "unknown"),
+                "en",
+            ),
+        )
+        // English locale must NEVER leak 5xx internal or 5xx busy raw diagnostics.
+        assertEquals(
+            "hub_err_server",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "Database pool exhausted", status = 500, code = "internal", delivered = "none"),
+                "en",
+            ),
+        )
+        assertEquals(
+            "hub_err_server",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "Upstream worker crashed", status = 502, code = "internal", delivered = "none"),
+                "en",
+            ),
+        )
+        assertEquals(
+            "hub_err_server",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.Server, "Node busy diagnostic", status = 502, code = "busy", delivered = "none"),
+                "en",
+            ),
+        )
+        assertEquals(
+            "hub_err_pairing_expired",
+            SpatialAppController.formatUserFacingError(
+                HubFailure(HubError.PairingExpired, "expired", status = 401, code = "pairing_expired", delivered = "unknown"),
+                "zh-Hans",
+            ),
+        )
     }
 }

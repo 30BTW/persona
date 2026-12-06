@@ -48,6 +48,7 @@ class HubFailure(
     override val todoTitle: String? = null,
     override val todoUrl: String? = null,
 ) : IOException(message, cause), persona.core.contracts.api.HubCodedFailure {
+    override val rawBody: String? get() = body
     companion object {
         fun from(error: Throwable): HubFailure {
             if (error is HubFailure) return error

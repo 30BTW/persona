@@ -282,7 +282,7 @@ class HttpInboxAssistantTransport private constructor(
             })
         } catch (e: HubFailure) {
             if (e.status != 409 || e.code != "suggestion_stale") throw e
-            val item = e.body?.let { runCatching { JsonCodec.parseToJsonElement(it).jsonObject["item"] as? JsonObject }.getOrNull() }
+            val item = e.body?.let { runCatching { (JsonCodec.parseToJsonElement(it) as? JsonObject)?.get("item") as? JsonObject }.getOrNull() }
             throw persona.core.contracts.api.InboxSuggestionStale(item)
         }
     }

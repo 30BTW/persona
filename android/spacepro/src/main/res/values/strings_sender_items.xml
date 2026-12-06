@@ -21,6 +21,9 @@
 
     <string name="spacepro_err_sender_invalid">The selected sender is no longer available. Choose another sender and try again.</string>
     <string name="spacepro_err_edited_text_invalid">The edited text couldn\'t be accepted. Check the text and allow again.</string>
+    <string name="spacepro_err_hub_unknown">The result is unconfirmed. Check in the session.</string>
+    <string name="spacepro_err_hub_computer_offline">Your computer is offline. It may be asleep, or Persona Link isn\'t running.</string>
+    <string name="spacepro_err_hub_computer_reconnecting">The connection to this computer just dropped and is reconnecting, so this request wasn\'t sent. Wait a few seconds and try again.</string>
 
     <string name="spacepro_items_error_timeout">Message history timed out. Your chat isn\'t lost.</string>
     <string name="spacepro_items_error_failed">Couldn\'t load message history. Your chat isn\'t lost.</string>

@@ -473,6 +473,9 @@ private fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     "hub_err_transport" -> R.string.spacepro_err_hub_transport
     "hub_err_sender_invalid" -> R.string.spacepro_err_sender_invalid
     "hub_err_edited_text_invalid" -> R.string.spacepro_err_edited_text_invalid
+    "hub_err_unknown" -> R.string.spacepro_err_hub_unknown
+    "hub_err_computer_offline" -> R.string.spacepro_err_hub_computer_offline
+    "hub_err_computer_reconnecting" -> R.string.spacepro_err_hub_computer_reconnecting
     else -> null
 }
 

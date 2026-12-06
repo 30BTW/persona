@@ -133,6 +133,7 @@ interface HubCodedFailure {
     val status: Int?
     val code: String?
     val delivered: String? get() = null
+    val rawBody: String? get() = null
     val todoId: String? get() = null
     val todoTitle: String? get() = null
     val todoUrl: String? get() = null
