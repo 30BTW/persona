@@ -201,7 +201,8 @@ func (n *Node) modelRunClaude(ctx context.Context, p proto.ModelRunParams, dir s
 		b.WriteString(" --effort " + p.Effort)
 	}
 	// disableAllHooks: prevents user/project/Persona lifecycle hooks from executing during a background API run.
-	ours, err := writeTempFile(dir, "settings.json", `{"disableAllHooks":true}`)
+	// verbose:false keeps the output one result object whatever the user's verbose setting is (#24079).
+	ours, err := writeTempFile(dir, "settings.json", `{"disableAllHooks":true,"verbose":false}`)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}

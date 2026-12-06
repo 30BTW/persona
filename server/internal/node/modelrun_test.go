@@ -110,7 +110,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"pong","m
 			t.Errorf("args lack %q: %q", want, args)
 		}
 	}
-	if read("stdin") != "ping" || read("system") != "be brief" || !strings.Contains(read("settings"), `"disableAllHooks":true`) {
+	if read("stdin") != "ping" || read("system") != "be brief" || !strings.Contains(read("settings"), `"disableAllHooks":true`) || !strings.Contains(read("settings"), `"verbose":false`) {
 		t.Errorf("stdin %q, system %q, settings %q", read("stdin"), read("system"), read("settings"))
 	}
 	if cwd := read("cwd"); !strings.Contains(cwd, launcherCheckDir) {

@@ -142,9 +142,10 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		// No hooks: the check is no session of the user's, and Persona's own hooks can hold it past the timeout (#3412;
 		// the model list does the same, launcher_models.go). claudeSettings merges this with what the launcher needs from
 		// --settings: a managed launcher's env (else the user's global settings env, another gateway, would win), an
-		// alias's own --settings (Claude Code reads only the last one).
+		// alias's own --settings (Claude Code reads only the last one). verbose:false keeps the output one result object
+		// whatever the user's verbose setting is: with it on, claude prints an array of every event (#24079).
 		ours := filepath.Join(dir, "check-settings.json")
-		if err := os.WriteFile(ours, []byte(`{"disableAllHooks":true}`), 0o600); err != nil {
+		if err := os.WriteFile(ours, []byte(`{"disableAllHooks":true,"verbose":false}`), 0o600); err != nil {
 			return proto.LauncherCheck{Error: err.Error()}
 		}
 		settings, err := turn.withSettings(n.claudeSettings(ctx, name, ours, dir, turn.profile()...), dir, n.home)
@@ -467,14 +468,19 @@ type claudeOut struct {
 	usage   aiwire.Usage
 }
 
-// claudeResult reads `claude -p --output-format json`'s answer: the last line that holds a JSON object, from its first
+// claudeResult reads `claude -p --output-format json`'s answer: the last line that holds a JSON result, from its first
 // "{" that starts one (an interactive zsh may print banners first, and a shell integration's escape codes on the same
-// line, #3412).
+// line, #3412). With Claude Code's verbose setting on, the answer is instead one line holding a JSON array of every
+// event (init, assistant, rate_limit_event, result, ...): the last "result" element of such an array is the answer
+// (#24079). A line whose array has no usable result element is read as before, object by object.
 func claudeResult(out string) (claudeOut, bool) {
 	// Escape sequences the shell integration leaves around the line (or on it) must not reach the JSON parser.
 	lines := strings.Split(textfmt.StripTerminalEscapes(out), "\n")
 	for l := len(lines) - 1; l >= 0; l-- {
 		line := lines[l]
+		if r, ok := claudeResultArray(line); ok {
+			return r, true
+		}
 		for i := strings.IndexByte(line, '{'); i >= 0; {
 			if r, ok := claudeResultJSON(line[i:]); ok {
 				return r, true
@@ -485,6 +491,33 @@ func claudeResult(out string) (claudeOut, bool) {
 			}
 			i += 1 + next
 		}
+	}
+	return claudeOut{}, false
+}
+
+// claudeResultArray reads the verbose form of the answer: a JSON array of events on line (maybe behind banner text),
+// of which the last "result" event is the answer. The same fields are read as for a single object (claudeResultJSON).
+func claudeResultArray(line string) (claudeOut, bool) {
+	for i := strings.Index(line, "[{"); i >= 0; {
+		var events []json.RawMessage
+		if json.Unmarshal([]byte(strings.TrimSpace(line[i:])), &events) == nil {
+			for e := len(events) - 1; e >= 0; e-- {
+				var head struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(events[e], &head) != nil || head.Type != "result" {
+					continue
+				}
+				if r, ok := claudeResultJSON(string(events[e])); ok {
+					return r, true
+				}
+			}
+		}
+		next := strings.Index(line[i+1:], "[{")
+		if next < 0 {
+			break
+		}
+		i += 1 + next
 	}
 	return claudeOut{}, false
 }

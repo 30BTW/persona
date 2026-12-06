@@ -110,7 +110,7 @@ func TestLauncherCheckAssistantTurnShape(t *testing.T) {
 		t.Fatalf("MCP servers: %+v", mcp.Servers)
 	}
 	settings, err := os.ReadFile(filepath.Join(home, "check-settings"))
-	if err != nil || !strings.Contains(string(settings), `"disableAllHooks":true`) {
+	if err != nil || !strings.Contains(string(settings), `"disableAllHooks":true`) || !strings.Contains(string(settings), `"verbose":false`) {
 		t.Fatalf("settings: %s %v", settings, err)
 	}
 	// A conversation with no profile recorded runs in the one asked for, else Persona's for the launcher.
