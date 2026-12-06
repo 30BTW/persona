@@ -1,6 +1,12 @@
 package persona.core.domain.views
 
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import persona.core.contracts.generated.ExtensionGraphComponent
+import persona.core.contracts.generated.ExtensionGraphEdge
+import persona.core.contracts.generated.ExtensionGraphNode
+import persona.core.contracts.generated.ExtensionGraphStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -161,6 +167,36 @@ class SurfaceStreamReducerTest {
         assertTrue(committed.canExecute(committed.card!!.actions["send"]!!))
         assertNotNull(store.of(conv).views["view_live_1"])
         assertEquals(2L, store.of(conv).views["view_live_1"]!!.version)
+    }
+
+    @Test fun protocolTwoPreservesV15ComponentFieldsAcrossModelPatches() {
+        val surface = ExtensionSurfaceID("surface")
+        val reducer = SurfaceStreamReducer()
+        assertTrue(reducer.apply(ExtensionSurfaceBeginFrame(
+            protocol = 2, surfaceId = surface, seq = 1, uiVersion = 14, fallback = "Two stages",
+            model = ExtensionDataModel(mapOf("show" to JsonPrimitive(false))),
+        )))
+        val edge = ExtensionGraphEdge(from = "begin", to = "finish", label = "Review", tone = "positive")
+        val step = ExtensionGraphStep(title = "Finish", nodes = listOf("finish"))
+        val visible = buildJsonObject { put("\$expr", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("get"), JsonPrimitive("show")))) }
+        assertTrue(reducer.apply(ExtensionSurfacePatchItemFrame(
+            protocol = 2, surfaceId = surface, seq = 2, sectionKey = "main", itemKey = "graph",
+            item = ExtensionGraphComponent(
+                key = "graph", visible = visible, edges = listOf(edge), steps = listOf(step),
+                nodes = listOf(ExtensionGraphNode(id = "begin", title = "Begin"), ExtensionGraphNode(id = "finish", title = "Finish")),
+            ),
+        )))
+        val before = requireNotNull(reducer.snapshot().card)
+        val graph = before.root.sections.single().items.single()
+        assertEquals(visible, graph.visible)
+        assertEquals(edge, graph.edges?.single())
+        assertEquals(step, graph.steps?.single())
+        assertFalse(ViewExpr.evalBoolean(graph.visible, before.model))
+        assertTrue(reducer.apply(ExtensionSurfacePatchModelFrame(
+            protocol = 2, surfaceId = surface, seq = 3, patch = ExtensionDataModel(mapOf("show" to JsonPrimitive(true))),
+        )))
+        val after = requireNotNull(reducer.snapshot().card)
+        assertTrue(ViewExpr.evalBoolean(after.root.sections.single().items.single().visible, after.model))
     }
 
     @Test fun abortFallsBackSafelyAndDecodesServerEventWireEnvelope() {

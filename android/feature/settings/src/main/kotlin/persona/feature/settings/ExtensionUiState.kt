@@ -37,6 +37,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import persona.core.domain.views.ViewExpr
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
@@ -405,7 +408,8 @@ internal object ExtensionViewText {
      * quotes and https links. Pictures become their words, other links their words; HTML is drawn as the text it is
      * (the renderer has no HTML).
      */
-    fun safeMarkdown(text: String): String = SafeMarkdown.sanitize(text.take(20_000), ::isHttps)
+    fun safeMarkdown(text: String, allowLinks: Boolean = true): String =
+        SafeMarkdown.sanitize(text.take(20_000)) { allowLinks && isHttps(it) }
 
     /**
      * AST-based sanitizer using the exact `org.intellij.markdown` GFM parser that `Markdown(...)` renders with:
@@ -864,7 +868,11 @@ internal object ExtensionViewText {
     }
 
     /** Fields aren't drawn on a card (the hub refuses them there too): it opens a page for that. */
-    fun drawableOnCard(item: ExtensionViewItem): Boolean = item.type != "field" && item.type != "table" && item.type != "html" && drawable(item)
+    fun drawableOnCard(item: ExtensionViewItem): Boolean = when (item.type) {
+        "field", "html" -> false
+        "table" -> (item.sortable == true || !item.cellStyles.isNullOrEmpty()) && drawable(item)
+        else -> drawable(item)
+    }
 
     /** How deep pages pushed on each other may go (docs/extensions/extensions.md "Page navigation"). */
     const val MaxDepth = 8
@@ -1006,7 +1014,15 @@ internal data class ExtensionViewState(
     val controls: Map<String, String> = emptyMap(),
     /** The controls whose change is on its way (one request each at a time). */
     val sending: Set<String> = emptySet(),
+    /** Some hosts keep view bindings separate from the wire page. */
+    val visibilityModel: Map<String, JsonElement>? = null,
 ) {
+    val viewModel: Map<String, JsonElement> get() = visibilityModel ?: view?.model.orEmpty()
+    fun isVisible(visible: JsonElement?): Boolean = visible == null || ViewExpr.evalBoolean(visible, viewModel)
+
+    fun visibleItems(section: ExtensionViewSection): List<ExtensionViewItem> =
+        section.items.filter { isVisible(it.visible) }
+
     val busy: Boolean get() = loading || acting != null
 }
 
@@ -1129,6 +1145,11 @@ internal class ExtensionViewModel(
     }
 
     fun edit(name: String, value: String) = mutable.update { it.copy(values = it.values + (name to value)) }
+
+    fun bind(name: String, value: JsonElement) = mutable.update { state ->
+        val view = state.view ?: return@update state
+        state.copy(view = view.copy(model = JsonObject(ViewExpr.applyControlBind(state.viewModel, name, value))))
+    }
 
     /** The latest value waiting for a control whose change is on its way (sent once that one is back). */
     private val queued = HashMap<String, Pair<persona.core.contracts.api.ExtensionRowControl, String>>()

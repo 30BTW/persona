@@ -17,8 +17,8 @@ class ExtensionUIStreamController(
     extension: String,
     contribution: String,
     initialState: String = "",
-    // Native streams draw maps. Scene and graph components use the hub's compatible rows.
-    context: ExtensionUIContext = ExtensionUIContext(uiVersion = persona.core.hub.HttpExtensionManagement.UI_VERSION, platform = "android",
+    // The native stream profile still uses the hub's compatible rows for scenes and graphs.
+    context: ExtensionUIContext = ExtensionUIContext(uiVersion = ExtensionUi.SupportedVersion, platform = "android",
         locale = ClientLanguage.localeTag(), tz = java.util.TimeZone.getDefault().id, unsupported = listOf("scene", "graph"),
         stream = ExtensionUIStreamCapability(protocol = 1, components = NativeExtensionStreamAdapter.Components.toList())),
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,

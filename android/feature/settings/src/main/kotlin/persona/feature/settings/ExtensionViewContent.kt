@@ -37,6 +37,7 @@ import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.views.AssistantOpenTarget
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
 
 // Draws an extension's View (docs/extensions/extensions.md "Declarative UI" "UI slots") with this app's design system: each kind of item as
 // a component of the style in use (charts and number grids from the design system's), tones as role colours. The
@@ -79,6 +80,7 @@ internal class ExtensionViewHandle(
     val picture: suspend (String) -> ByteArray = { throw UnsupportedOperationException("picture") },
     /** UI version 6: a date, time or datetime field was tapped: its picker opens. */
     val pick: (ExtensionViewItem) -> Unit = {},
+    val bind: ((String, JsonElement) -> Unit)? = null,
 )
 
 /**
@@ -150,6 +152,7 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
             pictures = extensionPictureLoader(context.applicationContext, model::picture),
             picture = model::picture,
             pick = { picking = it },
+            bind = model::bind,
         )
     }
     confirmingControl?.let { (control, value) ->
@@ -200,35 +203,43 @@ internal fun LazyListScope.extensionViewItems(key: String, state: ExtensionViewS
     }
     // a split view (UI version 4): a phone has no room beside the code, so the side pane (the file tree) folds into a
     // bar on top that opens in place, and closes once a file is picked
-    val split = view.layout == "split"
-    val side = if (split) view.sections.filter { it.pane == "side" } else emptyList()
-    if (side.isNotEmpty()) item("$key-side") { SidePane(side, state, handle) }
-    // UI version 8: a columns view with room for two columns or more, its cards a row at a time in the page's own list
+    val sections = view.sections.withIndex().filter { state.isVisible(it.value.visible) }
+    val side = if (view.layout == "split") sections.filter { it.value.pane == "side" } else emptyList()
+    if (side.isNotEmpty()) item("$key-side") { SidePane(side.map { it.value }, state, handle) }
+    // UI version 8: lay out only the visible cards while preserving each section's original index.
     if (ExtensionColumns.grid(view, columns)) {
-        val ids = view.sections.indices.map { s -> streamSectionKeys?.get(s) ?: "s$s" }
-        ExtensionColumns.rows(view.sections, columns).forEachIndexed { r, row ->
-            val full = row.size == 1 && view.sections[row[0]].span == "full"
-            item(row.joinToString("|", prefix = "$key-cards|") { ids[it] }) {
+        val visible = sections.map { it.value }
+        fun sectionKey(s: Int) = streamSectionKeys?.get(s) ?: "s$s"
+        ExtensionColumns.rows(visible, columns).forEachIndexed { r, row ->
+            val full = row.size == 1 && visible[row[0]].span == "full"
+            item(row.joinToString("|", prefix = "$key-cards|") { sectionKey(sections[it].index) }) {
                 ExtensionCardRow(row.size, if (full) 1 else columns,
                     Modifier.padding(top = if (r == 0) Tokens.Space.s else Tokens.Space.flush, bottom = Tokens.Space.m)) { index ->
-                    val s = row[index]
+                    val (s, section) = sections[row[index]]
                     val sectionHandle = handle.forNode?.invoke(streamSectionKeys?.get(s).orEmpty()) ?: handle
-                    ExtensionSectionCard(s, view.sections[s], state, handle, sectionHandle, stream = streamSectionKeys != null)
+                    ExtensionSectionCard(s, section, state, handle, sectionHandle, stream = streamSectionKeys != null)
                 }
             }
         }
-    } else view.sections.forEachIndexed { s, section ->
-        if (section in side) return@forEachIndexed
+    } else sections.forEachIndexed { position, entry ->
+        if (entry in side) return@forEachIndexed
+        val (s, section) = entry
         val sectionKey = streamSectionKeys?.get(s)?.let { "$key-section-$it" } ?: "$key-s$s"
         val title = section.title?.takeIf { it.isNotBlank() }
         // UI version 8: the section's icon and link are drawn with its title; a section with neither, as before
         if ((title != null || ExtensionColumns.head(section)) && showTitles) item("$sectionKey-title") {
             SectionHead(section, state, handle.forNode?.invoke(streamSectionKeys?.get(s).orEmpty()) ?: handle)
         }
-        else if (s > 0) item("$sectionKey-gap") { Spacer(Modifier.padding(top = Tokens.Space.l)) }
-        val items = if (streamSectionKeys != null) section.items else section.items.filter(ExtensionViewText::drawable)
-        // The extension's keys keep a list's place when it is drawn again (a page's "Load more", a search).
-        val keys = if (streamSectionKeys != null) items.map { it.key!! } else ExtensionViewText.itemKeys(items)
+        else if (position > 0) item("$sectionKey-gap") { Spacer(Modifier.padding(top = Tokens.Space.l)) }
+        val drawable = section.items.filter { streamSectionKeys != null || ExtensionViewText.drawable(it) }
+        val keys = if (streamSectionKeys != null) drawable.map { it.key!! } else ExtensionViewText.itemKeys(drawable)
+        val visible = drawable.indices.filter { state.isVisible(drawable[it].visible) }
+        val items = visible.map { drawable[it] }
+        fun rowKey(index: Int): String {
+            val original = visible[index]
+            return keys[original]?.let { if (streamSectionKeys != null) "$key-node-$it" else "$key-s$s-k-$it" }
+                ?: "$key-s$s-i$original"
+        }
         var i = 0
         while (i < items.size) {
             val start = i
@@ -236,7 +247,7 @@ internal fun LazyListScope.extensionViewItems(key: String, state: ExtensionViewS
             val run = items.subList(start, i)
             // UI version 8: a section whose rows go side by side draws a run of them as one block of lines
             if (ExtensionColumns.sideBySide(section) && ExtensionViewText.grouped(run.first())) {
-                val runKey = keys[start]?.let { if (streamSectionKeys != null) "$key-node-$it" else "$key-s$s-k-$it" } ?: "$key-s$s-i$start"
+                val runKey = rowKey(start)
                 item("$runKey-lines") {
                     val moving = Modifier.itemMotion(this, PersonaTheme.reduceMotion, PersonaTheme.motion.standard)
                     SideBySideRows(section, run, state, handle, moving.then(if (start > 0) Modifier.padding(top = Tokens.Space.s) else Modifier))
@@ -244,8 +255,7 @@ internal fun LazyListScope.extensionViewItems(key: String, state: ExtensionViewS
                 continue
             }
             run.forEachIndexed { index, item ->
-                val itemKey = keys[start + index]?.let { if (streamSectionKeys != null) "$key-node-$it" else "$key-s$s-k-$it" }
-                    ?: "$key-s$s-i${start + index}"
+                val itemKey = rowKey(start + index)
                 item(itemKey) {
                     val itemHandle = handle.forNode?.invoke(item.key.orEmpty()) ?: handle
                     // drawn again, a block whose key is new fades in and one that went fades out (#2811)
@@ -460,7 +470,7 @@ internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, 
             }
         }
         "segmented" -> SegmentedItem(item, state, handle, top)
-        "markdown" -> ExtensionMarkdown(item.text.orEmpty(), top.padding(horizontal = rowPadding))
+        "markdown" -> ExtensionMarkdown(item.text.orEmpty(), top.padding(horizontal = rowPadding), allowLinks = !LocalExtensionEvidence.current)
         "table" -> ItemPanel(top) { ExtensionTable(item, Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m), local = handle.nativeLocal) }
         "empty" -> JEmptyState(item.title.orEmpty(), item.detail.orEmpty(), top, icon = item.icon?.takeIf { it.isNotBlank() }?.let(ExtensionIcons::of),
             iconHue = ExtensionViewText.hue(item.iconColor),
@@ -482,15 +492,13 @@ internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, 
         "grid" -> ExtensionGrid(item, state, handle, top)
         "carousel" -> ExtensionCarousel(item, state, handle, top)
         // UI version 10: a card or an in-place reply block shows the same still preview as an overview card.
-        "graph" -> ExtensionGraph(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current)
+        "graph" -> ExtensionGraph(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current,
+            allowFullScreen = !LocalExtensionEvidence.current)
         "map" -> ExtensionMap(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current)
         "scene" -> ExtensionScene(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current)
         // UI version 14: native reactive visual primitives and controls.
-        "cell_strip" -> ExtensionCellStrip(item, top)
-        "matrix_grid" -> ExtensionMatrixGrid(item, top)
-        "diagram" -> ExtensionDiagram(item, top)
-        "formula" -> ExtensionFormula(item, top)
-        "control_bar" -> ExtensionControlBar(item, top)
+        "cell_strip", "matrix_grid", "diagram", "formula", "control_bar" ->
+            ReactiveItem(item, state, handle, top)
     }
 }
 
@@ -502,6 +510,8 @@ internal val LocalViewHtml = staticCompositionLocalOf<(@Composable (ExtensionVie
 
 /** Graphs, maps and scenes show previews in embedded cards and replies. */
 private val LocalExtensionPreviewCompact = staticCompositionLocalOf { false }
+
+internal val LocalExtensionEvidence = staticCompositionLocalOf { false }
 
 /**
  * A view drawn in place, not in a lazy list (an assistant's ```persona-view in a reply): the same items in the same
@@ -518,13 +528,13 @@ internal fun ExtensionViewColumn(state: ExtensionViewState, handle: ExtensionVie
     CompositionLocalProvider(LocalExtensionPreviewCompact provides true) {
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
             view.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.headline, color = v35?.ink ?: palette.ink) }
-            view.sections.forEach { section ->
+            view.sections.filter { state.isVisible(it.visible) }.forEach { section ->
                 // UI version 8: the section's icon and link beside its title, and its rows side by side where there is room
                 if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
                 else section.title?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = if (intelligent) type.micro else type.caption, color = v35?.ink3 ?: palette.ink2)
                 }
-                val items = section.items.filter(ExtensionViewText::drawable)
+                val items = state.visibleItems(section).filter(ExtensionViewText::drawable)
                 var i = 0
                 while (i < items.size) {
                     val start = i
@@ -572,8 +582,8 @@ internal fun ExtensionCardContent(state: ExtensionViewState, handle: ExtensionVi
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
-        view.sections.forEach { section ->
-            val items = section.items.filter(ExtensionViewText::drawableOnCard)
+        view.sections.filter { state.isVisible(it.visible) }.forEach { section ->
+            val items = state.visibleItems(section).filter(ExtensionViewText::drawableOnCard)
             if (items.isEmpty() && section.footer.isNullOrBlank()) return@forEach
             // UI version 8: the section's icon and link beside its title, and its rows side by side where there is room
             if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
@@ -628,6 +638,7 @@ private fun CardItem(item: ExtensionViewItem, state: ExtensionViewState, handle:
         "stat_grid" -> JStatGrid(ExtensionViewText.stats(item))
         "segmented" -> SegmentedItem(item, state, handle, Modifier)
         "markdown" -> ExtensionMarkdown(item.text.orEmpty())
+        "table" -> ExtensionTable(item, local = handle.nativeLocal)
         "empty" -> Text(item.title.orEmpty(), style = type.callout, color = palette.ink2)
         "loading" -> Row(verticalAlignment = Alignment.CenterVertically) {
             JSpinner()
@@ -642,11 +653,29 @@ private fun CardItem(item: ExtensionViewItem, state: ExtensionViewState, handle:
         "map" -> ExtensionMap(item, state, handle, compact = true)
         "scene" -> ExtensionScene(item, state, handle, compact = true)
         // UI version 14: native reactive visual primitives and controls.
-        "cell_strip" -> ExtensionCellStrip(item, compact = true)
-        "matrix_grid" -> ExtensionMatrixGrid(item, compact = true)
-        "diagram" -> ExtensionDiagram(item, compact = true)
-        "formula" -> ExtensionFormula(item, compact = true)
-        "control_bar" -> ExtensionControlBar(item, compact = true)
+        "cell_strip", "matrix_grid", "diagram", "formula", "control_bar" ->
+            ReactiveItem(item, state, handle, compact = true)
+    }
+}
+
+@Composable
+private fun ReactiveItem(
+    item: ExtensionViewItem,
+    state: ExtensionViewState,
+    handle: ExtensionViewHandle,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val inherited = LocalReactiveViewModel.current
+    val model = handle.bind?.let { ReactiveViewModelState(state.viewModel, it) } ?: inherited
+    CompositionLocalProvider(LocalReactiveViewModel provides model) {
+        when (item.type) {
+            "cell_strip" -> ExtensionCellStrip(item, modifier, compact)
+            "matrix_grid" -> ExtensionMatrixGrid(item, modifier, compact)
+            "diagram" -> ExtensionDiagram(item, modifier, compact)
+            "formula" -> ExtensionFormula(item, modifier, compact)
+            "control_bar" -> ExtensionControlBar(item, modifier, compact)
+        }
     }
 }
 

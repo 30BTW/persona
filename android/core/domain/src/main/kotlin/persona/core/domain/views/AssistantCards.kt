@@ -128,6 +128,9 @@ data class AssistantCard(
     }
 }
 
+/** Evidence attached to a question, without the action scope of an assistant reply card. */
+data class QuestionContextView(val fallback: String, val view: ExtensionView?)
+
 object AssistantCards {
     const val MostBytes = 64 * 1024
     const val MostPages = 8
@@ -139,6 +142,31 @@ object AssistantCards {
     private val DisplayModes = setOf("inline", "side_panel", "fullscreen")
 
     private val pageName = Regex("^[\\p{L}\\p{N}_-]{1,64}$")
+
+    /** Read the question's words even when its optional display payload cannot be drawn. */
+    fun parseQuestionContext(raw: JsonElement?, includeView: Boolean = true): QuestionContextView? {
+        val context = raw as? JsonObject ?: return null
+        val fallback = (context["fallback"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.takeIf { it.isNotBlank() && it.codePointCount(0, it.length) <= ReplyMost } ?: return null
+        if (!includeView) return QuestionContextView(fallback, null)
+        val sections = context["sections"] as? JsonArray ?: return QuestionContextView(fallback, null)
+        val view = JsonObject(context.filterKeys { it == "title" || it == "sections" })
+        // The context contract has literal values only. Never pass a model or an expression into its renderer.
+        val decoded = if (sections.isNotEmpty() && isLiteralEvidence(view)) {
+            runCatching { JsonCodec.decodeFromJsonElement(ExtensionView.serializer(), view) }.getOrNull()
+                ?.takeIf { candidate -> candidate.sections.any { it.items.isNotEmpty() } }
+        } else null
+        return QuestionContextView(fallback, decoded)
+    }
+
+    private fun isLiteralEvidence(node: JsonElement, depth: Int = 0): Boolean {
+        if (depth > 32) return false
+        return when (node) {
+            is JsonObject -> node.none { (key, value) -> key.equals("\$expr", ignoreCase = true) || !isLiteralEvidence(value, depth + 1) }
+            is JsonArray -> node.all { isLiteralEvidence(it, depth + 1) }
+            else -> true
+        }
+    }
 
     /** A ```persona-view block's text as a card, or null (not JSON, not a card, or one the rules refuse). */
     fun parse(raw: String): AssistantCard? {

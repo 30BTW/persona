@@ -24,8 +24,8 @@ items:
         status: shipped
         note: Renders reactive visibility, annotated graph steps, and sortable styled tables. Advertises UI v15 and displays read-only question evidence, with plain-text fallback on Watch.
       android:
-        status: gap
-        note: Generated Kotlin contract is available. Rendering and version advertisement are pending.
+        status: shipped
+        note: Compose renders conditional visibility, graph annotations and steps, sortable styled tables, and read-only question evidence. Android advertises UI v15.
       harmony:
         status: shipped
         note: Advertises UI v15 and renders bound visibility, styled sortable tables, native graphs, and read-only question context.

@@ -507,8 +507,9 @@ internal fun InteractionForm(
                 if (draft.feedback.isNotEmpty()) Text(stringResource(R.string.chat_plan_clear_feedback), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
             }
             "question" -> if (readOnly) {
-                questions.forEach { past ->
+                questions.forEachIndexed { index, past ->
                     ChatLinkText(past.question, style = PersonaTheme.type.body)
+                    if (index == 0) QuestionEvidence(interaction.contextView)
                     past.options.forEach { option ->
                         Text(AnswerBuilder.display(option.label).text, style = PersonaTheme.type.callout)
                         option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }
@@ -519,6 +520,7 @@ internal fun InteractionForm(
                 val tags = listOfNotNull(question.header?.takeIf(String::isNotBlank), stringResource(R.string.chat_question_multi).takeIf { question.multiSelect })
                 if (tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) { tags.forEach { JTag(it) } }
                 ChatLinkText(question.question, style = PersonaTheme.type.body)
+                QuestionEvidence(interaction.contextView)
                 question.options.forEachIndexed { index, option ->
                     val display = AnswerBuilder.display(option.label)
                     val assistantPick = option.label in recommendations.getOrNull(draft.page).orEmpty()

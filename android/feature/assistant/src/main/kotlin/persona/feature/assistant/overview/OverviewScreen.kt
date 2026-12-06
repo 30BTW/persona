@@ -80,8 +80,6 @@ import persona.core.domain.tasks.OverviewUnreadItem
 import persona.core.domain.tasks.overviewGreetingBucket
 import persona.feature.assistant.NeedsYouLine
 import persona.feature.assistant.R
-import persona.feature.assistant.needsYouIcon
-import persona.feature.assistant.needsYouWho
 
 /** Navigation callbacks invoked when tapping items inside [OverviewScreen]. */
 data class OverviewActions(
@@ -404,60 +402,6 @@ private fun LazyListScope.overviewArrangeItems(
                     onMove = { delta -> onMove(item.key, delta) },
                     onToggleVisible = { visible -> onToggleVisible(item.key, visible) },
                     onSpanChange = { span -> onSpanChange(item.key, span) },
-                )
-            }
-        }
-    }
-}
-
-private fun LazyListScope.overviewNeedsYouSection(
-    decisions: List<persona.core.domain.tasks.OverviewDecisionItem>,
-    lines: List<NeedsYouLine>,
-    open: Boolean,
-    onToggle: () -> Unit,
-    actions: OverviewActions,
-) {
-    val total = decisions.size + lines.size
-    if (total == 0) return
-    item(key = "overview-header-needs-you") {
-        JSectionHeader(
-            title = stringResource(R.string.assistant_overview_section_needs_you),
-            modifier = Modifier.testTag("overview-section-header-needs_you"),
-            count = total,
-            status = Status.NeedsYou,
-            countTone = Status.NeedsYou,
-            open = open,
-            onClick = onToggle,
-        ) {
-            JTextButton(stringResource(R.string.assistant_overview_see_all), actions.onOpenTodos)
-        }
-    }
-    if (!open) return
-    decisions.forEach { decision ->
-        item(key = "overview-decision-${decision.todo.id}") {
-            OverviewDecisionCard(
-                decision = decision,
-                onOpenTodo = actions.onOpenTodo,
-                onSubmitOption = actions.onAnswerDecision,
-            )
-        }
-    }
-    lines.forEachIndexed { index, line ->
-        item(key = "overview-need-line-${line.key}") {
-            val palette = PersonaTheme.palette
-            JGroupItem(GroupPosition.of(index, lines.size)) {
-                JRow(
-                    title = needsYouWho(line),
-                    subtitle = line.what.ifBlank { null },
-                    subtitleLines = 1,
-                    onClick = { actions.onOpenNeedsYouLine(line) },
-                    leading = {
-                        JIcon(
-                            needsYouIcon(line),
-                            null,
-                            tint = if (line is NeedsYouLine.Agent) palette.needsYou.dot else palette.ink2,
-                        )
-                    },
                 )
             }
         }

@@ -2,6 +2,7 @@ package persona.core.designsystem
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import persona.core.contracts.api.ExtensionView
 import persona.core.contracts.api.VisualAnswersDensity
 
@@ -33,6 +34,8 @@ class ViewBlocks(
     },
     /** A transcript tool result supplies a read-only view outside the message text. */
     val toolView: @Composable (ExtensionView) -> Unit = {},
+    /** A question supplies evidence with no action, navigation, or data-model scope. */
+    val contextView: (@Composable (ExtensionView, String, Modifier) -> Unit)? = null,
 )
 
 val LocalViewBlocks = staticCompositionLocalOf<ViewBlocks?> { null }

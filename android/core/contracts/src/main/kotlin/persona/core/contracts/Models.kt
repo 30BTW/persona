@@ -1623,6 +1623,8 @@ data class Interaction(
     @SerialName("reviewer_model") val reviewerModel: String? = null,
     @SerialName("review_kind") val reviewKind: ReviewKind? = null,
     @SerialName("review_content_hash") val reviewContentHash: String? = null,
+    /** Optional display evidence for a question. Kept as JSON so invalid evidence cannot discard the question. */
+    @SerialName("context_view") val contextView: JsonElement? = null,
 ) {
     /** True when this card is an independent review card (`persona_session_review`). */
     val isSessionReview: Boolean get() = kind == "question" && toolName == SESSION_REVIEW_TOOL

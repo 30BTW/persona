@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,12 +24,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.contracts.Todo
 import persona.core.designsystem.FeedbackStyle
+import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCard
+import persona.core.designsystem.JSectionHeader
 import persona.core.designsystem.JStatusMark
 import persona.core.designsystem.JTag
+import persona.core.designsystem.JTextButton
 import persona.core.designsystem.LocalAppFeedback
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Status
@@ -36,6 +40,43 @@ import persona.core.designsystem.Tokens
 import persona.core.designsystem.Tone
 import persona.core.domain.tasks.OverviewDecisionItem
 import persona.feature.assistant.R
+import persona.feature.assistant.NeedsYouGroupedRow
+import persona.feature.assistant.NeedsYouLine
+
+internal fun LazyListScope.overviewNeedsYouSection(
+    decisions: List<OverviewDecisionItem>,
+    lines: List<NeedsYouLine>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    actions: OverviewActions,
+) {
+    val total = decisions.size + lines.size
+    if (total == 0) return
+    item(key = "overview-header-needs-you") {
+        JSectionHeader(
+            title = stringResource(R.string.assistant_overview_section_needs_you),
+            modifier = Modifier.testTag("overview-section-header-needs_you"),
+            count = total,
+            status = Status.NeedsYou,
+            countTone = Status.NeedsYou,
+            open = open,
+            onClick = onToggle,
+        ) {
+            JTextButton(stringResource(R.string.assistant_overview_see_all), actions.onOpenTodos)
+        }
+    }
+    if (!open) return
+    decisions.forEach { decision ->
+        item(key = "overview-decision-${decision.todo.id}") {
+            OverviewDecisionCard(decision, actions.onOpenTodo, actions.onAnswerDecision)
+        }
+    }
+    lines.forEachIndexed { index, line ->
+        item(key = "overview-need-line-${line.key}") {
+            NeedsYouGroupedRow(line, GroupPosition.of(index, lines.size), actions.onOpenNeedsYouLine)
+        }
+    }
+}
 
 /** Result of submitting a quick decision option from Overview. */
 enum class OverviewDecisionAnswerResult { Taken, AlreadyHandled }

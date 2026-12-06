@@ -36,10 +36,7 @@ class ExtensionUIStreamControllerTest {
         session.visibility(true,true)
         val open = connection.sent.single().getValue("request").jsonObject
         assertEquals(JsonPrimitive(""),open["state"])
-        // The open frame advertises the client's current native UI version (12 since #15019 added MapComponent);
-        // the controller sends HttpExtensionManagement.UI_VERSION rather than a hard-coded number.
-        assertEquals(JsonPrimitive(persona.core.hub.HttpExtensionManagement.UI_VERSION),
-            open.getValue("context").jsonObject["ui_version"])
+        assertEquals(JsonPrimitive(15), open.getValue("context").jsonObject["ui_version"])
         assertEquals(JsonPrimitive("manager-a"),connection.sent.single()["manager"])
         connection.frame("""{"type":"extension_ui_stream","kind":"snapshot","manager":"manager-a","request_id":${open.getValue("request_id")},"snapshot":$snapshot}""")
         runCurrent()
@@ -56,6 +53,39 @@ class ExtensionUIStreamControllerTest {
         assertEquals("Saved",effects.single().result.toast)
         assertEquals(0,session.state.value.pendingEvents)
         connection.frame(receipt(event));runCurrent();assertEquals(1,effects.size)
+        controller.close()
+    }
+
+    @Test fun v15AdvertisementRetainsTheNativeStreamV1TableProfile() = runTest {
+        val connection = Connection()
+        val controller = controller(connection)
+        val payload = """
+            {"protocol":1,"session":"session-a","epoch":"epoch-a","version":1,"root_key":"root",
+             "view":{"sections":[{"key":"section","items":[
+               {"type":"table","key":"table","columns":[{"title":"Count"}],"rows":[["12"]]}
+             ]}]}}
+        """.trimIndent()
+        open(controller, connection, payload)
+        assertEquals(NativeStreamPhase.Ready, controller.adapter.session.state.value.phase)
+        val state = nativeExtensionDisplay(controller.adapter.session.state.value)
+        val section = requireNotNull(state.view).sections.single()
+        val table = section.items.single()
+        assertTrue(state.isVisible(section.visible))
+        assertTrue(state.isVisible(table.visible))
+        assertNull(table.sortable)
+        assertNull(table.cellStyles)
+        assertEquals(listOf(listOf("12")), table.rows)
+        val modelessView = JsonCodec.parseToJsonElement(payload).jsonObject.getValue("view").jsonObject
+        val firstSection = modelessView.getValue("sections").jsonArray.single().jsonObject
+        val firstTable = firstSection.getValue("items").jsonArray.single().jsonObject
+        for ((key, value) in listOf(
+            "visible" to JsonPrimitive(false), "sortable" to JsonPrimitive(true), "cell_styles" to JsonArray(emptyList())
+        )) {
+            val extendedTable = JsonObject(firstTable + (key to value))
+            val extendedSection = JsonObject(firstSection + ("items" to JsonArray(listOf(extendedTable))))
+            val extendedView = JsonObject(modelessView + ("sections" to JsonArray(listOf(extendedSection))))
+            assertThrows(IllegalArgumentException::class.java) { NativeStreamSchema.validate("UIStreamView", extendedView) }
+        }
         controller.close()
     }
 

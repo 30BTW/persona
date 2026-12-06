@@ -21,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import persona.core.contracts.JsonCodec
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
@@ -130,13 +131,15 @@ class OverviewScreenTest {
             ),
         )
         val extCard = ExtensionUiPlace(extension = "colab-pool", id = "status", title = "Colab Pool", placement = "overview_card")
+        val evidence = JsonCodec.parseToJsonElement("""{"fallback":"The rehearsal finished successfully.","sections":[]}""")
 
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
                 OverviewScreen(
                     snapshot = snapshot,
                     needsYouLines = listOf(
-                        NeedsYouLine.Agent(SessionKey("m1", "s-wait"), "req-1", "permission", "Bash", "Deploy Bot", "Run migration"),
+                        NeedsYouLine.Agent(SessionKey("m1", "s-wait"), "req-1", "question", "ask_user", "Deploy Bot", "When should it run?",
+                            contextView = evidence),
                     ),
                     extensionCards = listOf(extCard),
                     extensionUi = fakeExtUi,
@@ -161,6 +164,7 @@ class OverviewScreenTest {
         rule.onNodeWithText("Good morning", substring = true).assertExists()
         rule.onNodeWithText("Pick cache backend").assertExists()
         rule.onNodeWithText("Deploy Bot").assertExists()
+        rule.onNodeWithText("The rehearsal finished successfully.").assertExists()
         rule.onNodeWithText("Audit PR").assertExists()
         rule.onNodeWithText("Weekly digest").assertExists()
         rule.onNodeWithText("Build Overview UI").assertExists()

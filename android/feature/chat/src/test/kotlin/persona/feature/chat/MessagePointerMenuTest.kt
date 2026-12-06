@@ -116,12 +116,12 @@ class MessagePointerMenuTest {
                 }
             }
         }
-        rule.onNodeWithText(agent.message, useUnmergedTree = true).performTouchInput { longClick() }
+        agent.longPressMessage(rule)
         rule.onNodeWithText("Edit (Not running)").assertIsNotEnabled()
         rule.onNodeWithText("Rewind to here (Not running)").assertIsNotEnabled()
 
         rule.runOnIdle { showAssistant = true }
-        rule.onNodeWithText(assistant.message, useUnmergedTree = true).performTouchInput { longClick() }
+        assistant.longPressMessage(rule)
         rule.onNodeWithText("Edit").assertIsEnabled()
         rule.onNodeWithText("Rewind to here").assertIsEnabled()
     }
@@ -132,7 +132,7 @@ class MessagePointerMenuTest {
         val chat = IdleRewindTestChat(assistant = false)
         rule.setContent { PersonaTheme(reduceMotion = true) { chat.Page(ChatRenderStyle.Assistant) } }
 
-        rule.onNodeWithText(chat.message, useUnmergedTree = true).performTouchInput { longClick() }
+        chat.longPressMessage(rule)
         rule.onNodeWithText("Edit").assertIsEnabled()
         rule.onNodeWithText("Rewind to here").assertIsEnabled().performClick()
         rule.onNodeWithText(resources.getString(R.string.chat_rewind_confirm_assistant_note)).assertExists()
@@ -146,7 +146,7 @@ class MessagePointerMenuTest {
         chat.queueMessage()
         rule.setContent { PersonaTheme(reduceMotion = true) { chat.Page(ChatRenderStyle.Assistant) } }
 
-        rule.onNodeWithText(chat.message, useUnmergedTree = true).performTouchInput { longClick() }
+        chat.longPressMessage(rule)
         rule.onNodeWithText("Edit (Messages queued)").assertIsNotEnabled()
         rule.onNodeWithText("Rewind to here (Messages queued)").assertIsNotEnabled()
     }

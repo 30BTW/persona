@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import persona.core.contracts.generated.ExtensionBindableBoolean
 import persona.core.contracts.generated.ExtensionCellStripComponent
 import persona.core.contracts.generated.ExtensionControlBarComponent
 import persona.core.contracts.generated.ExtensionDiagramComponent
@@ -23,6 +24,7 @@ import persona.core.contracts.generated.ExtensionFormulaComponent
 import persona.core.contracts.generated.ExtensionGauge
 import persona.core.contracts.generated.ExtensionGraphEdge
 import persona.core.contracts.generated.ExtensionGraphNode
+import persona.core.contracts.generated.ExtensionGraphStep
 import persona.core.contracts.generated.ExtensionMapLink
 import persona.core.contracts.generated.ExtensionMapMarker
 import persona.core.contracts.generated.ExtensionMapRoute
@@ -32,6 +34,7 @@ import persona.core.contracts.generated.ExtensionSceneCamera
 import persona.core.contracts.generated.ExtensionSceneLabel
 import persona.core.contracts.generated.ExtensionScenePin
 import persona.core.contracts.generated.ExtensionSceneShape
+import persona.core.contracts.generated.ExtensionTableCellStyle
 import persona.core.contracts.generated.ExtensionUIGroup
 
 /**
@@ -39,6 +42,11 @@ import persona.core.contracts.generated.ExtensionUIGroup
  * View of a few fixed kinds of item that each app draws with its own design system, and its buttons come back to it.
  */
 interface ExtensionUi {
+    companion object {
+        /** Highest declarative UI version supported by the Android renderer. */
+        const val SupportedVersion = 15
+    }
+
     /** Selected authenticated connection scope. A page pins it for its entire navigation lifetime. */
     val nativeStream: kotlinx.coroutines.flow.Flow<ExtensionStreamBinding?> get() = kotlinx.coroutines.flow.flowOf(null)
     /**
@@ -223,6 +231,8 @@ data class ExtensionViewSection(
     val link: ExtensionViewSectionLink? = null,
     /** 1 to 3: how many rows sit side by side on a wide screen; one on a narrow one and when absent. */
     val columns: Int? = null,
+    /** UI version 15: a boolean or expression evaluated against the view model. */
+    val visible: ExtensionBindableBoolean? = null,
 )
 
 /** A link beside a section's title (UI version 8): its words (1 to 40) and the action pressing it does (a push opens a page). */
@@ -243,23 +253,23 @@ internal object LenientItemsSerializer : KSerializer<List<ExtensionViewItem>> {
                 when ((obj?.get("type") as? JsonPrimitive)?.contentOrNull) {
                     "cell_strip" -> {
                         val c = input.json.decodeFromJsonElement(ExtensionCellStripComponent.serializer(), element)
-                        ExtensionViewItem(type = "cell_strip", key = c.key, title = c.title, caption = c.caption, cellStrip = c)
+                        ExtensionViewItem(type = "cell_strip", key = c.key, title = c.title, caption = c.caption, cellStrip = c, visible = c.visible)
                     }
                     "matrix_grid" -> {
                         val c = input.json.decodeFromJsonElement(ExtensionMatrixGridComponent.serializer(), element)
-                        ExtensionViewItem(type = "matrix_grid", key = c.key, title = c.title, matrixGrid = c)
+                        ExtensionViewItem(type = "matrix_grid", key = c.key, title = c.title, matrixGrid = c, visible = c.visible)
                     }
                     "diagram" -> {
                         val c = input.json.decodeFromJsonElement(ExtensionDiagramComponent.serializer(), element)
-                        ExtensionViewItem(type = "diagram", key = c.key, alt = c.alt, aspect = c.aspect, diagram = c)
+                        ExtensionViewItem(type = "diagram", key = c.key, alt = c.alt, aspect = c.aspect, diagram = c, visible = c.visible)
                     }
                     "formula" -> {
                         val c = input.json.decodeFromJsonElement(ExtensionFormulaComponent.serializer(), element)
-                        ExtensionViewItem(type = "formula", key = c.key, title = c.title, caption = c.caption, formula = c)
+                        ExtensionViewItem(type = "formula", key = c.key, title = c.title, caption = c.caption, formula = c, visible = c.visible)
                     }
                     "control_bar" -> {
                         val c = input.json.decodeFromJsonElement(ExtensionControlBarComponent.serializer(), element)
-                        ExtensionViewItem(type = "control_bar", key = c.key, kind = c.kind, label = c.label, unit = c.unit, controlBar = c)
+                        ExtensionViewItem(type = "control_bar", key = c.key, kind = c.kind, label = c.label, unit = c.unit, controlBar = c, visible = c.visible)
                     }
                     else -> input.json.decodeFromJsonElement(ExtensionViewItem.serializer(), element)
                 }
@@ -444,6 +454,11 @@ data class ExtensionViewItem(
     val diagram: ExtensionDiagramComponent? = null,
     val formula: ExtensionFormulaComponent? = null,
     val controlBar: ExtensionControlBarComponent? = null,
+    /** UI version 15: a boolean or expression evaluated against the view model. */
+    val visible: ExtensionBindableBoolean? = null,
+    val steps: List<ExtensionGraphStep>? = null,
+    val sortable: Boolean? = null,
+    @SerialName("cell_styles") val cellStyles: List<ExtensionTableCellStyle>? = null,
 )
 
 /**

@@ -73,6 +73,14 @@ class DelegatingInteractionSemanticsTest {
         assertEquals(listOf(Resolution(answers = mapOf("Which driver?" to "sqlc"))), sent)
     }
 
+    @Test fun malformedEvidenceRendersItsFallbackAndTheQuestionStillAcceptsAnAnswer() {
+        val context = JsonCodec.parseToJsonElement("""{"fallback":"The timing test is complete.","sections":[false]}""")
+        val sent = show(card().copy(contextView = context))
+        rule.onNodeWithText("The timing test is complete.").assertExists()
+        rule.onNodeWithText("2. sqlc").performClick()
+        assertEquals(listOf(Resolution(answers = mapOf("Which driver?" to "sqlc"))), sent)
+    }
+
     private data class Words(
         val looking: String,
         val lookingHint: String,

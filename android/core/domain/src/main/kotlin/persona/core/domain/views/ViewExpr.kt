@@ -302,6 +302,7 @@ object ViewExpr {
             out[k] = when {
                 // Keep v14 internal bindable subtrees intact for v14 renderers to resolve directly.
                 type in V14Types && k in setOf("cells", "row_labels", "col_labels", "nodes", "terms", "options") -> v
+                k == "visible" -> v
                 k == "badge" && v is JsonObject -> resolveBadgeJson(v, model)
                 k == "badges" && v is JsonArray -> JsonArray(v.map { if (it is JsonObject) resolveBadgeJson(it, model) else it })
                 k == "stats" && v is JsonArray -> JsonArray(v.map { if (it is JsonObject) resolveStatJson(it, model) else it })

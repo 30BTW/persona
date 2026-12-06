@@ -20,6 +20,7 @@ import persona.core.contracts.api.ExtensionOperation
 import persona.core.contracts.api.ExtensionAuth
 import persona.core.contracts.api.BindPrompt
 import persona.core.contracts.api.ExtensionPreview
+import persona.core.contracts.api.ExtensionUi
 import persona.core.contracts.api.ExtensionUiContext
 import persona.core.contracts.api.ExtensionUiForbidden
 import persona.core.contracts.api.ExtensionImageExpired
@@ -560,7 +561,7 @@ class HttpExtensionManagement internal constructor(
          * (#9727); 11 native scenes (#12544); 12 interactive maps; 13 code go-to-definition; 14 reactive DataModel,
          * $expr bindings, Action.set, cell_strip, matrix_grid, diagram, formula, control_bar, and stream protocol 2.
          */
-        const val UI_VERSION = 14
+        const val UI_VERSION = ExtensionUi.SupportedVersion
         /** Exceeds the hub's 20 s uiTimeout (server/internal/extmgr/extension_ui.go) and matches iOS APIClient / ExtensionUIStreamController (30 s). */
         internal const val UI_READ_TIMEOUT_SECONDS = 30L
 

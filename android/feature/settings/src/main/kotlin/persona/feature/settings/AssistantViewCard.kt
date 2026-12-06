@@ -341,7 +341,7 @@ private fun AssistantViewCardBody(
     }
     val initial = remember(resolvedPage) { ExtensionViewText.fields(resolvedPage) + card.searchValues(resolvedPage) }
     val values = initial + edits.filterKeys { it in initial }
-    val state = ExtensionViewState(view = presented, values = values, acting = sending.takeIf { busy })
+    val state = ExtensionViewState(view = presented, values = values, acting = sending.takeIf { busy }, visibilityModel = localModel)
 
     fun openInAppUri(targetUrl: String) {
         // Assistant card links always open inside the app (ChatLinkHost / shell navigation), never the external browser.

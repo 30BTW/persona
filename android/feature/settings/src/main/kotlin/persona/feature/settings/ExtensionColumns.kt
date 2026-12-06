@@ -258,7 +258,7 @@ private val SelfPadded = setOf("text", "markdown", "metric", "progress", "chart"
 @Composable
 internal fun ExtensionSectionCard(index: Int, section: ExtensionViewSection, state: ExtensionViewState, handle: ExtensionViewHandle,
                                   sectionHandle: ExtensionViewHandle, stream: Boolean) {
-    val items = if (stream) section.items else section.items.filter(ExtensionViewText::drawable)
+    val items = state.visibleItems(section).filter { stream || ExtensionViewText.drawable(it) }
     CompositionLocalProvider(LocalExtensionCard provides true) {
         Column(Modifier.fillMaxWidth().padding(bottom = Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
             SectionCardHead(section, state, sectionHandle, Modifier.padding(start = rowPadding, end = rowPadding, top = Tokens.Space.s), card = true)
