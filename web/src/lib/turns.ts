@@ -1336,6 +1336,37 @@ export function withoutTrailingEmptyResponse(lines: ChatLine[]): ChatLine[] {
   return [...lines.slice(0, -1), { ...last, seg: { ...last.seg, emptyResponse: undefined } }];
 }
 
+/** The key a top-level segment's emptyResponse is confirmed under: the line and the message it answers. */
+export function emptyResponseKey(line: ChatLine): string | undefined {
+  if (line.kind !== "segment" || !line.seg.emptyResponse || !line.seg.user) return undefined;
+  return `${line.id}|${line.seg.user.id}`;
+}
+
+/** The top-level segments marked emptyResponse whose message `unconfirmed` holds: turns this page saw open that ended
+ *  without their reply in hand. They need not be the last line: a new message sent, queued or worked on right after
+ *  pushes an unconfirmed turn up the timeline before its reply has been read. */
+export function unconfirmedEmptyResponses(lines: ChatLine[], unconfirmed: (userId: string) => boolean): string[] {
+  const keys: string[] = [];
+  for (const line of lines) {
+    const key = emptyResponseKey(line);
+    if (key && line.kind === "segment" && unconfirmed(line.seg.user!.id)) keys.push(key);
+  }
+  return keys;
+}
+
+/** Clears emptyResponse on the top-level segments whose key is in `keys` while their confirming read is in flight. */
+export function withoutEmptyResponses(lines: ChatLine[], keys: ReadonlySet<string>): ChatLine[] {
+  if (!keys.size) return lines;
+  let changed = false;
+  const out = lines.map((line) => {
+    const key = emptyResponseKey(line);
+    if (!key || !keys.has(key) || line.kind !== "segment") return line;
+    changed = true;
+    return { ...line, seg: { ...line.seg, emptyResponse: undefined } };
+  });
+  return changed ? out : lines;
+}
+
 /** Several recaps in a row (nothing else between) are one line, keeping the first one's id. */
 export function foldRecaps(lines: ChatLine[]): ChatLine[] {
   const out: ChatLine[] = [];

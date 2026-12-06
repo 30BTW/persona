@@ -46,7 +46,7 @@ import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher } from 
 import { splitSkillDraft } from "../../lib/skill-mentions";
 import { openAsk, unlinkAgentFromTodo, waitsForOwner } from "../../lib/todos";
 import { sendDraft, type CommentImagePicker } from "../../lib/drafts";
-import { backgroundSource, chatLines, freshWords, isUserInput, openRecap, parseUserText, segments, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
+import { backgroundSource, chatLines, emptyResponseKey, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
 import { foldsBackgroundRounds, relayNeedsAttention } from "../../lib/background-fold";
 import type { BackgroundTask, BranchRef, Interaction, Item, Session, Subagent } from "../../lib/types";
 import { REVIEW_FEATURE, SESSION_REVIEW_FEATURE } from "../../lib/types";
@@ -358,6 +358,19 @@ const ULTRACODE_SEND_TRIES = 4;
 const STOP_SETTLE_MS = 15_000;
 /** Brief settle window after a working turn goes idle so a final assistant reply arriving shortly after the status push does not flash "No response returned". */
 const EMPTY_TURN_SETTLE_MS = 1000;
+/** Per chat: the messages whose turn this page saw open (`open`) or already showed as "No response returned"
+ *  (`shown`), and the emptyResponse keys a confirming reread has covered (`done`). */
+type OpenTurns = { chat: string; open: Set<string>; shown: Set<string>; done: Set<string>; inFlight: boolean };
+const OPEN_TURNS_KEPT = 64;
+function newOpenTurns(chat: string): OpenTurns {
+  return { chat, open: new Set(), shown: new Set(), done: new Set(), inFlight: false };
+}
+/** Adds to a set kept to the newest OPEN_TURNS_KEPT entries. */
+function remember(set: Set<string>, value: string) {
+  if (set.has(value)) return;
+  set.add(value);
+  if (set.size > OPEN_TURNS_KEPT) set.delete(set.values().next().value!);
+}
 
 /** "Start a new session" (#2137, #5314): the node copies the conversation up to this reply's turn into a new one, which opens here. */
 async function forkAt(mid: string, sid: string, itemId: string, assistant: boolean, space?: string, manager?: string) {
@@ -2507,10 +2520,34 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     !(emptyGraceDone && emptyGraceDone.chat === chatScope && emptyGraceDone.key === emptyCandidateKey && emptyGraceDone.episode === verifyEpisode),
   );
   const confirmingEmpty = needsConfirmRead || needsEmptyGrace;
-  const lines = useMemo(
-    () => (confirmingEmpty ? withoutTrailingEmptyResponse(rawTimeline) : rawTimeline),
-    [confirmingEmpty, rawTimeline],
-  );
+  // The check above looks only at the last line. A turn this page saw open that ends without its reply in hand can be
+  // pushed off the end before that reply is read: a message sent, queued or worked on right after it takes the last
+  // line. Such a turn gets one confirming full-page reread (and the settle grace) wherever it sits before it may say
+  // "No response returned"; one the check above already showed empty is not asked again.
+  const openTurnsRef = useRef<OpenTurns>(newOpenTurns(chatScope));
+  if (openTurnsRef.current.chat !== chatScope) openTurnsRef.current = newOpenTurns(chatScope);
+  const openTurns = openTurnsRef.current;
+  const rawLastUser = rawLast?.kind === "segment" ? rawLast.seg.user?.id : undefined;
+  if (rawLast?.kind === "segment" && rawLastUser && !detached && !viewingHistory) {
+    if (emptyCandidateKey && !confirmingEmpty) {
+      openTurns.open.delete(rawLastUser);
+      remember(openTurns.shown, rawLastUser);
+    } else if ((rawLast.live || confirmingEmpty) && !openTurns.shown.has(rawLastUser)) {
+      remember(openTurns.open, rawLastUser);
+    }
+  }
+  const [, setOpenTurnsChecked] = useState(0);
+  const rawLastKey = rawLast ? emptyResponseKey(rawLast) : undefined;
+  const unconfirmedEmpty = detached || viewingHistory || reCtl?.items
+    ? ""
+    : unconfirmedEmptyResponses(rawTimeline, (user) => openTurns.open.has(user))
+      // the last line is the check above's, unless a message of this page's is on its way after it
+      .filter((key) => (outgoing > 0 || key !== rawLastKey) && key !== emptyCandidateKey && !openTurns.done.has(key))
+      .join("\n");
+  const lines = useMemo(() => {
+    const unconfirmed = withoutEmptyResponses(rawTimeline, new Set(unconfirmedEmpty ? unconfirmedEmpty.split("\n") : []));
+    return confirmingEmpty ? withoutTrailingEmptyResponse(unconfirmed) : unconfirmed;
+  }, [confirmingEmpty, rawTimeline, unconfirmedEmpty]);
   const liveRefreshRef = useRef(live.refresh);
   liveRefreshRef.current = live.refresh;
   const latestPageEpochRef = useRef(pageEpoch);
@@ -2548,6 +2585,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }, EMPTY_TURN_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [needsEmptyGrace, emptyCandidateKey, chatScope, verifyEpisode]);
+  useEffect(() => {
+    if (!unconfirmedEmpty || openTurns.inFlight) return;
+    openTurns.inFlight = true;
+    const keys = unconfirmedEmpty.split("\n");
+    const read = Promise.resolve(liveRefreshRef.current?.()).catch(() => undefined);
+    const grace = new Promise<void>((resolve) => { window.setTimeout(resolve, EMPTY_TURN_SETTLE_MS); });
+    void Promise.all([read, grace]).finally(() => {
+      openTurns.inFlight = false;
+      if (openTurnsRef.current !== openTurns) return;
+      for (const key of keys) remember(openTurns.done, key);
+      setOpenTurnsChecked((n) => n + 1);
+    });
+  }, [unconfirmedEmpty, openTurns]);
   // a DayLine over the first line of each new calendar day (#8160); day-only keys keep them stable as pages and
   // midnight arrivals land. Days the earlier stretches already open with a divider are not repeated here.
   const dayTaken = useMemo(() => new Set(earlier.stretchDays), [earlier.stretchDays]);

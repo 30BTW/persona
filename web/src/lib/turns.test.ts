@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PERSONA_SERVERS } from "./compatibility";
-import { chatLines, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, parseUserText, pickSubject, segments, openRecap, personaToolVerb, supervisionTool, supervisionVisible, toolChip, toolDisplayName, toolLabel, formatDuration, withSessionTurnError } from "./turns";
+import { chatLines, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, emptyResponseKey, unconfirmedEmptyResponses, withoutEmptyResponses, parseUserText, pickSubject, segments, openRecap, personaToolVerb, supervisionTool, supervisionVisible, toolChip, toolDisplayName, toolLabel, formatDuration, withSessionTurnError } from "./turns";
 import type { Item, Session } from "./types";
 
 const u = (seq: number, text: string, extra: Partial<Item> = {}): Item => ({ id: `u${seq}#0`, seq, role: "user", kind: "text", text, ...extra });
@@ -302,6 +302,32 @@ describe("chatLines", () => {
     const masked = withoutTrailingEmptyResponse(settled);
     expect(masked[0].kind === "segment" && masked[0].seg.emptyResponse).toBe(true);
     expect(masked[1].kind === "segment" && masked[1].seg.emptyResponse).toBeUndefined();
+  });
+
+  it("finds and masks an unconfirmed empty turn that a newer message pushed off the end", () => {
+    const firstTurn = [u(1, "Earlier question"), { id: "t2#0", seq: 2, role: "assistant", kind: "thinking", text: "Hmm" } as Item];
+    const nextTurn = [u(3, "Next question"), { id: "t4#0", seq: 4, role: "assistant", kind: "thinking", text: "Thinking" } as Item];
+    // the next message is being worked on: the earlier turn is no longer last, and is marked empty
+    const lines = chatLines([...firstTurn, ...nextTurn], { live: true });
+    expect(lines).toHaveLength(2);
+    expect(lines[0].kind === "segment" && lines[0].seg.emptyResponse).toBe(true);
+    expect(lines[1].kind === "segment" && lines[1].live).toBe(true);
+    const key = emptyResponseKey(lines[0])!;
+    expect(key).toBeDefined();
+    expect(emptyResponseKey(lines[1])).toBeUndefined();
+
+    // only the turns this page saw open are candidates
+    const firstUser = lines[0].kind === "segment" ? lines[0].seg.user!.id : "";
+    expect(unconfirmedEmptyResponses(lines, (id) => id === firstUser)).toEqual([key]);
+    expect(unconfirmedEmptyResponses(lines, () => false)).toEqual([]);
+
+    // withoutTrailingEmptyResponse looks only at the last line and misses it; withoutEmptyResponses masks it by key
+    expect(withoutTrailingEmptyResponse(lines)).toBe(lines);
+    const masked = withoutEmptyResponses(lines, new Set([key]));
+    expect(masked[0].kind === "segment" && masked[0].seg.emptyResponse).toBeUndefined();
+    expect(masked[1]).toBe(lines[1]);
+    expect(withoutEmptyResponses(lines, new Set())).toBe(lines);
+    expect(withoutEmptyResponses(lines, new Set(["other|key"]))).toBe(lines);
   });
 
   it("omits the empty-response fallback after a silent supervision finish", () => {
