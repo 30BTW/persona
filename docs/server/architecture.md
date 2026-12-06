@@ -1525,6 +1525,16 @@ packages of their own (#22545); meanwhile the root package only shrinks.
      `assistant/knowledge` is the worked example;
   3. else open an issue for a new component. Never the root.
 
+  **A new feature goes into a component by default**, and one command writes one:
+  `python3 scripts/gen/new_component.py <name> --doc "<one sentence>"` (#24452; `--hooks` also writes the `hooks.go`
+  and the row that counts it). It writes the package doc with its layer line, the `Component` on its `Host` over
+  `platform.Base`, a test on a `platformtest` fake `Host`, the root's `<name>_wire.go` and the `Service` field its
+  accessor reads, and the list entries a new package needs, so the right place is the cheap one too; `--help` says
+  what each flag writes, and `server/internal/archguard/testdata/component` is its output. Three things still go into
+  the root: code the root's own wiring needs (a `<component>_wire.go`, the `Service` field, the registration in
+  `New`), a change inside a cluster that is still in the root (its files and their tests), and the root's half of a
+  component boundary (the methods a `Host` asks for, answered in the wiring file). Everything else is a component.
+
   A test of code that stays in the root goes into the existing test file of what it tests. Wiring a new component
   takes a root file (`<component>_wire.go`) and a `Service` field holding it; the PR that adds them moves at least as
   many root files and fields into the component, so the counts do not rise, unless an `issue-N` row reserved the room
