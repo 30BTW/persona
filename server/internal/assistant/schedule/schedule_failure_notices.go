@@ -347,7 +347,7 @@ func (c *Component) failureNoticeText(ctx context.Context, p failureNoticePendin
 	}
 	if p.Kind == failureNoticeRecovery {
 		return i18n.T(l, "assistant-schedule.run_recovered", i18n.Args{"name": name}),
-			i18n.T(l, "assistant-schedule.run_recovered_body", i18n.Args{"count": p.Count}), c.host.CardScheduleRecovered()
+			i18n.T(l, "assistant-schedule.run_recovered_body", i18n.Args{"count": p.Count}), cardScheduleRecovered
 	}
 	raw := strings.TrimSpace(p.Raw)
 	if raw == "" {
@@ -357,7 +357,7 @@ func (c *Component) failureNoticeText(ctx context.Context, p failureNoticePendin
 		raw = i18n.T(l, "assistant-schedule.run_failed_changed",
 			i18n.Args{"previous": p.PrevCount, "total": p.Total}) + "\n" + raw
 	}
-	return i18n.T(l, "assistant-schedule.run_failed", i18n.Args{"name": name}), raw, c.host.CardScheduleFailed()
+	return i18n.T(l, "assistant-schedule.run_failed", i18n.Args{"name": name}), raw, cardScheduleFailed
 }
 
 // FailureNoticeLoop retries owed notices even when no later run happens.
@@ -392,7 +392,7 @@ func (c *Component) saveFailureNoticesLocked(sc *Schedule) {
 		base := sc.persistedNotices
 		target := cloneFailureNoticeBook(sc.FailureNotices)
 		cur := target
-		for range c.host.MaxSettingCASAttempts() {
+		for range maxSettingCASAttempts {
 			newRev, saved, err := cas.CompareSettingRevision(ctx, FailureNoticesKey, sc.noticesRev, cur)
 			if err != nil {
 				c.host.ObserveStoreWriteErr(err)

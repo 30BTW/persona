@@ -212,7 +212,7 @@ func (c *Component) saveRunsLocked(ctx context.Context, sc *Schedule) error {
 	base := sc.persistedRuns
 	target := cloneRuns(sc.Runs)
 	cur := target
-	for range c.host.MaxSettingCASAttempts() {
+	for range maxSettingCASAttempts {
 		newRev, saved, err := cas.CompareSettingRevision(ctx, RunsKey, sc.runsRev, cur)
 		if err != nil {
 			c.host.ObserveStoreWriteErr(err)
@@ -256,7 +256,7 @@ func (c *Component) saveTasksAndRunsCASLocked(ctx context.Context, sc *Schedule,
 		baseRuns := sc.persistedRuns
 		targetRuns := trimRuns(append(slices.Clone(sc.Runs), addedRuns...), curTasks)
 		curRuns := cloneRuns(targetRuns)
-		for range c.host.MaxSettingCASAttempts() {
+		for range maxSettingCASAttempts {
 			revs, saved, err := batch.CompareSettingsRevisions(ctx,
 				map[string]int64{TasksKey: sc.tasksRev, RunsKey: sc.runsRev},
 				map[string]any{TasksKey: curTasks, RunsKey: curRuns})
@@ -294,7 +294,7 @@ func (c *Component) saveTasksAndRunsCASLocked(ctx context.Context, sc *Schedule,
 		return ErrScheduleSave
 	}
 
-	for range c.host.MaxSettingCASAttempts() {
+	for range maxSettingCASAttempts {
 		newRev, saved, err := cas.CompareSettingRevision(ctx, TasksKey, sc.tasksRev, curTasks)
 		if err != nil {
 			c.host.ObserveStoreWriteErr(err)

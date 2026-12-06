@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -567,7 +568,7 @@ func StoredPickRefused(err error) bool {
 // ({ok, model_pick}); DELETE there drops it (the conversation follows the default again; {ok}).
 func (c *Component) ModelPickRoutes() {
 	c.host.Handle("PUT /api/v1/assistant/conversations/{id}/model", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
@@ -600,7 +601,7 @@ func (c *Component) ModelPickRoutes() {
 		}
 	})
 	c.host.Handle("DELETE /api/v1/assistant/conversations/{id}/model", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}

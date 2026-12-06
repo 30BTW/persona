@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,19 +33,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) erro
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
 }
 
-// roleFull is a device that may do everything (an answer-only watch may not); roleExtension is an extension's token.
-// The root's handler.go.
-const (
-	roleFull      = "full"
-	roleExtension = "extension"
-)
-
-// fullRole: the request came from a device that may do everything (RoleHeader; none: a test's own request). The
-// root's service.go.
-func fullRole(r *http.Request) bool {
-	role := r.Header.Get(assistantwire.RoleHeader)
-	return role == "" || role == roleFull
-}
+// roleExtension is an extension's token. The root's handler.go.
+const roleExtension = "extension"
 
 // until is t from now in words, for a log line (the root's schedule.go).
 func until(t time.Time) string {

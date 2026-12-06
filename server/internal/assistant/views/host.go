@@ -137,8 +137,6 @@ type Host interface {
 
 	// The root's request, model-error and view-check rules the views apply as the rest of the assistant does.
 
-	// FullRole is the root's fullRole: the request came from a device that may do everything.
-	FullRole(r *http.Request) bool
 	// InfoTagFailure is the root's infoTagFailure: why a model call failed, never the text.
 	InfoTagFailure(err error) string
 	// ModelPaused is the root's modelPaused: the model's connection is held; quota: its quota is used up.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -889,7 +890,7 @@ func (c *Component) resolveHealthyPurposeFallback(ctx context.Context, purpose s
 
 func (c *Component) PurposeHealthRoutes() {
 	c.host.Handle("GET /api/v1/model-config/health", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return
 		}
@@ -918,7 +919,7 @@ func (c *Component) PurposeHealthRoutes() {
 	})
 
 	c.host.Handle("PUT /api/v1/model-config/purpose-fallbacks", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return
 		}

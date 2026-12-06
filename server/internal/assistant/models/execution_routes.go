@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -28,7 +29,7 @@ import (
 func (s *Component) ExecutionRoutes() {
 	full := func(fn http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !fullRole(r) {
+			if !requestrole.Full(r) {
 				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-execution.err_role"))
 				return
 			}

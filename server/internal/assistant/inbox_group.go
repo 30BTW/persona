@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Inbox events (#1680, docs/assistant/inbox.md "Event grouping"). A connector that declares group hands a conversation's new messages
@@ -197,16 +197,7 @@ func (s *Service) relateBatch(ctx context.Context, c assistantwire.InboxSource, 
 var errNoFallback = errors.New("no group.fallback")
 
 // unsupported says whether a connector answered that it has no such method.
-func unsupported(err error) bool {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		switch re.Code {
-		case "unknown_method", "unsupported", "no_capability":
-			return true
-		}
-	}
-	return false
-}
+func unsupported(err error) bool { return callerror.Unsupported(err) }
 
 // noteGroupWhy logs when a connector's batches start going by rules (or why changes), and when the model is back.
 func (s *Service) noteGroupWhy(id, why string) {

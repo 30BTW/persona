@@ -93,6 +93,7 @@ go server/internal/assistant/agenthighlights/agenthighlightsadapt core
 go server/internal/assistant/agenthighlights/agenthighlightstest core
 go server/internal/assistant/agentlistview core
 go server/internal/assistant/agentlistview/agentlistviewadapt core
+go server/internal/assistant/answerlang core
 go server/internal/assistant/approvalexplain core
 go server/internal/assistant/agentview core
 go server/internal/assistant/aisearch core
@@ -104,6 +105,7 @@ go server/internal/assistant/askround/askroundwire core
 go server/internal/assistant/attentionmetrics core
 go server/internal/assistant/autopull core
 go server/internal/assistant/availability core
+go server/internal/assistant/callerror core
 go server/internal/assistant/capability core
 go server/internal/assistant/capability/capabilityadapt core
 go server/internal/assistant/cardanswer core
@@ -183,6 +185,7 @@ go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
+go server/internal/assistant/requestrole core
 go server/internal/assistant/routinecheck core
 go server/internal/assistant/runtimebusy core
 go server/internal/assistant/safetyrefusal core
@@ -229,6 +232,7 @@ go server/internal/assistant/todo/visual core
 go server/internal/assistant/todocategory core
 go server/internal/assistant/todohandoff core
 go server/internal/assistant/turnchanges core
+go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
 go server/internal/assistant/visualanswers core
 go server/internal/assistant/webbundlereview core

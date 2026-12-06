@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -209,3 +211,34 @@ func lastRunes(s string, n int) string {
 	}
 	return "…" + string(r[len(r)-n+1:])
 }
+
+// The root's own words and numbers the schedule names, here so they are not interface methods: a constant is no
+// collaborator (#24453). Each is a copy of the root's, which keeps its own, and its comment names the file it has to
+// agree with.
+
+// silentTurnErrorIn is the interrupted receipt's detail for a turn with no output at all, in l. The root's
+// tasks_follow.go.
+func silentTurnErrorIn(l i18n.Lang) string { return i18n.T(l, "assistant-tasks.silent_turn") }
+
+// skillReferenceError is the refusal a task carrying a skill reference it may not gets. The root's skill_mentions.go.
+func skillReferenceError() error {
+	return &rpc.Error{Code: "skill_unavailable", Message: assistantskills.ErrReference.Error(),
+		Data: []byte(`{"delivered":"none","retryable":false}`)}
+}
+
+// maxSettingCASAttempts is how many times a settings compare-and-swap is replayed. The root's state_cas.go.
+const maxSettingCASAttempts = 16
+
+// meetingProfile is the profile a meeting's conversation starts with. The root's start_profile.go.
+const meetingProfile = "legacy"
+
+// The card sources a scheduled run's notices carry (docs/assistant/assistant.md "Scheduled tasks"). The root's
+// card_layers.go, which lists them with every other source.
+const (
+	cardBriefFallback      = "brief_fallback"       // the briefing itself, when its run failed
+	cardScheduleFailed     = "schedule_failed"      // a scheduled run failed
+	cardScheduleLimitRetry = "schedule_limit_retry" // a run waiting out a usage limit
+	cardScheduleRecovered  = "schedule_recovered"   // a task that completed after an alerted failure
+	cardScheduleSkipped    = "schedule_skipped"     // a skipped scheduled run
+	cardScheduleStreak     = "schedule_streak"      // scheduled runs failing in a row
+)

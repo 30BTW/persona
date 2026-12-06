@@ -237,8 +237,6 @@ func (h viewsHost) ZoneName(ctx context.Context) string { return h.s.zoneName(ct
 
 // The root's rules the views apply as the rest of the assistant does (views/host.go).
 
-func (h viewsHost) FullRole(r *http.Request) bool { return fullRole(r) }
-
 func (h viewsHost) InfoTagFailure(err error) string { return infoTagFailure(err) }
 
 func (h viewsHost) ModelPaused(err error) (paused, quota bool) { return modelPaused(err) }

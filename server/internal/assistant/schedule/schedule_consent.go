@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -142,7 +143,7 @@ func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session
 	if err := c.host.Call(cctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res); err != nil {
 		return nil, false
 	}
-	if len(res.Items) == 0 || len(res.Items) >= c.host.HandoffTurnMost() {
+	if len(res.Items) == 0 || len(res.Items) >= sharedelegation.HandoffTurnMost {
 		return nil, false
 	}
 	if scheduledTurn(res.Items) {
@@ -159,7 +160,7 @@ func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session
 		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake || prompts.ItemSource(it) != nil {
 			return nil, false
 		}
-		line := c.host.HandoffLine(it.ID)
+		line := sharedelegation.HandoffLine(it.ID)
 		if it.Kind == proto.KindImage {
 			if !c.host.HumanSentHas(session, it.ClientMsgID, "", true, line) {
 				return nil, false
@@ -176,7 +177,7 @@ func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session
 		} else if idx != 0 || !c.host.HumanSentFirst(session, it.Text, line) {
 			return nil, false
 		}
-		if cleaned := strings.TrimSpace(c.host.WithoutContext(it.Text)); cleaned != "" {
+		if cleaned := strings.TrimSpace(sharedelegation.WithoutContext(it.Text)); cleaned != "" {
 			texts = append(texts, cleaned)
 		}
 	}

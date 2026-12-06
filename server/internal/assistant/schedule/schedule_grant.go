@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -227,7 +228,7 @@ func (c *Component) ScheduleGrantRoutes() {
 	// The schedule's page removes one kind (body {"kind": "machine|folder|edit"}) or the whole grant (no body). There is
 	// no route that adds one: only the owner's Start on a round's card does (startPlan).
 	c.host.Handle("DELETE /api/v1/assistant/tasks/{id}/start-grant", func(w http.ResponseWriter, r *http.Request) {
-		if !c.host.FullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change scheduled tasks"))
 			return
 		}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -39,9 +39,7 @@ func nodeOutdated(err error) bool {
 
 // profileRefused: the node refused a config_dir because the launcher runs another agent than Claude Code, before
 // starting anything (assistantwire.ConfigDirClaudeOnly; its own words, also from a node older than the constant).
-func profileRefused(err error) bool {
-	return err != nil && strings.Contains(err.Error(), assistantwire.ConfigDirClaudeOnly)
-}
+func profileRefused(err error) bool { return callerror.ProfileRefused(err) }
 
 // unknownMethod: a node answered that it does not know the method (an older node).
 func unknownMethod(err error) bool {

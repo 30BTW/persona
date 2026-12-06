@@ -186,10 +186,6 @@ func (h modelsHost) TaskTierCandidates(ctx context.Context, tier string, machine
 func (h modelsHost) TaskViews(ctx context.Context) []TaskView     { return h.s.schedule().TaskViews(ctx) }
 func (h modelsHost) LimitOfTurn(sess proto.Session) proto.Session { return limitOfTurn(sess) }
 
-func (h modelsHost) UsageLimitReset(sess proto.Session) (time.Time, bool) {
-	return usageLimitReset(sess)
-}
-
 func (h modelsHost) LatestTurnError(sess proto.Session) (text, kind string) {
 	return latestTurnError(sess)
 }

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/answerlang"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -133,7 +135,7 @@ func wakeOnArg(raw json.RawMessage) (*TaskWakeOn, error) {
 func (c *Component) prepareWakeOn(ctx context.Context, w *TaskWakeOn, now time.Time) error {
 	page, err := c.readWakeChat(ctx, w)
 	switch {
-	case c.host.Unsupported(err):
+	case callerror.Unsupported(err):
 		return ErrWakeOnUnsupported
 	case err != nil:
 		return fmt.Errorf("wake_on: chat %s can't be read on %s now (%v); schedule without wake_on, or try again", w.Chat, w.Source, err)
@@ -264,7 +266,7 @@ func (c *Component) TaskWakeText(ctx context.Context, t Task) string {
 	if w == nil || t.Repeat != RepeatOnce {
 		return ""
 	}
-	d := prompts.TaskWake{Language: c.host.AnswerLanguage(c.host.Hello(ctx).Locale), Chat: w.label(), Group: !w.Direct, From: w.From}
+	d := prompts.TaskWake{Language: answerlang.Of(c.host.Hello(ctx).Locale), Chat: w.label(), Group: !w.Direct, From: w.From}
 	if w.Woke != nil {
 		d.Context, d.Early = w.Woke.Text, true
 	} else if page, err := c.readWakeChat(ctx, w); err == nil {

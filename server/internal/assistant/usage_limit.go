@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -26,7 +27,7 @@ const (
 	maxLimitContinues = 3
 	// limitResumeGrace: how long past its reset a usage-limit wait still counts as one: the CLI resumes, or the manager
 	// continues, within it.
-	limitResumeGrace = 10 * time.Minute
+	limitResumeGrace = usagelimit.ResumeGrace
 	// maxScheduledRecoveryHorizon bounds provider-advertised recovery timestamps for scheduled-run fallback retries so
 	// malformed far-future timestamps fall back to the bounded fixed delay rather than stranding an occurrence.
 	maxScheduledRecoveryHorizon = 7 * 24 * time.Hour
@@ -68,44 +69,23 @@ func decorateLimit(sess *proto.Session) {
 
 // usageLimitReset is when the usage limit that ended sess's turn resets: sess (decorated) stopped on a subscription's
 // usage limit whose reset is known.
-func usageLimitReset(sess proto.Session) (time.Time, bool) {
-	if sess.TurnErrorKind != proto.TurnErrorUsageLimit || sess.TurnErrorResetsAt == nil || sess.TurnError == "" {
-		return time.Time{}, false
-	}
-	return *sess.TurnErrorResetsAt, true
-}
+func usageLimitReset(sess proto.Session) (time.Time, bool) { return usagelimit.Reset(sess) }
 
 // usageLimitWaiting: sess stopped on a usage limit and waits it out — its reset is known and not long past: its task
 // is not interrupted for the user to continue (a "Continue" before the reset is refused at once).
-func usageLimitWaiting(sess proto.Session, now time.Time) bool {
-	reset, ok := usageLimitReset(sess)
-	return ok && now.Before(reset.Add(limitResumeGrace))
-}
+func usageLimitWaiting(sess proto.Session, now time.Time) bool { return usagelimit.Waiting(sess, now) }
 
 // limitTakenUp: sess waits out its usage limit (usageLimitWaiting) and something goes on with it after the reset:
 // its CLI said it would (TurnErrorResumes), or the manager is to continue it or has asked the user (its work's wake or
 // card); a CLI that said so goes on even when the reset is not known. Its turn is not told as finished or interrupted
 // meanwhile (no push, no task receipt): it goes on. One nothing takes up (the switches off, a CLI that does not
 // resume) is told as it ends, as a usage limit the user goes on from.
-func limitTakenUp(sess proto.Session, now time.Time) bool {
-	if sess.TurnError != "" && sess.TurnErrorKind == proto.TurnErrorUsageLimit && sess.TurnErrorResumes {
-		reset, ok := usageLimitReset(sess)
-		return !ok || now.Before(reset.Add(limitResumeGrace)) // its CLI goes on, whenever the reset is
-	}
-	if !usageLimitWaiting(sess, now) {
-		return false
-	}
-	w := sess.Work
-	return w != nil && !w.ResetsAt.IsZero() && (!w.WakeAt.IsZero() || w.InteractionID != "")
-}
+func limitTakenUp(sess proto.Session, now time.Time) bool { return usagelimit.TakenUp(sess, now) }
 
 // limitLookAgain is when a usage-limit wait sess's CLI or the manager takes up is looked at again for its task's
 // receipt: once it is over (limitResumeGrace past the reset), or, with no reset known, a five-hour window later.
 func limitLookAgain(sess proto.Session, now time.Time) time.Time {
-	if reset, ok := usageLimitReset(sess); ok {
-		return reset.Add(limitResumeGrace)
-	}
-	return now.Add(5*time.Hour + limitResumeGrace)
+	return usagelimit.LookAgain(sess, now)
 }
 
 // limitContinueAt is when the manager continues work a usage limit stopped, the limit resetting at reset: about a

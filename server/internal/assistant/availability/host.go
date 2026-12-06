@@ -32,8 +32,6 @@ type Host interface {
 	CloseRound(machine string, session string) (source string, started time.Time, ok bool)
 	// ConversationMachine is Service.directionMachineNow (1 uses).
 	ConversationMachine(ctx context.Context, id string) string
-	// FullRole is the root's fullRole: the request comes from a full device, not an answer-only one (1 uses).
-	FullRole(r *http.Request) bool
 	// Handle is Service.handle (1 uses).
 	Handle(pattern string, fn http.HandlerFunc)
 	// IsBackground is Service.isBackground (1 uses).

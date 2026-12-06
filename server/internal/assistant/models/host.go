@@ -133,8 +133,6 @@ type Host interface {
 
 	// LimitOfTurn is the root's limitOfTurn: sess's latest turn error decorated with what it says of a usage limit.
 	LimitOfTurn(sess proto.Session) proto.Session
-	// UsageLimitReset is the root's usageLimitReset: when the usage limit that ended sess's turn resets, if known.
-	UsageLimitReset(sess proto.Session) (time.Time, bool)
 	// LatestTurnError is the root's latestTurnError: sess's turn error and its kind, whatever its state now.
 	LatestTurnError(sess proto.Session) (text, kind string)
 	// MissingCode is the root's missingCode: the start refusal's code a launcher error reads as, "" else.

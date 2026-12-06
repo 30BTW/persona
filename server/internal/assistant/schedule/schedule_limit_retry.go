@@ -298,7 +298,7 @@ func (s *Component) recoverScheduledLimitRetry(ctx context.Context, w DelayedWai
 		}
 		retryTitle := i18n.T(s.host.Lang(ctx), "assistant-schedule.run_failed", i18n.Args{"name": name})
 		notifID := "ntf_" + randomHex(8)
-		_ = s.host.PushRoutine(ctx, s.host.CardScheduleLimitRetry(), assistantwire.Notification{ID: notifID, Subtitle: retry.MachineName, DeviceID: run.MachineID, SessionID: run.SessionID,
+		_ = s.host.PushRoutine(ctx, cardScheduleLimitRetry, assistantwire.Notification{ID: notifID, Subtitle: retry.MachineName, DeviceID: run.MachineID, SessionID: run.SessionID,
 			Title: retryTitle, Body: body}, run.RefID, name, run.ID, assistantwire.NotificationRunStatusFailed, space, spaceKnown)
 	}
 	if err := s.finishUnknownScheduledRetry(context.Background(), w.ID, w.Claim); err != nil {

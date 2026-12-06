@@ -75,8 +75,6 @@ func (h availabilityHost) ConversationMachine(ctx context.Context, id string) st
 	return h.s.directionMachineNow(ctx, id)
 }
 
-func (h availabilityHost) FullRole(r *http.Request) bool { return fullRole(r) }
-
 func (h availabilityHost) Handle(pattern string, fn http.HandlerFunc) { h.s.handle(pattern, fn) }
 
 func (h availabilityHost) IsBackground(ctx context.Context, id string) bool {

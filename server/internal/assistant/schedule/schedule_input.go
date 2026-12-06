@@ -179,10 +179,10 @@ func (s *Component) taskInputExecution(ctx context.Context, t Task, record *mode
 		taskExecutionChangeReason(t, ex, override) == "" && !((t.PushesOnlyAsked() || t.Repeat != RepeatOnce) && s.MayBeMain(ctx, t.RunSessionID)) {
 		target.Session = t.RunSessionID
 		if c, ok := s.host.Session(ctx, ex.MachineID, t.RunSessionID); ok && s.host.SignedOut(c) && (c.Agent == "" || c.Agent == "claude") {
-			target.profile = s.host.MeetingProfile()
+			target.profile = meetingProfile
 		}
 	} else if ex.Launcher == "claude" || ex.Agent == "" || ex.Agent == "claude" {
-		target.profile = s.host.MeetingProfile()
+		target.profile = meetingProfile
 	}
 	return target, nil
 }
@@ -238,7 +238,7 @@ func (c *Component) validateTaskInput(ctx context.Context, t Task, record *model
 	prefix, _ := taskPromptBody(t.Prompt)
 	skills, err := assistantskills.References(prefix)
 	if err != nil {
-		return c.host.SkillReferenceError()
+		return skillReferenceError()
 	}
 	files, err := promptcontent.Files(prefix)
 	if err != nil {

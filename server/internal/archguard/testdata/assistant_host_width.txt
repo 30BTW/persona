@@ -13,11 +13,11 @@
 #
 # python3 scripts/ci/lower_baselines.py --only assistant-host-width lowers the numbers and drops the line of an
 # interface that is gone. Nothing raises them, and nothing but a reviewed change adds a line.
-schedule              149  # embeds platform.Base
-models                63   # embeds platform.Base
-views                 56   # embeds platform.Base
+schedule              130  # embeds platform.Base
+models                62   # embeds platform.Base
+views                 55   # embeds platform.Base
 knowledge             30   # embeds platform.Base
-availability          18   # embeds platform.Base
+availability          17   # embeds platform.Base
 platform.Base         16   # the shared base every component's Host embeds (internal/assistant/platform)
 secondopinionadapt    14   # embeds nothing
 platform.Store        14   # the assistant's durable state, the store interface the root once declared itself

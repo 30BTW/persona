@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -163,7 +164,7 @@ func readSkipOccurrence(w http.ResponseWriter, r *http.Request) (time.Time, erro
 }
 
 func (c *Component) skipNextRoute(w http.ResponseWriter, r *http.Request) {
-	if !c.host.FullRole(r) {
+	if !requestrole.Full(r) {
 		apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-schedule.skip_next_forbidden"))
 		return
 	}

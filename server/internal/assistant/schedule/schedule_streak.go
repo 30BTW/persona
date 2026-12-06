@@ -110,7 +110,7 @@ func (c *Component) PushStreak(t Task, count int, last ScheduleRun) bool {
 	if !t.Facts && !t.Report {
 		if to, ok := c.host.ScheduleFailureTarget(ctx, t); ok {
 			text := fmt.Sprintf("%s (task=%s run=%s)\n%s", title, t.ID, last.ID, body)
-			if _, kept := c.host.KeepNoticeLater(to, c.host.CardScheduleStreak(), title, text); kept {
+			if _, kept := c.host.KeepNoticeLater(to, cardScheduleStreak, title, text); kept {
 				c.host.Publish(ctx)
 			}
 			return true
@@ -130,6 +130,6 @@ func (c *Component) PushStreak(t Task, count int, last ScheduleRun) bool {
 	}
 	notifID := "ntf_" + randomHex(8)
 	n.ID = notifID
-	_ = c.host.PushRoutine(ctx, c.host.CardScheduleStreak(), n, t.ID, name, last.ID, assistantwire.NotificationRunStatusFailed, t.Space, true) // the task's own space: "" is the main one
+	_ = c.host.PushRoutine(ctx, cardScheduleStreak, n, t.ID, name, last.ID, assistantwire.NotificationRunStatusFailed, t.Space, true) // the task's own space: "" is the main one
 	return true
 }

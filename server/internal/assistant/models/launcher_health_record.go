@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -700,7 +701,7 @@ func (c *Component) RecordLauncherSessionLimit(ctx context.Context, machine stri
 	if agy {
 		res.At = lim.UpdatedAt
 	}
-	if reset, ok := c.host.UsageLimitReset(lim); ok && reset.Sub(now) <= HealthLimitMax {
+	if reset, ok := usagelimit.Reset(lim); ok && reset.Sub(now) <= HealthLimitMax {
 		if !agy && !reset.After(now) {
 			return // the limit it met is over
 		}

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -1535,17 +1536,7 @@ func nodeMayHaveTaken(err error) bool {
 	return d == "unknown" || d == "yes"
 }
 
-func nodeDelivered(err error) string {
-	var re *rpc.Error
-	if !errors.As(err, &re) || len(re.Data) == 0 {
-		return ""
-	}
-	var d struct {
-		Delivered string `json:"delivered"`
-	}
-	_ = json.Unmarshal(re.Data, &d)
-	return d.Delivered
-}
+func nodeDelivered(err error) string { return callerror.Delivered(err) }
 
 // liveSendWait bounds a send to an agent that runs when the send may reopen its accepted task (agent_send), and the
 // owner's message on a task's card: its node types it in at once. A var so tests shorten it.

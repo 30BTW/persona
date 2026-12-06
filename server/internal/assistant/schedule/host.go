@@ -259,12 +259,8 @@ type Host interface {
 	// The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
 	// AgentState is the state a session row shows (fleet.go).
 	AgentState(sess proto.Session, seenAt time.Time) string
-	// AnswerLanguage is the language an answer to a locale is written in (start.go).
-	AnswerLanguage(locale string) string
 	// DecorateLimit: fills in a usage limit the session's turn error names (usage_limit.go).
 	DecorateLimit(sess *proto.Session)
-	// HandoffLine is the transcript line a person's send is recorded under (secret_handoff.go).
-	HandoffLine(id string) string
 	// LimitContinueAt is when work stopped by a usage limit that resets at reset goes on (usage_limit.go).
 	LimitContinueAt(reset, now time.Time) time.Time
 	// ListScopeIncludes: scope lists raw (conversations.go).
@@ -275,12 +271,8 @@ type Host interface {
 	NewGuestSessionID() string
 	// NextFanoutSlot is the next time sender may wake a conversation (conversation_fanout.go).
 	NextFanoutSlot(actual map[string]time.Time, waits []DelayedWait, sender, excludeID string, beforeAt, now time.Time) time.Time
-	// NodeDelivered is what err says the node did with a send (tools.go).
-	NodeDelivered(err error) string
 	// PageWriteError is a page store's error as the page tool words it (views/pages_tool.go).
 	PageWriteError(err error) error
-	// ProfileRefused is the node refused a profile only Claude Code takes (start_profile.go).
-	ProfileRefused(err error) bool
 	// ProviderRecoveryAt is when a provider's outage named in a turn error is over (usage_limit.go).
 	ProviderRecoveryAt(raw, decorated proto.Session, text string, anchor, now time.Time) (time.Time, bool)
 	// RunHold is how long a run waits for the owner to be away (relay_presence.go).
@@ -293,50 +285,20 @@ type Host interface {
 	SessionTurnErrorCode(c proto.Session) string
 	// SignedOut: c's runtime is signed out (fleet.go).
 	SignedOut(c proto.Session) bool
-	// SilentTurnErrorIn is the error a turn without output records, in l (tasks_follow.go).
-	SilentTurnErrorIn(l i18n.Lang) string
-	// SkillReferenceError is the error for a skill reference a task may not carry (skill_mentions.go).
-	SkillReferenceError() error
 	// StateWithBackground: sess's state with its background work (fleet.go).
 	StateWithBackground(host string, sess proto.Session) (string, bool)
 	// TurnErrorCode is the code of a turn error text (fleet.go).
 	TurnErrorCode(text string) string
 	// TurnErrorTransient: c's turn error is a transient one (agents_work_turns.go).
 	TurnErrorTransient(c proto.Session) bool
-	// Unsupported: err says the app does not support the call (inbox_group.go).
-	Unsupported(err error) bool
-	// UsageLimitReset is when the usage limit sess hit resets (usage_limit.go).
-	UsageLimitReset(sess proto.Session) (time.Time, bool)
 	// WithTaskViewMemo is ctx with a memo of the task views (devices_list_cache.go).
 	WithTaskViewMemo(ctx context.Context) context.Context
-	// FullRole says the request came from a device that may do everything, or from a test (service.go).
-	FullRole(r *http.Request) bool
-	// WithoutContext is text without the context the manager added to it (secret_handoff.go).
-	WithoutContext(text string) string
-	// MaxSettingCASAttempts is how many times a settings compare-and-swap is replayed (state_cas.go).
-	MaxSettingCASAttempts() int
-	// MeetingProfile is the profile a meeting's conversation starts with (start_profile.go).
-	MeetingProfile() string
 	// SettingCardWait is how long a settings card waits for the owner (settings_tool.go).
 	SettingCardWait() time.Duration
 	// TitleTask is the title kind of a scheduled run's conversation (titles.go).
 	TitleTask() string
-	// HandoffTurnMost is the most items a handoff's turn is read for (secret_handoff.go).
-	HandoffTurnMost() int
 	// ErrNotReady is why a run whose inputs were not ready was skipped (schedule_ready.go).
 	ErrNotReady() error
-	// CardBriefFallback is the card source of a briefing whose run failed (card_layers.go).
-	CardBriefFallback() string
-	// CardScheduleFailed is the card source of a failed scheduled run (card_layers.go).
-	CardScheduleFailed() string
-	// CardScheduleLimitRetry is the card source of a run waiting out a usage limit (card_layers.go).
-	CardScheduleLimitRetry() string
-	// CardScheduleRecovered is the card source of a task that completed after an alerted failure (card_layers.go).
-	CardScheduleRecovered() string
-	// CardScheduleSkipped is the card source of a skipped scheduled run (card_layers.go).
-	CardScheduleSkipped() string
-	// CardScheduleStreak is the card source of scheduled runs failing in a row (card_layers.go).
-	CardScheduleStreak() string
 }
 
 // Component is the assistant's scheduler, with the state that was the Service's.

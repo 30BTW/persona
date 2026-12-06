@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 )
@@ -78,7 +79,7 @@ func (c *Component) applyTaskSpace(r *http.Request, t *Task, raw map[string]json
 	if space == t.Space {
 		return nil
 	}
-	if !c.host.FullRole(r) {
+	if !requestrole.Full(r) {
 		return errTaskSpaceForbidden
 	}
 	if !c.TaskSpaceAllowed(r.Context(), space) {

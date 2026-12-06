@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -824,7 +825,7 @@ func SummarizeAvailability(hours int, since time.Time, events []db.WorkEvent, lo
 func (c *Component) AvailabilityRoutes() {
 	// ?hours=168 (the default: a week; at most 30 days, as long as the events are kept).
 	c.host.Handle("GET /api/v1/assistant/availability", func(w http.ResponseWriter, r *http.Request) {
-		if !c.host.FullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only a full device reads the availability metrics"))
 			return
 		}

@@ -557,7 +557,7 @@ func (c *Component) saveTaskConfiguredLocked(ctx context.Context, sc *Schedule, 
 		targetTasks := cloneTasks(tasks)
 		curTasks := targetTasks
 		modelKey := models.ModelRecordKey("task." + id)
-		for range c.host.MaxSettingCASAttempts() {
+		for range maxSettingCASAttempts {
 			revs, saved, err := cas.CompareSettingsRevisions(ctx,
 				map[string]int64{TasksKey: sc.tasksRev, modelKey: -1},
 				map[string]any{TasksKey: curTasks, modelKey: *record})

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -512,7 +513,7 @@ func (c *Component) ModelProfileRoutes() {
 	}
 	full := func(fn http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !fullRole(r) {
+			if !requestrole.Full(r) {
 				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_profiles.err_role"))
 				return
 			}

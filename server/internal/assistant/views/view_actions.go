@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/visualanswers"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -76,7 +77,7 @@ func decodeViewBody(w http.ResponseWriter, r *http.Request, def string, into any
 // viewActionGate is what both card routes require: a full device and durable storage. Extension tokens never reach
 // here: the hub grants them no scope for these routes.
 func (c *Component) viewActionGate(w http.ResponseWriter, r *http.Request) (ViewActionStore, bool) {
-	if !c.host.FullRole(r) {
+	if !requestrole.Full(r) {
 		apierr.WriteBody(w, http.StatusForbidden, apierr.Body(http.StatusForbidden, "permission_denied", errors.New("read-only role cannot reply from a card")))
 		return nil, false
 	}

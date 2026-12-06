@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -204,7 +205,7 @@ func (c *Component) WithCustomModels(ctx context.Context, machine, name string, 
 // customModelRoutes: forgetting a typed id (the list rows' "Forget").
 func (c *Component) customModelRoutes() {
 	c.host.Handle("DELETE /api/v1/machines/{mid}/launchers/{name}/models/custom", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-models.err_role_forget"))
 			return
 		}

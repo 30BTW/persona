@@ -19,13 +19,16 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cronrule"
 	"github.com/nwverse/persona/server/internal/db"
@@ -3186,14 +3189,14 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 // with no agent: it says so before starting anything, and the run goes on in it without the profile (#6884).
 func (s *Component) ResumeOwn(ctx context.Context, machine, sid string, params map[string]any, promptSelections bool) error {
 	if c, ok := s.host.Session(ctx, machine, sid); ok && s.host.SignedOut(c) && (c.Agent == "" || c.Agent == "claude") {
-		params["config_dir"] = s.host.MeetingProfile()
+		params["config_dir"] = meetingProfile
 	}
 	if err := s.host.ValidateTaskSelections(ctx, machine, sid, params, promptSelections); err != nil {
 		return err
 	}
 	s.host.ClearConversationOriginDevice(sid)
 	err := s.host.Call(ctx, machine, assistantwire.DeviceAssistantSend, params, nil)
-	if _, asked := params["config_dir"]; asked && (nodeOutdated(err) || s.host.ProfileRefused(err)) {
+	if _, asked := params["config_dir"]; asked && (nodeOutdated(err) || callerror.ProfileRefused(err)) {
 		delete(params, "config_dir")
 		err = s.host.Call(ctx, machine, assistantwire.DeviceAssistantSend, params, nil)
 	}
@@ -3211,9 +3214,9 @@ func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run Schedu
 	l := c.host.Lang(ctx)
 	name := t.LabelIn(l)
 	title := i18n.T(l, "assistant-schedule.run_failed", i18n.Args{"name": name})
-	src := c.host.CardScheduleFailed()
+	src := cardScheduleFailed
 	if t.Facts || t.Report {
-		src = c.host.CardBriefFallback()
+		src = cardBriefFallback
 	}
 	c.DeliverScheduleFailure(ctx, t, run, m, title, body, src)
 }
@@ -3230,7 +3233,7 @@ func (c *Component) DeliverScheduleFailure(ctx context.Context, t Task, run Sche
 		title = i18n.T(c.host.Lang(ctx), "assistant-schedule.run_failed", i18n.Args{"name": t.LabelIn(c.host.Lang(ctx))})
 	}
 	if src == "" {
-		src = c.host.CardScheduleFailed()
+		src = cardScheduleFailed
 	}
 	l := c.host.Lang(ctx)
 	name := t.LabelIn(l)
@@ -3257,9 +3260,9 @@ func (c *Component) DeliverScheduleFailure(ctx context.Context, t Task, run Sche
 		n.Subtitle, n.DeviceID = m.Name, m.ID
 	}
 	switch src {
-	case c.host.CardScheduleFailed():
+	case cardScheduleFailed:
 		n.Title = title
-	case c.host.CardScheduleRecovered():
+	case cardScheduleRecovered:
 		n.Title = i18n.T(l, "assistant-schedule.run_recovered", i18n.Args{"name": name})
 	default:
 		n.Title = title
@@ -3399,7 +3402,7 @@ func (s *Component) TellWaitingSkip(ctx context.Context, t Task, m assistantwire
 	skipTitle := i18n.T(l, "assistant-schedule.waiting_skipped", i18n.Args{"name": name})
 	skipBody := i18n.T(l, "assistant-schedule.waiting_skipped_body")
 	notifID := "ntf_" + randomHex(8)
-	_ = s.host.PushRoutine(ctx, s.host.CardScheduleSkipped(), assistantwire.Notification{ID: notifID, Subtitle: m.Name, DeviceID: m.ID, SessionID: t.RunSessionID,
+	_ = s.host.PushRoutine(ctx, cardScheduleSkipped, assistantwire.Notification{ID: notifID, Subtitle: m.Name, DeviceID: m.ID, SessionID: t.RunSessionID,
 		Title: skipTitle, Body: skipBody}, t.ID, name, "", assistantwire.NotificationRunStatusSkipped, t.Space, true) // the task's own space: "" is the main one
 }
 
@@ -3529,7 +3532,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		// The model service answered 200 with nothing in it: no reply, no tool call, no error. The run stayed "ok"
 		// and the push said "done" over an empty morning briefing; it fails and is retried like an error (#3752, as tasks: #2349).
 		if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read && silentRun(items, t, ran) && c.stillEnded(ctx, m.ID, run.SessionID, items) {
-			text = c.host.SilentTurnErrorIn(c.host.Lang(ctx))
+			text = silentTurnErrorIn(c.host.Lang(ctx))
 			// Its failure is pushed below. noteAsked holds back the conversation's finished pushes for the next three
 			// minutes (notifyFinished), so the turn's own "Morning briefing · done" does not go out next to it.
 			c.host.NoteAsked(run.SessionID)
@@ -3722,7 +3725,7 @@ func (s *Component) runRecovery(ctx context.Context, machine, sid string, raw pr
 		decorated.UpdatedAt = anchor
 	}
 	s.host.DecorateLimit(&decorated)
-	if reset, ok := s.host.UsageLimitReset(decorated); ok {
+	if reset, ok := usagelimit.Reset(decorated); ok {
 		return scheduledRecovery{at: reset, turn: turn, resumes: decorated.TurnErrorResumes, usageLimit: true, ok: true}
 	}
 	errText := strings.TrimSpace(text)
@@ -4241,7 +4244,7 @@ func (c *Component) ScheduleRoutes() {
 			return
 		}
 		tasks := c.TasksView(i18n.With(r.Context(), c.host.RequestLang(r)), nil)
-		if !c.host.FullRole(r) {
+		if !requestrole.Full(r) {
 			for i := range tasks {
 				tasks[i].CanSkipNext, tasks[i].SkipNextToken = false, ""
 			}

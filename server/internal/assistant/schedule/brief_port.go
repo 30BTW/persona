@@ -48,7 +48,7 @@ func (c *Component) ClaimFallbackReceipt(ctx context.Context, key string) bool {
 		defer cancel()
 		if cas, ok := st.(settingRevisionCAS); ok {
 			cur := next
-			for range c.host.MaxSettingCASAttempts() {
+			for range maxSettingCASAttempts {
 				newRev, saved, err := cas.CompareSettingRevision(wctx, BriefFallbacksKey, sc.FallbacksRev, cur)
 				if err != nil {
 					c.host.ObserveStoreWriteErr(err)
