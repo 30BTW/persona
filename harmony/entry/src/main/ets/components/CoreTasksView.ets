@@ -52,6 +52,9 @@ import { HttpFailure } from '../platform/HubTransport';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { PersonaSkeleton } from './PersonaSkeleton';
+import { CardLinksView } from './CardLinksView';
+import type { CardDeliverableInput, CardDeliverableLink } from '../core/CardLinks';
+import { normalizeCardDeliverableLinks } from '../core/CardLinks';
 
 const CORE_TASKS_PAGE_LIMIT: number = 50;
 
@@ -61,6 +64,15 @@ export struct CoreTasksView {
   @Param visible: boolean = true;
   @Param createRevision: number = 0;
   @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
+
+  private openTaskLink(address: string, manager: string): void {
+    if (this.onScopedLink) {
+      this.onScopedLink(address, manager);
+      return;
+    }
+    this.onLink(address);
+  }
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private paneWidth: number = 360;
@@ -97,6 +109,18 @@ export struct CoreTasksView {
   private listSeq: number = 0;
   private detailSeq: number = 0;
   private opCounter: number = 0;
+
+  private coreTaskDetailDeliverables(d: TasksKernelDetailResponse): CardDeliverableLink[] {
+    if (d.deliverableLinks && d.deliverableLinks.length > 0) {
+      return d.deliverableLinks;
+    }
+    const rawInputs: CardDeliverableInput[] = d.links.map((item: TasksKernelLinkItem): CardDeliverableInput => ({
+      label: item.label || item.kind,
+      url: item.url,
+      kind: item.kind
+    }));
+    return normalizeCardDeliverableLinks(rawInputs, [], d.task.id);
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -878,6 +902,17 @@ export struct CoreTasksView {
               .fontColor(Colors.ink)
               .width('100%')
 
+            if (d.task.ask.links && d.task.ask.links.length > 0) {
+              CardLinksView({
+                links: d.task.ask.links,
+                todoId: d.task.id,
+                idPrefix: 'core_tasks.ask.link',
+                compact: true,
+                useSurfaceFill: true,
+                onLink: (address: string) => { this.openTaskLink(address, d.task.manager); }
+              })
+            }
+
             if (!this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite) {
               Flex({
                 wrap: FlexWrap.Wrap,
@@ -948,7 +983,7 @@ export struct CoreTasksView {
                 .fontSize(Tokens.typeSize('caption', this.isCompact))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
-                .onClick(() => { this.onLink(d.task.external_run?.url || ''); })
+                .onClick(() => { this.openTaskLink(d.task.external_run?.url || '', d.task.manager); })
                 .id('core_tasks.detail.external_url')
             }
           }
@@ -980,11 +1015,20 @@ export struct CoreTasksView {
                   .minFontScale(Tokens.typeMinScale('caption'))
                   .maxFontScale(Tokens.typeMaxScale('caption'))
                   .fontColor(Colors.link)
+                if (dec.links && dec.links.length > 0) {
+                  CardLinksView({
+                    links: dec.links,
+                    todoId: dec.todo_id || d.task.id,
+                    idPrefix: 'core_tasks.decision.link.' + dec.id,
+                    compact: true,
+                    onLink: (address: string) => { this.openTaskLink(address, d.task.manager); }
+                  })
+                }
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
               .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            }, (dec: TasksKernelDecisionItem) => dec.id + '|' + dec.choice)
+            }, (dec: TasksKernelDecisionItem) => dec.id + '|' + dec.choice + '|' + (dec.links || []).map((l: CardDeliverableLink) => l.url + '|' + l.label + '|' + (l.knownKind || l.unknownKind)).join(','))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -993,7 +1037,7 @@ export struct CoreTasksView {
           .borderRadius(PhoneStyle.cardRadius)
         }
 
-        if (d.gates.length > 0 || d.links.length > 0 || d.criteriaCount > 0 || d.roundsCount > 0) {
+        if (d.gates.length > 0 || d.links.length > 0 || (d.deliverableLinks && d.deliverableLinks.length > 0) || d.criteriaCount > 0 || d.roundsCount > 0) {
           Column({ space: Tokens.spaceXs }) {
             if (d.criteriaCount > 0) {
               Text(tr('core_tasks_criteria_summary')
@@ -1020,13 +1064,15 @@ export struct CoreTasksView {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
             }, (gate: TasksKernelGateItem) => gate.id + '|' + gate.state)
-            ForEach(d.links, (link: TasksKernelLinkItem) => {
-              Text((link.label || link.kind) + (link.delivery_state ? ' · ' + link.delivery_state : ''))
-                .fontSize(Tokens.typeSize('caption', this.isCompact))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontColor(Colors.link)
-            }, (link: TasksKernelLinkItem) => link.id + '|' + link.url)
+            if ((d.deliverableLinks && d.deliverableLinks.length > 0) || d.links.length > 0) {
+              CardLinksView({
+                links: this.coreTaskDetailDeliverables(d),
+                todoId: d.task.id,
+                idPrefix: 'core_tasks.detail.link',
+                compact: true,
+                onLink: (address: string) => { this.openTaskLink(address, d.task.manager); }
+              })
+            }
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)

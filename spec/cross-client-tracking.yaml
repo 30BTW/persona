@@ -24,10 +24,10 @@ items:
         note: Draft models and shared link actions cover task asks, stored briefings, decision queues and escalated cards; focused contract, projection, Compose action and chat compilation tests pass on the merged tree, with no device or deployed acceptance.
       harmony:
         status: gap
-        note: Generated link contract only; existing single-link rendering remains compatible but does not display all structured links.
+        note: "`CardLinks.ts`, `CardLinksView.ets`, `DelegateNotes`, `DelegatedCard` (`Conversation.ets`), `AssistantCards.ets`, `InteractionDecisionForm.ets`, `TodoDecisionsSection.ets`, `PhoneTodoDetailForm.ets`, `CoreTasksView.ets`, and `VerifyDrawer.ts` / `VerifyDrawerSheet.ets` implement labeled deliverables across tasks, briefings, escalated/delegated prompts, and decisions (#24259) with Host/HAP verification; pending on-device acceptance."
     exit_bar: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
     evidence:
-      issues: [22595]
+      issues: [22595, 24259]
       paths:
         - schema/wire/card-links.schema.json
         - server/internal/assistant/card_links.go
@@ -56,11 +56,11 @@ items:
         status: gap
         note: The Settings v2 preview is not available.
       harmony:
-        status: gap
-        note: The Settings v2 preview is not available.
+        status: experiment
+        note: "`SettingsV2Registry.ts`, `SettingsV2View.ets`, `SettingsV2State.ets`, `SettingsPage.ets`, `LabsSettingsPage.ets`, `PhoneSettingsNavigation.ts`, and `ShellRouteState.ts` wire the manager-scoped `settings_v2` switch (#24260, #24293) with Preferences, Intelligence, Capabilities, and System categories, status badges, and cross-category search, falling back cleanly to legacy Settings when `settings_v2` is false, absent, offline, or demo."
     exit_bar: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
     evidence:
-      issues: [24134]
+      issues: [24134, 24260]
       paths:
         - server/internal/assistant/profile_write.go
         - web/src/views/settings-v2/registry.ts

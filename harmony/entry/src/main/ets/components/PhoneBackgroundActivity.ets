@@ -32,6 +32,7 @@ export struct PhoneBackgroundActivity {
   @Event onOpen: (row: ResourceRow) => void = (_row: ResourceRow) => {};
 
   @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Event onCreateAgent: (todo: ResourceRow) => void = (_todo: ResourceRow) => {};
   @Local taskSheet: boolean = false;
   @Local detailTask: ResourceRow | undefined = undefined;
@@ -426,6 +427,7 @@ export struct PhoneBackgroundActivity {
           onOpen: (row: ResourceRow) => { this.taskSheet = false; this.onOpen(row); },
           onOpenResource: (row: ResourceRow) => { this.taskSheet = false; this.onOpen(row); },
           onLink: (address: string) => this.onLink(address),
+          onScopedLink: (address: string, manager: string) => { if (this.onScopedLink) { this.onScopedLink(address, manager); } else { this.onLink(address); } },
           onCreateAgent: (row: ResourceRow) => { this.taskSheet = false; this.onCreateAgent(row); } })
       }.width('100%').height('100%').backgroundColor(Colors.sheetBackground).id('activity.task.page')
     }

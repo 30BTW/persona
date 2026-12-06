@@ -20,7 +20,7 @@
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
-| [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
+| [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `shipped` | `shipped` |
 | [integrations-v2](#integrations-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
@@ -57,10 +57,10 @@
    - **Web** (`gap`): Draft renderer and local full-app mobile/desktop light/dark screenshots with synthetic data; no live acceptance yet.
    - **iOS** (`gap`): Draft handwritten models and shared link rows; code and unit tests only, not run on macOS; runtime evidence is an accepted delivery gap.
    - **Android** (`gap`): Draft models and shared link actions cover task asks, stored briefings, decision queues and escalated cards; focused contract, projection, Compose action and chat compilation tests pass on the merged tree, with no device or deployed acceptance.
-   - **Harmony** (`gap`): Generated link contract only; existing single-link rendering remains compatible but does not display all structured links.
+   - **Harmony** (`gap`): `CardLinks.ts`, `CardLinksView.ets`, `DelegateNotes`, `DelegatedCard` (`Conversation.ets`), `AssistantCards.ets`, `InteractionDecisionForm.ets`, `TodoDecisionsSection.ets`, `PhoneTodoDetailForm.ets`, `CoreTasksView.ets`, and `VerifyDrawer.ts` / `VerifyDrawerSheet.ets` implement labeled deliverables across tasks, briefings, escalated/delegated prompts, and decisions (#24259) with Host/HAP verification; pending on-device acceptance.
 5. **Exit bar**: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
 6. **Evidence**:
-   - Issues: [#22595](https://github.com/nwverse/persona/issues/22595)
+   - Issues: [#22595](https://github.com/nwverse/persona/issues/22595), [#24259](https://github.com/nwverse/persona/issues/24259)
    - Paths: `schema/wire/card-links.schema.json`, `server/internal/assistant/card_links.go`, `web/src/views/assistant/EvidenceLink.tsx`, `apple/Persona/Views/Interactions/DelegateViews.swift`
 
 ### settings-v2
@@ -77,10 +77,10 @@
    - **Web** (`experiment`): Labs enables the Settings v2 shell with category navigation and search.
    - **iOS** (`experiment`): Labs reads and writes `settings_v2`; when enabled, `SettingsV2Home` and `SettingsV2CategoryView` render the native 4-group shell with Hub status badge, assistant scope context, modified-only filter, and cross-category search, falling back unchanged to legacy Settings when off.
    - **Android** (`gap`): The Settings v2 preview is not available.
-   - **Harmony** (`gap`): The Settings v2 preview is not available.
+   - **Harmony** (`experiment`): `SettingsV2Registry.ts`, `SettingsV2View.ets`, `SettingsV2State.ets`, `SettingsPage.ets`, `LabsSettingsPage.ets`, `PhoneSettingsNavigation.ts`, and `ShellRouteState.ts` wire the manager-scoped `settings_v2` switch (#24260, #24293) with Preferences, Intelligence, Capabilities, and System categories, status badges, and cross-category search, falling back cleanly to legacy Settings when `settings_v2` is false, absent, offline, or demo.
 5. **Exit bar**: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
 6. **Evidence**:
-   - Issues: [#24134](https://github.com/nwverse/persona/issues/24134)
+   - Issues: [#24134](https://github.com/nwverse/persona/issues/24134), [#24260](https://github.com/nwverse/persona/issues/24260)
    - Paths: `server/internal/assistant/profile_write.go`, `web/src/views/settings-v2/registry.ts`, `apple/Persona/Views/Settings/LabsSettingsView.swift`, `apple/Persona/Views/Settings/SettingsV2Registry.swift`, `apple/Persona/Views/Settings/SettingsV2View.swift`, `apple/Persona/Views/Settings/SettingsView.swift`
 
 ### tasks-kernel

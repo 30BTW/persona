@@ -16,6 +16,8 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { BriefRowActions } from './BriefRowActions';
+import { CardLinksView } from './CardLinksView';
+import { sanitizeCardDeliverableUrl } from '../core/CardLinks';
 
 @ComponentV2
 export struct VerifyDrawerSheet {
@@ -27,9 +29,27 @@ export struct VerifyDrawerSheet {
   @Param showsOpen: boolean = false;
   @Event onOpen: () => void = () => {};
   @Event onClose: () => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private checksExpanded: boolean = false;
+
+  private remainingFileDeliverables(content: VerifyDrawerContent): VerifyDrawerDeliverable[] {
+    const todoId = Wire.text(this.row, 'id');
+    const shownUrls = new Set<string>();
+    for (let i = 0; i < content.deliverableLinks.length; i++) {
+      shownUrls.add(content.deliverableLinks[i].url.toLowerCase());
+    }
+    const out: VerifyDrawerDeliverable[] = [];
+    for (let i = 0; i < content.deliverables.length; i++) {
+      const deliv = content.deliverables[i];
+      const safe = sanitizeCardDeliverableUrl(deliv.target, todoId);
+      if (safe && shownUrls.has(safe.toLowerCase())) continue;
+      if (deliv.kind === 'link' && !safe) continue;
+      out.push(deliv);
+    }
+    return out;
+  }
 
   private resolveLinkedTodo(): Record<string, Object> | undefined {
     const id = Wire.text(this.row, 'id');
@@ -115,52 +135,67 @@ export struct VerifyDrawerSheet {
           .borderRadius(PhoneStyle.cardRadius)
           .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
 
-          if (this.drawerContent().deliverables.length > 0) {
-            Column({ space: 0 }) {
+          if (this.drawerContent().deliverableLinks.length > 0 || this.remainingFileDeliverables(this.drawerContent()).length > 0) {
+            Column({ space: Tokens.spaceS }) {
               PersonaSectionLabel({ text: tr('verify_drawer_deliverables_label') })
-              Column({ space: 0 }) {
-                ForEach(this.drawerContent().deliverables, (deliv: VerifyDrawerDeliverable, idx: number) => {
-                  Row({ space: Tokens.spaceM }) {
-                    SymbolGlyph(this.deliverableIcon(deliv.kind))
-                      .fontSize('18vp')
-                      .fontColor([Colors.iconAccent])
-                      .accessibilityLevel('no')
-                    Column({ space: Tokens.spaceXxs }) {
-                      Text(deliv.label)
-                        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-                        .minFontScale(Tokens.typeMinScale('bodyUi'))
-                        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                        .fontColor(Colors.ink)
-                        .maxLines(2)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      if (deliv.target && deliv.target !== deliv.label) {
-                        Text(deliv.target)
-                          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                          .minFontScale(Tokens.typeMinScale('caption'))
-                          .maxFontScale(Tokens.typeMaxScale('caption'))
-                          .fontColor(Colors.secondary)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      }
-                    }
-                    .layoutWeight(1)
-                    .alignItems(HorizontalAlign.Start)
-                  }
-                  .width('100%')
-                  .constraintSize({ minHeight: Tokens.controlBar })
-                  .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
-                  .accessibilityGroup(true)
-                  .accessibilityText(deliv.label)
-
-                  if (idx < this.drawerContent().deliverables.length - 1) {
-                    Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
-                  }
-                }, (deliv: VerifyDrawerDeliverable, idx: number) => String(idx) + ':' + deliv.target)
+              if (this.drawerContent().deliverableLinks.length > 0) {
+                CardLinksView({
+                  links: this.drawerContent().deliverableLinks,
+                  todoId: Wire.text(this.row, 'id'),
+                  idPrefix: 'verify.drawer.link',
+                  useSurfaceFill: true,
+                  onLink: (address: string) => this.onLink(address)
+                })
               }
-              .width('100%')
-              .backgroundColor(Colors.surface)
-              .borderRadius(PhoneStyle.cardRadius)
-              .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+              if (this.remainingFileDeliverables(this.drawerContent()).length > 0) {
+                Column({ space: 0 }) {
+                  ForEach(this.remainingFileDeliverables(this.drawerContent()), (deliv: VerifyDrawerDeliverable, idx: number) => {
+                    Row({ space: Tokens.spaceM }) {
+                      SymbolGlyph(this.deliverableIcon(deliv.kind))
+                        .fontSize('18vp')
+                        .fontColor([Colors.iconAccent])
+                        .accessibilityLevel('no')
+                      Column({ space: Tokens.spaceXxs }) {
+                        Text(deliv.label)
+                          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                          .minFontScale(Tokens.typeMinScale('bodyUi'))
+                          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                          .fontColor(Colors.ink)
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        if (deliv.target && deliv.target !== deliv.label) {
+                          Text(deliv.target)
+                            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                            .minFontScale(Tokens.typeMinScale('caption'))
+                            .maxFontScale(Tokens.typeMaxScale('caption'))
+                            .fontColor(Colors.secondary)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        }
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+                    }
+                    .width('100%')
+                    .constraintSize({ minHeight: Tokens.controlBar })
+                    .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
+                    .accessibilityGroup(true)
+                    .accessibilityText(deliv.label)
+                    .onClick(() => {
+                      const safe = sanitizeCardDeliverableUrl(deliv.target, Wire.text(this.row, 'id'));
+                      if (safe) this.onLink(safe);
+                    })
+
+                    if (idx < this.remainingFileDeliverables(this.drawerContent()).length - 1) {
+                      Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
+                    }
+                  }, (deliv: VerifyDrawerDeliverable, idx: number) => String(idx) + ':' + deliv.target)
+                }
+                .width('100%')
+                .backgroundColor(Colors.surface)
+                .borderRadius(PhoneStyle.cardRadius)
+                .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+              }
             }
             .width('100%')
             .id('verify.drawer.deliverables')

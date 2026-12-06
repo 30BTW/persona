@@ -139,7 +139,7 @@ export struct InteractionDecisionForm {
       Stack({alignContent:Alignment.Bottom}) {
         Scroll() {
           Column() {
-            MarkdownText({text:this.dockPlanPreview,chatReply:true,recapReading:true,dockPlan:true,onLink:this.onLink})
+            MarkdownText({text:this.dockPlanPreview,chatReply:true,recapReading:true,dockPlan:true,onLink:(address:string)=>this.openDeliverableLink(address)})
           }.width('100%').onAreaChange((_before:Area,area:Area):void => {
             const h=Number(area.height);if (h>0 && Math.abs(h-this.planNaturalHeight)>0.5) this.planNaturalHeight=h;
           })
@@ -189,7 +189,27 @@ export struct InteractionDecisionForm {
   @Event onLater: () => void = (): void => {};
   @Event onResolved: () => void = (): void => {};
   @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Event onViewTerminal: () => void = (): void => {};
+
+  private requestManager(): string {
+    const parsed = Wire.parse(this.request.raw);
+    const inner = Wire.object(parsed, 'interaction');
+    return this.taskCard?.manager ||
+      this.taskAgent?.manager ||
+      Wire.text(inner, 'manager') ||
+      Wire.text(parsed, 'manager') ||
+      this.model.profile.manager;
+  }
+
+  private openDeliverableLink(address: string): void {
+    const manager = this.requestManager();
+    if (this.onScopedLink) {
+      this.onScopedLink(address, manager);
+      return;
+    }
+    this.onLink(address);
+  }
   @Local selected: string = '';
   @Local selectedScreen: string = '';
   @Local screenOptions: string[] = [];
@@ -1147,7 +1167,7 @@ export struct InteractionDecisionForm {
 
   @Builder beautifulQuestionStepper(drawsSurface: boolean) {
     Column({ space: Tokens.spaceS }) {
-      DelegateNotes({ request: this.request })
+      DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
       BeautifulApprovalCard({
         questions: this.beautifulStepperQuestions(),
         answers: this.beautifulStepperAnswers(),
@@ -1232,10 +1252,11 @@ export struct InteractionDecisionForm {
       if (this.usesBeautifulQuestionStepper()) {
         this.beautifulQuestionStepper(!this.agentCard && !this.docked && this.heightLimit === 0)
       } else {
-        DelegateNotes({ request: this.request })
+        DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
         ForEach(this.request.fields, (field: DecisionField) => this.questionField(field), (field: DecisionField) => field.key)
       }
     } else if (this.request.kind === 'plan') {
+      DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
       this.actionChoice(tr('approve'), 'approve')
       this.actionChoice(tr('deny'), 'deny')
       if (this.selected === 'deny') TextArea({ text: this.textValues['feedback'] || '', placeholder: tr('feedback') })
@@ -1273,6 +1294,7 @@ export struct InteractionDecisionForm {
           PermissionDiffView({ diff: this.permissionDiff()!, requestKey: this.request.id + ':' + this.request.raw })
         }
         this.permissionOutboundSection()
+        DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
         ForEach(this.request.fields, (field: DecisionField) => this.permissionField(field), (field: DecisionField) => field.key)
         this.actionChoice(tr('allow'), 'approve')
         this.actionChoice(tr('deny'), 'deny')
@@ -1348,7 +1370,7 @@ export struct InteractionDecisionForm {
   private openUrl(): void {
     const address = interactionElicitationUrl(this.request);
     if (!address || !this.canRespond()) return;
-    this.onLink(address);
+    this.openDeliverableLink(address);
     this.openedUrl = address;
   }
 
@@ -1368,7 +1390,7 @@ export struct InteractionDecisionForm {
       }.width('100%')
       if (this.request.kind === 'plan' && this.taskPlanSource()) {
         Column() {
-          MarkdownText({ text: this.taskPlanSource(), chatReply: true, onLink: this.onLink })
+          MarkdownText({ text: this.taskPlanSource(), chatReply: true, onLink: (address: string) => this.openDeliverableLink(address) })
         }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1430,7 +1452,7 @@ export struct InteractionDecisionForm {
         Blank().width(Tokens.touch).accessibilityLevel('no')
       }.width('100%').padding({left:12,right:12,top:6,bottom:6})
       Scroll() {
-        Column() { MarkdownText({text:this.taskPlanSource(),chatReply:true,onLink:this.onLink}) }
+        Column() { MarkdownText({text:this.taskPlanSource(),chatReply:true,onLink:(address:string)=>this.openDeliverableLink(address)}) }
           .width('100%').alignItems(HorizontalAlign.Start).padding(16)
       }.width('100%').layoutWeight(1).align(Alignment.TopStart).id('interaction.task.reader')
     }.width('100%').height('100%').backgroundColor(Colors.surface)
@@ -1992,6 +2014,7 @@ export struct InteractionDecisionForm {
           }).id('interaction.permission.expand')
       }
       this.permissionOutboundSection()
+      DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
       ForEach(this.request.fields,(field:DecisionField) => this.permissionField(field),(field:DecisionField) => field.key)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -2270,13 +2293,18 @@ export struct InteractionDecisionForm {
         onDecline: () => this.submitFromCard('deny')
       })
     } else if (this.request.kind==='permission') this.agentPermissionBody()
-    else if (this.request.kind==='plan') MarkdownText({text:this.taskPlanSource(),chatReply:true,onLink:this.onLink})
+    else if (this.request.kind==='plan') {
+      Column({ space: 10 }) {
+        DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
+        MarkdownText({text:this.taskPlanSource(),chatReply:true,onLink:(address:string) => this.openDeliverableLink(address)})
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }
     else if (this.request.kind==='question' && this.request.fields.length) {
       if (this.usesBeautifulQuestionStepper()) {
         this.beautifulQuestionStepper(false)
       } else {
         Column({ space: 10 }) {
-          DelegateNotes({ request: this.request })
+          DelegateNotes({ request: this.request, onLink: (address: string) => this.openDeliverableLink(address) })
           if (this.reviewingQuestions) Column({space:8}) {
             ForEach(this.request.fields,(field:DecisionField) => {
               Text(field.title)
@@ -2616,7 +2644,7 @@ export struct InteractionDecisionForm {
             Text(this.cardHeading())
               .fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption)).fontWeight(600).fontColor(this.headerTitleColor())
           }
-          if (this.taskQueue && this.request.kind==='plan') MarkdownText({text:this.taskPlanSource(),chatReply:true,onLink:this.onLink})
+          if (this.taskQueue && this.request.kind==='plan') MarkdownText({text:this.taskPlanSource(),chatReply:true,onLink:(address:string)=>this.openDeliverableLink(address)})
           else this.formBody()
         }.width('100%').alignItems(HorizontalAlign.Start).onAreaChange((_before: Area, area: Area) => {
           const h = Number(area.height);

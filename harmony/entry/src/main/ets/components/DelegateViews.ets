@@ -12,6 +12,9 @@ import {
   latestDelegatedAnswers,
   recommendedLabelsForQuestions
 } from '../core/DelegateDecisions';
+import type { CardDeliverableLink } from '../core/CardLinks';
+import { extractDelegateDeliverables } from '../core/CardLinks';
+import { CardLinksView } from './CardLinksView';
 import { Decision, Wire } from '../models/Wire';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
@@ -51,6 +54,7 @@ export struct AssistantPickTag {
 @ComponentV2
 export struct DelegateNotes {
   @Require @Param request: Decision;
+  @Event onLink: (address: string) => void = (_address: string) => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
 
   @Computed get delegating(): boolean {
@@ -61,8 +65,12 @@ export struct DelegateNotes {
     return delegateContextDisplay(rawDecisionObject(this.request)).lines;
   }
 
+  @Computed get deliverableLinks(): CardDeliverableLink[] {
+    return extractDelegateDeliverables(rawDecisionObject(this.request));
+  }
+
   build() {
-    if (this.delegating || this.contextLines.length > 0) {
+    if (this.delegating || this.contextLines.length > 0 || this.deliverableLinks.length > 0) {
       Column({ space: 8 }) {
         if (this.delegating) {
           Row({ space: 8 }) {
@@ -133,6 +141,15 @@ export struct DelegateNotes {
           .borderRadius(10)
           .id('interaction.delegate.found')
         }
+
+        if (this.deliverableLinks.length > 0) {
+          CardLinksView({
+            links: this.deliverableLinks,
+            idPrefix: 'interaction.delegate.link.' + this.request.id,
+            compact: true,
+            onLink: (address: string) => this.onLink(address)
+          })
+        }
       }.width('100%').alignItems(HorizontalAlign.Start)
     }
   }
@@ -145,7 +162,23 @@ export struct DelegatedCard {
   @Param answeredBy: string = 'assistant';
   @Event onChangeAnswer: () => void = () => {};
   @Event onDismiss: () => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Local private env: NativeEnvironment = nativeEnvironment;
+
+  private openCardDeliverable(address: string): void {
+    const raw = this.answer.rawInteraction;
+    const manager = Wire.text(Wire.object(raw, 'interaction'), 'manager') || Wire.text(raw, 'manager');
+    if (this.onScopedLink) {
+      this.onScopedLink(address, manager);
+      return;
+    }
+    this.onLink(address);
+  }
+
+  @Computed get deliverableLinks(): CardDeliverableLink[] {
+    return extractDelegateDeliverables(this.answer.rawInteraction);
+  }
 
   private isChanged(): boolean {
     return !!this.reanswered && Object.keys(this.reanswered).length > 0;
@@ -241,6 +274,16 @@ export struct DelegatedCard {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .fontColor(Colors.secondary)
           .width('100%')
+      }
+
+      if (this.deliverableLinks.length > 0) {
+        CardLinksView({
+          links: this.deliverableLinks,
+          idPrefix: 'interaction.delegated.link.' + this.answer.interactionId,
+          compact: true,
+          useSurfaceFill: true,
+          onLink: (address: string) => this.openCardDeliverable(address)
+        })
       }
     }
     .width('100%')

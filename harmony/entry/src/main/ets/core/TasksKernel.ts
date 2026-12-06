@@ -12,6 +12,13 @@
  * Zero ArkUI imports so Node host tests and ArkTS can import directly.
  */
 
+import type { CardDeliverableLink } from './CardLinks.ts';
+import {
+  extractDecisionRecordDeliverables,
+  extractTaskAskDeliverables,
+  extractTodoDetailDeliverables
+} from './CardLinks.ts';
+
 export const CAPABILITY_TASKS_CONTRACTS: string = 'tasks_contracts_v1';
 export const CAPABILITY_TASKS_WRITE_ROUTES: string = 'tasks_write_routes_v1';
 export const CAPABILITY_TASKS_INBOX: string = 'tasks_inbox_v1';
@@ -124,6 +131,7 @@ export interface TasksKernelDecisionItem {
   readonly source: string;
   readonly superseded_by: string;
   readonly created_at: string;
+  readonly links?: CardDeliverableLink[];
 }
 
 export interface TasksKernelGateItem {
@@ -155,6 +163,7 @@ export interface TasksKernelAskInfo {
   readonly recommend: string;
   readonly asked_at: string;
   readonly options: TasksKernelAskOption[];
+  readonly links?: CardDeliverableLink[];
 }
 
 export interface TasksKernelWaitStateInfo {
@@ -192,6 +201,7 @@ export interface TasksKernelDetailResponse {
   readonly decisions: TasksKernelDecisionItem[];
   readonly links: TasksKernelLinkItem[];
   readonly gates: TasksKernelGateItem[];
+  readonly deliverableLinks?: CardDeliverableLink[];
 }
 
 export interface TasksKernelHttpRequest {
@@ -675,7 +685,8 @@ export function parseCoreTaskDetailResponse(
       askOptions.push({ label, leads_to: asStr(optObj, 'leads_to').trim() });
     }
   }
-  const ask: TasksKernelAskInfo | undefined = askObj && (asStr(askObj, 'verdict').trim() || asStr(askObj, 'question').trim())
+  const askLinks = extractTaskAskDeliverables(askObj, id);
+  const ask: TasksKernelAskInfo | undefined = askObj && (asStr(askObj, 'verdict').trim() || asStr(askObj, 'question').trim() || askLinks.length > 0)
     ? {
         verdict: asStr(askObj, 'verdict').trim(),
         summary: asStr(askObj, 'summary').trim(),
@@ -683,7 +694,8 @@ export function parseCoreTaskDetailResponse(
         outcome: asStr(askObj, 'outcome').trim(),
         recommend: asStr(askObj, 'recommend').trim(),
         asked_at: asStr(askObj, 'asked_at').trim(),
-        options: askOptions
+        options: askOptions,
+        links: askLinks
       }
     : undefined;
 
@@ -710,7 +722,8 @@ export function parseCoreTaskDetailResponse(
       reason: asStr(dObj, 'reason').trim(),
       source: asStr(dObj, 'source').trim(),
       superseded_by: asStr(dObj, 'superseded_by').trim(),
-      created_at: asStr(dObj, 'created_at').trim()
+      created_at: asStr(dObj, 'created_at').trim(),
+      links: extractDecisionRecordDeliverables(dObj, asStr(dObj, 'todo_id').trim() || id)
     });
   }
 
@@ -744,6 +757,13 @@ export function parseCoreTaskDetailResponse(
     });
   }
 
+  const rawLinksObjs: Record<string, Object>[] = [];
+  for (const l of linksRaw) {
+    const lObj = asObj(l);
+    if (lObj) rawLinksObjs.push(lObj);
+  }
+  const deliverableLinks = extractTodoDetailDeliverables(taskObj, askObj, rawLinksObjs);
+
   return {
     task: {
       id,
@@ -770,7 +790,8 @@ export function parseCoreTaskDetailResponse(
     roundsCount: roundsRaw.length,
     decisions,
     links,
-    gates
+    gates,
+    deliverableLinks
   };
 }
 

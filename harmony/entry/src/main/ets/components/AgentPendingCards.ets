@@ -19,6 +19,7 @@ export struct AgentPendingCards {
   @Event onCountHeight:(height:number)=>void = (_height:number):void => {};
   @Event admission: () => boolean = () => false;
   @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Event onViewTerminal: () => void = () => {};
   @Local contentHeight: number = 0;
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -94,7 +95,7 @@ export struct AgentPendingCards {
                 Column() {
                   InteractionDecisionForm({ model: this.model, request: request, agentCard: true,
                     heightLimit: this.cards.length === 1 ? this.room : 0, draft: this.drafts.draft(request), draftSession: this.owner,
-                    admission: this.ticket(request), onLink: this.onLink, onViewTerminal: this.onViewTerminal })
+                    admission: this.ticket(request), onLink: this.onLink, onScopedLink: this.onScopedLink, onViewTerminal: this.onViewTerminal })
                 }.width('100%')
                   .transition(Motion.fadeScale(this.env.reduceMotion, 0.97))
                   .id('chat.pending.card.' + request.id)

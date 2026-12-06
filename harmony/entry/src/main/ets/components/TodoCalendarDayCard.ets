@@ -36,6 +36,7 @@ export struct TodoCalendarDayCard {
   @Event onClose: () => void = () => {};
   @Event onOpenAgent: (agentRow: ResourceRow) => void = () => {};
   @Event onOpenFullDetail: (todo: TodoWorkspaceItem) => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private detailTodoId: string = '';
@@ -505,7 +506,8 @@ export struct TodoCalendarDayCard {
           statusMenu: () => { this.todoStatusMenu(); },
           onOpenSubtask: (child: TodoWorkspaceItem) => {
             void this.openTodoInline(child);
-          }
+          },
+          onLink: (address: string) => { this.onLink(address); }
         })
 
         if (todo.activeAgents().length > 0) {

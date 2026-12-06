@@ -16,6 +16,9 @@ import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { AssistantFeedModel } from '../models/AssistantFeed';
 import { BriefOpenButton, BriefRowActions } from './BriefRowActions';
+import { CardLinksView } from './CardLinksView';
+import type { CardDeliverableLink } from '../core/CardLinks';
+import { extractBriefRowDeliverables } from '../core/CardLinks';
 import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -46,6 +49,11 @@ export struct AssistantBriefCard {
   @Param active: boolean = false;
   @Event onOpen: (row: ResourceRow) => void = () => {};
   @Event onOpenTriage: () => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
+
+  private rowDeliverables(row: Record<string, Object>): CardDeliverableLink[] {
+    return extractBriefRowDeliverables(row, Wire.text(row, 'id'));
+  }
   @Local pastOpen: boolean = false;
   @Local stageWidth: number = 0;
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -105,6 +113,7 @@ export struct AssistantBriefCard {
         row: this.verifyDrawerRow,
         active: this.owned(),
         showsOpen: !!this.destination('accept', this.verifyDrawerRow),
+        onLink: (address: string) => this.onLink(address),
         onOpen: () => {
           if (this.verifyDrawerRow) this.openRow('accept', this.verifyDrawerRow);
         },
@@ -513,6 +522,15 @@ export struct AssistantBriefCard {
           .fontColor(Colors.ink)
       }
       if (section === 'accept' && Wire.text(row, 'detail')) this.note(Wire.text(row, 'detail'))
+      if (section === 'accept' && this.rowDeliverables(row).length > 0) {
+        CardLinksView({
+          links: this.rowDeliverables(row),
+          todoId: Wire.text(row, 'id'),
+          idPrefix: 'assistant.brief.link.' + Wire.text(row, 'id', section),
+          compact: true,
+          onLink: (address: string) => this.onLink(address)
+        })
+      }
       if (section === 'accept' && Wire.text(row, 'recommend')) {
         this.note(tr('session_brief_recommended').replace('{value}', Wire.text(row, 'recommend')))
       }

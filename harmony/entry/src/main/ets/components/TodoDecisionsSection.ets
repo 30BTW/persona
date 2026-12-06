@@ -28,6 +28,8 @@ import { toastCenter } from '../models/ToastCenter';
 import { Haptics } from '../platform/Haptics';
 import { HttpFailure } from '../platform/HubTransport';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { CardLinksView } from './CardLinksView';
+import type { CardDeliverableLink } from '../core/CardLinks';
 
 @ComponentV2
 export struct TodoDecisionsSection {
@@ -35,6 +37,7 @@ export struct TodoDecisionsSection {
   @Require @Param todo: TodoWorkspaceItem;
   @Param editable: boolean = true;
   @Event onChanged: () => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private all: TodoDecision[] | undefined = undefined;
@@ -366,6 +369,16 @@ export struct TodoDecisionsSection {
           .decoration({ type: isDecisionCurrent(d) ? TextDecorationType.None : TextDecorationType.LineThrough })
       }
 
+      if (d.links.length > 0) {
+        CardLinksView({
+          links: d.links,
+          todoId: d.todoId || this.todo.id,
+          idPrefix: 'todo.decision.link.' + d.id,
+          compact: true,
+          onLink: (address: string) => this.onLink(address)
+        })
+      }
+
       Text(this.decisionMeta(d))
         .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('caption'))
@@ -611,7 +624,7 @@ export struct TodoDecisionsSection {
                 if (idx < this.shown.length - 1) {
                   Divider().strokeWidth(Tokens.divider).color(Colors.divider)
                 }
-              }, (d: TodoDecision) => d.id + ':' + d.supersededBy + ':' + d.supersedesId)
+              }, (d: TodoDecision) => d.id + ':' + d.supersededBy + ':' + d.supersedesId + ':' + d.links.map((l: CardDeliverableLink) => l.url + '|' + l.label + '|' + (l.knownKind || l.unknownKind)).join(','))
 
               if (this.hasMore) {
                 Button({ type: ButtonType.Normal }) {

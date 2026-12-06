@@ -22,6 +22,7 @@ export struct DevicePage {
   @Param active: boolean = true;
   @Event onLeave: (owner: ClientModel) => void = (_owner: ClientModel): void => {};
   @Event onLink: (address: string) => void = () => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Event onOpenVoiceSettings: (page: string, row: ResourceRow) => void = (_page: string, _row: ResourceRow): void => {};
   @Local device: DeviceFeatures = deviceFeatures;
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -153,7 +154,8 @@ export struct DevicePage {
 
   @Builder pendingDecision(request: Decision) {
     ListItem() {
-      InteractionDecisionForm({ model: this.model, request: request, onLink: (address: string) => this.onLink(address) })
+      InteractionDecisionForm({ model: this.model, request: request, onLink: (address: string) => this.onLink(address),
+        onScopedLink: (address: string, manager: string) => { if (this.onScopedLink) { this.onScopedLink(address, manager); } else { this.onLink(address); } } })
     }.id('voice.decision.' + request.id)
   }
 

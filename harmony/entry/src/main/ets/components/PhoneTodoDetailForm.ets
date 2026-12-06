@@ -13,6 +13,9 @@ import { Motion } from '../design/Motion';
 import { Haptics } from '../platform/Haptics';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { relativeActivityDate } from '../core/PhoneDate';
+import type { CardDeliverableLink } from '../core/CardLinks';
+import { extractTodoDetailDeliverables } from '../core/CardLinks';
+import { CardLinksView } from './CardLinksView';
 import { NeedsYouPulseDot, WorkingArcSpinner } from './StatusMotionMarks';
 
 @ComponentV2
@@ -26,8 +29,12 @@ export struct PhoneTodoDetailForm {
   @Param statusLine:string = '';
   @BuilderParam statusMenu: () => void;
   @Event onOpenSubtask: (subtask: TodoWorkspaceItem) => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
 
   private metric(normal: number, largest: number): number { return PhoneStyle.formSize(normal,largest,nativeEnvironment.fontScale); }
+  private deliverableLinks(): CardDeliverableLink[] {
+    return extractTodoDetailDeliverables(Wire.parse(this.workspace.selected.raw), this.workspace.selected.ask);
+  }
   private canChange(field: string): boolean {
     return this.workspace.detailEditable() && !this.workspace.saving && !this.editor.unavailable.includes(field);
   }
@@ -385,9 +392,69 @@ export struct PhoneTodoDetailForm {
       .enabled(this.canChange(field)).bindMenu(this.choices(field)).id('todo.plan.'+field)
   }
 
+  @Builder conclusionSection() {
+    Column({ space: Tokens.spaceXs }) {
+      Text(tr(this.editor.askVerdict || this.editor.askSummary || this.editor.askRecommend ? 'todo_conclusion_section_title' : 'deliverable_links_section_title'))
+        .fontSize(Tokens.typeSize('sectionHeader', nativeEnvironment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('sectionHeader'))
+        .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+        .fontWeight(600)
+        .fontColor(Colors.secondary)
+        .width('100%')
+
+      if (this.editor.askVerdict) {
+        Text(this.editor.askVerdict)
+          .fontSize(Tokens.typeSize('cardTitle', nativeEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('cardTitle'))
+          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.ink)
+          .width('100%')
+      }
+
+      if (this.editor.askSummary && this.editor.askSummary !== this.workspace.selected.doneReason) {
+        Text(this.editor.askSummary)
+          .fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
+
+      if (this.editor.askRecommend) {
+        Text(tr('todo_conclusion_recommended').replace('{value}', this.editor.askRecommend))
+          .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
+
+      if (this.deliverableLinks().length > 0) {
+        CardLinksView({
+          links: this.deliverableLinks(),
+          todoId: this.workspace.selected.id,
+          idPrefix: 'todo.detail.link',
+          onLink: (address: string) => this.onLink(address)
+        })
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(Tokens.spaceL)
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(nativeEnvironment.dark), radius: PhoneStyle.cardRadius })
+    .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
+    .id('todo.detail.conclusion')
+  }
+
   build() {
     Column({space:Tokens.spaceL}) {
       this.summary()
+      if (this.editor.askVerdict || this.editor.askSummary || this.editor.askRecommend || this.deliverableLinks().length > 0) {
+        this.conclusionSection()
+      }
       Column() {
         this.toggleRow('due','todo_detail_due')
         if (this.editor.plan.hasDue) {

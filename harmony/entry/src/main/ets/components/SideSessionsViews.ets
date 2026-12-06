@@ -455,6 +455,8 @@ export struct SideSessionPage {
   @Event onSelectSide: (entry: ResourceRow) => void = () => {};
   @Event onClose: () => void = () => {};
   @Event onSentToParent: () => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
 
   @Local private sideModel: ClientModel | undefined = undefined;
   @Local private replyDraft: string = '';
@@ -781,7 +783,15 @@ export struct SideSessionPage {
             model: this.sideModel,
             room: 220,
             keyboard: false,
-            admission: () => this.active && !!this.sideModel && this.sideModel.canSend()
+            admission: () => this.active && !!this.sideModel && this.sideModel.canSend(),
+            onLink: (address: string) => this.onLink(address),
+            onScopedLink: (address: string, manager: string) => {
+              if (this.onScopedLink) {
+                this.onScopedLink(address, manager || this.sideModel?.profile.manager || this.parentModel.profile.manager);
+              } else {
+                this.onLink(address);
+              }
+            }
           }).padding({ left: Tokens.gap, right: Tokens.gap })
         }
 

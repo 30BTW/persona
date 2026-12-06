@@ -19,6 +19,7 @@ export struct InteractionHistoryPage {
   @Require @Param model: ClientModel;
   @Param active: boolean = true;
   @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Local history: InteractionHistoryModel = new InteractionHistoryModel();
   @Local inspectorOpen: boolean = false;
   @Local private reanswerOpen: boolean = false;
@@ -199,7 +200,13 @@ export struct InteractionHistoryPage {
         (entry: InteractionHistoryEntry) => {
           Column({ space: Tokens.gap }) {
             InteractionDecisionForm({ model: this.model, request: entry.request, readOnly: true,
-              onLink: (address: string) => this.onLink(address) })
+              onLink: (address: string) => this.onLink(address),
+              onScopedLink: (address: string, manager: string) => {
+                const raw = Wire.parse(entry.request.raw);
+                const fallbackManager = Wire.text(Wire.object(raw, 'interaction'), 'manager') || Wire.text(raw, 'manager') || this.model.profile.manager;
+                if (this.onScopedLink) this.onScopedLink(address, manager || fallbackManager);
+                else this.onLink(address);
+              } })
             if (this.delegatedForEntry(entry)?.reanswerable && this.model.canChangeDelegatedAnswer(this.delegatedForEntry(entry)!)) {
               Button(tr('delegate_change_answer'), { type: ButtonType.Capsule })
                 .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))

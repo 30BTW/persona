@@ -19,6 +19,7 @@ export struct AssistantDetailPage {
   @Event onOpenTriage: () => void = () => {};
   @Event onOpenResource: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onLink: (address: string) => void = (_address: string) => {};
+  @Event onScopedLink?: (address: string, manager: string) => void;
   @Local feed: AssistantFeedModel = new AssistantFeedModel();
   @Local private env: NativeEnvironment = nativeEnvironment;
   private capturedIdentity: string = '';
@@ -168,7 +169,11 @@ export struct AssistantDetailPage {
           else AssistantCards({ model: this.model, feed: this.feed, item: this.currentItem(), detailOnly: true, onOpenTriage: () => { if (this.active && this.routeActive) this.onOpenTriage(); },
             active: this.active && this.model.connected, onOpenTodo: (row: ResourceRow) => { if (this.active && this.routeActive) this.onOpenResource(row); }, onOpenSession: (row: ResourceRow) => { if (this.active && this.routeActive) this.onOpenResource(row); }, onOpenResource: (row: ResourceRow) => {
               if (this.active && this.routeActive) this.onOpenResource(row);
-            }, onLink: (address: string) => { if (this.active && this.routeActive) this.onLink(address); } })
+            }, onLink: (address: string) => { if (this.active && this.routeActive) this.onLink(address); }, onScopedLink: (address: string, manager: string) => {
+              if (!this.active || !this.routeActive) return;
+              if (this.onScopedLink) this.onScopedLink(address, manager);
+              else this.onLink(address);
+            } })
         }.width('100%').constraintSize({ maxWidth: Tokens.readingMax }).alignItems(HorizontalAlign.Start)
       }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).align(Alignment.Top)
     }.width('100%').height('100%').backgroundColor(Colors.canvas)
