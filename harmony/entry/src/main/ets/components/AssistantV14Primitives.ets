@@ -695,20 +695,26 @@ export struct AssistantControlBarView {
               space: { main: LengthMetrics.vp(2), cross: LengthMetrics.vp(4) }
             }) {
               ForEach(this.resolved()!.options, (opt: ResolvedControlBarOption, idx: number) => {
-                Button(opt.label, { type: ButtonType.Capsule, stateEffect: true })
-                  .fontSize(Tokens.typeSize('caption', this.compact || this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontWeight(FontWeight.Medium)
-                  .fontFeature(Tokens.tabularNumerals)
-                  .fontColor(this.optionSelected(this.resolved()!, opt, idx) ? Colors.v35InkInverse : Colors.v35InkTertiary)
-                  .backgroundColor(this.optionSelected(this.resolved()!, opt, idx) ? Colors.v35Ink : Color.Transparent)
-                  .constraintSize({ minHeight: 32 })
-                  .responseRegion(ButtonStyles.barTouchRegion(32))
-                  .padding({ left: 13, right: 13, top: 5, bottom: 5 })
-                  .onClick((): void => {
-                    this.selectValue(this.resolved()!.bind, opt.value);
-                  })
+                // The label is a Text child so the pill's digits keep tabular numerals:
+                // fontFeature is a text attribute, not a ButtonAttribute one.
+                Button({ type: ButtonType.Capsule, stateEffect: true }) {
+                  Text(opt.label)
+                    .fontSize(Tokens.typeSize('caption', this.compact || this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontWeight(FontWeight.Medium)
+                    .fontFeature(Tokens.tabularNumerals)
+                    .fontColor(this.optionSelected(this.resolved()!, opt, idx) ? Colors.v35InkInverse : Colors.v35InkTertiary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .backgroundColor(this.optionSelected(this.resolved()!, opt, idx) ? Colors.v35Ink : Color.Transparent)
+                .constraintSize({ minHeight: 32 })
+                .responseRegion(ButtonStyles.barTouchRegion(32))
+                .padding({ left: 13, right: 13, top: 5, bottom: 5 })
+                .onClick((): void => {
+                  this.selectValue(this.resolved()!.bind, opt.value);
+                })
               }, (opt: ResolvedControlBarOption, idx: number) => String(idx) + ':' + opt.label + ':' + String(opt.value))
             }
             .padding(3)
