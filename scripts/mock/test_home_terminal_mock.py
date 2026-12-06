@@ -3,7 +3,8 @@
 the host that keeps it, POST {home} makes the space on first use and reuses or adds a shell as the hub does, the requests
 it refuses, the older hub and the older nodes, an Agent in the home space (its session says `space_role: "home"`) beside
 herdr's own ordinary "~" workspace, the prompt in the home folder under control (and what is typed kept as it came, so a
-Return is seen), its tabs renamed and closed as the node menu asks (#24422), and /mock/reset.
+Return is seen), its tabs renamed and closed as the node menu asks (#24422), a new tab in a given folder and what a
+bracketed paste and Enter do there (Put in terminal, #24423), and /mock/reset.
 
     python3 -B -m unittest scripts/mock/test_home_terminal_mock.py
 """
@@ -271,11 +272,51 @@ class HomeTerminalMockTests(unittest.TestCase):
         # the next shell is a new tab, never a closed one's number again
         self.assertEqual(call("POST", "/api/v1/machines/server/panes", {"home": True, "reuse": False})[1]["terminal"], "pane:w9:p4")
 
+    def test_a_new_tab_in_a_folder_and_what_is_pasted_there(self):
+        registry, namespace, call, module = mount("1")
+        status, body = call("POST", "/api/v1/machines/server/panes", {"home": True, "reuse": False, "cwd": "/home/me/persona"})
+        self.assertEqual(status, 200)
+        sid = body["terminal"]
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        host, space = home_of(listing)
+        pane = next(p for p in host["panes"] if p["terminal"] == sid)
+        self.assertEqual(pane["cwd"], "/home/me/persona")
+        # a cwd that is not a full path is ignored: the home folder
+        _, other = call("POST", "/api/v1/machines/server/panes", {"home": True, "reuse": False, "cwd": "persona"})
+        _, listing = call("GET", "/api/v1/machines/server/panes")
+        self.assertEqual(next(p for p in listing["hosts"][0]["panes"] if p["terminal"] == other["terminal"])["cwd"], "/home/me")
+
+        ws = Socket()
+        self.assertTrue(registry.ws_message(ws, {"type": "terminal_subscribe", "machine_id": "server", "session_id": sid,
+                                                 "control": {"cols": 80, "rows": 24}}))
+        self.assertIn("~/persona\x1b[0m $ ", base64.b64decode(ws.out[0]["data"]).decode())
+        # one line, no Enter: on the prompt, nothing ran
+        registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": sid, "text": "git status"})
+        self.assertIn("$ git status", base64.b64decode(ws.out[-1]["data"]).decode())
+        self.assertEqual(module.snapshot()["ran"], [])
+        # Enter runs it
+        registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": sid, "text": "\r"})
+        self.assertEqual(module.snapshot()["ran"], [{"machine": "server", "terminal": sid, "line": "git status"}])
+        # a bracketed paste of two lines is one edit: its CR is a new line of it, nothing runs, the markers are not drawn
+        registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": sid,
+                                 "text": "\x1b[200~cd app\rmake\x1b[201~"})
+        drawn = base64.b64decode(ws.out[-1]["data"]).decode()
+        self.assertIn("$ cd app\x1b[K", drawn)
+        self.assertIn("make\x1b[K", drawn)
+        self.assertNotIn("200~", drawn)
+        self.assertEqual(len(module.snapshot()["ran"]), 1)
+        self.assertEqual(namespace["TERMINAL_INPUT"][-1]["text"], "\x1b[200~cd app\rmake\x1b[201~")
+        # an arrow key does nothing here; Enter after the paste runs both lines as one
+        registry.ws_message(ws, {"type": "terminal_input", "machine_id": "server", "session_id": sid, "text": "\x1b[D\r"})
+        self.assertEqual(module.snapshot()["ran"][-1]["line"], "cd app\nmake")
+        registry.reset()
+        self.assertEqual(module.snapshot()["ran"], [])
+
     def test_reset_forgets_the_spaces(self):
         registry, _, call, module = mount("1")
         call("POST", "/api/v1/machines/server/panes", {"home": True})
         registry.reset()
-        self.assertEqual(module.snapshot(), {"spaces": {}, "requests": [], "agents": []})
+        self.assertEqual(module.snapshot(), {"spaces": {}, "requests": [], "agents": [], "ran": []})
         registry, namespace, call, module = mount("seeded")
         call("POST", "/api/v1/machines/server/panes", {"home": True})
         registry.reset()

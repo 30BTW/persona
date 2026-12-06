@@ -35,6 +35,7 @@ import { MarkdownFileLinks, MarkdownOverride } from "./markdown-context";
 import { MarkdownText } from "./markdown-text";
 import "./stream/stream.css";
 import { ReplyQuote, ReplyStreaming, rehypeLinkedCode } from "./ReplyBlocks";
+import { CodeTerminal, isShellLanguage } from "./code-terminal";
 
 // A link ends at whitespace or any non-ASCII character (Chinese text, full-width punctuation), without trailing
 // .,;:!? or an unbalanced ) ] (docs/lessons/ios.md: where a link ends). GFM's autolinks only end at whitespace, so
@@ -565,6 +566,12 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
   const label = lang || codeLanguage(children);
+  // a chat's Put in terminal (ui/code-terminal.ts) on a shell's block, once the reply is written: after Copy and Wrap in
+  // the DOM (drawn left of them, so neither moves when it comes), saying what happened under the bar
+  const chat = useContext(CodeTerminal);
+  const streaming = useContext(ReplyStreaming);
+  const terminal = chat && !streaming && isShellLanguage(label) ? chat : null;
+  const [notice, setNotice] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
@@ -610,8 +617,14 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
             <Icon name="wrap" size={12.5} />
             {t("ui-markdown.wrap")}
           </button>
+          {terminal && (
+            <Suspense fallback={null}>
+              <terminal.Action chat={terminal} text={textOf(children)} lang={label} notice={notice} />
+            </Suspense>
+          )}
         </div>
       </div>
+      {terminal && <div ref={setNotice} data-code-notice="" />}
       <pre ref={pre}>{lit && isValidElement(code) ? cloneElement(code as ReactElement<{ className?: string }>, lit) : children}</pre>
     </div>
   );

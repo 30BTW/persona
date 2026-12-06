@@ -504,18 +504,19 @@
    - Say an older hub, an older node (409 `node_outdated`), an offline computer and one without a terminal app plainly instead of moving to another computer.
    - Rename and close My terminals' tabs where the host does them (`abilities.rename`, `abilities.close_tab`; `tabs/rename`, `tabs/close`), ask before closing a tab where something other than a plain shell runs, and never ask for a new shell after a close.
    - Offer saved commands on the page with every pointer, a shell's defaults until the user edits them, a pick typing the command without Return.
+   - Offer Put in terminal on a chat reply's shell code blocks (full devices, a computer that keeps My terminals) that types the command into a shell of My terminals without Enter, an Agent's chat in a new tab in the Agent's folder (`cwd`).
 2. **Impact**: People who want a shell on their own computer from a phone or another device have to pick a workspace of an Agent's repository first; the home space gives them their own shells, kept apart from Agents.
 3. **Rollout**: Additive hub feature `pane_home_space` and node capability; a hub or node without it keeps today's terminals, and clients offer no entry or say what to update.
 4. **Client status**:
    - **Server** (`shipped`): The node's `panes.home` (the home space labelled `Persona ~/`), the listing's role and ability, sessions' `space_role`, the catalog's space role, and the hub's `home` request (#24420).
-   - **Web** (`shipped`): `/shell` (`ShellPage.tsx`, `home-terminal.ts`): the sidebar row, Mod+Alt+`, ⌘K places and commands, the computer switcher, the My terminals strip, a phone bottom bar, and the sidebar shell listing's My terminals group (#24421); each tab's menu renames and closes it, and saved commands with a shell's defaults (browser-local) sit in the header or key bar (`ShellTabs.tsx`, `home-tabs.ts`, #24422).
+   - **Web** (`shipped`): `/shell` (`ShellPage.tsx`, `home-terminal.ts`): the sidebar row, Mod+Alt+`, ⌘K places and commands, the computer switcher, the My terminals strip, a phone bottom bar, and the sidebar shell listing's My terminals group (#24421); each tab's menu renames and closes it, and saved commands with a shell's defaults (browser-local) sit in the header or key bar (`ShellTabs.tsx`, `home-tabs.ts`, #24422); Put in terminal on chats' shell code blocks (`PutInTerminal.tsx`, `put-in-terminal.ts`, #24423).
    - **iOS** (`gap`): No Terminal page or My terminals yet; the native follow-up is
    - **Android** (`gap`): No Terminal page or My terminals yet; the native follow-up is
    - **Harmony** (`gap`): No Terminal page or My terminals yet; the native follow-up is
 5. **Exit bar**: Every client opens and comes back to a shell in the home space against the hub's `pane_home_space`, shows it as My terminals, and handles an older hub or node without asking it for a shell.
 6. **Evidence**:
-   - Issues: [#24419](https://github.com/nwverse/persona/issues/24419), [#24420](https://github.com/nwverse/persona/issues/24420), [#24421](https://github.com/nwverse/persona/issues/24421), [#24422](https://github.com/nwverse/persona/issues/24422), [#24425](https://github.com/nwverse/persona/issues/24425)
-   - Paths: `web/src/lib/home-terminal.ts`, `web/src/lib/home-tabs.ts`, `web/src/views/terminal/ShellPage.tsx`, `web/src/views/terminal/ShellTabs.tsx`, `web/e2e/home-terminal.mjs`, `web/e2e/shell-tabs.mjs`, `scripts/mock/home_terminal_mock.py`, `docs/integrations/terminal.md`, `docs/web/web.md`
+   - Issues: [#24419](https://github.com/nwverse/persona/issues/24419), [#24420](https://github.com/nwverse/persona/issues/24420), [#24421](https://github.com/nwverse/persona/issues/24421), [#24422](https://github.com/nwverse/persona/issues/24422), [#24423](https://github.com/nwverse/persona/issues/24423), [#24425](https://github.com/nwverse/persona/issues/24425)
+   - Paths: `web/src/lib/home-terminal.ts`, `web/src/lib/home-tabs.ts`, `web/src/views/terminal/ShellPage.tsx`, `web/src/views/terminal/ShellTabs.tsx`, `web/e2e/home-terminal.mjs`, `web/e2e/shell-tabs.mjs`, `scripts/mock/home_terminal_mock.py`, `web/src/lib/put-in-terminal.ts`, `web/src/views/chat/PutInTerminal.tsx`, `web/e2e/put-in-terminal.mjs`, `scripts/mock/put_in_terminal_mock.py`, `docs/integrations/terminal.md`, `docs/web/web.md`
 
 ### withdrawn-messages
 

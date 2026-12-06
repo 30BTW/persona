@@ -3,17 +3,20 @@ page /shell): the hub says `pane_home_space`; GET /api/v1/machines/{mid}/panes l
 workspace labelled "Persona ~/", `role: "home"`, in the home folder) and says on its herdr host `abilities.home_space`;
 and POST /api/v1/machines/{mid}/panes {"home": true, "reuse": <bool>, "cwd"?, "kind"?} opens a shell there as the hub
 does: `reuse` gives the highest-numbered plain shell tab of the space (or a new one), without it always a new "shell"
-tab; the space is made on the first one, in the home folder. A home request with a workspace_id or new_space is refused
+tab, in `cwd` when given (Put in terminal's tab in an Agent's folder); the space is made on the first one, in the home
+folder. A home request with a workspace_id or new_space is refused
 (400); an offline computer, or one with no terminal host (the mock's Studio), cannot open one.
 
 An Agent in one of the space's tabs is a session whose `space_role` is "home" (its `space_name` the node's label, which
 clients never draw). The server also has an ordinary workspace herdr itself labels "~" (one started in the home folder),
 holding an Agent: it stays an ordinary Agent workspace, never My terminals.
 
-Its shells under control show a prompt in the home folder ("me@host ~ $"), and what is typed is kept with the hub's
-own (GET /mock/terminal_input: each `terminal_input` as it came, so a test sees whether a Return, "\r", went out). GET
-/mock/home_terminal says each computer's home space and the requests that came; GET /mock/home_terminal?agent=<machine>
-starts an Agent in a new tab of that computer's home space (made if missing).
+Its shells under control show a prompt in their folder ("me@host ~ $", "me@host ~/persona $"), and what is typed is kept
+with the hub's own (GET /mock/terminal_input: each `terminal_input` as it came, so a test sees whether a Return, "\r",
+went out): a bracketed paste (ESC[200~ … ESC[201~) is one edit whose CRs are new lines of it, as zsh takes it; a CR
+outside one runs the line, which GET /mock/home_terminal lists under `ran` (Put in terminal's acceptance checks that
+nothing ran). GET /mock/home_terminal says each computer's home space and the requests that came;
+GET /mock/home_terminal?agent=<machine> starts an Agent in a new tab of that computer's home space (made if missing).
 
 Its tabs are renamed and closed as the node menu asks (POST /api/v1/machines/{mid}/tabs/rename {tab_id, label} and
 tabs/close {tab_id}, #24422), the listing following, and both are recorded with the hub's own (GET /mock/node_actions). A
@@ -44,16 +47,19 @@ LABEL = "Persona ~/"  # the node's label for it: one herdr never gives a workspa
 TILDE = {"id": "w18", "label": "~", "agent": "4e5f6a7b-0000-4000-8000-000000000018"}  # herdr's own "~" workspace (server)
 AGENT_IDS = "4e5f6a7b-0000-4000-8000-0000000009%02d"  # the sessions of Agents in a home space, by tab number
 ABILITIES = {"rename": True, "close_pane": True, "split": True, "close_tab": True, "git": True, "run_here": True}
-STATE = {"spaces": {}, "requests": [], "agents": []}  # machine id -> {"tabs": [...], "next": n}; every home request, as it
-# came; the (machine, session id) of each Agent started in a home space
+STATE = {"spaces": {}, "requests": [], "agents": [], "ran": []}  # machine id -> {"tabs": [...], "next": n}; every home
+# request, as it came; the (machine, session id) of each Agent started in a home space; each line a CR ran ({machine,
+# terminal, line})
 LOCK = threading.Lock()
-DRIVES = {}  # socket connection -> the home shell it drives: {"mid", "sid", "cols", "rows", "typed", "seq"}
+DRIVES = {}  # socket connection -> the home shell it drives: {"mid", "sid", "cols", "rows", "typed", "seq", "where",
+# "pasting"}
 
 
 def seed(hub=None):
     with LOCK:
         STATE["spaces"].clear()
         STATE["requests"].clear()
+        STATE["ran"].clear()
         if hub is not None:  # the Agents a run started (?agent=) go with it; seeded ones come back below
             ids = {sid for _, sid in STATE["agents"]}
             hub.SESSIONS[:] = [s for s in hub.SESSIONS if s.get("session_id") not in ids]
@@ -88,10 +94,12 @@ def new_space():
     return {"tabs": [], "next": 1}
 
 
-def add_tab(space, label, title="zsh", agent=""):
+def add_tab(space, label, title="zsh", agent="", cwd=""):
     n = space["next"]
     space["next"] += 1
     tab = {"id": "%s:t%d" % (SPACE, n), "number": n, "label": label, "pane": "%s:p%d" % (SPACE, n), "title": title}
+    if cwd:
+        tab["cwd"] = cwd
     if agent:
         tab["agent"] = agent
     space["tabs"].append(tab)
@@ -126,7 +134,8 @@ def listing(hub, mid, data):
     herdr.setdefault("workspaces", []).append({"id": SPACE, "label": LABEL, "number": len(herdr["workspaces"]) + 1, "cwd": home, "role": "home"})
     for t in tabs:
         herdr.setdefault("tabs", []).append({"id": t["id"], "workspace_id": SPACE, "label": t["label"], "number": t["number"]})
-        pane = {"pane": t["pane"], "terminal": "pane:" + t["pane"], "tab_id": t["id"], "workspace_id": SPACE, "title": t["title"], "cwd": home}
+        pane = {"pane": t["pane"], "terminal": "pane:" + t["pane"], "tab_id": t["id"], "workspace_id": SPACE, "title": t["title"],
+                "cwd": t.get("cwd") or home}
         if t.get("agent"):
             pane.update(agent=t["agent"], status="idle", **({"session_id": t["session_id"]} if t.get("session_id") else {}))
         else:
@@ -169,7 +178,8 @@ def post_panes(d, h, req):
     with LOCK:
         space = STATE["spaces"].setdefault(mid, new_space())
         shells = [t for t in space["tabs"] if plain(t)]
-        tab = max(shells, key=lambda t: t["number"]) if body.get("reuse") and shells else add_tab(space, "shell")
+        cwd = body.get("cwd") if isinstance(body.get("cwd"), str) and body.get("cwd", "").startswith("/") else ""
+        tab = max(shells, key=lambda t: t["number"]) if body.get("reuse") and shells else add_tab(space, "shell", cwd=cwd)
     return h.send_json({"pane": tab["pane"], "terminal": "pane:" + tab["pane"], "tab_id": tab["id"]})
 
 
@@ -222,27 +232,42 @@ def tab_action(d, h, req, verb):
     return h.send_json({})
 
 
-def is_home(mid, sid):
+def home_tab(mid, sid):
+    """The home space's tab whose terminal is `sid` (None: not one of them)."""
     with LOCK:
         space = STATE["spaces"].get(mid)
-        return bool(space) and any("pane:" + t["pane"] == sid for t in space["tabs"])
+        return next((dict(t) for t in space["tabs"] if "pane:" + t["pane"] == sid), None) if space else None
 
 
-def home_screen(cols, rows, typed=""):
-    """A zsh in the home folder at cols × rows: one command run, the prompt with what is typed; and the prompt's row."""
+def is_home(mid, sid):
+    return home_tab(mid, sid) is not None
+
+
+def where(home, cwd):
+    """The folder as the prompt says it: ~ for the home folder and under it."""
+    if not cwd or cwd == home:
+        return "~"
+    return "~" + cwd[len(home):] if cwd.startswith(home.rstrip("/") + "/") else cwd
+
+
+def home_screen(cols, rows, typed="", at="~"):
+    """A zsh in its folder at cols × rows: one command run, the prompt with what is typed (a pasted line break goes on
+    the next row, as zsh draws an edit of several lines); and the last row's index."""
     E = "\x1b["
     g, b, r = E + "32m", E + "1;34m", E + "0m"
-    prompt = g + "me@host" + r + " " + b + "~" + r + " $ "
-    lines = [prompt + "ls", "Desktop  Documents  Downloads  notes  persona", prompt + typed]
+    prompt = g + "me@host" + r + " " + b + at + r + " $ "
+    first, *more = typed.split("\n")
+    lines = [prompt + "ls", "Desktop  Documents  Downloads  notes  persona", prompt + first] + more
     lines = lines[-rows:]
     return lines, len(lines) - 1
 
 
 def frame(ws, drive, full):
-    lines, at = home_screen(drive["cols"], drive["rows"], drive["typed"])
+    lines, at = home_screen(drive["cols"], drive["rows"], drive["typed"], drive.get("where", "~"))
     E = "\x1b["
     body = (E + "2J" if full else "") + "".join(E + "%d;1H" % (i + 1) + line + E + "K" for i, line in enumerate(lines))
-    col = len("me@host ~ $ ") + 1 + len(drive["typed"])
+    last = drive["typed"].split("\n")
+    col = (len("me@host %s $ " % drive.get("where", "~")) if len(last) == 1 else 0) + 1 + len(last[-1])
     data = E + "?2026h" + body + E + "%d;%dH" % (at + 1, col) + E + "?2026l"
     drive["seq"] += 1
     ws.send({"type": "terminal", "machine_id": drive["mid"], "session_id": drive["sid"], "epoch": "mock-home", "seq": drive["seq"],
@@ -251,11 +276,13 @@ def frame(ws, drive, full):
 
 def subscribe(d, ws, msg):
     mid, sid = msg.get("machine_id"), msg.get("session_id")
-    if not is_home(mid, sid):
+    tab = home_tab(mid, sid)
+    if tab is None:
         DRIVES.pop(ws.connection, None)
         return False
     ctl = msg.get("control") if CONTROL else None
-    drive = {"mid": mid, "sid": sid, "cols": (ctl or {}).get("cols", 80), "rows": (ctl or {}).get("rows", 24), "typed": "", "seq": 0}
+    drive = {"mid": mid, "sid": sid, "cols": (ctl or {}).get("cols", 80), "rows": (ctl or {}).get("rows", 24), "typed": "", "seq": 0,
+             "where": where(d.hub._machine_home(mid), tab.get("cwd", "")), "pasting": False}
     DRIVES[ws.connection] = drive
     frame(ws, drive, True)
     if ctl:
@@ -268,18 +295,44 @@ def typed(d, ws, msg):
     if not drive or msg.get("session_id") != drive["sid"]:
         return False
     d.hub.TERMINAL_INPUT.append(msg)
-    for ch in msg.get("text", ""):
-        if ch == "\x7f":
-            drive["typed"] = drive["typed"][:-1]
-        elif ch == "\r":
-            drive["typed"] = ""
-        elif ch >= " ":
-            drive["typed"] += ch
+    take(drive, msg.get("text", ""))
     ctl = msg.get("control")
     if ctl:
         drive.update(cols=ctl["cols"], rows=ctl["rows"])
     frame(ws, drive, bool(ctl))
     return True
+
+
+def take(drive, text):
+    """What the shell's line editor does with typed bytes: a bracketed paste is one edit (its CRs and LFs new lines of
+    it), a CR outside one runs the line (kept in STATE["ran"]), DEL rubs out, other escape sequences do nothing here."""
+    i = 0
+    while i < len(text):
+        if text.startswith("\x1b[200~", i):
+            drive["pasting"], i = True, i + 6
+            continue
+        if text.startswith("\x1b[201~", i):
+            drive["pasting"], i = False, i + 6
+            continue
+        ch = text[i]
+        i += 1
+        if ch == "\x1b":  # an escape sequence (an arrow key…): skipped to its final byte
+            if i < len(text) and text[i] in "[O":
+                i += 1
+                while i < len(text) and not ("\x40" <= text[i] <= "\x7e"):
+                    i += 1
+                i += 1
+            continue
+        if ch in "\r\n" and drive["pasting"]:
+            drive["typed"] += "\n"
+        elif ch == "\r":
+            with LOCK:
+                STATE["ran"].append({"machine": drive["mid"], "terminal": drive["sid"], "line": drive["typed"]})
+            drive["typed"] = ""
+        elif ch == "\x7f":
+            drive["typed"] = drive["typed"][:-1]
+        elif ch >= " ":
+            drive["typed"] += ch
 
 
 def unsubscribe(d, ws, msg):
@@ -327,4 +380,4 @@ def register(d):
 def snapshot():
     with LOCK:
         return {"spaces": copy.deepcopy(STATE["spaces"]), "requests": list(STATE["requests"]),
-                "agents": [list(a) for a in STATE["agents"]]}
+                "agents": [list(a) for a in STATE["agents"]], "ran": list(STATE["ran"])}

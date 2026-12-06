@@ -48,8 +48,10 @@ import { Empty } from "../../ui/Empty";
 import { Icon } from "../../ui/icons";
 import { NoComputers, useAddComputer } from "../machines/AddComputerEntry";
 import { PaneTerminal } from "../session/TerminalPanel";
+import type { TerminalFeed } from "../session/terminal/feed";
 import { useKeptTerminals } from "./kept-terminals";
 import { Strip, useTabActions } from "./ShellTabs";
+import { usePendingPaste } from "./pending-paste";
 
 type ShellRoute = Extract<Route, { name: "shell" }>;
 
@@ -221,6 +223,9 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
 
   const { kept, drop } = useKeptTerminals(shown);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // a command Put in terminal brought from a chat is typed into the shell on screen (without Enter)
+  const [feed, setFeed] = useState<TerminalFeed | null>(null);
+  usePendingPaste({ route, resolution: r, feed, data: route.mid ? listing[route.mid]?.data : undefined, touch: !fine });
 
   // ── My terminals: the strip, and each tab's menu (rename, close) ──
   const listed = useMemo(() => (mid ? homeShells(listing[mid]?.data) : []), [mid, listing]);
@@ -344,6 +349,7 @@ export function ShellPage({ route, onToggleSidebar }: { route: ShellRoute; onTog
                 shortcutsInHeader
                 tabItems={on ? currentItems : undefined}
                 omitPaneItems={on && soleCloses ? SOLE_PANE_OMIT : undefined}
+                onFeed={on ? setFeed : undefined}
               />
             </div>
           );

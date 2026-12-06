@@ -84,6 +84,7 @@ export function PaneTerminal({
   shortcutsInHeader,
   tabItems,
   omitPaneItems,
+  onFeed,
 }: {
   mid: string;
   sid: string;
@@ -111,6 +112,9 @@ export function PaneTerminal({
   tabItems?: MenuItem[];
   /** The pane's items the ⋯ leaves out, by key (PaneActions `omit`). */
   omitPaneItems?: readonly string[];
+  /** Hands the terminal's feed to the page while this surface has it (the Terminal page types a command waiting for it,
+   *  views/terminal/pending-paste.ts); null once it goes. */
+  onFeed?: (feed: TerminalFeed | null) => void;
 }) {
   const session = useStore(() => getSession(mid, sid));
   const canDrive = useStore((s) => s.features.includes("terminal_control"));
@@ -145,6 +149,11 @@ export function PaneTerminal({
   useEffect(() => {
     if (feed) feed.cwd = dir;
   }, [feed, dir]);
+  useEffect(() => {
+    if (!onFeed || !feed) return;
+    onFeed(feed);
+    return () => onFeed(null);
+  }, [feed, onFeed]);
 
   // Resume (#4754): once the Agent is back (the hub answered, or its row no longer says stopped) the stream is asked for
   // again at once instead of after the back-off.

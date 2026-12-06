@@ -14,6 +14,7 @@ import { useScopedMachines } from "../../lib/current-assistant";
 import { showTurnedOnPage } from "../../lib/sidebar-pages";
 import { setSidebarTerminals, useSidebarTerminals } from "../../lib/sidebar-terminals";
 import { setShellEntry, useHomeShells, useShellEntrySetting } from "../../lib/shell-entry";
+import { setPutInTerminal, usePutInTerminalSetting } from "../../lib/put-in-terminal-pref";
 import { useStore } from "../../lib/store";
 import { setWorkspaceBoardEnabled, useWorkspaceBoardSetting } from "../../lib/workspace-board-setting";
 import { Spinner, toast } from "../../ui/atoms";
@@ -65,6 +66,7 @@ function AgentPreferencesCard() {
   const sidebarTerminals = useSidebarTerminals();
   const homeShells = useHomeShells();
   const shellEntry = useShellEntrySetting();
+  const putInTerminal = usePutInTerminalSetting();
   const agentDetails = useAgentDetails();
 
   return (
@@ -79,6 +81,11 @@ function AgentPreferencesCard() {
       {homeShells && (
         <Row label={t("settings.sidebar_shell")} hint={t("settings.sidebar_shell_hint")} wrapHint anchor="sidebar-shell">
           <Switch on={shellEntry} onChange={setShellEntry} label={t("settings.sidebar_shell")} />
+        </Row>
+      )}
+      {homeShells && (
+        <Row label={t("settings.put_in_terminal")} hint={t("settings.put_in_terminal_hint")} wrapHint anchor="put-in-terminal">
+          <Switch on={putInTerminal} onChange={setPutInTerminal} label={t("settings.put_in_terminal")} />
         </Row>
       )}
       <Row label={t("context.details")} hint={t("context.details_hint")} wrapHint anchor="agent-details">

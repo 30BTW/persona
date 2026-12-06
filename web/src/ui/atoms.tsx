@@ -1502,11 +1502,11 @@ export function Toasts({ lift: Lift }: { lift?: ComponentType<ToastLiftProps> })
   );
 }
 
-/** Puts text on the clipboard and says so (`done` / `failed` replace the usual words); whether it got there. */
-export async function copyText(text: string, words: { done?: string; failed?: string } = {}): Promise<boolean> {
-  let ok = true;
+/** Puts text on the clipboard without saying so: whether it went (a browser may refuse one no tap asked for). */
+export async function writeClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     // http (not a secure context) has no async clipboard
     const ta = document.createElement("textarea");
@@ -1516,13 +1516,18 @@ export async function copyText(text: string, words: { done?: string; failed?: st
     document.body.appendChild(ta);
     try {
       ta.select();
-      ok = document.execCommand("copy");
+      return document.execCommand("copy");
     } catch {
-      ok = false;
+      return false;
     } finally {
       ta.remove();
     }
   }
+}
+
+/** Puts text on the clipboard and says so (`done` / `failed` replace the usual words); whether it got there. */
+export async function copyText(text: string, words: { done?: string; failed?: string } = {}): Promise<boolean> {
+  const ok = await writeClipboard(text);
   if (ok) toast(words.done ?? t("ui-atoms.copied"), "ok");
   else toast(words.failed ?? t("ui-atoms.copy_failed"), "error");
   return ok;

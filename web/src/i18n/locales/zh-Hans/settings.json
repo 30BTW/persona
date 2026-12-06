@@ -28,6 +28,8 @@
   "sidebar_terminals_hint": "按机器分组时，每台电脑的 Shell 显示在其 Agent 下方。选择一个 Shell 可打开终端视图。默认关闭，仅对当前浏览器生效。",
   "sidebar_shell": "在侧栏显示终端",
   "sidebar_shell_hint": "在“历史记录”旁加入“终端”：打开你电脑上的 Shell，回到上次离开的位置。仅对当前浏览器生效。",
+  "put_in_terminal": "在对话的命令上提供「填入终端」",
+  "put_in_terminal_hint": "Persona 和 Agent 回复里的命令会带上「填入终端」：命令会填进你电脑上的终端，按回车才运行。仅对这个浏览器生效。",
   "avatar": "Persona 形象",
   "avatar_footer": "设置 Persona 的名称、头像、网站标志与标签页图标，以及对话中的动态状态；服务端 支持时将在你的所有设备间同步。主题色设为「跟随形象」时，网站配色也会随形象变化。扩展可提供更多形象。",
   "assistant_footer": "每段对话都在 {machine} 上后台运行。模型在「模型配置」中统一选择，连接和凭据在「模型供应商」中管理。",
