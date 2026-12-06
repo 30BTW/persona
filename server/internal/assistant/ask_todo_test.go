@@ -4,7 +4,9 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -406,4 +408,68 @@ func TestAskUserExpiringOnTheQueueMovesToTodos(t *testing.T) {
 	if strings.Contains(a.closed(), i18n.T(a.s.botLang(context.Background()), "assistant-channels.ended")) {
 		t.Errorf("the card says ended: %q", a.closed())
 	}
+}
+
+// TestClaimAskTodoCheckedMissingRunAfterInterleavedDelete covers #24072: the drop that wins the inline-answer
+// race is issued as DELETE /todos/{id} between the answer request's history read and the claim. The pre-lock
+// readTodoRun then returns db.ErrTodoNotFound; claimAskTodoChecked must treat that as "no run identity" and let
+// the locked book guard report the already-dropped ask as not claimed (the route maps claimed=false to 409),
+// instead of returning the not-found error that gets wrapped as errAcceptStore -> HTTP 503.
+func TestClaimAskTodoCheckedMissingRunAfterInterleavedDelete(t *testing.T) {
+	database := todoTestDB(t)
+	e := newAskTodoEnv(t, database)
+	e.expireWith(strings.Replace(strings.Replace(askDeadlineArgsJSON, "%s", "6h", 1), "%s", "true", 1))
+	todo := e.onlyAskTodo()
+	ctx := context.Background()
+
+	// Mark the question dropped first in the live book (the winning terminal outcome), as the interleaving
+	// close/delete does; the claim path reads the already-loaded in-memory list.
+	e.s.askTodos.mu.Lock()
+	idx := slices.IndexFunc(e.s.askTodos.list, func(a askTodo) bool { return a.TodoID == todo.ID })
+	if idx < 0 {
+		e.s.askTodos.mu.Unlock()
+		t.Fatal("ask todo missing from live book")
+	}
+	e.s.askTodos.list[idx].DroppedAt = time.Now().UTC()
+	if err := e.s.saveAskTodosLocked(ctx); err != nil {
+		e.s.askTodos.mu.Unlock()
+		t.Fatal(err)
+	}
+	e.s.askTodos.mu.Unlock()
+	// The interleaving DELETE removes the todo row, so ReadTodoRun returns db.ErrTodoNotFound.
+	if err := database.DeleteTodo(ctx, todo.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, claimed, err := e.s.claimAskTodoChecked(ctx, todo.ID, true, true)
+	if err != nil {
+		t.Fatalf("missing run after interleaved delete must not fail the claim: %v", err)
+	}
+	if claimed {
+		t.Fatalf("the already-dropped ask must not be claimed again: %+v", got)
+	}
+}
+
+// TestClaimAskTodoCheckedOtherRunReadErrorStillFailsClosed ensures only ErrTodoNotFound is tolerated; a genuine
+// store error from the run read still surfaces instead of being swallowed.
+func TestClaimAskTodoCheckedOtherRunReadErrorStillFailsClosed(t *testing.T) {
+	database := todoTestDB(t)
+	store := &failingRunStore{DB: database, err: context.DeadlineExceeded}
+	e := newAskTodoEnv(t, store)
+	e.expireWith(strings.Replace(strings.Replace(askDeadlineArgsJSON, "%s", "6h", 1), "%s", "true", 1))
+	todo := e.onlyAskTodo()
+	ctx := context.Background()
+
+	if _, _, err := e.s.claimAskTodoChecked(ctx, todo.ID, true, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("non-not-found run read error must propagate, got %v", err)
+	}
+}
+
+type failingRunStore struct {
+	*db.DB
+	err error
+}
+
+func (s *failingRunStore) ReadTodoRun(context.Context, string) (db.TodoRun, error) {
+	return db.TodoRun{}, s.err
 }
