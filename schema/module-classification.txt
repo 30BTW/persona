@@ -84,6 +84,7 @@ go server/internal/archguard core
 go server/internal/archguard/domainrules core
 go server/internal/archguard/wirecount core
 go server/internal/assistant core
+go server/internal/assistant/admissionline core
 go server/internal/assistant/agentdays core
 go server/internal/assistant/agentdelivery core
 go server/internal/assistant/agenthighlights core
@@ -96,6 +97,7 @@ go server/internal/assistant/agentview core
 go server/internal/assistant/archiverecovery core
 go server/internal/assistant/asktimeout core
 go server/internal/assistant/askround core
+go server/internal/assistant/askround/askroundwire core
 go server/internal/assistant/attentionmetrics core
 go server/internal/assistant/autopull core
 go server/internal/assistant/capability core

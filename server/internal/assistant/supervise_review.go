@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -222,7 +223,7 @@ func readTaskReviewArgs(args json.RawMessage, modelLed bool, now time.Time) (tas
 	} else if strings.TrimSpace(a.Until) != "" || strings.TrimSpace(a.WaitingOn) != "" || a.Evidence != nil {
 		return taskReviewCall{}, fmt.Errorf("until, waiting_on and evidence apply to parked only")
 	}
-	deadline, err := parseDeadline(a.Deadline, now)
+	deadline, err := askround.ParseDeadline(a.Deadline, now)
 	switch {
 	case err != nil:
 		return taskReviewCall{}, err

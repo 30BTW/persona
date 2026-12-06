@@ -125,6 +125,93 @@ func TestDecisionTodoOnlyTheUsersOwnBoundAnswer(t *testing.T) {
 	}
 }
 
+type runReaderStub struct{}
+
+func (runReaderStub) ReadTodoRun(context.Context, string) (db.TodoRun, error) {
+	return db.TodoRun{ReopenEpoch: 1, RunEpoch: 1}, nil
+}
+
+func TestRunHelpers(t *testing.T) {
+	observed := &db.TodoRun{ReopenEpoch: 2, RunEpoch: 3}
+	if got, ok := askround.ObserveRun("todo_a", func() (*db.TodoRun, error) { return observed, nil }, nil); !ok || got != observed {
+		t.Fatalf("ObserveRun = %+v, %v", got, ok)
+	}
+	readErr := errors.New("read failed")
+	var log string
+	if got, ok := askround.ObserveRun("todo_a", func() (*db.TodoRun, error) { return nil, readErr }, func(format string, args ...any) {
+		log = format
+	}); ok || got != nil || log == "" {
+		t.Fatalf("ObserveRun error = %+v, %v, log %q", got, ok, log)
+	}
+	claimed := &db.TodoRun{ReopenEpoch: 4, RunEpoch: 5}
+	if got := askround.FirstRun([]*db.TodoRun{observed}, claimed); got != observed {
+		t.Fatalf("explicit run lost priority: %+v", got)
+	}
+	if got := askround.FirstRun(nil, claimed); got != claimed {
+		t.Fatalf("claimed run not used: %+v", got)
+	}
+
+	ensureErr := errors.New("ensure failed")
+	if err := askround.OwnerDone(func() error { return ensureErr }, func(db.TodoEdit) error {
+		t.Fatal("edit ran after ensure failure")
+		return nil
+	}, "", observed); !errors.Is(err, ensureErr) {
+		t.Fatalf("OwnerDone ensure error = %v", err)
+	}
+	if err := askround.OwnerDone(func() error { return nil }, func(e db.TodoEdit) error {
+		if e.Done == nil || !*e.Done || e.ExpectedRun != observed || e.DoneReason == nil || *e.DoneReason != "done" {
+			t.Fatalf("OwnerDone edit = %+v", e)
+		}
+		return nil
+	}, "done", observed); err != nil {
+		t.Fatal(err)
+	}
+	if !askround.RunAware(runReaderStub{}) || askround.RunAware(nil) || askround.RunAware(struct{}{}) {
+		t.Fatal("RunAware misclassified the store")
+	}
+
+	called := false
+	log = ""
+	if err := askround.Close("todo_a", nil, true, func(*db.TodoRun) error {
+		called = true
+		return nil
+	}, func(format string, args ...any) { log = format }); !errors.Is(err, db.ErrTodoRunChanged) || called || log == "" {
+		t.Fatalf("missing run: err=%v called=%v log=%q", err, called, log)
+	}
+	if err := askround.Close("todo_a", nil, false, func(run *db.TodoRun) error {
+		called = run == nil
+		return nil
+	}, nil); err != nil || !called {
+		t.Fatalf("storeless close: err=%v called=%v", err, called)
+	}
+	called = false
+	if err := askround.Close("todo_a", observed, true, func(run *db.TodoRun) error {
+		called = run == observed
+		return nil
+	}, nil); err != nil || !called {
+		t.Fatalf("guarded close: err=%v called=%v", err, called)
+	}
+}
+
+func TestFinishDefaultRecordsOnlyAfterSuccessfulClose(t *testing.T) {
+	var order []string
+	if err := askround.FinishDefault(
+		func() { order = append(order, "record") },
+		func() error { order = append(order, "close"); return errors.New("stale") },
+		func() { order = append(order, "settle") },
+	); err == nil || len(order) != 1 || order[0] != "close" {
+		t.Fatalf("failed default order = %v, err %v", order, err)
+	}
+	order = nil
+	if err := askround.FinishDefault(
+		func() { order = append(order, "record") },
+		func() error { order = append(order, "close"); return nil },
+		func() { order = append(order, "settle") },
+	); err != nil || len(order) != 3 || order[0] != "close" || order[1] != "record" || order[2] != "settle" {
+		t.Fatalf("successful default order = %v, err %v", order, err)
+	}
+}
+
 func TestFinishAnswerRejectsAReopenedRunWithoutSettling(t *testing.T) {
 	url := os.Getenv(dbtest.Env)
 	if url == "" {

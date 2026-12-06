@@ -79,7 +79,7 @@ func TestExpiredQuestionCompleteAnswerCommitsOrRemainsRetryableWithoutSending(t 
 				t.Fatalf("the recovered relay must carry the complete answer: %q", messages)
 			}
 			a, _ := reloaded.s.askTodoOf(context.Background(), todo.ID)
-			if a.AnsweredAt.IsZero() || !a.ClaimedAt.IsZero() || expiredQuestionPayload(reloaded, todo.ID).Ask != nil {
+			if a.AnsweredAt.IsZero() || !a.ClaimedAt.IsZero() || a.ClaimedRun != nil || expiredQuestionPayload(reloaded, todo.ID).Ask != nil {
 				t.Fatalf("acceptance must remain terminal after restart: %+v", a)
 			}
 			if code := answerExpiredQuestion(reloaded, todo.ID, ix.CreatedAt, answer); code != 409 || len(reloaded.told("c1x1x1")) != 1 {

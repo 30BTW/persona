@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -336,8 +335,4 @@ func (s *Service) askLaterSpokeOrKept(id string) bool {
 		}
 	}
 	return false
-}
-
-func TestGoldenAskRelease(t *testing.T) {
-	golden(t, "ask_release.tool_result", prompts.RenderQuestionReleased(prompts.QuestionAskedLater{ID: "ix_0a1b2c", Until: "11-08 17:04"}))
 }

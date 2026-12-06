@@ -596,7 +596,9 @@ func (h larkHost) SettleAskClaim(ctx context.Context, todoID string, ok bool) {
 	h.s.settleAskClaim(ctx, todoID, ok)
 }
 
-func (h larkHost) CloseAskTodo(ctx context.Context, todoID string) { h.s.closeAskTodo(ctx, todoID) }
+func (h larkHost) CloseAskTodo(ctx context.Context, todoID string) error {
+	return h.s.closeAskTodo(ctx, todoID)
+}
 
 func (h larkHost) TodoTitle(ctx context.Context, words string, l i18n.Lang, linkLabel bool) (string, bool) {
 	var title string

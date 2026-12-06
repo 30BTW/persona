@@ -484,7 +484,7 @@ type Host interface {
 	TopicWake(ctx context.Context, todoID, label, text, key string)
 	AskTodoTopicAnswer(ctx context.Context, todoID, text string) (answer string, ok bool)
 	SettleAskClaim(ctx context.Context, todoID string, ok bool)
-	CloseAskTodo(ctx context.Context, todoID string)
+	CloseAskTodo(ctx context.Context, todoID string) error
 	// TodoTitle is an opened to-do's title from the words (linkLabel: they are a link's label, kept as they are);
 	// retitle: it is named again later.
 	TodoTitle(ctx context.Context, words string, l i18n.Lang, linkLabel bool) (title string, retitle bool)

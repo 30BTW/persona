@@ -1,0 +1,60 @@
+package askround_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func TestParseDeadline(t *testing.T) {
+	now := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		in   string
+		want time.Time
+		err  bool
+	}{
+		{"", time.Time{}, false},
+		{"90m", now.Add(90 * time.Minute), false},
+		{"2026-11-10T18:00:00+08:00", time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC), false},
+		{"2026-11-10T07:00:00Z", time.Time{}, true},
+		{"800h", time.Time{}, true},
+		{"tomorrow", time.Time{}, true},
+	} {
+		got, err := askround.ParseDeadline(tc.in, now)
+		if (err != nil) != tc.err || !got.Equal(tc.want) {
+			t.Errorf("ParseDeadline(%q) = %v, %v", tc.in, got, err)
+		}
+	}
+}
+
+func TestReadDeadlineArguments(t *testing.T) {
+	now := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ args, want string }{
+		{`{"deadline":"1h","questions":[{"question":"Q","recommend":"A","options":[{"label":"A"},{"label":"B"}]}]}`, "reversible"},
+		{`{"deadline":"1h","reversible":true,"questions":[{"question":"Q","options":[{"label":"A"},{"label":"B"}]}]}`, "recommend"},
+		{`{"deadline":"1h","reversible":true,"questions":[{"question":"Q","recommend":"C","options":[{"label":"A"},{"label":"B"}]}]}`, "recommend"},
+	} {
+		var a askround.DeadlineArgs
+		if err := json.Unmarshal([]byte(tc.args), &a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := askround.ReadDeadline(a, now); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want one about %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestMarkRecommended(t *testing.T) {
+	qs := []proto.Question{{Question: "Q", Options: []proto.QuestionOption{{Label: "A"}, {Label: "B", Description: "slower"}}}}
+	at := time.Date(2026, 11, 10, 9, 30, 0, 0, time.UTC)
+	askround.MarkRecommended(i18n.En, time.UTC, qs, askround.Deadline{At: at, Reversible: true, Recommends: []string{"B"}})
+	if qs[0].Options[0].Description != "" || qs[0].Options[1].Label != "B" ||
+		qs[0].Options[1].Description != "Recommended · taken if there is no answer by 11-10 09:30\nslower" {
+		t.Fatalf("options %+v", qs[0].Options)
+	}
+}

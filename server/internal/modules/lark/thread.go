@@ -112,8 +112,8 @@ func (s core) threadMessage(ctx context.Context, ev botcard.MessageEvent, st Fei
 	for _, target := range routes { // one that cannot take it (offline, gone, refusing) leaves it to the next
 		if err = s.botSendIn(ctx, &ev, content, target, topic); err == nil {
 			if asked {
-				s.h.SettleAskClaim(ctx, t.ID, true)
-				s.h.CloseAskTodo(ctx, t.ID)
+				err := s.h.CloseAskTodo(ctx, t.ID)
+				s.h.SettleAskClaim(ctx, t.ID, err == nil)
 			}
 			return
 		}
