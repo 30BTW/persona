@@ -9,7 +9,9 @@ import { t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { safeWebURL } from "../../lib/format";
 import { Button, PageLoading, toast } from "../../ui/atoms";
+import { Empty } from "../../ui/Empty";
 import { Icon } from "../../ui/icons";
+import { ListError } from "../../ui/ListError";
 import { SearchField } from "../../ui/SearchField";
 import { When } from "../../ui/When";
 import { Segmented } from "../../views/assistant/parts";
@@ -475,17 +477,10 @@ export function WorkspaceDecisionsPanel({
       {loading && !data ? (
         <PageLoading className="h-32" />
       ) : error ? (
-        <div className="tw-panel-card flex flex-col items-center gap-2 py-6 text-center" role="alert">
-          <p className="text-meta text-ink-2">{errorText(error)}</p>
-          <Button tone="secondary" size="sm" icon="retry" onClick={handleRefresh}>
-            {t("task-workspace.retry")}
-          </Button>
-        </div>
+        <ListError text={errorText(error)} onRetry={handleRefresh} />
       ) : !scopedData || scopedData.groups.length === 0 ? (
-        <div className="tw-panel-card flex flex-col items-center gap-2 py-8 text-center" data-testid="tw-decisions-empty">
-          <Icon name="check" size={20} className="text-green" />
-          <p className="text-sm font-medium text-ink">{t("task-workspace.decisions_empty_title")}</p>
-          <p className="max-w-xs text-submeta text-ink-3">{t("task-workspace.decisions_empty_body")}</p>
+        <div className="tw-panel-card" data-testid="tw-decisions-empty">
+          <Empty icon="check" title={t("task-workspace.decisions_empty_title")} detail={t("task-workspace.decisions_empty_body")} />
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
@@ -1158,17 +1153,10 @@ export function WorkspaceConflictsPanel({
       {loading && conflicts.length === 0 ? (
         <PageLoading className="h-32" />
       ) : error ? (
-        <div className="tw-panel-card flex flex-col items-center gap-2 py-6 text-center" role="alert">
-          <p className="text-meta text-ink-2">{errorText(error)}</p>
-          <Button tone="secondary" size="sm" icon="retry" onClick={onRefresh}>
-            {t("task-workspace.retry")}
-          </Button>
-        </div>
+        <ListError text={errorText(error)} onRetry={onRefresh} />
       ) : conflicts.length === 0 ? (
-        <div className="tw-panel-card flex flex-col items-center gap-2 py-8 text-center" data-testid="tw-conflicts-empty">
-          <Icon name="shield" size={20} className="text-green" />
-          <p className="text-sm font-medium text-ink">{t("task-workspace.conflicts_empty_title")}</p>
-          <p className="max-w-xs text-submeta text-ink-3">{t("task-workspace.conflicts_empty_body")}</p>
+        <div className="tw-panel-card" data-testid="tw-conflicts-empty">
+          <Empty icon="shield" title={t("task-workspace.conflicts_empty_title")} detail={t("task-workspace.conflicts_empty_body")} />
         </div>
       ) : (
         <ul className="flex flex-col gap-2.5">
@@ -1402,17 +1390,10 @@ export function WorkspaceMergeTrainPanel({
       {loading && !snapshot ? (
         <PageLoading className="h-32" />
       ) : error ? (
-        <div className="tw-panel-card flex flex-col items-center gap-2 py-6 text-center" role="alert">
-          <p className="text-meta text-ink-2">{errorText(error)}</p>
-          <Button tone="secondary" size="sm" icon="retry" onClick={() => setReloadTick((n) => n + 1)}>
-            {t("task-workspace.retry")}
-          </Button>
-        </div>
+        <ListError text={errorText(error)} onRetry={() => setReloadTick((n) => n + 1)} />
       ) : !scopedSnapshot || scopedSnapshot.repos.length === 0 ? (
-        <div className="tw-panel-card flex flex-col items-center gap-2 py-8 text-center" data-testid="tw-mergetrain-empty">
-          <Icon name="merge" size={20} className="text-ink-3" />
-          <p className="text-sm font-medium text-ink">{t("task-workspace.mergetrain_empty_title")}</p>
-          <p className="max-w-xs text-submeta text-ink-3">{t("task-workspace.mergetrain_empty_body")}</p>
+        <div className="tw-panel-card" data-testid="tw-mergetrain-empty">
+          <Empty icon="merge" title={t("task-workspace.mergetrain_empty_title")} detail={t("task-workspace.mergetrain_empty_body")} />
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">

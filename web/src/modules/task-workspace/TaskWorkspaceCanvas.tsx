@@ -7,6 +7,7 @@ import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
+import { Empty } from "../../ui/Empty";
 import { Icon } from "../../ui/icons";
 import { Segmented } from "../../views/assistant/parts";
 import { When } from "../../ui/When";
@@ -726,16 +727,12 @@ export function TaskWorkspaceCanvas({
                   </div>
                 </section>
               ) : (
-                <div className="tw-panel-card flex flex-col items-center gap-2 py-10 text-center" data-testid="tw-overview-empty">
-                  <Icon name={isDirectionScoped ? "target" : "layers"} size={22} className="text-ink-3" />
-                  <p className="text-meta font-medium text-ink">
-                    {isDirectionScoped
-                      ? t("task-workspace.overview_direction_empty_title")
-                      : t("task-workspace.empty_title")}
-                  </p>
-                  <p className="max-w-sm text-submeta text-ink-3">
-                    {t("task-workspace.overview_empty_hint")}
-                  </p>
+                <div className="tw-panel-card" data-testid="tw-overview-empty">
+                  <Empty
+                    icon={isDirectionScoped ? "target" : "layers"}
+                    title={isDirectionScoped ? t("task-workspace.overview_direction_empty_title") : t("task-workspace.empty_title")}
+                    detail={t("task-workspace.overview_empty_hint")}
+                  />
                 </div>
               )}
 

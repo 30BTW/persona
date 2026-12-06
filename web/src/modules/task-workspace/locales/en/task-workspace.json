@@ -269,7 +269,6 @@
   "done_filter_all_directions": "All directions",
   "history_load_more": "Load more",
   "history_load_more_remaining": "Load more ({count} left)",
-  "history_loading": "Loading history…",
   "history_loading_more": "Loading more…",
   "history_empty_done": "No completed tasks",
   "history_empty_cancelled": "No cancelled tasks",

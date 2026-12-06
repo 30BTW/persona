@@ -939,96 +939,11 @@
   white-space: nowrap;
 }
 
-@keyframes tw-history-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
-.tw-history-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 2px 4px;
-}
-
-.tw-history-skeleton-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 6px 4px;
-}
-
-.tw-history-skeleton-bar {
-  display: block;
-  height: 10px;
-  border-radius: 9999px;
-  background: var(--inset);
-  animation: tw-history-pulse 1.3s ease-in-out infinite;
-}
-
-.tw-history-skeleton-bar-lg {
-  width: 78%;
-}
-
-.tw-history-skeleton-bar-md {
-  width: 64%;
-}
-
-.tw-history-skeleton-bar-sm {
-  width: 42%;
-  height: 8px;
-}
-
-.tw-history-skeleton-bar-xs {
-  width: 32%;
-  height: 8px;
-}
-
 .tw-history-empty {
   padding: 10px 8px;
   font-size: var(--text-submeta);
   color: var(--ink-3);
   text-align: center;
-}
-
-.tw-history-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--radius-control);
-  background: var(--inset);
-  color: var(--ink-2);
-  font-size: var(--text-submeta);
-}
-
-.tw-history-retry-btn {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: var(--radius-chip);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--ink);
-  font-size: var(--text-submeta);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.tw-history-retry-btn:hover {
-  background: var(--hover);
-}
-
-.tw-history-retry-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 @media (pointer: coarse) {
@@ -2669,7 +2584,6 @@ button.tw-metric-card:focus-visible {
   .tw-history-toggle,
   .tw-history-dir-trigger,
   .tw-history-row,
-  .tw-history-retry-btn,
   .tw-canvas-tab,
   .tw-metric-card,
   .tw-direction-card,
@@ -2694,8 +2608,7 @@ button.tw-metric-card:focus-visible {
   .tw-pane-enter,
   .tw-filter-popover,
   .tw-drawer-overlay,
-  .tw-drawer-panel,
-  .tw-history-skeleton-bar {
+  .tw-drawer-panel {
     animation: none;
   }
 }
