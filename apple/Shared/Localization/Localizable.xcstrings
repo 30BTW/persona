@@ -342,6 +342,30 @@
       },
       "extractionState": "manual"
     },
+    "All Tasks [Action Tray]": {
+      "comment": "The Assistant tray header's way to the board, which lists every task",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのタスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部任务"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Allow the Agent to run %@ [Permission Title]": {
       "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
       "localizations": {

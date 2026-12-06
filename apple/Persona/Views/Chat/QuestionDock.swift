@@ -69,13 +69,6 @@ nonisolated enum QuestionDockLogic {
         ids.filter { !seen.contains($0) }.count
     }
 
-    /// The dots under the pager: all of them up to `most`, else a window of `most` around the shown one.
-    static func dots(count: Int, shown: Int, most: Int = 7) -> Range<Int> {
-        guard count > most else { return 0..<count }
-        let start = min(max(shown - most / 2, 0), count - most)
-        return start..<start + most
-    }
-
     /// Why a card has no Skip in the pager (the owner's call, #12831: Skip is not unified across kinds yet).
     enum NoSkip: Equatable, Sendable {
         /// A question read off the terminal: no runtime can release it without an answer yet.
@@ -399,17 +392,9 @@ struct QuestionDock: View {
         .environment(\.cardDock, dock)
     }
 
-    /// The dots, "2 / 5" and ‹ ›.
+    /// "2 / 5" and ‹ ›: where the card is, said once (the dots went, as the web's did, #24716).
     private func pager(at: Int, ids: [String]) -> some View {
         HStack(spacing: Theme.Space.s) {
-            HStack(spacing: Theme.Space.xs) {
-                ForEach(QuestionDockLogic.dots(count: ids.count, shown: at), id: \.self) { i in
-                    Capsule()
-                        .fill(i == at ? Theme.accent : Theme.Fill.chip)
-                        .scaledFrame(width: i == at ? Theme.Size.dotL * 2 : Theme.Size.dotL, height: Theme.Size.dotL)
-                }
-            }
-            .accessibilityHidden(true)
             Text("\(at + 1) / \(ids.count)")
                 .font(Theme.Font.captionMedium).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 .accessibilityIdentifier("question-dock.position")

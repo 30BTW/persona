@@ -61,13 +61,6 @@ struct QuestionDockTests {
         #expect(!QuestionDockState().showing([]))
     }
 
-    @Test func theDotsShowAWindowAroundTheShownCard() {
-        #expect(QuestionDockLogic.dots(count: 5, shown: 4) == 0..<5)
-        #expect(QuestionDockLogic.dots(count: 12, shown: 0) == 0..<7)
-        #expect(QuestionDockLogic.dots(count: 12, shown: 6) == 3..<10)
-        #expect(QuestionDockLogic.dots(count: 12, shown: 11) == 5..<12)
-    }
-
     @Test func skipIsUnavailableForTerminalQuestionsPermissionsAndPlans() {
         #expect(QuestionDockLogic.noSkip(kind: .screen, command: false, canSkip: false) == .terminal)
         #expect(QuestionDockLogic.noSkip(kind: .screen, command: true, canSkip: false) == .permission)

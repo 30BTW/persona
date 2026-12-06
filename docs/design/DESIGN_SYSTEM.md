@@ -2962,9 +2962,9 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   questions and approvals are one pager over the composer (`QuestionDock`), opened from a **To Decide** entry (zh-Hans
   待选择, `QuestionDockEntry`) first in the row of entries, drawn as they are (`DockCapsule`, the needs-you tone; the
   selected look while the pager is open). One card at a time, the conversation's own first and then the tasks' oldest
-  first; over it, while there are two or more, the dots (a window of seven), "2 / 5" and ‹ › (a sideways swipe on the card
+  first; over it, while there are two or more, "2 / 5" and ‹ › (no dots since #24716; a sideways swipe on the card
   does the same; on a phone the card keeps that drag from the drawer and the Assistant | Agents strip, `SwipePageMark`). Answering a card moves on to the one that takes its place; a card that comes in never takes the pager
-  away from the one shown. The card's title row keeps View in Chat, Skip and the fold, whose chevron (and a tap on the row)
+  away from the one shown. The card's title row keeps View in Chat, the ⋯ with Skip (#24224) and the fold, whose chevron (and a tap on the row)
   collapses the pager into the entry: it stays collapsed while a card the owner put away still waits, the entry saying
   "+N" for what came since, and opens again for a fresh round. One card is drawn at a time; a question card paged
   away or collapsed keeps its page, picks and typed answers on the device (`QuestionFormMemory`) and starts there again. Skip is not unified yet: in the pager a question read off a
@@ -2974,7 +2974,7 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   pager and a tray show one at a time, the pager stepping aside while a tray is open. The iOS pager is capped as a lone
   question card (#6277), owns the grabber (#12306), and in a voice call stays open at half the page. The Web pager
   (#23279) puts "‹ 2 / 5 ›" in the card's header as one chip whose arrows page, the task's name as the header's source,
-  and View in Chat and Skip in the card's ⋯; the dots stay over the card. A card drawn by a module, or one that cannot
+  and View in Chat and Skip in the card's ⋯, with no dots over the card (#24716). A card drawn by a module, or one that cannot
   be answered here, keeps the chip, View in Chat and Collapse in a line over it. It
   scrolls inside the composer's existing height limit. Reading upward more than 60 pixels from the end folds an
   open pager into the entry to give the reply more room, unless a control in the card has focus (#22140). Returning

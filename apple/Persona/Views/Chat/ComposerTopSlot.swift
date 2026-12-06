@@ -196,7 +196,8 @@ struct ComposerRouteTop: View {
                             .font(Theme.Font.labelStrong)
                             .foregroundStyle(.secondary)
                             .scaledFrame(width: Theme.Size.badge, height: Theme.Size.badge)
-                            .contentShape(.circle)
+                            // A finger's size around the glyph without a taller chip (as the web's route ×, #24716).
+                            .tapTargetOutset(.all)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Hand to Persona")

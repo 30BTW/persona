@@ -744,8 +744,13 @@ struct AssistantActionBar: View {
     private func tray(_ tray: ActionTray, _ content: ActionTrayContent) -> some View {
         let rows = content.rows(tray)
         return VStack(alignment: .leading, spacing: 0) {
+            // One header for every tray (the web's since #24591): the title and its entry's count, the tray's own action
+            // (Finished's link), All Tasks › and ×.
             HStack(spacing: Theme.Space.s) {
-                Text(tray.title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
+                (Text(tray.title).foregroundStyle(.secondary)
+                    + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(.tertiary))
+                    .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
+                    .accessibilityIdentifier("action-tray.title")
                 Spacer(minLength: Theme.Space.s)
                 if content.offersFinishedLink(for: tray) {
                     Button {
@@ -768,31 +773,38 @@ struct AssistantActionBar: View {
                     .accessibilityIdentifier("action-tray.finished-link")
                 }
                 // The board has everything; of what finished, the trays list only the last 24 hours' (Finished).
+                // A quiet word and its ›, not a capsule: the board, which has every task (#5392's finger height).
                 Button {
                     open = nil
                     store.showBoard = true
                 } label: {
-                    // A finger's height around the capsule (#5392).
-                    Text("All").dockCapsule().fixedSize()
-                        .tapTargetHeight()
-                        .contentShape(.rect)
+                    HStack(spacing: Theme.Space.xxs) {
+                        Text("All Tasks [Action Tray]").lineLimit(1)
+                        ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.caption)
+                    }
+                    .font(Theme.Font.captionMedium).foregroundStyle(.secondary).fixedSize()
+                    .tapTargetHeight()
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("action-tray.board")
+                // × as the fold's circle (the cards' fold), its middle on the rows' › column; a finger's size around it.
                 Button {
                     withAnimation(Theme.Motion.state) { open = nil }
                 } label: {
-                    ThemedIcon(Theme.Icon.close).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
-                        .scaledFrame(width: Theme.Size.badge, height: Theme.Size.badge)
-                        .tapTargetFrame()
+                    ThemedIcon(Theme.Icon.close).font(Theme.Font.captionStrong).foregroundStyle(.secondary)
+                        .scaledFrame(width: Theme.Size.wellXS, height: Theme.Size.wellXS)
                         .contentShape(.rect)
+                        .tapTargetOutset(.all)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("action-tray.close")
             }
             // No vertical padding: the 44 pt targets are the row's height, as the capsule and its padding were.
+            .tapTargetHeight()
             .padding(.leading, Theme.Space.m)
+            .padding(.trailing, Theme.Space.s)
             if rows.isEmpty && (tray != .running || content.shelved.isEmpty) {
                 Text(tray.empty).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
                     .padding(.horizontal, Theme.Space.m)
@@ -1237,8 +1249,13 @@ struct AssistantActionBar: View {
                     AssistantTrayActivityLine(activity: activity)
                 }
             }
-            if trail != .none {
-                ThemedIcon(trail == .expanded ? Theme.Icon.expand : Theme.Icon.disclosure)
+            // A row that opens in place turns the shared fold's chevron (3.10.1, as the web's trays since #24685); one
+            // that opens elsewhere keeps its ›.
+            if trail == .folded || trail == .expanded {
+                DisclosureChevron(open: trail == .expanded)
+                    .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+            } else if trail == .open {
+                ThemedIcon(Theme.Icon.disclosure)
                     .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
