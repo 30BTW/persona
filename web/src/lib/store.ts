@@ -52,6 +52,7 @@ import { directionTreeAwaitsHello } from "./direction-tree";
 import { configureMessageFeedback, resetMessageFeedback } from "./message-send";
 import { afterEvent, afterHello, graceUntil, isResumed, NO_CURSOR, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";
 import { currentCountsHub, parseCountsView, readCountsViews, reduceCountsViews, writeCountsViews, type CountsViewEvent, type KeptCountsViews } from "./counts-view";
+import { forgetNodeVersions, noteNodeVersions } from "./thumb-epoch";
 
 export type Conn = "connecting" | "online" | "offline";
 
@@ -1289,7 +1290,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       break;
     case "machines":
       machinesRev++;
-      set({ machines: stableMachines(state.machines, (msg.machines as Machine[] | null) ?? []) });
+      set({ machines: receivedMachines((msg.machines as Machine[] | null) ?? null) });
       break;
     case "counts": {
       if (typeof msg.manager !== "string" || !msg.manager) break;
@@ -1460,7 +1461,12 @@ async function refreshPins() {
 export function applyMachine(m: Machine) {
   if (!state.machines.some((x) => x.id === m.id)) return;
   machinesRev++;
-  set({ machines: stableMachines(state.machines, state.machines.map((x) => (x.id === m.id ? { ...x, ...m } : x))) });
+  set({ machines: receivedMachines(state.machines.map((x) => (x.id === m.id ? { ...x, ...m } : x))) });
+}
+
+function receivedMachines(next: Machine[] | null): Machine[] {
+  noteNodeVersions(next);
+  return stableMachines(state.machines, next ?? []);
 }
 
 /** `next`, with each machine that is the same as `prev`'s of that id (sameValue) kept as `prev`'s object, and `prev`
@@ -2031,7 +2037,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
       ? runtimeSessions.load().then(() => null)
       : state.loaded ? Promise.resolve(null) : api<{ sessions: Session[] }>("/sessions", { dedupe: false }),
     api<{ interactions: Interaction[] }>("/interactions", { dedupe: false }),
-    api<{ machines: Machine[] }>("/machines", { dedupe: false }),
+    api<{ machines: Machine[] | null }>("/machines", { dedupe: false }),
     api<AgentMutes>("/mutes", { dedupe: false }),
     api<Partial<AgentPins>>("/pins", { dedupe: false }),
     assistantDone, // keep the cold-start loaded gate until the main reference or its error is known
@@ -2053,7 +2059,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
     patch.sessions = by;
   }
   if (interactions.status === "fulfilled") patch.interactions = mergeInteractions(interactions.value.interactions ?? [], before);
-  if (machines.status === "fulfilled" && machinesAt === machinesRev) patch.machines = stableMachines(state.machines, machines.value.machines ?? []);
+  if (machines.status === "fulfilled" && machinesAt === machinesRev) patch.machines = receivedMachines(machines.value.machines ?? null);
   if (mutes.status === "fulfilled" && mutesAt === mutesSaves.rev) patch.mutes = { spaces: mutes.value.spaces ?? [], sessions: mutes.value.sessions ?? [], allowed: mutes.value.allowed ?? [] };
   if (pins.status === "fulfilled" && pinsAt === pinsSaves.rev) patch.pins = pinsOf(pins.value);
   set(patch);
@@ -2642,6 +2648,7 @@ export function reset() {
   clearTimeout(handoffTimer);
   handoffTimer = undefined;
   Object.values(state.launches).forEach((launch) => releaseAttachments(launch.attachments));
+  forgetNodeVersions();
   writeCountsViews({});
   set({
     machines: [],

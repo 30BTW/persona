@@ -11,6 +11,7 @@ import type { Item } from "./types";
 import { clearFeedCache } from "./feed-cache";
 import { credentialEpoch, renewCredentialEpoch } from "./credential-epoch";
 import { clientInstance } from "./device-id";
+import { thumbEpoch } from "./thumb-epoch";
 
 let ownerToken: string | undefined;
 let ownerEpoch: string | undefined;
@@ -667,13 +668,14 @@ export function fileDownloadURL(mid: string, path: string, cwd?: string, opts: {
   return `${BASE}/api/v1/machines/${enc(mid)}/file/download?path=${enc(path)}&cwd=${enc(cwd ?? "")}${opts.inline ? "&inline=1" : ""}&token=${enc(getToken())}`;
 }
 
-// Fresh legacy URLs must miss the browser cache after this client upgrades. A page-load identity also retries
-// after the node upgrades later; the same URL remains reusable while this page is open.
-const thumbnailCacheEpoch = `v2-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-
-/** A machine file's thumbnail, at most `size` px on its long side; 404 `no_thumbnail` when the machine can't draw it. */
-export function fileThumbURL(mid: string, path: string, cwd?: string, size = 256) {
-  return `${BASE}/api/v1/machines/${enc(mid)}/file/thumb?path=${enc(path)}&cwd=${enc(cwd ?? "")}&size=${size}&token=${enc(getToken())}&thumb=${thumbnailCacheEpoch}`;
+/** A machine file's thumbnail, at most `size` px on its long side, or 404 `no_thumbnail`.
+ * A caller that adds the file's version can reuse the URL across reloads with `thumb=v2-<node_version>`.
+ * This bypasses legacy cache entries and changes after a node upgrade. Bump the prefix if web processing changes.
+ * A path-only caller or an unknown node version uses a page-load epoch. A stored version can be corrected once by
+ * the machine list. An epoch chosen from this page's list or from the page-load fallback stays fixed for the page.
+ * A local node rebuild with the same version relies on the processing version in the ETag after the one-day cache expires. */
+export function fileThumbURL(mid: string, path: string, cwd?: string, size = 256, opts?: { versioned?: boolean }) {
+  return `${BASE}/api/v1/machines/${enc(mid)}/file/thumb?path=${enc(path)}&cwd=${enc(cwd ?? "")}&size=${size}&token=${enc(getToken())}&thumb=${enc(thumbEpoch(mid, !!opts?.versioned))}`;
 }
 
 export function isAbort(e: unknown): e is DOMException {
