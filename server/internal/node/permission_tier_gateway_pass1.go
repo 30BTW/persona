@@ -614,11 +614,12 @@ func (g *permissionTierGateway) inspectCallPass1(
 		}
 	}
 
-	g.inspectCallWordsPass1(words, anyDynamic, req, enforceOp, isCompound, depth, buckets, standaloneWrite, standaloneExplicitAllow)
+	g.inspectCallWordsPass1(words, call.Args, anyDynamic, req, enforceOp, isCompound, depth, buckets, standaloneWrite, standaloneExplicitAllow)
 }
 
 func (g *permissionTierGateway) inspectCallWordsPass1(
 	words []string,
+	astWords []*syntax.Word,
 	anyDynamic bool,
 	req gatewayRequest,
 	enforceOp bool,
@@ -665,7 +666,7 @@ func (g *permissionTierGateway) inspectCallWordsPass1(
 	// or `| xargs op read ...`) as a compound invocation.
 	if baseName == "xargs" {
 		if targetWords := extractXargsTargetWords(effWords[1:]); len(targetWords) > 0 {
-			g.inspectCallWordsPass1(targetWords, anyDynamic, req, enforceOp, true, depth+1, buckets, standaloneWrite, standaloneExplicitAllow)
+			g.inspectCallWordsPass1(targetWords, nil, anyDynamic, req, enforceOp, true, depth+1, buckets, standaloneWrite, standaloneExplicitAllow)
 		}
 		return
 	}
@@ -699,7 +700,17 @@ func (g *permissionTierGateway) inspectCallWordsPass1(
 
 	// Check configured command gates (for example `ol`, `/usr/bin/ol`, `\ol`, `'o'l`).
 	if gateIdx := gatewayGateIndex(req.config.Gates, cmdName); gateIdx >= 0 {
-		g.inspectGateCallPass1(gateIdx, effWords[1:], anyDynamic || wrappedNonTimeout, req, isCompound, buckets, standaloneWrite, standaloneExplicitAllow)
+		args := effWords[1:]
+		var literal func(int) bool
+		// Direct calls and simple timeout wrappers keep a suffix of the original AST words.
+		if depth == 0 && !anyDynamic && !wrappedNonTimeout {
+			argsAt := len(astWords) - len(args)
+			literal = func(i int) bool {
+				value, ok := literalOnlyWord(astWords[argsAt+i])
+				return ok && value == args[i]
+			}
+		}
+		g.inspectGateCallPass1(gateIdx, args, literal, anyDynamic || wrappedNonTimeout, req, isCompound, buckets, standaloneWrite, standaloneExplicitAllow)
 		return
 	}
 
@@ -983,6 +994,7 @@ func (g *permissionTierGateway) inspectEmbeddedScriptPass1(script string, req ga
 func (g *permissionTierGateway) inspectGateCallPass1(
 	gateIdx int,
 	args []string,
+	literal func(int) bool,
 	anyDynamic bool,
 	req gatewayRequest,
 	isCompound bool,
@@ -1011,7 +1023,7 @@ func (g *permissionTierGateway) inspectGateCallPass1(
 	}
 
 	// Attempt to parse as an HTTP gated call (`METHOD PATH [BODY] [flags]`).
-	c, denyReason, ok := parseGateCall(gate, args, nil, nil, req.cwd)
+	c, denyReason, ok := parseGateCall(gate, args, nil, nil, req.cwd, literal)
 	if denyReason != "" {
 		buckets.ruleDenies = append(buckets.ruleDenies, gatewayFinding{
 			reasonCode:     reasonCodeRuleDenyConfig,

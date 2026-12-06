@@ -31,8 +31,8 @@ func (g *permissionTierGateway) proveReadOnlySegment(call *syntax.CallExpr, isPi
 		}
 	}
 
-	words, ok := literalOnlyWords(call.Args)
-	if !ok || len(words) == 0 {
+	words, allLiteral := literalOnlyWords(call.Args)
+	if !allLiteral || len(words) == 0 {
 		return &gatewayFinding{
 			reasonCode:     reasonCodeUnallowlistedCmdOrArg,
 			humanReason:    "Command arguments contain unallowlisted shell metacharacters, unquoted globs/braces, or unsafe escapes.",
@@ -93,7 +93,7 @@ func (g *permissionTierGateway) proveReadOnlySegment(call *syntax.CallExpr, isPi
 			}
 			return nil
 		}
-		if proveGateReadOnlyCall(gate, gateIdx, args, req) {
+		if proveGateReadOnlyCall(gate, gateIdx, args, req, func(int) bool { return allLiteral }) {
 			return nil
 		}
 		return &gatewayFinding{
@@ -208,7 +208,7 @@ func failArgProof(cmd, reason string) *gatewayFinding {
 	}
 }
 
-func proveGateReadOnlyCall(gate proto.CommandGate, gateIdx int, args []string, req gatewayRequest) bool {
+func proveGateReadOnlyCall(gate proto.CommandGate, gateIdx int, args []string, req gatewayRequest, literal func(int) bool) bool {
 	if len(args) < 2 {
 		return false
 	}
@@ -245,7 +245,7 @@ func proveGateReadOnlyCall(gate proto.CommandGate, gateIdx int, args []string, r
 			return false
 		}
 	}
-	c, deny, ok := parseGateCall(gate, args, nil, nil, req.cwd)
+	c, deny, ok := parseGateCall(gate, args, nil, nil, req.cwd, literal)
 	if !ok || deny != "" || c.fileBody || c.queryUnknown || c.dataInQuery {
 		return false
 	}

@@ -1187,6 +1187,40 @@ func TestPermissionTierGatewayPlanAndManualDowngradeImmutable(t *testing.T) {
 	}
 }
 
+func TestPermissionTierGatewayLiteralDollarBody(t *testing.T) {
+	gw := newPermissionTierGateway(policyProfile{
+		name:                      "literal-dollar-body",
+		relaxCompoundReadOnlyGate: true,
+	})
+	cfg := testGatewayConfig(proto.LarkRule{
+		Method: "POST", Path: "/messages", Body: map[string]any{"text": "reserved"}, Action: "deny",
+	})
+
+	// A literal JSON array is opaque to object rules. An expanded word stays
+	// unproven and requires approval.
+	for _, tc := range []struct {
+		name       string
+		command    string
+		decision   string
+		reasonCode string
+	}{
+		{"positional literal", `ol POST /messages '["price $5"]'`, "deny", reasonCodeRuleDenyConfig},
+		{"escaped data argument", `ol POST /messages -d "[\"price \$5\"]"`, "deny", reasonCodeRuleDenyConfig},
+		{"inline data after timeout", `timeout 5 ol POST /messages --data='["price $5"]'`, "deny", reasonCodeRuleDenyConfig},
+		{"expanded body", `ol POST /messages "[\"price ${AMOUNT}\"]"`, "ask", reasonCodeAssignFuncOrExpansion},
+		{"read with body", `ol GET /me --data='["price $5"]'`, "ask", reasonCodeUnknownSubcommand},
+		{"read without body", `ol GET /me`, "allow", reasonCodeTier0ProvenReadOnly},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := gw.evaluate(gatewayRequest{command: tc.command, toolName: "Bash", config: cfg})
+			assertValidVerdict(t, v)
+			if v.decision != tc.decision || v.reasonCode != tc.reasonCode {
+				t.Fatalf("verdict = %q / %q, want %q / %q", v.decision, v.reasonCode, tc.decision, tc.reasonCode)
+			}
+		})
+	}
+}
+
 func TestPermissionTierGatewayInboxOutboundRuleDeny(t *testing.T) {
 	gw := newPermissionTierGateway(policyProfile{
 		name:         "inbox",
