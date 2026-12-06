@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -434,6 +435,77 @@ func TestWebBundleDigestAndUpgradeDiff(t *testing.T) {
 	writeWebTestFile(t, first.Dir, "web/privileged/page/styles.css", original["styles.css"])
 	if rolled, err := reg.Rollback(t.Context(), first.Record.ID, "test"); err != nil || rolled.WebBundleSnapshot("page").Digest() != prior.Digest() {
 		t.Fatalf("rollback did not restore the verified page: %v", err)
+	}
+}
+
+func TestWebBundleReviewDistinguishesInstallFromAddOnlyUpgrade(t *testing.T) {
+	reg, store, _ := newTestRegistry(t)
+	const entry = "<main>Example</main>"
+	first, _ := installWebFixture(t, reg, webPackageFixture(t, "1.0.0", "privileged",
+		map[string]string{"index.html": entry}, "preview"))
+	initial := first.WebBundleReviewSnapshot("assistant", "page")
+	if initial == nil || initial.PriorDigest != "" || first.Record.WebBundleLineage.Pages["page"].PriorDigest != "" ||
+		!slices.Equal(initial.UpgradeActions.Added, []string{"preview"}) {
+		t.Fatal("expected a privileged first install with an added action")
+	}
+
+	root := webPackageFixture(t, "2.0.0", "privileged",
+		map[string]string{"index.html": entry, "styles.css": "main { color: navy; }"}, "preview")
+	preview, err := reg.Preview(t.Context(), root, first.Record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Upgrade(t.Context(), first.Record.ID, preview.ID, preview.Digest, "test"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewRegistry(reg.dir, store, reg.seal, reg.build)
+	if err := reloaded.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current := reloaded.Snapshot(first.Record.ID)
+	upgrade := current.WebBundleReviewSnapshot("assistant", "page")
+	if upgrade == nil || len(upgrade.UpgradeDiff) != 1 || upgrade.UpgradeDiff[0].Path != "styles.css" ||
+		upgrade.UpgradeDiff[0].Before != "" || !upgrade.UpgradeDiff[0].After.Valid() ||
+		len(upgrade.UpgradeActions.Added) != 0 || len(upgrade.UpgradeActions.Removed) != 0 {
+		t.Fatal("expected a single added file and no action changes after reload")
+	}
+	if prior := current.Record.WebBundleLineage.Pages["page"].PriorDigest; prior != initial.Digest {
+		t.Fatalf("persisted prior digest = %q, want %q", prior, initial.Digest)
+	}
+	if upgrade.PriorDigest != initial.Digest {
+		t.Fatalf("review snapshot prior digest = %q, want %q", upgrade.PriorDigest, initial.Digest)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		snapshot *extwire.PageSnapshot
+		initial  string
+	}{
+		{name: "privileged first install", snapshot: initial, initial: "true"},
+		{name: "add-only upgrade", snapshot: upgrade, initial: "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := json.Marshal(tc.snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var delivered extwire.PageSnapshot
+			if err := json.Unmarshal(encoded, &delivered); err != nil {
+				t.Fatal(err)
+			}
+			raw, failure := extwire.WebBundleReviewData(delivered)
+			var evidence struct {
+				HostContext struct {
+					Initial json.RawMessage `json:"is_initial_install"`
+				} `json:"trusted_host_context"`
+			}
+			if failure != "" || json.Unmarshal(raw, &evidence) != nil {
+				t.Fatalf("review evidence: %s (%s)", raw, failure)
+			}
+			if got := string(evidence.HostContext.Initial); got != tc.initial {
+				t.Errorf("is_initial_install = %s, want %s", got, tc.initial)
+			}
+		})
 	}
 }
 

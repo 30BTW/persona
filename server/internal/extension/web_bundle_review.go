@@ -18,9 +18,10 @@ type webBundleLineage struct {
 }
 
 type webBundlePageLineage struct {
-	Revision string                   `json:"revision"`
-	Diff     []extwire.PageFileChange `json:"diff"`
-	Actions  extwire.PageActionDiff   `json:"actions,omitzero"`
+	Revision    string                   `json:"revision"`
+	PriorDigest extwire.PageDigest       `json:"prior_digest,omitempty"`
+	Diff        []extwire.PageFileChange `json:"diff"`
+	Actions     extwire.PageActionDiff   `json:"actions,omitzero"`
 }
 
 func nextWebBundleLineage(prior *Extension, signedBy string, sealed webBundleSnapshots) webBundleLineage {
@@ -73,9 +74,13 @@ func describeWebBundleChange(revision string, before, after *WebBundleSnapshot) 
 	for _, f := range diff.Removed {
 		out = append(out, extwire.PageFileChange{Path: f.Path, Before: extwire.PageDigest(f.Sha256)})
 	}
-	return webBundlePageLineage{Revision: revision, Diff: out, Actions: extwire.PageActionDiff{
+	lineage := webBundlePageLineage{Revision: revision, Diff: out, Actions: extwire.PageActionDiff{
 		Added: diff.AddedActions, Removed: diff.RemovedActions,
 	}}
+	if before != nil {
+		lineage.PriorDigest = extwire.PageDigest(before.Digest())
+	}
+	return lineage
 }
 
 // WithWebBundleExtension keeps package replacement and owner decisions in
@@ -106,7 +111,8 @@ func (p *Extension) WebBundleReviewSnapshot(manager, page string) *extwire.PageS
 			Manager: manager, ExtensionID: wireids.ExtensionID(p.Record.ID), PageID: extwire.WebBundlePageID(page),
 		}, InstallID: p.webBundleInstallID()},
 		SourceRevision: lineage.Revision, Digest: extwire.PageDigest(s.Digest()), Tier: extwire.WebBundleTier(s.Tier()),
-		Entry: s.Entry(), BackendArtifactDigest: extwire.PageDigest(s.backend), UpgradeDiff: lineage.Diff, UpgradeActions: lineage.Actions,
+		PriorDigest: lineage.PriorDigest,
+		Entry:       s.Entry(), BackendArtifactDigest: extwire.PageDigest(s.backend), UpgradeDiff: lineage.Diff, UpgradeActions: lineage.Actions,
 		Publisher: MarketKeyID(p.Record.MarketKey), Permissions: webBundleReviewPermissions(p.Record.Granted),
 		ActionContract: extwire.NewPageActionContract(s.contract.AllowedActions).WithMetadata(s.contract.ActionMetadata),
 	}

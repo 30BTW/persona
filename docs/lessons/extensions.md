@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- Record the previous sealed page when producing Web bundle review lineage (#24161). A privileged first install
+  adds all its actions, and an upgrade that only adds files has no previous file digests. Test both cases through
+  the installed package's review snapshot.
+
 - A model-only Web bundle review pick must clear inherited effort through the API call (#24146). The catalog clears
   the previous model's selection, but the connection resolver can restore its configured effort. Assert the model
   and effort in the outgoing provider request. A provider catalog can also report a level its review protocol cannot encode.

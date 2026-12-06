@@ -81,11 +81,13 @@ type PageActionDiff struct {
 
 // PageSnapshot is the sealed output of the server package verifier. Digest is
 // its canonical digest over the identity, tier, entry, manifest, action contract,
-// and the privileged backend artifact. The Hub assigns the activation and
-// revision. Publisher is populated only by the verified market-signature path.
+// and the privileged backend artifact. PriorDigest records the prior sealed
+// package snapshot for the same page when available. The Hub assigns the activation
+// and revision. Publisher is populated only by the verified market-signature path.
 type PageSnapshot struct {
 	Identity              PageSnapshotIdentity `json:"identity"`
 	Digest                PageDigest           `json:"digest"`
+	PriorDigest           PageDigest           `json:"prior_digest,omitempty"`
 	SourceRevision        string               `json:"source_revision,omitempty"`
 	Tier                  WebBundleTier        `json:"tier"`
 	Entry                 string               `json:"entry"`

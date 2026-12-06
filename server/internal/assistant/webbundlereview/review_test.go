@@ -259,7 +259,8 @@ func TestWebBundleReviewDirectAPIUsesOnlyTheBoundEvidenceAndPrompt(t *testing.T)
 				}
 				if err := json.NewDecoder(r.Body).Decode(&input); err != nil || r.URL.Path != "/v1/messages" ||
 					len(input.Tools) != 0 || len(input.ToolChoice) != 0 ||
-					!strings.Contains(input.System, "untrusted JSON evidence") || !strings.Contains(input.System, "Japanese") ||
+					!strings.Contains(input.System, "trusted_host_context") || !strings.Contains(input.System, "untrusted_bundle_files") ||
+					!strings.Contains(input.System, "Japanese") ||
 					!slices.Equal(input.Messages, []ai.Message{{Role: ai.RoleUser, Content: string(evidence)}}) {
 					t.Errorf("review request: %+v, %v", input, err)
 				}

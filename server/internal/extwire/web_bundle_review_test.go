@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 func TestWebBundleModelVerdictSchema(t *testing.T) {
@@ -34,6 +37,90 @@ func TestWebBundleModelVerdictSchema(t *testing.T) {
 	}
 }
 
+func TestWebBundleEvidenceSeparatesHostContextAndBundleFiles(t *testing.T) {
+	s := PageSnapshot{
+		Identity: PageSnapshotIdentity{PageSnapshotRef: PageSnapshotRef{
+			Owner: "fixture-owner", Manager: "assistant", ExtensionID: "example", PageID: "page",
+		}, InstallID: "fixture-install"},
+		Digest: "bundle-digest", PriorDigest: "previous-bundle-digest", SourceRevision: "revision", Tier: WebBundlePrivileged, Entry: "index.html",
+		BackendArtifactDigest: "backend-digest",
+		ActionContract:        NewPageActionContract([]string{"preview"}),
+		UpgradeDiff:           []PageFileChange{{Path: "index.html", Before: "previous-digest"}},
+		UpgradeActions:        PageActionDiff{Added: []string{"preview"}},
+		Permissions:           &wire.Permissions{Hub: []string{"example.read"}},
+		StaticScanSummary:     StaticScanSummary{Findings: []string{"network (index.html)"}},
+		Publisher:             "fixture-publisher",
+		Contents:              map[string][]byte{"index.html": []byte("<p>Example</p>"), "tile.webp": {0xff, 0x00}},
+	}
+	for _, path := range []string{"index.html", "tile.webp"} {
+		source := s.Contents[path]
+		s.Files = append(s.Files, PageSnapshotFile{Path: path, Bytes: len(source), SHA256: PageDigest(fmt.Sprintf("%x", sha256.Sum256(source)))})
+	}
+	want, err := json.Marshal(map[string]any{
+		"trusted_host_context": map[string]any{
+			"identity": s.Identity, "digest": s.Digest, "source_revision": s.SourceRevision,
+			"tier": s.Tier, "entry": s.Entry, "action_contract": s.ActionContract,
+			"backend_artifact_digest": s.BackendArtifactDigest, "is_initial_install": false,
+			"upgrade_diff": s.UpgradeDiff, "upgrade_actions": s.UpgradeActions, "permissions": s.Permissions,
+			"static_scan_summary": s.StaticScanSummary, "verified_publisher": s.Publisher,
+		},
+		"untrusted_bundle_files": map[string]any{
+			"files": s.Files,
+			"contents": map[string]map[string]string{
+				"index.html": {"encoding": "utf-8", "data": "<p>Example</p>"},
+				"tile.webp":  {"encoding": "base64", "data": "/wA="},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, failure := WebBundleReviewData(s)
+	var gotPayload, wantPayload map[string]any
+	if failure != "" || json.Unmarshal(raw, &gotPayload) != nil || json.Unmarshal(want, &wantPayload) != nil ||
+		!reflect.DeepEqual(gotPayload, wantPayload) {
+		t.Fatalf("review evidence: got %s (%s), want %s", raw, failure, want)
+	}
+}
+
+func TestWebBundleEvidenceInitialInstall(t *testing.T) {
+	source := []byte("example")
+	digest := PageDigest(fmt.Sprintf("%x", sha256.Sum256(source)))
+	for _, tc := range []struct {
+		name    string
+		prior   PageDigest
+		diff    []PageFileChange
+		initial bool
+	}{
+		{name: "no change records", initial: true},
+		{name: "initial files", diff: []PageFileChange{{Path: "index.html", After: digest}}, initial: true},
+		{name: "recorded prior snapshot", prior: "previous-bundle-digest"},
+		{name: "legacy modified file", diff: []PageFileChange{{Path: "index.html", Before: "previous-file-digest", After: digest}}},
+		{name: "legacy removed file", diff: []PageFileChange{{Path: "old.html", Before: "previous-file-digest"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := PageSnapshot{
+				Tier: WebBundleStatic, Entry: "index.html", ActionContract: NewPageActionContract(nil),
+				Files:    []PageSnapshotFile{{Path: "index.html", SHA256: digest, Bytes: len(source)}},
+				Contents: map[string][]byte{"index.html": source}, PriorDigest: tc.prior, UpgradeDiff: tc.diff,
+			}
+			raw, failure := WebBundleReviewData(s)
+			var envelope struct {
+				HostContext map[string]json.RawMessage `json:"trusted_host_context"`
+			}
+			if failure != "" || json.Unmarshal(raw, &envelope) != nil {
+				t.Fatalf("review evidence: %s (%s)", raw, failure)
+			}
+			if got := string(envelope.HostContext["is_initial_install"]); got != fmt.Sprint(tc.initial) {
+				t.Errorf("is_initial_install = %s, want %t", got, tc.initial)
+			}
+			if _, ok := envelope.HostContext["backend_artifact_digest"]; ok {
+				t.Error("static review evidence included a backend artifact digest")
+			}
+		})
+	}
+}
+
 func TestWebBundleEvidenceLimitCountsEncodedBytes(t *testing.T) {
 	// Each '<' takes six JSON bytes after escaping.
 	source := bytes.Repeat([]byte{'<'}, WebBundleReviewEvidenceLimit/6)
@@ -45,6 +132,10 @@ func TestWebBundleEvidenceLimitCountsEncodedBytes(t *testing.T) {
 	source[0] = '>'
 	if raw, failure := WebBundleReviewData(s); failure != ReviewMissing || raw != nil {
 		t.Fatalf("modified file: %d bytes, failure %s", len(raw), failure)
+	}
+	s.EvidenceTooLarge = true
+	if raw, failure := WebBundleReviewData(s); failure != ReviewTruncated || raw != nil {
+		t.Fatalf("oversized snapshot: %d bytes, failure %s", len(raw), failure)
 	}
 }
 

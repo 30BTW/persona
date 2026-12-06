@@ -753,6 +753,9 @@ func TestAgyBridgeRestartsOnANewAgyBinary(t *testing.T) {
 	if got := next("first start"); got != first {
 		t.Fatalf("first start on %q, want %q", got, first)
 	}
+	waitFor(t, "the bridge to start supervising the original binary", func() bool {
+		return strings.Contains(logs.String(), "agy runtime: running")
+	})
 	select {
 	case bin := <-started:
 		t.Fatalf("restarted on an unchanged agy (%s); log:\n%s", bin, logs.String())
@@ -798,7 +801,9 @@ func TestAgyBridgeRestartWaitsForAWorkingSession(t *testing.T) {
 	host.logger = log.New(logs, "", 0)
 	host.setAgyBridge(true)
 	defer host.setAgyBridge(false)
-	waitFor(t, "the companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
+	waitFor(t, "the bridge to start supervising the companion", func() bool {
+		return slices.Equal(starts(marks), []string{"start"}) && strings.Contains(logs.String(), "agy runtime: running")
+	})
 
 	// the companion's own connection, with one session at work
 	instance := host.builtinAgyInstance()

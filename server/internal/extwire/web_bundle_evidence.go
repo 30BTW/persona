@@ -4,7 +4,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"slices"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 func (r WebBundleReviewRun) Valid() bool {
@@ -13,8 +16,8 @@ func (r WebBundleReviewRun) Valid() bool {
 		IsWebBundleReviewSession(string(b.SessionID)) && s.Valid()
 }
 
-// WebBundleReviewData encodes the complete sealed snapshot as untrusted model
-// input. Text files remain readable to the model; binary files retain every byte.
+// WebBundleReviewData separates host context from untrusted bundle files in the
+// complete review evidence. It preserves all file bytes.
 func WebBundleReviewData(s PageSnapshot) ([]byte, WebBundleReviewFailure) {
 	if s.EvidenceTooLarge {
 		return nil, ReviewTruncated
@@ -26,18 +29,47 @@ func WebBundleReviewData(s PageSnapshot) ([]byte, WebBundleReviewFailure) {
 		Encoding string `json:"encoding"`
 		Data     string `json:"data"`
 	}
-	files := make(map[string]content, len(s.Contents))
+	contents := make(map[string]content, len(s.Contents))
 	for p, b := range s.Contents {
 		if utf8.Valid(b) {
-			files[p] = content{Encoding: "utf-8", Data: string(b)}
+			contents[p] = content{Encoding: "utf-8", Data: string(b)}
 		} else {
-			files[p] = content{Encoding: "base64", Data: base64.StdEncoding.EncodeToString(b)}
+			contents[p] = content{Encoding: "base64", Data: base64.StdEncoding.EncodeToString(b)}
 		}
 	}
-	data, err := json.Marshal(struct {
-		PageSnapshot
+	// Older snapshots may record a prior page only through a file change's Before digest.
+	isInitialInstall := s.PriorDigest == "" && !slices.ContainsFunc(s.UpgradeDiff, func(change PageFileChange) bool { return change.Before != "" })
+	type hostContext struct {
+		Identity              PageSnapshotIdentity `json:"identity"`
+		Digest                PageDigest           `json:"digest"`
+		SourceRevision        string               `json:"source_revision,omitempty"`
+		Tier                  WebBundleTier        `json:"tier"`
+		Entry                 string               `json:"entry"`
+		ActionContract        PageActionContract   `json:"action_contract"`
+		BackendArtifactDigest PageDigest           `json:"backend_artifact_digest,omitempty"`
+		IsInitialInstall      bool                 `json:"is_initial_install"`
+		UpgradeDiff           []PageFileChange     `json:"upgrade_diff"`
+		UpgradeActions        PageActionDiff       `json:"upgrade_actions,omitzero"`
+		Permissions           *wire.Permissions    `json:"permissions,omitempty"`
+		StaticScanSummary     StaticScanSummary    `json:"static_scan_summary"`
+		Publisher             string               `json:"verified_publisher,omitempty"`
+	}
+	type bundleFiles struct {
+		Files    []PageSnapshotFile `json:"files"`
 		Contents map[string]content `json:"contents"`
-	}{s, files})
+	}
+	data, err := json.Marshal(struct {
+		HostContext hostContext `json:"trusted_host_context"`
+		BundleFiles bundleFiles `json:"untrusted_bundle_files"`
+	}{
+		HostContext: hostContext{
+			Identity: s.Identity, Digest: s.Digest, SourceRevision: s.SourceRevision, Tier: s.Tier, Entry: s.Entry,
+			ActionContract: s.ActionContract, BackendArtifactDigest: s.BackendArtifactDigest, IsInitialInstall: isInitialInstall,
+			UpgradeDiff: s.UpgradeDiff, UpgradeActions: s.UpgradeActions, Permissions: s.Permissions,
+			StaticScanSummary: s.StaticScanSummary, Publisher: s.Publisher,
+		},
+		BundleFiles: bundleFiles{Files: s.Files, Contents: contents},
+	})
 	if err != nil || len(data) > WebBundleReviewEvidenceLimit {
 		return nil, ReviewTruncated
 	}
