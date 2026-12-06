@@ -18,7 +18,7 @@ work. An agent writing "done" in its reply does not finish anything; its turn en
 | PR / delivery | `pr_status` facts and `pr_url` on the to-do, plus delivery lifecycle (`docs/assistant/todos.md`, "Delivery") | fresh matching PR facts (checked within 15 minutes), PR open and non-draft; merged and closed are terminal PR observations |
 | Review verdict | The latest `task_review` in the to-do's supervision (`docs/assistant/unified-entry.md`) | `accepted`, `rework`, `needs_user`, `cancelled`, pending review |
 | Ask | The to-do's `ask` (`docs/assistant/todos.md`, "Waiting for the owner") | a decision, "cannot be done", "done", "please verify" |
-| Last activity | The latest of: the to-do's created, updated, reopened and done times; its supervision's update, last report and last review; its delivery and ask times; each linked agent's session update; a restore from Shelved | a moment |
+| Last activity | The latest of: the to-do's created, updated, reopened and done times; its supervision's update, last report and last review; its delivery and ask times; each linked agent's session update; a restore from Inactive | a moment |
 
 ## Sections
 
@@ -32,7 +32,7 @@ then the folded ones, Done and Cancelled last. The same order decides which memb
 | Waiting for merge | open | Fresh facts match its PR URL; the PR is open and non-draft, no agent is active and no owner decision is pending. Show the PR link and review/check/conflict blockers, or that it awaits a maintainer |
 | Parked (web) | open | An explicitly parked task whose wait has not expired; it is unfinished, even if its last agent turn was seen |
 | Other open | open | Open, recently active, none of the above (an agent stopped and seen, a reminder of the user's own) |
-| Delivered · awaiting review | open | Worth a look: an unaccepted delivery, unseen turn, pending review or done / please-verify ask, or a closed concern whose completion is less than 24 hours old and unseen. An unaccepted `live` delivery stays here and open indefinitely, even after being seen; it never ages into Done or Shelved |
+| Delivered · awaiting review | open | Worth a look: an unaccepted delivery, unseen turn, pending review or done / please-verify ask, or a closed concern whose completion is less than 24 hours old and unseen. An unaccepted `live` delivery stays here and open indefinitely, even after being seen; it never ages into Done or Inactive |
 | Check and close | open | A finished turn the owner has seen on a to-do nobody closed (rule 9a, #19378): drawn with the ordinary empty tick, so the owner ticks it when the work really is done; counted open |
 | Inactive | folded | No activity for 48 hours and nothing running (see "Shelving"); not an explicit parked verdict |
 | Done | folded by default | Non-cancelled closed (apart from that fresh unseen closed concern), accepted or superseded work immediately. Nothing open enters it through Seen: a finished turn the owner has seen waits in Check and close (#19378), and unaccepted `live` work never enters it merely through age or Seen |
@@ -60,8 +60,8 @@ The first rule that holds wins.
 | 7 | `finished_unseen` | `delivery.state` is `live`, but the task has not been accepted | Delivered · awaiting review, open until main-chat acceptance or explicit user completion; no 24-hour or 48-hour timeout, including after Seen |
 | 8 | `finished_unseen` | An agent finished a turn nobody has seen, the review is pending, or its ask says done / please verify; either not seen or acceptance is still required | Delivered · awaiting review |
 | 9 | `pr_open` | Fresh facts of one of its PRs (`pr_status` matching `pr_url`, or an earlier PR in `other_prs`, #7935) say open and non-draft; no active agent or owner decision, and not accepted or delivered (rules 6 and 7 keep their finished semantics whatever its PR facts say; an open concern, which those rules skip, still waits for merge). Stale, absent or mismatched facts do not imply waiting for merge; merged/closed facts suppress legacy `delivery.state=pr` | Parked (merge wait) on the web; Waiting for merge on other clients |
-| 9a | `seen` | Rule 8's signals, seen by the owner since it last moved (see "Seen"), with no supervisor and no pending acceptance; an open PR takes precedence, and so does rule 10: a shelvable task with no activity for 48 hours is Shelved | Check and close, open until the owner ticks it (#19378; before, Done with an empty tick) |
-| 10 | `stale` | Shelvable (see "Shelving") and no activity for 48 hours | Shelved |
+| 9a | `seen` | Rule 8's signals, seen by the owner since it last moved (see "Seen"), with no supervisor and no pending acceptance; an open PR takes precedence, and so does rule 10: a shelvable task with no activity for 48 hours goes to Inactive | Check and close, open until the owner ticks it (#19378; before, Done with an empty tick) |
+| 10 | `stale` | Shelvable (see "Shelving") and no activity for 48 hours | Inactive |
 | 11 | `rest` | Anything else | Other open |
 
 **Open concerns** (`kind = "concern"`, `done_at` unset, #3582) follow that table with these exceptions:
@@ -72,7 +72,7 @@ The first rule that holds wins.
 - Rules 6 (`accepted`) and 7 (`finished_unseen` for delivery) never apply.
 - Rules 8 (`finished_unseen`) and 9 (`pr_open`) apply unchanged.
 - Rule 9a (`seen`) never applies: a finished turn the owner has seen leaves the concern in Other open, not Check and close.
-- Rule 10 (`stale`) never applies: an open concern is never Shelved, however long nothing happens.
+- Rule 10 (`stale`) never applies: an open concern never moves to Inactive, however long nothing happens.
 - Otherwise it is Other open by rule `rest`.
 
 A closed concern (`done_at` set) follows rule 5 with its one visibility exception: while the completion is less than 24
@@ -285,8 +285,8 @@ ahead. The user's own to-dos without agents (reminders, errands), ones due later
 shelve themselves. The last case remains open under Delivered · awaiting review until it is accepted or explicitly closed.
 An open concern never shelves either: it waits for its report, however long.
 
-- Shelved to-dos are folded under **Inactive** (the web and iOS since #21668; Android until #23483), not counted as open, and not changed on the hub: nothing is deleted, closed
-  or released. Any new activity (an agent working, a report, a review, an edit) takes it out again at once.
+- Shelved to-dos are folded under **Inactive**, not counted as open, and not changed on the hub: nothing is deleted, closed or released.
+  Any new activity (an agent working, a report, a review, an edit) takes it out again at once.
 - **Restore** on a shelved row counts as activity now: the to-do goes back to its section and shelves again only after
   another 48 hours without a move. The restore is kept in this browser (`localStorage`, `persona.todos.restored`);
   another browser or device still shows it shelved until it moves. The hub now stores restores too (`restored_at`,

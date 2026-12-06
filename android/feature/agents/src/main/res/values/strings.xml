@@ -623,7 +623,7 @@
     <string name="agents_todos_section_pr">PR to merge</string>
     <string name="agents_todos_section_other">Other open</string>
     <string name="agents_todos_section_check">Check and close</string>
-    <string name="agents_todos_section_shelved">Shelved</string>
+    <string name="agents_todos_section_shelved">Inactive</string>
     <string name="agents_todos_filter_button">Filter and sort</string>
     <string name="agents_todos_filter_show">Show</string>
     <string name="agents_todos_sort_by">Sort by</string>

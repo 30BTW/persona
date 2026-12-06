@@ -599,7 +599,7 @@
     <string name="agents_todos_section_pr">マージ待ちの PR</string>
     <string name="agents_todos_section_other">その他の未完了</string>
     <string name="agents_todos_section_check">完了の確認待ち</string>
-    <string name="agents_todos_section_shelved">保留中</string>
+    <string name="agents_todos_section_shelved">動きなし</string>
     <string name="agents_todos_filter_button">絞り込みと並べ替え</string>
     <string name="agents_todos_filter_show">表示</string>
     <string name="agents_todos_sort_by">並べ替え</string>

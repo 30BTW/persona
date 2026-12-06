@@ -599,7 +599,7 @@
     <string name="agents_todos_section_pr">PR 待合并</string>
     <string name="agents_todos_section_other">其他未完成</string>
     <string name="agents_todos_section_check">待你确认完成</string>
-    <string name="agents_todos_section_shelved">已搁置</string>
+    <string name="agents_todos_section_shelved">暂无进展</string>
     <string name="agents_todos_filter_button">筛选和排序</string>
     <string name="agents_todos_filter_show">显示</string>
     <string name="agents_todos_sort_by">排序方式</string>
