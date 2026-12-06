@@ -489,6 +489,13 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		if n.codexBlocked(id) {
 			markCodexConflict(&s)
 		}
+		if !s.Assistant && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) {
+			if a.Agent == "codex" && !isCodexWaitID(id) && (pass == nil || !pass.unavailable[id]) && n.codexSessionArchived(id, pass) {
+				settleDownstreamArchived(&s)
+			} else if a.Agent == traexAgent && cachedCodexArchivedInDB(n.traexHome(), id) {
+				settleDownstreamArchived(&s)
+			}
+		}
 		n.decorateIn(&s, pass)
 		if a.Agent == "codex" && !isCodexWaitID(id) && pass != nil && !pass.unavailable[id] {
 			if pass.liveRows == nil {
@@ -688,6 +695,14 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			return nil // as above
 		}
 	}
+	for i := range out {
+		s := &out[i]
+		if !s.Assistant && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) && (s.Agent == "" || s.Agent == "claude") &&
+			(s.SourceKind == proto.SourceClaudeDesktop || s.AgentSurface == transcript.SurfaceDesktop) &&
+			n.offlineDesktopArchived(s.SessionID) {
+			settleDownstreamArchived(s)
+		}
+	}
 	parents, origins := n.offlineDesktop()
 	linkSideSessions(out, parents)             // the desktop app's side sessions under the sessions that started them (#5935)
 	linkPersonaSides(out, n.state.sideLinks()) // and the side chats opened here under theirs (fork_side.go, #19005)
@@ -706,6 +721,17 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	sortNewestFirst(out)
 	return out
+}
+
+// settleDownstreamArchived marks a resting session archived in its downstream harness as archived and idle,
+// clearing any pending question markers so decorateAwaits / archiveread.Settle never leave it unread or awaiting reply (#23113).
+func settleDownstreamArchived(s *proto.Session) {
+	if s.Status == proto.StatusDone {
+		s.Status = proto.StatusIdle
+	}
+	s.Archived = true
+	s.Asks, s.AsksRead = "", true
+	s.CanFork = false
 }
 
 // sortNewestFirst sorts list by UpdatedAt, newest first, rows that tie in the order they came (a stable sort): it sorts

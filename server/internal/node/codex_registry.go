@@ -1093,7 +1093,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 			emitUnavailable(id, src)
 			continue
 		}
-		observed := src.path == "" && observation.fresh() && observation.status != ""
+		observed := src.path == "" && observation.fresh() && observation.status != "" && !n.codexSourceArchived(id, src, pass)
 		if !visible && !observed || n.isAssistantSessionIn(id, pass) || n.ownedAssistantSource(src.thread) {
 			continue
 		}

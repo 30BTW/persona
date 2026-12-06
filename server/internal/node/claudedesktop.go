@@ -646,6 +646,14 @@ const maxDesktopOffline = 1000
 // one a day, and they took the places of the top-level sessions (#15279).
 const maxDesktopFolded = 300
 
+// archived reports whether every Claude Desktop session naming transcript id is archived.
+func (x claudeDesktopIndex) archived(id string) bool {
+	if visible, named := x.visible[id]; named {
+		return !visible
+	}
+	return len(x.earlier[id]) > 0 && wentOn(x.earlier[id], nil)
+}
+
 // hidden: the offline list leaves transcript id out as the desktop app's sidebar does. shown are the transcripts the
 // list has shown so far (newest first, so a session's current one normally comes before its earlier ones; the list
 // folds the rest, foldDesktopEarlier).

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
@@ -753,6 +754,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		}
 		s.decorateWork(machine, &list[i], asking, finishedSince)
 		decorateAwaits(&list[i], asks)
+		archiveread.Settle(&list[i])
 		if list[i].SessionID == mainSession && list[i].MachineID == mainMachine &&
 			(list[i].UnseenResult || mainConversationAttentionCandidate(list[i].Assistant, list[i].Status, list[i].State, list[i].Starting, list[i].PendingInteractions)) {
 			s.applyMainConversationAttention(&list[i], mainSession, mainMachine)

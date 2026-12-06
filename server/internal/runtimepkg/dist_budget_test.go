@@ -240,7 +240,10 @@ func TestDistBudget(t *testing.T) {
 	// companion.js; #24280) adds 1,177 B (419,161 B -> 420,338 B).
 	// Replacing stale globalThis.__personaOpencode.host across plugin module hot-reloads (opencode/index.js; #24300)
 	// adds 65 B (420,338 B -> 420,403 B).
-	const budget = 420_403
+	// Excluding downstream-archived Antigravity Desktop trajectories via bounded GetConversation checks
+	// (antigravity/lib/desktop.js) and filtering archived OpenCode rows in pinned/createdSessions fallbacks
+	// (opencode/lib/opencode.js; #23113) adds 855 B (420,403 B -> 421,258 B).
+	const budget = 421_258
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

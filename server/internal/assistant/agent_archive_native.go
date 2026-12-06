@@ -264,6 +264,12 @@ func (svc *Service) nativeArchiveOnce(ctx context.Context, key string) bool {
 	if err := svc.saveNativeArchives(ctx); err != nil {
 		svc.logf("save native archive: %v", err)
 	}
+	if next.Archived && next.State == nativeArchiveDone {
+		recordSessionSeenAt(svc, ctx, rec.MachineID, rec.SessionID, row.UpdatedAt)
+		if listed && row.SessionID != "" && row.SessionID != rec.SessionID {
+			recordSessionSeenAt(svc, ctx, rec.MachineID, row.SessionID, row.UpdatedAt)
+		}
+	}
 	if next.State == nativeArchivePending {
 		svc.logf("native archive %s/%s (%s): %s; tried again later", rec.MachineID, rec.SessionID, method, next.Error)
 	} else if err != nil && next.Error != "" {

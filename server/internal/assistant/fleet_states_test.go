@@ -193,6 +193,7 @@ func TestAgentState(t *testing.T) {
 		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, time.Time{}, proto.StateUnread},
 		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, now.Add(-time.Minute), proto.StateUnread},
 		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, now.Add(time.Second), proto.StateIdle},
+		{proto.Session{Status: proto.StatusDone, Archived: true, UpdatedAt: now}, time.Time{}, proto.StateIdle},
 		{proto.Session{Status: proto.StatusIdle, UpdatedAt: now}, time.Time{}, proto.StateIdle},
 		{proto.Session{Status: proto.StatusOffline}, time.Time{}, proto.StateOffline},
 		{proto.Session{Status: proto.StatusUnknown}, time.Time{}, proto.StateUnknown},
@@ -212,23 +213,25 @@ func TestPendingCardUnseenResult(t *testing.T) {
 	ft.hold(proto.Interaction{ID: "question", MachineID: "m1", SessionID: "chat", Kind: proto.IxQuestion})
 	for _, tc := range []struct {
 		name, status, reply, failure string
+		archived                     bool
 		seen                         time.Time
 		want                         bool
 	}{
-		{"finished after asking", proto.StatusDone, "The draft is ready.", "", time.Time{}, true},
-		{"previously opened", proto.StatusDone, "The draft is ready.", "", at.Add(-3 * time.Second), true},
-		{"seen within clock slack", proto.StatusDone, "The draft is ready.", "", at.Add(-2 * time.Second), false},
-		{"still asking", proto.StatusWorking, "An earlier reply", "", time.Time{}, false},
-		{"waiting for permission", proto.StatusBlocked, "An earlier reply", "", time.Time{}, false},
-		{"seen on host", proto.StatusIdle, "The draft is ready.", "", time.Time{}, false},
-		{"failed turn", proto.StatusDone, "An earlier reply", "model error", time.Time{}, false},
-		{"no reply", proto.StatusDone, "", "", time.Time{}, false},
+		{"finished after asking", proto.StatusDone, "The draft is ready.", "", false, time.Time{}, true},
+		{"previously opened", proto.StatusDone, "The draft is ready.", "", false, at.Add(-3 * time.Second), true},
+		{"seen within clock slack", proto.StatusDone, "The draft is ready.", "", false, at.Add(-2 * time.Second), false},
+		{"archived finished reply", proto.StatusDone, "The draft is ready.", "", true, time.Time{}, false},
+		{"still asking", proto.StatusWorking, "An earlier reply", "", false, time.Time{}, false},
+		{"waiting for permission", proto.StatusBlocked, "An earlier reply", "", false, time.Time{}, false},
+		{"seen on host", proto.StatusIdle, "The draft is ready.", "", false, time.Time{}, false},
+		{"failed turn", proto.StatusDone, "An earlier reply", "model error", false, time.Time{}, false},
+		{"no reply", proto.StatusDone, "", "", false, time.Time{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ft.s.fleet.mu.Lock()
 			ft.s.fleet.seen = map[[2]string]time.Time{{"m1", "chat"}: tc.seen}
 			ft.s.fleet.mu.Unlock()
-			raw := proto.Session{SessionID: "chat", Status: tc.status, UpdatedAt: at, LastText: tc.reply, TurnError: tc.failure}
+			raw := proto.Session{SessionID: "chat", Status: tc.status, Archived: tc.archived, UpdatedAt: at, LastText: tc.reply, TurnError: tc.failure}
 			row := ft.s.decorateInventory("m1", []proto.Session{raw}, false)[0]
 			data, err := json.Marshal(row)
 			if err != nil {

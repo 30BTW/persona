@@ -1613,3 +1613,70 @@ test('desktop start and send accept null or omitted images, and resolveModel acc
 
   assert.equal(resolveModel('pro', 'high', null), 'pro')
 })
+
+test('desktop excludes trajectories archived directly in Antigravity Desktop when ListConversations(includeArchived:false) omits them', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-downstream-archive-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const activeId = 'aaaaaaaa-2222-4222-8333-444444444444'
+  const archivedId = 'bbbbbbbb-2222-4222-8333-444444444444'
+  const nowIso = new Date().toISOString()
+  let archived = true
+  let getConvCalls = 0
+  const node = await startFakeNode(t)
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    workingPollMs: 0,
+    discover: async () => ({ httpPort: 12345, csrfToken: 'tok' }),
+    conversationCall: async (_, method, params) => {
+      if (method === 'ListConversations') {
+        const list = [
+          { id: activeId, annotations: { title: 'Active chat', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso } },
+        ]
+        if (!archived) {
+          list.push({ id: archivedId, annotations: { title: 'Restored chat', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso } })
+        }
+        return { conversations: list }
+      }
+      if (method === 'GetConversation' && params?.conversationId === archivedId) {
+        getConvCalls++
+        return { conversation: { id: archivedId, annotations: { title: 'Archived in Desktop', archived } } }
+      }
+      return {}
+    },
+    call: async (_, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [activeId]: { summary: 'Active chat', lastModifiedTime: nowIso, stepCount: 2 },
+            [archivedId]: { summary: 'Archived in Desktop', lastModifiedTime: nowIso, stepCount: 2 },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  await waitUntil('archived trajectory excluded via GetConversation', () => {
+    const ids = node.last('runtime.sessions')?.sessions?.map(s => s.session_id) || []
+    return ids.length === 1 && ids[0] === 'desktop-agy-' + activeId
+  })
+  const callsAfterFirstPoll = getConvCalls
+  assert.ok(callsAfterFirstPoll >= 1, 'expected GetConversation check for omitted trajectory')
+
+  // Repeated poll with unchanged trajectory stamp reuses the negative cache without re-querying GetConversation.
+  await runtime.pushNow()
+  assert.equal(getConvCalls, callsAfterFirstPoll)
+
+  // Unarchiving in Antigravity Desktop brings it back via ListConversations and clears the exclusion cache.
+  archived = false
+  await runtime.pushNow()
+  await waitUntil('unarchived conversation restored', () => {
+    const ids = node.last('runtime.sessions')?.sessions?.map(s => s.session_id) || []
+    return ids.includes('desktop-agy-' + activeId) && ids.includes('desktop-agy-' + archivedId)
+  })
+})

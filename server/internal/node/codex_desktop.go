@@ -436,8 +436,8 @@ func (n *Node) placeCodexDesktopIn(s *proto.Session, src codexSource, group stri
 		return
 	}
 	s.Status = n.codexDesktopTurn(src.path)
-	if s.Status == proto.StatusDone && (subagent || app == nil || !app.unread[src.thread]) {
-		s.Status = proto.StatusIdle // looked at in the App
+	if s.Status == proto.StatusDone && (subagent || app == nil || !app.unread[src.thread] || n.codexSourceArchived(s.SessionID, src, pass)) {
+		s.Status = proto.StatusIdle // looked at or archived in the App
 	}
 	if s.Status == proto.StatusWorking && !subagent && s.Capabilities != nil && s.Capabilities.Send {
 		// Stopped from the phone as with the App's stop button (interruptCodexDesktop); a subagent stops with its chat.

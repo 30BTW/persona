@@ -440,8 +440,9 @@ func agentState(sess proto.Session, seenAt time.Time) string {
 	case proto.StatusWorking:
 		return proto.StateWorking
 	case proto.StatusDone:
+		// Archived sessions are at least read: never surface an archived turn as unread.
 		// The transcript stops changing when the turn ends, so updated_at is when it finished.
-		if seenFinishedTurn(sess.UpdatedAt, seenAt) {
+		if sess.Archived || seenFinishedTurn(sess.UpdatedAt, seenAt) {
 			return proto.StateIdle
 		}
 		return proto.StateUnread
@@ -460,7 +461,7 @@ func seenFinishedTurn(updated, seen time.Time) bool {
 // A pending card can outlive its turn. Inspect the node's reply before the primary
 // needs-you state masks its turn error. A blocked tool may still carry earlier text.
 func (s *Service) pendingUnseenResult(sess *proto.Session, quiet map[string]quietMark) bool {
-	if sess.PendingInteractions == 0 || sess.Status != proto.StatusDone || sess.UpdatedAt.IsZero() ||
+	if sess.Archived || sess.PendingInteractions == 0 || sess.Status != proto.StatusDone || sess.UpdatedAt.IsZero() ||
 		seenFinishedTurn(sess.UpdatedAt, sess.SeenAt) || sess.Starting || sess.StartError != "" ||
 		sess.StartErrorCode != "" || sess.TurnErrorCode != "" || strings.TrimSpace(assistantwire.FinishedText(*sess)) == "" {
 		return false

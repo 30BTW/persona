@@ -423,7 +423,7 @@ export function createOpencodeHost(deps, options = {}) {
     const extra = []
     for (const [id] of sessions) {
       if (!ids.has(id) && isPinned(id)) {
-        const [r] = await rows(`select id, title, directory, time_updated, time_idle, ${await busyColumn()} model from session_v2 where id = ? and parent_id is null`, id)
+        const [r] = await rows(`select id, title, directory, time_updated, time_idle, ${await busyColumn()} model from session_v2 where id = ? and parent_id is null and time_archived is null`, id)
         if (r) {
           ids.add(id)
           extra.push(r)
@@ -433,6 +433,11 @@ export function createOpencodeHost(deps, options = {}) {
     // Include newly started sessions not yet flushed into opencode.db.
     for (const [id, c] of createdSessions) {
       if (ids.has(id)) continue
+      const [dbRow] = await rows('select time_archived from session_v2 where id = ?', id)
+      if (dbRow?.time_archived != null) {
+        createdSessions.delete(id)
+        continue
+      }
       ids.add(id)
       extra.push({
         id: c.id,

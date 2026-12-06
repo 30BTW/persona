@@ -56,8 +56,11 @@ func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass
 	if src.path != origPath && (src.path != "" || !pass.refreshingRollouts(src.home)) {
 		n.cacheCodexSourcePath(id, origPath, src.path)
 	}
+	if n.codexSourceArchived(id, src, pass) {
+		return src, false
+	}
 	if src.path != "" {
-		return src, pass.realPath(filepath.Dir(src.path)) != filepath.Join(src.home, "archived_sessions")
+		return src, true
 	}
 	// A live app-server thread may not have written a rollout yet. A remembered
 	// identity alone (after deletion or disconnection) is not an offline session.
@@ -67,4 +70,52 @@ func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass
 	// Nor is one without a rollout, unless the Codex App's sidebar lists it and its database has it (codex_appdb.go).
 	_, app := codexAppThreadOfIn(src, pass)
 	return src, app
+}
+
+// codexSourceArchived reports whether Codex has archived src (rollout moved to archived_sessions,
+// state_*.sqlite archived != 0, or app-server thread/archived notification).
+func (n *Node) codexSourceArchived(id string, src codexSource, pass *codexListPass) bool {
+	if src.path != "" && pass.realPath(filepath.Dir(src.path)) == filepath.Join(src.home, "archived_sessions") {
+		return true
+	}
+	if cachedCodexArchivedInDB(src.home, src.thread) {
+		return true
+	}
+	if _, t, err := n.codexOwner(id); err == nil && t.archived {
+		return true
+	}
+	return false
+}
+
+// codexSessionArchived reports whether Codex has archived session id without blocking on unavailable homes.
+func (n *Node) codexSessionArchived(id string, pass *codexListPass) bool {
+	if _, t, err := n.codexOwner(id); err == nil && t.archived {
+		return true
+	}
+	var home, thread, path string
+	if n.codices != nil {
+		if src, known := n.codexSource(id); known {
+			home, thread, path = src.home, src.thread, src.path
+		}
+	}
+	if home == "" {
+		home = canonicalCodexHome(n.codexHome(), n.home)
+		thread = id
+	}
+	if home == "" || pass.homeUnavailable(home) {
+		return false
+	}
+	if cachedCodexArchivedInDB(home, thread) {
+		return true
+	}
+	if path != "" {
+		if resolved, err := resolveCodexRolloutPath(path, pass); err == nil {
+			path = resolved
+		} else {
+			path = rolloutPathIn(home, thread, pass)
+		}
+	} else {
+		path = rolloutPathIn(home, thread, pass)
+	}
+	return path != "" && pass.realPath(filepath.Dir(path)) == filepath.Join(home, "archived_sessions")
 }

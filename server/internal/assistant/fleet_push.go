@@ -290,7 +290,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	s.fleet.mu.Lock()
 	pushed := time.Since(s.fleet.notified[id]) < 3*time.Minute // the assistant already pushed what matters (notify_user)
 	s.fleet.mu.Unlock()
-	seen := agentState(sess, s.seenAt(machine, id)) == proto.StateIdle
+	seen := sess.Archived || agentState(sess, s.seenAt(machine, id)) == proto.StateIdle
 	start := s.turnsBook().startOf(machine + "/" + id)
 	verdict, took := s.turnsBook().settle(machine+"/"+id, gen, sess, seen, s.muted(machine, id), pushed, time.Now(), t.backgroundHold())
 	if verdict == finishHold {

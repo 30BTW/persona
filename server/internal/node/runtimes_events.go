@@ -329,6 +329,9 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 		default:
 			s.Status = proto.StatusUnknown
 		}
+		if s.Archived && s.Status == proto.StatusDone {
+			s.Status = proto.StatusIdle
+		}
 		if s.Title == "" && s.Cwd != "" {
 			s.Title = filepath.Base(s.Cwd)
 		}
@@ -346,6 +349,9 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 		}
 		s.LastText = preview(s.SessionID, s.LastText)
 		runtimeLastText(&s)
+		if s.Archived {
+			s.Asks, s.AsksRead = "", true
+		}
 		s.Plan = runtimePlan(s.Plan)
 		runtimeWork(&s, agy, preview)
 		out = append(out, s)

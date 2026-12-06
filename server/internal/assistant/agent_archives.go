@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -243,33 +243,7 @@ func agentArchiveBusy(s proto.Session) bool {
 
 // archiveSnapshot contains identity and display metadata, not stale runtime
 // controls. The source transcript remains on its computer and is read by ID.
-func archiveSnapshot(s proto.Session) proto.Session {
-	preview := []rune(s.LastText)
-	if len(preview) > 180 {
-		preview = preview[:180]
-	}
-	caps := &proto.SessionCapabilities{Read: true}
-	if s.Capabilities != nil {
-		caps.StopCause = s.Capabilities.StopCause
-		caps.Terminal = s.Capabilities.Terminal
-	}
-	reason := s.ReadOnlyReason
-	if reason == proto.ReadOnlyAgyTerminal || reason == proto.ReadOnlyAgyTerminalBefore22853 {
-		reason = "" // true only while a terminal's agy holds the conversation (node/agyexited.go, #22517)
-	}
-	return proto.Session{
-		MachineID: s.MachineID, SessionID: s.SessionID, Title: transcript.ListTitle(s.Title),
-		Cwd: s.Cwd, WorkspaceCwd: s.WorkspaceCwd, RepoRoot: s.RepoRoot, Worktree: s.Worktree, Branch: s.Branch,
-		Space: s.Space,
-		Agent: s.Agent, AgentLabel: s.AgentLabel, AgentName: s.AgentName,
-		SourceKind: s.SourceKind, SourceThreadID: s.SourceThreadID, SourceInstanceID: s.SourceInstanceID,
-		ParentThreadID: s.ParentThreadID, ParentSessionID: s.ParentSessionID, RootSessionID: s.RootSessionID, IsSubagent: s.IsSubagent,
-		UpdatedAt: s.UpdatedAt, LastText: string(preview),
-		ReadOnlyReason: reason,
-		Status:         proto.StatusOffline, State: proto.StateOffline,
-		Capabilities: caps,
-	}
-}
+func archiveSnapshot(s proto.Session) proto.Session { return archiveread.Snapshot(s) }
 
 // archivedSessions overlays the manager's durable visibility on the current
 // inventory and retains old archived/restored rows beyond its seven-day window.
@@ -355,6 +329,7 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 		}
 		rec, ok := rowArchive(machine, &list[i], b.records, listedOut)
 		if !ok {
+			archiveread.Settle(&list[i])
 			continue
 		}
 		if rec.Archived {
@@ -394,6 +369,7 @@ func (svc *Service) applyArchives(ctx context.Context, machine string, list []pr
 				list[i].SetArchiveSource(nil)
 			}
 			overlayClosedArchive(&list[i], rec) // as markAgentArchives does
+			archiveread.Settle(&list[i])
 		}
 	}
 	var saveErr error
@@ -475,6 +451,7 @@ func archiveRow(rec agentArchive) proto.Session {
 	} else {
 		s.SetArchiveSource(nil)
 	}
+	archiveread.Settle(&s)
 	return s
 }
 
@@ -489,6 +466,7 @@ func markAgentArchives(machine string, list []proto.Session, records map[string]
 	for i := range list {
 		rec, ok := rowArchive(machine, &list[i], records, &listed)
 		if !ok || list[i].Assistant {
+			archiveread.Settle(&list[i])
 			continue
 		}
 		// A storage timeout must neither reveal unrelated archived rows nor hide
@@ -506,6 +484,7 @@ func markAgentArchives(machine string, list []proto.Session, records map[string]
 			list[i].SetArchiveSource(nil)
 		}
 		overlayClosedArchive(&list[i], rec)
+		archiveread.Settle(&list[i])
 	}
 	return listed.String()
 }
@@ -514,17 +493,7 @@ func markAgentArchives(machine string, list []proto.Session, records map[string]
 // archiveRetiredTaskAgent) as that archive: the reason, offline, read-only, its terminal still viewable and the stop
 // cause the node reports, without live controls. A row that works again keeps what its node says.
 func overlayClosedArchive(row *proto.Session, rec agentArchive) {
-	if !row.Archived || rec.ClosedAt.IsZero() || rec.Session.ReadOnlyReason == "" || agentArchiveBusy(*row) {
-		return
-	}
-	row.ReadOnlyReason = rec.Session.ReadOnlyReason
-	row.Status, row.State = proto.StatusOffline, proto.StateOffline
-	caps := &proto.SessionCapabilities{Read: true, Terminal: row.PaneID != ""}
-	if current := row.Capabilities; current != nil {
-		caps.Terminal = caps.Terminal || current.Terminal
-		caps.StopCause = current.StopCause
-	}
-	row.Capabilities = caps
+	archiveread.OverlayClosed(row, rec.ClosedAt, rec.Session.ReadOnlyReason, agentArchiveBusy(*row))
 }
 
 func lookupArchiveKey(machine, session string, records map[string]agentArchive, listed *strings.Builder) (agentArchive, bool) {
@@ -642,46 +611,16 @@ func (svc *Service) archiveStore() Store {
 	return svc.store()
 }
 
-func runtimeListIDSafe(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
-			return false
-		}
-	}
-	return true
-}
-
 func appendRuntimeListID(dst []byte, machine, session string) ([]byte, bool) {
-	if !runtimeListIDSafe(machine) || !runtimeListIDSafe(session) {
-		return nil, false
-	}
-	dst = append(dst, '[', '"')
-	dst = append(dst, machine...)
-	dst = append(dst, '"', ',', '"')
-	dst = append(dst, session...)
-	dst = append(dst, '"', ']')
-	return dst, true
+	return archiveread.AppendRuntimeListID(dst, machine, session)
 }
 
 func lookupRuntimeListID[V any](m map[string]V, machine, session string) (V, bool) {
-	var buf [128]byte
-	if len(machine)+len(session)+7 <= len(buf) {
-		if key, ok := appendRuntimeListID(buf[:0], machine, session); ok {
-			v, found := m[string(key)]
-			return v, found
-		}
-	}
-	v, found := m[runtimeListID(machine, session)]
-	return v, found
+	return archiveread.LookupRuntimeListID(m, machine, session)
 }
 
 func runtimeListID(machine, session string) string {
-	if runtimeListIDSafe(machine) && runtimeListIDSafe(session) {
-		return `["` + machine + `","` + session + `"]`
-	}
-	raw, _ := json.Marshal([2]string{machine, session})
-	return string(raw)
+	return archiveread.RuntimeListID(machine, session)
 }
 
 // decorated applies manager-owned archive visibility and hub deletion notes to its final agent states.
@@ -886,8 +825,8 @@ func (svc *Service) noteAgentArchiveAt(ctx context.Context, s proto.Session, arc
 	if err := b.lock(ctx); err != nil {
 		return time.Time{}, err
 	}
-	defer b.unlock()
 	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
+		b.unlock()
 		return time.Time{}, err
 	}
 	snapshot := archiveSnapshot(s)
@@ -902,10 +841,15 @@ func (svc *Service) noteAgentArchiveAt(ctx context.Context, s proto.Session, arc
 		Source:    archiveSourceFrom(ctx),
 	}
 	if err := svc.saveAgentArchivesLocked(ctx, next); err != nil {
+		b.unlock()
 		return time.Time{}, err
 	}
 	delete(b.pending, key)
 	svc.nativeArchiveWanted(snapshot, archived) // the tool's own archive follows (agent_archive_native.go)
+	b.unlock()
+	if archived {
+		markArchivedSessionRead(svc, ctx, s)
+	}
 	return changedAt, nil
 }
 

@@ -81,6 +81,7 @@ type remoteThread struct {
 	startingPersonaTurn bool
 	externalTurn        bool
 	joined              bool
+	archived            bool // app-server notified thread/archived; cleared on thread/unarchived or new turn
 	// provisional marks an in-flight coldResume pre-registration: incoming requests and notifications for the thread
 	// are accepted, while codexOwner does not advertise ownership until thread/resume succeeds.
 	provisional bool
@@ -771,10 +772,15 @@ dispatch:
 			t.files = map[string][]string{}
 		}
 		t.status = d.Status.sessionStatus()
-		if d.Status.Type != "active" {
+		if d.Status.Type == "active" {
+			t.archived = false
+		} else {
 			t.turn = ""
 			t.partial = ""
 			t.buffer = nil
+			if t.archived && t.status == proto.StatusDone {
+				t.status = proto.StatusIdle
+			}
 		}
 		for _, turn := range d.Turns {
 			if turn.Status == "inProgress" && turn.ID != t.ended {
@@ -826,7 +832,7 @@ dispatch:
 			t.personaTurn, t.startingPersonaTurn, t.externalTurn = old.personaTurn, old.startingPersonaTurn, old.externalTurn
 			t.plan = old.plan
 			if old.revision != seenRevision[raw] || old.provisional {
-				t.joined, t.turn, t.partial, t.files, t.status, t.revision, t.buffer, t.lastDelta = old.joined, old.turn, old.partial, old.files, old.status, old.revision, old.buffer, old.lastDelta
+				t.joined, t.archived, t.turn, t.partial, t.files, t.status, t.revision, t.buffer, t.lastDelta = old.joined, old.archived, old.turn, old.partial, old.files, old.status, old.revision, old.buffer, old.lastDelta
 				t.failure, t.failureKind, t.ended = old.failure, old.failureKind, old.ended
 				t.serviceTier, t.serviceTierRevision = old.serviceTier, old.serviceTierRevision
 				t.model, t.effort = old.model, old.effort // an effort just set (codex_effort.go) over a read from before it
@@ -1664,18 +1670,34 @@ func (c *codexRemote) message(m codexMessage) {
 	case "thread/status/changed":
 		t.status = ev.Status.sessionStatus()
 		if t.status == proto.StatusWorking || t.status == proto.StatusBlocked {
+			t.archived = false
 			if !t.startingPersonaTurn && (t.personaTurn == "" || (t.turn != "" && t.turn != t.personaTurn)) {
 				t.externalTurn = true
 			}
 		} else {
+			if t.archived && t.status == proto.StatusDone {
+				t.status = proto.StatusIdle
+			}
 			t.externalTurn = false
 			t.personaTurn = ""
 			t.startingPersonaTurn = false
 		}
 		refresh = true
+	case "thread/archived":
+		t.ended = firstNonEmpty(t.turn, t.ended)
+		t.status, t.turn, t.partial, t.buffer = proto.StatusIdle, "", "", nil
+		t.externalTurn, t.personaTurn, t.startingPersonaTurn = false, "", false
+		t.archived = true
+		emit, refresh = true, true
+	case "thread/unarchived":
+		t.archived = false
+		refresh = true
 	case "thread/closed":
 		t.ended = firstNonEmpty(t.turn, t.ended)
 		t.status, t.turn, t.partial, t.buffer = proto.StatusDone, "", "", nil
+		if t.archived {
+			t.status = proto.StatusIdle
+		}
 		t.externalTurn, t.personaTurn, t.startingPersonaTurn = false, "", false
 		emit, refresh = true, true
 	case "thread/name/updated":
@@ -1694,6 +1716,7 @@ func (c *codexRemote) message(m codexMessage) {
 		t.buffer = nil
 		emit, refresh = true, true
 	case "turn/started":
+		t.archived = false
 		t.turn = ev.Turn.ID
 		t.status = proto.StatusWorking
 		if t.startingPersonaTurn || (ev.Turn.ID != "" && ev.Turn.ID == t.personaTurn) {
@@ -1807,7 +1830,7 @@ func (c *codexRemote) message(m codexMessage) {
 	}
 	switch m.Method {
 	case "turn/started", "turn/completed", "thread/settings/updated", "thread/reverted",
-		"thread/status/changed", "thread/closed", "thread/name/updated", "thread/queue/changed", "item/plan/delta", "turn/plan/updated":
+		"thread/status/changed", "thread/archived", "thread/unarchived", "thread/closed", "thread/name/updated", "thread/queue/changed", "item/plan/delta", "turn/plan/updated":
 		c.n.notifyCodex()
 	}
 }

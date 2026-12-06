@@ -1338,8 +1338,8 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 	if err := b.lock(ctx); err != nil {
 		return idleArchiveStage{}, err
 	}
-	defer b.unlock()
 	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
+		b.unlock()
 		return idleArchiveStage{}, err
 	}
 	snapshot := archiveSnapshot(row)
@@ -1358,9 +1358,11 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 	next := maps.Clone(b.records)
 	next[key] = rec
 	if err := svc.saveAgentArchivesLocked(ctx, next); err != nil {
+		b.unlock()
 		return idleArchiveStage{}, err
 	}
 	delete(b.pending, key)
+	b.unlock()
 	return idleArchiveStage{
 		key:       key,
 		hadPrev:   hadPrev,
@@ -1875,6 +1877,10 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 				apierr.WriteCode(w, http.StatusServiceUnavailable, "audit_unavailable", errors.New("could not persist idle archive audit entry"))
 				return
 			}
+			if reEv.row.UpdatedAt.After(row.UpdatedAt) {
+				row.UpdatedAt = reEv.row.UpdatedAt
+			}
+			markArchivedSessionRead(svc, ctx, row)
 			svc.nativeArchiveWanted(st.snapshot, true)
 			svc.publishList(row.MachineID)
 			apierr.WriteJSON(w, assistantwire.IdleArchiveResponse{
@@ -1918,6 +1924,9 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		obsSec = reEv.obsSec
+		if reEv.row.UpdatedAt.After(row.UpdatedAt) {
+			row.UpdatedAt = reEv.row.UpdatedAt
+		}
 
 		// If the session went offline while staging the archive record, commit as offline without calling the node.
 		if reEv.offline {
@@ -2131,6 +2140,10 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 		apierr.WriteCode(w, http.StatusServiceUnavailable, "audit_unavailable", errors.New("could not persist idle archive audit entry"))
 		return
 	}
+	if reEv.row.UpdatedAt.After(row.UpdatedAt) {
+		row.UpdatedAt = reEv.row.UpdatedAt
+	}
+	markArchivedSessionRead(svc, ctx, row)
 	svc.nativeArchiveWanted(st.snapshot, true)
 	svc.publishList(row.MachineID)
 	apierr.WriteJSON(w, assistantwire.IdleArchiveResponse{

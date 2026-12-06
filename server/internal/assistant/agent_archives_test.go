@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -26,42 +25,6 @@ func archiveTestService(t *testing.T) (*fleetTest, []proto.Session) {
 	}
 	ft.d.setSessions("mac", rows)
 	return ft, rows
-}
-
-func TestArchiveSnapshotKeepsStopCauseWithoutLiveControls(t *testing.T) {
-	for _, cause := range []proto.StopCause{
-		proto.StopTaskCompleted, proto.StopIdle, proto.StopRestart, proto.StopUser, proto.StopUnknown, "future-cause",
-	} {
-		t.Run(string(cause), func(t *testing.T) {
-			c := stoppedBoxAgent("stop0001")
-			c.SourceKind = "codex_history"
-			c.ReadOnlyReason = "The linked to-do was closed."
-			c.Capabilities = &proto.SessionCapabilities{
-				Read: true, Send: true, Terminal: true, Attach: true, Interrupt: true, Approve: true,
-				StopCause: cause, Modes: proto.CanModes(true), Model: proto.CanModes(true),
-			}
-			snapshot := archiveSnapshot(c)
-			want := &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: cause}
-			if !reflect.DeepEqual(snapshot.Capabilities, want) || !stoppedAgent(snapshot) {
-				t.Fatalf("lost stopped provenance or retained live controls: %+v", snapshot.Capabilities)
-			}
-			if snapshot.ReadOnlyReason != c.ReadOnlyReason {
-				t.Fatalf("lost closed-task reason: %q, want %q", snapshot.ReadOnlyReason, c.ReadOnlyReason)
-			}
-		})
-	}
-	c := stoppedBoxAgent("stop0001")
-	c.Capabilities = nil
-	if got := archiveSnapshot(c).Capabilities; !reflect.DeepEqual(got, &proto.SessionCapabilities{Read: true}) {
-		t.Fatalf("snapshot inferred capabilities: %+v", got)
-	}
-	// A terminal's agy holding the conversation lasts only as long as that agy (#22517): an archive keeps no such reason.
-	for _, reason := range []string{proto.ReadOnlyAgyTerminal, proto.ReadOnlyAgyTerminalBefore22853} { // an older node's too
-		c.ReadOnlyReason = reason
-		if got := archiveSnapshot(c).ReadOnlyReason; got != "" {
-			t.Fatalf("archived a passing reason: %q", got)
-		}
-	}
 }
 
 func TestAgentSessionArchivesPersistAndRestore(t *testing.T) {
@@ -386,38 +349,51 @@ func TestArchiveUnderAnAliasIsTheListedRow(t *testing.T) {
 	}
 }
 
-func TestRuntimeListIDMatchesJSONMarshal(t *testing.T) {
-	cases := [][2]string{
-		{"", ""},
-		{"mac", "claude-11111111-2222-4333-8444-555555555555"},
-		{"box-01", "session:with/safe_punct.~@#%^*()+=[]{}|;',?"},
-		{`quote"machine`, `back\slash`},
-		{"<html&tag>", "a<b&c>d"},
-		{"ctrl\x00nul", "line\nbreak\tand\rcarriage"},
-		{"unit\x1fsep", "del\x7fchar"},
-		{"\u4f1a\u8bdd", "\u6d4b\u8bd5-\U0001f680"},
-		{"line\u2028sep", "para\u2029sep"},
-		{"bad\xffutf8", "more\xfe\x80bytes"},
-		{strings.Repeat("m", 96), strings.Repeat("s", 96)},
-		{strings.Repeat("a", 80) + "<", strings.Repeat("b", 80) + `"`},
+func TestArchivedSessionIsAtLeastRead(t *testing.T) {
+	ft, turnAt := newFleetTest(t), time.Now().UTC().Add(-time.Minute)
+	row := proto.Session{MachineID: "mac", SessionID: "codex-unread", Agent: "codex", Status: proto.StatusDone, Title: "Fix", LastText: "Merge?", Asks: "Merge?", AsksRead: true, UpdatedAt: turnAt}
+	ft.d.setSessions("mac", []proto.Session{row})
+	if w := archiveRequest(ft.s, "mac", "codex-unread", roleFull, true); w.Code != 200 {
+		t.Fatalf("archive: %d %s", w.Code, w.Body)
 	}
-	for b := range 256 {
-		s := string([]byte{'x', byte(b), 'y'})
-		cases = append(cases, [2]string{s, "sess"}, [2]string{"mach", s})
+	if got := archiveRows(t, ft.s); len(got) != 1 || got[0].State != proto.StateIdle || got[0].AwaitsReply || got[0].UnseenResult {
+		t.Fatalf("archived row kept unread markers: %+v", got)
 	}
-	for _, tc := range cases {
-		raw, err := json.Marshal([2]string{tc[0], tc[1]})
-		if err != nil {
-			t.Fatalf("marshal %q %q: %v", tc[0], tc[1], err)
-		}
-		want := string(raw)
-		got := runtimeListID(tc[0], tc[1])
-		if got != want {
-			t.Fatalf("runtimeListID(%q, %q) = %q, want %q", tc[0], tc[1], got, want)
-		}
-		m := map[string]int{want: 42}
-		if v, ok := lookupRuntimeListID(m, tc[0], tc[1]); !ok || v != 42 {
-			t.Fatalf("lookupRuntimeListID(%q, %q) = (%d, %v), want (42, true)", tc[0], tc[1], v, ok)
-		}
+	seen, _ := ft.st.SeenTimes(context.Background())
+	if seenAt := seen[[2]string{"mac", "codex-unread"}]; seenAt.Before(turnAt) {
+		t.Fatalf("seen_at = %v, want >= %v", seenAt, turnAt)
+	}
+	if eng := ft.s.engagementSnapshot(context.Background())[[2]string{"mac", "codex-unread"}]; eng.OpenEMA != 0 || !eng.LastOpenedAt.IsZero() {
+		t.Fatalf("archiving fabricated engagement: %+v", eng)
+	}
+	// Unarchiving without new activity stays read across restart; a newer turn becomes unread again.
+	if w := archiveRequest(ft.s, "mac", "codex-unread", roleFull, false); w.Code != 200 {
+		t.Fatalf("unarchive: %d %s", w.Code, w.Body)
+	}
+	restarted := newFleetTest(t)
+	restarted.s.setStore(func() Store { return ft.st })
+	restarted.s.loadSeen(context.Background())
+	restarted.d.setSessions("mac", []proto.Session{row})
+	if got := restarted.s.decorated("mac"); len(got) != 1 || got[0].State != proto.StateIdle {
+		t.Fatalf("unarchived session reverted to unread: %+v", got)
+	}
+	row.UpdatedAt = seen[[2]string{"mac", "codex-unread"}].Add(time.Minute)
+	restarted.d.setSessions("mac", []proto.Session{row})
+	if got := restarted.s.decorated("mac"); len(got) != 1 || got[0].State != proto.StateUnread {
+		t.Fatalf("newer turn did not become unread: %+v", got)
+	}
+	// Archiving an assistant conversation also records durable seen_at.
+	ft.s.afterConversationArchived(context.Background(), "mac", "conv-1")
+	if st, _ := ft.st.SeenTimes(context.Background()); st[[2]string{"mac", "conv-1"}].IsZero() {
+		t.Fatal("afterConversationArchived did not record seen_at")
+	}
+	// A downstream-archived node row (Archived=true, no Persona archive record) never keeps AwaitsReply or UnseenResult.
+	ft2 := newFleetTest(t)
+	ft2.d.setSessions("mac", []proto.Session{{
+		MachineID: "mac", SessionID: "downstream-arch", Agent: "codex",
+		Status: proto.StatusIdle, Archived: true, LastText: "Deploy now?", UpdatedAt: turnAt,
+	}})
+	if got := ft2.s.decorated("mac"); len(got) != 1 || !got[0].Archived || got[0].State != proto.StateIdle || got[0].AwaitsReply || got[0].UnseenResult {
+		t.Fatalf("downstream-archived row retained awaiting/unread state: %+v", got)
 	}
 }

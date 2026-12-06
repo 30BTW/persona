@@ -33,6 +33,8 @@ var offlineCache struct {
 	// folds: the transcripts the desktop app's sessions went on from (foldDesktopEarlier, #14394), read and replaced
 	// the same way.
 	folds desktopFolds
+	// archived: transcripts whose Claude Desktop entries are all archived, read and replaced the same way.
+	archived map[string]bool
 }
 
 // appendOffline appends to dst the recent transcripts without a live agent, straight into the caller's list (sessionList's);
@@ -45,6 +47,18 @@ func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.
 		desktop := readClaudeDesktopIndex(n.home) // its files were just read: unchanged ones are not parsed again
 		offlineCache.parents, offlineCache.origins = desktop.parents, desktop.origins
 		offlineCache.folds = desktopFolds{earlier: desktop.earlier, before: desktop.before}
+		archived := map[string]bool{}
+		for id, visible := range desktop.visible {
+			if !visible {
+				archived[id] = true
+			}
+		}
+		for id := range desktop.earlier {
+			if _, has := desktop.visible[id]; !has && wentOn(desktop.earlier[id], nil) {
+				archived[id] = true
+			}
+		}
+		offlineCache.archived = archived
 		offlineCache.at, offlineCache.home = time.Now(), n.offlineCacheKey()
 	}
 	for i := range offlineCache.list {
@@ -90,6 +104,20 @@ func (n *Node) offlineFolds() desktopFolds {
 		return desktopFolds{}
 	}
 	return offlineCache.folds
+}
+
+// offlineDesktopArchived reports whether the last offline scan of this node's home found transcript id archived
+// in Claude Desktop.
+func (n *Node) offlineDesktopArchived(id string) bool {
+	if id == "" {
+		return false
+	}
+	offlineCache.Lock()
+	defer offlineCache.Unlock()
+	if offlineCache.home != n.offlineCacheKey() {
+		return false
+	}
+	return offlineCache.archived[id]
 }
 
 // alwaysListed are the sessions the offline scan lists whatever the desktop app's index says of them: the kept ones

@@ -1269,3 +1269,40 @@ test('OpenCode 2.4+ session_part hydrates derive last_text, items, item, commit,
   host.runtime.sessionsChanged(0)
   await until('session_part last_text pushed', () => n.last('runtime.sessions')?.sessions.find((s) => s.session_id === 'ses_v24')?.last_text === 'All systems nominal.')
 })
+
+test('sessions archived in opencode (time_archived set) are not revived by createdSessions or pinned fallback', async (t) => {
+  const d = fakeDb()
+  let clock = Date.now()
+  const { n, host } = await setup(t, { db: d, now: () => clock })
+  const ctx = fakeCtx()
+  ctx.session.create = async () => {
+    d.session('ses_created_arch')
+    d.user('ses_created_arch', 1, 'hello')
+    d.assistant('ses_created_arch', 2, 'done reply')
+    return { id: 'ses_created_arch', title: 'Created then archived' }
+  }
+  host.register(ctx)
+  await n.ready
+
+  await n.peer.call('session.start', { cwd: '/w/app', prompt: 'hello' })
+  await until('started session listed', () =>
+    n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === 'ses_created_arch'))
+
+  // Also create a second session that is pinned (running) and then archived in opencode.db.
+  d.session('ses_pinned_arch')
+  d.user('ses_pinned_arch', 1, 'work')
+  d.assistant('ses_pinned_arch', 2, 'finished')
+  ctx.emit('session.execution.started', { sessionID: 'ses_pinned_arch' })
+  await until('pinned session listed', () =>
+    n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === 'ses_pinned_arch'))
+
+  // Archive both sessions directly in opencode's database (time_archived != null).
+  const archivedAt = clock
+  d.db.prepare('update session_v2 set time_archived = ? where id in (?, ?)').run(archivedAt, 'ses_created_arch', 'ses_pinned_arch')
+  clock += 5000 // expire LIST_CACHE
+  host.runtime.sessionsChanged(0)
+  await until('archived sessions removed from list', () => {
+    const ids = n.last('runtime.sessions')?.sessions?.map((s) => s.session_id) ?? []
+    return !ids.includes('ses_created_arch') && !ids.includes('ses_pinned_arch')
+  })
+})

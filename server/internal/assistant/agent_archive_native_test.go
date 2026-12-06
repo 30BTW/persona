@@ -445,3 +445,23 @@ func TestNativeArchiveAfterArchiveAndClose(t *testing.T) {
 		return v != nil && v.Archived && v.State == nativeArchiveDone
 	})
 }
+
+func TestNativeArchiveDoneMarksSessionRead(t *testing.T) {
+	ft := newFleetTest(t)
+	turnAt := time.Now().UTC().Add(-time.Minute)
+	ft.d.setSessions("mac", []proto.Session{{MachineID: "mac", SessionID: "codex-native", Agent: "codex", Status: proto.StatusDone, UpdatedAt: turnAt}})
+	nn := playNativeNode(ft, "mac")
+	nn.set(func(string) (any, error) { return map[string]any{"native": "done", "already": true}, nil })
+	key := runtimeListID("mac", "codex-native")
+	ft.s.agentNative.mu.Lock()
+	ft.s.agentNative.loaded = true
+	ft.s.agentNative.records = map[string]agentNativeArchive{key: {MachineID: "mac", SessionID: "codex-native", Archived: true, State: nativeArchivePending, wish: 1}}
+	ft.s.agentNative.mu.Unlock()
+	if ft.s.nativeArchiveOnce(context.Background(), key) {
+		t.Fatal("unexpected retry after native done")
+	}
+	seenTimes, err := ft.st.SeenTimes(context.Background())
+	if err != nil || seenTimes[[2]string{"mac", "codex-native"}].Before(turnAt) {
+		t.Fatalf("native archive done seen_at = %v (err %v), want >= %v", seenTimes[[2]string{"mac", "codex-native"}], err, turnAt)
+	}
+}
