@@ -119,13 +119,14 @@ func (p *Port) now() time.Time {
 	return time.Now()
 }
 
+// loc is the owner's time zone for the daily quota; UTC when the host gives none, never the machine's (tzguard).
 func (p *Port) loc(ctx context.Context) *time.Location {
 	if p != nil && p.host != nil {
 		if loc := p.host.Location(ctx); loc != nil {
 			return loc
 		}
 	}
-	return time.Local
+	return time.UTC
 }
 
 // Available reports whether review.plan is explicitly configured with a direct HTTP API model.
