@@ -31,7 +31,7 @@ func TestInboxReplayOnlySelectedMessagesPreservesLiveState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &inboxStateStore{raw: raw}
+	store := &inboxStateStore{raw: map[string]json.RawMessage{inboxThingsKey: raw}}
 	c.SetStateStore(store)
 	c.inboxThings = map[string]connectorwire.InboxThing{"existing": {Thread: "existing", Last: "om_live"}}
 	items, err := c.ReplayMessages(context.Background(), "oc_example_chat", "2030-01-01T00:00:00Z",
@@ -59,9 +59,9 @@ func TestInboxReplayOnlySelectedMessagesPreservesLiveState(t *testing.T) {
 			t.Fatalf("selected activity inherited an unselected sender's mute target: last=%q tags=%+v", it.Last, it.Tags)
 		}
 	}
-	if string(store.raw) != string(raw) || !reflect.DeepEqual(c.inboxState, state) ||
+	if len(store.puts) != 0 || !reflect.DeepEqual(c.inboxState, state) ||
 		len(c.inboxSeen) != 2 || len(c.inboxTopics) != 1 || len(c.inboxThings) != 1 {
-		t.Fatalf("replay changed live collection state: saved=%s state=%+v things=%+v", store.raw, c.inboxState, c.inboxThings)
+		t.Fatalf("replay changed live collection state: writes=%v state=%+v things=%+v", store.puts, c.inboxState, c.inboxThings)
 	}
 	again, err := c.ReplayMessages(context.Background(), "oc_example_chat", "2030-01-01T00:00:00Z",
 		"2030-01-01T00:05:00Z", []string{card.MessageID, request.MessageID})
@@ -244,14 +244,14 @@ func TestInboxReplayDropsBoundAppMessagesButKeepsEligibleOtherSenders(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			store := &inboxStateStore{raw: raw}
+			store := &inboxStateStore{raw: map[string]json.RawMessage{inboxThingsKey: raw}}
 			c.SetStateStore(store)
 			items, err := c.ReplayMessages(context.Background(), selected.ChatID, "2030-01-01T00:00:00Z",
 				"2030-01-01T00:05:00Z", []string{selected.MessageID})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(store.raw) != string(raw) || !reflect.DeepEqual(c.inboxState, state) ||
+			if len(store.puts) != 0 || !reflect.DeepEqual(c.inboxState, state) ||
 				!reflect.DeepEqual(c.inboxSeen, map[string]struct{}{unselected.MessageID: {}}) {
 				t.Fatalf("replay filter changed live cursor or seen ledger: state=%+v seen=%+v", c.inboxState, c.inboxSeen)
 			}

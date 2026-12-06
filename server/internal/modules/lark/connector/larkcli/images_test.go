@@ -101,8 +101,8 @@ func TestInboxRestoresRetainedImagePreviewOnUpgrade(t *testing.T) {
 	if _, err := seed.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	var saved persistedInboxState
-	if err := json.Unmarshal(store.raw, &saved); err != nil {
+	var saved persistedInboxThings
+	if err := json.Unmarshal(store.raw[inboxThingsKey], &saved); err != nil {
 		t.Fatal(err)
 	}
 	const thread = "larkcli:chat:oc_legacy"
@@ -112,7 +112,7 @@ func TestInboxRestoresRetainedImagePreviewOnUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.raw = raw
+	store.raw[inboxThingsKey] = raw
 	c := inboxTestConnector(t, "inbox")
 	c.SetStateStore(store)
 	log := filepath.Join(t.TempDir(), "calls")
@@ -125,8 +125,8 @@ func TestInboxRestoresRetainedImagePreviewOnUpgrade(t *testing.T) {
 	if got.Last != "om_legacy" || len(got.PreviewMedia) != 1 || got.PreviewMedia[0].Ref != "om_legacy/img_legacy" {
 		t.Fatalf("retained image not upgraded: %+v", got)
 	}
-	var persisted persistedInboxState
-	if err := json.Unmarshal(store.raw, &persisted); err != nil {
+	var persisted persistedInboxThings
+	if err := json.Unmarshal(store.raw[inboxThingsKey], &persisted); err != nil {
 		t.Fatal(err)
 	}
 	if len(persisted.Things[thread].PreviewMedia) != 1 || len(persisted.Things["text"].PreviewMedia) != 0 {

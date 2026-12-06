@@ -629,19 +629,35 @@ func TestInboxWatchSignalsChanged(t *testing.T) {
 	}
 }
 
-type inboxStateStore struct{ raw json.RawMessage }
-
-func (s *inboxStateStore) Setting(_ context.Context, _ string, out any) (bool, error) {
-	if len(s.raw) == 0 {
-		return false, nil
-	}
-	return true, json.Unmarshal(s.raw, out)
+type inboxStateStore struct {
+	raw      map[string]json.RawMessage
+	puts     []string
+	failKey  string
+	writeErr error
 }
 
-func (s *inboxStateStore) PutSetting(_ context.Context, _ string, value any) error {
+func (s *inboxStateStore) Setting(_ context.Context, key string, out any) (bool, error) {
+	raw, ok := s.raw[key]
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(raw, out)
+}
+
+func (s *inboxStateStore) PutSetting(_ context.Context, key string, value any) error {
+	s.puts = append(s.puts, key)
+	if key == s.failKey {
+		return s.writeErr
+	}
 	b, err := json.Marshal(value)
-	s.raw = b
-	return err
+	if err != nil {
+		return err
+	}
+	if s.raw == nil {
+		s.raw = make(map[string]json.RawMessage)
+	}
+	s.raw[key] = b
+	return nil
 }
 
 func TestInboxCursorAndTopicsPersistInStore(t *testing.T) {

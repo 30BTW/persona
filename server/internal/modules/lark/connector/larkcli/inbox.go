@@ -2,9 +2,11 @@ package larkcli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -54,17 +56,29 @@ const (
 // StateStore is the settings store the Inbox state is kept in (cliwire.StateStore).
 type StateStore = cliwire.StateStore
 
-const inboxStateKey = "connector.larkcli.inbox"
+const (
+	// Keep the threads at the original key, in the original envelope, so older managers can still load them.
+	inboxThingsKey = "connector.larkcli.inbox"
+	inboxStateKey  = "connector.larkcli.inbox.progress"
+)
 
 type persistedInboxState struct {
-	Cursor       string                              `json:"cursor,omitempty"`
-	PageToken    string                              `json:"page_token,omitempty"`
-	Topics       []string                            `json:"topics,omitempty"`
-	Seen         []string                            `json:"seen,omitempty"`
-	TopicsSeeded bool                                `json:"topics_seeded,omitempty"`
-	Things       map[string]connectorwire.InboxThing `json:"things,omitempty"`
-	PromiseOwner string                              `json:"promise_owner,omitempty"`
-	PromiseSince map[string]time.Time                `json:"promise_since,omitempty"`
+	Cursor       string               `json:"cursor,omitempty"`
+	PageToken    string               `json:"page_token,omitempty"`
+	Topics       []string             `json:"topics,omitempty"`
+	Seen         []string             `json:"seen,omitempty"`
+	TopicsSeeded bool                 `json:"topics_seeded,omitempty"`
+	PromiseOwner string               `json:"promise_owner,omitempty"`
+	PromiseSince map[string]time.Time `json:"promise_since,omitempty"`
+}
+
+type persistedInboxThings struct {
+	Things map[string]connectorwire.InboxThing `json:"things,omitempty"`
+}
+
+type legacyInboxState struct {
+	persistedInboxState
+	persistedInboxThings
 }
 
 type inboxGroup struct {
@@ -124,7 +138,6 @@ func (c *Connector) Poll(ctx context.Context) (bool, error) {
 	}
 	if !c.inboxShouldCollect(ctx) {
 		c.inboxMu.Lock()
-		c.inboxThings = map[string]connectorwire.InboxThing{}
 		c.inboxCollecting = false
 		c.inboxMu.Unlock()
 		c.clearDocumentThings()
@@ -172,7 +185,7 @@ func (c *Connector) pollChat(ctx context.Context) (bool, error) {
 			continue
 		}
 		thing.PreviewMedia = media
-		c.inboxThings[thread] = thing
+		c.inboxThingsForWriteLocked()[thread] = thing
 		previewMoved = true
 	}
 	state := c.inboxState
@@ -196,6 +209,12 @@ func (c *Connector) pollChat(ctx context.Context) (bool, error) {
 
 	promisesMoved, promiseErr := c.pollOwnerPromises(ctx, auth, c.currentTime())
 	promisesMoved = promisesMoved || previewMoved
+	c.inboxMu.Lock()
+	if c.inboxStore != nil {
+		c.inboxPendingMove = c.inboxPendingMove || promisesMoved
+		promisesMoved = false
+	}
+	c.inboxMu.Unlock()
 
 	visibilityEnabled := c.replyVisibilityEnabled()
 	if !seeded && !visibilityEnabled {
@@ -308,7 +327,7 @@ func (c *Connector) pollChat(ctx context.Context) (bool, error) {
 		if !existed || previous.Last != thing.Last || previous.Done != thing.Done || previous.Context != thing.Context {
 			changed = true
 		}
-		c.inboxThings[thing.Thread] = thing
+		c.inboxThingsForWriteLocked()[thing.Thread] = thing
 		c.inboxMu.Unlock()
 	}
 
@@ -329,11 +348,15 @@ func (c *Connector) pollChat(ctx context.Context) (bool, error) {
 	c.inboxState.Cursor = state.Cursor
 	c.inboxState.PageToken = state.PageToken
 	c.inboxState.TopicsSeeded = state.TopicsSeeded
-	c.inboxCollecting = true
+	c.inboxPendingMove = c.inboxPendingMove || changed
 	if err := c.saveInboxStateLocked(ctx); err != nil {
 		c.inboxMu.Unlock()
-		return changed, err
+		return false, err
 	}
+	c.inboxCollecting = true
+	c.inboxVisibleThings = nil
+	changed = c.inboxPendingMove
+	c.inboxPendingMove = false
 	c.inboxMu.Unlock()
 	return changed, errors.Join(directErr, promiseErr)
 }
@@ -453,9 +476,13 @@ func (c *Connector) Watch(ctx context.Context, changed func(connectorwire.Scope)
 // method never invokes lark-cli, matching inbox.collect's protocol semantics.
 func (c *Connector) Collect(context.Context) ([]connectorwire.InboxThing, error) {
 	c.inboxMu.Lock()
-	out := make([]connectorwire.InboxThing, 0, len(c.inboxThings))
+	things := c.inboxThings
+	if c.inboxVisibleThings != nil {
+		things = c.inboxVisibleThings
+	}
+	out := make([]connectorwire.InboxThing, 0, len(things))
 	if c.inboxCollecting {
-		for _, thing := range c.inboxThings {
+		for _, thing := range things {
 			if thing.OwnerPromise != nil {
 				thing = c.ownerPromiseThingLocked(thing, c.currentTime())
 				if thing.Thread == "" {
@@ -554,7 +581,7 @@ func (c *Connector) ReplyRef(ctx context.Context, r connectorwire.InboxReply) (s
 	if c.inboxThings != nil {
 		if thing, exists := c.inboxThings[r.Thread]; exists {
 			thing.Done = connectorwire.DoneReplied
-			c.inboxThings[r.Thread] = thing
+			c.inboxThingsForWriteLocked()[r.Thread] = thing
 		}
 	}
 	c.inboxMu.Unlock()
@@ -588,40 +615,71 @@ func (c *Connector) loadInboxStateLocked(ctx context.Context) error {
 	if c.inboxStateLoaded {
 		return nil
 	}
-	c.inboxStateLoaded = true
 	if c.inboxThings == nil {
 		c.inboxThings = map[string]connectorwire.InboxThing{}
-	}
-	if c.inboxSeen == nil {
-		c.inboxSeen = map[string]struct{}{}
 	}
 	if c.inboxTopics == nil {
 		c.inboxTopics = map[string]struct{}{}
 	}
+	c.inboxSavedThings = [sha256.Size]byte{}
+	c.inboxSavedState = [sha256.Size]byte{}
+	c.inboxLegacyState = nil
 	if c.inboxStore == nil {
+		c.inboxStateLoaded = true
 		return nil
 	}
-	var saved persistedInboxState
-	ok, err := c.inboxStore.Setting(ctx, inboxStateKey, &saved)
+	var legacy legacyInboxState
+	thingsOK, err := c.inboxStore.Setting(ctx, inboxThingsKey, &legacy)
 	if err != nil {
-		c.inboxStateLoaded = false
+		return fmt.Errorf("lark-cli Inbox things: %w", err)
+	}
+	var state persistedInboxState
+	stateOK, err := c.inboxStore.Setting(ctx, inboxStateKey, &state)
+	if err != nil {
 		return fmt.Errorf("lark-cli Inbox state: %w", err)
 	}
-	if !ok {
+	// An absent things key represents an empty set. Only write an empty
+	// snapshot if it replaces previously persisted threads.
+	thingsJSON, err := json.Marshal(legacy.persistedInboxThings)
+	if err != nil {
+		return fmt.Errorf("lark-cli Inbox things: %w", err)
+	}
+	c.inboxSavedThings = sha256.Sum256(thingsJSON)
+	if stateOK {
+		raw, err := json.Marshal(state)
+		if err != nil {
+			return fmt.Errorf("lark-cli Inbox state: %w", err)
+		}
+		c.inboxSavedState = sha256.Sum256(raw)
+	} else if thingsOK {
+		// The old seen list is already lexically sorted. Use that as its
+		// insertion order since the original ages are unavailable.
+		fallback := legacy.persistedInboxState
+		state = fallback
+		c.inboxLegacyState = &fallback
+	}
+	c.inboxStateLoaded = true
+	if !thingsOK && !stateOK {
 		return nil
 	}
-	c.inboxState = saved
-	for thread, thing := range saved.Things {
+	c.inboxState = state
+	// Promise options can change the live map while the legacy snapshot is still needed.
+	c.inboxState.PromiseSince = maps.Clone(state.PromiseSince)
+	for thread, thing := range legacy.Things {
 		if thread != "" {
-			c.inboxThings[thread] = thing
+			c.inboxThingsForWriteLocked()[thread] = thing
 		}
 	}
-	for _, id := range saved.Seen {
-		if id != "" {
-			c.inboxSeen[id] = struct{}{}
-		}
+	seenBefore := c.inboxSeenOrder
+	c.inboxSeen, c.inboxSeenOrder = nil, nil
+	for _, id := range state.Seen {
+		c.rememberInboxSeenLocked(id)
 	}
-	for _, topic := range saved.Topics {
+	for _, id := range seenBefore {
+		c.rememberInboxSeenLocked(id)
+	}
+	c.trimInboxSeenLocked()
+	for _, topic := range state.Topics {
 		if topic != "" {
 			c.inboxTopics[topic] = struct{}{}
 		}
@@ -633,12 +691,8 @@ func (c *Connector) saveInboxStateLocked(ctx context.Context) error {
 	if c.inboxStore == nil {
 		return nil
 	}
-	state := persistedInboxState{Cursor: c.inboxState.Cursor, PageToken: c.inboxState.PageToken, TopicsSeeded: c.inboxState.TopicsSeeded,
-		Things:       make(map[string]connectorwire.InboxThing, len(c.inboxThings)),
-		PromiseOwner: c.inboxState.PromiseOwner, PromiseSince: c.inboxState.PromiseSince}
-	for thread, thing := range c.inboxThings {
-		state.Things[thread] = thing
-	}
+	state := c.inboxState
+	state.Topics = nil
 	for topic := range c.inboxTopics {
 		state.Topics = append(state.Topics, topic)
 	}
@@ -649,18 +703,54 @@ func (c *Connector) saveInboxStateLocked(ctx context.Context) error {
 		}
 		state.Topics = state.Topics[len(state.Topics)-inboxTopicLimit:]
 	}
-	for id := range c.inboxSeen {
-		state.Seen = append(state.Seen, id)
+	state.Seen = c.inboxSeenOrder
+
+	// Write the things first. A cursor or seen id must never get ahead of the
+	// threads it covers. Each digest advances only after its own key succeeds.
+	things := persistedInboxThings{Things: c.inboxThings}
+	thingsJSON, err := json.Marshal(things)
+	if err != nil {
+		return fmt.Errorf("lark-cli Inbox things: %w", err)
 	}
-	sort.Strings(state.Seen)
-	if len(state.Seen) > inboxSeenLimit {
-		state.Seen = state.Seen[len(state.Seen)-inboxSeenLimit:]
+	thingsDigest := sha256.Sum256(thingsJSON)
+	if thingsDigest != c.inboxSavedThings {
+		var value any = json.RawMessage(thingsJSON)
+		if c.inboxLegacyState != nil {
+			// Keep the last durable progress until the separate key succeeds.
+			// A restart between the two writes can still read it here.
+			value = legacyInboxState{persistedInboxState: *c.inboxLegacyState, persistedInboxThings: things}
+		}
+		if err := c.inboxStore.PutSetting(ctx, inboxThingsKey, value); err != nil {
+			return fmt.Errorf("lark-cli Inbox things: %w", err)
+		}
+		c.inboxSavedThings = thingsDigest
 	}
-	c.inboxState = state
-	if err := c.inboxStore.PutSetting(ctx, inboxStateKey, state); err != nil {
+
+	stateJSON, err := json.Marshal(state)
+	if err != nil {
 		return fmt.Errorf("lark-cli Inbox state: %w", err)
 	}
+	stateDigest := sha256.Sum256(stateJSON)
+	if stateDigest == c.inboxSavedState {
+		return nil
+	}
+	if err := c.inboxStore.PutSetting(ctx, inboxStateKey, json.RawMessage(stateJSON)); err != nil {
+		return fmt.Errorf("lark-cli Inbox state: %w", err)
+	}
+	c.inboxSavedState = stateDigest
+	c.inboxLegacyState = nil
+	state.Seen = slices.Clone(state.Seen)
+	c.inboxState = state
 	return nil
+}
+
+// Keep the last published view while mutating the working map. The shallow
+// copy shares message content and is only needed on the first mutation.
+func (c *Connector) inboxThingsForWriteLocked() map[string]connectorwire.InboxThing {
+	if c.inboxStore != nil && c.inboxCollecting && c.inboxVisibleThings == nil {
+		c.inboxVisibleThings = maps.Clone(c.inboxThings)
+	}
+	return c.inboxThings
 }
 
 func (c *Connector) seedTopics(ctx context.Context, me, start string, pageLimit int) error {
@@ -699,49 +789,49 @@ func (c *Connector) noteTopic(message adapter.Message, me string) {
 func (c *Connector) dedupMessages(messages []adapter.Message) []adapter.Message {
 	c.inboxMu.Lock()
 	defer c.inboxMu.Unlock()
-	if c.inboxSeen == nil {
-		c.inboxSeen = map[string]struct{}{}
-	}
 	out := make([]adapter.Message, 0, len(messages))
 	for _, message := range messages {
 		if message.MessageID == "" {
 			continue
 		}
-		key := releaseSeenKey(message, c.releaseCardRules)
-		if _, ok := c.inboxSeen[key]; ok {
-			continue
-		}
-		c.inboxSeen[key] = struct{}{}
-		out = append(out, message)
-	}
-	// The persisted state is rebuilt from this bounded map on save. Remove
-	// arbitrary oldest-by-id entries only when necessary; IDs are opaque and
-	// boundedness matters more than their lexical order.
-	for len(c.inboxSeen) > inboxSeenLimit {
-		for id := range c.inboxSeen {
-			delete(c.inboxSeen, id)
-			break
+		if c.rememberInboxSeenLocked(releaseSeenKey(message, c.releaseCardRules)) {
+			out = append(out, message)
 		}
 	}
+	// Trim after the batch so a duplicate later in the same batch stays seen.
+	c.trimInboxSeenLocked()
 	return out
 }
 
 func (c *Connector) markSeen(messageID string) {
-	if messageID == "" {
-		return
-	}
 	c.inboxMu.Lock()
 	defer c.inboxMu.Unlock()
+	c.rememberInboxSeenLocked(messageID)
+	c.trimInboxSeenLocked()
+}
+
+func (c *Connector) rememberInboxSeenLocked(id string) bool {
+	if _, seen := c.inboxSeen[id]; seen || id == "" {
+		return false
+	}
 	if c.inboxSeen == nil {
 		c.inboxSeen = map[string]struct{}{}
 	}
-	c.inboxSeen[messageID] = struct{}{}
-	for len(c.inboxSeen) > inboxSeenLimit {
-		for id := range c.inboxSeen {
-			delete(c.inboxSeen, id)
-			break
-		}
+	c.inboxSeen[id] = struct{}{}
+	c.inboxSeenOrder = append(c.inboxSeenOrder, id)
+	return true
+}
+
+func (c *Connector) trimInboxSeenLocked() {
+	drop := len(c.inboxSeenOrder) - inboxSeenLimit
+	if drop <= 0 {
+		return
 	}
+	for _, id := range c.inboxSeenOrder[:drop] {
+		delete(c.inboxSeen, id)
+	}
+	clear(c.inboxSeenOrder[:drop])
+	c.inboxSeenOrder = c.inboxSeenOrder[drop:]
 }
 
 func (c *Connector) groupMessages(messages []adapter.Message, auth adapter.AuthStatus, knownTopics map[string]struct{}) []*inboxGroup {

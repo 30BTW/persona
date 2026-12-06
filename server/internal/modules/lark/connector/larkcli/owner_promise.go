@@ -39,7 +39,7 @@ func (c *Connector) pollOwnerPromises(ctx context.Context, auth adapter.AuthStat
 		for key, thing := range c.inboxThings {
 			if thing.OwnerPromise != nil {
 				thing.Done = connectorwire.DoneRead
-				c.inboxThings[key] = thing
+				c.inboxThingsForWriteLocked()[key] = thing
 				changed = true
 			}
 		}
@@ -54,12 +54,12 @@ func (c *Connector) pollOwnerPromises(ctx context.Context, auth adapter.AuthStat
 			continue
 		}
 		if now.Sub(thing.At) > ownerPromiseLookback {
-			delete(c.inboxThings, key)
+			delete(c.inboxThingsForWriteLocked(), key)
 			continue
 		}
 		if !slices.Contains(groups, string(thing.OwnerPromise.ChatID)) {
 			thing.Done = connectorwire.DoneRead
-			c.inboxThings[key] = thing
+			c.inboxThingsForWriteLocked()[key] = thing
 			changed = true
 		}
 	}
@@ -117,7 +117,7 @@ func (c *Connector) pollOwnerPromises(ctx context.Context, auth adapter.AuthStat
 				if seen && old.Done == "" {
 					old.Done = connectorwire.DoneRead
 					c.inboxMu.Lock()
-					c.inboxThings[key] = old
+					c.inboxThingsForWriteLocked()[key] = old
 					c.inboxMu.Unlock()
 					changed = true
 				}
@@ -153,7 +153,7 @@ func (c *Connector) pollOwnerPromises(ctx context.Context, auth adapter.AuthStat
 				!c.replyChatExcludedLocked(group, "group", "") {
 				// Bound pending observations independently of ordinary Inbox rows.
 				if seen || c.ownerPromiseCountLocked() < ownerPromiseMaxStored {
-					c.inboxThings[key] = connectorwire.InboxThing{
+					c.inboxThingsForWriteLocked()[key] = connectorwire.InboxThing{
 						Thread: key, Kind: connectorwire.OwnerPromiseKind, Title: msg.ChatName, Preview: promiseExcerpt(text),
 						Last: msg.MessageID, At: at, OpenURL: source,
 						Context: promiseExcerpt(messageText(request)),
