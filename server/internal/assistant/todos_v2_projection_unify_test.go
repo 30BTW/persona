@@ -56,7 +56,7 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	e.s.todos.todos[agedReviewID].Supervision.UpdatedAt = agedSince
 	e.s.todos.mu.Unlock()
 
-	// 2. Task in pending_review for 4h (< 12h custom SLA): stays working, NOT needs_you or review.
+	// 2. Task in pending_review for 4h (< 12h custom SLA): review, as the board files it (#23982), NOT needs_you yet.
 	freshReviewID := e.leaderTask("Fresh pending review", "conv_lead_a")
 	e.worked(freshReviewID)
 	freshSince := now.Add(-4 * time.Hour)
@@ -106,8 +106,8 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	if stateByID[agedReviewID] != treeNeedsYou {
 		t.Fatalf("aged pending_review (>12h SLA): want %q, got %q (all=%v)", treeNeedsYou, stateByID[agedReviewID], stateByID)
 	}
-	if stateByID[freshReviewID] != treeWorking {
-		t.Fatalf("fresh pending_review (<12h SLA): want %q, got %q (all=%v)", treeWorking, stateByID[freshReviewID], stateByID)
+	if stateByID[freshReviewID] != treeReview {
+		t.Fatalf("fresh pending_review (<12h SLA): want %q, got %q (all=%v)", treeReview, stateByID[freshReviewID], stateByID)
 	}
 	if stateByID[blockedID] != treeWorking {
 		t.Fatalf("active-blocked idle task must not be marked stuck: want %q, got %q (all=%v)", treeWorking, stateByID[blockedID], stateByID)
