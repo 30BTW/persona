@@ -1080,7 +1080,7 @@ function PaletteView({
             const cli = h.assistant ? "" : sessionTitleDetail(h.s, preferTab);
             const tab = sessionDisplayTab(h.s, preferTab) ? "" : tabLabel(h.s);
             const meta = h.assistant
-              ? [isSwitchedMachine(h.s) ? machineWithHub(executionMachineId(h.s), machines as Machine[]) : "", plainMarkdown(h.s.last_text) || "Persona"].filter(Boolean).join(" · ")
+              ? [isSwitchedMachine(h.s, assistant?.machine_id) ? machineWithHub(executionMachineId(h.s), machines as Machine[]) : "", plainMarkdown(h.s.last_text) || "Persona"].filter(Boolean).join(" · ")
               : [cli, [machineWithHub(h.s.machine_id, machines as Machine[]), h.s.space_name, tab].filter(Boolean).join(" › "), shortPath(h.s.cwd)].filter(Boolean).join(" · ");
             return {
               key: h.key,

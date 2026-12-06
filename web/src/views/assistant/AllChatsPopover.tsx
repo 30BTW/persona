@@ -36,6 +36,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const machines = useStore((st) => st.machines);
+  const assistantMachine = useStore((st) => st.assistant?.machine_id);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number; origin: string } | null>(null);
@@ -156,7 +157,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, activeKey, route
                   className={cx("flex h-8 items-center gap-2 rounded-[7px] px-2 text-meta", current ? "bg-hover-2 font-medium text-ink" : i === at ? "bg-hover text-ink" : "text-ink")}
                 >
                   <span className="min-w-0 flex-1 truncate">{conversationTitle(s)}</span>
-                  {isSwitchedMachine(s) && (
+                  {isSwitchedMachine(s, assistantMachine) && (
                     <span
                       data-execution-machine={s.execution_machine_id}
                       title={t("chat-chatview.running_on_computer", { computer: machineWithHub(executionMachineId(s), machines) })}

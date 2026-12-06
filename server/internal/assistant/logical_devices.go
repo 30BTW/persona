@@ -7,13 +7,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type logicalConversationStore interface {
@@ -465,22 +465,7 @@ func (d *logicalDevices) logicalRow(c *db.LogicalConversation, resolveSpace bool
 		return proto.Session{}, false
 	}
 	row, found := d.Devices.Session(a.MachineID, a.SessionID)
-	if !found {
-		row = proto.Session{Status: proto.StatusOffline, Assistant: true, LogicalPlaceholder: true}
-	}
-	row.MachineID, row.SessionID = c.MachineID, c.SessionID
-	if a.MachineID != "" && !d.s.physicalSameMachine(a.MachineID, c.MachineID) {
-		execMachine := a.MachineID
-		if canonical := d.Devices.Canonical(a.MachineID); canonical != "" {
-			execMachine = canonical
-		}
-		row.SetExecutionMachineID(wireids.MachineID(execMachine))
-	} else {
-		row.SetExecutionMachineID("")
-	}
-	if c.Epoch > 1 {
-		row.Rev = c.Revision
-	}
+	logicalrow.ApplyIdentity(&row, found, c, a.MachineID, d.Devices.Canonical(a.MachineID), d.s.physicalSameMachine(a.MachineID, c.MachineID))
 	if resolveSpace && row.LogicalPlaceholder {
 		if sp, known := d.s.logicalConversationSpace(context.Background(), c); known && sp != "" {
 			row.Space = sp

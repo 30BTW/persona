@@ -87,6 +87,17 @@ describe("when", () => {
     expect(whenExact(undefined)).toBe("");
   });
 
+  it("treats Go zero time, year 1 dates, and Unix epoch sentinel as empty", async () => {
+    process.env.TZ = "America/Los_Angeles";
+    for (const lang of LANGS) {
+      await initI18n(lang);
+      for (const bad of ["0001-01-01T00:00:00Z", "0001-12-31T23:59:59Z", "1970-01-01T00:00:00Z"]) {
+        expect(when(bad, Date.parse("2026-12-06T10:00:00Z")), `${lang} ${bad}`).toBe("");
+        expect(whenExact(bad), `${lang} exact ${bad}`).toBe("");
+      }
+    }
+  });
+
   it("gives the exact moment for hover and screen readers", async () => {
     process.env.TZ = "Asia/Shanghai";
     await initI18n("en");

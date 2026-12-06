@@ -393,9 +393,15 @@ export function whenForm(at: number, now: number): WhenForm {
 }
 
 /** A past moment in words by the one time rule (whenForm): "Just now", "18 minutes ago", "3 hours ago", "Dec 4",
- *  "Dec 30, 2025". "" when there is no valid time. The exact time goes in its hover text and spoken label (whenExact). */
-export function when(iso?: string, now = Date.now()): string {
+ *  "Dec 30, 2025". "" when there is no valid time (including Go's zero time "0001-01-01T00:00:00Z" and the Unix epoch
+ *  sentinel). The exact time goes in its hover text and spoken label (whenExact). */
+function validWhenMs(iso?: string): number {
   const at = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(at) && at >= 86_400_000 ? at : NaN;
+}
+
+export function when(iso?: string, now = Date.now()): string {
+  const at = validWhenMs(iso);
   if (!Number.isFinite(at)) return "";
   const w = whenForm(at, now);
   switch (w.form) {
@@ -412,7 +418,8 @@ export function when(iso?: string, now = Date.now()): string {
 
 /** The exact moment behind `when`, for its hover text and spoken label: "Dec 4, 2026, 14:41". */
 export function whenExact(iso?: string): string {
-  return iso ? formatDate(iso, { dateStyle: "medium", timeStyle: "short" }) : "";
+  const at = validWhenMs(iso);
+  return Number.isFinite(at) ? formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : "";
 }
 
 /** "512 B", "1.5 KB", "250 MB". The unit and the decimal follow the figure as it is shown, after rounding, as the

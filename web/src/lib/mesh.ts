@@ -30,9 +30,17 @@ export function executionMachineId(session: Pick<Session, "machine_id" | "execut
   return session?.execution_machine_id || session?.machine_id || "";
 }
 
-/** Whether a logical conversation is currently running on a different computer than its logical `machine_id`. */
-export function isSwitchedMachine(session: Pick<Session, "machine_id" | "execution_machine_id"> | undefined | null): boolean {
-  return Boolean(session?.execution_machine_id && session.execution_machine_id !== session.machine_id);
+/** Whether a logical conversation is currently running on a different computer than its logical `machine_id`,
+ *  excluding conversations already running on `defaultMachineId` (the assistant's current home computer) so chats
+ *  migrated onto a new hub host do not carry a badge on every row. */
+export function isSwitchedMachine(
+  session: Pick<Session, "machine_id" | "execution_machine_id"> | undefined | null,
+  defaultMachineId?: string | null,
+): boolean {
+  const exec = session?.execution_machine_id;
+  if (!exec || exec === session.machine_id) return false;
+  if (defaultMachineId && exec === defaultMachineId) return false;
+  return true;
 }
 
 const VIA: Record<string, string> = { local: t("lib-mesh.via_local"), ssh: "SSH", tailcat: "Tailcat", link: t("lib-mesh.via_link"), peer: t("lib-mesh.via_peer") };

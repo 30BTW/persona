@@ -213,4 +213,95 @@ describe("active execution machine presentation in Web UI", () => {
     const fetchCalls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
     expect(fetchCalls.every((u) => u.includes("machine_id=origin-mac"))).toBe(true);
   });
+
+  it("hides the execution badge when a migrated chat runs on the assistant home computer and omits zero updated_at dates", async () => {
+    const migratedMachines: Machine[] = [
+      { id: "target-hub", name: "Target Hub Workstation", online: true },
+      { id: "studio-box", name: "Studio Box Long Name", online: true },
+    ];
+    const migratedMain: Session = {
+      machine_id: "retired-hub",
+      execution_machine_id: "target-hub",
+      session_id: "conv-migrated-main",
+      title: "Persona",
+      cwd: "/home/user/.persona/assistant",
+      status: "idle",
+      state: "idle",
+      assistant: true,
+      updated_at: "2026-12-06T02:00:00Z",
+    };
+    const migratedZeroDate: Session = {
+      machine_id: "retired-hub",
+      execution_machine_id: "target-hub",
+      session_id: "conv-migrated-offline",
+      title: "Offline migrated chat",
+      cwd: "",
+      status: "offline",
+      state: "offline",
+      assistant: true,
+      updated_at: "0001-01-01T00:00:00Z",
+    };
+    const migratedElsewhere: Session = {
+      machine_id: "retired-hub",
+      execution_machine_id: "studio-box",
+      session_id: "conv-migrated-elsewhere",
+      title: "Switched away chat",
+      cwd: "/home/user/.persona/assistant",
+      status: "idle",
+      state: "idle",
+      assistant: true,
+      updated_at: "2026-12-06T01:00:00Z",
+    };
+    getState().machines = migratedMachines;
+    getState().assistant = {
+      machine_id: "target-hub",
+      main: "conv-migrated-main",
+      conversations: [migratedMain, migratedZeroDate, migratedElsewhere],
+    };
+    getState().sessions = { "retired-hub": [migratedMain, migratedZeroDate, migratedElsewhere] };
+
+    act(() => root.render(
+      <>
+        <PersonaRow active={false} go={common.go} main={migratedMain} row />
+        <SessionRow
+          {...common}
+          s={migratedZeroDate}
+          k="j:conv-migrated-offline"
+          to={conversationPage(migratedZeroDate.session_id, migratedZeroDate.machine_id)}
+          label="Offline migrated chat"
+          showState={false}
+        />
+        <SessionRow
+          {...common}
+          s={migratedElsewhere}
+          k="j:conv-migrated-elsewhere"
+          to={conversationPage(migratedElsewhere.session_id, migratedElsewhere.machine_id)}
+          label="Switched away chat"
+          showState={false}
+        />
+        <Header
+          session={migratedMain}
+          title="Persona"
+          machineName="Target Hub Workstation"
+          assistant
+          siblings={[]}
+          onInterrupt={() => {}}
+        />
+      </>,
+    ));
+
+    const mainRow = host.querySelector<HTMLAnchorElement>("[data-main-chat-row]")!;
+    expect(mainRow.querySelector("[data-execution-machine]")).toBeNull();
+    expect(host.querySelector("[data-assistant-execution-machine]")).toBeNull();
+
+    const links = [...host.querySelectorAll<HTMLAnchorElement>("a")];
+    const offlineRow = links.find((a) => a.textContent?.includes("Offline migrated chat"))!;
+    expect(offlineRow.querySelector("[data-execution-machine]")).toBeNull();
+    expect(offlineRow.querySelector("time")).toBeNull();
+
+    const elsewhereRow = links.find((a) => a.textContent?.includes("Switched away chat"))!;
+    const badge = elsewhereRow.querySelector<HTMLElement>("[data-execution-machine='studio-box']");
+    expect(badge?.textContent).toBe("Studio Box Long Name");
+    expect(badge?.getAttribute("title")).toBe(t("chat-chatview.running_on_computer", { computer: "Studio Box Long Name" }));
+  });
 });

@@ -84,8 +84,9 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   const st = main ? activityOf(main) : undefined;
   const pending = waiting ?? main?.pending_interactions ?? 0;
   const seenMark = useStore((store) => main?.unseen_result ? store.seen[runtimeIdentity(main)] : undefined);
-  const switchedMain = Boolean(main && isSwitchedMachine(main));
-  const execMachine = useStore((store) => (switchedMain && main ? machineWithHub(executionMachineId(main), store.machines) : ""));
+  const execMachine = useStore((store) =>
+    main && isSwitchedMachine(main, store.assistant?.machine_id) ? machineWithHub(executionMachineId(main), store.machines) : "",
+  );
   const result = pending > 0 && main?.unseen_result && heldSeen(main, seenMark, Date.now()).unseen_result;
   const description = result ? [t("sidebar.persona_main"), t("sidebar.unseen_result")].join(" · ") : t("sidebar.persona_main");
   const onMenu = main && menuOf ? (anchor: HTMLElement, at?: MenuAt) => menuOf(main, anchor, at) : undefined;
@@ -125,7 +126,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
           {result && <span className="absolute -bottom-1 -right-1 flex rounded-full bg-canvas"><UnseenResultMark small /></span>}
         </span>
         <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink">{label}</span>
-        {switchedMain && execMachine && main && (
+        {execMachine && main && (
           <span
             data-execution-machine={main.execution_machine_id}
             title={t("chat-chatview.running_on_computer", { computer: execMachine })}
@@ -627,8 +628,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   // a Persona chat's row (the sidebar's chat mark, the same on every row): no mark before its title, its working arc or
   // unread dot at the end as an Agent row's state
   const chatRow = !showState && icon === "chat";
-  const switchedChatMachine = Boolean(chatRow && isSwitchedMachine(s));
-  const execMachine = useStore((st) => (switchedChatMachine ? machineWithHub(executionMachineId(s), st.machines) : ""));
+  const execMachine = useStore((st) =>
+    chatRow && isSwitchedMachine(s, st.assistant?.machine_id) ? machineWithHub(executionMachineId(s), st.machines) : "",
+  );
   // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by. A long
   // title no longer squeezes the name away (the owner, 2026-12-02): the name keeps its width up to 40% of the line,
   // truncated past that, and the title gives way
@@ -848,7 +850,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
         </span>
       )}
       {pinned && <Icon name="pin" size={10} stroke={2} className={cx("shrink-0 text-ink-3", aside)} />}
-      {switchedChatMachine && execMachine && (
+      {execMachine && (
         <span
           data-execution-machine={s.execution_machine_id}
           title={t("chat-chatview.running_on_computer", { computer: execMachine })}

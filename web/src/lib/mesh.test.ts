@@ -41,6 +41,9 @@ describe("mesh labels", () => {
     expect(isSwitchedMachine({ machine_id: "mac-a", execution_machine_id: "mac-a" })).toBe(false);
     expect(executionMachineId({ machine_id: "mac-a", execution_machine_id: "mac-b" })).toBe("mac-b");
     expect(isSwitchedMachine({ machine_id: "mac-a", execution_machine_id: "mac-b" })).toBe(true);
+    // Migrated chats running on the assistant's current home computer are not flagged as switched away.
+    expect(isSwitchedMachine({ machine_id: "retired-hub", execution_machine_id: "new-hub" }, "new-hub")).toBe(false);
+    expect(isSwitchedMachine({ machine_id: "retired-hub", execution_machine_id: "mac-b" }, "new-hub")).toBe(true);
     expect(executionMachineId(undefined)).toBe("");
     expect(isSwitchedMachine(null)).toBe(false);
   });

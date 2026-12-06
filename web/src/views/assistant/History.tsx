@@ -534,8 +534,9 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
   const owner = credentialOwner(), epoch = conversationDeletionScope(), manager = shownManager();
   // the background supervisor is built in (#5082): its own name and mark, and nothing to rename, archive or make 常驻
   const builtIn = useStore((x) => isBackgroundSupervisor(x.assistant, s.session_id));
-  const switched = isSwitchedMachine(s);
-  const execMachine = useStore((x) => (switched ? machineWithHub(executionMachineId(s), x.machines) : ""));
+  const execMachine = useStore((x) =>
+    isSwitchedMachine(s, x.assistant?.machine_id) ? machineWithHub(executionMachineId(s), x.machines) : "",
+  );
   const title = main ? t("sidebar.main_chat") : builtIn ? backgroundSupervisorTitle(s) : conversationTitle(s);
   const split = builtIn ? null : splitTitle(title);
   const st = activityOf(s);
@@ -606,7 +607,7 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
               )}
             </span>
             {builtIn && <span data-testid="built-in" className={pill("bg-field", "text-ink-2")}>{t("assistant-history.built_in")}</span>}
-            {switched && execMachine && (
+            {execMachine && (
               <span
                 data-execution-machine={s.execution_machine_id}
                 title={t("chat-chatview.running_on_computer", { computer: execMachine })}
