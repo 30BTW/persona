@@ -66,6 +66,19 @@ afterEach(() => {
 const draw = (node: React.ReactNode) => act(() => root.render(node));
 
 describe("the hand-off card", () => {
+  it("distinguishes same-title handoffs and collapses repeated copies of one item", () => {
+    const first = open({ where: "Release operations" });
+    const second = open({ id: "lark:f2:100", where: "CLI support" });
+    box.items = [first, { ...first }, second];
+    box.history = [{ ...second }];
+    draw(<WrapUpChips conversation="m1" />);
+    const chips = [...host.querySelectorAll('[data-testid="wrap-up-chip"]')];
+    expect(chips).toHaveLength(2);
+    expect(chips[0].textContent).toContain("#1 · Release operations");
+    expect(chips[1].textContent).toContain("#2 · CLI support");
+    expect(chips[0].parentElement?.classList.contains("px-1")).toBe(true);
+  });
+
   it("recovers the card and wrap-up chip by id if an older hub omits a folded hand-off", () => {
     const view = (key: string) => <div key={key}><HandoffCard item={feed} /><WrapUpChips conversation="m1" /></div>;
     draw(view("loading"));

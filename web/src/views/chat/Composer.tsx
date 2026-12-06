@@ -224,8 +224,7 @@ export const Composer = memo(function Composer({
   /** The running status bar above shows its own Interrupt (Esc), on a screen wide enough for it (`sm`, 640 px): the box
    *  then draws no stop of its own (the owner, 2026-12-02), and a narrow screen keeps it, its only stop. */
   stopInBar?: boolean;
-  /** A tab on the card's top edge, narrower than the card: the chat's queued messages (QueuePanel.tsx, cindy's pending
-   *  queue, #5327; a tab since 2026-12-02). Keep it the same object while nothing in it changes, as `footer`. */
+  /** The chat's queued messages. Keep it the same object while nothing in it changes, as `footer`. */
   top?: React.ReactNode;
 }) {
   // Deferred saves and failed sends still belong to this account and conversation after unmount.
@@ -1116,18 +1115,16 @@ export const Composer = memo(function Composer({
 
       {pill && <Suspense fallback={null}><ComposerOverlay text={pill} onFill={() => fillSuggestion(pill)} onSend={suggestionRisky ? undefined : () => { setSentPill(pill); void submit([pill]); }} /></Suspense>}
 
-      {/* a tab on the card's top edge (the owner, 2026-12-02), its foot tucked under the card's edge: a surface beside
-          the card, so its top corners take the card's radius, and it is one radius narrower on each side, so its sides
-          rise where the card's corners end; nothing drawn yet (its chunk on the way), nothing shown either */}
       {top && (
-        <div data-composer-top className="relative -mb-1 overflow-hidden border border-b-0 border-line bg-surface/95 pb-1 backdrop-blur-md empty:hidden" style={{ marginInline: "var(--radius-card)", borderRadius: "var(--radius-card) var(--radius-card) 0 0" }}>
+        <div data-composer-top className="mb-2 overflow-hidden rounded-card bg-surface/95 shadow-card backdrop-blur-md empty:hidden">
           {top}
         </div>
       )}
       <div
+        data-composer-surface
         className={cx(
           // a container: what sits in its bottom row (the model pill) takes its width modes from the card's own width
-          "@container/composer relative flex flex-col gap-1.5 rounded-[14px] bg-surface/95 p-1.5 backdrop-blur-md transition-shadow duration-150 focus-within:shadow-[0_0_0_1px_var(--line-strong)]",
+          "@container/composer relative flex flex-col gap-1.5 rounded-card bg-surface/95 p-1.5 backdrop-blur-md transition-shadow duration-150 focus-within:shadow-[0_0_0_1px_var(--line-strong)]",
           imageExpanded ? "shadow-overlay ring-1 ring-line-strong" : "shadow-card",
           dragging && "ring-2 ring-accent",
         )}

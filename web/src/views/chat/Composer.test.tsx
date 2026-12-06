@@ -97,6 +97,17 @@ const pickFile = (file: File) =>
 
 const trayImages = () => host.querySelectorAll("img").length;
 
+it("puts the queue on a matching surface above the input without an inset or overlap", () => {
+  act(() => root.render(<Composer draftKey="queue-frame" placeholder="" onSend={async () => true} top={<span>Queued messages</span>} />));
+  const queue = host.querySelector<HTMLElement>("[data-composer-top]")!;
+  const surface = host.querySelector("[data-composer-surface]")!;
+  expect(queue.nextElementSibling).toBe(surface);
+  expect(queue.style.marginInline).toBe("");
+  expect(queue.classList.contains("mb-2")).toBe(true);
+  expect(queue.classList.contains("rounded-card")).toBe(true);
+  expect(surface.classList.contains("rounded-card")).toBe(true);
+});
+
 describe("inline selection comment images", () => {
   const key = "selection-comment";
   function Chat({ onSend }: { onSend?: (message: Outgoing) => Promise<boolean> }) {
