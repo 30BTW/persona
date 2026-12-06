@@ -7,7 +7,8 @@ decisions), and the web and iPhone clients can read the same file when they move
 
 `cases.json` has `schema_version: 1` and `cases`. Each case has a descriptive `name`, a `description`, an `input`, the
 `expected` card (`PendingCard`: `card_class` and the ordered `actions`, each `{key, disabled?}`; `{}` for no card at
-all) and `today`, what each client does now.
+all), `today`, what each client did before it read `card`, and, where they differed, `decided`: the behaviour decided
+(`rule`) and what each client changes to follow it (`web`, `ios`; absent when nothing).
 
 `input.shape` says where the card is carried and what the rest of `input` is:
 
@@ -26,9 +27,8 @@ own answers (options, Allow and Deny, Always allow, a sender, editing the text),
 Inbox), a client's own second confirmation and recovery (retry, reopen) are not actions here. A decision's fixed
 answers (`decide_yourself`, `not_what_i_asked`, `explain_first`) stay in its `responses`.
 
-The words, the menu groups and where a client draws each action are the client's. Today the web client groups a task
-decision's ⋯ as "Put it aside" (`later`, `dismiss`) and "Answer another way" (`ask_in_main`, with the fixed answers and
-the options past the fourth); no other card's ⋯ has groups, and the iPhone client has none.
+The words, the menu groups and where a client draws each action are the client's; both clients draw them as decided
+below. The group titles' words are not decided yet, so only which group a key belongs to is.
 
 `disabled` means drawn but not usable, for a reason the hub knows. Today that is Don't handle (`dismiss`) on an ask
 no decision review waits on (no `decision_review`: the to-do is done, its review moved on, or the ask is a verification
@@ -36,10 +36,35 @@ or an expired question): the hub's dismiss route refuses it then (`409 decision_
 it usable there and shows that error when it is pressed; the iPhone client greys it. A client's own reasons (a request
 under way, a device that may not answer this session) apply on top of any action.
 
-## Which client the table follows
+## Which behaviour the table follows
 
-The table follows the web client's current rules, which already read hub fields, with one exception: Don't handle is
-disabled where the hub's own route refuses it (above), as the iPhone client already has it. Where a client offers
-something else today, `today.differs` names the actions that differ; neither client reads these fields yet, so nothing
-anyone sees changes with the table. Which behaviour both clients follow when they start reading it is decided before
-that change. `today.ios` says "not checked" where that client was not read.
+The hub declared the web client's earlier rules first (#24104), with Don't handle disabled where the hub's own route
+refuses it. Where the clients differed, the behaviour was then decided (main session decision, 2026-12-06; #24221) and
+the hub declares that; each such case says it in `decided`. `today` keeps what each client did before, `today.differs`
+the actions that differed, and `today.ios` says "not checked" where that client was not read.
+
+What the hub declares differently from the web client's earlier rules:
+
+- The assistant's own question (`ask_user`) never offers `hand_back`.
+- The manager's check on an Agent repeating one tool offers `skip` when it can be taken back.
+- A command waiting for typed input offers `hand_back` unless `no_hand_back`.
+
+What the clients do with what the hub declares:
+
+- `later` and `dismiss` on a task decision are drawn only in the Needs you tray: not in a task's detail panel, a
+  conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them,
+  nor on the To-dos board. `later` is always usable; it puts the card aside on that device.
+- A decision with options offers no Complete directly; a decision without options keeps Finish now.
+- `write_other` on a task decision is written inline in the card; on the iPhone client Other… collapses by default and
+  opens an input in the card instead of opening the task.
+- `write_other` on a triage card (`persona_triage`) that this device cannot answer is not drawn, nor on a tool loop's
+  check (the hub takes only its two options).
+- Where each action goes:
+
+| Card | Actions |
+| --- | --- |
+| Task decision | `later` and `dismiss` in the ⋯, first group (Needs you tray only); `ask_in_main` in the ⋯, second group, with the fixed answers of `responses` and the options past the fourth; `write_other` a row under the options |
+| An Agent's question | `skip` in the ⋯, no groups; `hand_back` in the card's header; `write_other` the last option row |
+| An Agent's other cards (plan, permission, terminal, form, command input, tool loop check) | `hand_back` under the body; `skip`, where there is one, in the ⋯ |
+| Reply draft | `later` and `dismiss` in the ⋯, no groups |
+| Write-back | `later` in the ⋯ |

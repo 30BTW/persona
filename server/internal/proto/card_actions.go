@@ -3,26 +3,30 @@ package proto
 import "strings"
 
 // card is the card's class and its secondary actions (#24104, spec/fixtures/card-actions), which MarshalJSON writes as
-// its card: what the web client offers on it today, read off the card's own fields. A card its supervisor holds, and
-// the cards that answer only with their own choices (an independent review, a tool loop's check, a secret's run or
-// hand-off, a command's input), offer none; a kind the hub draws no card for (a module's) has neither, so no card.
+// its card, read off the card's own fields: what the web client offered, with the behaviour decided where the web and
+// iPhone clients differed (#24221). A question offers Skip when it can be taken back (a tool loop's check among them,
+// which offers nothing else), hand back unless no_hand_back or it is the assistant's own (ask_user), and an answer of
+// one's own; the other cards hand back unless no_hand_back (a command's input among them). A card its supervisor holds,
+// an independent review and a secret's run or hand-off answer only with their own choices; a kind the hub draws no
+// card for (a module's) has no card.
 func (ix Interaction) card() *PendingCard {
 	c := &PendingCard{CardClass: ix.cardClass()}
+	question := ix.Kind == IxQuestion
+	toolLoop := question && ix.ToolName == "persona_tool_loop"
 	switch {
 	case c.CardClass == "":
 		return nil
-	case ix.Delegating && ix.Kind != IxQuestion,
-		ix.Kind == IxQuestion && (ix.ToolName == "persona_session_review" || ix.ToolName == "persona_tool_loop"),
-		ix.Kind == IxPermission && (ix.ToolName == SecretRunTool || ix.ToolName == SecretHandoffTool || ix.ToolName == CommandInputTool):
+	case ix.Delegating && !question, question && ix.ToolName == "persona_session_review",
+		ix.Kind == IxPermission && (ix.ToolName == SecretRunTool || ix.ToolName == SecretHandoffTool):
 		return c
 	}
-	if ix.Kind == IxQuestion && ix.CanCancel {
+	if question && ix.CanCancel {
 		c.Actions = append(c.Actions, PendingCardAction{Key: PendingCardActionKeySkip})
 	}
-	if !ix.NoHandBack {
+	if !ix.NoHandBack && !toolLoop && !(question && ix.ToolName == "ask_user") {
 		c.Actions = append(c.Actions, PendingCardAction{Key: PendingCardActionKeyHandBack})
 	}
-	if ix.Kind == IxQuestion {
+	if question && !toolLoop {
 		c.Actions = append(c.Actions, PendingCardAction{Key: PendingCardActionKeyWriteOther})
 	}
 	return c

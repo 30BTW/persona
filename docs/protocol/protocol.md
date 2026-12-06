@@ -1791,12 +1791,13 @@ With `assistant.approval_mirror_main` in effect (default `true`), a non-private 
 Every card the core draws carries `card` (`PendingCard`, `schema/wire/card-actions.schema.json`; shared cases
 `spec/fixtures/card-actions`): `card_class`, what it asks of the owner (`answer` a question, a terminal's question, a
 form or a command's input; `approve` a plan, a tool or a terminal's command), and `actions`, its secondary actions in
-order, each `{key, disabled?}` (`skip` a question its runtime can take back, `hand_back` unless `no_hand_back`,
-`write_other` on a question). An independent review, a tool loop's check, a secret's run or hand-off, a command's input
-and a card its supervisor holds have their own answers only, so no actions; a kind the core draws no card for (a
-module's) has no `card`. The card's JSON works it out from its fields each time it is written, whoever sends it; it is
-never read back. It follows what the web client offers today; no client reads it yet, and one that does not know a
-value keeps its own rule. A to-do's decision (`ask.card`), a reply draft and a write-back carry the same shape ("Tasks
+order, each `{key, disabled?}` (`skip` a question its runtime can take back, a tool loop's check among them;
+`hand_back` unless `no_hand_back`, never on the assistant's own question `ask_user` or a tool loop's check, and on a
+command's input too; `write_other` on a question but a tool loop's check). An independent review, a secret's run or
+hand-off and a card its supervisor holds have their own answers only, so no actions; a kind the core draws no card for
+(a module's) has no `card`. The card's JSON works it out from its fields each time it is written, whoever sends it; it
+is never read back. Where the web and iPhone clients offered different actions, it says the behaviour decided for both
+(#24221; `spec/fixtures/card-actions`, `decided`); a client that does not know a value keeps its own rule. A to-do's decision (`ask.card`), a reply draft and a write-back carry the same shape ("Tasks
 and the chat feed").
 
 ### Approval clarification

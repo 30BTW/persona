@@ -62,6 +62,11 @@
           "ask_in_main",
           "write_other"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared); ask_in_main on both clients, in the ⋯ with the other ways to answer; Complete directly is not offered on a decision with options (web); write_other is written inline in the card (web, D3)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "add Ask in main chat to the ⋯; drop Complete directly from the ⋯; Later usable even with no review; Other… collapses by default and opens an input in the card instead of opening the task"
       }
     },
     {
@@ -122,6 +127,11 @@
           "dismiss",
           "write_other"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared); Complete directly is not offered on a decision with options (web); write_other is written inline in the card (web, D3)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "drop Complete directly from the ⋯; Later usable even with no review; Other… collapses by default and opens an input in the card instead of opening the task"
       }
     },
     {
@@ -186,6 +196,11 @@
           "ask_in_main",
           "write_other"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared); ask_in_main on both clients, in the ⋯ with the other ways to answer; Complete directly is not offered on a decision with options (web); write_other is written inline in the card (web, D3)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "add Ask in main chat to the ⋯; drop Complete directly from the ⋯; Later usable even with no review; Other… collapses by default and opens an input in the card instead of opening the task"
       }
     },
     {
@@ -243,6 +258,11 @@
           "dismiss",
           "write_other"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared); Complete directly is not offered on a decision with options (web); write_other is written inline in the card (web, D3)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "drop Complete directly from the ⋯; Later usable even with no review; Other… collapses by default and opens an input in the card instead of opening the task"
       }
     },
     {
@@ -301,6 +321,11 @@
           "dismiss",
           "write_other"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared); Complete directly is not offered on a decision with options (web); write_other is written inline in the card (web, D3)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "drop Complete directly from the ⋯; Later usable even with no review; Other… collapses by default and opens an input in the card instead of opening the task"
       }
     },
     {
@@ -356,6 +381,11 @@
           "later",
           "dismiss"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared); a decision without options keeps Finish now (web) and Complete directly (iPhone)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "Later usable even with no review"
       }
     },
     {
@@ -398,6 +428,11 @@
         "differs": [
           "dismiss"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "Later usable even with no review"
       }
     },
     {
@@ -440,6 +475,11 @@
         "differs": [
           "dismiss"
         ]
+      },
+      "decided": {
+        "rule": "later and dismiss are drawn only in the Needs you tray, not in a task's detail panel, a conversation's tasks panel or the card slot above an Agent conversation's composer, where the web client drew them, nor on the To-dos board; later is always usable (web); dismiss is disabled where the hub refuses it (as declared)",
+        "web": "draw later and dismiss only in the Needs you tray",
+        "ios": "Later usable even with no review"
       }
     },
     {
@@ -604,7 +644,7 @@
     },
     {
       "name": "assistant-question-without-no-hand-back",
-      "description": "An ask_user card without no_hand_back (an older manager's): the web offers to hand it back, the iPhone never does for ask_user.",
+      "description": "An ask_user card without no_hand_back (an older manager's): the assistant's own question is never handed back.",
       "input": {
         "shape": "interaction",
         "interaction": {
@@ -633,9 +673,6 @@
         "card_class": "answer",
         "actions": [
           {
-            "key": "hand_back"
-          },
-          {
             "key": "write_other"
           }
         ]
@@ -646,6 +683,50 @@
         "differs": [
           "hand_back"
         ]
+      },
+      "decided": {
+        "rule": "the assistant's own question is never handed back (iPhone)",
+        "web": "no Leave to computer on ask_user"
+      }
+    },
+    {
+      "name": "triage-question",
+      "description": "The manager's card about an Agent's work (persona_triage): nothing to hand back to.",
+      "input": {
+        "shape": "interaction",
+        "interaction": {
+          "id": "ix-1",
+          "machine_id": "mac-1",
+          "session_id": "agent-1",
+          "kind": "question",
+          "created_at": "2026-12-01T09:00:00Z",
+          "tool_name": "persona_triage",
+          "no_hand_back": true,
+          "questions": [
+            {
+              "question": "The Agent finished the export fix. Anything else?"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "card_class": "answer",
+        "actions": [
+          {
+            "key": "write_other"
+          }
+        ]
+      },
+      "today": {
+        "web": "Or write your own; greyed while this device cannot answer it",
+        "ios": "Other answer; hidden while this device cannot answer it",
+        "differs": [
+          "write_other"
+        ]
+      },
+      "decided": {
+        "rule": "while this device cannot answer it, write_other is not drawn (iPhone; the device's own reason, so a client rule)",
+        "web": "stop drawing Or write your own greyed: leave it out"
       }
     },
     {
@@ -713,14 +794,25 @@
         }
       },
       "expected": {
-        "card_class": "answer"
+        "card_class": "answer",
+        "actions": [
+          {
+            "key": "skip"
+          }
+        ]
       },
       "today": {
         "web": "its own options only (ToolLoopCard)",
-        "ios": "Skip; no hand back",
+        "ios": "Skip; Other answer row; no hand back",
         "differs": [
-          "skip"
+          "skip",
+          "write_other"
         ]
+      },
+      "decided": {
+        "rule": "Skip when it can be taken back (iPhone); no write_other: the hub takes only the two options",
+        "web": "add Skip to the tool loop card",
+        "ios": "drop the Other answer row"
       }
     },
     {
@@ -806,7 +898,7 @@
     },
     {
       "name": "command-input",
-      "description": "A command waits for typed input (a password prompt): its own Not now and Allow only.",
+      "description": "A command waits for typed input (a password prompt): its own Not now and Allow, and hand back.",
       "input": {
         "shape": "interaction",
         "interaction": {
@@ -819,7 +911,12 @@
         }
       },
       "expected": {
-        "card_class": "answer"
+        "card_class": "answer",
+        "actions": [
+          {
+            "key": "hand_back"
+          }
+        ]
       },
       "today": {
         "web": "Not now, Show typed; no hand back",
@@ -827,6 +924,10 @@
         "differs": [
           "hand_back"
         ]
+      },
+      "decided": {
+        "rule": "hand back unless no_hand_back (iPhone)",
+        "web": "add Leave to computer to the command input card"
       }
     },
     {
@@ -899,6 +1000,10 @@
         "differs": [
           "hand_back"
         ]
+      },
+      "decided": {
+        "rule": "read-only, no actions (web)",
+        "ios": "drop Handle in Terminal on Computer from the ⋯ of a held card"
       }
     },
     {
