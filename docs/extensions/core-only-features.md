@@ -37,6 +37,8 @@ All of these are extension points of the extension host, which is part of Core (
 | A stored value | The extension's data directory (`data_dir`), or the knowledge base through `kb.*` | Kept, untouched |
 | Settings and secrets the owner fills in | `configuration`, `secrets` | Kept, hidden with the extension |
 | Something for the assistant: a tool, a skill, instructions | A connector's `agent_tools`, `mcp_tools` (a read or write tool every runtime calls), `prompt_sections` (a Markdown section in the assistant's instructions), `assistant` (skills, a gated command and its `tool`), `mcp_servers`, `skills`, `prompts` | Gone at the assistant's next start |
+| A job that runs on its own schedule (a reminder or digest) while the owner is not using the extension | `schedules` (`every_minutes` or `cron`, optional `durable`; the program answers `schedule.run`) | The job's row is paused and kept with its run history; nothing runs; switching the job back on starts it from that moment with no catch-up |
+| Kinds of alerts the owner can switch off one by one (for example a stretch-reminder category) | `notification_categories` (with the `notify` hub scope) | The category is not listed and its alerts are not sent; the existing contribution switch is stored on the server and enforced by the hub |
 | To hear what happens on the hub | `events` | Not delivered |
 
 Beyond these extension points, granted Hub HTTP scopes already let an extension call selected Core routes: for example
@@ -246,6 +248,15 @@ and searchable without you.
   and the refusal step shows the CLI stops a mismatched write before it reaches the hub. One PASS / FAIL / TIMEOUT line.
   `scripts/ci/server.sh build` runs it ('Core-only sample extension'), with the sample's own tests
   ('Sample extension tests').
+- `python3 scripts/ci/schedule-sample.py`: the same sandbox with `sdk/examples/reminders` and the two #13402 points.
+  It forces the hourly `stretch` job with SQL on the database clock and checks one run per forced occurrence across a
+  blue-green `persona-hub hub switch` and a SIGKILL restart (different run ids), interrupts the durable `check` job
+  mid-run with `slow_seconds`, expires its lease with SQL and checks attempt 2 with the same run id, verifies the
+  sample's `runs.jsonl` has no duplicate `(job, run, attempt)` and no overlapping intervals, checks the switched-off
+  `stretch` category answers `sent:false, reason:"muted"`, records `start_delay_ms`, `duration_ms` and `notify_ms`
+  (bounds 5000 ms and 1000 ms) to `--evidence <file>`, and checks uninstall deletes the `extension_schedules` rows.
+  One PASS / FAIL / TIMEOUT line; `--keep` keeps the temporary directory. `scripts/ci/server.sh build` runs it
+  ('Scheduled job sample').
 
 ## What you cannot do yet
 

@@ -32,6 +32,11 @@ if [ "$lane" = all ] || [ "$lane" = build ]; then
   # The Quick notes sample on a persona_core_only hub with a disposable Postgres: absent, installed (flag, navigation
   # entry, route, stored value), switched off (entry points gone, stored file unchanged), on again and uninstalled.
   ci_run 'Core-only sample extension' 900 python3 scripts/ci/core-sample.py
+  # The Reminders sample's scheduled jobs and alert categories (#13402): the stretch job runs once per forced
+  # occurrence across a blue-green hub switch and a SIGKILL restart with no duplicate run, the durable check retries
+  # an interrupted mid-run occurrence at attempt 2 with the same run id, a switched-off category answers muted,
+  # uninstall deletes the schedule rows, and start delay / run time / alert handoff are measured into evidence.
+  ci_run 'Scheduled job sample' 900 python3 scripts/ci/schedule-sample.py
 fi
 if [ "$lane" = build ]; then exit 0; fi
 
