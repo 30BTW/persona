@@ -2,10 +2,11 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { currentLanguage } from "../i18n";
-import { api, credentialOwner, getToken, handleUnauthorized, setToken } from "./api";
-import { startEarlyReads, takeEarlyAssistant } from "./early-reads";
+import { api, credentialOwner, getToken, handleUnauthorized, sessionPath, setToken } from "./api";
+import { noteItemsRead, PAGE, startEarlyReads, takeEarlyAssistant, takeEarlyItems } from "./early-reads";
 import { reloadForSignIn } from "./edge-auth";
-import { chooseManager, chosenManager, MANAGER_HEADER, managerHeaderFor, resetManagerChoice } from "./manager-choice";
+import { feedCacheScope, writeFeedCache } from "./feed-cache";
+import { chooseManager, chosenManager, MANAGER_HEADER, managerHeaderFor, noteItemManager, resetManagerChoice, setRosterDefault } from "./manager-choice";
 
 vi.mock("./edge-auth", async (load) => ({
   ...await load<typeof import("./edge-auth")>(),
@@ -15,6 +16,14 @@ vi.mock("./edge-auth", async (load) => ({
 const body = { main: "main", conversations: [] };
 const etag = 'W/"early"';
 const fetcher = vi.fn<typeof fetch>();
+const mainPath = sessionPath("main-machine", "main");
+const cachedPath = sessionPath("cached-machine", "cached/main");
+const page = { items: [], has_more: false };
+const saveFeed = (manager?: string) => writeFeedCache(feedCacheScope(), {
+  machineID: "cached-machine", sessionID: "cached/main", manager, items: [], hasMore: false,
+});
+const requestPaths = () => fetcher.mock.calls.map(([path]) => path);
+const itemsURL = (path: string) => `/api/v1${path}/items?${PAGE}`;
 const context = () => ({
   owner: credentialOwner(),
   token: getToken(),
@@ -33,6 +42,8 @@ beforeEach(() => {
 
 afterEach(() => {
   takeEarlyAssistant(context());
+  takeEarlyItems(mainPath, credentialOwner());
+  takeEarlyItems(cachedPath, credentialOwner());
   setToken("");
   resetManagerChoice();
   localStorage.clear();
@@ -159,4 +170,142 @@ it("keeps the early request out of the GET deduplication table", async () => {
   });
   await takeEarlyAssistant(context());
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("starts the cached main's items before the assistant answer and hands them out once", async () => {
+  saveFeed();
+  let finishAssistant!: (response: Response) => void;
+  fetcher.mockImplementationOnce(() => new Promise((resolve) => { finishAssistant = resolve; }));
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  startEarlyReads();
+
+  expect(requestPaths()).toEqual(["/api/v1/assistant", itemsURL(cachedPath)]);
+  const answer = takeEarlyItems(cachedPath, credentialOwner());
+  expect(takeEarlyItems(cachedPath, credentialOwner())).toBeUndefined();
+  await expect(answer).resolves.toEqual(page);
+
+  finishAssistant(Response.json({ ...body, main_machine_id: "main-machine" }));
+  await takeEarlyAssistant(context());
+  expect(requestPaths()).toEqual(["/api/v1/assistant", itemsURL(cachedPath)]);
+});
+
+it("ignores a cached page from a different manager and uses the matching assistant answer", async () => {
+  chooseManager("picked");
+  saveFeed("other");
+  fetcher.mockResolvedValueOnce(Response.json({ ...body, manager: "picked", main_machine_id: "main-machine" }));
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  startEarlyReads();
+
+  expect(requestPaths()).toEqual(["/api/v1/assistant"]);
+  await takeEarlyAssistant(context());
+  expect(requestPaths()).toEqual(["/api/v1/assistant", itemsURL(mainPath)]);
+  expect(takeEarlyItems(cachedPath, credentialOwner())).toBeUndefined();
+  await expect(takeEarlyItems(mainPath, credentialOwner())).resolves.toEqual(page);
+});
+
+it("without a feed cache waits for the assistant before reading the main's items even if another path has been read", async () => {
+  fetcher.mockResolvedValueOnce(Response.json({
+    ...body, machine_id: "new-chat-machine", conversations: [{ session_id: "main", machine_id: "main-machine" }],
+  }));
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  startEarlyReads();
+
+  expect(requestPaths()).toEqual(["/api/v1/assistant"]);
+  expect(takeEarlyItems(mainPath, credentialOwner())).toBeUndefined();
+  noteItemsRead(cachedPath);
+  await takeEarlyAssistant(context());
+  expect(requestPaths()).toEqual(["/api/v1/assistant", itemsURL(mainPath)]);
+  await expect(takeEarlyItems(mainPath, credentialOwner())).resolves.toEqual(page);
+});
+
+it.each(["address", "token"])("does not start items if the %s changes while the early assistant is pending", async (field) => {
+  let finishAssistant!: (response: Response) => void;
+  fetcher.mockImplementationOnce(() => new Promise((resolve) => { finishAssistant = resolve; }));
+  startEarlyReads();
+  const answer = takeEarlyAssistant(context());
+  if (field === "address") history.replaceState(null, "", "/persona/other-chat");
+  else setToken("different-token");
+
+  finishAssistant(Response.json({ ...body, main_machine_id: "main-machine" }));
+  await expect(answer).resolves.toMatchObject({ body });
+  expect(requestPaths()).toEqual(["/api/v1/assistant"]);
+});
+
+it.each([503, 201])("does not read items when the assistant answers with HTTP %i", async (status) => {
+  fetcher.mockResolvedValueOnce(Response.json({ ...body, main_machine_id: "main-machine" }, { status }));
+  startEarlyReads();
+  await expect(takeEarlyAssistant(context())).rejects.toMatchObject({ status });
+  expect(requestPaths()).toEqual(["/api/v1/assistant"]);
+});
+
+it.each([
+  { ...body, main: "", machine_id: "main-machine" },
+  body,
+  { ...body, main_machine_id: "main-machine", manager: "other" },
+])("requires both main IDs and a consistent manager before reading items (%j)", async (assistant) => {
+  setRosterDefault("default");
+  fetcher.mockResolvedValueOnce(Response.json(assistant));
+  startEarlyReads();
+  await takeEarlyAssistant(context());
+  expect(requestPaths()).toEqual(["/api/v1/assistant"]);
+});
+
+it.each(["owner", "manager", "language", "age"])("discards early items when the %s no longer matches", async (field) => {
+  saveFeed();
+  if (field === "language") localStorage.setItem("persona.language", "ja");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  startEarlyReads();
+  if (field === "owner") setToken("different");
+  if (field === "manager") chooseManager("different");
+  if (field === "age") clock.mockReturnValue(16_001);
+  expect(takeEarlyItems(cachedPath, credentialOwner())).toBeUndefined();
+  expect(takeEarlyItems(cachedPath, credentialOwner())).toBeUndefined();
+  await setImmediate();
+});
+
+it("discards early items when only the item's manager route changes", () => {
+  saveFeed();
+  noteItemManager(cachedPath, "original-manager");
+  startEarlyReads();
+  expect(new Headers(fetcher.mock.calls[1][1]?.headers).get(MANAGER_HEADER)).toBe("original-manager");
+  const assistantContext = context();
+  noteItemManager(cachedPath, "new-manager");
+  expect(context()).toEqual(assistantContext);
+  expect(takeEarlyItems(cachedPath, credentialOwner())).toBeUndefined();
+});
+
+it("leaves the early page unclaimed during a history replacement", async () => {
+  saveFeed();
+  fetcher.mockResolvedValueOnce(Response.json(body)).mockResolvedValueOnce(Response.json(page));
+  startEarlyReads();
+
+  expect(takeEarlyItems(cachedPath, credentialOwner(), { replacing: true })).toBeUndefined();
+  await expect(takeEarlyItems(cachedPath, credentialOwner())).resolves.toEqual(page);
+});
+
+it("clears expired items even when the requested path differs", () => {
+  saveFeed();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  startEarlyReads();
+
+  clock.mockReturnValue(16_001);
+  expect(takeEarlyItems(mainPath, credentialOwner())).toBeUndefined();
+  clock.mockReturnValue(1_000);
+  expect(takeEarlyItems(cachedPath, credentialOwner())).toBeUndefined();
+});
+
+it("leaves a JSON 401 from early items to the ordinary read", async () => {
+  const unauthorized = vi.fn();
+  const restore = handleUnauthorized(unauthorized);
+  try {
+    saveFeed();
+    fetcher.mockResolvedValueOnce(Response.json(body));
+    fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    startEarlyReads();
+    await expect(takeEarlyItems(cachedPath, credentialOwner())).rejects.toMatchObject({ status: 401 });
+    expect(unauthorized).not.toHaveBeenCalled();
+    expect(reloadForSignIn).not.toHaveBeenCalled();
+  } finally {
+    restore();
+  }
 });

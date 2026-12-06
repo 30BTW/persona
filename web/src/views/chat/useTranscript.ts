@@ -1,7 +1,8 @@
 import { conversationDeleted, onConversationDeleted } from "../../lib/conversation-deleted";
 // A session's items: the newest page over HTTP, then live over the WebSocket (docs/protocol/protocol.md "Continuity of items").
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, ApiError, errorText, HubTimeoutError, isAbort, isNetworkFailure, READ_TIMEOUT_MS, sessionHistoryNotFound, sessionPath } from "../../lib/api";
+import { api, ApiError, credentialOwner, errorText, HubTimeoutError, isAbort, isNetworkFailure, READ_TIMEOUT_MS, sessionHistoryNotFound, sessionPath } from "../../lib/api";
+import { noteItemsRead, PAGE, takeEarlyItems } from "../../lib/early-reads";
 import { isProgramError } from "../../lib/network-failure";
 import { sessionLoadError } from "../../lib/session-link";
 import { getState, listenSession, markConversationDeleted, send, type ItemsEvent } from "../../lib/store";
@@ -37,7 +38,6 @@ function preloadReconcile(): Promise<ReconcileHistoryTail | undefined> {
   return reconcileLoad;
 }
 
-const PAGE = "turns=2&fold_work=1&lazy_images=1";
 /** How often a page checks whether it is behind (a pure comparison; nothing is asked unless it is, lib/stale-page.ts). */
 const STALE_TICK_MS = 2000;
 /** When each session was last asked for what its stream may have lost: kept across remounts, so reopening a page does not ask again at once. */
@@ -428,6 +428,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   useLayoutEffect(() => {
     let dead = false;
     let pageRequest = 0;
+    let firstPageRead = true;
     let onFirstItemsRead = opts.onFirstItemsRead;
     let onNewestItemsRequested = opts.onNewestItemsRequested;
     const finishFirstItemsRead = () => {
@@ -608,8 +609,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     let partialPage = false; // the newest committed page came from a degraded durable fallback
     let pulling = false;
     let checkedFor: string | undefined;
-    // Starts from the rev the first read below covers: a move heard while that read is on its way is asked about.
-    const revs = new RevWatch(rev.current);
+    // An ordinary first read covers the revision known at mount. An early page may predate it.
+    const mountedRev = rev.current;
+    const revs = new RevWatch(mountedRev);
     revWatch.current = revs;
     const pullKey = `${mid}/${sid}`;
     let latest = seed?.items ?? [];
@@ -1626,9 +1628,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     });
 
     async function readPage(openWatch = true, options?: { forceResubscribe?: boolean; autoRetry?: boolean }) {
+      const isFirstPageRead = firstPageRead;
+      firstPageRead = false;
       const before = history.current;
-      const sent = revs.sending();
-      const asked = updatedAt.current;
       const version = ++pageRequest;
       const ticket = ++nextPageReadTicket;
       clearAutoRetryTimer();
@@ -1673,7 +1675,22 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       pageHub.reading.add(pageCtl.signal);
       try {
         // A foreground read without deduplication reaches fetch synchronously.
-        const page = api<ItemsPage>(`${pageReadKey}/items?${PAGE}`, { signal: pageCtl.signal, dedupe: false });
+        let sent = 0;
+        let asked: string | undefined;
+        const read = () => {
+          sent = revs.sending();
+          asked = updatedAt.current;
+          return api<ItemsPage>(`${pageReadKey}/items?${PAGE}`, { signal: pageCtl.signal, dedupe: false });
+        };
+        const early = isFirstPageRead && !options?.autoRetry
+          ? takeEarlyItems(pageReadKey, credentialOwner(), { replacing: replacing.current }) : undefined;
+        if (isFirstPageRead) noteItemsRead(pageReadKey);
+        let usedEarly = Boolean(early);
+        const page = early ? early.catch((error: unknown) => {
+          if (pageCtl.signal.aborted) throw error;
+          usedEarly = false;
+          return read();
+        }) : read();
         const requested = onNewestItemsRequested;
         onNewestItemsRequested = undefined;
         requested?.();
@@ -1690,9 +1707,14 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
           setNotLive(true);
           if (p.fallback && hasPageError && autoRetryEligible && needsTailRecovery()) scheduleAutoRetry();
         } else {
-          revs.answered(sent);
-          checkedFor = asked;
-          tally = FRESH_TALLY;
+          if (usedEarly) {
+            // The early request may predate even the revision known at mount. Check it once regardless of timestamps.
+            if (mountedRev !== undefined) revs.markUnread(Date.now());
+          } else {
+            revs.answered(sent);
+            checkedFor = asked;
+            tally = FRESH_TALLY;
+          }
           setNotLive(false);
         }
       } catch (e) {

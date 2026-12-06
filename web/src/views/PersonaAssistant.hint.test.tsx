@@ -2,11 +2,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setToken } from "../lib/api";
+import { currentLanguage } from "../i18n";
+import { sessionPath, setToken } from "../lib/api";
+import { PAGE, startEarlyReads } from "../lib/early-reads";
 import { feedCacheScope, writeFeedCache } from "../lib/feed-cache";
 import { resetManagerChoice } from "../lib/manager-choice";
 import { initialRosterRead, loadRoster, resetRoster, rosterMain, type ManagerList } from "../lib/managers";
 import { getState, refreshAssistant, reset } from "../lib/store";
+import { useTranscript, type TranscriptCache } from "./chat/useTranscript";
 import { PersonaAssistant } from "./PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,7 +21,10 @@ vi.hoisted(() => {
   });
 });
 vi.mock("./chat/ChatView", () => ({
-  ChatView: ({ mid, sid }: { mid: string; sid: string }) => <div data-chat={`${mid}/${sid}`} />,
+  ChatView: function TranscriptProbe({ mid, sid, mainCache }: { mid: string; sid: string; mainCache?: TranscriptCache }) {
+    useTranscript(mid, sid, { cache: mainCache });
+    return <div data-chat={`${mid}/${sid}`} />;
+  },
 }));
 vi.mock("../lib/managers", { spy: true });
 vi.mock("./assistant/Persona", async (load) => ({
@@ -47,7 +53,9 @@ async function deliverRoster(online = true) {
 }
 
 beforeEach(() => {
+  history.replaceState(null, "", "/");
   localStorage.clear();
+  localStorage.setItem("persona.language", currentLanguage());
   resetRoster();
   resetManagerChoice();
   reset();
@@ -88,6 +96,27 @@ it("mounts the hinted main as soon as the roster arrives on a cold start", async
     answerAssistant(Response.json({ machine_id: "hinted-node", main: "hinted-chat", conversations: [] }));
     await reading;
   });
+});
+
+it("keeps the roster's first items read when the early assistant later confirms the same chat", async () => {
+  const path = `/api/v1${sessionPath("hinted-node", "hinted-chat")}/items?${PAGE}`;
+  const itemsReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === path);
+  startEarlyReads();
+  const reading = refreshAssistant();
+  render();
+  expect(itemsReads()).toHaveLength(0);
+
+  await deliverRoster();
+  expect(chat()?.getAttribute("data-chat")).toBe("hinted-node/hinted-chat");
+  expect(itemsReads()).toHaveLength(1);
+
+  await act(async () => {
+    answerAssistant(Response.json({ machine_id: "hinted-node", main: "hinted-chat", conversations: [] }));
+    await reading;
+  });
+  expect(getState().assistant?.main).toBe("hinted-chat");
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/assistant")).toHaveLength(1);
+  expect(itemsReads()).toHaveLength(1);
 });
 
 it("keeps a conversation link loading when only the main hint is available", async () => {

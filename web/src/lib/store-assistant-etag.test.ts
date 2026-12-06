@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentLanguage } from "../i18n";
 import { api, setPairedToken, setTemporaryViewToken, setToken } from "./api";
 import { applyAssistantDictationConfig, getDictationConfig } from "./dictation-config";
-import { startEarlyReads } from "./early-reads";
+import { PAGE, startEarlyReads } from "./early-reads";
 import { chooseManager, conversationManager, noteConversation, resetManagerChoice, setRosterDefault } from "./manager-choice";
 import { acceptLabsSeen, applyCompleteSessions, getState, markConversationDeleted, patchAssistant, refreshAssistant, reset } from "./store";
 import type { AssistantInfo, Session } from "./types";
@@ -57,19 +57,21 @@ describe("the early assistant read", () => {
     localStorage.removeItem("persona.language");
   });
 
-  it("uses the early answer on the first refresh without fetching again", async () => {
-    fetcher.mockResolvedValueOnce(ok(earlyProfile));
+  it("uses the early answer on the first refresh without fetching the profile again", async () => {
+    fetcher.mockResolvedValueOnce(ok(earlyProfile)).mockResolvedValueOnce(Response.json({ items: [] }));
     startEarlyReads();
     expect(fetcher).toHaveBeenCalledOnce();
-    fetcher.mockClear();
 
     await expect(refreshAssistant()).resolves.toBe(true);
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/assistant",
+      `/api/v1/sessions/hub/early/items?${PAGE}`,
+    ]);
     expect(getState().assistant).toEqual(earlyProfile);
   });
 
   it("sends a normal request with the early ETag on the second refresh", async () => {
-    fetcher.mockResolvedValueOnce(ok(earlyProfile));
+    fetcher.mockResolvedValueOnce(ok(earlyProfile)).mockResolvedValueOnce(Response.json({ items: [] }));
     startEarlyReads();
     await refreshAssistant();
 
