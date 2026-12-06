@@ -575,11 +575,13 @@ export function removeContext(key: string, id: string) {
 }
 
 export function useContexts(key: string): ContextRef[] {
+  // The third argument is the server snapshot: the composer is drawn with renderToStaticMarkup in ChatView's tests.
   return useSyncExternalStore(
     (l) => {
       ctxListeners.add(l);
       return () => ctxListeners.delete(l);
     },
+    () => getContexts(key),
     () => getContexts(key),
   );
 }
