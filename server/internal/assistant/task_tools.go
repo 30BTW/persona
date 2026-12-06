@@ -118,11 +118,7 @@ func (s *Service) toolTaskGet(ctx context.Context, args json.RawMessage) (string
 		if err != nil {
 			return "", err
 		}
-		if t.failedStart() {
-			if _, plan, i, err := s.remedyOf(ctx, t.ID); err == nil {
-				detail.RetryWith = plan.Tasks[i].RetryWith
-			}
-		}
+		detail.StartFailure, detail.RetryWith = s.taskStartFailureOf(ctx, t.Todo)
 	}
 	return taskToolJSON(struct {
 		Task     taskDetailRow                  `json:"task"`

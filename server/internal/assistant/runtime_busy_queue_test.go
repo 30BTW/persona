@@ -43,7 +43,7 @@ func dueQueue(t *testing.T, s *Service, p *TaskPlan, queuedAt time.Time, attempt
 func TestRuntimeBusyRefusalQueuesUntilRoom(t *testing.T) {
 	s, f, p, todo := busyStart(t)
 	q := p.Tasks[0].Queue
-	if q == nil || q.Key != runtimeBusyQueueKey || q.Attempt != 1 || p.Tasks[0].Error != "" || !strings.Contains(q.Reason, "1h0m0s") {
+	if q == nil || q.Key != runtimeBusyQueueKey || q.Attempt != 1 || p.Tasks[0].Error != "" || !strings.Contains(q.Reason, queueWaitWords(s.lang(context.Background()), time.Hour)) {
 		t.Fatalf("the busy refusal must be queued with the one-hour limit: %+v", q)
 	}
 	quiet := func(when string) {
@@ -92,7 +92,7 @@ func TestRuntimeBusyQueueFailsAfterConfiguredMaxWait(t *testing.T) {
 	dueQueue(t, s, p, time.Now().Add(-6*time.Minute), 0)
 	s.sweepAdmissionQueue(context.Background())
 	waitFor(t, "the over-budget task to fail", func() bool { return todoNow(s, todo.ID).StartError != "" })
-	if reason := todoNow(s, todo.ID).StartError; !strings.Contains(reason, "5m0s") || loadedQueue(t, s, p.ID) != nil {
+	if reason := todoNow(s, todo.ID).StartError; !strings.Contains(reason, queueWaitWords(s.lang(context.Background()), 5*time.Minute)) || strings.Contains(reason, "m0s") || loadedQueue(t, s, p.ID) != nil {
 		t.Fatalf("the failure must name the configured limit and clear the queue: %q", reason)
 	}
 	if strings.Count(feedKinds(s, "conv1"), feedReceipt) != 1 || !failedSignalled(s, todo.ID) {

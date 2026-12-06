@@ -337,6 +337,15 @@ export interface TaskWaitState {
   };
 }
 
+/** Why a task's Agent did not start (`taskStartFailure`, #24265): the refusal's code and details (the plan task's
+ *  `error_code` / `error_args`), the computer's name, and whether a plain Retry can help. */
+export interface TaskStartFailure {
+  code?: string;
+  args?: Record<string, string>;
+  machine?: string;
+  retry: boolean;
+}
+
 /** Full detail row returned inside GET /api/v1/tasks/{id} (`taskDetails.task`). */
 export interface TaskDetailRow extends TaskSummary {
   notes: string;
@@ -351,6 +360,11 @@ export interface TaskDetailRow extends TaskSummary {
   reopened_at?: string | null;
   seen_at?: string | null;
   start_error?: string;
+  /** Why its Agent did not start, by code, and whether Retry can help (#24265); present with start_error, absent from
+   *  an older hub. */
+  start_failure?: TaskStartFailure | null;
+  /** The other launchers of its computer a Retry may start it with ("Use … instead", #10365). */
+  retry_with?: string[];
   quiet: boolean;
   agents: TodoAgent[];
   images?: TodoImage[];

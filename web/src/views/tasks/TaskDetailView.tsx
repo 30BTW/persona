@@ -91,6 +91,7 @@ import {
   type TaskDetailBreadcrumbData,
   type TaskDetailHeaderBridge,
 } from "./TaskDetailHeaderContext";
+import { TaskStartFailureCard } from "./TaskStartFailureCard";
 import { TasksRailToggle } from "./TasksRailToggle";
 import {
   DEFAULT_VISIBLE_DECISION_GROUPS,
@@ -1120,10 +1121,11 @@ export function TaskDetailView({
     });
   };
 
-  const handleRetryStart = () => {
+  // Retry, or "Use … instead" on another launcher of its computer when `launcher` is given (#10365, #24265)
+  const handleRetryStart = (launcher?: string) => {
     if (!task || !canWrite) return;
-    void runAction("retry", async () => {
-      await retryTaskStart(task.id, undefined, targetManager);
+    void runAction(launcher ? "retry-launcher" : "retry", async () => {
+      await retryTaskStart(task.id, launcher ? { launcher } : undefined, targetManager);
       toast(t("tasks-core.retried"), "ok");
       onMutated?.();
       reload();
@@ -1848,20 +1850,14 @@ export function TaskDetailView({
 
             {/* Tier 1 signals: Start error -> Needs-you Ask -> Wait banner -> Active blocking gates */}
             {task.start_error && (
-              <section className="tasks-core-card flex flex-col gap-2" data-emphasis="danger" data-testid="task-start-error">
-                <div className="flex items-center gap-2 text-meta font-semibold text-ink">
-                  <Icon name="alertCircle" size={15} className="shrink-0 text-red" />
-                  <span>{t("tasks-core.start_failed_title")}</span>
-                </div>
-                <p className="text-meta text-ink [overflow-wrap:anywhere]">{task.start_error}</p>
-                {canWrite && (
-                  <div className="pt-1">
-                    <Button tone="secondary" size="sm" icon="retry" busy={busyAction === "retry"} onClick={handleRetryStart}>
-                      {t("tasks-core.retry_start")}
-                    </Button>
-                  </div>
-                )}
-              </section>
+              <TaskStartFailureCard
+                startError={task.start_error}
+                failure={task.start_failure}
+                retryWith={task.retry_with}
+                canWrite={canWrite}
+                busy={busyAction}
+                onRetry={handleRetryStart}
+              />
             )}
 
             {(visibleAsk || activeDismissal) && (

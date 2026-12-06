@@ -291,7 +291,7 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | --- | --- |
 | `GET /api/v1/tasks` | Flat `tasks` summaries with `counts` and an optional `next_cursor`. Pages have 50 rows by default. Set `limit` to 1–200 and pass `next_cursor` as `cursor` on the next read. Order is `updated_at` descending, then Manager and task ID ascending. |
 | `GET /api/v1/tasks/revision` | Lightweight `{"revision": tag}` validator for the visible device list. |
-| `GET /api/v1/tasks/{id}` | The task and its brief, acceptance criteria, retained conversation rounds and decisions. Full credentials also see stored links, gates and handoff history. |
+| `GET /api/v1/tasks/{id}` | The task and its brief, acceptance criteria, retained conversation rounds and decisions. Full credentials also see stored links, gates and handoff history. A task whose Agent did not start also carries `start_failure` (`code`, `args`, `machine`, `retry`) and `retry_with` ("Retrying on another launcher", #24265). |
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
@@ -705,6 +705,17 @@ Since #10365 (`assistant/start_retry_launcher.go`):
   Details, look up the to-do's own plan first, then a non-dismissed plan by `todo_id`, and send only
   `{"launcher":"…"}` on the launcher action (Android on the failed Needs-you row, shared task detail and standalone
   to-do action bar). Ordinary Retry sends no body from Apple and `{}` from Android.
+- **The Tasks detail page** (#24265, `web/src/views/tasks/TaskStartFailureCard.tsx`): its card reads the task's
+  `start_failure` from `GET /api/v1/tasks/{id}` and says it the same way: the code's line first, what helps, **Use
+  <launcher> instead** from `retry_with`, and **Retry start** only when `start_failure.retry` says a plain retry can
+  help (a failed start, not cancelled, from a conversation, whose code is not a missing directory, a signed-out launcher,
+  or a launcher or Claude Code that is not there). The computer, launcher and folder are under **Details**, the hub's
+  words under its **Original**. An older hub sends no `start_failure`, and the card keeps Retry as before.
+- **Words the hub codes itself** (`assistant/task_start_failure.go`): two node failures still come as fixed English
+  words. A start directory that is not on the computer becomes `directory_missing` (`args.directory`), and Claude
+  Code's sign-in screen becomes `claude_not_logged_in`. The hub's sentence then says what to do, and no screen the node
+  captured reaches the to-do, the feed or a notification. A to-do written before this reads the same code from its text.
+  The queued-start give-up sentence states its wait in words ("30 minutes"), not Go's `30m0s`.
 
 ### Answering a failed start's question
 

@@ -75,7 +75,7 @@ func (s *Service) runtimeBusyReason(ctx context.Context, machine, code string) s
 	}
 	return i18n.T(l, runtimeBusyQueueKey, i18n.Args{
 		"why":   i18n.T(l, why, i18n.Args{"machine": machine}),
-		"limit": s.runtimeBusyMaxWait(ctx).Round(time.Minute).String(),
+		"limit": queueWaitWords(l, s.runtimeBusyMaxWait(ctx)), // "1 hour", never Go's "1h0m0s" (#24265)
 	})
 }
 

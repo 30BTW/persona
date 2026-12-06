@@ -770,7 +770,7 @@ func TestRemediableFailedStartBatchesWithoutDelayingRetry(t *testing.T) {
 	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 	s, f, first := newManualLeaderFailureServiceOn(t, st)
 	ctx := context.Background()
-	reason := clip(oneLine(s.startFailureText(ctx, "box", keptRefusal(proto.CodeShellWaiting))), proto.CodedStartErrorMax)
+	reason := clip(oneLine(s.startFailureText(ctx, "box", "", keptRefusal(proto.CodeShellWaiting))), proto.CodedStartErrorMax)
 	if err := s.failTodo(ctx, first.ID, reason); err != nil {
 		t.Fatal(err)
 	}

@@ -485,7 +485,7 @@ func TestAdmissionQueueTimesOutAfterLookbackDowntime(t *testing.T) {
 		return todoNow(s, p.Tasks[0].TodoID).StartError != ""
 	})
 	wantError := i18n.T(s.lang(context.Background()), "assistant-tasks.admission_queue_timeout", i18n.Args{
-		"limit": admissionQueueMaxWait.Round(time.Minute).String(), "reason": p.Tasks[0].Queue.Reason})
+		"limit": queueWaitWords(s.lang(context.Background()), admissionQueueMaxWait), "reason": p.Tasks[0].Queue.Reason})
 	todo := todoNow(s, p.Tasks[0].TodoID)
 	if todo.DoneAt == nil || todo.StartError != wantError {
 		t.Fatalf("the durable queue must end with its ordinary timeout: %+v, want %q", todo, wantError)

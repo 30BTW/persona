@@ -275,9 +275,10 @@ func startErrorText(l i18n.Lang, machine string, s proto.Session) string {
 	return s.StartError
 }
 
-// startFailureText is why an agent did not start on machine, for the task it was for: the hub's sentence in the
-// user's language for a coded refusal (a launcher the new terminal tab cannot run, #1642), else err's own text.
-func (s *Service) startFailureText(ctx context.Context, machine string, err error) string {
+// startFailureText is why an agent did not start on machine with launcher, for the task it was for: the hub's
+// sentence in the user's language for a coded refusal (a launcher the new terminal tab cannot run, #1642) or for words
+// that name one (a missing directory, Claude Code's sign-in screen: startWordsRefusal, #24265), else err's own text.
+func (s *Service) startFailureText(ctx context.Context, machine, launcher string, err error) string {
 	code, args := models.CodedStartRefusal(err)
 	if code == proto.CodeStartOutcomeUnknown || code == proto.CodeStartIdempotencyExpired {
 		return i18n.T(s.lang(ctx), "assistant-tasks.start_outcome_unknown")
@@ -288,6 +289,9 @@ func (s *Service) startFailureText(ctx context.Context, machine string, err erro
 	}
 	if code == "" {
 		if text := s.linkFailureText(ctx, machine, err); text != "" { // machine busy or link down (#7511)
+			return text
+		}
+		if text := startWordsText(s.lang(ctx), s.machineName(machine), launcher, err.Error()); text != "" {
 			return text
 		}
 		return err.Error()

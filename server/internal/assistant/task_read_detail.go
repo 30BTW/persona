@@ -42,6 +42,7 @@ type taskDetailRow struct {
 	ReopenedAt      *time.Time                     `json:"reopened_at,omitempty"`
 	SeenAt          *time.Time                     `json:"seen_at,omitempty"`
 	StartError      string                         `json:"start_error,omitempty"`
+	StartFailure    *taskStartFailure              `json:"start_failure,omitempty"`
 	RetryWith       []string                       `json:"retry_with,omitempty"`
 	Quiet           bool                           `json:"quiet"`
 	Agents          []TodoAgent                    `json:"agents"`
@@ -101,6 +102,10 @@ func (s *Service) readTaskDetail(w http.ResponseWriter, r *http.Request) {
 	result := taskDetails{
 		Task: taskDetailOf(t, ext), Rounds: nonNilSlice(history.Rounds), Results: history.Results, Recap: history.Recap,
 		Decisions: nonNilSlice(decisions), Criteria: taskCriteria(t.Todo),
+	}
+	if !ext {
+		// why its Agent did not start, by code, and what Retry can do (#24265): the task page's card
+		result.Task.StartFailure, result.Task.RetryWith = s.taskStartFailureOf(ctx, t.Todo)
 	}
 	if fullRole(r) {
 		if err := s.readTaskRecords(ctx, id, &result); err != nil {

@@ -1799,10 +1799,10 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
 	limit := 200
-	if code, _ := models.CodedStartRefusal(err); code != "" {
+	if code, _ := startRefusalCode(err); code != "" {
 		limit = proto.CodedStartErrorMax // the hub's sentence, whose remedy comes last (#1642): kept whole
 	}
-	reason := clip(oneLine(s.startFailureText(ctx, t.Machine, err)), limit)
+	reason := clip(oneLine(s.startFailureText(ctx, t.Machine, s.models().StartLauncher(ctx, t.Launcher), err)), limit)
 	if t.Queue != nil && !t.reconnectReplay {
 		// A queued start got past the gate and failed otherwise: its wait is over, and its card reads what happened
 		// next rather than "waiting" until the queue's bounds run out (#8092).
@@ -1810,7 +1810,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	}
 	// The new tab's shell waits on a question, or the agent's screen stopped, and the computer keeps the tab: a
 	// supervised task's start is remedied first, not failed yet (start_remedy.go, #2570).
-	code, args := models.CodedStartRefusal(err)
+	code, args := startRefusalCode(err)
 	// The launcher this start ran, when the refusal does not name it: a tier, a start-defaults policy or the agent.new
 	// binding may have chosen it, which the plan does not keep, and a retry on another launcher starts from it
 	// (ranLauncher, #10365).
