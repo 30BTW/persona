@@ -3374,10 +3374,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid]);
   // ✓ Done only for a turn that finished: one waiting on you, stopped or cut off by an error keeps its last words
   const done = !detached && turnDone(state, session, lastLine, tr.items);
-  // While the run's status bar shows, what moves the reader (the plan's pill, Jump to bottom) sits on its row, at its
-  // start: one row instead of a row of pills and a pill over the chat (the owner, 2026-12-02). Without the bar they stay
-  // as they were, so the dock never grows a row as the reader scrolls. The pills keep one wrapper either way, so a
-  // flyout pinned open on the plan's pill stays; a phone on its side keeps its own one-line layout.
+  // While the run's status bar shows, the plan's pill sits on its row, at its start: one row instead of a row of pills
+  // over the bar (the owner, 2026-12-02). Jump to bottom does not join it: it comes and goes as the reader scrolls, and
+  // on the row it moved the bar and cut its width each time (#24239); it floats over the chat's bottom, as without the
+  // bar. Without the bar the plan's pill stays as it was, so the dock never grows a row as the reader scrolls. The pills
+  // keep one wrapper either way, so a flyout pinned open on the plan's pill stays; a phone on its side keeps its own
+  // one-line layout.
   const [barShown, setBarShown] = useState(false);
   const inBarRow = barShown && !short;
   // centred on the row where there is room for them between two equal halves (from `sm` up, as the bar's Interrupt);
@@ -3414,15 +3416,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     ) : null),
     [session, hasQueue, showAmbientWait, draftKey, canCompose, short, assistant, persona.name, queueCandidates, optimisticQueue, queuedAccepted, queuedRemoving, queuedRemoved, cancelQueued, queuedWaitTasks, canStopForeground, interrupt, stopping, embedded, openBackgroundTask],
   );
-  // with the plan's pill showing, "Jump to bottom" goes beside it (over the chat, they hid each other); the pill keeps
-  // one wrapper either way, so a flyout pinned open on it stays when the reader scrolls
-  const jumpInDock = Boolean(planPill) || inBarRow;
+  // with the plan's pill showing and no status bar, "Jump to bottom" goes beside it (over the chat, they hid each other);
+  // beside the bar it floats, so the bar keeps its place and width (#24239). The plan's pill keeps one wrapper either
+  // way, so a flyout pinned open on it stays when the reader scrolls
+  const jumpInDock = Boolean(planPill) && !inBarRow;
   const jumpText = away || detached ? jumpLabel(newSince) : "";
   const inlineJump = useMemo(() => jumpText && <JumpPill label={jumpText} onClick={toEnd} inline />, [jumpText, toEnd]);
-  const pills = planPill || (inBarRow && inlineJump) ? (
+  const pills = planPill ? (
     <div className={cx("flex shrink-0 items-center gap-2", !inBarRow && "flex-1 justify-center")} data-plan-pills>
       {planPill}
-      {inlineJump}
+      {jumpInDock && inlineJump}
     </div>
   ) : null;
   // the header and the composer are memoized (a transcript push changes neither): what they get stays the same object

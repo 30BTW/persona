@@ -93,7 +93,7 @@ afterEach(() => {
 });
 
 describe("the plan's pill in the dock (#5156)", () => {
-  it("keeps a pinned flyout when Jump to bottom comes beside it and when the phone turns", async () => {
+  it("keeps a pinned flyout when Jump to bottom comes and when the phone turns", async () => {
     act(() => root.render(<ChatView mid="m" sid="s" onToggleSidebar={() => {}} />));
     await flush();
     const before = pill();
@@ -101,13 +101,15 @@ describe("the plan's pill in the dock (#5156)", () => {
     await act(async () => before!.click());
     expect(flyout()?.dataset.planFlyout).toBe("pinned");
 
-    // the reader scrolls up: "Jump to bottom" goes beside the pill
+    // the reader scrolls up: "Jump to bottom" shows, floating over the chat, not on the run's status bar's row with the
+    // pill (#24239)
     const sc = host.querySelector<HTMLElement>("[data-chat-scroll]")!;
     Object.defineProperty(sc, "scrollHeight", { configurable: true, value: 3000 });
     Object.defineProperty(sc, "clientHeight", { configurable: true, value: 500 });
     await act(async () => sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true })));
     await flush();
-    expect(host.querySelector("[data-plan-pills] [data-jump-pill]")).not.toBeNull();
+    expect(host.querySelector("[data-jump-pill]")).not.toBeNull();
+    expect(host.querySelector("[data-chat-dock] [data-jump-pill]")).toBeNull();
     expect(pill()).toBe(before);
     expect(flyout()?.dataset.planFlyout).toBe("pinned");
 
