@@ -145,7 +145,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     expect(host.querySelector(row)).toBeNull();
     expect(needs.textContent).toBe(needsLabel);
     expect(badge()).toBeNull();
-  });
+  }, 60_000); // the first test loads the sidebar's on-demand chunks cold (3–5 s here under load)
 
   it("sums only visible rows in the Persona chats header, excluding hidden directions, main plans, and folded recent rows", async () => {
     setRecentCount(5);

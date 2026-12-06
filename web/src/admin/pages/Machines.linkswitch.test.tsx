@@ -80,12 +80,11 @@ it("uses the Admin session for the advanced SSH test and refreshes only after ad
   });
   await act(async () => root.render(<Machines />));
   await flush();
-  expect(host.querySelector("details form")).toBeNull();
-  const details = host.querySelector("details")!;
-  await act(async () => {
-    details.open = true;
-    details.dispatchEvent(new Event("toggle"));
-  });
+  // The SSH setup folds with the shared Disclosure (#23412): its header button opens it and says whether it is open.
+  const details = host.querySelector<HTMLElement>("[data-ssh-setup]")!;
+  const header = details.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  expect(details.querySelector("form")).toBeNull();
+  await act(async () => header.click());
   await vi.waitFor(() => expect(details.querySelector("input")).not.toBeNull());
   const input = details.querySelector("input")!;
   const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -99,7 +98,7 @@ it("uses the Admin session for the advanced SSH test and refreshes only after ad
 
   await act(async () => button("通过 SSH 添加")[0]!.click());
   await flush();
-  expect(details.open).toBe(false);
+  expect(header.getAttribute("aria-expanded")).toBe("false");
   expect(host.textContent).toContain("build");
   const posts = calls.filter((c) => c.init.method === "POST");
   expect(posts.map(({ path, init }) => [path, JSON.parse(String(init.body))])).toEqual([
