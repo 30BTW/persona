@@ -1179,7 +1179,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		} else if _, set := params["effort"]; !set {
 			params["effort"] = ""
 		}
-		params["prompt"] = params["prompt"].(string) + "\n\n" + s.taskHandoff(sctx, am.ID, fit)
+		intent.Readonly = resolved.Capability == "readonly"
+		params["prompt"] = params["prompt"].(string) + "\n\n" + s.taskHandoff(sctx, am.ID, fit, &intent)
 		if note != "" {
 			note = " Note: " + note + "."
 		}

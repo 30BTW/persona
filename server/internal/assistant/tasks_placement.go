@@ -654,40 +654,59 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		prompt += "\n\n" + prompts.RenderWorkspaceRepositories(string(rows), answerLanguage(s.hello(ctx).Locale))
 	}
+	slim := t.Role != roleLeader && s.promptWorkerSlimOn(ctx)
+	current, ok := s.todoNow(t.TodoID)
+	investigation := t.MultiIssueReport || ok && current.Supervision != nil && current.Supervision.Investigation != nil
 	var rules []string
-	if current, ok := s.todoNow(t.TodoID); t.MultiIssueReport || ok && current.Supervision != nil && current.Supervision.Investigation != nil {
+	if investigation && !slim {
 		rules = append(rules, prompts.RenderTaskInvestigation())
 	}
 	if strings.TrimSpace(t.Context) != "" {
 		prompt += "\n\n" + t.Context
 	}
-	if t.Continues != "" {
+	if t.Continues != "" && !slim {
 		prompt += "\n\n" + prompts.RenderTaskContinuation(prompts.TaskContinuation{TodoID: t.Continues, Readonly: t.Readonly})
 	}
 	if t.Readonly {
 		prompt += "\n\n" + prompts.RenderReadonlyTaskConstraint(answerLanguage(s.hello(ctx).Locale))
 	}
-	if t.planFirst {
+	if t.planFirst && !slim {
 		prompt += "\n\n" + prompts.RenderPlanFirstTaskConstraint()
 	}
-	if len(t.DoneWhen) > 0 { // what the supervisor will check (supervise.go)
-		prompt += "\n\n" + prompts.RenderTaskDoneWhen(t.DoneWhen)
-	}
+	language := answerLanguage(s.hello(ctx).Locale)
 	var entry prompts.TaskHandoff // none verified: no to-do
 	if t.TodoID != "" {
 		entry = s.taskEntry(ctx, m.ID, fit)
-		rules = append(rules, prompts.RenderTaskHandoff(entry))
 	}
-	switch {
-	case t.Role == roleLeader: // what it may hand out, and how its workers reach it (task_leader.go)
-		// Through the terminal entry the handoff note above names, for an Agent without the Persona MCP (#12136).
-		rules = append(rules, prompts.RenderTaskLeader(prompts.TaskLeader{Terminal: entry.Terminal()}))
-	case t.Parent != "":
-		rules = append(rules, prompts.RenderTaskWorker())
+	if slim {
+		if len(t.DoneWhen) > 0 {
+			prompt += "\n\n" + prompts.RenderSlimTaskDoneWhen(workerPromptCriteria(t), language)
+		}
+		entry.Language = language
+		rules = append(rules, prompts.RenderSlimTaskHandoff(prompts.SlimTaskHandoff{
+			TaskHandoff: entry, HasTodo: t.TodoID != "", Readonly: t.Readonly, UnderLeader: t.Parent != "",
+			Continues: t.Continues, Investigation: investigation, PlanFirst: t.planFirst,
+		}))
+	} else {
+		if len(t.DoneWhen) > 0 { // what the supervisor will check (supervise.go)
+			prompt += "\n\n" + prompts.RenderTaskDoneWhen(t.DoneWhen)
+		}
+		if t.TodoID != "" {
+			rules = append(rules, prompts.RenderTaskHandoff(entry))
+		}
+		switch {
+		case t.Role == roleLeader: // the leader uses the same verified entry as the handoff note above
+			rules = append(rules, prompts.RenderTaskLeader(prompts.TaskLeader{Terminal: entry.Terminal()}))
+		case t.Parent != "":
+			rules = append(rules, prompts.RenderTaskWorker())
+		}
 	}
-	// Files for the user are named by path, never pasted into the reply (task_files.go, #10511). Always asked for,
-	// unlike the closeout form below, which depends on a switch.
-	rules = append(rules, prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale)))
+	// Keep the attachment syntax available even when the task does not explicitly ask for a file (#10511).
+	if slim {
+		rules = append(rules, slimWorkerTaskFiles(t, language))
+	} else {
+		rules = append(rules, prompts.RenderTaskFiles(language))
+	}
 	contract, _ := s.briefOfTodo(t.TodoID)
 	if t.Brief != nil {
 		contract = *t.Brief

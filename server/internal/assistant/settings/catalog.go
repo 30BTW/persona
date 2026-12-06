@@ -11,6 +11,8 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
+const PromptWorkerSlimKey = "assistant.prompt_worker_slim"
+
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
 func ManagerEntry(key string, actions []string) assistantwire.Setting {
 	entry, ok := managerCatalog()[key]
@@ -64,6 +66,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		"assistant.approval_plain_explain": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_plain_explain"),
 			About: "Off by default. When on, the Sorting model receives the tool name and arguments of hard-to-summarize Web approvals to explain their effects.",
+			Value: "true or false",
+		},
+		PromptWorkerSlimKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_worker_slim"),
+			About: "Off by default. When on, newly started task workers receive shorter instructions tailored to their assignment.",
 			Value: "true or false",
 		},
 		"assistant.start_requested_tasks": {

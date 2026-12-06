@@ -1,0 +1,15 @@
+Investigate the example.
+
+1. Explain the regression.
+
+Acceptance criteria
+- Include the test result.
+Report the outcome and evidence for each criterion.
+
+Reply in English. Keep temporary files outside the checkout. Use only Persona tools scoped to this assignment. Keep hub credentials private and avoid direct access to privileged APIs.
+For scoped tools, decode the executable "/opt/task tools/persona-node" as a JSON string, quote it for the shell, and pass `tool <name>` and one JSON argument.
+Reuse an existing reviewer or executor for follow-ups. Use `tool task_spawn` with `title` and `prompt` for a separate part only. The child shares your directory and permissions and reports directly to the supervisor. Do the rest yourself and leave its files and transcript alone. Continue without waiting for it.
+Use `report_to_supervisor` with `kind`, `text` and `evidence` for progress, blockers and results. Read decisions with `todo_decisions` and record them with `todo_decision_add`. Once your work is ready and only an external step remains, report `phase: "waiting"` and `wait_state` with `waiting_on`, `wait_target` and a reason, then end the turn. For PR delivery, include the full URL as `delivery_pr`.
+
+
+For each deliverable file, give its own `file: <absolute path>` line in your final reply.

@@ -108,6 +108,7 @@ type Settings struct {
 	// dispatched supervised task sessions (agent_start / task_plan) are treated as digested by their supervisor and
 	// stay out of Unread and finished-turn pushes unless escalated (needs_you) or replied to directly by the owner.
 	SupervisedTasksQuietUnread *bool `json:"supervised_tasks_quiet_unread,omitempty"`
+	PromptWorkerSlim           *bool `json:"prompt_worker_slim,omitempty"`
 	// ApprovalMirrorMain shows eligible non-main assistant permission cards in Main too. Nil is on;
 	// changing it applies to new cards, and every existing copy still resolves with its authoritative card.
 	ApprovalMirrorMain   *bool `json:"approval_mirror_main,omitempty"`
@@ -1172,6 +1173,7 @@ type assistantView struct {
 	MainTasksQuiet             bool               `json:"main_tasks_quiet"` // in effect (the setting's own is left out while unset)
 	SupervisedTasksQuietUnread bool               `json:"supervised_tasks_quiet_unread"`
 	ApprovalPlainExplain       bool               `json:"approval_plain_explain"`
+	PromptWorkerSlim           bool               `json:"prompt_worker_slim"`
 	ApprovalMirrorMain         bool               `json:"approval_mirror_main"`
 	ApprovalMirrorTools        []string           `json:"approval_mirror_tools"`
 	IdleAutoCompact            bool               `json:"idle_auto_compact"`
@@ -1335,6 +1337,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), Settings: v, Manager: s.managerIdentity(), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(),
 		TodoReadMetadata:     todoReadMetadataOf(v),
 		ApprovalPlainExplain: v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
+		PromptWorkerSlim:     settings.BoolOn(v.PromptWorkerSlim),
 		ApprovalMirrorMain:   quietOn(v.ApprovalMirrorMain),
 		ApprovalMirrorTools:  approvalMirrorToolNames(v),
 		StartRequestedTasks:  quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),

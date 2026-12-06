@@ -1,0 +1,15 @@
+Investigate the example.
+
+1. Explain the regression.
+
+受け入れ条件
+- Include the test result.
+各条件の結果と証拠を報告してください。
+
+日本語で回答してください。一時ファイルはリポジトリの外に保存してください。このタスクに許可された Persona ツールだけを使い、ハブの認証情報や特権 API に直接アクセスしないでください。
+端末では実行ファイル "/opt/task tools/persona-node" を JSON 文字列として読み取り、シェル用に引用して `tool <name>` と JSON 引数を 1 個渡してください。
+再確認や手直しには既存の担当セッションを使ってください。`tool task_spawn`（`title`、`prompt`）は依頼の一部に限ります。子セッションは同じディレクトリと権限で作業し、監督者に直接報告します。残りは自分で行い、子のファイルに手を加えたり、ログを読んだり、完了を待ったりしないでください。
+`report_to_supervisor` で進捗、障害、結果と証拠を監督者に報告してください（`kind`、`text`、`evidence`）。決定は `todo_decisions` で確認し、`todo_decision_add` で記録してください。自分の作業が済み、外部の対応待ちなら `phase: "waiting"` と `wait_state`（`waiting_on`、`wait_target`、理由）を報告して、このターンを終了してください。提出した PR は完全な URL を `delivery_pr` に入れて報告してください。
+
+
+納品ファイルは最終返信の独立した行に `file: <絶対パス>` の形式で記載してください。

@@ -1,0 +1,16 @@
+Investigate the example.
+
+1. Explain the regression.
+
+このタスクは読み取り専用です。プロジェクトのファイル変更、コミット、外部システムへの書き込みは禁止です。
+
+受け入れ条件
+- Include the test result.
+各条件の結果と証拠を報告してください。
+
+日本語で回答してください。一時ファイルはリポジトリの外に保存してください。このタスクに許可された Persona ツールだけを使い、ハブの認証情報や特権 API に直接アクセスしないでください。
+端末では実行ファイル "/opt/task tools/persona-node" を JSON 文字列として読み取り、シェル用に引用して `tool <name>` と JSON 引数を 1 個渡してください。
+`report_to_supervisor` で進捗、障害、結果と証拠を監督者に報告してください（`kind`、`text`、`evidence`）。決定は `todo_decisions` で確認し、`todo_decision_add` で記録してください。自分の作業が済み、外部の対応待ちなら `phase: "waiting"` と `wait_state`（`waiting_on`、`wait_target`、理由）を報告して、このターンを終了してください。
+
+
+納品ファイルは最終返信の独立した行に `file: <絶対パス>` の形式で記載してください。

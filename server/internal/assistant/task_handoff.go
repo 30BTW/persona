@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -13,8 +15,13 @@ import (
 
 // taskHandoff is rendered after placement and launcher fitting. An optional node.info read must never turn a
 // usable assignment into a failed or indefinitely waiting start merely because its handoff hint is unavailable.
-func (s *Service) taskHandoff(ctx context.Context, machine string, fit models.StartAgent) string {
-	return prompts.RenderTaskHandoff(s.taskEntry(ctx, machine, fit))
+func (s *Service) taskHandoff(ctx context.Context, machine string, fit models.StartAgent, task *PlanTask) string {
+	entry := s.taskEntry(ctx, machine, fit)
+	if !s.promptWorkerSlimOn(ctx) {
+		return prompts.RenderTaskHandoff(entry)
+	}
+	handoff := prompts.RenderSlimTaskHandoff(prompts.SlimTaskHandoff{TaskHandoff: entry, HasTodo: true, Readonly: task.Readonly})
+	return handoff + "\n\n" + slimWorkerTaskFiles(task, entry.Language)
 }
 
 // taskEntry is the verified way the fitted Agent reaches its own Persona tools: the MCP tools, the terminal entry
@@ -81,4 +88,41 @@ func (s *Service) nodeExecutable(ctx context.Context, machine string) string {
 	// Keep paths, including quotes and line breaks, as JSON data rather than constructing a shell command.
 	encoded, _ := json.Marshal(exe)
 	return string(encoded)
+}
+
+var workerChecklistMarker = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])[ \t]+`)
+
+// workerPromptCriteria removes exact checklist lines already supplied in the assignment. The supervisor keeps the full list.
+func workerPromptCriteria(t *PlanTask) []string {
+	seen := make(map[string]bool)
+	for _, body := range []string{t.Prompt, t.Context} {
+		for line := range strings.SplitSeq(body, "\n") {
+			seen[workerChecklistMarker.ReplaceAllString(strings.TrimSpace(line), "")] = true
+		}
+	}
+	var criteria []string
+	for _, criterion := range t.DoneWhen {
+		if !seen[strings.TrimSpace(criterion)] {
+			criteria = append(criteria, criterion)
+		}
+	}
+	return criteria
+}
+
+// A task can ask for a downloadable file in its text or criteria. Input attachments do not imply a file deliverable.
+var workerFileDelivery = regexp.MustCompile("(?im)" +
+	`(?:^|[ \x60])file:[ \t]*(?:<|/|[a-z]:[\\/])|` +
+	`\b(?:attach|deliver|export|provide|return|send)\b[^\n.!?]{0,64}\b(?:file|attachment|pdf|csv|xlsx|docx|zip|png|jpe?g|spreadsheet)s?\b|` +
+	`(?:交付|导出|发送|提供|附上)[^\n。！？]{0,24}(?:文件|附件|表格|压缩包|pdf|csv|xlsx|docx|zip|png)|` +
+	`(?:ファイル|pdf|csv|xlsx|docx|zip|png)[^\n。！？]{0,24}(?:提出|納品|添付|出力|送付|エクスポート)`)
+
+func slimWorkerTaskFiles(t *PlanTask, language string) string {
+	for _, texts := range [][]string{{t.Prompt, t.Goal, t.Context}, t.DoneWhen} {
+		for _, text := range texts {
+			if workerFileDelivery.MatchString(text) {
+				return prompts.RenderTaskFiles(language)
+			}
+		}
+	}
+	return prompts.RenderSlimTaskFiles(language)
 }

@@ -324,7 +324,18 @@ func RenderTaskWorker() string { return render("agents/task_worker", struct{}{})
 // should get is named by its absolute path, never pasted as text. It is always asked for, unlike the closeout form,
 // which depends on a switch. language is the user's language by its own name; empty keeps the original Chinese.
 func RenderTaskFiles(language string) string {
-	return render("agents/task_files", struct{ Language string }{language})
+	return renderTaskFiles(language, false)
+}
+
+func RenderSlimTaskFiles(language string) string {
+	return renderTaskFiles(language, true)
+}
+
+func renderTaskFiles(language string, slim bool) string {
+	return render("agents/task_files", struct {
+		Language string
+		Slim     bool
+	}{language, slim})
 }
 
 func RenderWorkspaceRepositories(rows, language string) string {
@@ -343,6 +354,18 @@ type TaskHandoff struct {
 func (h TaskHandoff) Terminal() bool { return !h.MCP && h.Executable != "" }
 
 func RenderTaskHandoff(h TaskHandoff) string { return render("agents/task_handoff", h) }
+
+type SlimTaskHandoff struct {
+	TaskHandoff
+	HasTodo       bool
+	Readonly      bool
+	UnderLeader   bool
+	Continues     string
+	Investigation bool
+	PlanFirst     bool
+}
+
+func RenderSlimTaskHandoff(h SlimTaskHandoff) string { return render("agents/task_handoff_slim", h) }
 
 // RenderWorkerSupervise is the supervision message a task leader's agent gets about its workers (agents/worker_supervise,
 // assistant/task_leader.go): what each task of its own needs, from the same entries a conversation's message lists.

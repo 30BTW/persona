@@ -498,7 +498,7 @@ func taskLeaderTestStart(t *testing.T, s *Service, f *fakeHub) string {
 // A task leader's note follows the entry its handoff note verified (#12136): a leader whose entry is the terminal one
 // (Codex, no Persona MCP) is told to run task_plan and task_review through it, beside the MCP names; a leader with the
 // Persona MCP gets the note it always got. Both in each caller language.
-func TestGoldenTaskLeaderEntries(t *testing.T) {
+func TestGoldenTaskHandoffLeaderEntries(t *testing.T) {
 	for _, entry := range []string{"terminal", "mcp"} {
 		for _, locale := range []string{"en", "zh-Hans", "ja"} {
 			t.Run(entry+"/"+locale, func(t *testing.T) {

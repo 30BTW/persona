@@ -1,0 +1,16 @@
+Investigate the example.
+
+1. Explain the regression.
+
+This task is read-only: do not change project files, commit, or write to external systems.
+
+Acceptance criteria
+- Include the test result.
+Report the outcome and evidence for each criterion.
+
+Reply in English. Keep temporary files outside the checkout. Use only Persona tools scoped to this assignment. Keep hub credentials private and avoid direct access to privileged APIs.
+For scoped tools, decode the executable "/opt/task tools/persona-node" as a JSON string, quote it for the shell, and pass `tool <name>` and one JSON argument.
+Use `report_to_supervisor` with `kind`, `text` and `evidence` for progress, blockers and results. Read decisions with `todo_decisions` and record them with `todo_decision_add`. Once your work is ready and only an external step remains, report `phase: "waiting"` and `wait_state` with `waiting_on`, `wait_target` and a reason, then end the turn.
+
+
+For each deliverable file, give its own `file: <absolute path>` line in your final reply.
