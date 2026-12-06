@@ -544,7 +544,8 @@ describe("ParkedTaskRows parent-child deduplication and folding", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const nested = host.querySelector<HTMLElement>('[data-parked-subtasks="parent-1"]')!;
     expect(nested).not.toBeNull();
-    expect(toggle.getAttribute("aria-controls")).toBe(nested.id);
+    // the toggle controls the shared fold's body, which holds the list (DisclosureBody, #24685)
+    expect(toggle.getAttribute("aria-controls")).toBe(nested.parentElement?.id);
     // Ordered deterministically by wait age (older first).
     expect([...nested.querySelectorAll("[data-parked-task-row]")].map((r) => r.getAttribute("data-parked-task-row")))
       .toEqual(["child-z-older", "child-a-newer"]);
@@ -560,10 +561,11 @@ describe("ParkedTaskRows parent-child deduplication and folding", () => {
     expect(nested.querySelector('[data-task-wait-info="child-a-newer"] [data-wait-wake]')?.textContent)
       .toContain("Recheck release gate");
 
-    // Collapse subtasks again.
+    // Collapse subtasks again: the shared fold glides shut and its list leaves the page once it has (its transitionend,
+    // or Collapse's fallback a moment later where jsdom fires none), as SidebarBoundedFold.test.tsx waits for it.
     await act(async () => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelector('[data-parked-subtasks="parent-1"]')).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector('[data-parked-subtasks="parent-1"]')).toBeNull(), { timeout: 5000 });
 
     // Verify zh-Hans and ja labels as well.
     await initI18n("zh-Hans");
