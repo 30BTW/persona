@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -884,154 +885,1131 @@ func TestHubTurnQuestionStillRoutesToMain(t *testing.T) {
 	answerOf(t, done)
 }
 
-// A routed internal card review wake is delivered as a supervision turn (never a user-facing @Persona notice):
-// it carries message_source.kind=supervision and hold_pushes=true, installs a supervision hold so the reviewer
-// can close quietly with supervision_finish(visibility="silent") without triggering a phone push, and leaves
-// explicit ask_escalate pushes and routing authority unchanged.
-func TestInternalCardReviewWakeIsSupervisionSilentAndNeverPushes(t *testing.T) {
-	e := newRouteEnvWith(t, nil, true, func(convs []proto.Session) {
-		convs[0].Agent = "claude"
-	})
-	fastDone(e.fleetTest)
-	ctx := t.Context()
-	now := time.Now().UTC()
-
-	ix := proto.Interaction{
-		ID: "ix_review_silent", MachineID: "mac", SessionID: "standalone-agent",
-		Kind: proto.IxPermission, ToolName: "Bash", Summary: "git status",
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-	}
+// handNonOwnerCard routes an internal card as a held supervision triage turn so the reviewer can
+// answer it and close silently with supervision_finish(visibility="silent"), allowing all clients
+// and transcript.CompletedSilentSupervisionRound to fold the round into Background activity.
+func TestHandNonOwnerCardHoldsSupervisionAndAllowsSilentFinish(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ix := askPermission("ix_nonowner_silent", "standalone-agent")
+	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
 	worker := proto.Session{SessionID: ix.SessionID, MachineID: ix.MachineID, Cwd: "/code/work", Status: proto.StatusBlocked}
 	e.sessions(ix.MachineID, worker)
 	e.f.setSessions(ix.MachineID, worker)
+
 	done := e.raise(ix)
 	sentText := e.noticeWith("conv1", "interaction_id="+ix.ID)
 	if !strings.Contains(sentText, `supervision_finish`) {
 		t.Fatalf("routed card wake missing silent-finish instruction:\n%s", sentText)
 	}
-
-	// Verify delivered RPC params: supervision message_source (not notice/Persona) and hold_pushes=true.
-	p := e.f.lastSend(t)
-	if p[holdPushesParam] != true {
-		t.Fatalf("hold_pushes = %v, want true", p[holdPushesParam])
+	send := e.f.lastSend(t)
+	if send[holdPushesParam] != true {
+		t.Fatalf("routed card send hold_pushes = %v, want true", send[holdPushesParam])
 	}
-	src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: sentText})
-	if src == nil || src.Kind != proto.SourceSupervision {
-		t.Fatalf("delivered message source = %+v, want supervision", src)
-	}
-	if in := prompts.ParseInjected(sentText); !prompts.IsRoutedCardInjected(in) || in.Level != "triage" {
-		t.Fatalf("ParseInjected = %+v, want triage internal card review", in)
+	src, _ := send["message_source"].(map[string]any)
+	if src["kind"] != proto.SourceSupervision {
+		t.Fatalf("routed card message_source = %+v, want kind=%q", src, proto.SourceSupervision)
 	}
 	if !e.s.supervising("conv1") {
-		t.Fatal("routed card wake did not install a supervision hold on conv1")
+		t.Fatal("handNonOwnerCard did not install an active supervisionHold on conv1")
 	}
 
-	// Reviewer answers the card and closes quietly with supervision_finish(visibility="silent").
 	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{
-		"machine": "mac", "session_id": ix.SessionID, "interaction_id": ix.ID,
+		"machine": ix.MachineID, "session_id": ix.SessionID, "interaction_id": ix.ID,
 		"allow": true, "reason": "read-only git status",
 	}); err != nil {
 		t.Fatalf("interaction_answer failed: %v", err)
 	}
 	if got := answerOf(t, done); got.Allow == nil || !*got.Allow || got.AnsweredBy != proto.AnsweredByAssistant {
-		t.Fatalf("unexpected resolution: %+v", got)
+		t.Fatalf("resolution = %+v, want allow by assistant", got)
 	}
-	receipt, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
-		"visibility": "silent", "summary": "Allowed read-only git status.",
+
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent",
+		"summary":    "Approved read-only git status check.",
 	})
-	if err != nil || !strings.Contains(receipt, `"visibility":"silent"`) {
-		t.Fatalf("supervision_finish failed: %q, %v", receipt, err)
+	if err != nil {
+		t.Fatalf("supervision_finish(silent) rejected on routed card turn: %v", err)
+	}
+	var receipt map[string]string
+	if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
+		t.Fatalf("decode supervision_finish receipt: %v", err)
+	}
+	if receipt["visibility"] != "silent" || receipt["level"] != "triage" {
+		t.Fatalf("supervision_finish receipt = %+v, want visibility=silent level=triage", receipt)
 	}
 
-	// Verify CompletedSilentSupervisionRound recognizes the completed internal review round.
-	roundItems := []proto.Item{
+	// Verify server-side folding and Injected classification agree on the exact transcript turn.
+	round := []proto.Item{
 		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: sentText},
-		{ID: "t1", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "call_finish", ToolName: "mcp__persona__supervision_finish"},
-		{ID: "r1", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "call_finish", Text: receipt},
+		{ID: "tu1", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "call-1", ToolName: "mcp__persona__supervision_finish"},
+		{ID: "tr1", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "call-1", Text: raw},
+		{ID: "td1", Seq: 4, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: "u1"}},
 	}
-	if !transcript.CompletedSilentSupervisionRound(roundItems) {
-		t.Fatal("CompletedSilentSupervisionRound = false, want true for silent internal card review")
+	if !transcript.CompletedSilentSupervisionRound(round) {
+		t.Fatalf("CompletedSilentSupervisionRound = false for routed card silent turn, text=%q", sentText)
 	}
-
-	// Finishing the reviewer's turn normally must NOT trigger a NotifyDone phone push, even with reply text.
-	work := proto.Session{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Agent: "claude", Status: proto.StatusWorking, UpdatedAt: time.Now()}
-	e.sessions("server", work)
-	e.f.setSessions("server", work)
-	finished := work
-	finished.Status, finished.LastText = proto.StatusDone, "Allowed the command."
-	e.sessions("server", finished)
-	e.f.setSessions("server", finished)
-	if pushes := e.fleetTest.pushesOf(assistantwire.NotifyDone, 1, 250*time.Millisecond); len(pushes) != 0 {
-		t.Fatalf("internal card review turn triggered NotifyDone push: %+v", pushes)
+	if in := prompts.ParseInjected(sentText); in == nil || in.State != "supervise" || in.Level != "triage" {
+		t.Fatalf("ParseInjected(sentText) = %+v, want state=supervise level=triage", in)
 	}
 	if n := e.pushesOf(ix.ID); n != 0 {
-		t.Fatalf("internal card review pushed card %d times, want 0", n)
+		t.Fatalf("silently approved card pushed %d times", n)
 	}
-	_ = ctx
 }
 
-// Explicit ask_escalate from an internal card review turn still hands the card to the user and pushes it
-// according to escalation rules, while the internal review turn itself does not send a duplicate NotifyDone push.
-func TestInternalCardReviewExplicitEscalateStillPushesCard(t *testing.T) {
-	e := newRouteEnvWith(t, nil, true, func(convs []proto.Session) {
-		convs[0].Agent = "claude"
-	})
-	fastDone(e.fleetTest)
-	now := time.Now().UTC()
+// Escalating a routed non-owner card to the owner promotes the supervision hold so a subsequent
+// supervision_finish(visibility="silent") cannot swallow the escalation turn, while visibility="user" still succeeds.
+func TestHandNonOwnerCardEscalationPromotesHoldAndBlocksSilentFinish(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ix := askPermission("ix_nonowner_escalate", "standalone-agent")
+	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
+	worker := proto.Session{SessionID: ix.SessionID, MachineID: ix.MachineID, Cwd: "/code/work", Status: proto.StatusBlocked}
+	e.sessions(ix.MachineID, worker)
+	e.f.setSessions(ix.MachineID, worker)
 
-	ix := proto.Interaction{
-		ID: "ix_review_escalate", MachineID: "mac", SessionID: "standalone-agent",
-		Kind: proto.IxPermission, ToolName: "Bash", Summary: "terraform apply",
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-	}
 	done := e.raise(ix)
 	e.noticeWith("conv1", "interaction_id="+ix.ID)
-	if e.pushesOf(ix.ID) != 0 {
-		t.Fatal("routed card pushed before explicit escalation")
+	if !e.s.supervising("conv1") {
+		t.Fatal("handNonOwnerCard did not install supervisionHold")
 	}
 
-	// Non-reviewer cannot answer or escalate the card.
-	if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{
-		"machine": "mac", "session_id": ix.SessionID, "interaction_id": ix.ID,
-		"allow": true, "reason": "wrong reviewer",
-	}); err == nil {
-		t.Fatal("non-reviewer was allowed to answer routed card")
-	}
-
-	// Reviewer explicitly escalates to the user with why_owner="irreversible".
 	if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{
-		"interaction_id": ix.ID, "why_owner": "irreversible",
-		"reason": "Modifies production infrastructure.", "recommend": "Confirm target workspace first.",
+		"interaction_id": ix.ID,
+		"reason":         "Need owner confirmation before proceeding",
+		"recommend":      "Deny unless intended",
+		"why_owner":      "irreversible",
 	}); err != nil {
 		t.Fatalf("ask_escalate failed: %v", err)
 	}
-	waitFor(t, "escalated card pushed to user", func() bool { return e.pushesOf(ix.ID) == 1 })
-	if shown := e.lastShown(ix.ID); shown.Delegating || shown.Delegate == nil {
-		t.Fatalf("escalated card not handed to owner: %+v", shown)
+	waitFor(t, "escalated card pushed to owner", func() bool { return e.pushesOf(ix.ID) == 1 })
+	if e.lastShown(ix.ID).Delegating {
+		t.Fatal("escalated card still marked delegating")
 	}
 
-	// Reviewer finishes the internal review turn silently; no NotifyDone push fires.
 	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
-		"visibility": "silent", "summary": "Escalated terraform apply to owner.",
-	}); err != nil {
-		t.Fatalf("supervision_finish after ask_escalate failed: %v", err)
+		"visibility": "silent",
+		"summary":    "Should not hide an escalated turn.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) succeeded after ask_escalate promoted the turn")
 	}
-	work := proto.Session{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Agent: "claude", Status: proto.StatusWorking, UpdatedAt: time.Now()}
-	e.sessions("server", work)
-	e.f.setSessions("server", work)
-	finished := work
-	finished.Status, finished.LastText = proto.StatusDone, "Escalated."
-	e.sessions("server", finished)
-	e.f.setSessions("server", finished)
-	if pushes := e.fleetTest.pushesOf(assistantwire.NotifyDone, 1, 250*time.Millisecond); len(pushes) != 0 {
-		t.Fatalf("escalated card review turn triggered NotifyDone push: %+v", pushes)
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "user",
+		"summary":    "Escalated to owner for confirmation.",
+	})
+	if err != nil {
+		t.Fatalf("supervision_finish(user) failed after ask_escalate: %v", err)
+	}
+	if !strings.Contains(raw, `"visibility":"user"`) {
+		t.Fatalf("unexpected user finish receipt: %s", raw)
+	}
+
+	allow := false
+	if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+}
+
+// A definitive send refusal while delivering a routed non-owner card releases its supervision hold.
+func TestHandNonOwnerCardSendFailureReleasesHold(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	e.f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+		return nil, &rpc.Error{Code: "session_not_found", Message: "gone"}
+	})
+	ix := askPermission("ix_nonowner_fail", "standalone-agent")
+	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
+	done := e.raise(ix)
+	waitFor(t, "send attempted and failed", func() bool { return e.f.callCount() > 0 })
+	waitFor(t, "failed routed card relay retired", func() bool { return len(queuedRelays(e.s, "conv1")) == 0 })
+	if e.s.supervising("conv1") {
+		t.Fatal("supervisionHold leaked after definitive send failure")
+	}
+	allow := false
+	if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+}
+
+// An in-doubt timeout during routed card delivery defers the hold to pendingHolds and lets
+// supervision_finish(visibility="silent") recover it once the transcript confirms the exact relay.
+func TestHandNonOwnerCardInDoubtDefersHoldAndRecoversOnSilentFinish(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ix := askPermission("ix_nonowner_doubt", "standalone-agent")
+	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
+	now := time.Now().UTC()
+	e.s.fleet.mu.Lock()
+	e.s.fleet.interactions[ix.ID] = &pending{
+		ix: ix,
+		route: &askRoute{
+			machine:         "server",
+			ladder:          []string{"conv1"},
+			routedAt:        now,
+			since:           now,
+			held:            now,
+			standaloneUntil: now.Add(time.Hour),
+		},
+	}
+	e.s.fleet.mu.Unlock()
+	msg := routedCardRelay(ix, cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+	onceID := relayMsgID("conv1", msg)
+	landedText := prompts.RelayMessageText(msg.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, onceID)
+
+	e.f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+		return nil, context.DeadlineExceeded
+	})
+	e.f.omitSentItems = true
+	if err := e.s.tryDirectRelay(context.Background(), "server", "conv1", &msg); err == nil {
+		t.Fatal("expected in-doubt send error")
+	}
+	if e.s.supervising("conv1") {
+		t.Fatal("in-doubt routed card send kept active hold instead of deferring to pendingHolds")
+	}
+
+	// Simulate the message actually landing in the transcript; supervision_finish must verify and recover it.
+	e.f.setItems(proto.Item{ID: "u_doubt", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedText})
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent",
+		"summary":    "Recovered deferred hold after in-doubt routed card delivery.",
+	})
+	if err != nil {
+		t.Fatalf("supervision_finish(silent) failed to recover deferred hold: %v", err)
+	}
+	if !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("unexpected receipt: %s", raw)
+	}
+}
+
+// When the node or logical segment accepts a routed card send with queued=true while a prior
+// turn is still running, the hold is deferred to pendingHolds (preserving any active prior hold),
+// survives the prior turn's endSupervisionTurn, and recovers cleanly once the queued card lands.
+func TestHandNonOwnerCardQueuedDefersHoldAndRecoversAfterPriorTurnEnds(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+
+	// Prior turn A is already running and promoted Visible=true.
+	priorLease, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-prior-a"})
+	if err != nil {
+		t.Fatalf("install prior hold: %v", err)
+	}
+	if err := e.s.promoteSupervision("conv1"); err != nil {
+		t.Fatalf("promote prior hold: %v", err)
+	}
+
+	ix := askPermission("ix_nonowner_queued", "standalone-agent")
+	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
+	now := time.Now().UTC()
+	e.s.fleet.mu.Lock()
+	e.s.fleet.interactions[ix.ID] = &pending{
+		ix: ix,
+		route: &askRoute{
+			machine:         "server",
+			ladder:          []string{"conv1"},
+			routedAt:        now,
+			since:           now,
+			held:            now,
+			standaloneUntil: now.Add(time.Hour),
+		},
+	}
+	e.s.fleet.mu.Unlock()
+	msg := routedCardRelay(ix, cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+	onceID := relayMsgID("conv1", msg)
+	landedText := prompts.RelayMessageText(msg.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, onceID)
+
+	if _, err := e.s.queueRelayDurable("conv1", msg); err != nil {
+		t.Fatalf("queueRelayDurable: %v", err)
+	}
+	e.f.omitSentItems = true
+	e.f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+		return map[string]any{"session_id": "conv1", "queued": true}, nil
+	})
+
+	head := queuedRelays(e.s, "conv1")[0]
+	updated, wait, err := e.s.tryQueuedRelayText(ctx, "server", "conv1", &head, head)
+	if err != nil || wait <= 0 || !updated.DeliveryQueued {
+		t.Fatalf("tryQueuedRelayText(queued=true) = (queued=%v, wait=%v, err=%v), want DeliveryQueued=true wait>0 err=nil", updated.DeliveryQueued, wait, err)
+	}
+
+	// Prior turn A's promoted hold must remain intact and active while turn A finishes.
+	e.s.supervise.mu.Lock()
+	activeHold := e.s.supervise.holds["conv1"]
+	pendingQueued, hasPending := e.s.supervise.pendingHolds["conv1"][onceID]
+	e.s.supervise.mu.Unlock()
+	if activeHold.At != priorLease.at || !activeHold.Visible {
+		t.Fatalf("prior active hold corrupted after queued card send: got %+v, want At=%v Visible=true", activeHold, priorLease.at)
+	}
+	if !hasPending || !pendingQueued.queued || pendingQueued.hold.Visible {
+		t.Fatalf("queued card pending hold = (%+v, ok=%v), want queued=true Visible=false", pendingQueued, hasPending)
+	}
+
+	// Prior turn A ends: endSupervisionTurn clears turn A's hold but must preserve turn B's queued pending hold.
+	e.s.endSupervisionTurn(ctx, "conv1", time.Now().UTC().Add(time.Second), false)
+	if e.s.supervising("conv1") {
+		t.Fatal("prior turn hold still active after endSupervisionTurn")
+	}
+	// While transcript still shows a non-matching user turn, supervision_finish(silent) must be rejected.
+	e.f.setItems(proto.Item{ID: "u_other", Seq: 1, Role: "user", Kind: proto.KindText, Text: "normal user turn"})
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Should not match unrelated turn.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) accepted on unrelated turn before queued card landed")
+	}
+
+	// Now queued card B lands in the transcript; supervision_finish(silent) verifies its exact relayID and succeeds.
+	e.f.setItems(proto.Item{ID: "u_queued", Seq: 2, Role: "user", Kind: proto.KindText, Text: landedText})
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Queued card review finished silently.",
+	})
+	if err != nil {
+		t.Fatalf("supervision_finish(silent) failed after queued card landed: %v", err)
+	}
+	if !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("unexpected receipt: %s", raw)
+	}
+}
+
+// CAS rollback and concurrent overlap tests verify that:
+// 1. A failed overlapping send restores the prior active hold (including Visible=true) instead of deleting it.
+// 2. A late rollback from an older send never clears a newer send's hold.
+// 3. An Interject or overlapping holdPushesForLease preserves Visible=true and unrelated pendingHolds.
+func TestSupervisionHoldCASRollbackAndConcurrentOverlap(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+
+	// Seed an unrelated queued pending hold for another relay.
+	leaseQueued, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-queued-other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.deferSupervisionHoldLease("conv1", leaseQueued, true)
+
+	// Turn A starts and is promoted (e.g. ask_escalate / notify_user).
+	leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-turn-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.promoteSupervision("conv1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concurrent/interject send B installs leaseB while A is active: Visible=true and unrelated pendingHold must survive.
+	leaseB, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-turn-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.supervise.mu.Lock()
+	holdDuringB := e.s.supervise.holds["conv1"]
+	_, otherPendingAlive := e.s.supervise.pendingHolds["conv1"]["relay-queued-other"]
+	e.s.supervise.mu.Unlock()
+	if !holdDuringB.Visible {
+		t.Fatal("overlapping holdPushesForLease erased prior turn's Visible=true")
+	}
+	if !otherPendingAlive {
+		t.Fatal("overlapping holdPushesForLease erased unrelated pendingHold")
+	}
+
+	// Send B fails (e.g. CodeConversationBusy) -> CAS rollback restores A with Visible=true intact.
+	if err := e.s.rollbackSupervisionHold(ctx, "conv1", leaseB); err != nil {
+		t.Fatal(err)
+	}
+	e.s.supervise.mu.Lock()
+	afterRollbackB := e.s.supervise.holds["conv1"]
+	e.s.supervise.mu.Unlock()
+	if afterRollbackB.At != leaseA.at || !afterRollbackB.Visible {
+		t.Fatalf("rollback of B did not restore A: got %+v, want At=%v Visible=true", afterRollbackB, leaseA.at)
+	}
+
+	// Turn C supersedes A; a stale late rollback of A must NOT delete C's hold.
+	leaseC, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-turn-c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.rollbackSupervisionHold(ctx, "conv1", leaseA); err != nil {
+		t.Fatal(err)
+	}
+	e.s.supervise.mu.Lock()
+	afterStaleRollbackA := e.s.supervise.holds["conv1"]
+	e.s.supervise.mu.Unlock()
+	if afterStaleRollbackA.At != leaseC.at {
+		t.Fatalf("stale rollback of A clobbered newer hold C: got %+v, want At=%v", afterStaleRollbackA, leaseC.at)
+	}
+}
+
+// A custody-chain IxPlan card (cardAgentPlan) delivered via relayChainCard must be treated as a
+// held supervision turn (SourceSupervision + hold_pushes=true + p.route.delivered=true across
+// both initial rung and climbed rungs) and allow supervision_finish(visibility="silent").
+func TestRelayChainCardAgentPlanHoldsSupervisionAndAllowsSilentFinish(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	e.s.recordSubagentLink("mac", "by-lead", "server", "lead1", proto.SubagentOriginDispatch)
+	now := time.Now().UTC()
+	ix := proto.Interaction{
+		ID: "ix_chain_plan", MachineID: "mac", SessionID: "by-lead",
+		Kind: proto.IxPlan, ToolName: "ExitPlanMode", Summary: "Proceed with refactor plan",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	p := pendingCard(e.s, ix)
+	if !e.s.routeOnChain(ix) {
+		t.Fatal("dispatched agent IxPlan card did not route on custody chain")
+	}
+	e.noticeWith("lead1", "interaction_id="+ix.ID)
+	waitFor(t, "chain IxPlan card delivered to lead1", func() bool {
+		e.s.fleet.mu.Lock()
+		defer e.s.fleet.mu.Unlock()
+		return p.route != nil && p.route.delivered
+	})
+	if send := e.f.lastSend(t); send[holdPushesParam] != true {
+		t.Fatalf("relayChainCard IxPlan hold_pushes = %v, want true", send[holdPushesParam])
+	}
+	if !e.s.supervising("lead1") {
+		t.Fatal("relayChainCard IxPlan did not install active supervisionHold on lead1")
+	}
+
+	// Climb rung 0 (lead1) -> rung 1 (conv1) where held != routedAt, and confirm delivered + hold on conv1.
+	e.s.askTick(now.Add(askHoldFor + time.Minute))
+	e.noticeWith("conv1", "interaction_id="+ix.ID)
+	waitFor(t, "climbed chain IxPlan card delivered to conv1", func() bool {
+		e.s.fleet.mu.Lock()
+		defer e.s.fleet.mu.Unlock()
+		return p.route != nil && p.route.at() == "conv1" && p.route.delivered
+	})
+	if !e.s.supervising("conv1") {
+		t.Fatal("climbed relayChainCard IxPlan did not install active supervisionHold on conv1")
+	}
+
+	// Verify card_wake_retry built from this IxPlan relay parses as supervision injected metadata.
+	msg := routedCardRelay(ix, cardAgentPlan, now, prompts.RoutedCard{Language: "zh-Hans"})
+	if !msg.standalonePermission() || !msg.holdsSupervisionTurn() {
+		t.Fatal("cardAgentPlan relayMsg not recognized by standalonePermission / holdsSupervisionTurn")
+	}
+	retryBody := prompts.RenderCardWakeRetry(prompts.CardWakeRetry{Language: "zh-Hans", Original: msg.Text})
+	retryWire := prompts.RelayMessageText(retryBody, msg.source(), "relay-plan-retry")
+	if in := prompts.ParseInjected(retryWire); in == nil || in.State != "supervise" || in.Level != "triage" || in.Title != cardAgentPlan {
+		t.Fatalf("ParseInjected(card_wake_retry IxPlan) = %+v, want state=supervise title=%q", in, cardAgentPlan)
+	}
+
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent",
+		"summary":    "Reviewed dispatched agent plan silently.",
+	})
+	if err != nil {
+		t.Fatalf("supervision_finish(silent) failed on custody-chain IxPlan card: %v", err)
+	}
+	if !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("unexpected receipt: %s", raw)
+	}
+}
+
+// Interleaved queued defers (A installs, B installs, A defers first with Queued=true, then B defers
+// with Queued=true) must keep both A and B in pendingHolds without resurrecting A as a ghost active hold,
+// and promoting while A runs must not falsely promote future queued card B.
+func TestSupervisionHoldInterleavedQueuedDeferPreservesBothPendingWithoutResurrectingActive(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	msgA := routedCardRelay(askPermission("ix_interleave_a", "agent-a"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+	msgB := routedCardRelay(askPermission("ix_interleave_b", "agent-b"), cardAgentPermission, now.Add(time.Second), prompts.RoutedCard{Language: "zh-Hans"})
+	relayA := relayMsgID("conv1", msgA)
+	relayB := relayMsgID("conv1", msgB)
+
+	leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayA})
+	if err != nil {
+		t.Fatalf("install leaseA: %v", err)
+	}
+	leaseB, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayB})
+	if err != nil {
+		t.Fatalf("install leaseB: %v", err)
+	}
+
+	// A returns Queued=true FIRST while B is still active.
+	e.s.deferSupervisionHoldLease("conv1", leaseA, true)
+	e.s.supervise.mu.Lock()
+	holdAfterDeferA := e.s.supervise.holds["conv1"]
+	_, hasPendingA := e.s.supervise.pendingHolds["conv1"][relayA]
+	e.s.supervise.mu.Unlock()
+	if !hasPendingA {
+		t.Fatal("A was dropped instead of being recorded in pendingHolds when B was newer active")
+	}
+	if holdAfterDeferA.At != leaseB.at {
+		t.Fatalf("active hold after deferring A = %+v, want B's lease At=%v", holdAfterDeferA, leaseB.at)
+	}
+
+	// B returns Queued=true SECOND: active hold must become empty (A must NOT be resurrected) and both A & B stay pending.
+	e.s.deferSupervisionHoldLease("conv1", leaseB, true)
+	e.s.supervise.mu.Lock()
+	activeAfterBoth, stillActive := e.s.supervise.holds["conv1"]
+	pendingA, okA := e.s.supervise.pendingHolds["conv1"][relayA]
+	pendingB, okB := e.s.supervise.pendingHolds["conv1"][relayB]
+	e.s.supervise.mu.Unlock()
+	if stillActive && activeAfterBoth.active(time.Now()) {
+		t.Fatalf("deferring B resurrected ghost active hold: %+v", activeAfterBoth)
+	}
+	if !okA || !okB || !pendingA.queued || !pendingB.queued {
+		t.Fatalf("expected both A and B queued in pendingHolds: A=(%+v,%v) B=(%+v,%v)", pendingA, okA, pendingB, okB)
+	}
+
+	// Turn A starts and calls promoteSupervision (e.g. ask_escalate): ONLY A is promoted; future queued B stays unpromoted.
+	landedA := prompts.RelayMessageText(msgA.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayA)
+	landedB := prompts.RelayMessageText(msgB.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayB)
+	e.f.setItems(proto.Item{ID: "u_a", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedA})
+	if err := e.s.promoteSupervision("conv1"); err != nil {
+		t.Fatalf("promoteSupervision on A: %v", err)
+	}
+	e.s.supervise.mu.Lock()
+	promA := e.s.supervise.pendingHolds["conv1"][relayA]
+	promB := e.s.supervise.pendingHolds["conv1"][relayB]
+	e.s.supervise.mu.Unlock()
+	if !promA.hold.Visible {
+		t.Fatal("promoteSupervision did not promote currently running queued relay A")
+	}
+	if promB.hold.Visible {
+		t.Fatal("promoteSupervision falsely promoted unrelated future queued relay B")
+	}
+	// Silent finish on promoted A must be rejected; once A ends and B lands, silent finish on B succeeds.
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Should not hide promoted A.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) succeeded on promoted queued relay A")
+	}
+	e.s.endSupervisionTurn(ctx, "conv1", time.Now().UTC().Add(time.Second), false)
+	e.f.setItems(proto.Item{ID: "u_b", Seq: 2, Role: "user", Kind: proto.KindText, Text: landedB})
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Queued relay B finished silently.",
+	})
+	if err != nil {
+		t.Fatalf("supervision_finish(silent) failed on queued relay B: %v", err)
+	}
+	if !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("unexpected receipt for B: %s", raw)
+	}
+}
+
+// If a live turn promotes the hold (e.g. ask_escalate / notify_user) while a send RPC is in flight,
+// rolling back that RPC on a non-busy error must NEVER delete the Visible=true promotion.
+func TestSupervisionHoldRollbackPreservesInFlightPromotion(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+
+	lease, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-prom-err"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.promoteSupervision("conv1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.rollbackSupervisionHold(ctx, "conv1", lease); err != nil {
+		t.Fatal(err)
+	}
+	e.s.supervise.mu.Lock()
+	cur := e.s.supervise.holds["conv1"]
+	e.s.supervise.mu.Unlock()
+	if !cur.active(time.Now()) || !cur.Visible {
+		t.Fatalf("rollback erased in-flight promoted hold: %+v", cur)
+	}
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Must stay blocked after promotion.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) succeeded after promoted hold rollback")
+	}
+}
+
+// During toolSupervisionFinish's unlocked transcript read for pending hold recovery, a concurrent
+// delivery that installs/promotes a new active hold must never be overwritten or deleted.
+func TestSupervisionFinishPendingRecoveryDoesNotOverwriteConcurrentHold(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	msgOld := routedCardRelay(askPermission("ix_old_pend", "agent-old"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+	relayOld := relayMsgID("conv1", msgOld)
+	landedOld := prompts.RelayMessageText(msgOld.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayOld)
+
+	leaseOld, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayOld})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.deferSupervisionHoldLease("conv1", leaseOld, true)
+
+	// Intercept right after DeviceSessionItems returns landedOld (via fakeHub's unlocked
+	// readHooks.after, still inside toolSupervisionFinish's unlocked window) to simulate a
+	// concurrent turn taking over the conversation and installing/promoting a new active hold.
+	e.f.setItems(proto.Item{ID: "u_old", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedOld})
+	var leaseConcurrent supervisionHoldLease
+	var injectErr error
+	e.f.readHooks.after = func(read int) {
+		if read != 1 {
+			return
+		}
+		e.f.setItems(proto.Item{ID: "u_concurrent", Seq: 2, Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText("concurrent supervision turn", &proto.MessageSource{Kind: proto.SourceSupervision})})
+		leaseConcurrent, injectErr = e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-concurrent"})
+		if injectErr != nil {
+			return
+		}
+		injectErr = e.s.promoteSupervision("conv1")
+	}
+
+	_, finishErr := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Stale silent finish racing concurrent promoted hold.",
+	})
+	if injectErr != nil {
+		t.Fatalf("inject concurrent promoted hold: %v", injectErr)
+	}
+	if finishErr == nil {
+		t.Fatal("supervision_finish(silent) overwrote concurrent promoted hold installed during transcript read")
+	}
+	e.s.supervise.mu.Lock()
+	cur := e.s.supervise.holds["conv1"]
+	e.s.supervise.mu.Unlock()
+	if cur.At != leaseConcurrent.at || !cur.Visible {
+		t.Fatalf("concurrent hold corrupted after pending recovery race: got %+v, want At=%v Visible=true", cur, leaseConcurrent.at)
+	}
+}
+
+// When queued relay A is already running in the transcript while a newer dispatch B has
+// installed an in-flight active lease (RPC not yet returned), promoteSupervision must
+// attribute the promotion to running relay A in pendingHolds rather than in-flight B:
+// A's supervision_finish(silent) must be rejected both before and after B defers with
+// Queued=true, while B stays unpromoted and can still finish silently on its own turn.
+func TestSupervisionPromoteActiveAndPendingCoexistTargetsRunningRelay(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	msgA := routedCardRelay(askPermission("ix_coexist_a", "agent-a"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+	msgB := routedCardRelay(askPermission("ix_coexist_b", "agent-b"), cardAgentPermission, now.Add(time.Second), prompts.RoutedCard{Language: "zh-Hans"})
+	relayA := relayMsgID("conv1", msgA)
+	relayB := relayMsgID("conv1", msgB)
+	landedA := prompts.RelayMessageText(msgA.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayA)
+	landedB := prompts.RelayMessageText(msgB.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayB)
+
+	// 1. A returned Queued=true earlier and now resides in pendingHolds; A begins executing.
+	leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayA})
+	if err != nil {
+		t.Fatalf("install leaseA: %v", err)
+	}
+	e.s.deferSupervisionHoldLease("conv1", leaseA, true)
+	e.f.setItems(proto.Item{ID: "u_coexist_a", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedA})
+
+	// 2. While A is running, B installs an in-flight active lease (RPC has not returned yet).
+	leaseB, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayB})
+	if err != nil {
+		t.Fatalf("install leaseB: %v", err)
+	}
+
+	// 3. Running A calls notify_user / ask_escalate -> promoteSupervision must promote A, NOT B.
+	if err := e.s.promoteSupervision("conv1"); err != nil {
+		t.Fatalf("promoteSupervision while B in flight: %v", err)
+	}
+	e.s.supervise.mu.Lock()
+	promA := e.s.supervise.pendingHolds["conv1"][relayA]
+	activeB := e.s.supervise.activeHolds["conv1"][leaseB.at]
+	e.s.supervise.mu.Unlock()
+	if !promA.hold.Visible {
+		t.Fatal("promoteSupervision failed to promote running queued relay A while B had an active lease")
+	}
+	if activeB.Visible {
+		t.Fatal("promoteSupervision falsely promoted unrelated in-flight lease B")
+	}
+	// Even while B is still in flight, A must NOT be allowed to silent-finish.
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Must reject promoted A while B is still in flight.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) succeeded for promoted A while B was in flight")
+	}
+
+	// 4. B's RPC returns Queued=true and defers into pendingHolds; A remains promoted and B stays unpromoted.
+	e.s.deferSupervisionHoldLease("conv1", leaseB, true)
+	e.s.supervise.mu.Lock()
+	promAAfter := e.s.supervise.pendingHolds["conv1"][relayA]
+	pendingB := e.s.supervise.pendingHolds["conv1"][relayB]
+	e.s.supervise.mu.Unlock()
+	if !promAAfter.hold.Visible {
+		t.Fatal("A lost Visible promotion after B deferred")
+	}
+	if pendingB.hold.Visible {
+		t.Fatal("queued future relay B inherited Visible promotion")
+	}
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Must reject promoted A after B deferred.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) succeeded for promoted A after B deferred")
+	}
+
+	// 5. A finishes and B lands in transcript -> B can still finish silently.
+	e.s.endSupervisionTurn(ctx, "conv1", time.Now().UTC().Add(time.Second), false)
+	e.f.setItems(proto.Item{ID: "u_coexist_b", Seq: 2, Role: "user", Kind: proto.KindText, Text: landedB})
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Future queued relay B finished silently.",
+	})
+	if err != nil {
+		t.Fatalf("supervision_finish(silent) failed on unpromoted queued relay B: %v", err)
+	}
+	if !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("unexpected receipt for B: %s", raw)
+	}
+}
+
+// When activeHolds (unpromoted B) and pendingHolds (A) coexist and DeviceSessionItems
+// fails/times out (currentSupervisionRelayID returns ""), promotion must fail-visible
+// (promoting both A and B) and supervision_finish(silent) must fail-closed whenever any
+// coexisting unexpired pending hold is already promoted.
+func TestSupervisionCoexistRelayLookupFailureFailsVisibleAndClosed(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	t.Run("promote fails visible on transcript lookup error", func(t *testing.T) {
+		e := newRouteEnv(t, nil, true)
+		msgA := routedCardRelay(askPermission("ix_failvis_a", "agent-a"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+		msgB := routedCardRelay(askPermission("ix_failvis_b", "agent-b"), cardAgentPermission, now.Add(time.Second), prompts.RoutedCard{Language: "zh-Hans"})
+		relayA := relayMsgID("conv1", msgA)
+		relayB := relayMsgID("conv1", msgB)
+
+		leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayA})
+		if err != nil {
+			t.Fatalf("install leaseA: %v", err)
+		}
+		e.s.deferSupervisionHoldLease("conv1", leaseA, true)
+
+		leaseB, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayB})
+		if err != nil {
+			t.Fatalf("install leaseB: %v", err)
+		}
+
+		// Force DeviceSessionItems failure so currentSupervisionRelayID fails.
+		e.f.mu.Lock()
+		e.f.itemsFail = 1
+		e.f.mu.Unlock()
+
+		if err := e.s.promoteSupervision("conv1"); err != nil {
+			t.Fatalf("promoteSupervision on lookup error: %v", err)
+		}
+		e.s.supervise.mu.Lock()
+		promA := e.s.supervise.pendingHolds["conv1"][relayA]
+		promB := e.s.supervise.activeHolds["conv1"][leaseB.at]
+		agg := e.s.supervise.holds["conv1"]
+		e.s.supervise.mu.Unlock()
+		if !promA.hold.Visible || !promB.Visible || !agg.Visible {
+			t.Fatalf("expected conservative fail-visible promotion for both A and B: pendingA=%+v activeB=%+v agg=%+v", promA, promB, agg)
+		}
+	})
+
+	t.Run("silent finish fails closed when promoted pending A coexists with unpromoted active B on lookup error", func(t *testing.T) {
+		e := newRouteEnv(t, nil, true)
+		msgA := routedCardRelay(askPermission("ix_failcls_a", "agent-a"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+		msgB := routedCardRelay(askPermission("ix_failcls_b", "agent-b"), cardAgentPermission, now.Add(time.Second), prompts.RoutedCard{Language: "zh-Hans"})
+		relayA := relayMsgID("conv1", msgA)
+		relayB := relayMsgID("conv1", msgB)
+		landedA := prompts.RelayMessageText(msgA.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayA)
+
+		leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayA})
+		if err != nil {
+			t.Fatalf("install leaseA: %v", err)
+		}
+		e.s.deferSupervisionHoldLease("conv1", leaseA, true)
+		e.f.setItems(proto.Item{ID: "u_failcls_a", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedA})
+
+		// Promote running queued A first (Visible=true), then install unpromoted in-flight active B.
+		if err := e.s.promoteSupervision("conv1"); err != nil {
+			t.Fatalf("promoteSupervision A: %v", err)
+		}
+		leaseB, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayB})
+		if err != nil {
+			t.Fatalf("install leaseB: %v", err)
+		}
+		e.s.supervise.mu.Lock()
+		if !e.s.supervise.pendingHolds["conv1"][relayA].hold.Visible || e.s.supervise.activeHolds["conv1"][leaseB.at].Visible {
+			e.s.supervise.mu.Unlock()
+			t.Fatal("precondition failed: want pending A Visible=true and active B Visible=false")
+		}
+		e.s.supervise.mu.Unlock()
+
+		// Force DeviceSessionItems failure during toolSupervisionFinish(silent).
+		e.f.mu.Lock()
+		e.f.itemsFail = 1
+		e.f.mu.Unlock()
+
+		if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+			"visibility": "silent", "summary": "Must fail closed when transcript lookup fails.",
+		}); err == nil {
+			t.Fatal("supervision_finish(silent) succeeded via unpromoted B while promoted pending A coexisted and transcript lookup failed")
+		}
+	})
+}
+
+// When an owner queues competing input while a routed non-owner card review is running,
+// conversation-wide push suppression releases immediately (#22931) while the exact running
+// routed card relay can still finish silently until the owner's input enters the transcript.
+func TestHandNonOwnerCardQueuedOwnerInputKeepsSilentFinishUntilOwnerTurnLands(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	ix := askPermission("ix_nonowner_user_spoke", "standalone-agent")
+	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
+	worker := proto.Session{SessionID: ix.SessionID, MachineID: ix.MachineID, Cwd: "/code/work", Status: proto.StatusBlocked}
+	e.sessions(ix.MachineID, worker)
+	e.f.setSessions(ix.MachineID, worker)
+
+	done := e.raise(ix)
+	sentText := e.noticeWith("conv1", "interaction_id="+ix.ID)
+	e.f.mu.Lock()
+	delete(e.f.sentItems, "conv1")
+	e.f.items = []proto.Item{{ID: "u_routed", Seq: 1, Role: "user", Kind: proto.KindText, Text: sentText}}
+	e.f.mu.Unlock()
+
+	e.s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
+	if e.s.supervising("conv1") {
+		t.Fatal("UserSpoke did not release conversation-wide push hold on routed card turn")
+	}
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Finished routed card silently while owner input waited.",
+	}); err != nil {
+		t.Fatalf("supervision_finish(silent) failed on running routed card after UserSpoke: %v", err)
+	}
+
+	// Once the owner's input lands in the transcript, silent finish must be rejected.
+	e.f.setItems(
+		proto.Item{ID: "u_routed", Seq: 1, Role: "user", Kind: proto.KindText, Text: sentText},
+		proto.Item{ID: "u_owner", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Show my latest status."},
+	)
+	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent", "summary": "Must not hide owner turn.",
+	}); err == nil {
+		t.Fatal("supervision_finish(silent) allowed hiding owner turn after routed card")
 	}
 
 	allow := true
 	if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
 		t.Fatal(err)
 	}
-	if got := answerOf(t, done); !got.UserAllowed() {
-		t.Fatalf("owner could not answer escalated card: %+v", got)
+	answerOf(t, done)
+}
+
+// Blocker 1 regression: rolling back a later failed supervision dispatch B (non-busy error)
+// must remove ONLY B's lease and never delete an earlier still-active unpromoted lease A.
+func TestSupervisionHoldRollbackPreservesEarlierActiveUnpromotedLease(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+
+	// Lease A is active and unpromoted (still executing on conv1).
+	leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: "relay-active-a"})
+	if err != nil {
+		t.Fatalf("install leaseA: %v", err)
 	}
+
+	// Later dispatch B fails definitively with a non-busy error -> sendRelay rolls back B only.
+	e.f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+		return nil, &rpc.Error{Code: "session_not_found", Message: "transient failure on B"}
+	})
+	if err := e.s.deliverRelay(ctx, "server", "conv1", relayMsg{Tool: superviseTool, Text: "Later dispatch B", At: time.Now().UTC()}); err == nil {
+		t.Fatal("expected dispatch B to fail")
+	}
+
+	e.s.supervise.mu.Lock()
+	leases := e.s.supervise.activeHolds["conv1"]
+	_, hasA := leases[leaseA.at]
+	leaseCount := len(leases)
+	e.s.supervise.mu.Unlock()
+	if !hasA || leaseCount != 1 {
+		t.Fatalf("activeHolds after rolling back B = %+v (len=%d), want only leaseA at %v", leases, leaseCount, leaseA.at)
+	}
+	if !e.s.supervising("conv1") {
+		t.Fatal("rolling back failed dispatch B lost push suppression for active lease A")
+	}
+	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent",
+		"summary":    "Earlier active lease A still eligible for silent finish.",
+	})
+	if err != nil || !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("supervision_finish(silent) for active lease A = (%q, %v), want silent success", raw, err)
+	}
+}
+
+// Blocker 2 regression: when active and pending holds coexist (even when BOTH are unpromoted),
+// supervision_finish(silent) must fail closed on RPC error, partial transcript page, empty relay ID,
+// or mismatched relay ID — never falling back to the aggregate active hold.
+func TestSupervisionFinishCoexistFailClosedOnUncertainOrMismatchedTranscript(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	for _, tc := range []string{"rpc_error", "partial_page", "empty_id", "mismatched_relay_id"} {
+		t.Run(tc, func(t *testing.T) {
+			e := newRouteEnv(t, nil, true)
+			msgA := routedCardRelay(askPermission("ix_fc_a_"+tc, "agent-a"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+			msgB := routedCardRelay(askPermission("ix_fc_b_"+tc, "agent-b"), cardAgentPermission, now.Add(time.Second), prompts.RoutedCard{Language: "zh-Hans"})
+			relayA := relayMsgID("conv1", msgA)
+			relayB := relayMsgID("conv1", msgB)
+			landedA := prompts.RelayMessageText(msgA.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayA)
+
+			// Both pending A and active B are UNPROMOTED (Visible=false).
+			leaseA, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayA})
+			if err != nil {
+				t.Fatalf("install leaseA: %v", err)
+			}
+			e.s.deferSupervisionHoldLease("conv1", leaseA, true)
+			if _, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayB}); err != nil {
+				t.Fatalf("install leaseB: %v", err)
+			}
+
+			switch tc {
+			case "rpc_error":
+				e.f.mu.Lock()
+				e.f.itemsFail = 1
+				e.f.mu.Unlock()
+			case "partial_page":
+				e.f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
+					return map[string]any{
+						"items":   []proto.Item{{ID: "u_p", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedA}},
+						"partial": true,
+					}, nil
+				})
+			case "empty_id":
+				e.f.setItems(proto.Item{ID: "u_owner", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Owner spoke in the meantime."})
+			case "mismatched_relay_id":
+				other := prompts.RelayMessageText(msgA.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-unrelated-9999")
+				e.f.setItems(proto.Item{ID: "u_other", Seq: 1, Role: "user", Kind: proto.KindText, Text: other})
+			}
+
+			if raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+				"visibility": "silent",
+				"summary":    "Must fail closed when transcript identity cannot be verified.",
+			}); err == nil {
+				t.Fatalf("%s: supervision_finish(silent) succeeded via fallback aggregate hold: %s", tc, raw)
+			}
+		})
+	}
+}
+
+// Blocker 3 regression: when lease A has PushReleased=true (owner UserSpoke) and a concurrent
+// un-released lease B is installed before owner input lands (no pending holds, so aggregate
+// b.holds[key].PushReleased is false), toolSupervisionFinish must still inspect the live
+// transcript and reject silent finish once the owner's input lands.
+func TestSupervisionFinishMultiLeasePartialPushReleasedChecksTranscript(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	msgA := routedCardRelay(askPermission("ix_pr_a", "agent-a"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+	msgB := routedCardRelay(askPermission("ix_pr_b", "agent-b"), cardAgentPermission, now.Add(time.Second), prompts.RoutedCard{Language: "zh-Hans"})
+	relayA := relayMsgID("conv1", msgA)
+	relayB := relayMsgID("conv1", msgB)
+	landedA := prompts.RelayMessageText(msgA.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayA)
+
+	// 1. Lease A starts, then owner speaks -> A.PushReleased becomes true.
+	if _, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayA}); err != nil {
+		t.Fatalf("install leaseA: %v", err)
+	}
+	e.s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
+
+	// 2. Before owner input lands, concurrent un-released lease B is installed (no pendingHolds).
+	if _, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayB}); err != nil {
+		t.Fatalf("install leaseB: %v", err)
+	}
+	e.s.supervise.mu.Lock()
+	agg := e.s.supervise.holds["conv1"]
+	e.s.supervise.mu.Unlock()
+	if agg.PushReleased {
+		t.Fatalf("precondition failed: expected aggregate PushReleased=false while un-released B is active, got %+v", agg)
+	}
+
+	// 3. While transcript still shows relayA, silent finish for relayA is permitted.
+	e.f.setItems(proto.Item{ID: "u_a", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedA})
+	if raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent",
+		"summary":    "Relay A finished before owner input landed.",
+	}); err != nil || !strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("supervision_finish(silent) on live relayA = (%q, %v), want silent success", raw, err)
+	}
+
+	// 4. Once owner input lands in the transcript, silent finish MUST be rejected despite aggregate PushReleased=false.
+	e.f.setItems(
+		proto.Item{ID: "u_a", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedA},
+		proto.Item{ID: "u_owner", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Owner follow-up message."},
+	)
+	if raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+		"visibility": "silent",
+		"summary":    "Must not hide owner turn via aggregate PushReleased=false.",
+	}); err == nil {
+		t.Fatalf("supervision_finish(silent) hid owner turn because aggregate PushReleased was false: %s", raw)
+	}
+}
+
+// Blocker 4 regression: deferSupervisionHoldLease must never resurrect a lease already cleared
+// from activeHolds (e.g. by clearSupervisionHold while dispatch was in flight), and when deferring
+// a live lease it must preserve concurrent Visible=true and PushReleased=true transitions.
+func TestSupervisionHoldDeferNeverResurrectsClearedLeaseAndPreservesLiveState(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	t.Run("cleared before late queued defer", func(t *testing.T) {
+		e := newRouteEnv(t, nil, true)
+		msg := routedCardRelay(askPermission("ix_clear_defer", "agent-c"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+		relayID := relayMsgID("conv1", msg)
+		lease, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayID})
+		if err != nil {
+			t.Fatalf("install lease: %v", err)
+		}
+		if _, err := e.s.clearSupervisionHold(ctx, "conv1", time.Now().UTC().Add(time.Second)); err != nil {
+			t.Fatalf("clearSupervisionHold: %v", err)
+		}
+		// Late Queued=true response arrives after lease was already cleared -> must NOT resurrect pendingHolds.
+		e.s.deferSupervisionHoldLease("conv1", lease, true)
+		e.s.supervise.mu.Lock()
+		_, resurrected := e.s.supervise.pendingHolds["conv1"][relayID]
+		e.s.supervise.mu.Unlock()
+		if resurrected {
+			t.Fatal("late deferSupervisionHoldLease resurrected a cleared lease into pendingHolds")
+		}
+	})
+
+	t.Run("live promote and release preserved across queued defer", func(t *testing.T) {
+		e := newRouteEnv(t, nil, true)
+		msg := routedCardRelay(askPermission("ix_live_defer", "agent-d"), cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
+		relayID := relayMsgID("conv1", msg)
+		landed := prompts.RelayMessageText(msg.Text, &proto.MessageSource{Kind: proto.SourceSupervision}, relayID)
+
+		lease, err := e.s.holdPushesForLease(ctx, "conv1", supervisionHold{Machine: "server", RelayID: relayID})
+		if err != nil {
+			t.Fatalf("install lease: %v", err)
+		}
+		if err := e.s.promoteSupervision("conv1"); err != nil {
+			t.Fatalf("promoteSupervision: %v", err)
+		}
+		if err := e.s.releasePushes(ctx, "conv1"); err != nil {
+			t.Fatalf("releasePushes: %v", err)
+		}
+		e.s.deferSupervisionHoldLease("conv1", lease, true)
+
+		e.s.supervise.mu.Lock()
+		pending, ok := e.s.supervise.pendingHolds["conv1"][relayID]
+		e.s.supervise.mu.Unlock()
+		if !ok || !pending.hold.Visible || !pending.hold.PushReleased {
+			t.Fatalf("deferred pending hold = (%+v, ok=%v), want Visible=true PushReleased=true", pending, ok)
+		}
+		e.f.setItems(proto.Item{ID: "u_live", Seq: 1, Role: "user", Kind: proto.KindText, Text: landed})
+		if raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
+			"visibility": "silent",
+			"summary":    "Must reject silent finish after concurrent promote before defer.",
+		}); err == nil {
+			t.Fatalf("supervision_finish(silent) succeeded after promoted lease was deferred: %s", raw)
+		}
+		if e.s.supervising("conv1") {
+			t.Fatal("deferred PushReleased lease re-enabled conversation-wide push hold")
+		}
+	})
+}
+
+// Space-chain ask_escalate without why_owner routes through climbTaskAsks, keeping the escalation
+// internal to the custody chain without promoting the supervision hold or preventing silent folding;
+// escalating with why_owner hands the card to the owner, promotes the hold, and stays user-visible.
+func TestSpaceChainTaskAskEscalateStaysInternalAndFoldable(t *testing.T) {
+	t.Run("internal_space_chain_climb_stays_silent", func(t *testing.T) {
+		s := custodyWorld(t)
+		ctx := context.Background()
+		ix := chainPermission("ix_space_climb", "by-writing")
+		p := pendingCard(s, ix)
+		if !s.routeAsk(ix) {
+			t.Fatal("task card was not routed to space supervisor")
+		}
+		if _, err := s.holdPushesForLease(ctx, "writing", supervisionHold{Machine: "server", RelayID: "relay-space-climb"}); err != nil {
+			t.Fatalf("install supervision hold: %v", err)
+		}
+
+		escOut, err := runJSON(t, s, "writing", "ask_escalate", map[string]any{
+			"todo_id": "todo_w",
+			"reason":  "Needs space lead input before allowing.",
+		})
+		if err != nil {
+			t.Fatalf("space-chain ask_escalate failed: %v", err)
+		}
+		var escDoc struct {
+			Background bool   `json:"background"`
+			Message    string `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(escOut), &escDoc); err != nil || !escDoc.Background || !strings.Contains(escDoc.Message, "the owner is not asked") {
+			t.Fatalf("space-chain ask_escalate output = %q, want structured background climb result", escOut)
+		}
+		if at, _, _, told, _ := chainState(s, p); at != "lead" || told {
+			t.Fatalf("card state after space-chain climb: at=%q told=%v, want at=lead told=false", at, told)
+		}
+
+		finishOut, err := runJSON(t, s, "writing", "supervision_finish", map[string]any{
+			"visibility": "silent",
+			"summary":    "Climbed card up to space lead.",
+		})
+		if err != nil {
+			t.Fatalf("supervision_finish(silent) rejected after internal space-chain climb: %v", err)
+		}
+
+		input := proto.Item{
+			ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText,
+			Text: prompts.RelayMessageText("Supervise task todo_w", &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-space-climb"),
+		}
+		round := []proto.Item{
+			input,
+			{ID: "tu_esc", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "esc", ToolName: "mcp__persona__ask_escalate"},
+			{ID: "tr_esc", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "esc", Text: escOut},
+			{ID: "tu_fin", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "fin", ToolName: "mcp__persona__supervision_finish"},
+			{ID: "tr_fin", Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "fin", Text: finishOut},
+		}
+		if transcript.HasUserVisibleAction(round) {
+			t.Fatalf("HasUserVisibleAction = true for internal space-chain climb, want false (escOut=%q)", escOut)
+		}
+		if !transcript.CompletedSilentSupervisionRound(round) {
+			t.Fatalf("CompletedSilentSupervisionRound = false for internal space-chain climb, want true (escOut=%q)", escOut)
+		}
+	})
+
+	t.Run("owner_escalation_with_why_owner_stays_visible", func(t *testing.T) {
+		s := custodyWorld(t)
+		ctx := context.Background()
+		ix := chainPermission("ix_space_owner", "by-writing")
+		p := pendingCard(s, ix)
+		if !s.routeAsk(ix) {
+			t.Fatal("task card was not routed to space supervisor")
+		}
+		if _, err := s.holdPushesForLease(ctx, "writing", supervisionHold{Machine: "server", RelayID: "relay-space-owner"}); err != nil {
+			t.Fatalf("install supervision hold: %v", err)
+		}
+
+		escOut, err := runJSON(t, s, "writing", "ask_escalate", map[string]any{
+			"todo_id":   "todo_w",
+			"why_owner": "only_owner_knows",
+			"reason":    "Requires owner choice.",
+			"recommend": "Approve.",
+		})
+		if err != nil {
+			t.Fatalf("owner ask_escalate failed: %v", err)
+		}
+		if _, _, _, told, _ := chainState(s, p); !told {
+			t.Fatal("owner ask_escalate did not hand card to owner")
+		}
+		if _, err := runJSON(t, s, "writing", "supervision_finish", map[string]any{
+			"visibility": "silent",
+			"summary":    "Should not silence owner escalation.",
+		}); err == nil {
+			t.Fatal("supervision_finish(silent) succeeded after owner ask_escalate")
+		}
+		if _, err := runJSON(t, s, "writing", "supervision_finish", map[string]any{
+			"visibility": "user",
+			"summary":    "Escalated to owner.",
+		}); err != nil {
+			t.Fatalf("supervision_finish(user) failed after owner ask_escalate: %v", err)
+		}
+
+		input := proto.Item{
+			ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText,
+			Text: prompts.RelayMessageText("Supervise task todo_w", &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-space-owner"),
+		}
+		round := []proto.Item{
+			input,
+			{ID: "tu_esc", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "esc", ToolName: "mcp__persona__ask_escalate"},
+			{ID: "tr_esc", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "esc", Text: escOut},
+			{ID: "tu_fin", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "fin", ToolName: "mcp__persona__supervision_finish"},
+			{ID: "tr_fin", Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "fin", Text: `{"visibility":"silent","summary":"ignored"}`},
+		}
+		if !transcript.HasUserVisibleAction(round) {
+			t.Fatalf("HasUserVisibleAction = false for owner ask_escalate, want true (escOut=%q)", escOut)
+		}
+		if transcript.CompletedSilentSupervisionRound(round) {
+			t.Fatalf("CompletedSilentSupervisionRound = true for owner ask_escalate, want false (escOut=%q)", escOut)
+		}
+	})
 }

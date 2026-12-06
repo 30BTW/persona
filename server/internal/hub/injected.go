@@ -17,6 +17,7 @@ import (
 func (h *Hub) withInjected(items []proto.Item) []proto.Item {
 	for i := range items {
 		it := &items[i]
+		explicitSupervisionSource := it.Source != nil && it.Source.Kind == proto.SourceSupervision
 		it.Source = prompts.ItemSource(*it)
 		if it.Source != nil && it.Source.Kind == proto.SourceScheduledTask {
 			continue // already classified by the runtime; its visible instructions are not a Persona envelope
@@ -30,16 +31,25 @@ func (h *Hub) withInjected(items []proto.Item) []proto.Item {
 		if in == nil || logicalRelay && !logicalSupervision && !prompts.IsApprovalResult(in) {
 			continue
 		}
+		if prompts.IsRoutedCardInjected(in) {
+			// Routed-card review classification cannot be self-attested from historical
+			// text alone: require a non-self-attesting server/runtime delivery credential.
+			relayID := prompts.RelayMessageID(it.Text)
+			trustedDelivery := explicitSupervisionSource ||
+				(logicalSupervision && relayID != "" && it.ClientMsgID == proto.SegmentOnceIDPrefix+relayID)
+			if !trustedDelivery {
+				if !explicitSupervisionSource {
+					it.Source = nil
+				}
+				continue
+			}
+		}
 		if in.Kind == proto.InjectedTaskNotice {
 			in.TodoID = h.taskByTitle(in.Title)
 		}
 		in.Line = injectedLine(h.userLang(), in)
 		it.Injected = in
-		if in.Kind == proto.InjectedSystem && in.State == "supervise" && it.Source != nil && it.Source.Kind == proto.SourceNotice {
-			it.Source = &proto.MessageSource{Kind: proto.SourceSupervision}
-		} else {
-			it.Source = prompts.ItemSource(*it)
-		}
+		it.Source = prompts.ItemSource(*it)
 	}
 	return items
 }

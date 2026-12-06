@@ -1234,6 +1234,12 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	for _, ix := range rung {
 		s.recordAskEscalation(ix, self, t.ID, recommend, esc)
 	}
+	if err := s.promoteSupervision(self); err != nil {
+		s.logf("ask_escalate: promote supervision hold for %s failed: %v; releasing hold fail-open", short(self), err)
+		if relErr := s.releasePushes(ctx, self); relErr != nil {
+			s.logf("ask_escalate: fail-open release hold for %s also failed: %v", short(self), relErr)
+		}
+	}
 	if !main {
 		// The main conversation knows the user was asked, and what this leader recommends: it does not ask again.
 		cfg := s.settings(ctx)
@@ -1292,6 +1298,12 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 	s.retireRoutedCardWakes(ctx, self, id, route)
 	s.tellRungAsks([]proto.Interaction{ix}, true, nil, esc)
 	s.recordAskEscalation(ix, self, "", d.Recommend, esc)
+	if err := s.promoteSupervision(self); err != nil {
+		s.logf("ask_escalate: promote supervision hold for %s failed: %v; releasing hold fail-open", short(self), err)
+		if relErr := s.releasePushes(ctx, self); relErr != nil {
+			s.logf("ask_escalate: fail-open release hold for %s also failed: %v", short(self), relErr)
+		}
+	}
 	if esc.held {
 		return "The card is in the user's Needs you list and briefing without a push, with your reason and recommendation.", nil
 	}

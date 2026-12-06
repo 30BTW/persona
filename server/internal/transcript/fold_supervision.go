@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 
@@ -14,6 +15,14 @@ import (
 const agyRFC3339Pattern = `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})`
 
 var agyToolResultHeaderRe = lazyre.New(`^(?:Created At: ` + agyRFC3339Pattern + `\r?\nCompleted At: ` + agyRFC3339Pattern + `(?:\r?\n|$))+`)
+
+// legacyStandaloneChainEscalateRe matches pre-JSON escalateChainAskLocked results persisted in
+// historical transcripts (exact single-line format with a non-empty target conversation ID).
+var legacyStandaloneChainEscalateRe = lazyre.New(`^The card went one level up its custody chain, to [^\s.]+\.$`)
+
+// legacySpaceChainEscalateRe matches pre-JSON climbTaskAsks tool results persisted in
+// historical transcripts (exact fixed format with non-empty task and target IDs).
+var legacySpaceChainEscalateRe = lazyre.New(`^[1-9]\d* card\(s\) of task [^\s,]+ went one level up, to [^\s,]+, with your reason; the owner is not asked\. Tell the main conversation how it ends with conversation_send when that matters\.$`)
 
 // StripToolResultTimestampHeaders removes one or more leading Antigravity
 // Created At / Completed At RFC3339 wrapper header pairs (and an immediately
@@ -106,7 +115,7 @@ func promotedSupervisionRound(items []proto.Item, uses map[string]proto.Item) bo
 	return false
 }
 
-var supervisionTools = []string{"notify_user", "ask_user", "supervision_finish", "task_review"}
+var supervisionTools = []string{"notify_user", "ask_user", "supervision_finish", "task_review", "ask_escalate"}
 
 // IsSupervisionToolName reports whether name is one of Persona's supervision tools
 // whose arguments or results affect supervision round visibility classification.
@@ -141,6 +150,75 @@ func silentSupervisionFinish(toolName string, result proto.Item) bool {
 		supervisionFinishVisibility(result) == "silent"
 }
 
+// internalAskEscalateResult reports whether a successful ask_escalate tool result stayed
+// inside an internal custody chain (either standalone chain climb or space-chain task climb)
+// without contacting the owner. New results carry a strict structured JSON object with
+// {"background":true} (and optional string "message", rejecting any extra/error/duplicate keys
+// or trailing tokens); historical plain-text custody-chain results remain recognized only when
+// matching the exact full legacy format. Any unrecognized, mixed, or owner-bound result returns
+// false (fail-closed, staying user-visible).
+func internalAskEscalateResult(result proto.Item) bool {
+	raw := StripToolResultTimestampHeaders(result.Text)
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return parseInternalAskEscalateJSON(trimmed)
+	}
+	return legacyStandaloneChainEscalateRe.MatchString(raw) || legacySpaceChainEscalateRe.MatchString(raw)
+}
+
+func parseInternalAskEscalateJSON(body string) bool {
+	dec := json.NewDecoder(strings.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return false
+	}
+	seen := make(map[string]bool, 2)
+	backgroundOK := false
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := keyTok.(string)
+		if !ok || seen[key] {
+			return false
+		}
+		seen[key] = true
+		valTok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		switch key {
+		case "background":
+			b, ok := valTok.(bool)
+			if !ok || !b {
+				return false
+			}
+			backgroundOK = true
+		case "message":
+			if _, ok := valTok.(string); !ok {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return false
+	}
+	return backgroundOK
+}
+
 // supervisionUserAction keeps successful explicit user actions visible even when
 // their tool calls and results are replaced by a server-side work fold.
 func supervisionUserAction(run []proto.Item, uses map[string]proto.Item) bool {
@@ -155,6 +233,11 @@ func supervisionUserAction(run []proto.Item, uses map[string]proto.Item) bool {
 		switch supervisionToolName(use.ToolName) {
 		case "notify_user", "ask_user":
 			return true
+		case "ask_escalate":
+			// Escalating up an internal custody chain stays internal; escalating to the owner is user-visible.
+			if !internalAskEscalateResult(result) {
+				return true
+			}
 		case "supervision_finish":
 			if supervisionFinishVisibility(result) == "user" {
 				return true

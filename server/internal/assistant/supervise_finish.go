@@ -19,60 +19,191 @@ func (s *Service) promoteSupervision(self string) error {
 	key := s.supervisionHoldKey(ctx, self)
 	b := &s.supervise
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if err := s.loadSupervisionHoldsLocked(ctx); err != nil {
+		b.mu.Unlock()
 		return err
 	}
+	now := time.Now()
+	// Whenever any active pending hold exists (even if another in-flight dispatch has
+	// installed an active lease concurrently), check the transcript's currently running
+	// relay ID outside the lock so promotion targets the executing turn and never
+	// misattributes promotion to an unrelated in-flight or future queued card.
+	var pendingMachine string
+	for _, p := range b.pendingHolds[key] {
+		if p.hold.active(now) && p.hold.Machine != "" {
+			pendingMachine = p.hold.Machine
+			break
+		}
+	}
+	if pendingMachine != "" {
+		b.mu.Unlock()
+		matchedRelayID, readOK := s.currentSupervisionRelayID(ctx, pendingMachine, self)
+		if !readOK {
+			matchedRelayID = ""
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if err := s.loadSupervisionHoldsLocked(ctx); err != nil {
+			return err
+		}
+		return s.promoteSupervisionLockedForRelay(ctx, key, matchedRelayID)
+	}
+	defer b.mu.Unlock()
 	return s.promoteSupervisionLocked(ctx, key)
 }
 
 func (s *Service) promoteSupervisionLocked(ctx context.Context, key string) error {
+	return s.promoteSupervisionLockedForRelay(ctx, key, "")
+}
+
+func (s *Service) promoteSupervisionLockedForRelay(ctx context.Context, key, matchedRelayID string) error {
 	b := &s.supervise
 	now := time.Now()
+	s.ensureActiveHoldsHydratedLocked(key, now)
+	// First: if the currently running transcript relay matches an active pending hold,
+	// promote that exact pending hold (and any co-active lease for the same RelayID)
+	// without falsely promoting unrelated in-flight active leases.
+	if matchedRelayID != "" {
+		if byRelay := b.pendingHolds[key]; len(byRelay) > 0 {
+			if pending, ok := byRelay[matchedRelayID]; ok && pending.hold.active(now) {
+				pending.hold.Visible = true
+				byRelay[matchedRelayID] = pending
+				synced := false
+				for at, entry := range b.activeHolds[key] {
+					if entry.active(now) && entry.RelayID == matchedRelayID && !entry.Visible {
+						entry.Visible = true
+						b.activeHolds[key][at] = entry
+						synced = true
+					}
+				}
+				if synced {
+					s.syncActiveHoldLocked(key, now)
+				}
+				if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
+					return err
+				}
+				return s.markStalledHandledLocked(ctx, pending.hold.Stalled, now)
+			}
+		}
+	}
 	if hold := b.holds[key]; hold.active(now) {
-		if !hold.Visible {
-			hold.Visible = true
-			b.holds[key] = hold
-			b.holdsDirty = true
+		matchedActive := false
+		if matchedRelayID != "" {
+			for at, entry := range b.activeHolds[key] {
+				if entry.active(now) && entry.RelayID == matchedRelayID {
+					matchedActive = true
+					if !entry.Visible {
+						entry.Visible = true
+						b.activeHolds[key][at] = entry
+					}
+				}
+			}
+		}
+		if matchedActive {
+			s.syncActiveHoldLocked(key, now)
+		} else {
+			for at, entry := range b.activeHolds[key] {
+				if entry.active(now) && !entry.Visible {
+					entry.Visible = true
+					b.activeHolds[key][at] = entry
+				}
+			}
+			s.syncActiveHoldLocked(key, now)
+			// Fail-visible when transcript relay identity could not be resolved (e.g.
+			// DeviceSessionItems error/timeout) while pending holds coexist: also promote
+			// all unexpired pending holds so a running queued turn never loses promotion.
+			if matchedRelayID == "" {
+				for relayID, pending := range b.pendingHolds[key] {
+					if pending.hold.active(now) {
+						pending.hold.Visible = true
+						b.pendingHolds[key][relayID] = pending
+					}
+				}
+			}
 		}
 		if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
 			return err
 		}
-		return s.markStalledHandledLocked(ctx, hold.Stalled, now)
+		return s.markStalledHandledLocked(ctx, b.holds[key].Stalled, now)
 	}
-	if pending, ok := b.pendingHolds[key]; ok && pending.active(now) {
-		pending.Visible = true
-		b.pendingHolds[key] = pending
+	if byRelay := b.pendingHolds[key]; len(byRelay) > 0 {
+		for relayID, pending := range byRelay {
+			if !pending.hold.active(now) {
+				continue
+			}
+			// Promote in-doubt non-queued holds, the confirmed running relay, or
+			// (fail-visible) all unexpired pending holds when relay lookup failed/empty.
+			if !pending.queued || matchedRelayID == "" || relayID == matchedRelayID {
+				pending.hold.Visible = true
+				byRelay[relayID] = pending
+			}
+		}
 	}
 	return s.saveSupervisionHoldsLocked(ctx)
 }
 
-// A missed transcript check can precede a delivered relay. Stop suppressing pushes,
-// but let the finishing tool verify this exact delivery before restoring its hold.
+// A missed transcript check or queued delivery can precede the turn actually starting.
+// Remove ONLY this lease from activeHolds (preserving any other concurrent active leases
+// without resurrecting already-deferred leases) and record it in pendingHolds[key][relayID]
+// so the finishing tool can verify this exact relay ID in the transcript before restoring it.
 func (s *Service) deferSupervisionHold(id string, at time.Time) {
+	s.deferSupervisionHoldLease(id, supervisionHoldLease{at: at}, false)
+}
+
+func (s *Service) deferSupervisionHoldLease(id string, lease supervisionHoldLease, queued bool) {
+	if lease.at.IsZero() {
+		return
+	}
+	key := s.supervisionHoldKey(context.Background(), id)
 	b := &s.supervise
 	b.mu.Lock()
-	hold, ok := b.holds[id]
-	if !ok || hold.At != at {
+	now := time.Now()
+	s.ensureActiveHoldsHydratedLocked(key, now)
+	leases := b.activeHolds[key]
+	entry, existed := leases[lease.at]
+	// Only defer a lease that is still live in activeHolds. If clearSupervisionHold or
+	// another completion path already removed lease.at while dispatch was in flight, never
+	// resurrect a ghost pending hold from a stale lease snapshot.
+	if !existed {
 		b.mu.Unlock()
 		return
 	}
-	if b.pendingHolds == nil {
-		b.pendingHolds = make(map[string]supervisionHold)
+	delete(leases, lease.at)
+	if entry.active(now) {
+		if entry.Machine == "" {
+			entry.Machine = lease.machine
+		}
+		if entry.RelayID == "" {
+			entry.RelayID = lease.relayID
+		}
+		if entry.RelayID != "" {
+			if b.pendingHolds == nil {
+				b.pendingHolds = make(map[string]map[string]pendingSupervisionHold)
+			}
+			if b.pendingHolds[key] == nil {
+				b.pendingHolds[key] = make(map[string]pendingSupervisionHold)
+			}
+			if existing, ok := b.pendingHolds[key][entry.RelayID]; ok {
+				entry.Visible = entry.Visible || existing.hold.Visible
+				entry.PushReleased = entry.PushReleased || existing.hold.PushReleased
+			}
+			b.pendingHolds[key][entry.RelayID] = pendingSupervisionHold{hold: entry, queued: queued}
+		}
 	}
-	delete(b.holds, id)
-	b.pendingHolds[id] = hold
-	b.holdsDirty = true
+	s.syncActiveHoldLocked(key, now)
 	ctx := context.Background()
 	_ = s.saveSupervisionHoldsLocked(ctx) // the hold sweep retries a failed write
 	b.mu.Unlock()
 	s.publish(ctx)
 }
 
-// supervisionTurnIsCurrent checks the actual input, which can change without a session-list edge.
-func (s *Service) supervisionTurnIsCurrent(ctx context.Context, id string, hold supervisionHold) bool {
-	if hold.RelayID == "" || hold.Machine == "" {
-		return false
+// currentSupervisionRelayID inspects the live last turn of conversation id on machine.
+// It returns the current turn's supervision relay ID (empty when the current turn is not
+// a supervision relay, e.g. owner input or interrupted) and readOK=false when the transcript
+// could not be read reliably (RPC error or partial page).
+func (s *Service) currentSupervisionRelayID(ctx context.Context, machine, id string) (relayID string, readOK bool) {
+	if machine == "" || id == "" {
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(withLiveHistoryRead(ctx), relayCheckWait)
 	defer cancel()
@@ -80,13 +211,13 @@ func (s *Service) supervisionTurnIsCurrent(ctx context.Context, id string, hold 
 		Items   []proto.Item
 		Partial bool
 	}
-	if err := s.call(ctx, hold.Machine, DeviceSessionItems, map[string]any{"session_id": id, "turns": 1, "lazy_images": true, "strict_read": true}, &page); err != nil || page.Partial {
-		return false
+	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": id, "turns": 1, "lazy_images": true, "strict_read": true}, &page); err != nil || page.Partial {
+		return "", false
 	}
 	for i := len(page.Items) - 1; i >= 0; i-- {
 		it := page.Items[i]
 		if it.Wake || it.Kind == proto.KindNotice && it.Text == userStoppedNotice {
-			return false
+			return "", true
 		}
 		if !transcript.IsSupervisionRoundInput(page.Items, i) {
 			continue
@@ -94,9 +225,21 @@ func (s *Service) supervisionTurnIsCurrent(ctx context.Context, id string, hold 
 		// A send queued by the RPC has no transcript item yet. An item with
 		// Queued set was already absorbed mid-turn and may be the owner's words.
 		src := prompts.ItemSource(it)
-		return !it.Queued && prompts.RelayMessageID(it.Text) == hold.RelayID && src != nil && src.Kind == proto.SourceSupervision
+		if !it.Queued && src != nil && src.Kind == proto.SourceSupervision {
+			return prompts.RelayMessageID(it.Text), true
+		}
+		return "", true
 	}
-	return false
+	return "", true
+}
+
+// supervisionTurnIsCurrent checks the actual input, which can change without a session-list edge.
+func (s *Service) supervisionTurnIsCurrent(ctx context.Context, id string, hold supervisionHold) bool {
+	if hold.RelayID == "" || hold.Machine == "" {
+		return false
+	}
+	relayID, ok := s.currentSupervisionRelayID(ctx, hold.Machine, id)
+	return ok && relayID == hold.RelayID
 }
 
 // quietInternalAcceptedReview uses only the current plan binding and supervision
@@ -145,35 +288,129 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 		b.mu.Unlock()
 		return "", err
 	}
-	findHold := func() (supervisionHold, bool) {
-		if hold := b.holds[key]; hold.active(time.Now()) {
-			return hold, false
+	now := time.Now()
+	s.ensureActiveHoldsHydratedLocked(key, now)
+	initialHold := b.holds[key]
+	var (
+		activeCount     int
+		anyPushReleased bool
+		lookupMachine   string
+		hasPending      bool
+	)
+	for _, entry := range b.activeHolds[key] {
+		if !entry.active(now) {
+			continue
 		}
-		return b.pendingHolds[key], true
+		activeCount++
+		if entry.PushReleased {
+			anyPushReleased = true
+		}
+		if lookupMachine == "" && entry.Machine != "" {
+			lookupMachine = entry.Machine
+		}
 	}
-	hold, pending := findHold()
-	if hold.active(time.Now()) && (pending || hold.PushReleased) {
+	for _, p := range b.pendingHolds[key] {
+		if !p.hold.active(now) {
+			continue
+		}
+		hasPending = true
+		if p.hold.PushReleased {
+			anyPushReleased = true
+		}
+		if lookupMachine == "" && p.hold.Machine != "" {
+			lookupMachine = p.hold.Machine
+		}
+	}
+	// Only a single unreleased active lease with no pending holds may skip live transcript
+	// verification. Whenever any lease is PushReleased, multiple active leases coexist, or
+	// any pending hold exists, verify the live turn's relay ID and fail closed on uncertainty.
+	needCheck := anyPushReleased || hasPending || activeCount > 1
+	var matchedRelayID string
+	readOK := false
+	if needCheck {
 		b.mu.Unlock()
-		current := s.supervisionTurnIsCurrent(ctx, self, hold)
+		matchedRelayID, readOK = s.currentSupervisionRelayID(ctx, lookupMachine, self)
 		b.mu.Lock()
-		// Promotion, end, or replacement may have happened during the read.
-		latest, stillPending := findHold()
-		if !current || latest.At != hold.At {
-			hold = supervisionHold{}
-		} else {
-			hold, pending = latest, stillPending
-		}
-	}
-	if pending && hold.active(time.Now()) {
-		b.holds[key] = hold
-		b.holdsDirty = true
-		if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
-			delete(b.holds, key)
+		if err := s.loadSupervisionHoldsLocked(ctx); err != nil {
 			b.mu.Unlock()
 			return "", err
 		}
-		delete(b.pendingHolds, key)
-		defer s.publish(ctx)
+	}
+	recheckNow := time.Now()
+	s.ensureActiveHoldsHydratedLocked(key, recheckNow)
+	var hold supervisionHold
+	if !needCheck {
+		hold = b.holds[key]
+	} else if readOK && matchedRelayID != "" {
+		curAgg := b.holds[key]
+		// If a released active hold was concurrently ended or replaced during the unlocked
+		// transcript read, fail closed rather than validating against stale state.
+		replacedDuringRead := activeCount > 0 && anyPushReleased && (!curAgg.active(recheckNow) || curAgg.At != initialHold.At)
+		if !replacedDuringRead {
+			matchedActive := false
+			var matchedHold supervisionHold
+			for _, entry := range b.activeHolds[key] {
+				if entry.active(recheckNow) && entry.RelayID == matchedRelayID {
+					if !matchedActive {
+						matchedHold = entry
+						matchedActive = true
+					} else if entry.Visible {
+						matchedHold.Visible = true
+					}
+				}
+			}
+			pendingEntry, matchedPending := b.pendingHolds[key][matchedRelayID]
+			if matchedPending && !pendingEntry.hold.active(recheckNow) {
+				matchedPending = false
+			}
+			switch {
+			case matchedActive:
+				if matchedPending && pendingEntry.hold.Visible {
+					matchedHold.Visible = true
+				}
+				hold = matchedHold
+			case matchedPending:
+				if curAgg.active(recheckNow) {
+					// Another active hold coexists: never overwrite or delete curAgg.
+					// If curAgg was newly installed during an unlocked pending-only read,
+					// fail closed for the stale pending turn.
+					if activeCount > 0 {
+						hold = pendingEntry.hold
+					}
+				} else {
+					if b.activeHolds == nil {
+						b.activeHolds = make(map[string]map[time.Time]supervisionHold)
+					}
+					if b.activeHolds[key] == nil {
+						b.activeHolds[key] = make(map[time.Time]supervisionHold)
+					}
+					prevHold, hadPrevHold := b.holds[key]
+					prevDirty := b.holdsDirty
+					b.activeHolds[key][pendingEntry.hold.At] = pendingEntry.hold
+					s.syncActiveHoldLocked(key, recheckNow)
+					if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
+						delete(b.activeHolds[key], pendingEntry.hold.At)
+						if len(b.activeHolds[key]) == 0 {
+							delete(b.activeHolds, key)
+						}
+						if hadPrevHold {
+							b.holds[key] = prevHold
+						} else {
+							delete(b.holds, key)
+						}
+						b.holdsDirty = prevDirty
+						b.mu.Unlock()
+						return "", err
+					}
+					delete(b.pendingHolds[key], matchedRelayID)
+					if len(b.pendingHolds[key]) == 0 {
+						delete(b.pendingHolds, key)
+					}
+					defer s.publish(ctx)
+					hold = b.holds[key]
+				}
+			}
+		}
 	}
 	if !hold.active(time.Now()) || a.Visibility == "silent" && hold.Visible {
 		b.mu.Unlock()
@@ -182,7 +419,7 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 	level := "triage"
 	if a.Visibility == "user" {
 		level = "user"
-		if err := s.promoteSupervisionLocked(ctx, key); err != nil {
+		if err := s.promoteSupervisionLockedForRelay(ctx, key, matchedRelayID); err != nil {
 			b.mu.Unlock()
 			return "", err
 		}

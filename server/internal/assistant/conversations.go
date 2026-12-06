@@ -1193,6 +1193,13 @@ func (s *Service) relayWaitingFor(id string) (bool, bool) {
 	return len(b.st.Queue[id]) > 0 || len(b.st.Later[id]) > 0, true
 }
 
+// holdsSupervisionTurn reports whether delivering msg opens a supervised
+// triage turn whose pushes are held until promoted and which may close via
+// supervision_finish(visibility="silent").
+func (msg relayMsg) holdsSupervisionTurn() bool {
+	return msg.Tool == superviseTool || msg.standalonePermission()
+}
+
 func (msg relayMsg) source() *proto.MessageSource {
 	if msg.standalonePermission() {
 		return &proto.MessageSource{Kind: proto.SourceSupervision}
@@ -1228,20 +1235,25 @@ func (msg relayMsg) source() *proto.MessageSource {
 // deliverRelay sends one message into an assistant conversation and notes the hop it is working on. A quiet task's
 // notice (quiet.go) is its own text, and the work it starts is not a hop of any chain.
 func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg relayMsg) error {
-	_, err := s.deliverRelayHold(ctx, machine, to, msg)
+	_, err := s.deliverRelayWithReply(ctx, machine, to, msg)
 	return err
 }
 
-func (s *Service) deliverRelayHold(ctx context.Context, machine, to string, msg relayMsg) (time.Time, error) {
+func (s *Service) deliverRelayWithReply(ctx context.Context, machine, to string, msg relayMsg) (superviseRoundReply, error) {
 	res, round, err := s.sendRelay(ctx, machine, to, msg)
 	if err != nil {
-		return res.holdAt, err
+		return res, err
+	}
+	// When a held supervision/routed-card send is accepted into a downstream queue (res.Queued),
+	// delivery has not landed in the transcript yet; callers defer the hold and confirm arrival.
+	if res.Queued && msg.holdsSupervisionTurn() {
+		return res, nil
 	}
 	if round {
 		s.superviseRoundAnswered(to, res)
 	}
 	s.relayDelivered(ctx, to, msg)
-	return res.holdAt, nil
+	return res, nil
 }
 
 // sendRelay performs the assistant.send RPC for a relayed message without marking supervision delivery complete.
@@ -1269,7 +1281,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	}
 	// Logical delivery receipts are internal to the transport. Keep the supervision
 	// attempt ID in the transcript envelope so a delayed read can identify it.
-	if spilled || msg.Tool == superviseTool || msg.TodoDeliveryID != "" || len(cardWakes) > 0 || strings.TrimSpace(text) != "" && relayWords(text) == "" {
+	if spilled || msg.holdsSupervisionTurn() || msg.TodoDeliveryID != "" || len(cardWakes) > 0 || strings.TrimSpace(text) != "" && relayWords(text) == "" {
 		text = prompts.RelayMessageText(text, source, onceID)
 	}
 	hold := s.shouldHoldSupervisionPushes(ctx, to, msg)
@@ -1304,12 +1316,15 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	}
 	s.availability().AvailInput(machine, to, relayKind(msg), time.Now())
 	var res superviseRoundReply
-	if msg.Tool == superviseTool || msg.standalonePermission() {
+	if msg.holdsSupervisionTurn() {
 		if hold {
 			// Register only after admission, but before dispatch: a fast MCP call may precede assistant.send's answer.
-			res.holdAt, err = s.holdPushesFor(ctx, to, supervisionHold{
+			var lease supervisionHoldLease
+			lease, err = s.holdPushesForLease(ctx, to, supervisionHold{
 				Machine: machine, RelayID: onceID, Stalled: stallRefsOf(msg),
 			})
+			res.holdLease = lease
+			res.holdAt = lease.at
 		} else {
 			err = s.noteSideSupervisionPush(ctx, to, msg)
 		}
@@ -1331,6 +1346,9 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	}
 	if len(cardWakes) > 0 {
 		if err := s.keepCardWakes(ctx, cardWakes); err != nil {
+			if msg.holdsSupervisionTurn() && hold {
+				_ = s.rollbackSupervisionHold(ctx, to, res.holdLease)
+			}
 			return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, err)
 		}
 	}
@@ -1349,8 +1367,8 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		if !relayInDoubt(err) {
 			rollbackFollowup()
 		}
-		if (msg.Tool == superviseTool || msg.standalonePermission()) && !relayInDoubt(err) { // in doubt, drainRelays lets go once it knows it did not go in
-			s.discardSupervisionHold(ctx, to)
+		if msg.holdsSupervisionTurn() && !relayInDoubt(err) { // in doubt, callers defer and confirm against transcript
+			_ = s.rollbackSupervisionHold(ctx, to, res.holdLease)
 		}
 		handed(err)
 		return res, round, err
@@ -1384,8 +1402,14 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 				s.chainCardDelivered(to, ix.ID, msg.At) // a chain card's rung holds it from now
 			}
 			s.fleet.mu.Lock()
-			if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.routedAt.Equal(msg.At) {
-				p.route.delivered = true
+			if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
+				matched := p.route.routedAt.Equal(msg.At)
+				if msg.CardRouted {
+					matched = p.route.held.Equal(msg.At)
+				}
+				if matched {
+					p.route.delivered = true
+				}
 			}
 			s.fleet.mu.Unlock()
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_delivered", map[string]any{"id": ix.ID, "to": to})
@@ -1982,6 +2006,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			}
 			if taken && !stale && err == nil {
 				s.availability().AvailQueueDelivered(machine, id, relayKind(msg), msg.QueuedAt, msg.Depth, time.Now())
+			}
+			if taken && (stale || confirmExhausted || refused || (err != nil && failure == relayFailedGone)) && msg.holdsSupervisionTurn() {
+				s.dropPendingSupervisionHold(context.Background(), id, relayMsgID(id, msg))
 			}
 			if taken {
 				s.publish(context.Background()) // it no longer shows waiting

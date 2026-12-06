@@ -691,7 +691,8 @@ func (s *Service) escalateChainAskLocked(ctx context.Context, p *pending, self s
 	s.fleet.mu.Unlock()
 	s.retireRoutedCardWakes(ctx, self, p.ix.ID, before)
 	s.climbChainCards([]chainUp{up})
-	return "The card went one level up its custody chain, to " + to + ".", true, nil
+	text, err := internalAskEscalateResult("The card went one level up its custody chain, to " + to + ".")
+	return text, true, err
 }
 
 // climbTaskAsks is ask_escalate without why_owner by self, a space's conversation supervising task todo (M4): its
@@ -739,8 +740,19 @@ func (s *Service) climbTaskAsks(ctx context.Context, todo, self string, ids []st
 			s.signalAsk(todo, up[0], u.ix, u.step)
 		}
 	}
-	return fmt.Sprintf("%d card(s) of task %s went one level up, to %s, with your reason; the owner is not asked. "+
-		"Tell the main conversation how it ends with conversation_send when that matters.", len(ups), todo, up[0]), nil
+	return internalAskEscalateResult(fmt.Sprintf("%d card(s) of task %s went one level up, to %s, with your reason; the owner is not asked. "+
+		"Tell the main conversation how it ends with conversation_send when that matters.", len(ups), todo, up[0]))
+}
+
+// internalAskEscalateResult wraps an internal custody-chain ask_escalate climb as structured
+// background JSON (matching task_review's internal accepted convention) so transcript folding
+// classifies owner-free climbs without brittle prose matching.
+func internalAskEscalateResult(message string) (string, error) {
+	body, err := json.Marshal(map[string]any{"background": true, "message": message})
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
 }
 
 // bashCommand is a Bash permission's command text, trimmed; empty when it has none.

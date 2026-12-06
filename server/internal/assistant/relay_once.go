@@ -139,7 +139,7 @@ func (s *Service) relayArrived(machine, to string, msg relayMsg) (bool, error) {
 		// Item.Queued is a Claude Code queued_command absorbed mid-turn: the prompt is already in the
 		// transcript, so a matching relay id is delivery. It is not the RPC queued:true flag, which has
 		// no transcript item yet and never reaches this comparison (#19292).
-		markedSupervision := msg.Tool == superviseTool && prompts.RelayMessageID(it.Text) != ""
+		markedSupervision := msg.holdsSupervisionTurn() && prompts.RelayMessageID(it.Text) != ""
 		if msg.TodoDeliveryID != "" || markedSupervision {
 			if prompts.RelayMessageID(it.Text) == relayMsgID(to, msg) {
 				return true, nil
@@ -362,7 +362,7 @@ func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) {
 		}
 		b.doubted[id] = triedAt
 	}
-	if msg.Tool == superviseTool {
+	if msg.holdsSupervisionTurn() {
 		msg.DoubtedAt = triedAt
 		// Keep the doubt with the durable queue head too. A restart loses b.doubted, and a confirmation may rewrite
 		// the head's signals while this send is in flight; neither may turn a late-visible original into a replay (#5732).
@@ -389,11 +389,19 @@ func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) {
 func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *relayMsg) error {
 	tried := time.Now().UTC()
 	if msg.Tool != superviseTool {
-		holdAt, err := s.deliverRelayHold(ctx, machine, to, *msg)
+		res, err := s.deliverRelayWithReply(ctx, machine, to, *msg)
+		if err == nil && res.Queued && msg.standalonePermission() {
+			msg.TriedAt = tried
+			msg.DeliveryQueued = true
+			msg.DoubtedAt = tried
+			s.noteDoubt(to, *msg, tried)
+			s.deferSupervisionHoldLease(to, res.holdLease, true)
+			return errSupervisionRelayUnconfirmed
+		}
 		if relayInDoubt(err) {
 			msg.TriedAt = tried
-			if !holdAt.IsZero() {
-				s.deferSupervisionHold(to, holdAt)
+			if msg.standalonePermission() && !res.holdLease.at.IsZero() {
+				s.deferSupervisionHoldLease(to, res.holdLease, false)
 			}
 		}
 		return err
@@ -411,7 +419,7 @@ func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *r
 	}
 	msg.DoubtedAt = tried
 	s.noteDoubt(to, *msg, tried)
-	s.deferSupervisionHold(to, res.holdAt)
+	s.deferSupervisionHoldLease(to, res.holdLease, res.Queued)
 	if err != nil {
 		return err
 	}
@@ -462,7 +470,24 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 	}
 	*head = msg
 	if msg.Tool != superviseTool {
-		holdAt, err := s.deliverRelayHold(ctx, machine, to, msg)
+		res, err := s.deliverRelayWithReply(ctx, machine, to, msg)
+		if err == nil && res.Queued && msg.standalonePermission() {
+			confirmed, wait := s.confirmSupervisionRelay(ctx, machine, to, &msg, res, false, false)
+			if confirmed {
+				return msg, 0, nil
+			}
+			if !msg.DeliveryQueued && (!previous.TriedAt.IsZero() || !previous.DoubtedAt.IsZero()) {
+				msg.ConfirmFails++
+			}
+			if !msg.DeliveryQueued && msg.ConfirmFails >= supervisionConfirmRetryLimit {
+				_ = s.rollbackSupervisionHold(context.Background(), to, res.holdLease)
+				s.dropPendingSupervisionHold(context.Background(), to, relayMsgID(to, msg))
+				return msg, 0, errSupervisionConfirmExhausted
+			}
+			s.recordQueuedDoubt(to, &msg)
+			s.deferSupervisionHoldLease(to, res.holdLease, true)
+			return msg, wait, nil
+		}
 		if !relayInDoubt(err) {
 			// A refusal does not add any doubt. Retain the earlier try's mark, if there was one.
 			return previous, 0, err
@@ -472,8 +497,8 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 			return msg, 0, nil
 		}
 		s.recordQueuedDoubt(to, &msg)
-		if !holdAt.IsZero() {
-			s.deferSupervisionHold(to, holdAt)
+		if msg.standalonePermission() && !res.holdLease.at.IsZero() {
+			s.deferSupervisionHoldLease(to, res.holdLease, false)
 		}
 		return msg, wait, nil
 	}
@@ -490,11 +515,12 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		msg.ConfirmFails++
 	}
 	if !msg.DeliveryQueued && msg.ConfirmFails >= supervisionConfirmRetryLimit {
-		s.discardSupervisionHold(context.Background(), to)
+		_ = s.rollbackSupervisionHold(context.Background(), to, res.holdLease)
+		s.dropPendingSupervisionHold(context.Background(), to, relayMsgID(to, msg))
 		return msg, 0, errSupervisionConfirmExhausted
 	}
 	s.recordQueuedDoubt(to, &msg)
-	s.deferSupervisionHold(to, res.holdAt)
+	s.deferSupervisionHoldLease(to, res.holdLease, res.Queued)
 	return msg, wait, nil
 }
 

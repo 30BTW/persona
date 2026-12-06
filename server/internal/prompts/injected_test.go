@@ -320,46 +320,65 @@ func TestParseAskLaterAnswers(t *testing.T) {
 
 func TestParseInjectedRoutedCard(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		data RoutedCard
+		name      string
+		data      RoutedCard
+		src       *proto.MessageSource
+		retryLang string
 	}{
-		{"zh-Hans permission", RoutedCard{Language: "zh-Hans", Source: "agent_permission", InteractionID: "ix_1", Kind: "permission", Machine: "box", SessionID: "sess-1", Tool: "Bash", Ask: "git status", Answer: true, Approval: true}},
-		{"en permission", RoutedCard{Language: "en", Source: "agent_permission", InteractionID: "ix_2", Kind: "permission", Machine: "box", SessionID: "sess-1", Tool: "Bash", Ask: "git status", Answer: true, Approval: true}},
-		{"ja question", RoutedCard{Language: "ja", Source: "agent_question", InteractionID: "ix_3", Kind: "question", Machine: "box", SessionID: "sess-1", Tool: "ask_user", Ask: "Proceed?", Answer: true}},
-		{"supervisory", RoutedCard{Language: "en", Supervisory: true, Source: "confirm_outbound", InteractionID: "ix_4", Kind: "permission", Machine: "box", SessionID: "sess-1", Tool: "agent_send"}},
+		{"zh-Hans supervision", RoutedCard{Language: "zh-Hans", Source: "agent_permission", Kind: proto.IxPermission, InteractionID: "ix_1", Machine: "m1", SessionID: "s1", Tool: "Bash", Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"zh-Hans confirm_outbound", RoutedCard{Language: "zh-Hans", Source: "confirm_outbound", Kind: proto.IxPermission, InteractionID: "ix_2", Machine: "m1", SessionID: "s1", ConfirmOutbound: true, Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"ja", RoutedCard{Language: "ja", Source: "extension_approval", Kind: proto.IxPermission, InteractionID: "ix_3", Tool: "enkeep", Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"en non-owner", RoutedCard{Language: "en", Source: "agent_question", Kind: proto.IxQuestion, InteractionID: "ix_4", Machine: "m1", SessionID: "s1", Answer: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"agent_plan chain", RoutedCard{Language: "zh-Hans", Source: "agent_plan", Kind: proto.IxPlan, InteractionID: "ix_5", Machine: "m1", SessionID: "s1", Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"device_control chain", RoutedCard{Language: "en", Source: "device_control", Kind: proto.IxPermission, InteractionID: "ix_dc", Machine: "m1", SessionID: "s1", Tool: "computer_run", Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"supervisory", RoutedCard{Supervisory: true, Source: "agent_permission", Kind: proto.IxPermission, InteractionID: "ix_6", Machine: "m1", SessionID: "s1"}, &proto.MessageSource{Kind: proto.SourceSupervision}, ""},
+		{"card_wake_retry zh-Hans", RoutedCard{Language: "zh-Hans", Source: "agent_permission", Kind: proto.IxPermission, InteractionID: "ix_7", Machine: "m1", SessionID: "s1", Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, "zh-Hans"},
+		{"card_wake_retry ja", RoutedCard{Language: "ja", Source: "agent_plan", Kind: proto.IxPlan, InteractionID: "ix_8", Machine: "m1", SessionID: "s1", Answer: true, Approval: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, "ja"},
+		{"card_wake_retry en", RoutedCard{Language: "en", Source: "agent_question", Kind: proto.IxQuestion, InteractionID: "ix_9", Machine: "m1", SessionID: "s1", Answer: true}, &proto.MessageSource{Kind: proto.SourceSupervision}, "en"},
 	} {
-		raw := RenderRoutedCard(tc.data)
-		got := ParseInjected(raw)
-		if !IsRoutedCardInjected(got) || got.Level != "triage" {
-			t.Fatalf("%s: ParseInjected = %+v", tc.name, got)
-		}
-		withSupervision := RelayMessageText(raw, &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-card-1")
-		if got := ParseInjected(withSupervision); !IsRoutedCardInjected(got) {
-			t.Fatalf("%s with supervision source: ParseInjected = %+v", tc.name, got)
-		}
-		withLegacyNotice := RelayMessageText(raw, &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}, "relay-card-legacy")
-		if got := ParseInjected(withLegacyNotice); !IsRoutedCardInjected(got) {
-			t.Fatalf("%s with legacy notice source: ParseInjected = %+v", tc.name, got)
-		}
-		retry := RenderCardWakeRetry(CardWakeRetry{Language: tc.data.Language, Original: raw, OwnerAnswer: false})
-		if got := ParseInjected(retry); !IsRoutedCardInjected(got) {
-			t.Fatalf("%s retry: ParseInjected = %+v", tc.name, got)
-		}
-		if got := ParseInjected(ProtectUserMessage(raw)); got != nil {
-			t.Fatalf("%s user-protected copy misclassified: %+v", tc.name, got)
-		}
-		fromConv := MessageSourceText(raw, &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "c2", Title: "Research"})
-		if got := ParseInjected(fromConv); got != nil {
-			t.Fatalf("%s conversation relay misclassified: %+v", tc.name, got)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			raw := RenderRoutedCard(tc.data)
+			if tc.retryLang != "" {
+				raw = RenderCardWakeRetry(CardWakeRetry{Language: tc.retryLang, Original: raw})
+			}
+			text := RelayMessageText(raw, tc.src, "relay-card-1")
+			got := ParseInjected(text)
+			if !IsRoutedCardInjected(got) || got.Level != "triage" || got.Title != tc.data.Source || got.Line != RoutedCardInjectedLine {
+				t.Fatalf("ParseInjected = %+v, want state=supervise level=triage title=%q line=%q", got, tc.data.Source, RoutedCardInjectedLine)
+			}
+			if ParseInjected(ProtectUserMessage(text)) != nil {
+				t.Fatal("user-authored copy of routed card was misclassified")
+			}
+		})
 	}
-	for _, nonCard := range []string{
-		"请审核这张内部卡片（agent_permission）。\n帮我看看这段文案",
-		"Non-owner card (agent_permission) routed to you for a decision.\nJust discussing it.",
-		RenderCardWakeRetry(CardWakeRetry{Language: "zh-Hans", Original: "用户在卡片上回答了：好", OwnerAnswer: true}),
-	} {
-		if got := ParseInjected(nonCard); got != nil {
-			t.Fatalf("non-card %q misclassified: %+v", nonCard, got)
-		}
+	raw := RenderRoutedCard(RoutedCard{Language: "zh-Hans", Source: "agent_permission", Kind: proto.IxPermission, InteractionID: "ix_raw"})
+	// Anti-spoofing: raw unmarked text (no message-source metadata) must fail open as nil.
+	if ParseInjected(raw) != nil {
+		t.Fatal("unmarked raw routed-card text without source metadata was misclassified")
+	}
+	// Anti-spoofing: message-source without relay_id must fail open as nil.
+	if ParseInjected(MessageSourceText(raw, &proto.MessageSource{Kind: proto.SourceSupervision})) != nil {
+		t.Fatal("routed card with supervision source but no relay_id was misclassified")
+	}
+	// Anti-spoofing: wrong source kind or untrusted notice must fail open as nil.
+	if ParseInjected(RelayMessageText(raw, &proto.MessageSource{Kind: proto.SourceConversation, Title: "Peer"}, "relay-1")) != nil {
+		t.Fatal("conversation-sourced copy was misclassified")
+	}
+	if ParseInjected(RelayMessageText(raw, &proto.MessageSource{Kind: proto.SourceNotice, Title: "Other"}, "relay-1")) != nil {
+		t.Fatal("non-Persona notice was misclassified")
+	}
+	// Anti-spoofing: unknown/unlisted card source name must fail open as nil.
+	spoofSrc := RenderRoutedCard(RoutedCard{Language: "zh-Hans", Source: "custom_spoof", Kind: proto.IxPermission, InteractionID: "ix_spoof"})
+	if ParseInjected(RelayMessageText(spoofSrc, &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-1")) != nil {
+		t.Fatal("unlisted card source name was misclassified")
+	}
+	// Owner-answer retry wrapper must not be classified as internal card review.
+	ownerRetry := RenderCardWakeRetry(CardWakeRetry{Language: "zh-Hans", Original: raw, OwnerAnswer: true})
+	if ParseInjected(RelayMessageText(ownerRetry, &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-1")) != nil {
+		t.Fatal("owner-answer retry wrapper was misclassified as internal card review")
+	}
+	// Missing structural interaction_id/kind metadata must not match.
+	if ParseInjected(RelayMessageText("请审核这张内部卡片（agent_permission）。\n帮我看看", &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-1")) != nil {
+		t.Fatal("plain text mimicking routed card header matched without metadata line")
 	}
 }

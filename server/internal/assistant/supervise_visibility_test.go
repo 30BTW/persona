@@ -248,6 +248,9 @@ func TestSupervisionRegisteredBeforeDispatch(t *testing.T) {
 	if !s.supervising("conv1") {
 		t.Fatal("dispatch released its own supervision hold")
 	}
+	// End the first supervision turn before testing a standalone failed dispatch on conv1
+	// (an overlapping failed dispatch intentionally leaves an earlier still-active lease intact).
+	s.endSupervisionTurn(ctx, "conv1", time.Now(), false)
 	f.onAssistantSend = nil
 	f.failAssistant = errors.New("synthetic dispatch failure")
 	if err := s.deliverRelay(ctx, "server", "conv1", relayMsg{Tool: superviseTool}); err == nil {
