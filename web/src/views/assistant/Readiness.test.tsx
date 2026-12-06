@@ -202,7 +202,7 @@ describe("the main conversation's readiness", () => {
     expect(calls).not.toContain("GET /api/v1/assistant/readiness");
   });
 
-  it("puts a refused start in a card with the original under 详情", async () => {
+  it("puts a refused start in a card with the original under 原文", async () => {
     readiness = { ...setup, mode: "full", ready: true, next: null, steps: setup.steps.map((s) => ({ id: s.id, state: "ok" })) };
     startReply = () =>
       json({ error: "小林的 MacBook 上还没装 Claude Code。", code: "claude_missing", detail: "claude not found in PATH", action: "install_claude", machine_name: "小林的 MacBook" }, 409);
@@ -214,7 +214,8 @@ describe("the main conversation's readiness", () => {
     expect(card?.getAttribute("data-code")).toBe("claude_missing");
     expect(card?.textContent).toContain("还没装 Claude Code");
     expect(card?.textContent).toContain("如何安装");
-    expect(card?.textContent).toContain("详情");
+    // its details are nothing but the original, so the one fold is named Original (ErrorNotice detailsKind="raw", #23291)
+    expect(card?.textContent).toContain("原文");
     // the draft is back in the box, not lost
     expect(textarea().value).toBe("你好");
     // the same neutral error notice as a model error over the composer (#5313), and its ✕ puts it away
