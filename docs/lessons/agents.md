@@ -1,5 +1,17 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Claude Code's verbose setting turns `-p --output-format json` into an array (#24079)
+
+With `verbose` on, in the user's `settings.json` or in the global `~/.claude.json`, `claude -p --output-format json`
+prints one line holding a JSON array of every event (`system/init`, `assistant`, `rate_limit_event`, …, `result`)
+instead of the single result object (seen with Claude Code 2.1.332 and 2.1.336; text output does not change). A parser
+that reads that line as one object fails on a working claude: the launcher check showed the tail of a successful
+result as its error and kept the launcher failing (#24079), and the PR watch scripts stop the same way (#24374).
+`--setting-sources ""` keeps `settings.json`'s `verbose` out but not `~/.claude.json`'s; a `--settings` value of
+`"verbose":false` overrides both. Pass it with every `--output-format json` run, and still accept the array form and
+take its last `"type":"result"` element (`claudeResult`), since a launcher alias or a configured command can add
+`--verbose` itself. `stream-json` callers already pass `--verbose` and read line by line, so they are unaffected.
+
 ## A cache the session list sweeps must hold the whole sweep (Antigravity metadata, 2026-12-04)
 
 Every list rebuild, once a second, looks up the transcript metadata (`agyTranscriptMeta`) of every Antigravity row:
