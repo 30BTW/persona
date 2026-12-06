@@ -10,7 +10,9 @@ import { credentialOwner, errorText } from "../../lib/api";
 import { safeWebURL } from "../../lib/format";
 import { Button, PageLoading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { SearchField } from "../../ui/SearchField";
 import { When } from "../../ui/When";
+import { Segmented } from "../../views/assistant/parts";
 import {
   fetchWorkspaceDecisionGroups,
   fetchWorkspaceMergeTrain,
@@ -778,28 +780,16 @@ export function WorkspaceMaintenancePanel({
           <h2 className="text-card-title font-semibold text-ink">{t("task-workspace.maintenance_title")}</h2>
           <p className="text-submeta text-ink-3">{t("task-workspace.maintenance_subtitle")}</p>
         </div>
-        <div className="tw-segmented" role="tablist" aria-label={t("task-workspace.maintenance_title")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "reorganize"}
-            data-testid="tw-maint-tab-reorganize"
-            onClick={() => setSubTab("reorganize")}
-            className="tw-segmented-btn"
-          >
-            {t("task-workspace.reorganize_tab")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "retitle"}
-            data-testid="tw-maint-tab-retitle"
-            onClick={() => setSubTab("retitle")}
-            className="tw-segmented-btn"
-          >
-            {t("task-workspace.retitle_tab")}
-          </button>
-        </div>
+        <Segmented
+          compact
+          label={t("task-workspace.maintenance_title")}
+          value={subTab}
+          onChange={setSubTab}
+          options={[
+            { v: "reorganize", label: t("task-workspace.reorganize_tab"), testId: "tw-maint-tab-reorganize" },
+            { v: "retitle", label: t("task-workspace.retitle_tab"), testId: "tw-maint-tab-retitle" },
+          ]}
+        />
       </div>
 
       {subTab === "reorganize" ? (
@@ -861,13 +851,12 @@ export function WorkspaceMaintenancePanel({
               </div>
             </div>
 
-            <input
-              type="search"
+            <SearchField
+              tone="inset"
+              size="sm"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={setSearch}
               placeholder={t("task-workspace.reorganize_search_placeholder")}
-              aria-label={t("task-workspace.reorganize_search_placeholder")}
-              className="tw-input"
             />
 
             <div className="tw-picker-list divide-y divide-line">

@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { Segmented } from "../../views/assistant/parts";
 import { When } from "../../ui/When";
 import { TasksRailToggle } from "../../views/tasks/TasksRailToggle";
 import type {
@@ -405,9 +406,11 @@ export function TaskWorkspaceCanvas({
           {!isDirectionScoped && activeTab === "overview" && (
             <div className="flex shrink-0 items-center gap-2">
               {showDirectionKanban && (
-                <button
-                  type="button"
-                  data-testid="tw-kanban-nesting-toggle"
+                <Button
+                  tone="quiet"
+                  size="sm"
+                  icon="layers"
+                  testId="tw-kanban-nesting-toggle"
                   data-nesting-mode={kanbanNestingMode}
                   aria-pressed={kanbanNestingMode === "grouped"}
                   title={t(
@@ -416,55 +419,37 @@ export function TaskWorkspaceCanvas({
                       : "task-workspace.kanban_nesting_switch_to_grouped",
                   )}
                   onClick={toggleKanbanNestingMode}
-                  className="tw-kanban-empty-toggle touch-hit"
+                  className={cx("touch-hit", kanbanNestingMode === "grouped" && "bg-hover text-ink")}
                 >
-                  <Icon name="layers" size={12} className="shrink-0" />
-                  <span>{t("task-workspace.kanban_group_by_parent")}</span>
-                </button>
+                  {t("task-workspace.kanban_group_by_parent")}
+                </Button>
               )}
               {showDirectionKanban && emptyDirectionCount > 0 && (
-                <button
-                  type="button"
-                  data-testid="tw-kanban-toggle-empty"
+                <Button
+                  tone="quiet"
+                  size="sm"
+                  icon={showEmptyDirections ? "eye" : "eyeOff"}
+                  testId="tw-kanban-toggle-empty"
                   aria-pressed={showEmptyDirections}
                   onClick={() => setShowEmptyDirections((v) => !v)}
-                  className="tw-kanban-empty-toggle touch-hit"
+                  className={cx("touch-hit", showEmptyDirections && "bg-hover text-ink")}
                 >
-                  <Icon name={showEmptyDirections ? "eye" : "eyeOff"} size={12} className="shrink-0" />
-                  <span>
-                    {showEmptyDirections
-                      ? t("task-workspace.kanban_hide_empty_directions", { count: emptyDirectionCount })
-                      : t("task-workspace.kanban_show_empty_directions", { count: emptyDirectionCount })}
-                  </span>
-                </button>
+                  {showEmptyDirections
+                    ? t("task-workspace.kanban_hide_empty_directions", { count: emptyDirectionCount })
+                    : t("task-workspace.kanban_show_empty_directions", { count: emptyDirectionCount })}
+                </Button>
               )}
-              <div
-                role="group"
-                aria-label={t("task-workspace.overview_mode_label")}
-                data-testid="tw-overview-mode-switch"
-                className="tw-segmented shrink-0"
-              >
-                <button
-                  type="button"
-                  aria-pressed={overviewMode === "summary"}
-                  data-testid="tw-overview-mode-summary"
-                  data-active={overviewMode === "summary" ? "true" : "false"}
-                  onClick={() => chooseOverviewMode("summary")}
-                  className="tw-segmented-btn"
-                >
-                  {t("task-workspace.overview_mode_summary")}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={overviewMode === "board"}
-                  data-testid="tw-overview-mode-board"
-                  data-active={overviewMode === "board" ? "true" : "false"}
-                  onClick={() => chooseOverviewMode("board")}
-                  className="tw-segmented-btn"
-                >
-                  {t("task-workspace.overview_mode_board")}
-                </button>
-              </div>
+              <Segmented
+                compact
+                testId="tw-overview-mode-switch"
+                label={t("task-workspace.overview_mode_label")}
+                value={overviewMode}
+                onChange={chooseOverviewMode}
+                options={[
+                  { v: "summary", label: t("task-workspace.overview_mode_summary"), testId: "tw-overview-mode-summary" },
+                  { v: "board", label: t("task-workspace.overview_mode_board"), testId: "tw-overview-mode-board" },
+                ]}
+              />
             </div>
           )}
         </div>

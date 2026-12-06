@@ -2269,7 +2269,9 @@ describe("TaskWorkspaceDetailContext", () => {
     // Open filter popover: >5 repos automatically shows compact repository search input.
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-filter-trigger"]')!.click());
     await flush();
-    const repoSearch = host.querySelector<HTMLInputElement>('[data-testid="tw-filter-repo-search"]')!;
+    // the shared SearchField, named by its placeholder
+    const popover = host.querySelector<HTMLElement>('[data-testid="tw-filter-popover"]')!;
+    const repoSearch = popover.querySelector<HTMLInputElement>(`input[aria-label="${t("task-workspace.filter_repository_search")}"]`)!;
     expect(repoSearch).not.toBeNull();
     expect(host.querySelectorAll('[data-testid="tw-filter-repo-option"]')).toHaveLength(6);
 
@@ -2284,7 +2286,7 @@ describe("TaskWorkspaceDetailContext", () => {
     expect(host.querySelector('[data-testid="tw-filter-repo-no-match"]')).not.toBeNull();
 
     // Clear search and select two repositories via checkboxes.
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-filter-repo-search-clear"]')!.click());
+    act(() => popover.querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-searchfield.clear")}"]`)!.click());
     await flush();
     expect(host.querySelectorAll('[data-testid="tw-filter-repo-option"]')).toHaveLength(6);
 

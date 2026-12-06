@@ -22,6 +22,7 @@ import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/
 import { composing } from "../../lib/send-history";
 import type { TodoBoardProjection } from "../../lib/todo-board-wire";
 import { cx, IconButton, Spinner, toast } from "../../ui/atoms";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
 import {
@@ -491,29 +492,22 @@ export function TaskWorkspaceDetailContext({
 
       {doneChildren.length > 0 && (
         <div className={cx(openChildren.length > 0 && "pt-0.5")}>
-          <button
-            type="button"
-            data-testid="tw-detail-children-done-toggle"
-            aria-expanded={doneOpen}
-            onClick={() => setDoneOverride({ taskId, open: !doneOpen })}
+          <DisclosureHeader
+            testId="tw-detail-children-done-toggle"
+            open={doneOpen}
+            onToggle={() => setDoneOverride({ taskId, open: !doneOpen })}
             className="tw-subtask-done-toggle"
+            chevronSize={11}
           >
-            <Icon
-              name="chevron"
-              size={10}
-              stroke={2.4}
-              className="shrink-0 opacity-60 transition-transform"
-              style={{ transform: doneOpen ? "none" : "rotate(-90deg)" }}
-            />
             <span className="truncate tabular-nums">
               {t("task-workspace.detail_subtasks_done_toggle", { count: doneChildren.length })}
             </span>
-          </button>
-          {doneOpen && (
+          </DisclosureHeader>
+          <DisclosureBody open={doneOpen} lazy>
             <div data-testid="tw-detail-children-done-list" className="mt-1.5 flex flex-col gap-1.5">
               {doneChildren.map(renderSubtaskRow)}
             </div>
-          )}
+          </DisclosureBody>
         </div>
       )}
 
