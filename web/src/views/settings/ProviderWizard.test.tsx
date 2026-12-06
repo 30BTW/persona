@@ -29,6 +29,8 @@ let testOK = true;
 // set: what the hub's key test answers instead (a region block, #4526)
 let testAnswer: Record<string, unknown> | null = null;
 let discovered: Record<string, unknown>[] = [];
+// set: the discover mock answers 200 with a partial model list plus an error (pagination failure, #22753)
+let discoverError: string | null = null;
 let readiness: Readiness | null = null;
 // set: readiness answers only once it resolves (a node self-check can take seconds)
 let readinessGate: Promise<void> | null = null;
@@ -46,7 +48,7 @@ function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   calls.push({ method, path, body });
   if (path.endsWith("/assistant/readiness")) return (readinessGate ?? Promise.resolve()).then(() => (readiness ? json(readiness) : json({ error: "not found" }, 404)));
   if (path.endsWith("/launchers/presets")) return Promise.resolve(json({ presets }));
-  if (path.endsWith("/launchers/discover")) return Promise.resolve(json({ models: discovered }));
+  if (path.endsWith("/launchers/discover")) return Promise.resolve(json(discoverError ? { models: discovered, error: discoverError } : { models: discovered }));
   if (path.endsWith("/launchers/test") && testAnswer) return Promise.resolve(json(testAnswer));
   if (path.endsWith("/launchers/test")) return Promise.resolve(json(testOK ? { ok: true, ms: 321, model: "glm-x" } : { ok: false, ms: 80, model: "glm-x", error: "Key 不对（401）" }));
   // a gateway typed by hand: named as the hub would (#5029)
@@ -95,6 +97,7 @@ beforeEach(() => {
   testOK = true;
   testAnswer = null;
   discovered = [];
+  discoverError = null;
   readiness = null;
   readinessGate = null;
   resetReadiness();
@@ -923,5 +926,32 @@ describe("ProviderWizard with many models", () => {
     const put = calls.find((c) => c.method === "PUT")!;
     expect(put.body).toMatchObject({ model: "gw-model-05" });
     expect((put.body!.models as { id: string }[]).map((m) => m.id)).toEqual(["m1", "gw-model-05"]);
+  });
+
+  it("prunes saved catalog rows a fresh discovery no longer reports while keeping the bound default and a persisted hand-typed row (#22753)", async () => {
+    // `hand-typed` carries the persisted manual provenance (the wire field the wizard restores on open);
+    // it is absent from the new report and is not a binding slot, so only the marker keeps it.
+    const existing: ProviderView = { ...saved, model: "m1", models: [{ id: "m1" }, { id: "stale-old" }, { id: "hand-typed", manual: true }] };
+    discovered = [{ id: "m1" }, { id: "new-live" }];
+    act(() => root.render(<><ProviderWizard existing={existing} onClose={() => {}} onSaved={() => {}} /><Toasts /></>));
+    await flush();
+    await act(async () => button("获取模型列表")!.click());
+    await flush();
+    act(() => button("下一步")!.click());
+    await flush();
+    expect(rows()).toEqual(["m1", "hand-typed", "new-live"]);
+  });
+
+  it("keeps saved rows when discovery answers with a partial list and an error (#22753)", async () => {
+    discoverError = "pagination failed partway";
+    const existing: ProviderView = { ...saved, model: "m1", models: [{ id: "m1" }, { id: "stale-old" }] };
+    discovered = [{ id: "m1" }];
+    act(() => root.render(<><ProviderWizard existing={existing} onClose={() => {}} onSaved={() => {}} /><Toasts /></>));
+    await flush();
+    await act(async () => button("获取模型列表")!.click());
+    await flush();
+    act(() => button("下一步")!.click());
+    await flush();
+    expect(rows()).toEqual(["m1", "stale-old"]);
   });
 });

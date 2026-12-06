@@ -485,7 +485,10 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
       const list = r.models ?? [];
       setF((x) => {
         if (!current()) return x;
-        const models = mergeDiscovered(x.models, list, x.kind === "api" && x.api === "chat");
+        // Bound model slots survive a re-discovery that no longer reports their id (#22753).
+        // A discover response carrying an error is a partial catalog: merge it additively without pruning.
+        const keepIds = [x.model, x.small_model, x.subagent_model, x.opus_model, x.sonnet_model, x.haiku_model, x.fable_model].filter(Boolean);
+        const models = mergeDiscovered(x.models, list, x.kind === "api" && x.api === "chat", { keepIds, prune: !r.error });
         return { ...x, models, model: x.model || models.find((m) => m.checked)?.id || "" };
       });
       setFound({ n: list.length, error: r.error, check, seq });
@@ -1224,7 +1227,7 @@ function ModelList({ f, setF, opening }: { f: ProviderForm; setF: React.Dispatch
     const id = adding.trim();
     if (!id) return;
     const known = f.models.some((m) => m.id === id);
-    setF((x) => (x.models.some((m) => m.id === id) ? { ...x, models: x.models.map((m) => (m.id === id ? { ...m, checked: true } : m)) } : { ...x, models: [...x.models, formModel({ id })], model: x.model || id }));
+    setF((x) => (x.models.some((m) => m.id === id) ? { ...x, models: x.models.map((m) => (m.id === id ? { ...m, checked: true } : m)) } : { ...x, models: [...x.models, { ...formModel({ id }), manual: true }], model: x.model || id }));
     setAdding("");
     if (!known) void lookUp(id);
   };
