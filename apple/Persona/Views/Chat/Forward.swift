@@ -38,6 +38,9 @@ nonisolated enum ForwardMessage {
         /// The computer's name; nil for Persona's chats.
         var machine: String?
         var time: Date?
+        /// The original's address when it is not an Agent's or Persona's chat (a personal Agent's conversation, #23197);
+        /// nil: the session's link (`url`).
+        var link: String? = nil
     }
 
     /// The block for a message whose text, as the transcript has it, is `raw`.
@@ -46,7 +49,7 @@ nonisolated enum ForwardMessage {
         if let p = s.project, !p.isEmpty { extra["project"] = p }
         if let m = s.machine, !m.isEmpty { extra["machine"] = m }
         if let t = s.time { extra["time"] = timeFormat.string(from: t) }
-        var ref = ContextRef(kind: kind, title: "", url: url(s.key, item: s.item), text: body(raw, machine: s.machine, limit: limit),
+        var ref = ContextRef(kind: kind, title: "", url: s.link ?? url(s.key, item: s.item), text: body(raw, machine: s.machine, limit: limit),
                              msg: s.item, extra: extra)
         ref.title = heading(ref)
         return ref

@@ -6597,6 +6597,174 @@
         }
       }
     },
+    "personalAgent.settings.account": {
+      "comment": "Personal Agent conversation settings: the account the conversation is in",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウント"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "personalAgent.settings.accountSettings": {
+      "comment": "Personal Agent conversation settings: opens the account's page in its extension",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号设置"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウント設定"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "personalAgent.settings.accountSettingsDetail": {
+      "comment": "Personal Agent conversation settings: what the account page holds",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant control, default model, Inbox"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手权限、默认模型、收件箱"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントの操作、既定のモデル、受信箱"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "personalAgent.settings.model": {
+      "comment": "Personal Agent conversation settings: the model the conversation last used",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデル"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "personalAgent.settings.pin": {
+      "comment": "Personal Agent conversation settings: keep this conversation at the top of the lists",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピン留め"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "personalAgent.settings.removeFooter": {
+      "comment": "Personal Agent conversation settings: what Remove from List does",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only Persona's lists drop it; it comes back when it gets a new message."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只从 Persona 的列表里移除；有新消息时会回来。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona のリストから外すだけです。新しいメッセージが届くと戻ります。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "personalAgent.settings.title": {
+      "comment": "Personal Agent conversation: the settings sheet's title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话设置"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話の設定"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "settings.search.weekly_review": {
       "comment": "Weekly review (docs/assistant/weekly-review.md)",
       "localizations": {

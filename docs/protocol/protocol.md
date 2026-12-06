@@ -7738,7 +7738,8 @@ Media rewrite rules: throughout parts JSON, `"/api/media/` → `"/api/v1/lark/me
 
 The hub has no personal Agent sources of its own; all sources come from `agent_sources` of running extensions (`docs/extensions/extensions.md` ("Personal Agent sources")).
 With no such extension running, `GET /api/v1/agents` returns `{"sources":[]}` and `GET /api/v1/agents/sessions` returns `{"sessions":[]}`, both HTTP 200.
-With sources, `GET /api/v1/agents` has one entry per source: `{"sources":[{"source":"<contribution id>","enabled","error"?,"setup"?,"providers":[…],"accounts":[…]}]}`;
+With sources, `GET /api/v1/agents` has one entry per source: `{"sources":[{"source":"<contribution id>","extension"?,"enabled","error"?,"setup"?,"providers":[…],"accounts":[…]}]}`;
+`extension` is the id of the extension contributing the source (absent for a bot endpoint): the iPhone's conversation settings open that extension's `accounts` page for the conversation's account (#23197);
 the Lark plugin picks its own source id; keeping the same id across upgrades keeps session ids unchanged.
 `setup` explains why the source is reachable but has nothing to list yet; clients turn it into a notice when the session list is empty:
 `missing` (the backend doesn't support personal Agents, such as a gateway without agent-bridge), `disabled` (supported but not enabled, such as agent-bridge being off on the gateway),

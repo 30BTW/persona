@@ -25,6 +25,8 @@ nonisolated struct PersonalAgentSession: Codable, Identifiable, Hashable, Sendab
     var onTopRankTimeMs: Int64?
     /// What is left of the account's allowance at its service (`PersonalAgentCharge` draws it); nil from a source without.
     var quota: PersonalAgentQuota?
+    /// The model the conversation last used, as its source saw it; nil from a source that does not say.
+    var model: String?
 
     var rankTime: Date { Date(timeIntervalSince1970: Double(rankTimeMs) / 1000) }
 }
@@ -46,6 +48,9 @@ nonisolated struct PersonalAgentAccount: Codable, Hashable, Sendable {
 
 nonisolated struct PersonalAgentSourceStatus: Codable, Hashable, Sendable {
     var source: String
+    /// The extension contributing the source (its account pages open from a conversation's settings); nil from an
+    /// older hub or for a bot endpoint.
+    var `extension`: String?
     var enabled: Bool
     var error: String?
     /// Why a reachable source has nothing to list yet: "missing" / "disabled" / "no_accounts" (agents.Setup*).

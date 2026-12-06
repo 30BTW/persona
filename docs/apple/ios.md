@@ -357,6 +357,15 @@ Chat page:
   - **Sent**: the block is a card at the top of the bubble, as a quote's, with the arrow, "Forwarded from Claude · chat",
     the computer and time, and four lines; a tap opens the original chat at the message (`AppModel.openLinked`), or the
     whole text when this app does not have that chat. Nothing is written to the original chat.
+  - **Personal Agent conversations** (#23197, `Views/Agents/PersonalAgentConversation.swift`): a message's long press
+    has Copy, Forward and Share (no Select Messages, no share card). The forward's author is the service ("Claude Duet") or
+    "Me", its chat the conversation's title, its time the message's; its `url` is `persona://agents/<id>`, which names
+    no Agent session, so a tap on the sent card opens the whole text. The page's top right opens Conversation Settings:
+    Pin (the list prefs the Agents page and the Messages shelf share), the service, account and model, Account
+    Settings (the source extension's `accounts` page for the conversation's account, when `GET /api/v1/agents` names
+    the extension and it has that page: assistant control, default model, Inbox), Open in Browser (the web's
+    `/a/<id>`) and Remove from List. Mark unread, mute and a per-conversation model are not offered until the sources
+    can do them.
   - **Several at once** (#3838, #9468, `MessagePick.swift`): the long-press bar's last row, Select Messages (under a
     hairline, `MessageActionBar.selects`: a sent message the chat can pick; as Telegram's menu ends in Select), or Forward
     To's Select Messages…, under Share as Image, starts selecting in the chat with the pressed message picked. Each
