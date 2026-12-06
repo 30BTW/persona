@@ -54,9 +54,17 @@ func (m *Meta) clearModelFallback() {
 
 // A real reply tells us which model ran. Synthetic error replies cannot clear a fallback merely by naming
 // <synthetic>, and a successful reply from the fallback keeps session-scoped evidence for later turns.
+// The first such reply after the refusal record marks the fallback answered (#24015): the runtime moved past the
+// refusal, so the refused request is no longer pending. The value is copied, never changed in place: readers hold it.
 func (m *Meta) observeReplyModel(model string) {
 	if m.ModelFallback == nil || m.ModelFallback.FallbackModel != model {
 		m.clearModelFallback()
+		return
+	}
+	if !m.ModelFallback.FallbackAnswered {
+		answered := *m.ModelFallback
+		answered.FallbackAnswered = true
+		m.ModelFallback, m.ModelFallbackObserved = &answered, true
 	}
 }
 

@@ -6,53 +6,15 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// sessionSafetyRefusal reports whether session c is currently blocked by a provider safety/policy
-// refusal. A safety refusal stays a recorded blocker and must never trigger a provider switch or
-// replay of the refused action (#12980).
+// sessionSafetyRefusal reports whether session c is currently blocked by a provider safety refusal
+// (safetyrefusal.Blocks: #12980, and #24015 for a refusal the runtime already got past).
 func sessionSafetyRefusal(c proto.Session) (bool, string) {
-	if c.ModelFallback != nil {
-		cat := strings.ToLower(strings.TrimSpace(c.ModelFallback.Category))
-		sub := strings.ToLower(strings.TrimSpace(c.ModelFallback.Subtype))
-		switch cat {
-		case proto.ModelRecoveryReasonSafeguards:
-			return true, cmp.Or(c.ModelFallback.Explanation, c.ModelFallback.Text, "provider safety refusal")
-		case proto.ModelRecoveryReasonQuota, proto.ModelRecoveryReasonRateLimit,
-			proto.ModelRecoveryReasonServer, proto.ModelRecoveryReasonUnavailable:
-			// Explicitly non-safety model recovery categories are eligible for provider switches.
-		default:
-			if strings.Contains(sub, "refusal") {
-				return true, cmp.Or(c.ModelFallback.Explanation, c.ModelFallback.Text, "provider safety refusal")
-			}
-		}
-	}
-	if sessionTurnErrorCode(c) == proto.TurnErrorModelFallbackUnavailable {
-		return true, cmp.Or(c.TurnError, "provider safety refusal fallback unavailable")
-	}
-	for _, sample := range []string{c.TurnError, c.LastText} {
-		if safetyRefusalText(sample) {
-			return true, clip(oneLine(sample), 180)
-		}
-	}
-	return false, ""
-}
-
-func safetyRefusalText(text string) bool {
-	t := strings.ToLower(strings.TrimSpace(text))
-	if t == "" {
-		return false
-	}
-	return strings.Contains(t, "safeguards flagged") ||
-		(strings.Contains(t, "can't help with this") && strings.Contains(t, "start a new session to continue")) ||
-		strings.Contains(t, "safety classifier refused") ||
-		strings.Contains(t, "safety_classifier") ||
-		strings.Contains(t, "safety refusal") ||
-		strings.Contains(t, "content_filter") ||
-		strings.Contains(t, `"stop_reason":"refusal"`) ||
-		strings.Contains(t, `"stop_reason": "refusal"`)
+	return safetyrefusal.Blocks(c, sessionTurnErrorCode(c))
 }
 
 // sessionUnresolvedApproval reports whether session c has an unresolved approval or owner interaction.

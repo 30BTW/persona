@@ -465,6 +465,11 @@ type ModelRefusal struct {
 	RecoveryExhausted bool       `json:"recovery_exhausted,omitempty"`
 	RecoveryReturning bool       `json:"recovery_returning,omitempty"`
 	RecoveryTried     string     `json:"recovery_tried,omitempty"`
+	// FallbackAnswered: a real reply from FallbackModel followed this refusal record in the transcript (#24015), so the
+	// runtime got past the refusal instead of leaving the refused request pending. The transcript reader sets it; a
+	// newer refusal record replaces the whole value with an unanswered one. Absent from older nodes, which reads as
+	// unanswered: the hub keeps such a session blocked.
+	FallbackAnswered bool `json:"fallback_answered,omitempty"`
 }
 
 // ModelRestore is a pending "back to the configured model" (node session.restore_model, #2528): State
