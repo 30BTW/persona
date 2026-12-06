@@ -65,6 +65,7 @@ func (n *names) VisitConfirm()                   { n.add("confirm") }
 func (n *names) VisitEdit()                      { n.add("edit") }
 func (n *names) VisitReject()                    { n.add("reject") }
 func (n *names) VisitInstruct()                  { n.add("instruct") }
+func (n *names) VisitLater()                     { n.add("later") }
 
 func TestEveryClosedSetTellsEachValue(t *testing.T) {
 	var n names
@@ -188,8 +189,8 @@ func TestDraftNeedsAnOpenAnswerableItemWithoutASuggestedReplyOrAGuard(t *testing
 }
 
 func TestACardsButtonsFollowItsKindAndHand(t *testing.T) {
-	withEdit := []string{"confirm", "edit", "reject", "instruct"}
-	without := []string{"confirm", "reject", "instruct"}
+	withEdit := []string{"confirm", "edit", "reject", "instruct", "later"}
+	without := []string{"confirm", "reject", "instruct", "later"}
 	for _, c := range []struct {
 		name string
 		kind inboxoffer.Kind

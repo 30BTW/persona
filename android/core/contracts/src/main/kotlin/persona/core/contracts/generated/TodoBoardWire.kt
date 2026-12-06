@@ -794,6 +794,12 @@ data class TodoDecisionAsk(
     val response: String? = null,
     val suggestion: TodoDecisionRuleSuggestion? = null,
     @SerialName("for_briefing") val forBriefing: Boolean? = null,
+    /**
+     * The ask's card class (answer for a decision; none for any other ask) and its secondary actions in the order a
+     * client draws them (#24104, spec/fixtures/card-actions); the fixed answers stay in responses. Absent from a hub
+     * before #24104.
+     */
+    val card: PendingCard? = null,
 )
 
 /**

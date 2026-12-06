@@ -68,7 +68,8 @@
               "confirm",
               "edit",
               "reject",
-              "instruct"
+              "instruct",
+              "later"
             ]
           },
           "chain": [
@@ -403,7 +404,8 @@
               "confirm",
               "edit",
               "reject",
-              "instruct"
+              "instruct",
+              "later"
             ]
           },
           "suggestion_attempts": [

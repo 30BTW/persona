@@ -6,6 +6,7 @@ package assistantwire
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -512,6 +513,10 @@ type TodoDecisionAsk struct {
 	Response    string                      `json:"response,omitempty"`
 	Suggestion  *TodoDecisionRuleSuggestion `json:"suggestion,omitempty"`
 	ForBriefing bool                        `json:"for_briefing,omitempty"`
+	// The ask's card class (answer for a decision; none for any other ask) and its secondary actions in the order a
+	// client draws them (#24104, spec/fixtures/card-actions); the fixed answers stay in responses. Absent from a hub
+	// before #24104.
+	Card *proto.PendingCard `json:"card,omitempty"`
 }
 
 // TodoPendingDecision: A batch-answerable decision and its exact ask round, selected by the manager.

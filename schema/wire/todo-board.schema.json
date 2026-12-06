@@ -390,7 +390,8 @@
         "responses": {"type": "array", "items": {"type": "string"}},
         "response": {"type": "string"},
         "suggestion": {"$ref": "#/$defs/TodoDecisionRuleSuggestion"},
-        "for_briefing": {"type": "boolean"}
+        "for_briefing": {"type": "boolean"},
+        "card": {"$ref": "card-actions.schema.json#/$defs/PendingCard", "description": "The ask's card class (answer for a decision; none for any other ask) and its secondary actions in the order a client draws them (#24104, spec/fixtures/card-actions); the fixed answers stay in responses. Absent from a hub before #24104."}
       }
     },
     "TodoPendingDecision": {

@@ -539,10 +539,7 @@ func (s *Service) findingFollowUpCovered(parent Todo, target Todo, next string) 
 		return completedFollowUpActionMet(parent, target, next)
 	}
 	// After this parent would leave the handoff stranded during a park.
-	if slices.Contains(target.After, parent.ID) && parent.DoneAt == nil {
-		return false
-	}
-	return true
+	return !slices.Contains(target.After, parent.ID) || parent.DoneAt != nil
 }
 
 func (s *Service) investigationActionCovered(ctx context.Context, parent Todo, f recordedFinding) bool {

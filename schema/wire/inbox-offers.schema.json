@@ -31,10 +31,10 @@
       }
     },
     "InboxSuggestionAction": {
-      "description": "A button of a suggestion card, as POST /api/v1/inbox/{id}/suggestion takes it: confirm (with text when edited), edit (opens the text before confirming), reject, instruct (a word back to the conversation).",
+      "description": "A button of a suggestion card, as POST /api/v1/inbox/{id}/suggestion takes it: confirm (with text when edited), edit (opens the text before confirming), reject, instruct (a word back to the conversation); and later (#24104), which puts the card aside where a conversation shows it, on that device only, and is never posted.",
       "type": "string",
       "x-enum": "closed",
-      "enum": ["confirm", "edit", "reject", "instruct"]
+      "enum": ["confirm", "edit", "reject", "instruct", "later"]
     },
     "InboxSuggestionOffers": {
       "description": "What a listed suggestion offers, written beside its other fields.",

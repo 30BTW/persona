@@ -141,6 +141,7 @@ func (w *actionWriter) VisitReject()  { w.add(assistantwire.InboxSuggestionActio
 func (w *actionWriter) VisitInstruct() {
 	w.add(assistantwire.InboxSuggestionActionInstruct)
 }
+func (w *actionWriter) VisitLater() { w.add(assistantwire.InboxSuggestionActionLater) }
 
 func (w *actionWriter) add(a assistantwire.InboxSuggestionAction) { w.actions = append(w.actions, a) }
 

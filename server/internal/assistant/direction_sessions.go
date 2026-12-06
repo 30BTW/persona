@@ -499,10 +499,7 @@ func (s *Service) directionSessionHiddenFromExtension(ctx context.Context, machi
 				return true
 			}
 		}
-		if live.Assistant && s.extensionHidesConversation(ctx, *live) {
-			return true
-		}
-		return false
+		return live.Assistant && s.extensionHidesConversation(ctx, *live)
 	}
 	if space, spKnown := s.conversationSpace(ctx, sid); spKnown && s.trackPolicy(ctx, space).HideFromExtensions {
 		return true

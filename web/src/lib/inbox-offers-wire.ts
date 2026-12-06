@@ -23,10 +23,11 @@ export interface InboxItemOffers {
 
 /**
  * A button of a suggestion card, as POST /api/v1/inbox/{id}/suggestion takes it: confirm (with text when edited),
- * edit (opens the text before confirming), reject, instruct (a word back to the conversation).
+ * edit (opens the text before confirming), reject, instruct (a word back to the conversation); and later (#24104),
+ * which puts the card aside where a conversation shows it, on that device only, and is never posted.
  */
-export type InboxSuggestionAction = "confirm" | "edit" | "reject" | "instruct";
-export const INBOX_SUGGESTION_ACTIONS: readonly InboxSuggestionAction[] = ["confirm", "edit", "reject", "instruct"];
+export type InboxSuggestionAction = "confirm" | "edit" | "reject" | "instruct" | "later";
+export const INBOX_SUGGESTION_ACTIONS: readonly InboxSuggestionAction[] = ["confirm", "edit", "reject", "instruct", "later"];
 
 /** A InboxSuggestionAction this app does not know, kept as it came. */
 export interface UnknownInboxSuggestionAction {

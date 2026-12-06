@@ -304,6 +304,9 @@ type MessageCard struct {
 	DismissedAt        *time.Time `json:"dismissed_at,omitempty"`
 	DismissalID        string     `json:"dismissal_id,omitempty"`
 	DismissalUpdatedAt *time.Time `json:"dismissal_updated_at,omitempty"`
+	// Card is the draft's class and secondary actions while it waits (#24104, proto.ReplyDraftCard); absent on a card
+	// made before.
+	Card *proto.PendingCard `json:"card,omitempty"`
 }
 
 // APIErrorMarkers start what Claude Code answers when the model call itself failed (an error card in the app). Both

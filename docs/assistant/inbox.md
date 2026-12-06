@@ -1454,7 +1454,9 @@ serves: everyone reading the Inbox on the Assistant side; it adds no setting and
   `actions`, and the item's page `handoff` (presets and eligible destinations). The rules are `server/internal/assistant/inboxoffer` (a
   domain core) with its adapter `inboxofferadapt`, called from `assistant/inbox_offers.go`; the wire shapes are
   `schema/wire/inbox-offers.schema.json` and the shared cases `spec/fixtures/inbox-offers`. Fields are in
-  `docs/protocol/protocol.md` ("Item offers"). Decisions where the clients disagreed:
+  `docs/protocol/protocol.md` ("Item offers"). A suggestion's actions end with `later` (#24104), which puts the card
+  aside where a conversation shows it, on that device only, except on a reply whose target conversation changed.
+  Decisions where the clients disagreed:
   - Draft reply follows the iPhone's rule, the stricter one: answerable (a connector's thread only when its connector takes
     replies), open and without a suggested reply waiting; the web offered it on done items and beside a waiting reply.
     The manager adds the visibility quarantine and a reply-policy classification made for what the item holds now. A

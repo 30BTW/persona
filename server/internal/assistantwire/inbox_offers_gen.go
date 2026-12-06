@@ -82,7 +82,8 @@ type InboxItemOffers struct {
 }
 
 // InboxSuggestionAction: A button of a suggestion card, as POST /api/v1/inbox/{id}/suggestion takes it: confirm (with
-// text when edited), edit (opens the text before confirming), reject, instruct (a word back to the conversation).
+// text when edited), edit (opens the text before confirming), reject, instruct (a word back to the conversation); and
+// later (#24104), which puts the card aside where a conversation shows it, on that device only, and is never posted.
 // A value this side does not know keeps its raw string and is not Valid.
 type InboxSuggestionAction string
 
@@ -91,15 +92,16 @@ const (
 	InboxSuggestionActionEdit     InboxSuggestionAction = "edit"
 	InboxSuggestionActionReject   InboxSuggestionAction = "reject"
 	InboxSuggestionActionInstruct InboxSuggestionAction = "instruct"
+	InboxSuggestionActionLater    InboxSuggestionAction = "later"
 )
 
 // InboxSuggestionActions are the values of InboxSuggestionAction, in order.
-var InboxSuggestionActions = []InboxSuggestionAction{InboxSuggestionActionConfirm, InboxSuggestionActionEdit, InboxSuggestionActionReject, InboxSuggestionActionInstruct}
+var InboxSuggestionActions = []InboxSuggestionAction{InboxSuggestionActionConfirm, InboxSuggestionActionEdit, InboxSuggestionActionReject, InboxSuggestionActionInstruct, InboxSuggestionActionLater}
 
 // Valid reports whether v is one of InboxSuggestionActions.
 func (v InboxSuggestionAction) Valid() bool {
 	switch v {
-	case InboxSuggestionActionConfirm, InboxSuggestionActionEdit, InboxSuggestionActionReject, InboxSuggestionActionInstruct:
+	case InboxSuggestionActionConfirm, InboxSuggestionActionEdit, InboxSuggestionActionReject, InboxSuggestionActionInstruct, InboxSuggestionActionLater:
 		return true
 	}
 	return false

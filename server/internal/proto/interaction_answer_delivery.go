@@ -77,16 +77,18 @@ func (a AnswerDelivery) AfterAttempt(code string) AnswerDelivery {
 type interactionJSON Interaction
 
 // interactionAnswerWire keeps the published flat JSON shape for every existing client. The value timestamp
-// uses omitzero rather than a pointer: no accepted-at value is fabricated for old or unanswered cards.
+// uses omitzero rather than a pointer: no accepted-at value is fabricated for old or unanswered cards. The card's class
+// and actions (card_actions.go) are written from its fields and never read back.
 type interactionAnswerWire struct {
 	*interactionJSON
-	Delivery string    `json:"answer_delivery,omitempty"`
-	QueuedAt time.Time `json:"answer_queued_at,omitzero"`
+	Delivery string       `json:"answer_delivery,omitempty"`
+	QueuedAt time.Time    `json:"answer_queued_at,omitzero"`
+	Card     *PendingCard `json:"card,omitempty"`
 }
 
 func (ix Interaction) MarshalJSON() ([]byte, error) {
 	return json.Marshal(interactionAnswerWire{interactionJSON: (*interactionJSON)(&ix),
-		Delivery: ix.AnswerState.Code(), QueuedAt: ix.AnswerState.QueuedAt()})
+		Delivery: ix.AnswerState.Code(), QueuedAt: ix.AnswerState.QueuedAt(), Card: ix.card()})
 }
 
 func (ix *Interaction) UnmarshalJSON(data []byte) error {

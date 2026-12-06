@@ -141,6 +141,12 @@ def inbox_offers():
                 yield "InboxOffered", f"{where}.expected.offers.{key}", offered
 
 
+def card_actions():
+    """(definition, sample) of every card the shared card-actions table expects (#24104)."""
+    for where, c in domain_cases("card-actions"):
+        yield "PendingCard", f"{where}.expected", c["expected"]
+
+
 def wire_ids():
     """(definition, sample) of every ID and AgentRef in ids/ids.json."""
     for where, c in domain_cases("ids"):
@@ -311,7 +317,7 @@ def criterion_evidence():
         yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
 
 
-SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
+SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch, "card-actions.schema.json": card_actions,
            "criterion-evidence.schema.json": criterion_evidence,
            "device-prefs.schema.json": device_pref_frames,
            "extension-notifications.schema.json": extension_notifications,

@@ -66,12 +66,12 @@ func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 			it := lark()
 			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "On it"}
 			return it
-		}, reply: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "edit", "reject", "instruct"}},
+		}, reply: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "edit", "reject", "instruct", "later"}},
 		{name: "a conclusion waits", it: func() *InboxItem {
 			it := lark()
 			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestConclusion, Text: "Nothing to do"}
 			return it
-		}, reply: true, draft: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "reject", "instruct"}},
+		}, reply: true, draft: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "reject", "instruct", "later"}},
 		{name: "quarantined", it: func() *InboxItem {
 			it := lark()
 			it.VisibilityExcluded = true

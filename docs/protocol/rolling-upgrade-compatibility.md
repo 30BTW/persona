@@ -545,6 +545,18 @@ changes in it, and polling needs no new route, capability or event.
 | Older client, new manager | Without `stream` the route answers `{text}` exactly as before. |
 | Any hub | Unchanged: the route was already forwarded to the manager, and each poll is an ordinary request. |
 
+### A pending card's class and actions (`card`, #24104)
+
+`card` (`PendingCard`: `card_class` and the ordered `actions`) is a new optional field on an Agent's card (written by
+the card's own JSON, so a newer hub adds it to a card an older node sent), on a to-do's `ask`, and in the reply-draft and
+write-back feed bodies; a write-back's suggestion also gains the action `later` in `suggestion.actions`. No route,
+column or capability.
+
+| Pair | What happens |
+| --- | --- |
+| Any client, new hub and managers | No client reads `card` yet: each draws its secondary actions by its own rules, as before. The web client reads `suggestion.actions` only for `edit`, and the iPhone client does not read it, so `later` there changes nothing. |
+| A client that reads `card`, older hub or manager | No `card`, or a card made before it (a stored reply draft): the client keeps its own rules. A `card_class` or action key it does not know is treated as absent. |
+
 ### A live card pinned to the top of its conversation (#23000)
 
 `pin` is a new optional field of the live-card envelope (`AssistantView`, `schema/extension/view.schema.json`), a closed
