@@ -14,7 +14,7 @@ import (
 // answer (the assistant's last words, after its last tool call) back. The rules (docs/extensions/channels.md "Message flow"):
 // the message is found by its client_msg_id (or a piece of its text, from older nodes); a message queued behind a
 // running turn waits for its own turn; a turn that leaves background work answers now and again when that work
-// reports back; a message sent while one waits on the same conversation is answered with it.
+// reports back. Messages with a shared reply destination can be answered together.
 
 // Run is one turn a channel waits on, kept by the hub so a restart still answers it.
 type Run struct {
@@ -37,8 +37,8 @@ type Run struct {
 	// when the node does not tie items to their send.
 	MsgIDs []string `json:"msg_ids,omitempty"`
 	Probe  string   `json:"probe,omitempty"`
-	// Head: before its MsgIDs it answers a message the conversation has no id for, the first thing after Base (the
-	// message that started the conversation, folded in: node assistant.send ties no client_msg_id to it).
+	// Head: it answers the first message after Base, before any MsgIDs. The message that started the conversation has
+	// no client_msg_id because it was sent through assistant.send.
 	Head    bool      `json:"head,omitempty"`
 	Started time.Time `json:"started"`
 	// Seen: the conversation was seen working since (until then a quiet one may just not have started).
@@ -118,6 +118,44 @@ func Placeholder(text string) bool {
 type Folded struct {
 	ReplyTo string            `json:"reply_to,omitempty"`
 	Ext     map[string]string `json:"ext,omitempty"`
+}
+
+// PluginRunExt keeps the message's reply routing with the run, including across admission retries and restarts.
+func (m Message) PluginRunExt(v View) map[string]string {
+	ext := map[string]string{
+		"chat": m.Chat, "thread": m.Topic,
+		"chat_id": strings.TrimSpace(m.ChatID), "topic_id": strings.TrimSpace(m.TopicID),
+	}
+	for key, value := range ext {
+		if value == "" {
+			delete(ext, key)
+		}
+	}
+	if v.Kind == KindMention {
+		ext["public"] = "1"
+	}
+	if v.Capabilities.Threads {
+		thread := strings.TrimSpace(m.Thread)
+		switch {
+		case thread != "":
+			ext["reply_scope"] = "thread:" + thread
+		case ext["chat_id"] != "" && ext["topic_id"] != "" && m.ChatKind.Known() != ChatKindDirect:
+			ext["reply_scope"] = "topic"
+		default:
+			ext["reply_scope"] = "message:" + m.ID
+		}
+	}
+	return ext
+}
+
+// SharesReplyDestination reports whether the channel routing metadata allows one reply to cover both runs.
+func (r *Run) SharesReplyDestination(o *Run) bool {
+	for _, key := range [...]string{"chat", "thread", "chat_id", "topic_id", "reply_scope"} {
+		if r.Ext[key] != o.Ext[key] {
+			return false
+		}
+	}
+	return true
 }
 
 // How long a run waits, and on what.
@@ -406,8 +444,10 @@ func (r *Run) Find(items []proto.Item, holds func(proto.Item) bool) (int, bool) 
 	if holds == nil {
 		holds = func(it proto.Item) bool { return strings.Contains(it.Text, r.Probe) }
 	}
+	waitFrom := r.WaitFrom()
 	for i, it := range items {
-		if it.Role == "user" && it.Kind == proto.KindText && (len(r.MsgIDs) == 0 || it.ClientMsgID == "") && holds(it) {
+		if it.Role == "user" && it.Kind == proto.KindText && (len(r.MsgIDs) == 0 || it.ClientMsgID == "") &&
+			(it.TS.IsZero() || !it.TS.Before(waitFrom)) && holds(it) {
 			return i, true
 		}
 	}

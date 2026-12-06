@@ -350,6 +350,11 @@ func sendOnceText(f *fakeHub) string {
 // ordinary extension sink are recorded in sent.
 func channelServiceForKind(t *testing.T, kind channel.Kind) (*Service, *fakeHub, *[]map[string]any) {
 	t.Helper()
+	return pluginChannelService(t, kind, false)
+}
+
+func pluginChannelService(t *testing.T, kind channel.Kind, threads bool) (*Service, *fakeHub, *[]map[string]any) {
+	t.Helper()
 	f := newFakeHub().withMachine()
 	f.settings = &Settings{MachineID: "server", Main: "m1"}
 	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true})
@@ -357,7 +362,7 @@ func channelServiceForKind(t *testing.T, kind channel.Kind) (*Service, *fakeHub,
 	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
 		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: kind,
 			Source: channel.SourcePlugin, Installed: true, State: channel.StateConnected,
-			Capabilities: channel.Capabilities{MaxText: 4000}}}}, nil
+			Capabilities: channel.Capabilities{MaxText: 4000, Threads: threads}}}}, nil
 	})
 	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
 		var m map[string]any
@@ -643,22 +648,7 @@ func testDualThreadMessage() channel.Message {
 // when threads is true, and an existing main conversation. Replies and notes sent to the channel are recorded in sent.
 func threadsChannelService(t *testing.T, threads bool) (*Service, *fakeHub, *[]map[string]any) {
 	t.Helper()
-	f := newFakeHub().withMachine()
-	f.settings = &Settings{MachineID: "server", Main: "m1"}
-	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true})
-	var sent []map[string]any
-	f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
-		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: channel.KindIM,
-			Source: channel.SourcePlugin, Installed: true, State: channel.StateConnected,
-			Capabilities: channel.Capabilities{MaxText: 4000, Threads: threads}}}}, nil
-	})
-	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
-		var m map[string]any
-		_ = json.Unmarshal(p, &m)
-		sent = append(sent, m) // under the fake's lock
-		return map[string]any{}, nil
-	})
-	return newTestService(t, f), f, &sent
+	return pluginChannelService(t, channel.KindIM, threads)
 }
 
 // lastSendOnceSession is the conversation the latest session.send_once went to ("" when there was none).

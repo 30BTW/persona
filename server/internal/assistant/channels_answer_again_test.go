@@ -73,17 +73,6 @@ func TestPlaceholderAnswerSaysWhy(t *testing.T) {
 	}
 }
 
-func TestPlaceholder(t *testing.T) {
-	for _, s := range []string{"No response requested.", " no response requested ", "(no content)"} {
-		if !channel.Placeholder(s) {
-			t.Fatalf("%q", s)
-		}
-	}
-	if channel.Placeholder("No response requested, but here is the answer") {
-		t.Fatal("an answer counted as a placeholder")
-	}
-}
-
 // A normal end (the answer, then the line with the turn's duration) goes out at once, not after the settle wait.
 func TestAnswerBeforeTheDurationLineGoesOutAtOnce(t *testing.T) {
 	s, h, sent, r, _ := endedRunHub(t)

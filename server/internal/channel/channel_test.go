@@ -347,6 +347,49 @@ func TestFindAndFold(t *testing.T) {
 	}
 }
 
+func TestPluginRunReplyDestinations(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		threads bool
+		first   Message
+		second  Message
+		shared  bool
+	}{
+		{"plain IM", false, Message{Chat: "Chat", Topic: "Topic"}, Message{Chat: "Chat", Topic: "Topic"}, true},
+		{"different chats", false, Message{Chat: "First", Topic: "Topic"}, Message{Chat: "Second", Topic: "Topic"}, false},
+		{"different topics", false, Message{Chat: "Chat", Topic: "First"}, Message{Chat: "Chat", Topic: "Second"}, false},
+		{"same chat name", false, Message{Chat: "Chat", ChatID: "first"}, Message{Chat: "Chat", ChatID: "second"}, false},
+		{"top-level requests", true, Message{Chat: "Chat"}, Message{Chat: "Chat"}, false},
+		{"shared thread", true, Message{Thread: "root"}, Message{Thread: "root"}, true},
+		{"different threads", true, Message{Thread: "first"}, Message{Thread: "second"}, false},
+		{"shared structured topic", true, Message{ChatID: "chat", TopicID: "topic"}, Message{ChatID: "chat", TopicID: "topic"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := View{Kind: KindIM, Capabilities: Capabilities{Threads: tc.threads}}
+			tc.first.ID, tc.second.ID = "message-1", "message-2"
+			first := Run{Ext: tc.first.PluginRunExt(v)}
+			second := Run{Ext: tc.second.PluginRunExt(v)}
+			if first.Ext["chat"] != tc.first.Chat || first.Ext["thread"] != tc.first.Topic {
+				t.Fatalf("run lost incoming chat or topic: %v", first.Ext)
+			}
+			if first.SharesReplyDestination(&second) != tc.shared {
+				t.Fatalf("reply destinations %v and %v, want shared = %v", first.Ext, second.Ext, tc.shared)
+			}
+		})
+	}
+}
+
+func TestPlaceholder(t *testing.T) {
+	for _, s := range []string{"No response requested.", " no response requested ", "(no content)"} {
+		if !Placeholder(s) {
+			t.Fatalf("%q", s)
+		}
+	}
+	if Placeholder("No response requested, but here is the answer") {
+		t.Fatal("an answer counted as a placeholder")
+	}
+}
+
 func TestAnswerIsTheLastWords(t *testing.T) {
 	items := []proto.Item{
 		{Role: "assistant", Kind: proto.KindText, Text: "先看看"},

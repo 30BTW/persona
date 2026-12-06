@@ -366,7 +366,7 @@ func (s *Service) dispatchChannelTurn(ctx context.Context, binding threadBinding
 		if sess.SessionID == "" {
 			return nil, errChannelExecutionUnconfirmed
 		}
-		run.MachineID, run.SessionID, run.Probe = sess.MachineID, sess.SessionID, ""
+		run.MachineID, run.SessionID, run.Probe, run.Head = sess.MachineID, sess.SessionID, "", true
 	} else {
 		err := s.sendOnce(ctx, run.MachineID, turn.Send)
 		if err != nil {

@@ -180,6 +180,101 @@ func TestReadTurnWaits(t *testing.T) {
 	}
 }
 
+// Independent requests can share a base while queued on the same conversation.
+// Each waits for its own input and reads only the answer before the next input.
+func TestReadTurnIsolatesIndependentRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		echoIDs bool
+	}{
+		{"client message IDs", true},
+		{"probe fallback", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runs := []Run{
+				{MsgIDs: []string{"chat-1"}, Probe: "Check the build."},
+				{MsgIDs: []string{"chat-2"}, Probe: "Show the warnings."},
+				{MsgIDs: []string{"chat-3"}, Probe: "Summarize the report."},
+			}
+			answers := []string{"The build passed. Show the warnings.", "There are no warnings.", "The report is ready."}
+			var items []proto.Item
+			for i, r := range runs {
+				id := ""
+				if tc.echoIDs {
+					id = r.MsgIDs[0]
+				}
+				items = append(items, userSays(id, r.Probe), agentSays(answers[i]))
+			}
+			items = numbered(items...)
+
+			// The second request is still queued. Its probe occurs in the first
+			// answer, which is insufficient evidence that the request arrived.
+			src := &pagedSource{page: 2, items: items[:2]}
+			if rd, err := ReadTurn(t.Context(), src, &runs[1]); err != nil || rd.Found || rd.Answer != "" {
+				t.Fatalf("request still queued: ReadTurn = %+v, %v", rd, err)
+			}
+			src.items = items[:3]
+			if rd, err := ReadTurn(t.Context(), src, &runs[0]); err != nil || !rd.Found || !rd.Words || rd.Answer != answers[0] {
+				t.Fatalf("next turn has started: ReadTurn = %+v, %v, want %q", rd, err, answers[0])
+			}
+			src.items = items
+			for i := range runs {
+				if rd, err := ReadTurn(t.Context(), src, &runs[i]); err != nil || !rd.Found || !rd.Words || rd.Answer != answers[i] {
+					t.Errorf("run %d: ReadTurn = %+v, %v, want %q", i+1, rd, err, answers[i])
+				}
+			}
+		})
+	}
+}
+
+func TestReadTurnKeepsStopBeforeNextAnswer(t *testing.T) {
+	stopped := proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.InterruptedNotice}
+	src := &pagedSource{page: 2, items: numbered(
+		userSays("chat-1", "first"), stopped, userSays("chat-2", "second"), agentSays("second answer"),
+	)}
+	rd, err := ReadTurn(t.Context(), src, &Run{MsgIDs: []string{"chat-1"}})
+	if err != nil || !rd.Found || rd.Answer != "" || rd.Stopped != transcript.InterruptedNotice {
+		t.Fatalf("first run: ReadTurn = %+v, %v, want an interrupted turn without an answer", rd, err)
+	}
+}
+
+func TestReadTurnProbeDoesNotMatchAnOlderRequest(t *testing.T) {
+	old := userSays("", "Repeated request")
+	old.TS = t0
+	r := &Run{MsgIDs: []string{"chat-2"}, Probe: old.Text, Started: t0.Add(time.Second)}
+	src := &pagedSource{page: 2, items: numbered(old, agentSays("old answer"))}
+	if rd, err := ReadTurn(t.Context(), src, r); err != nil || rd.Found {
+		t.Fatalf("the new request has not arrived: %+v, %v", rd, err)
+	}
+	newer := userSays("", old.Text)
+	newer.TS = r.Started
+	src.items = numbered(old, agentSays("old answer"), newer, agentSays("new answer"))
+	if rd, err := ReadTurn(t.Context(), src, r); err != nil || !rd.Found || rd.Answer != "new answer" {
+		t.Fatalf("the new request's answer: %+v, %v", rd, err)
+	}
+}
+
+func TestReadTurnPrefersEchoOverAnEarlierPageProbeMatch(t *testing.T) {
+	src := &pagedSource{page: 2, items: numbered(
+		userSays("", "same text"), agentSays("earlier answer"),
+		userSays("chat-2", "same text"), agentSays("own answer"),
+	)}
+	r := &Run{MsgIDs: []string{"chat-2"}, Probe: "same text"}
+	if rd, err := ReadTurn(t.Context(), src, r); err != nil || !rd.Found || rd.Answer != "own answer" {
+		t.Fatalf("echo on the second page: %+v, %v", rd, err)
+	}
+}
+
+func TestReadTurnIsolatesConversationStartingRequest(t *testing.T) {
+	src := &pagedSource{page: 2, items: numbered(
+		userSays("", "start a chat"), agentSays("first answer"),
+		userSays("chat-2", "continue"), agentSays("second answer"),
+	)}
+	if rd, err := ReadTurn(t.Context(), src, &Run{Head: true}); err != nil || !rd.Found || rd.Answer != "first answer" {
+		t.Fatalf("conversation-starting request: %+v, %v", rd, err)
+	}
+}
+
 // A message sent while an earlier one waited is folded into one run: once both are in, each message's own answer, in
 // the conversation's order, read across pages.
 func TestReadTurnFoldedAcrossPages(t *testing.T) {
@@ -211,6 +306,11 @@ func TestFoldedRunAnswer(t *testing.T) {
 		all   bool
 	}{
 		{"two turns", []proto.Item{userSays("wechat-1", "一"), toolUse, toolResult, agentSays("答一"), userSays("wechat-2", "二"), toolUse, toolResult, agentSays("答二")}, "答一|答二", true},
+		{"another chat between folded turns", []proto.Item{
+			userSays("wechat-1", "first"), agentSays("first answer"),
+			userSays("wechat-other", "another chat"), agentSays("unrelated answer"),
+			userSays("wechat-2", "second"), agentSays("second answer"),
+		}, "first answer|second answer", true},
 		{"the later one first", []proto.Item{userSays("wechat-2", "二"), agentSays("答二"), userSays("wechat-1", "一"), agentSays("答一")}, "答二|答一", true},
 		{"taken in mid-turn", []proto.Item{userSays("wechat-1", "一"), toolUse, userSays("wechat-2", "二"), toolResult, agentSays("一起答")}, "一起答", true},
 		{"one not in yet", []proto.Item{userSays("wechat-1", "一"), agentSays("答一")}, "", false},
@@ -222,8 +322,8 @@ func TestFoldedRunAnswer(t *testing.T) {
 			t.Errorf("%s: %q, %v; want %q, %v", c.name, texts(got), all, c.want, c.all)
 		}
 	}
-	if got, _ := RunAnswer(&Run{MsgIDs: []string{"wechat-1"}}, []proto.Item{userSays("wechat-1", "一"), agentSays("答一"), userSays("x", "y"), agentSays("答y")}); texts(got) != "答y" {
-		t.Errorf("one message: %q (as before: the last words)", texts(got))
+	if got, all := RunAnswer(&Run{MsgIDs: []string{"wechat-1"}}, []proto.Item{userSays("wechat-1", "一"), agentSays("答一"), userSays("x", "y"), agentSays("答y")}); !all || texts(got) != "答一" {
+		t.Errorf("one message: %q, %v; want the first answer, true", texts(got), all)
 	}
 }
 
@@ -355,8 +455,8 @@ func TestReadTurnCompletedScopedToLastTurn(t *testing.T) {
 		if err != nil || !rd.Found {
 			t.Fatalf("ReadTurn failed: %+v %v", rd, err)
 		}
-		if rd.Completed {
-			t.Fatalf("supervision turn_duration must not mark channel run Completed: %+v", rd)
+		if rd.Answer != "" || rd.Completed {
+			t.Fatalf("the supervision turn cannot answer or complete the channel run: %+v", rd)
 		}
 	})
 

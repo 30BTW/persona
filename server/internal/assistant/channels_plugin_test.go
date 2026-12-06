@@ -473,6 +473,13 @@ func TestMentionChannelMainTurnCarriesOriginContextAndPublicCaution(t *testing.T
 	if len(runs) != 1 || runs[0].SessionID != "m1" || runs[0].ReplyTo != "om_request" {
 		t.Fatalf("main run: %+v", runs)
 	}
+	other := channel.Message{ID: "om_other", Text: "What else?", Owner: m.Owner, Chat: m.Chat, Topic: "Another topic"}
+	if err := s.channelForward(ctx, "examplechat", other); err != nil {
+		t.Fatal(err)
+	}
+	if pending := s.channelRuns("examplechat"); len(pending) != 2 || pending[0].ReplyTo != m.ID || pending[1].ReplyTo != other.ID {
+		t.Fatalf("distinct topics did not keep their reply destinations: %+v", pending)
+	}
 	waitUntil(t, func() bool {
 		_, live := s.channelRunByID(runs[0].ID)
 		return live != nil
@@ -481,33 +488,6 @@ func TestMentionChannelMainTurnCarriesOriginContextAndPublicCaution(t *testing.T
 	if len(*sent) != 1 || (*sent)[0]["text"] != "Only the documentation changed." || (*sent)[0]["kind"] != channel.OutAnswer ||
 		(*sent)[0]["reply_to"] != "om_request" {
 		t.Fatalf("extension answers: %+v", *sent)
-	}
-}
-
-// Mention runs share the main conversation, not a reply destination. Two public topics must keep independent runs so
-// each answer returns to its own request; the existing same-channel IM folding control above is unchanged (#11130).
-func TestMentionChannelKeepsDistinctTopicsAsDistinctRuns(t *testing.T) {
-	s, _, _ := channelServiceForKind(t, channel.KindMention)
-	ctx := context.Background()
-	v := channel.View{ID: "examplechat", Name: "Example Chat", Kind: channel.KindMention, Source: channel.SourcePlugin}
-	if err := s.updateChannel(ctx, v, nil, &channel.Target{Kind: channel.TargetMain}, nil); err != nil {
-		t.Fatal(err)
-	}
-	owner := true
-	for _, m := range []channel.Message{
-		{ID: "om_a", Text: "first", Owner: &owner, Chat: "chat A", Topic: "topic A"},
-		{ID: "om_b", Text: "second", Owner: &owner, Chat: "chat B", Topic: "topic B"},
-	} {
-		if err := s.channelForward(ctx, "examplechat", m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	runs := s.channelRuns("examplechat")
-	if len(runs) != 2 {
-		t.Fatalf("distinct public topics folded into one reply destination: %+v", runs)
-	}
-	if runs[0].ReplyTo != "om_a" || runs[1].ReplyTo != "om_b" {
-		t.Fatalf("mention reply destinations: %+v", runs)
 	}
 }
 
@@ -604,6 +584,43 @@ func TestChannelReceiveAcknowledgesBeforeBusyMainTurnAndFolds(t *testing.T) {
 	s.finishChannelRun(&runs[0], &channel.Result{Answer: "one answer"})
 	if len(*sent) != 1 || (*sent)[0]["reply_to"] != "m2" {
 		t.Fatalf("busy main answers: %+v", *sent)
+	}
+}
+
+func TestChannelThreadedPluginRepliesIndependently(t *testing.T) {
+	s, f, _ := threadsChannelService(t, true)
+	ids := []string{"first", "second", "third"}
+	want := map[string]string{}
+	var items []proto.Item
+	for i, id := range ids {
+		if err := s.channelForward(t.Context(), "examplechat", channel.Message{ID: id, Text: id, Chat: "Direct chat"}); err != nil {
+			t.Fatal(err)
+		}
+		want[id] = "Answer to " + id
+		items = append(items,
+			proto.Item{Seq: 2*i + 1, Role: "user", Kind: proto.KindText, Text: id, ClientMsgID: channel.ClientMsgID("examplechat", id)},
+			proto.Item{Seq: 2*i + 2, Role: "assistant", Kind: proto.KindText, Text: want[id]})
+	}
+	runs := s.channelRuns("examplechat")
+	if len(runs) != len(ids) {
+		t.Fatalf("independent requests were folded: %+v", runs)
+	}
+	for _, r := range runs {
+		waitUntil(t, func() bool { _, live := s.channelRunByID(r.ID); return live != nil })
+	}
+	f.setItems(items...)
+	s.channelTurnEnded(t.Context(), "server", "m1")
+	waitUntil(t, func() bool { return len(s.channelRuns("examplechat")) == 0 })
+	replies := f.appParams(AppChannels, ChannelsSend)
+	if len(replies) != len(ids) {
+		t.Fatalf("replies = %v", replies)
+	}
+	for _, reply := range replies {
+		id, _ := reply["reply_to"].(string)
+		if want[id] == "" || reply["text"] != want[id] || reply["kind"] != channel.OutAnswer {
+			t.Errorf("reply for %s: %v", id, reply)
+		}
+		delete(want, id)
 	}
 }
 
