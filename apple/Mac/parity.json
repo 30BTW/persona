@@ -96,6 +96,10 @@
       "screen": "settings",
       "note": "This Mac's settings and sign-out are native; hub settings open on the web."
     },
+    "shell": {
+      "status": "web",
+      "note": "The Terminal page: a computer's interactive shells."
+    },
     "space": {
       "status": "web"
     },
