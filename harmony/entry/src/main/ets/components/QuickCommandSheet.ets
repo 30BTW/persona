@@ -132,6 +132,7 @@ export struct QuickCommandSheet {
       knowledge: tr('knowledge'),
       health: tr('phone_drawer_health'),
       machines: tr('machines'),
+      resources: tr('resources'),
       settings: tr('settings'),
       toggleWorkbench: tr('quick_palette_toggle_workbench'),
       workbenchCode: tr('quick_palette_code_tab'),

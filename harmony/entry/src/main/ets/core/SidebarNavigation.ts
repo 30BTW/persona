@@ -36,7 +36,6 @@ export interface HubNavigationRecord {
 
 export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'home',
-  'overview',
   'agents',
   'projects',
   'recordings',
@@ -45,7 +44,7 @@ export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'schedules',
   'knowledge',
   'health',
-  'resources',
+  'machines',
   'applications',
   'settings'
 ];
@@ -54,33 +53,47 @@ export const TOP_SIDEBAR_KEYS: ReadonlySet<string> = new Set<string>(['home', 'o
 
 export function canonicalSidebarPageKey(spaceOrKey: string): string {
   const k = spaceOrKey.trim();
-  if (k === 'persona') return 'home';
+  if (k === 'overview') return 'home';
+  if (k === 'persona') return 'persona';
   if (k === 'todo') return 'todos';
-  if (k === 'machines' || k === 'devices' || k === 'token_usage') return 'resources';
+  if (k === 'machines' || k === 'resources' || k === 'devices' || k === 'token_usage') return 'machines';
   return k;
 }
 
 export function harmonySpaceForPageKey(pageKey: string): string {
   const k = pageKey.trim();
-  if (k === 'home') return 'persona';
-  if (k === 'overview') return 'overview';
+  if (k === '' || k === 'persona') return 'persona';
+  if (k === 'home' || k === 'overview') return 'overview';
   if (k === 'todos' || k === 'todo') return 'todo';
-  if (k === 'resources' || k === 'machines' || k === 'devices' || k === 'token_usage') return 'resources';
+  if (k === 'machines' || k === 'resources' || k === 'devices' || k === 'token_usage') return 'resources';
   return k;
 }
 
 export function normalizeStartPageKeyForSync(key: string): string {
   const canonical = canonicalSidebarPageKey(key);
-  if (!canonical || !isValidNavigationPageKey(canonical)) return 'home';
+  if (!canonical || canonical === 'persona' || !isValidNavigationPageKey(canonical)) return '';
   return canonical;
 }
 
 export function sidebarPageAliases(pageKey: string): string[] {
   const canon = canonicalSidebarPageKey(pageKey);
-  if (canon === 'home') return ['home', 'persona'];
+  if (canon === 'home') return ['home', 'overview'];
+  if (canon === 'persona') return ['persona'];
   if (canon === 'todos') return ['todos', 'todo'];
-  if (canon === 'resources') return ['resources', 'machines', 'devices', 'token_usage'];
+  if (canon === 'machines') return ['machines', 'resources', 'devices', 'token_usage'];
   return canon ? [canon] : [];
+}
+
+export function normalizeNavigationOrderList(order: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of order) {
+    const canon = canonicalSidebarPageKey(raw);
+    if (!canon || seen.has(canon)) continue;
+    seen.add(canon);
+    out.push(canon);
+  }
+  return out;
 }
 
 export function isValidNavigationPageKey(key: string): boolean {
@@ -103,8 +116,8 @@ function cleanKeyList(raw: Object | undefined): string[] {
   const out: string[] = [];
   for (const item of raw as Object[]) {
     if (typeof item !== 'string' || item.length === 0) continue;
-    // Upgrade legacy Harmony underscore key `'token_usage'` to valid `'resources'`.
-    const normalized = item === 'token_usage' ? 'resources' : item;
+    // Upgrade legacy Harmony underscore key `'token_usage'` to canonical wire key `'machines'`.
+    const normalized = item === 'token_usage' ? 'machines' : item;
     if (isValidNavigationPageKey(normalized) && !out.includes(normalized)) {
       out.push(normalized);
       if (out.length >= SIDEBAR_PAGES_MAX) break;
@@ -420,7 +433,12 @@ function resolveAvailableHarmonySpace(canonKey: string, availableSpaces: readonl
   if (availableSpaces.includes(canonKey)) return canonKey;
   const mapped = harmonySpaceForPageKey(canonKey);
   if (availableSpaces.includes(mapped)) return mapped;
-  if (canonKey === 'resources') {
+  if (canonKey === 'home') {
+    for (const alt of ['overview', 'home']) {
+      if (availableSpaces.includes(alt)) return alt;
+    }
+  }
+  if (canonKey === 'machines') {
     for (const legacy of ['resources', 'devices', 'machines', 'token_usage']) {
       if (availableSpaces.includes(legacy)) return legacy;
     }
@@ -450,7 +468,7 @@ export function isCanonicalPageHidden(
 /**
  * Apply synced `SidebarPagesConfig` to Harmony's available space list, ensuring `'settings'`
  * stays reachable (never stripped from every navigation entry) and mapping Hub keys
- * (`home` <-> `persona`, `todos` <-> `todo`, `machines`/`devices`/`token_usage` -> `resources`)
+ * (`home`/`overview` -> `overview`, `todos` <-> `todo`, `machines`/`devices`/`token_usage` -> `resources`)
  * transparently while preserving explicit order and deduplicating aliases.
  */
 export function arrangeHarmonyNavigationPages(

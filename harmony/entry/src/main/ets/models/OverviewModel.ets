@@ -1,6 +1,9 @@
+import { common } from '@kit.AbilityKit';
 import { ClientModel } from './ClientModel';
 import { Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
+import { NativeCalendarEvents } from '../platform/NativeCalendarEvents';
+import { parseActiveRecordingsNow } from '../core/SupervisionFleet';
 import { parseUsageHoursResponse } from '../core/TokenUsage';
 import type { UsageHoursResponse } from '../core/TokenUsage';
 import {
@@ -12,6 +15,7 @@ import type {
   ResourcesQuotaAccountInput
 } from '../core/ResourcesCore';
 import {
+  aggregateFleetCpuTrend,
   buildFallbackKnowledgeSummary,
   buildOverviewComputersSummary,
   buildOverviewNeedsYouItems,
@@ -26,11 +30,11 @@ import {
   parseKBStatsResponse,
   parseOverviewDigestResponse,
   parseOverviewInteractionsList,
-  parseOverviewMeetingsFromTodayCardData,
   parseOverviewRoutinesList,
   parseOverviewTodosList
 } from '../core/OverviewCore';
 import type {
+  FleetCpuTrendSeries,
   OverviewAttentionMetricsData,
   OverviewCalendarSummary,
   OverviewComputersTileSummary,
@@ -47,6 +51,13 @@ import type {
 
 const KB_FALLBACK_KINDS: readonly string[] = ['projects', 'topics', 'docs', 'meetings', 'people', 'events', 'recordings'];
 
+interface OwnedMachineRef {
+  readonly machine: ResourcesFleetMachineInput;
+  readonly owner: ClientModel;
+  readonly scope: string;
+  readonly gen: number;
+}
+
 @ObservedV2
 export class OverviewModel {
   @Trace loading: boolean = false;
@@ -57,6 +68,7 @@ export class OverviewModel {
   @Trace tokens: OverviewTokensTileSummary = buildOverviewTokensSummary(null, this.computers.fleet, []);
   @Trace knowledge: OverviewKnowledgeSummary | null = null;
   @Trace knowledgeLoaded: boolean = false;
+  @Trace knowledgeError: boolean = false;
   @Trace calendar: OverviewCalendarSummary = buildOverviewScheduleAndCalendar([], [], []);
   @Trace needsYou: OverviewNeedsYouItem[] = [];
   @Trace digest: OverviewDigestData | null = null;
@@ -77,6 +89,7 @@ export class OverviewModel {
     this.tokens = buildOverviewTokensSummary(null, this.computers.fleet, []);
     this.knowledge = null;
     this.knowledgeLoaded = false;
+    this.knowledgeError = false;
     this.calendar = buildOverviewScheduleAndCalendar([], [], []);
     this.needsYou = [];
     this.digest = null;
@@ -128,14 +141,30 @@ export class OverviewModel {
     return out;
   }
 
-  private cachedMeetingsFromClient(client: ClientModel): OverviewRawMeeting[] {
-    const out: OverviewRawMeeting[] = [];
-    for (const card of client.cards) {
-      if (card.kind !== 'today' && !card.kind.includes('calendar') && !card.kind.includes('meeting')) continue;
-      const parsed = parseOverviewMeetingsFromTodayCardData(card.data());
-      for (const item of parsed) out.push(item);
+  private async readSystemMeetings(hostContext: common.Context | undefined): Promise<OverviewRawMeeting[]> {
+    if (!hostContext || !NativeCalendarEvents.hasReadPermission()) return [];
+    try {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(start.getTime());
+      end.setHours(23, 59, 59, 999);
+      const events = await NativeCalendarEvents.readEvents(hostContext, start.getTime(), end.getTime());
+      const out: OverviewRawMeeting[] = [];
+      for (const ev of events) {
+        if (!ev.title) continue;
+        out.push({
+          id: ev.id,
+          title: ev.title,
+          location: ev.calendarName,
+          startMs: ev.startMs,
+          endMs: ev.endMs,
+          allDay: ev.allDay
+        });
+      }
+      return out;
+    } catch (_) {
+      return [];
     }
-    return out;
   }
 
   private cachedMachinesFromClient(client: ClientModel): ResourcesFleetMachineInput[] {
@@ -169,9 +198,9 @@ export class OverviewModel {
   }
 
   /**
-   * Read-only Morning Overview refresh. Strictly issues `GET` calls only (never `POST .../today`).
+   * Read-only Morning Overview refresh. Strictly issues `GET` calls only.
    */
-  async refresh(client: ClientModel, force: boolean = false): Promise<void> {
+  async refresh(client: ClientModel, force: boolean = false, hostContext?: common.Context): Promise<void> {
     const scope = client.scope();
     const generation = client.connectionGeneration();
     if (this.loadedScope && this.loadedScope !== scope) {
@@ -187,6 +216,7 @@ export class OverviewModel {
       this.tokens = demo.tokens;
       this.knowledge = demo.knowledge;
       this.knowledgeLoaded = true;
+      this.knowledgeError = false;
       this.calendar = demo.calendar;
       this.needsYou = demo.needsYou;
       this.digest = demo.digest;
@@ -200,15 +230,17 @@ export class OverviewModel {
     // Populate immediately from client caches so UI feels instantaneous while live GETs run.
     const cachedTodos = this.cachedTodosFromClient(client);
     const cachedMachines = this.cachedMachinesFromClient(client);
-    const cachedMeetings = this.cachedMeetingsFromClient(client);
+    const cachedInteractions = this.cachedInteractionsFromClient(client);
     if (cachedMachines.length > 0 && this.computers.fleet.totalCount === 0) {
       this.computers = buildOverviewComputersSummary(cachedMachines);
-      this.tokens = buildOverviewTokensSummary(null, this.computers.fleet, []);
+      if (this.tokens.today.source === 'none') {
+        this.tokens = buildOverviewTokensSummary(null, this.computers.fleet, []);
+      }
     }
-    if (cachedTodos.length > 0 && this.openTodosCount === 0) {
+    if (cachedTodos.length > 0 && this.lastLoadedMs === 0) {
       this.openTodosCount = countOpenOverviewTodos(cachedTodos);
-      this.needsYou = buildOverviewNeedsYouItems(this.cachedInteractionsFromClient(client), cachedTodos);
-      this.calendar = buildOverviewScheduleAndCalendar(cachedMeetings, cachedTodos, []);
+      this.needsYou = buildOverviewNeedsYouItems(cachedInteractions, cachedTodos);
+      this.calendar = buildOverviewScheduleAndCalendar([], cachedTodos, []);
     }
 
     if (!client.connected) {
@@ -223,17 +255,28 @@ export class OverviewModel {
     const owners = client.directoryOwners();
     const activeOwners = owners.length > 0 ? owners : [client];
 
+    const ownedMachineRefs: OwnedMachineRef[] = [];
     let liveMachines: ResourcesFleetMachineInput[] = [];
-    let cpuTrend: number[] = [];
+    let metricsAnyOk = false;
+    let cpuTrend: number[] = this.computers.cpuTrend.slice();
     let hoursResp: UsageHoursResponse | null = null;
+    let hoursOk = false;
     let quotaAccounts: ResourcesQuotaAccountInput[] = [];
+    let windowsOk = false;
     let liveTodos: OverviewRawTodo[] = cachedTodos;
-    let liveInteractions: OverviewRawInteraction[] = this.cachedInteractionsFromClient(client);
+    let todosOk = false;
+    let liveInteractions: OverviewRawInteraction[] = cachedInteractions;
+    let interactionsOk = false;
     let liveRoutines: OverviewRawRoutine[] = [];
+    let routinesOk = false;
+    let liveMeetings: OverviewRawMeeting[] = [];
     let nextKnowledge: OverviewKnowledgeSummary | null = this.knowledge;
     let nextKnowledgeLoaded = this.knowledgeLoaded;
+    let nextKnowledgeError = false;
     let nextDigest: OverviewDigestData | null = null;
+    let digestSettledOk = false;
     let nextAttention: OverviewAttentionMetricsData | null = null;
+    let attentionSettledOk = false;
     let nextNotifCount = this.recentNotificationsCount;
 
     const fleetTask = (async (): Promise<void> => {
@@ -245,32 +288,54 @@ export class OverviewModel {
         try {
           const raw = await owner.repo().call('/api/v1/metrics', 'GET');
           if (!owner.owns(oGen, oScope) || !stillCurrent()) return;
+          metricsAnyOk = true;
           for (const m of parseMetricsMachines(raw)) {
             const key = oScope + ':' + m.id;
             if (!seen.has(key)) {
               seen.add(key);
               liveMachines.push(m);
+              ownedMachineRefs.push({ machine: m, owner, scope: oScope, gen: oGen });
             }
           }
         } catch (_) {}
       }));
       if (!stillCurrent()) return;
-      const primaryOnline = liveMachines.find((m: ResourcesFleetMachineInput) => m.online) ?? liveMachines[0];
-      if (primaryOnline) {
-        try {
-          const rawTrend = await client.repo().call('/api/v1/machines/' + encodeURIComponent(primaryOnline.id) + '/metrics?range=24h', 'GET');
-          if (stillCurrent()) {
-            cpuTrend = normalizeCpuTrendSamples(rawTrend, 24);
-          }
-        } catch (_) {}
+      const onlineRefs = ownedMachineRefs.filter((ref: OwnedMachineRef) => ref.machine.online).slice(0, 6);
+      const targetRefs = onlineRefs.length > 0 ? onlineRefs : ownedMachineRefs.slice(0, 4);
+      if (targetRefs.length > 0) {
+        const seriesList: FleetCpuTrendSeries[] = [];
+        await Promise.allSettled(targetRefs.map(async (ref: OwnedMachineRef): Promise<void> => {
+          if (!ref.owner.owns(ref.gen, ref.scope) || !stillCurrent()) return;
+          try {
+            const rawTrend = await ref.owner.repo().call(
+              '/api/v1/machines/' + encodeURIComponent(ref.machine.id) + '/metrics?range=24h',
+              'GET'
+            );
+            if (!ref.owner.owns(ref.gen, ref.scope) || !stillCurrent()) return;
+            const samples = normalizeCpuTrendSamples(rawTrend, 24);
+            if (samples.length > 0) {
+              seriesList.push({ cores: ref.machine.cores, samples });
+            }
+          } catch (_) {}
+        }));
+        if (stillCurrent() && seriesList.length > 0) {
+          cpuTrend = aggregateFleetCpuTrend(seriesList, 24);
+        }
       }
     })();
 
     const hoursTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/usage/hours?days=1', 'GET');
-        if (stillCurrent()) hoursResp = parseUsageHoursResponse(raw);
-      } catch (_) {}
+        if (stillCurrent()) {
+          hoursResp = parseUsageHoursResponse(raw);
+          hoursOk = true;
+        }
+      } catch (err) {
+        if (isOverviewEndpointUnsupportedStatus(this.extractHttpStatus(err as Object))) {
+          hoursOk = true;
+        }
+      }
     })();
 
     const windowsTask = Promise.allSettled(activeOwners.map(async (owner: ClientModel): Promise<void> => {
@@ -283,7 +348,12 @@ export class OverviewModel {
         for (const acc of parseResourcesQuotaAccounts(raw)) {
           quotaAccounts.push(acc);
         }
-      } catch (_) {}
+        windowsOk = true;
+      } catch (err) {
+        if (isOverviewEndpointUnsupportedStatus(this.extractHttpStatus(err as Object))) {
+          windowsOk = true;
+        }
+      }
     }));
 
     const kbTask = (async (): Promise<void> => {
@@ -295,6 +365,7 @@ export class OverviewModel {
           if (!stillCurrent()) return;
           nextKnowledge = parseKBStatsResponse(rawStats);
           nextKnowledgeLoaded = true;
+          nextKnowledgeError = false;
           return;
         } catch (err) {
           const status = this.extractHttpStatus(err as Object);
@@ -324,29 +395,67 @@ export class OverviewModel {
         if (anySuccess) {
           nextKnowledge = buildFallbackKnowledgeSummary(counts);
           nextKnowledgeLoaded = true;
+          nextKnowledgeError = false;
+          return;
         }
       }
+      if (!stillCurrent()) return;
+      // Never remain stuck in permanent loading state if KB endpoints fail.
+      nextKnowledgeLoaded = true;
+      nextKnowledgeError = nextKnowledge === null;
     })();
 
     const todosTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/todos', 'GET');
-        if (stillCurrent()) liveTodos = parseOverviewTodosList(raw);
+        if (stillCurrent()) {
+          liveTodos = parseOverviewTodosList(raw);
+          todosOk = true;
+        }
       } catch (_) {}
     })();
 
     const interactionsTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/interactions', 'GET');
-        if (stillCurrent()) liveInteractions = parseOverviewInteractionsList(raw);
+        if (stillCurrent()) {
+          liveInteractions = parseOverviewInteractionsList(raw);
+          interactionsOk = true;
+        }
       } catch (_) {}
     })();
 
     const routinesTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/assistant/tasks', 'GET');
-        if (stillCurrent()) liveRoutines = parseOverviewRoutinesList(raw);
+        if (stillCurrent()) {
+          liveRoutines = parseOverviewRoutinesList(raw);
+          routinesOk = true;
+        }
       } catch (_) {}
+    })();
+
+    const calendarAndRecordingsTask = (async (): Promise<void> => {
+      const meetings: OverviewRawMeeting[] = await this.readSystemMeetings(hostContext);
+      try {
+        const rawRec = await client.repo().call('/api/v1/recordings?now=1', 'GET');
+        if (stillCurrent()) {
+          for (const rec of parseActiveRecordingsNow(rawRec)) {
+            if (!rec.name) continue;
+            meetings.push({
+              id: 'rec-' + rec.id,
+              title: rec.name,
+              location: rec.device,
+              startMs: rec.startedAtMs > 0 ? rec.startedAtMs : null,
+              endMs: null,
+              allDay: false
+            });
+          }
+        }
+      } catch (_) {}
+      if (stillCurrent()) {
+        liveMeetings = meetings;
+      }
     })();
 
     const notificationsTask = (async (): Promise<void> => {
@@ -365,18 +474,28 @@ export class OverviewModel {
     const digestTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/assistant/overview-digest?axis=category&limit=5', 'GET');
-        if (stillCurrent()) nextDigest = parseOverviewDigestResponse(raw);
-      } catch (_) {
-        // Older hubs return 404/405 -> remain silently null.
+        if (stillCurrent()) {
+          nextDigest = parseOverviewDigestResponse(raw);
+          digestSettledOk = true;
+        }
+      } catch (err) {
+        if (isOverviewEndpointUnsupportedStatus(this.extractHttpStatus(err as Object))) {
+          digestSettledOk = true;
+        }
       }
     })();
 
     const attentionTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/overview/attention-metrics', 'GET');
-        if (stillCurrent()) nextAttention = parseAttentionMetricsResponse(raw);
-      } catch (_) {
-        // Older hubs return 404/405 -> remain silently null.
+        if (stillCurrent()) {
+          nextAttention = parseAttentionMetricsResponse(raw);
+          attentionSettledOk = true;
+        }
+      } catch (err) {
+        if (isOverviewEndpointUnsupportedStatus(this.extractHttpStatus(err as Object))) {
+          attentionSettledOk = true;
+        }
       }
     })();
 
@@ -388,6 +507,7 @@ export class OverviewModel {
       todosTask,
       interactionsTask,
       routinesTask,
+      calendarAndRecordingsTask,
       notificationsTask,
       digestTask,
       attentionTask
@@ -395,17 +515,44 @@ export class OverviewModel {
     if (!stillCurrent()) return;
 
     const finalMachines = liveMachines.length > 0 ? liveMachines : cachedMachines;
-    const computersSummary = buildOverviewComputersSummary(finalMachines, cpuTrend);
+    const computersSummary = (metricsAnyOk || finalMachines.length > 0 || this.lastLoadedMs === 0)
+      ? buildOverviewComputersSummary(finalMachines, cpuTrend)
+      : this.computers;
     this.computers = computersSummary;
-    this.tokens = buildOverviewTokensSummary(hoursResp, computersSummary.fleet, quotaAccounts, Date.now());
+
+    if (hoursOk) {
+      this.tokens = buildOverviewTokensSummary(hoursResp, computersSummary.fleet, quotaAccounts, Date.now());
+    } else if (windowsOk) {
+      const fallback = buildOverviewTokensSummary(null, computersSummary.fleet, quotaAccounts, Date.now());
+      if (this.tokens.today.source === 'pace' || this.tokens.today.source === 'hours') {
+        this.tokens = { today: this.tokens.today, tightestQuota: fallback.tightestQuota };
+      } else {
+        this.tokens = fallback;
+      }
+    } else if (this.lastLoadedMs === 0 || (this.tokens.today.source !== 'pace' && this.tokens.today.source !== 'hours')) {
+      const nextFallback = buildOverviewTokensSummary(null, computersSummary.fleet, [], Date.now());
+      this.tokens = { today: nextFallback.today, tightestQuota: this.tokens.tightestQuota };
+    }
+
     this.knowledge = nextKnowledge;
     this.knowledgeLoaded = nextKnowledgeLoaded;
-    this.openTodosCount = countOpenOverviewTodos(liveTodos);
-    this.needsYou = buildOverviewNeedsYouItems(liveInteractions, liveTodos, 6);
-    this.calendar = buildOverviewScheduleAndCalendar(cachedMeetings, liveTodos, liveRoutines, Date.now());
+    this.knowledgeError = nextKnowledgeError;
+    if (todosOk || this.lastLoadedMs === 0) {
+      this.openTodosCount = countOpenOverviewTodos(liveTodos);
+    }
+    if (todosOk || interactionsOk || this.lastLoadedMs === 0) {
+      this.needsYou = buildOverviewNeedsYouItems(liveInteractions, liveTodos, 6);
+    }
+    if (todosOk || routinesOk || liveMeetings.length > 0 || this.lastLoadedMs === 0) {
+      this.calendar = buildOverviewScheduleAndCalendar(liveMeetings, liveTodos, liveRoutines, Date.now());
+    }
     this.recentNotificationsCount = nextNotifCount;
-    this.digest = nextDigest;
-    this.attention = nextAttention;
+    if (digestSettledOk) {
+      this.digest = nextDigest;
+    }
+    if (attentionSettledOk) {
+      this.attention = nextAttention;
+    }
     this.loading = false;
     this.lastLoadedMs = Date.now();
   }

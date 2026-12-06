@@ -1794,7 +1794,7 @@ struct Index {
     } else if (id === 'workspace:health') {
       this.openSpace('health');
     } else if (id === 'workspace:machines') {
-      this.openSpace('devices');
+      this.routeOverview('resources', 'computers');
     } else if (id === 'workspace:settings') {
       this.openSpace('settings');
     } else if (id === 'action:toggle_workbench') {
@@ -2844,7 +2844,7 @@ struct Index {
       this.openSpace('persona');
       return;
     }
-    if (!this.stack.size() && this.model.section === 0 && this.model.startPageKey && this.model.startPageKey !== 'home') {
+    if (!this.stack.size() && this.model.section === 0 && this.model.startPageKey && this.model.startPageKey !== 'persona') {
       if (this.model.startPageKey.startsWith('p:')) {
         const rest = this.model.startPageKey.slice(2);
         const slash = rest.indexOf('/');
@@ -3039,7 +3039,7 @@ struct Index {
       return;
     }
     if (dest === 'machines') {
-      this.openSpace('devices');
+      this.routeOverview('resources', 'computers');
       return;
     }
     if (dest === 'agents') {
@@ -3918,7 +3918,7 @@ struct Index {
     else if (index === 5) this.openResources('todo');
     else if (index === 6) this.openResources('knowledge');
     else if (index === 7) this.openResources('health');
-    else if (index === 8) this.openSettings('machines');
+    else if (index === 8) this.pushPlace('resources_hub', 'computers');
     else if (index === 9) this.openSettings('schedules');
     else if (index === 10) this.pushPlace('recordings', '');
     else if (index === 11) this.openApplications();
@@ -4694,7 +4694,7 @@ struct Index {
       if (name === 'resources') return param;
       if (['todo', 'knowledge', 'inbox'].includes(name)) return name;
       if (name === 'settings_root') return 'settings';
-      if (name === 'settings') return this.settingsKind(param) === 'machines' ? 'devices' : 'settings';
+      if (name === 'settings') return this.settingsKind(param) === 'machines' ? 'resources' : 'settings';
       if (name === 'applications' || name === 'extension' && !!Wire.text(this.routeRow(param).data(), 'navigation_extension')) return 'applications';
       if (['conversation', 'session', 'assistant', 'tools', 'history'].includes(name)) return 'chat';
     }

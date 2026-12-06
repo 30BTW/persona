@@ -31,6 +31,7 @@ export class ResourcesModel {
   @Trace section: ResourcesSection = 'usage';
   @Trace loading: boolean = false;
   @Trace quotaLoaded: boolean = false;
+  @Trace quotaError: boolean = false;
   @Trace todaySummary: ResourcesTodaySummary = evaluateResourcesTodaySummary(null, 0);
   @Trace todayCurve: ResourcesTodayCurve | null = null;
   @Trace fleetSummary: ResourcesFleetSummary = computeResourcesFleetSummary([]);
@@ -50,6 +51,7 @@ export class ResourcesModel {
     this.loadedScope = '';
     this.loading = false;
     this.quotaLoaded = false;
+    this.quotaError = false;
     this.todaySummary = evaluateResourcesTodaySummary(null, 0);
     this.todayCurve = null;
     this.fleetSummary = computeResourcesFleetSummary([]);
@@ -99,6 +101,7 @@ export class ResourcesModel {
       this.fleetSummary = demo.fleetSummary;
       this.tightestQuota = demo.tightestQuota;
       this.quotaLoaded = true;
+      this.quotaError = false;
       this.loading = false;
       this.lastUpdatedMs = Date.now();
       return;
@@ -109,7 +112,9 @@ export class ResourcesModel {
       if (fallbackMachines.length > 0) {
         this.fleetMachines = fallbackMachines;
         this.fleetSummary = computeResourcesFleetSummary(fallbackMachines);
-        this.todaySummary = evaluateResourcesTodaySummary(null, this.fleetSummary.todayTokensTotal);
+        if (this.todaySummary.source !== 'pace' && this.todaySummary.source !== 'hours') {
+          this.todaySummary = evaluateResourcesTodaySummary(null, this.fleetSummary.todayTokensTotal);
+        }
       }
       this.loading = false;
       return;
@@ -124,18 +129,24 @@ export class ResourcesModel {
     const activeOwners = owners.length > 0 ? owners : [client];
 
     let hoursResp: UsageHoursResponse | null = null;
+    let hoursOk = false;
     const collectedMachines: ResourcesFleetMachineInput[] = [];
     const seenMachineIds = new Set<string>();
     const collectedAccounts: ResourcesQuotaAccountInput[] = [];
-    let quotaAnswered = false;
+    let quotaSuccess = false;
+    let quotaUnsupported = false;
+    let quotaFailed = false;
 
     const hoursTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/usage/hours?days=1', 'GET');
         if (!stillCurrent()) return;
         hoursResp = parseUsageHoursResponse(raw);
-      } catch (_) {
-        // Keep null -> fallback to machines today total cleanly.
+        hoursOk = true;
+      } catch (err) {
+        if (err instanceof HttpFailure && (err.status === 404 || err.status === 405)) {
+          hoursOk = true;
+        }
       }
     })();
 
@@ -170,10 +181,12 @@ export class ResourcesModel {
         for (const acc of parsed) {
           collectedAccounts.push(acc);
         }
-        quotaAnswered = true;
+        quotaSuccess = true;
       } catch (err) {
         if (err instanceof HttpFailure && (err.status === 404 || err.status === 405)) {
-          quotaAnswered = true;
+          quotaUnsupported = true;
+        } else {
+          quotaFailed = true;
         }
       }
     }));
@@ -184,11 +197,18 @@ export class ResourcesModel {
     const finalMachines = collectedMachines.length > 0 ? collectedMachines : this.seedMachinesFromClient(client);
     this.fleetMachines = finalMachines;
     this.fleetSummary = computeResourcesFleetSummary(finalMachines);
-    this.todaySummary = evaluateResourcesTodaySummary(hoursResp, this.fleetSummary.todayTokensTotal);
-    this.todayCurve = buildResourcesTodayCurve(hoursResp);
-    if (quotaAnswered) {
+    if (hoursOk) {
+      this.todaySummary = evaluateResourcesTodaySummary(hoursResp, this.fleetSummary.todayTokensTotal);
+      this.todayCurve = buildResourcesTodayCurve(hoursResp);
+    } else if (this.lastUpdatedMs === 0 || (this.todaySummary.source !== 'pace' && this.todaySummary.source !== 'hours')) {
+      this.todaySummary = evaluateResourcesTodaySummary(null, this.fleetSummary.todayTokensTotal);
+    }
+    this.quotaLoaded = true;
+    if (quotaSuccess || quotaUnsupported) {
       this.tightestQuota = selectTightestQuotaSummary(collectedAccounts, Date.now());
-      this.quotaLoaded = true;
+      this.quotaError = false;
+    } else if (quotaFailed) {
+      this.quotaError = this.tightestQuota === null;
     }
     this.loading = false;
     this.lastUpdatedMs = Date.now();

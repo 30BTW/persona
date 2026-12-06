@@ -234,10 +234,16 @@ export struct ResourcesPage {
           .maxLines(1)
 
         if (this.resources.todayCurve && this.resources.todayCurve.sparkline.length > 0) {
-          Row({ space: 2 }) {
-            ForEach((this.resources.todayCurve?.sparkline ?? []).slice(-12), (frac: number, _idx: number) => {
-              Column() {
-                Blank().layoutWeight(1)
+          Row({ space: 1 }) {
+            ForEach(this.resources.todayCurve.sparkline, (frac: number, idx: number) => {
+              Stack({ alignContent: Alignment.Bottom }) {
+                if ((this.resources.todayCurve?.usualSparkline[idx] ?? 0) > 0) {
+                  Row()
+                    .width('100%')
+                    .height(Math.max(2, Math.round((this.resources.todayCurve?.usualSparkline[idx] ?? 0) * 16)))
+                    .backgroundColor(Colors.control)
+                    .borderRadius(1)
+                }
                 Row()
                   .width('100%')
                   .height(Math.max(2, Math.round(frac * 16)))
@@ -253,7 +259,12 @@ export struct ResourcesPage {
           Blank().height(16)
         }
 
-        Text(this.paceText() || tr('resources_tab_usage'))
+        Text(
+          this.paceText() ||
+            (this.resources.todaySummary.projected > 0
+              ? tr('overview_tiles_projected').replace('{count}', TokenFormat.count(this.resources.todaySummary.projected))
+              : tr('resources_tab_usage'))
+        )
           .fontSize(Tokens.typeSize('label', this.isCompact))
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
@@ -275,6 +286,10 @@ export struct ResourcesPage {
       radius: PhoneStyle.cardRadius
     })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('resources_tile_today_usage') + ': ' + TokenFormat.count(this.resources.todaySummary.todayTokens) +
+        (this.paceText() ? ', ' + this.paceText() : '')
+    )
     .onClick(() => this.selectSection('usage'))
     .id('resources.tile.usage')
   }
@@ -339,6 +354,15 @@ export struct ResourcesPage {
       radius: PhoneStyle.cardRadius
     })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('resources_tile_computers') + ': ' +
+        (this.resources.fleetSummary.totalCount > 0
+          ? tr('resources_tile_online')
+              .replace('{online}', String(this.resources.fleetSummary.onlineCount))
+              .replace('{total}', String(this.resources.fleetSummary.totalCount))
+          : '0') +
+        ', ' + this.fleetStatusText()
+    )
     .onClick(() => this.selectSection('computers'))
     .id('resources.tile.computers')
   }
@@ -391,7 +415,11 @@ export struct ResourcesPage {
             .fontWeight(FontWeight.Bold)
             .fontColor(Colors.tertiary)
           Blank().height(16)
-          Text(this.resources.quotaLoaded ? tr('resources_tile_no_quotas') : tr('resources_tile_loading'))
+          Text(
+            this.resources.quotaLoaded
+              ? (this.resources.quotaError ? tr('resources_tile_quota_unavailable') : tr('resources_tile_no_quotas'))
+              : tr('resources_tile_loading')
+          )
             .fontSize(Tokens.typeSize('label', this.isCompact))
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
@@ -414,6 +442,14 @@ export struct ResourcesPage {
       radius: PhoneStyle.cardRadius
     })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('resources_tile_tightest_quota') + ': ' +
+        (quota
+          ? tr('resources_tile_quota_left').replace('{percent}', String(quota.remainingPercent)) + ' · ' + quota.accountName
+          : (this.resources.quotaLoaded
+              ? (this.resources.quotaError ? tr('resources_tile_quota_unavailable') : tr('resources_tile_no_quotas'))
+              : tr('resources_tile_loading')))
+    )
     .onClick(() => this.selectSection('quotas'))
     .id('resources.tile.quotas')
   }
@@ -438,6 +474,7 @@ export struct ResourcesPage {
         .borderRadius(Tokens.radiusControl - 1)
         .shadow(this.resources.section === sec ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
         .accessibilitySelected(this.resources.section === sec)
+        .accessibilityText(this.sectionLabel(sec))
         .onClick(() => this.selectSection(sec))
         .id('resources.segment.' + sec)
       }, (sec: ResourcesSection) => sec)
@@ -451,7 +488,13 @@ export struct ResourcesPage {
   build() {
     Column({ space: 0 }) {
       Column({ space: Tokens.spaceM }) {
-        if (this.paneWidth > 0 && this.paneWidth < 340) {
+        if (this.env.fontScale >= 2.2 || (this.paneWidth > 0 && this.paneWidth < 320)) {
+          Column({ space: Tokens.spaceS }) {
+            Row() { this.summaryTileToday() }.width('100%')
+            Row() { this.summaryTileComputers() }.width('100%')
+            Row() { this.summaryTileQuota() }.width('100%')
+          }.width('100%')
+        } else if ((this.paneWidth > 0 && this.paneWidth < 420) || this.env.fontScale >= 1.6) {
           Column({ space: Tokens.spaceS }) {
             Row({ space: Tokens.spaceS }) {
               this.summaryTileToday()

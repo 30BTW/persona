@@ -108,6 +108,14 @@ export struct TokenUsageSheet {
     this.loadAll().catch(() => undefined);
   }
 
+  @Monitor('model.connected', 'model.profile', 'model.demo')
+  onModelConnectionOrDemoChanged(): void {
+    this.selectedProject = undefined;
+    this.projectDetail = undefined;
+    this.selectedModelKey = '';
+    this.loadAll().catch(() => undefined);
+  }
+
   @Monitor('paneWidth')
   onPaneWidthChanged(): void {
     if (this.paneWidth <= 0) return;
@@ -347,7 +355,8 @@ export struct TokenUsageSheet {
         .fontFeature(Tokens.tabularNumerals)
         .maxLines(1)
     }
-    .layoutWeight(1)
+    .constraintSize({ minWidth: 74 })
+    .margin({ right: Tokens.spaceM, top: Tokens.spaceXs })
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -385,7 +394,7 @@ export struct TokenUsageSheet {
 
       Divider().strokeWidth(Tokens.divider).color(Colors.divider)
 
-      Row({ space: Tokens.spaceS }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
         this.summaryStat(tr('token_usage_input'), TokenFormat.count(this.summaryTokens().input))
         this.summaryStat(tr('token_usage_output'), TokenFormat.count(this.summaryTokens().output))
         this.summaryStat(tr('token_usage_cache_read'), TokenFormat.count(this.summaryTokens().cacheRead), true)
@@ -564,6 +573,7 @@ export struct TokenUsageSheet {
         .borderRadius(Tokens.radiusControl - 1)
         .shadow(this.projectRange === key ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
         .accessibilitySelected(this.projectRange === key)
+        .accessibilityText(this.rangeLabel(key))
         .onClick(() => {
           Haptics.selection();
           Motion.run(this.getUIContext(), Motion.state(this.env.reduceMotion), () => {
@@ -685,6 +695,10 @@ export struct TokenUsageSheet {
     .constraintSize({ minHeight: Tokens.controlBar })
     .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
     .backgroundColor(Color.Transparent)
+    .accessibilityText(
+      this.projectDisplayName(item.project) + ' · ' + TokenFormat.count(item.project.tokens.total) +
+        ' · ' + formatSharePercent(item.sharePercent)
+    )
     .onClick(() => {
       this.openProject(item.project).catch(() => undefined);
     })
@@ -731,6 +745,7 @@ export struct TokenUsageSheet {
       .borderRadius(Tokens.radiusControl - 1)
       .shadow(this.splitAxis === 'project' ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
       .accessibilitySelected(this.splitAxis === 'project')
+      .accessibilityText(tr('token_usage_switch_project'))
       .onClick(() => {
         Haptics.selection();
         this.splitAxis = 'project';
@@ -754,6 +769,7 @@ export struct TokenUsageSheet {
       .borderRadius(Tokens.radiusControl - 1)
       .shadow(this.splitAxis === 'model' ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
       .accessibilitySelected(this.splitAxis === 'model')
+      .accessibilityText(tr('token_usage_switch_model'))
       .onClick(() => {
         Haptics.selection();
         this.splitAxis = 'model';
@@ -800,6 +816,10 @@ export struct TokenUsageSheet {
       .constraintSize({ minHeight: Tokens.controlBar })
       .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
       .backgroundColor(Color.Transparent)
+      .accessibilityText(
+        (item.displayName || tr('token_usage_unknown_model')) + ' · ' +
+          TokenFormat.count(item.model.tokens.total) + ' · ' + formatSharePercent(item.sharePercent)
+      )
       .onClick(() => {
         Haptics.selection();
         const key = item.model.key || '__unknown__';
@@ -808,9 +828,11 @@ export struct TokenUsageSheet {
       .id('token.usage.model.' + (item.model.key || 'unknown'))
 
       if (this.selectedModelKey === (item.model.key || '__unknown__')) {
-        Row({ space: Tokens.spaceS }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
           this.summaryStat(tr('token_usage_input'), TokenFormat.count(item.model.tokens.input))
           this.summaryStat(tr('token_usage_output'), TokenFormat.count(item.model.tokens.output))
+          this.summaryStat(tr('token_usage_cache_read'), TokenFormat.count(item.model.tokens.cacheRead), true)
+          this.summaryStat(tr('token_usage_cache_write'), TokenFormat.count(item.model.tokens.cacheWrite))
           this.summaryStat(tr('token_usage_requests'), String(item.model.tokens.requests))
           this.summaryStat(tr('token_usage_hit_rate'), String(Math.round(cacheHitRatePercent(item.model.tokens))) + '%')
         }
@@ -932,6 +954,7 @@ export struct TokenUsageSheet {
               .width('100%')
               .constraintSize({ minHeight: Tokens.controlBar })
               .backgroundColor(Color.Transparent)
+              .accessibilityText(tr('token_usage_other_models').replace('{count}', String(this.modelsSplit()!.otherModels.length)))
               .onClick(() => {
                 Haptics.selection();
                 this.otherModelsExpanded = !this.otherModelsExpanded;
@@ -1196,37 +1219,52 @@ export struct TokenUsageSheet {
     }
   }
 
-  @Builder projectDetailBody(project: UsageProject) {
-    Scroll() {
-      Column({ space: Tokens.spaceL }) {
-        this.rangeSegmentPicker()
+  @Builder projectDetailContent(project: UsageProject) {
+    Column({ space: Tokens.spaceL }) {
+      this.rangeSegmentPicker()
 
-        if (this.detailLoading && !this.projectDetail) {
-          Row() { LoadingProgress().width(Tokens.controlCompact).height(Tokens.controlCompact) }
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-            .padding(Tokens.spaceXl)
-        } else if (this.detailError && !this.projectDetail) {
-          Text(tr(this.detailError))
-            .fontSize(Tokens.typeSize('secondary', this.isCompact))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontColor(Colors.secondary)
-            .padding(Tokens.spaceL)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-        } else if (this.projectDetail) {
-          this.projectDetailBreakdown(this.projectDetail)
-        }
+      if (this.detailLoading && !this.projectDetail) {
+        Row() { LoadingProgress().width(Tokens.controlCompact).height(Tokens.controlCompact) }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .padding(Tokens.spaceXl)
+      } else if (this.detailError && !this.projectDetail) {
+        Text(tr(this.detailError))
+          .fontSize(Tokens.typeSize('secondary', this.isCompact))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .padding(Tokens.spaceL)
+          .width('100%')
+          .textAlign(TextAlign.Center)
+      } else if (this.projectDetail) {
+        this.projectDetailBreakdown(this.projectDetail)
       }
-      .width('100%')
-      .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceXl })
-      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
-    .layoutWeight(1)
-    .align(Alignment.TopStart)
+    .padding(
+      this.embedded
+        ? { top: Tokens.spaceM, bottom: Tokens.spaceXl }
+        : { left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceXl }
+    )
+    .alignItems(HorizontalAlign.Start)
     .id('token.usage.project.detail')
+  }
+
+  @Builder projectDetailBody(project: UsageProject) {
+    if (this.embedded) {
+      Column() {
+        this.projectDetailContent(project)
+      }
+      .width('100%')
+    } else {
+      Scroll() {
+        this.projectDetailContent(project)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .align(Alignment.TopStart)
+    }
   }
 
   private selectedBarFrom(summary: HourlyActivitySummary, pickedId: string): ActivityBarItem | undefined {
@@ -1479,7 +1517,7 @@ export struct TokenUsageSheet {
       }
       .width('100%')
 
-      Row({ space: Tokens.spaceS }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
         this.summaryStat(tr('token_usage_share'), formatSharePercent(b.share * 100))
         this.summaryStat(tr('token_usage_requests'), String(b.total.requests))
         this.summaryStat(tr('token_usage_input'), TokenFormat.count(b.total.input))
@@ -1562,6 +1600,7 @@ export struct TokenUsageSheet {
               .padding({ left: Tokens.spaceL, right: Tokens.spaceL })
               .backgroundColor(Colors.action)
               .fontColor(Colors.onAction)
+              .accessibilityText(tr('retry'))
               .onClick(() => {
                 this.loadAll().catch(() => undefined);
               })

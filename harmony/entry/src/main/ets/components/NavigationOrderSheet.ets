@@ -20,6 +20,7 @@ import {
   DEFAULT_HARMONY_SIDEBAR_KEYS,
   canonicalSidebarPageKey,
   hasSidebarPagesChoices,
+  normalizeNavigationOrderList,
   orderNavigationKeys,
   preserveReorderedNavigationKeys
 } from '../core/SidebarNavigation';
@@ -41,30 +42,30 @@ export struct NavigationOrderSheet {
   private editableKeys(): string[] {
     const pages = this.currentPages();
     const defaults = DEFAULT_HARMONY_SIDEBAR_KEYS.slice();
-    return orderNavigationKeys(defaults, pages.order);
+    return orderNavigationKeys(defaults, normalizeNavigationOrderList(pages.order));
   }
 
   private isHidden(key: string): boolean {
-    if (key === 'settings') return false;
-    return this.currentPages().hidden.includes(key);
+    const canon = canonicalSidebarPageKey(key);
+    if (!canon || canon === 'settings') return false;
+    return this.currentPages().hidden.some((item: string) => canonicalSidebarPageKey(item) === canon);
   }
 
   private pageTitle(key: string): string {
+    if (!key) return tr('main_chat');
     if (key.startsWith('p:')) {
       const rest = key.slice(2);
       const slash = rest.indexOf('/');
       return slash > 0 && slash < rest.length - 1 ? rest.slice(slash + 1) : rest;
     }
     const k = canonicalSidebarPageKey(key);
-    if (k === 'home') return tr('main_chat');
-    if (k === 'overview') return tr('overview');
+    if (k === 'persona') return tr('main_chat');
+    if (k === 'home') return tr('overview');
     if (k === 'todos') return tr('todos');
     if (k === 'health') return tr('phone_drawer_health');
     if (k === 'schedules') return tr('phone_drawer_schedules');
-    if (k === 'resources') return tr('resources');
-    if (k === 'devices') return tr('phone_machines');
+    if (k === 'machines') return tr('resources');
     if (k === 'notifications') return tr('notif_center_title');
-    if (k === 'token_usage') return tr('token_usage_title');
     if (k === 'recordings') return tr('knowledge_kind_meetings');
     return tr(k);
   }
@@ -84,8 +85,9 @@ export struct NavigationOrderSheet {
   }
 
   private movePage(key: string, delta: -1 | 1): void {
+    const canon = canonicalSidebarPageKey(key);
     const keys = this.editableKeys();
-    const index = keys.indexOf(key);
+    const index = keys.indexOf(canon);
     const nextIndex = index + delta;
     if (index < 0 || nextIndex < 0 || nextIndex >= keys.length) return;
     const reordered = keys.slice();
@@ -95,9 +97,9 @@ export struct NavigationOrderSheet {
     Haptics.selection();
     const prev = this.currentPages();
     const updated: SidebarPagesConfig = {
-      order: preserveReorderedNavigationKeys(prev.order, reordered),
-      shown: prev.shown.slice(),
-      hidden: prev.hidden.slice(),
+      order: preserveReorderedNavigationKeys(normalizeNavigationOrderList(prev.order), reordered),
+      shown: normalizeNavigationOrderList(prev.shown),
+      hidden: normalizeNavigationOrderList(prev.hidden),
       more: prev.more,
       groups: prev.groups,
       assign: prev.assign,
@@ -108,16 +110,18 @@ export struct NavigationOrderSheet {
   }
 
   private toggleVisibility(key: string, show: boolean): void {
-    if (key === 'settings') return;
+    const canon = canonicalSidebarPageKey(key);
+    if (!canon || canon === 'settings') return;
     Haptics.selection();
     const prev = this.currentPages();
-    const shown = prev.shown.filter((item: string) => item !== key);
-    const hidden = prev.hidden.filter((item: string) => item !== key);
-    if (show) shown.push(key);
-    else hidden.push(key);
+    const shown = normalizeNavigationOrderList(prev.shown).filter((item: string) => item !== canon);
+    const hidden = normalizeNavigationOrderList(prev.hidden).filter((item: string) => item !== canon);
+    if (show) shown.push(canon);
+    else hidden.push(canon);
     const baseOrder = this.editableKeys();
+    const normalizedExisting = normalizeNavigationOrderList(prev.order);
     const updated: SidebarPagesConfig = {
-      order: prev.order.length ? preserveReorderedNavigationKeys(prev.order, baseOrder) : baseOrder,
+      order: normalizedExisting.length ? preserveReorderedNavigationKeys(normalizedExisting, baseOrder) : baseOrder,
       shown: shown,
       hidden: hidden,
       more: prev.more,
@@ -130,7 +134,7 @@ export struct NavigationOrderSheet {
   }
 
   private selectStartPage(key: string): void {
-    const nextStart = key === 'home' ? '' : key;
+    const nextStart = !key || key === 'persona' ? '' : canonicalSidebarPageKey(key);
     if (nextStart === this.model.startPageKey) return;
     Haptics.selection();
     const patch: NavigationPatchOptions = { start: nextStart };
@@ -146,7 +150,10 @@ export struct NavigationOrderSheet {
   private startPageOptions(): string[] {
     const pages = this.currentPages();
     const keys = this.editableKeys();
-    const out: string[] = ['home'];
+    const out: string[] = [''];
+    if (!this.isHidden('home')) {
+      out.push('home');
+    }
     for (const k of keys) {
       if (k !== 'home' && k !== 'settings' && !this.isHidden(k)) out.push(k);
     }
@@ -155,8 +162,9 @@ export struct NavigationOrderSheet {
         out.push(pKey);
       }
     }
-    if (this.model.startPageKey && this.model.startPageKey !== 'home' && !out.includes(this.model.startPageKey)) {
-      out.push(this.model.startPageKey);
+    const curStart = this.model.startPageKey ? canonicalSidebarPageKey(this.model.startPageKey) : '';
+    if (curStart && curStart !== 'persona' && !out.includes(curStart)) {
+      out.push(curStart);
     }
     return out;
   }
@@ -232,7 +240,7 @@ export struct NavigationOrderSheet {
               .flexShrink(1)
             Button({ type: ButtonType.Normal }) {
               Row({ space: 6 }) {
-                Text(this.pageTitle(this.model.startPageKey || 'home'))
+                Text(this.pageTitle(this.model.startPageKey ? canonicalSidebarPageKey(this.model.startPageKey) : ''))
                   .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('secondary'))
                   .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -357,9 +365,9 @@ export struct NavigationOrderSheet {
       ForEach(this.startPageOptions(), (key: string) => {
         MenuItem({ content: this.pageTitle(key) })
           .selectIcon(true)
-          .selected((this.model.startPageKey || 'home') === key)
+          .selected((this.model.startPageKey ? canonicalSidebarPageKey(this.model.startPageKey) : '') === key)
           .onClick(() => this.selectStartPage(key))
-          .id('navigation.start_option.' + key)
+          .id('navigation.start_option.' + (key || 'main'))
       }, (key: string) => key)
     }
   }

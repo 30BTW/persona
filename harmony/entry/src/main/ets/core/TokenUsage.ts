@@ -1164,7 +1164,7 @@ export function hasUsageModels(projects: UsageProjectsResponse | null | undefine
 /**
  * Formats canonical model slugs cleanly while preserving distinct family/version tokens.
  */
-export function formatModelDisplayName(rawKey: string, unknownLabel: string = 'Unknown model'): string {
+export function formatModelDisplayName(rawKey: string, unknownLabel: string = ''): string {
   const trimmed = rawKey.trim();
   if (!trimmed) return unknownLabel;
   const slash = trimmed.lastIndexOf('/');
@@ -1337,7 +1337,7 @@ export function evaluateResourcesTodaySummary(
   hours: UsageHoursResponse | null | undefined,
   machinesTodayFallback: number = 0
 ): ResourcesTodaySummary {
-  if (hours && hours.stored !== false && hours.pace) {
+  if (hours && hours.pace) {
     const pace = hours.pace;
     const aheadPercent = pace.usualByNow > 0
       ? Math.round((pace.today / pace.usualByNow - 1) * 100)
@@ -1396,6 +1396,7 @@ export interface ResourcesTodayCurve {
   readonly cumulative: number[];
   readonly usualCumulative: number[];
   readonly sparkline: number[];
+  readonly usualSparkline: number[];
   readonly projectedEnd: number;
   readonly peak: number;
   readonly currentHourIndex: number;
@@ -1405,7 +1406,7 @@ export interface ResourcesTodayCurve {
  * Computes a 24h cumulative token curve + sparkline (`0..1`) aligned with iOS `ResourcesTodayCurve`.
  */
 export function buildResourcesTodayCurve(hours: UsageHoursResponse | null | undefined): ResourcesTodayCurve | null {
-  if (!hours || hours.stored === false || hours.hours.length === 0) return null;
+  if (!hours || hours.hours.length === 0) return null;
   const latestDate = hours.hours.reduce((acc: string, item: UsageHour) => (
     item.date && item.date > acc ? item.date : acc
   ), '');
@@ -1438,10 +1439,12 @@ export function buildResourcesTodayCurve(hours: UsageHoursResponse | null | unde
     projectedEnd
   );
   const sparkline = cumulative.map((v: number) => Math.max(0, Math.min(1, v / peak)));
+  const usualSparkline = usualCumulative.map((v: number) => Math.max(0, Math.min(1, v / peak)));
   return {
     cumulative,
     usualCumulative,
     sparkline,
+    usualSparkline,
     projectedEnd,
     peak,
     currentHourIndex: maxHourIdx

@@ -76,6 +76,11 @@ export interface OverviewComputersTileSummary {
   readonly previewExceptions: ResourcesFleetException[];
 }
 
+export interface FleetCpuTrendSeries {
+  readonly cores: number;
+  readonly samples: readonly number[];
+}
+
 export function normalizeCpuTrendSamples(raw: Object | null | undefined, limit: number = 24): number[] {
   let arr: Object[] = [];
   if (Array.isArray(raw)) {
@@ -101,6 +106,39 @@ export function normalizeCpuTrendSamples(raw: Object | null | undefined, limit: 
   if (!values.length) return [];
   const sliced = values.slice(Math.max(0, values.length - Math.max(1, limit)));
   return sliced.map((v: number) => Math.max(0, Math.min(1, v / 100)));
+}
+
+/**
+ * Computes a core-weighted fleet CPU trend across multiple online hosts/owners.
+ * Series are right-aligned (most recent bucket at the tail) so machines with shorter retention
+ * still contribute accurately to the most recent hours.
+ */
+export function aggregateFleetCpuTrend(
+  seriesList: readonly FleetCpuTrendSeries[],
+  limit: number = 24
+): number[] {
+  const nonEmpty = seriesList.filter((s: FleetCpuTrendSeries) => s.samples.length > 0);
+  if (nonEmpty.length === 0) return [];
+  let maxLen = 0;
+  for (const s of nonEmpty) {
+    if (s.samples.length > maxLen) maxLen = s.samples.length;
+  }
+  const len = Math.min(Math.max(1, limit), maxLen);
+  const out: number[] = [];
+  for (let idx = 0; idx < len; idx++) {
+    const offsetFromEnd = len - 1 - idx;
+    let weightedSum = 0;
+    let totalCores = 0;
+    for (const s of nonEmpty) {
+      const sIdx = s.samples.length - 1 - offsetFromEnd;
+      if (sIdx < 0) continue;
+      const cores = Math.max(1, s.cores);
+      weightedSum += Math.max(0, Math.min(1, s.samples[sIdx])) * cores;
+      totalCores += cores;
+    }
+    out.push(totalCores > 0 ? weightedSum / totalCores : 0);
+  }
+  return out;
 }
 
 export function buildOverviewComputersSummary(
@@ -491,37 +529,178 @@ export function buildOverviewScheduleAndCalendar(
   };
 }
 
+export type OverviewDigestDurationUnit = 'd' | 'h' | 'm' | 's' | '';
+
+export interface OverviewDigestReason {
+  readonly code: string;
+  readonly count: number;
+  readonly durationValue: number;
+  readonly durationUnit: OverviewDigestDurationUnit;
+  readonly textFallback: string;
+}
+
 export interface OverviewDigestItem {
   readonly id: string;
   readonly kind: string;
   readonly title: string;
   readonly summary: string;
   readonly category: string;
+  readonly clusterKey: string;
+  readonly clusterLabel: string;
+  readonly boardBucket: string;
+  readonly lifecycleState: string;
+  readonly blockedChildren: number;
+  readonly dueAtMs: number | null;
+  readonly observedAtMs: number | null;
+  readonly reasons: OverviewDigestReason[];
   readonly reasonChips: string[];
   readonly score: number;
   readonly sessionId: string;
+  readonly conversationId: string;
   readonly machineId: string;
   readonly todoId: string;
+  readonly taskId: string;
 }
 
 export interface OverviewDigestCluster {
   readonly key: string;
   readonly label: string;
   readonly count: number;
+  readonly openCount: number;
+  readonly needsYouCount: number;
+}
+
+export interface OverviewDigestTotals {
+  readonly items: number;
+  readonly open: number;
+  readonly waitingOnOwner: number;
+  readonly acceptancePending: number;
+  readonly topN: number;
+  readonly clusters: number;
 }
 
 export interface OverviewDigestData {
   readonly axis: string;
   readonly total: number;
+  readonly totals: OverviewDigestTotals | null;
   readonly items: OverviewDigestItem[];
   readonly clusters: OverviewDigestCluster[];
+}
+
+const KNOWN_OVERVIEW_REASON_CODES: ReadonlySet<string> = new Set<string>([
+  'owner_decision_waiting_age',
+  'acceptance_waiting_age',
+  'irreversible',
+  'overdue',
+  'lifecycle_expired',
+  'lifecycle_needs_recheck',
+  'recipient_invalid',
+  'blocks_children',
+  'p0_card',
+  'p1_card',
+  'priority_high',
+  'deterministic_backoff'
+]);
+
+const KNOWN_REASON_LABELS: Record<string, string> = {
+  owner_decision_waiting_age: 'Waiting on decision',
+  acceptance_waiting_age: 'Waiting verification',
+  irreversible: 'Irreversible',
+  overdue: 'Overdue',
+  lifecycle_expired: 'Expired',
+  lifecycle_needs_recheck: 'Needs recheck',
+  recipient_invalid: 'Recipient invalid',
+  blocks_children: 'Blocks children',
+  p0_card: 'P0 card',
+  p1_card: 'P1 card',
+  priority_high: 'High priority',
+  deterministic_backoff: 'Backoff'
+};
+
+function computeReasonDuration(params: Record<string, Object> | null): { value: number; unit: OverviewDigestDurationUnit } {
+  if (!params) return { value: 0, unit: '' };
+  const ageDays = Math.floor(asNum(params['age_days'], 0));
+  if (ageDays > 0) return { value: ageDays, unit: 'd' };
+  const ageHours = Math.floor(asNum(params['age_hours'], 0));
+  if (ageHours > 0) return { value: ageHours, unit: 'h' };
+  const rawSeconds = Math.floor(asNum(params['age_seconds'] ?? params['overdue_seconds'], 0));
+  if (rawSeconds <= 0) return { value: 0, unit: '' };
+  if (rawSeconds >= 86400) return { value: Math.floor(rawSeconds / 86400), unit: 'd' };
+  if (rawSeconds >= 3600) return { value: Math.floor(rawSeconds / 3600), unit: 'h' };
+  if (rawSeconds >= 60) return { value: Math.floor(rawSeconds / 60), unit: 'm' };
+  return { value: rawSeconds, unit: 's' };
+}
+
+function formatFallbackReasonChip(reason: OverviewDigestReason): string {
+  if (reason.textFallback) return reason.textFallback;
+  const base = KNOWN_REASON_LABELS[reason.code] ?? reason.code;
+  if (reason.code === 'blocks_children' && reason.count > 0) {
+    return base + ' (' + String(reason.count) + ')';
+  }
+  if (reason.code === 'deterministic_backoff' && reason.count > 0) {
+    return base + ' (' + String(reason.count) + ')';
+  }
+  if (reason.durationValue > 0 && reason.durationUnit) {
+    return base + ' · ' + String(reason.durationValue) + reason.durationUnit;
+  }
+  return base;
+}
+
+function parseOverviewReasons(raw: Object | null | undefined): OverviewDigestReason[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OverviewDigestReason[] = [];
+  for (const entry of raw as Object[]) {
+    if (typeof entry === 'string') {
+      const trimmed = entry.trim();
+      if (trimmed) {
+        out.push({
+          code: KNOWN_OVERVIEW_REASON_CODES.has(trimmed) ? trimmed : '',
+          count: 0,
+          durationValue: 0,
+          durationUnit: '',
+          textFallback: trimmed
+        });
+      }
+      continue;
+    }
+    const obj = asObj(entry);
+    if (!obj) continue;
+    const code = asText(obj['code']).trim();
+    // Match Go server contract: ignore unknown structured reason codes cleanly.
+    if (!code || !KNOWN_OVERVIEW_REASON_CODES.has(code)) continue;
+    const params = asObj(obj['params']);
+    const dur = computeReasonDuration(params);
+    const count = code === 'blocks_children'
+      ? asNonNegInt(params?.['children'])
+      : code === 'deterministic_backoff'
+        ? asNonNegInt(params?.['fails'])
+        : 0;
+    out.push({
+      code,
+      count,
+      durationValue: dur.value,
+      durationUnit: dur.unit,
+      textFallback: ''
+    });
+  }
+  return out.slice(0, 3);
 }
 
 export function parseOverviewDigestResponse(raw: Object | null | undefined): OverviewDigestData | null {
   const root = asObj(raw);
   if (!root) return null;
-  const rawItems = Array.isArray(root['items']) ? (root['items'] as Object[]) : null;
-  if (!rawItems) return null;
+  const hasWireStructure =
+    Array.isArray(root['top_n']) ||
+    Array.isArray(root['items']) ||
+    asObj(root['totals']) !== null ||
+    Array.isArray(root['clusters']);
+  if (!hasWireStructure) return null;
+
+  const rawItems = Array.isArray(root['top_n'])
+    ? (root['top_n'] as Object[])
+    : Array.isArray(root['items'])
+      ? (root['items'] as Object[])
+      : [];
 
   const items: OverviewDigestItem[] = [];
   for (let i = 0; i < rawItems.length; i++) {
@@ -530,18 +709,37 @@ export function parseOverviewDigestResponse(raw: Object | null | undefined): Ove
     const title = asText(obj['title'] ?? obj['headline']).trim();
     if (!title) continue;
     const id = asText(obj['id'], 'digest-' + String(i)).trim();
-    const targetObj = asObj(obj['target']) ?? asObj(obj['ref']);
+    const deepLink = asObj(obj['deep_link']);
+    const targetObj = deepLink ?? asObj(obj['target']) ?? asObj(obj['ref']);
+    const clusterKey = asText(obj['cluster_key'] ?? obj['category']).trim();
+    const clusterLabel = asText(obj['cluster_label'] ?? clusterKey).trim();
+    const reasons = parseOverviewReasons(obj['reasons']);
+    const fallbackStringChips = reasons.length > 0
+      ? reasons.map(formatFallbackReasonChip)
+      : asStringArray(obj['reason_chips'] ?? obj['chips']).slice(0, 3);
+    const summaryText = asText(obj['summary'] ?? obj['subtitle'] ?? obj['reason'] ?? clusterLabel).trim();
+
     items.push({
       id,
       kind: asText(obj['kind'] ?? obj['item_kind'], 'item').trim(),
       title,
-      summary: asText(obj['summary'] ?? obj['subtitle'] ?? obj['reason']).trim(),
-      category: asText(obj['category'], '').trim(),
-      reasonChips: asStringArray(obj['reasons'] ?? obj['reason_chips'] ?? obj['chips']).slice(0, 3),
+      summary: summaryText,
+      category: clusterKey,
+      clusterKey,
+      clusterLabel,
+      boardBucket: asText(obj['board_bucket']).trim(),
+      lifecycleState: asText(obj['lifecycle_state']).trim(),
+      blockedChildren: asNonNegInt(obj['blocked_children']),
+      dueAtMs: parseTimeMsOrNull(obj['due_at']),
+      observedAtMs: parseTimeMsOrNull(obj['observed_at']),
+      reasons,
+      reasonChips: fallbackStringChips,
       score: asNum(obj['score'] ?? obj['priority'], 0),
-      sessionId: asText(obj['session_id'] ?? targetObj?.['session_id']).trim(),
-      machineId: asText(obj['machine_id'] ?? targetObj?.['machine_id']).trim(),
-      todoId: asText(obj['todo_id'] ?? targetObj?.['todo_id']).trim()
+      sessionId: asText(targetObj?.['session_id'] ?? obj['session_id']).trim(),
+      conversationId: asText(targetObj?.['conversation_id'] ?? obj['conversation_id']).trim(),
+      machineId: asText(targetObj?.['machine_id'] ?? obj['machine_id']).trim(),
+      todoId: asText(targetObj?.['todo_id'] ?? obj['todo_id']).trim(),
+      taskId: asText(targetObj?.['task_id'] ?? obj['task_id']).trim()
     });
   }
 
@@ -556,13 +754,28 @@ export function parseOverviewDigestResponse(raw: Object | null | undefined): Ove
     clusters.push({
       key: key || label,
       label,
-      count: asNonNegInt(obj['count'])
+      count: asNonNegInt(obj['count']),
+      openCount: asNonNegInt(obj['open_count'] ?? obj['open']),
+      needsYouCount: asNonNegInt(obj['needs_you_count'] ?? obj['needs_you'])
     });
   }
 
+  const totalsObj = asObj(root['totals']);
+  const totals: OverviewDigestTotals | null = totalsObj
+    ? {
+        items: asNonNegInt(totalsObj['items']),
+        open: asNonNegInt(totalsObj['open']),
+        waitingOnOwner: asNonNegInt(totalsObj['waiting_on_owner']),
+        acceptancePending: asNonNegInt(totalsObj['acceptance_pending']),
+        topN: asNonNegInt(totalsObj['top_n']),
+        clusters: asNonNegInt(totalsObj['clusters'])
+      }
+    : null;
+
   return {
     axis: asText(root['axis'], 'category').trim() || 'category',
-    total: Math.max(items.length, asNonNegInt(root['total'])),
+    total: totals ? Math.max(items.length, totals.open || totals.topN || totals.items) : Math.max(items.length, asNonNegInt(root['total'])),
+    totals,
     items,
     clusters
   };
@@ -573,7 +786,11 @@ export interface OverviewAttentionWindow {
   readonly held: number;
   readonly silenced: number;
   readonly handledTodos: number;
+  readonly decisionPending: number;
+  readonly acceptancePending: number;
   readonly pendingQueue: number;
+  readonly autoAuthorized: number;
+  readonly sourcesAvailable: boolean;
 }
 
 export interface OverviewAttentionMetricsData {
@@ -583,12 +800,27 @@ export interface OverviewAttentionMetricsData {
 
 function parseAttentionWindow(raw: Object | null | undefined, fallbackObj?: Record<string, Object> | null): OverviewAttentionWindow {
   const obj = asObj(raw) ?? fallbackObj;
+  const interObj = asObj(obj?.['interruptions']);
+  const todosObj = asObj(obj?.['todos']);
+  const queueObj = asObj(obj?.['queue']);
+  const confirmObj = asObj(obj?.['confirmations']);
+  const sourcesObj = asObj(obj?.['sources']);
+  const decisionPending = asNonNegInt(queueObj?.['decision_pending']);
+  const acceptancePending = asNonNegInt(queueObj?.['acceptance_pending']);
+  const pendingQueue = queueObj
+    ? decisionPending + acceptancePending
+    : asNonNegInt(obj?.['pending_queue'] ?? obj?.['pending']);
+  const interSource = asText(sourcesObj?.['interruptions']).trim().toLowerCase();
   return {
-    intercepted: asNonNegInt(obj?.['intercepted'] ?? obj?.['triage_intercepted']),
-    held: asNonNegInt(obj?.['held'] ?? obj?.['triage_held']),
-    silenced: asNonNegInt(obj?.['silenced'] ?? obj?.['triage_silenced']),
-    handledTodos: asNonNegInt(obj?.['handled_todos'] ?? obj?.['closed_todos'] ?? obj?.['todos_done']),
-    pendingQueue: asNonNegInt(obj?.['pending_queue'] ?? obj?.['pending'])
+    intercepted: asNonNegInt(interObj?.['total'] ?? obj?.['intercepted'] ?? obj?.['triage_intercepted']),
+    held: asNonNegInt(interObj?.['held'] ?? obj?.['held'] ?? obj?.['triage_held']),
+    silenced: asNonNegInt(interObj?.['silenced'] ?? obj?.['silenced'] ?? obj?.['triage_silenced']),
+    handledTodos: asNonNegInt(todosObj?.['total_closed'] ?? obj?.['handled_todos'] ?? obj?.['closed_todos'] ?? obj?.['todos_done']),
+    decisionPending,
+    acceptancePending,
+    pendingQueue,
+    autoAuthorized: asNonNegInt(confirmObj?.['auto_authorized'] ?? obj?.['auto_authorized']),
+    sourcesAvailable: interSource !== 'unavailable'
   };
 }
 
@@ -596,6 +828,8 @@ export function parseAttentionMetricsResponse(raw: Object | null | undefined): O
   const root = asObj(raw);
   if (!root) return null;
   const hasKnownKey =
+    root['window_7d'] !== undefined ||
+    root['window_30d'] !== undefined ||
     root['7d'] !== undefined ||
     root['days_7'] !== undefined ||
     root['30d'] !== undefined ||
@@ -604,8 +838,8 @@ export function parseAttentionMetricsResponse(raw: Object | null | undefined): O
     root['held'] !== undefined ||
     root['handled_todos'] !== undefined;
   if (!hasKnownKey) return null;
-  const days7 = parseAttentionWindow(root['7d'] ?? root['days_7'], root);
-  const days30 = parseAttentionWindow(root['30d'] ?? root['days_30'], root);
+  const days7 = parseAttentionWindow(root['window_7d'] ?? root['7d'] ?? root['days_7'], root);
+  const days30 = parseAttentionWindow(root['window_30d'] ?? root['30d'] ?? root['days_30'], root);
   return { days7, days30 };
 }
 
@@ -770,7 +1004,11 @@ export interface DemoOverviewSnapshot {
 
 export function createDemoOverviewSnapshot(nowMs: number = Date.now()): DemoOverviewSnapshot {
   const res = createDemoResourcesSnapshot(nowMs);
-  const cpuTrend = [0.22, 0.24, 0.21, 0.28, 0.35, 0.41, 0.38, 0.44, 0.52, 0.49, 0.37, 0.34];
+  const cpuTrend = [
+    0.16, 0.14, 0.12, 0.11, 0.13, 0.15, 0.18, 0.22,
+    0.24, 0.21, 0.28, 0.35, 0.41, 0.38, 0.44, 0.52,
+    0.49, 0.43, 0.39, 0.41, 0.38, 0.37, 0.34, 0.31
+  ];
   const computers = buildOverviewComputersSummary(res.fleetMachines, cpuTrend);
   const tokens = buildOverviewTokensSummary(res.hoursData, computers.fleet, res.quotaAccounts, nowMs);
   const knowledge = parseKBStatsResponse({
@@ -879,6 +1117,14 @@ export function createDemoOverviewSnapshot(nowMs: number = Date.now()): DemoOver
   const digest: OverviewDigestData = {
     axis: 'category',
     total: 3,
+    totals: {
+      items: 5,
+      open: 3,
+      waitingOnOwner: 1,
+      acceptancePending: 0,
+      topN: 2,
+      clusters: 2
+    },
     items: [
       {
         id: 'dg-1',
@@ -886,28 +1132,54 @@ export function createDemoOverviewSnapshot(nowMs: number = Date.now()): DemoOver
         title: 'Build agent waiting on ohpm permission',
         summary: 'Mac Studio · persona worktree',
         category: 'engineering',
-        reasonChips: ['Needs approval', 'Blocking build'],
+        clusterKey: 'engineering',
+        clusterLabel: 'Engineering',
+        boardBucket: 'needs_you',
+        lifecycleState: 'active',
+        blockedChildren: 1,
+        dueAtMs: null,
+        observedAtMs: nowMs - 4 * 60_000,
+        reasons: [
+          { code: 'owner_decision_waiting_age', count: 0, durationValue: 4, durationUnit: 'm', textFallback: '' },
+          { code: 'blocks_children', count: 1, durationValue: 0, durationUnit: '', textFallback: '' }
+        ],
+        reasonChips: ['Waiting on decision · 4m', 'Blocks children (1)'],
         score: 95,
         sessionId: 'demo-agent-review',
+        conversationId: '',
         machineId: 'demo-mac',
-        todoId: ''
+        todoId: '',
+        taskId: ''
       },
       {
         id: 'dg-2',
-        kind: 'quota',
-        title: 'Claude Max 5h window at 76% used',
-        summary: 'Reserve protection line at 95%',
-        category: 'resources',
-        reasonChips: ['Tightest quota'],
+        kind: 'todo',
+        title: 'Approve PR #24114 verification matrix',
+        summary: 'Engineering · Needs verification',
+        category: 'engineering',
+        clusterKey: 'engineering',
+        clusterLabel: 'Engineering',
+        boardBucket: 'pending_review',
+        lifecycleState: 'active',
+        blockedChildren: 0,
+        dueAtMs: Math.max(nowMs + 90 * 60_000, atHour(16, 0)),
+        observedAtMs: nowMs - 15 * 60_000,
+        reasons: [
+          { code: 'acceptance_waiting_age', count: 0, durationValue: 15, durationUnit: 'm', textFallback: '' },
+          { code: 'priority_high', count: 0, durationValue: 0, durationUnit: '', textFallback: '' }
+        ],
+        reasonChips: ['Waiting verification · 15m', 'High priority'],
         score: 82,
         sessionId: '',
+        conversationId: '',
         machineId: '',
-        todoId: ''
+        todoId: 'demo-t1',
+        taskId: ''
       }
     ],
     clusters: [
-      { key: 'engineering', label: 'Engineering', count: 2 },
-      { key: 'resources', label: 'Resources', count: 1 }
+      { key: 'engineering', label: 'Engineering', count: 2, openCount: 2, needsYouCount: 2 },
+      { key: 'resources', label: 'Resources', count: 1, openCount: 1, needsYouCount: 0 }
     ]
   };
 
@@ -917,14 +1189,22 @@ export function createDemoOverviewSnapshot(nowMs: number = Date.now()): DemoOver
       held: 6,
       silenced: 11,
       handledTodos: 14,
-      pendingQueue: needsYou.length
+      decisionPending: 1,
+      acceptancePending: 1,
+      pendingQueue: needsYou.length,
+      autoAuthorized: 8,
+      sourcesAvailable: true
     },
     days30: {
       intercepted: 78,
       held: 22,
       silenced: 47,
       handledTodos: 53,
-      pendingQueue: needsYou.length
+      decisionPending: 1,
+      acceptancePending: 1,
+      pendingQueue: needsYou.length,
+      autoAuthorized: 31,
+      sourcesAvailable: true
     }
   };
 

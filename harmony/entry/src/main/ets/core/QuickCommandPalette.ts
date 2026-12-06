@@ -58,6 +58,7 @@ export interface QuickCommandLabels {
   readonly knowledge?: string;
   readonly health?: string;
   readonly machines?: string;
+  readonly resources?: string;
   readonly settings?: string;
   readonly toggleWorkbench?: string;
   readonly workbenchCode?: string;
@@ -338,13 +339,13 @@ function buildWorkspaceEntries(
     {
       id: 'workspace:machines',
       category: 'workspaces',
-      title: labels?.machines || 'Machines',
+      title: labels?.resources || labels?.machines || 'Resources',
       subtitle: '',
       badge: '',
       tone: 'neutral',
       iconKey: 'machines',
-      workspaceKind: 'devices',
-      keywords: ['machines', 'devices', 'hosts', 'cpu', '设备', 'マシン']
+      workspaceKind: 'resources',
+      keywords: ['resources', 'machines', 'devices', 'usage', 'quotas', 'hosts', 'cpu', '资源', '设备', 'マシン']
     },
     {
       id: 'workspace:settings',

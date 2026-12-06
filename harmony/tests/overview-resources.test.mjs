@@ -52,14 +52,15 @@ function extractPlaceholders(str) {
 
 test('SidebarNavigation: overview and resources canonical keys, aliases, validation, and deduplication', () => {
   assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS[0], 'home');
-  assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS[1], 'overview');
-  assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('resources'), true);
+  assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('machines'), true);
+  assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('overview'), false);
+  assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('resources'), false);
   assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('devices'), false);
   assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('token_usage'), false);
   assert.equal(sidebarNav.DEFAULT_HARMONY_SIDEBAR_KEYS.includes('notifications'), false);
 
-  assert.equal(sidebarNav.TOP_SIDEBAR_KEYS.has('overview'), true);
   assert.equal(sidebarNav.TOP_SIDEBAR_KEYS.has('home'), true);
+  assert.equal(sidebarNav.TOP_SIDEBAR_KEYS.has('overview'), true);
   assert.equal(sidebarNav.TOP_SIDEBAR_KEYS.has('inbox'), true);
   assert.equal(sidebarNav.TOP_SIDEBAR_KEYS.has('todos'), true);
 
@@ -68,43 +69,60 @@ test('SidebarNavigation: overview and resources canonical keys, aliases, validat
     assert.equal(sidebarNav.isValidNavigationPageKey(k), true, `invalid key: ${k}`);
   }
 
-  // Bidirectional aliases
-  assert.equal(sidebarNav.canonicalSidebarPageKey('persona'), 'home');
+  // Cross-client canonical wire keys (Web `'home'` = Overview, Main Chat = `''`/`'persona'`, `'machines'` = Resources)
+  assert.equal(sidebarNav.canonicalSidebarPageKey('persona'), 'persona');
   assert.equal(sidebarNav.canonicalSidebarPageKey('todo'), 'todos');
-  assert.equal(sidebarNav.canonicalSidebarPageKey('overview'), 'overview');
-  assert.equal(sidebarNav.canonicalSidebarPageKey('resources'), 'resources');
-  assert.equal(sidebarNav.canonicalSidebarPageKey('machines'), 'resources');
-  assert.equal(sidebarNav.canonicalSidebarPageKey('devices'), 'resources');
-  assert.equal(sidebarNav.canonicalSidebarPageKey('token_usage'), 'resources');
+  assert.equal(sidebarNav.canonicalSidebarPageKey('home'), 'home');
+  assert.equal(sidebarNav.canonicalSidebarPageKey('overview'), 'home');
+  assert.equal(sidebarNav.canonicalSidebarPageKey('machines'), 'machines');
+  assert.equal(sidebarNav.canonicalSidebarPageKey('resources'), 'machines');
+  assert.equal(sidebarNav.canonicalSidebarPageKey('devices'), 'machines');
+  assert.equal(sidebarNav.canonicalSidebarPageKey('token_usage'), 'machines');
 
-  assert.equal(sidebarNav.harmonySpaceForPageKey('home'), 'persona');
+  assert.equal(sidebarNav.harmonySpaceForPageKey(''), 'persona');
+  assert.equal(sidebarNav.harmonySpaceForPageKey('persona'), 'persona');
+  assert.equal(sidebarNav.harmonySpaceForPageKey('home'), 'overview');
   assert.equal(sidebarNav.harmonySpaceForPageKey('overview'), 'overview');
   assert.equal(sidebarNav.harmonySpaceForPageKey('todos'), 'todo');
-  assert.equal(sidebarNav.harmonySpaceForPageKey('resources'), 'resources');
   assert.equal(sidebarNav.harmonySpaceForPageKey('machines'), 'resources');
+  assert.equal(sidebarNav.harmonySpaceForPageKey('resources'), 'resources');
   assert.equal(sidebarNav.harmonySpaceForPageKey('devices'), 'resources');
   assert.equal(sidebarNav.harmonySpaceForPageKey('token_usage'), 'resources');
 
-  // Legacy token_usage in Hub order upgrades cleanly when reading pages
+  assert.deepEqual(
+    sidebarNav.normalizeNavigationOrderList(['overview', 'machines', 'devices', 'resources', 'home', 'inbox']),
+    ['home', 'machines', 'inbox']
+  );
+
+  // Legacy token_usage in Hub order upgrades cleanly to `'machines'` when reading pages
   const upgraded = sidebarNav.readSidebarPages({
-    order: ['home', 'overview', 'token_usage', 'inbox'],
-    shown: ['overview'],
+    order: ['home', 'token_usage', 'inbox'],
+    shown: ['home'],
     hidden: ['machines']
   });
-  assert.deepEqual(upgraded.order, ['home', 'overview', 'resources', 'inbox']);
+  assert.deepEqual(upgraded.order, ['home', 'machines', 'inbox']);
   assert.deepEqual(upgraded.hidden, ['machines']);
 
-  // Hub order/hidden using Web/iOS `'machines'` aligns cleanly with Harmony `'resources'` without duplicates
-  // and inserts unmentioned defaults (`todos`) immediately before the following default (`resources`).
+  // Hub order/hidden using Web/iOS `'home'` & `'machines'` aligns cleanly with Harmony `'overview'` & `'resources'`
+  // without duplicates and inserts unmentioned defaults (`todos`) immediately before `'machines'`.
   const arranged = sidebarNav.arrangeHarmonyNavigationPages(
     ['overview', 'inbox', 'todo', 'resources', 'settings'],
-    { order: ['machines', 'overview', 'inbox'], shown: [], hidden: ['machines', 'settings'] },
+    { order: ['machines', 'home', 'inbox'], shown: [], hidden: ['machines', 'settings'] },
     new Set()
   );
   assert.deepEqual(arranged.shownSpaces, ['todo', 'overview', 'inbox', 'settings']);
   assert.deepEqual(arranged.hiddenSpaces, ['resources']);
 
-  // Alias deduplication when both legacy `'devices'` and `'resources'` exist
+  // Hiding Web `'home'` (Overview) hides `'overview'` on Harmony without touching Main Chat `'persona'`
+  const hiddenOverview = sidebarNav.arrangeHarmonyNavigationPages(
+    ['overview', 'inbox', 'settings'],
+    { order: ['home', 'inbox'], shown: [], hidden: ['home'] },
+    new Set()
+  );
+  assert.deepEqual(hiddenOverview.shownSpaces, ['inbox', 'settings']);
+  assert.deepEqual(hiddenOverview.hiddenSpaces, ['overview']);
+
+  // Alias deduplication when legacy `'devices'`, `'resources'`, and `'machines'` coexist
   const deduped = sidebarNav.arrangeHarmonyNavigationPages(
     ['overview', 'resources', 'devices', 'settings'],
     { order: ['machines', 'devices', 'overview'], shown: [], hidden: [] },
@@ -119,9 +137,18 @@ test('SidebarNavigation: overview and resources canonical keys, aliases, validat
     true
   );
   assert.equal(
+    sidebarNav.isCanonicalPageHidden('home', { order: [], shown: [], hidden: ['overview'] }, new Set(), false),
+    true
+  );
+  assert.equal(
     sidebarNav.isCanonicalPageHidden('resources', { order: [], shown: [], hidden: ['machines'] }, new Set(), true),
     false
   );
+
+  // NavigationOrderSheet deduplicates canonical keys cleanly and selects '' for Main Chat vs 'home' for Overview
+  const navSheetSrc = readEts('components/NavigationOrderSheet.ets');
+  assert.match(navSheetSrc, /normalizeNavigationOrderList/);
+  assert.match(navSheetSrc, /const out:\s*string\[\]\s*=\s*\[''\]/);
 });
 
 test('OverviewCore: greeting, core-weighted computers summary, CPU sparkline, and exception ranking', () => {
@@ -146,6 +173,16 @@ test('OverviewCore: greeting, core-weighted computers summary, CPU sparkline, an
     ]
   });
   assert.deepEqual(trend, [0.2, 0.5, 1]);
+
+  // Core-weighted fleet trend aggregation across multiple owners/lengths
+  const weighted = overviewCore.aggregateFleetCpuTrend([
+    { cores: 16, samples: [0.2, 0.4] },
+    { cores: 8, samples: [0.5, 0.8, 1.0] }
+  ]);
+  assert.equal(weighted.length, 3);
+  assert.ok(Math.abs(weighted[0] - 0.5) < 0.001);
+  // Last bucket: (0.4*16 + 1.0*8) / 24 = 14.4 / 24 = 0.6
+  assert.ok(Math.abs(weighted[2] - 0.6) < 0.001);
 
   const summary = overviewCore.buildOverviewComputersSummary(parsedMachines, trend);
   assert.equal(summary.fleet.totalCount, 4);
@@ -196,19 +233,39 @@ test('OverviewCore & TokenUsage: pace-based Today tokens tile falls back cleanly
   assert.equal(fromHours.todayTokens, 6500);
   assert.equal(fromHours.aheadPercent, null);
 
+  // SQLite / non-Postgres Hubs omit stored=true (stored=false) yet still return live hours + pace
+  const sqliteNonPostgresHours = tokenUsage.parseUsageHoursResponse({
+    stored: false,
+    hours: [{ t: 1000, date: '2026-12-06', hour: 9, in: 300, out: 100 }],
+    pace: {
+      today: 90000,
+      usual_by_now: 100000,
+      usual_day: 200000,
+      projected: 180000,
+      days: 7,
+      usual_hours: [10000, 12000]
+    }
+  });
+  const fromSqlite = tokenUsage.evaluateResourcesTodaySummary(sqliteNonPostgresHours, 500);
+  assert.equal(fromSqlite.source, 'pace');
+  assert.equal(fromSqlite.todayTokens, 90000);
+  assert.equal(fromSqlite.aheadPercent, -10);
+
   // Machine cards fallback when hours unavailable
   const fromMachines = tokenUsage.evaluateResourcesTodaySummary(null, 80000);
   assert.equal(fromMachines.source, 'machines');
   assert.equal(fromMachines.todayTokens, 80000);
   assert.equal(fromMachines.aheadPercent, null);
 
-  // Today cumulative curve & normalized sparkline
+  // Today cumulative curve & normalized sparkline (works cleanly when stored is false too)
   const curve = tokenUsage.buildResourcesTodayCurve(hoursWithPace);
   assert.ok(curve);
   assert.equal(curve.cumulative.length, 10);
   assert.equal(curve.cumulative[9], 150);
   assert.equal(curve.sparkline.length, 10);
+  assert.equal(curve.usualSparkline.length, 24);
   assert.ok(curve.sparkline[9] >= 0 && curve.sparkline[9] <= 1);
+  assert.ok(tokenUsage.buildResourcesTodayCurve(sqliteNonPostgresHours));
 });
 
 test('OverviewCore: KB stats, Needs You, read-only Today schedule timeline, and Digest/Attention fallbacks', () => {
@@ -268,31 +325,114 @@ test('OverviewCore: KB stats, Needs You, read-only Today schedule timeline, and 
     ['Morning Standup', 'Hourly sync', 'Afternoon Design', 'Release check']
   );
 
-  // Optional Digest & Attention metrics parsers + 404/empty graceful null
+  // Optional Digest & Attention metrics parsers against canonical Go server JSON shapes (`overview_digest.go`, `attention_metrics.go`)
   assert.equal(overviewCore.parseOverviewDigestResponse({}), null);
   assert.equal(overviewCore.parseAttentionMetricsResponse({}), null);
 
-  const digest = overviewCore.parseOverviewDigestResponse({
-    axis: 'category',
-    total: 2,
-    items: [{ id: 'd1', kind: 'decision', title: 'Pending approval', reason_chips: ['Needs you'], session_id: 's1', machine_id: 'm1' }],
-    clusters: [{ key: 'eng', label: 'Engineering', count: 2 }]
+  const goDigest = overviewCore.parseOverviewDigestResponse({
+    generated_at: '2026-12-06T09:05:00Z',
+    axis: 'direction',
+    totals: {
+      items: 8,
+      open: 5,
+      waiting_on_owner: 2,
+      acceptance_pending: 1,
+      top_n: 2,
+      clusters: 1
+    },
+    top_n: [
+      {
+        id: 't-101',
+        kind: 'ask',
+        title: 'Approve staging cutover',
+        cluster_key: 'infra',
+        cluster_label: 'Infrastructure',
+        score: 940,
+        reasons: [
+          { code: 'owner_decision_waiting_age', params: { age_seconds: 5400 } },
+          { code: 'blocks_children', params: { children: 3 } },
+          { code: 'future_unmapped_code', params: { level: 'beta' } }
+        ],
+        board_bucket: 'needs_you',
+        lifecycle_state: 'active',
+        blocked_children: 3,
+        due_at: '2026-12-06T12:00:00Z',
+        observed_at: '2026-12-06T09:00:00Z',
+        deep_link: { todo_id: 'td-101', session_id: 'sess-101' }
+      },
+      {
+        id: 'tsk-202',
+        kind: 'task',
+        title: 'Nightly KB compaction',
+        cluster_key: 'maintenance',
+        cluster_label: 'Maintenance',
+        score: 610,
+        reasons: [{ code: 'deterministic_backoff', params: { fails: 4 } }],
+        deep_link: { task_id: 'task-202' }
+      }
+    ],
+    clusters: [{ key: 'infra', label: 'Infrastructure', count: 5, open_count: 4, needs_you_count: 2 }]
   });
-  assert.equal(digest.items.length, 1);
-  assert.equal(digest.items[0].reasonChips[0], 'Needs you');
+  assert.ok(goDigest);
+  assert.equal(goDigest.axis, 'direction');
+  assert.equal(goDigest.total, 5);
+  assert.equal(goDigest.totals.waitingOnOwner, 2);
+  assert.equal(goDigest.items.length, 2);
+  assert.equal(goDigest.items[0].clusterLabel, 'Infrastructure');
+  assert.equal(goDigest.items[0].blockedChildren, 3);
+  assert.equal(goDigest.items[0].todoId, 'td-101');
+  assert.equal(goDigest.items[0].sessionId, 'sess-101');
+  // Unknown structured reason code ignored cleanly per digest.go contract
+  assert.equal(goDigest.items[0].reasons.length, 2);
+  assert.equal(goDigest.items[0].reasons[0].code, 'owner_decision_waiting_age');
+  assert.equal(goDigest.items[0].reasons[0].durationValue, 1);
+  assert.equal(goDigest.items[0].reasons[0].durationUnit, 'h');
+  assert.equal(goDigest.items[0].reasons[1].code, 'blocks_children');
+  assert.equal(goDigest.items[0].reasons[1].count, 3);
+  assert.equal(goDigest.items[1].taskId, 'task-202');
+  assert.equal(goDigest.items[1].reasons[0].count, 4);
+  assert.equal(goDigest.clusters[0].needsYouCount, 2);
 
-  const attention = overviewCore.parseAttentionMetricsResponse({
-    '7d': { intercepted: 12, held: 3, silenced: 4, handled_todos: 8, pending_queue: 2 },
-    '30d': { intercepted: 40, held: 10, silenced: 15, handled_todos: 31, pending_queue: 2 }
+  const goAttention = overviewCore.parseAttentionMetricsResponse({
+    generated_at: '2026-12-06T09:05:00Z',
+    window_7d: {
+      days: 7,
+      sources: { interruptions: 'ok', todos: 'ok' },
+      interruptions: { total: 19, held: 6, silenced: 11 },
+      confirmations: { auto_authorized: 8, user_notified: 2 },
+      todos: { total_closed: 14, owner_closed: 10 },
+      queue: { decision_pending: 2, acceptance_pending: 1 }
+    },
+    window_30d: {
+      days: 30,
+      sources: { interruptions: 'unavailable', todos: 'ok' },
+      interruptions: { total: 40, held: 10, silenced: 15 },
+      todos: { total_closed: 31 },
+      queue: { decision_pending: 2, acceptance_pending: 1 }
+    }
   });
-  assert.equal(attention.days7.intercepted, 12);
-  assert.equal(attention.days7.handledTodos, 8);
+  assert.ok(goAttention);
+  assert.equal(goAttention.days7.intercepted, 19);
+  assert.equal(goAttention.days7.held, 6);
+  assert.equal(goAttention.days7.silenced, 11);
+  assert.equal(goAttention.days7.handledTodos, 14);
+  assert.equal(goAttention.days7.decisionPending, 2);
+  assert.equal(goAttention.days7.acceptancePending, 1);
+  assert.equal(goAttention.days7.pendingQueue, 3);
+  assert.equal(goAttention.days7.autoAuthorized, 8);
+  assert.equal(goAttention.days7.sourcesAvailable, true);
+  assert.equal(goAttention.days30.intercepted, 40);
+  assert.equal(goAttention.days30.sourcesAvailable, false);
 
-  // OverviewModel static safety: never invokes write verbs or POST .../today in executable code
+  // OverviewModel static safety: never invokes write verbs or /today and drops dead client.cards calendar read
   const overviewModelSrc = readEts('models/OverviewModel.ets')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/.*$/gm, '');
   assert.doesNotMatch(overviewModelSrc, /'POST'|'PUT'|'PATCH'|'DELETE'|\/today/);
+  assert.doesNotMatch(overviewModelSrc, /client\.cards/);
+  assert.match(overviewModelSrc, /NativeCalendarEvents\.readEvents/);
+  assert.match(overviewModelSrc, /\/api\/v1\/recordings\?now=1/);
+  assert.match(overviewModelSrc, /aggregateFleetCpuTrend/);
 });
 
 test('ResourcesCore & TokenUsage: tightest quota calculation and By model parsing + stacking + older hub safety', () => {
@@ -369,6 +509,8 @@ test('ResourcesCore & TokenUsage: tightest quota calculation and By model parsin
   });
   assert.equal(tokenUsage.hasUsageModels(modernProjects), true);
   assert.equal(tokenUsage.formatModelDisplayName('anthropic/claude-sonnet-4-6-20260101'), 'claude-sonnet-4-6');
+  assert.equal(tokenUsage.formatModelDisplayName(''), '');
+  assert.equal(tokenUsage.formatModelDisplayName('', '未知模型'), '未知模型');
 
   const modelSplit = tokenUsage.summarizeUsageModels(modernProjects, '7d');
   assert.ok(modelSplit);
@@ -457,17 +599,31 @@ test('4-Locale Strings parity, zero cross-file duplicates, and Harmony UI design
   assert.equal(tables.ja_JP.get('overview'), '概要');
   assert.equal(tables.ja_JP.get('resources'), 'リソース');
 
-  // Design hygiene checks across new/edited components
+  // Design hygiene, a11y, lifecycle & 4-morph checks across new/edited components
   for (const rel of ['components/OverviewPage.ets', 'components/ResourcesPage.ets', 'components/TokenUsageSheet.ets']) {
     const src = readEts(rel);
     assert.doesNotMatch(src, /#[0-9a-fA-F]{6,8}\b/, `forbidden hardcoded hex literal in ${rel}`);
     assert.doesNotMatch(src, /\.bindMenu\s*\(\s*\(\s*\)\s*=>/, `forbidden arrow .bindMenu in ${rel}`);
     assert.match(src, /minFontScale\(/, `missing minFontScale in ${rel}`);
     assert.match(src, /maxFontScale\(/, `missing maxFontScale in ${rel}`);
+    assert.match(src, /\.accessibilityText\(/, `missing accessibilityText in ${rel}`);
   }
 
   const usageSrc = readEts('components/TokenUsageSheet.ets');
   assert.match(usageSrc, /\.id\(this\.embedded \? 'token\.usage\.embedded' : 'token\.usage\.sheet'\)/);
   assert.match(usageSrc, /closeIdentity:\s*'token\.usage\.close'/);
   assert.match(usageSrc, /token\.usage\.summary/);
+  assert.match(usageSrc, /@Monitor\('model\.connected', 'model\.profile', 'model\.demo'\)/);
+  assert.match(usageSrc, /if\s*\(this\.embedded\)/);
+  assert.match(usageSrc, /token_usage_cache_read/);
+  assert.match(usageSrc, /token_usage_cache_write/);
+
+  const resPageSrc = readEts('components/ResourcesPage.ets');
+  assert.doesNotMatch(resPageSrc, /sparkline\)\?\.slice\(-12\)/);
+  assert.match(resPageSrc, /this\.paneWidth < 420/);
+  assert.match(resPageSrc, /this\.env\.fontScale >= 1\.6/);
+
+  const overPageSrc = readEts('components/OverviewPage.ets');
+  assert.doesNotMatch(overPageSrc, /cpuTrend\.slice\(-12\)/);
+  assert.match(overPageSrc, /this\.triggerOpenSchedules\(\)/);
 });

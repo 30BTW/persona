@@ -57,6 +57,26 @@
     { "name": "token_usage_unknown_model", "value": "未知模型" },
     { "name": "token_usage_unknown_model_note", "value": "尚未记录模型名称的回复用量。" },
     { "name": "token_usage_no_models", "value": "该时段暂无模型用量记录。" },
-    { "name": "token_usage_model_daily_chart", "value": "模型分时段用量" }
+    { "name": "token_usage_model_daily_chart", "value": "模型分时段用量" },
+    { "name": "overview_tiles_projected", "value": "预计今日 {count}" },
+    { "name": "resources_tile_quota_unavailable", "value": "额度暂不可用" },
+    { "name": "overview_digest_reason_owner_decision_waiting_age", "value": "等你决策" },
+    { "name": "overview_digest_reason_acceptance_waiting_age", "value": "等你验收" },
+    { "name": "overview_digest_reason_irreversible", "value": "不可逆或对外" },
+    { "name": "overview_digest_reason_overdue", "value": "已逾期" },
+    { "name": "overview_digest_reason_lifecycle_expired", "value": "生命周期已过期" },
+    { "name": "overview_digest_reason_lifecycle_needs_recheck", "value": "生命周期待复查" },
+    { "name": "overview_digest_reason_recipient_invalid", "value": "收件人无效" },
+    { "name": "overview_digest_reason_blocks_children", "value": "阻塞 {count} 个子项" },
+    { "name": "overview_digest_reason_blocks_children_plain", "value": "阻塞子项" },
+    { "name": "overview_digest_reason_p0_card", "value": "P0 卡片" },
+    { "name": "overview_digest_reason_p1_card", "value": "P1 卡片" },
+    { "name": "overview_digest_reason_priority_high", "value": "高优先级" },
+    { "name": "overview_digest_reason_deterministic_backoff", "value": "确定性失败退避 ({count})" },
+    { "name": "overview_digest_reason_deterministic_backoff_plain", "value": "确定性失败退避" },
+    { "name": "overview_digest_duration_d", "value": "{count} 天" },
+    { "name": "overview_digest_duration_h", "value": "{count} 小时" },
+    { "name": "overview_digest_duration_m", "value": "{count} 分钟" },
+    { "name": "overview_digest_duration_s", "value": "{count} 秒" }
   ]
 }

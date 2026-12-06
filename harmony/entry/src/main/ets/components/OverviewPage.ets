@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { Colors } from '../design/Colors';
 import { IconActions } from '../design/IconActions';
 import { ButtonStyles } from '../design/Controls';
@@ -21,6 +22,7 @@ import type {
   OverviewAttentionMetricsData,
   OverviewDigestData,
   OverviewDigestItem,
+  OverviewDigestReason,
   OverviewKnowledgeSegment,
   OverviewKnowledgeSummary,
   OverviewNeedsYouItem,
@@ -79,14 +81,19 @@ export struct OverviewPage {
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
 
+  private refreshOverview(force: boolean = false): void {
+    const ctx = this.getUIContext().getHostContext() as common.Context | undefined;
+    this.overview.refresh(this.model, force, ctx).catch(() => undefined);
+  }
+
   aboutToAppear(): void {
-    this.overview.refresh(this.model).catch(() => undefined);
+    this.refreshOverview(false);
   }
 
   @Monitor('model.connected', 'model.profile', 'model.demo', 'active')
   onScopeChanged(): void {
     if (this.active) {
-      this.overview.refresh(this.model).catch(() => undefined);
+      this.refreshOverview(false);
     }
   }
 
@@ -173,6 +180,37 @@ export struct OverviewPage {
     return Colors.secondary;
   }
 
+  private reasonChipText(reason: OverviewDigestReason): string {
+    if (!reason.code) return reason.textFallback;
+    let label = '';
+    if (reason.code === 'owner_decision_waiting_age') label = tr('overview_digest_reason_owner_decision_waiting_age');
+    else if (reason.code === 'acceptance_waiting_age') label = tr('overview_digest_reason_acceptance_waiting_age');
+    else if (reason.code === 'irreversible') label = tr('overview_digest_reason_irreversible');
+    else if (reason.code === 'overdue') label = tr('overview_digest_reason_overdue');
+    else if (reason.code === 'lifecycle_expired') label = tr('overview_digest_reason_lifecycle_expired');
+    else if (reason.code === 'lifecycle_needs_recheck') label = tr('overview_digest_reason_lifecycle_needs_recheck');
+    else if (reason.code === 'recipient_invalid') label = tr('overview_digest_reason_recipient_invalid');
+    else if (reason.code === 'blocks_children') {
+      label = reason.count > 0
+        ? tr('overview_digest_reason_blocks_children').replace('{count}', String(reason.count))
+        : tr('overview_digest_reason_blocks_children_plain');
+    } else if (reason.code === 'p0_card') label = tr('overview_digest_reason_p0_card');
+    else if (reason.code === 'p1_card') label = tr('overview_digest_reason_p1_card');
+    else if (reason.code === 'priority_high') label = tr('overview_digest_reason_priority_high');
+    else if (reason.code === 'deterministic_backoff') {
+      label = reason.count > 0
+        ? tr('overview_digest_reason_deterministic_backoff').replace('{count}', String(reason.count))
+        : tr('overview_digest_reason_deterministic_backoff_plain');
+    } else {
+      label = reason.textFallback || reason.code;
+    }
+    if (reason.durationValue > 0 && reason.durationUnit) {
+      const dur = tr('overview_digest_duration_' + reason.durationUnit).replace('{count}', String(reason.durationValue));
+      return label + ' · ' + dur;
+    }
+    return label;
+  }
+
   @Builder summaryPill(label: string, accent: boolean, action: () => void, identity: string) {
     Button({ type: ButtonType.Capsule }) {
       Text(label)
@@ -189,6 +227,7 @@ export struct OverviewPage {
     .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
     .margin({ right: Tokens.spaceS, top: Tokens.spaceXs })
     .backgroundColor(accent ? Colors.selection : Colors.control)
+    .accessibilityText(label)
     .onClick(() => {
       Haptics.selection();
       action();
@@ -228,8 +267,8 @@ export struct OverviewPage {
           .maxLines(1)
 
         if (this.overview.computers.cpuTrend.length > 0) {
-          Row({ space: 2 }) {
-            ForEach(this.overview.computers.cpuTrend.slice(-12), (frac: number, idx: number) => {
+          Row({ space: 1 }) {
+            ForEach(this.overview.computers.cpuTrend, (frac: number, _idx: number) => {
               Column() {
                 Blank().layoutWeight(1)
                 Row()
@@ -299,6 +338,13 @@ export struct OverviewPage {
     .borderRadius(PhoneStyle.cardRadius)
     .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('overview_tile_computers') + ': ' +
+        (this.overview.computers.fleet.totalCount > 0
+          ? String(this.overview.computers.fleet.onlineCount) + '/' + String(this.overview.computers.fleet.totalCount)
+          : '0') +
+        ', ' + this.fleetStatusText()
+    )
     .onClick(() => {
       Haptics.selection();
       this.triggerOpenResources('computers');
@@ -341,6 +387,14 @@ export struct OverviewPage {
             .fontColor(this.paceColor())
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+        } else if (this.overview.tokens.today.projected > 0) {
+          Text(tr('overview_tiles_projected').replace('{count}', TokenFormat.count(this.overview.tokens.today.projected)))
+            .fontSize(Tokens.typeSize('label', this.isCompact))
+            .minFontScale(Tokens.typeMinScale('label'))
+            .maxFontScale(Tokens.typeMaxScale('label'))
+            .fontColor(Colors.secondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         } else {
           Blank().height(16)
         }
@@ -374,6 +428,10 @@ export struct OverviewPage {
     .borderRadius(PhoneStyle.cardRadius)
     .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('overview_tile_tokens') + ': ' + TokenFormat.count(this.overview.tokens.today.todayTokens) +
+        (this.paceText() ? ', ' + this.paceText() : '')
+    )
     .onClick(() => {
       Haptics.selection();
       this.triggerOpenResources('usage');
@@ -466,6 +524,12 @@ export struct OverviewPage {
     .borderRadius(PhoneStyle.cardRadius)
     .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('overview_tile_knowledge') + ': ' +
+        (kb && kb.available
+          ? tr('overview_kb_entries').replace('{count}', String(kb.total))
+          : (this.overview.knowledgeLoaded ? tr('overview_kb_unavailable') : tr('resources_tile_loading')))
+    )
     .onClick(() => {
       Haptics.selection();
       this.triggerOpenKnowledge();
@@ -546,6 +610,9 @@ export struct OverviewPage {
     .borderRadius(PhoneStyle.cardRadius)
     .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText(
+      tr('overview_tile_calendar') + ': ' + (nextEvent ? nextEvent.title : tr('overview_calendar_clear'))
+    )
     .onClick(() => {
       Haptics.selection();
       this.triggerOpenSchedules();
@@ -590,7 +657,21 @@ export struct OverviewPage {
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
 
-                if (item.reasonChips.length > 0) {
+                if (item.reasons.length > 0) {
+                  Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
+                    ForEach(item.reasons, (reason: OverviewDigestReason, rIdx: number) => {
+                      Text(this.reasonChipText(reason))
+                        .fontSize(Tokens.typeSize('label', this.isCompact))
+                        .minFontScale(Tokens.typeMinScale('label'))
+                        .maxFontScale(Tokens.typeMaxScale('label'))
+                        .fontColor(Colors.link)
+                        .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: 2, bottom: 2 })
+                        .margin({ right: Tokens.spaceXs, top: 2 })
+                        .backgroundColor(Colors.selection)
+                        .borderRadius(Tokens.radiusControl)
+                    }, (reason: OverviewDigestReason, rIdx: number) => item.id + ':' + String(rIdx) + ':' + reason.code)
+                  }.width('100%')
+                } else if (item.reasonChips.length > 0) {
                   Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
                     ForEach(item.reasonChips, (chip: string) => {
                       Text(chip)
@@ -616,12 +697,17 @@ export struct OverviewPage {
             .borderRadius(PhoneStyle.cardRadius)
             .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
             .shadow(PhoneStyle.cardElevation(this.env.dark))
+            .accessibilityText(item.title + (item.summary ? ', ' + item.summary : ''))
             .onClick(() => {
               Haptics.tap();
-              if (item.sessionId) {
-                this.triggerOpenSession(item.machineId, item.sessionId);
+              if (item.taskId) {
+                this.triggerOpenSchedules();
               } else if (item.todoId) {
                 this.triggerOpenTodos(item.todoId);
+              } else if (item.sessionId) {
+                this.triggerOpenSession(item.machineId, item.sessionId);
+              } else if (item.conversationId) {
+                this.triggerOpenChat();
               } else if (item.kind === 'quota' || item.category === 'resources') {
                 this.triggerOpenResources('quotas');
               } else {
@@ -762,6 +848,7 @@ export struct OverviewPage {
               .constraintSize({ minHeight: Tokens.controlBar })
               .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
               .backgroundColor(Color.Transparent)
+              .accessibilityText(item.title + (item.subtitle ? ', ' + item.subtitle : ''))
               .onClick(() => {
                 Haptics.tap();
                 if (item.kind === 'interaction' && item.sessionId) {
@@ -872,6 +959,7 @@ export struct OverviewPage {
                 color: item.ongoing ? Colors.positive : PhoneStyle.cardBorder(this.env.dark),
                 radius: PhoneStyle.cardRadius
               })
+              .accessibilityText((item.allDay ? tr('overview_today_all_day') : this.formatClockMs(item.startMs)) + ', ' + item.title)
               .onClick(() => {
                 Haptics.tap();
                 if (item.source === 'todo') this.triggerOpenTodos(item.targetId);
@@ -929,7 +1017,7 @@ export struct OverviewPage {
             .enabled(!this.overview.loading)
             .onClick(() => {
               Haptics.tap();
-              this.overview.refresh(this.model, true).catch(() => undefined);
+              this.refreshOverview(true);
             })
             .id('overview.refresh')
           }.width('100%')
@@ -967,23 +1055,34 @@ export struct OverviewPage {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
-        Column({ space: Tokens.spaceM }) {
-          Row({ space: Tokens.spaceM }) {
-            this.computersTile()
-            this.tokensTile()
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-
-          Row({ space: Tokens.spaceM }) {
+        if (this.env.fontScale >= 2.0 || (this.paneWidth > 0 && this.paneWidth < 360)) {
+          Column({ space: Tokens.spaceM }) {
+            Row() { this.computersTile() }.width('100%')
+            Row() { this.tokensTile() }.width('100%')
             if (this.model.knowledgePageVisible()) {
-              this.knowledgeTile()
+              Row() { this.knowledgeTile() }.width('100%')
             }
-            this.calendarTile()
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-        }.width('100%')
+            Row() { this.calendarTile() }.width('100%')
+          }.width('100%')
+        } else {
+          Column({ space: Tokens.spaceM }) {
+            Row({ space: Tokens.spaceM }) {
+              this.computersTile()
+              this.tokensTile()
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+
+            Row({ space: Tokens.spaceM }) {
+              if (this.model.knowledgePageVisible()) {
+                this.knowledgeTile()
+              }
+              this.calendarTile()
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+          }.width('100%')
+        }
 
         this.digestSectionCard()
         this.attentionCard()

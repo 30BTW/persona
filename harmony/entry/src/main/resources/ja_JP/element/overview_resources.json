@@ -57,6 +57,26 @@
     { "name": "token_usage_unknown_model", "value": "不明なモデル" },
     { "name": "token_usage_unknown_model_note", "value": "モデル名がまだ記録されていない応答の使用量です。" },
     { "name": "token_usage_no_models", "value": "この期間のモデル別データはありません。" },
-    { "name": "token_usage_model_daily_chart", "value": "モデル別推移" }
+    { "name": "token_usage_model_daily_chart", "value": "モデル別推移" },
+    { "name": "overview_tiles_projected", "value": "本日見込み {count}" },
+    { "name": "resources_tile_quota_unavailable", "value": "利用枠を取得できません" },
+    { "name": "overview_digest_reason_owner_decision_waiting_age", "value": "あなたの決定待ち" },
+    { "name": "overview_digest_reason_acceptance_waiting_age", "value": "あなたの検証待ち" },
+    { "name": "overview_digest_reason_irreversible", "value": "不可逆・対外" },
+    { "name": "overview_digest_reason_overdue", "value": "期限超過" },
+    { "name": "overview_digest_reason_lifecycle_expired", "value": "ライフサイクル期限切れ" },
+    { "name": "overview_digest_reason_lifecycle_needs_recheck", "value": "ライフサイクル再確認" },
+    { "name": "overview_digest_reason_recipient_invalid", "value": "受信者が無効" },
+    { "name": "overview_digest_reason_blocks_children", "value": "子項目 {count} 件をブロック" },
+    { "name": "overview_digest_reason_blocks_children_plain", "value": "子項目をブロック" },
+    { "name": "overview_digest_reason_p0_card", "value": "P0 カード" },
+    { "name": "overview_digest_reason_p1_card", "value": "P1 カード" },
+    { "name": "overview_digest_reason_priority_high", "value": "高優先度" },
+    { "name": "overview_digest_reason_deterministic_backoff", "value": "確定的失敗バックオフ ({count})" },
+    { "name": "overview_digest_reason_deterministic_backoff_plain", "value": "確定的失敗バックオフ" },
+    { "name": "overview_digest_duration_d", "value": "{count}日" },
+    { "name": "overview_digest_duration_h", "value": "{count}時間" },
+    { "name": "overview_digest_duration_m", "value": "{count}分" },
+    { "name": "overview_digest_duration_s", "value": "{count}秒" }
   ]
 }

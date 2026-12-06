@@ -57,6 +57,26 @@
     { "name": "token_usage_unknown_model", "value": "Unknown model" },
     { "name": "token_usage_unknown_model_note", "value": "Replies whose usage wasn't tagged with a model name yet." },
     { "name": "token_usage_no_models", "value": "No model breakdown recorded in this range." },
-    { "name": "token_usage_model_daily_chart", "value": "Model usage breakdown" }
+    { "name": "token_usage_model_daily_chart", "value": "Model usage breakdown" },
+    { "name": "overview_tiles_projected", "value": "Est. today {count}" },
+    { "name": "resources_tile_quota_unavailable", "value": "Quotas unavailable" },
+    { "name": "overview_digest_reason_owner_decision_waiting_age", "value": "Waiting on your decision" },
+    { "name": "overview_digest_reason_acceptance_waiting_age", "value": "Waiting for your verification" },
+    { "name": "overview_digest_reason_irreversible", "value": "Irreversible or outward" },
+    { "name": "overview_digest_reason_overdue", "value": "Overdue" },
+    { "name": "overview_digest_reason_lifecycle_expired", "value": "Lifecycle expired" },
+    { "name": "overview_digest_reason_lifecycle_needs_recheck", "value": "Lifecycle needs recheck" },
+    { "name": "overview_digest_reason_recipient_invalid", "value": "Recipient invalid" },
+    { "name": "overview_digest_reason_blocks_children", "value": "Blocks {count} child items" },
+    { "name": "overview_digest_reason_blocks_children_plain", "value": "Blocks child items" },
+    { "name": "overview_digest_reason_p0_card", "value": "P0 card" },
+    { "name": "overview_digest_reason_p1_card", "value": "P1 card" },
+    { "name": "overview_digest_reason_priority_high", "value": "High priority" },
+    { "name": "overview_digest_reason_deterministic_backoff", "value": "Deterministic backoff ({count})" },
+    { "name": "overview_digest_reason_deterministic_backoff_plain", "value": "Deterministic backoff" },
+    { "name": "overview_digest_duration_d", "value": "{count}d" },
+    { "name": "overview_digest_duration_h", "value": "{count}h" },
+    { "name": "overview_digest_duration_m", "value": "{count}m" },
+    { "name": "overview_digest_duration_s", "value": "{count}s" }
   ]
 }

@@ -135,8 +135,8 @@ export struct PhoneAppearanceSettings {
     return Colors.iconAccent;
   }
   private startPageDetail(key: string): string {
-    if (!key || key === 'home' || key === 'persona') return tr('main_chat');
-    if (key === 'overview') return tr('overview');
+    if (!key || key === 'persona') return tr('main_chat');
+    if (key === 'home' || key === 'overview') return tr('overview');
     if (key === 'todos' || key === 'todo') return tr('todos');
     if (key === 'health') return tr('phone_drawer_health');
     if (key === 'schedules') return tr('phone_drawer_schedules');
