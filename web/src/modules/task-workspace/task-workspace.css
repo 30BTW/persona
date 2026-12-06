@@ -1109,32 +1109,6 @@
   outline-offset: 1px;
 }
 
-.tw-conflict-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--orange);
-  background: var(--orange-tint);
-  color: var(--ink);
-  font-size: var(--text-submeta);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.tw-conflict-strip:hover {
-  background: var(--hover);
-}
-
-.tw-conflict-strip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .tw-panel-header {
   display: flex;
   flex-wrap: wrap;

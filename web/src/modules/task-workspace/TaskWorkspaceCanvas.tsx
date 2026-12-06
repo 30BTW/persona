@@ -9,6 +9,7 @@ import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/to
 import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
 import { CountBadge } from "../../ui/CountBadge";
 import { Empty } from "../../ui/Empty";
+import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { Segmented, Tag } from "../../views/assistant/parts";
 import { When } from "../../ui/When";
@@ -548,24 +549,19 @@ export function TaskWorkspaceCanvas({
                 </button>
               </div>
 
-              {/* Write-scope conflict alert strip */}
+              {/* Write-scope conflicts: the shared notice card (DESIGN_SYSTEM.md 3.10), neutral, with an orange mark for
+                  what wants a look (#24539); its button opens the Conflicts tab */}
               {scopedConflicts.length > 0 && (
-                <button
-                  type="button"
-                  className="tw-conflict-strip"
+                <ErrorNotice
                   data-testid="tw-board-conflict-banner"
-                  onClick={() => onSelectTab("conflicts")}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Icon name="warning" size={14} className="shrink-0 text-orange" />
-                    <span className="truncate font-medium">
-                      {t("task-workspace.conflicts_banner_text", { count: scopedConflicts.length })}
-                    </span>
-                  </span>
-                  <span className="shrink-0 font-medium text-accent-ink">
-                    {t("task-workspace.conflicts_banner_action")}
-                  </span>
-                </button>
+                  icon={<Icon name="warning" size={16} className="text-orange" />}
+                  message={t("task-workspace.conflicts_banner_text", { count: scopedConflicts.length })}
+                  actions={
+                    <Button tone="secondary" size="sm" className="touch-hit" testId="tw-board-conflict-open" onClick={() => onSelectTab("conflicts")}>
+                      {t("task-workspace.conflicts_banner_action")}
+                    </Button>
+                  }
+                />
               )}
 
               {/* Pending decisions spotlight */}
