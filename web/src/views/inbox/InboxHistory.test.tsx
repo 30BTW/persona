@@ -397,6 +397,64 @@ describe("Inbox History tab", () => {
     expect(trigger().textContent).toBe(t("notifications.type_routine_push"));
   });
 
+  it("shows a filter-specific empty state and clears just the kind filter", async () => {
+    apiMock.mockImplementation(async (path: string) => path.startsWith("/assistant/notifications") ? {
+      notifications: [{ id: "ntf_alert", kind: "notify_user", title: "Backup done", at: ago(MIN) }],
+    } : { interactions: [] });
+    await act(async () => root.render(<InboxHistory />));
+    const filter = host.querySelector<HTMLButtonElement>("[data-history-filter]")!;
+    await act(async () => filter.click());
+    const routineChoice = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find((el) => el.textContent === t("notifications.type_routine_push"))!;
+    await act(async () => routineChoice.click());
+
+    const empty = host.querySelector("[data-notifications-empty]")!;
+    expect(empty.textContent).toContain(t("notifications.empty_filtered"));
+    expect(empty.textContent).not.toContain(t("notifications.empty_all_title"));
+    const clear = empty.querySelector<HTMLButtonElement>("button")!;
+    expect(clear.textContent).toBe(t("inbox-inboxlist.clear_filters"));
+    await act(async () => clear.click());
+    expect(filter.dataset.historyFilter).toBe("all");
+    expect(document.activeElement).toBe(filter);
+    expect(host.querySelector('[data-notification-row="ntf:ntf_alert"]')).not.toBeNull();
+  });
+
+  it("shows only the failure and Retry with no cached records, then shows the true empty state after success", async () => {
+    apiMock.mockRejectedValue(new Error("History unavailable"));
+    await act(async () => root.render(<InboxHistory />));
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("History unavailable");
+    expect(host.querySelector("[data-notifications-empty]")).toBeNull();
+
+    apiMock.mockResolvedValue({ notifications: [], interactions: [] });
+    const retry = alert.querySelector<HTMLButtonElement>("button")!;
+    expect(retry.textContent).toBe(t("inbox-inboxlist.retry"));
+    await act(async () => retry.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector("[data-notifications-empty]")?.textContent).toContain(t("notifications.empty_all_title"));
+  });
+
+  it("keeps cached records visible when a refresh fails", async () => {
+    apiMock.mockResolvedValue({ notifications: [{ id: "ntf_alert", kind: "notify_user", title: "Backup done", at: ago(MIN) }] });
+    await act(async () => root.render(<InboxHistory />));
+    apiMock.mockRejectedValue(new Error("History unavailable"));
+    await act(async () => root.render(<InboxHistory reload={1} />));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("History unavailable");
+    expect(host.querySelector('[data-notification-row="ntf:ntf_alert"]')).not.toBeNull();
+    expect(host.querySelector("[data-notifications-empty]")).toBeNull();
+  });
+
+  it("names resolved plans and forms for what they were, even without a title", async () => {
+    const interactions: InteractionHistoryRecord[] = (["plan", "elicitation"] as const).map((kind) => ({
+      interaction: { id: kind, kind, machine_id: "mac-1", session_id: "agent-1" },
+      status: "resolved", resolved_at: ago(MIN),
+    }));
+    apiMock.mockResolvedValue({ interactions });
+    await act(async () => root.render(<InboxHistory />));
+    expect(host.querySelector('[data-notification-row="ix:plan"]')?.textContent).toContain(t("notifications.plan_title"));
+    expect(host.querySelector('[data-notification-row="ix:elicitation"]')?.textContent).toContain(t("notifications.form_title"));
+  });
+
   it("shows a permission card's request as it came, with a way to copy it", async () => {
     const history: InteractionHistoryRecord[] = [
       {

@@ -291,6 +291,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   // Selecting (#2059): the open items in sight can be picked (in the sections shown open; In progress is always open); the
   // agents waiting and the done items cannot. What is picked counts and is acted on only while the list shows it.
   const picking = picked !== null;
+  const cleanAllDisabled = picking || bulkHeld || !openInView.length;
   // What each manager's sections show (#2059): their groups, titled when there are two or more (or agents above the
   // items), and Done with the hub's history, by when it was done.
   const now = useMemo(() => Date.now(), [items, history]);
@@ -397,7 +398,9 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
       if (!doneDays[group] || !sectionOpen(group, "done")) continue;
       for (const g of dg) {
         const id = `${group}|${g.key}`;
-        if (!g.more || !groupOpen(group, "done", g.key) || autoLoaded.current.has(id)) continue;
+        if (!g.more || autoLoaded.current.has(id)) continue;
+        // A sole group has no fold control; opening Done already opens it.
+        if (dg.length > 1 && !groupOpen(group, "done", g.key)) continue;
         autoLoaded.current.add(id);
         void loadDoneGroup(manager?.id, g.key, g.range);
       }
@@ -445,7 +448,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   const clearSelection = () => onPicked?.(null);
   // Clean up all files them as Dismiss (dismiss): the user set them aside, they did not handle them.
   const runBulk = () => {
-    if (!openInView.length || bulkHeld) return;
+    if (cleanAllDisabled) return;
     if (openInView.length >= BULK_CONFIRM_AT) setConfirm({ items: openInView, scope: bulkScopeName(bulkNames, query) });
     else void setAllDone(openInView, "dismiss");
   };
@@ -606,7 +609,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
         </div>
         <button
           type="button"
-          disabled={!openInView.length || picking || bulkHeld}
+          disabled={cleanAllDisabled}
           title={scope ? t("inbox-inboxlist.clean_all_scope", { scope }) : undefined}
           onClick={runBulk}
           data-clean-all
@@ -621,7 +624,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
         {more.anchor && (
           <Menu anchor={more.anchor} onClose={more.close} align="right" width={240}
             items={[
-              { key: "clean-all", label: t("inbox-inboxlist.clean_all"), hint: scope || undefined, icon: "check", disabled: !openInView.length || bulkHeld, onSelect: runBulk },
+              { key: "clean-all", label: t("inbox-inboxlist.clean_all"), hint: scope || undefined, icon: "check", disabled: cleanAllDisabled, onSelect: runBulk },
               { key: "muted", label: t("inbox-inboxlist.muted_list"), icon: "bellOff", divider: true, onSelect: () => setMutesOpen(true) },
               { key: "rules", label: t("inbox-inboxlist.rules_list"), icon: "target", onSelect: () => setRulesOpen(true) },
               { key: "folders", label: t("inbox-folders.settings_menu"), icon: "folder", onSelect: () => setFoldersOpen(true) },
@@ -759,15 +762,16 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
                     { key: "fold-all", label: t("inbox-inboxlist.fold_all"), divider: true, onSelect: () => dg.forEach((g) => putGroupFold(`${group}|done|${g.key}`, false)) },
                     { key: "unfold-all", label: t("inbox-inboxlist.unfold_all"), onSelect: () => dg.forEach((g) => putFold(`${group}|done|${g.key}`, true)) },
                   ] : undefined}>
-                  {dg.length > 1 ? dg.map((g) => {
+                  {dg.map((g) => {
                     const id = `${group}|${g.key}`;
-                    return groupOf("done", g, (
+                    const body = (
                       <>
                         <Rows items={g.items} row={doneRow} keep={isSelected} all={view.restored} />
                         {exact && g.more && !filtered && <OlderButton busy={groupLoading.includes(id)} error={moreError} run={() => void loadDoneGroup(manager?.id, g.key, g.range)} />}
                       </>
-                    ), { more: g.plus, count: g.count });
-                  }) : <Rows items={done} row={doneRow} keep={isSelected} all={view.restored} />}
+                    );
+                    return dg.length === 1 ? <Fragment key={id}>{body}</Fragment> : groupOf("done", g, body, { more: g.plus, count: g.count });
+                  })}
                   {!exact && more && history.length > 0 && <OlderButton busy={historyLoading} error={moreError} run={() => void loadOlderDone(historyManagers)} />}
                   {nextGroup && <OlderButton busy={groupLoading.includes(`${group}|${nextGroup.key}`)} error={moreError} run={() => void loadDoneGroup(manager?.id, nextGroup.key, nextGroup.range)} />}
                   {narrowing && <p className="px-1 pt-1 text-submeta text-ink-3" data-inbox-scope-done-hint>{t("inbox-scopes.done_hint")}</p>}

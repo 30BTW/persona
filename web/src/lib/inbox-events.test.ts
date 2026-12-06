@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./store", () => ({ onHubEvent: () => () => {} }));
 vi.mock("../ui/atoms", () => ({ toast: vi.fn() }));
 
-import { initI18n } from "../i18n";
+import { initI18n, t } from "../i18n";
 import { toast } from "../ui/atoms";
 import { badgeCount, getInbox, handOffToMain, reloadInbox, replaceItem, resetInboxForTests, sections, suggestionAct, uncertainReplyKey, TIERS, type InboxItem } from "./inbox";
 import {
@@ -64,7 +64,7 @@ describe("收件箱事件：分区", () => {
 describe("收件箱事件：行上的标记", () => {
   it("says what is going on", () => {
     expect(handlingWord(urgent)).toBe("AI 正在查看");
-    expect(handlingWord(agentWorking)).toBe("Agent 处理中");
+    expect(handlingWord(agentWorking)).toBe(t("lib-inbox-events.state_agent"));
     expect(handlingWord(waiting)).toBe("等待对方回复");
     expect(handlingWord(reply)).toBeUndefined();
     expect(handlingWord(legacy(waiting))).toBeUndefined();

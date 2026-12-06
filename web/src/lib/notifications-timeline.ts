@@ -108,7 +108,7 @@ export interface UnifiedNotificationItem {
   summary?: string;
   at: string;
   sourceLabel?: string;
-  interactionKind?: "permission" | "question";
+  interactionKind?: Interaction["kind"];
   runStatus?: "ok" | "failed" | "skipped";
   held?: boolean;
   heldReason?: string;
@@ -271,6 +271,8 @@ function interactionTitle(ix: Interaction): string {
   const question = firstQuestion?.question?.trim();
   if (header) return header;
   if (question) return question;
+  if (ix.kind === "plan") return t("notifications.plan_title");
+  if (ix.kind === "elicitation") return t(ix.elicitation?.mode === "url" ? "notifications.link_title" : "notifications.form_title");
   if (ix.tool_name?.trim()) return ix.tool_name.trim();
   return "";
 }
@@ -476,7 +478,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
       summary: interactionSummary(ix),
       at: rec.resolved_at || ix.created_at || "",
       sourceLabel,
-      interactionKind: ix.kind === "question" ? "question" : "permission",
+      interactionKind: ix.kind,
       outcomeKind: outcome.kind,
       outcomeText: outcome.text,
       answers: answerPairs(rec.resolution, ix),

@@ -102,6 +102,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
   const [fallbackMode, setFallbackMode] = useState(false);
   const [typeFilter, setTypeFilter] = useState<UnifiedNotificationTypeFilter>("all");
   const [filterMenu, setFilterMenu] = useState<MenuAt | null>(null);
+  const filterButton = useRef<HTMLButtonElement>(null);
   const [openId, setOpenId] = useState<string | undefined>(undefined);
   const seq = useRef(0);
 
@@ -271,6 +272,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
         <div className="flex items-center justify-end">
           <button
             type="button"
+            ref={filterButton}
             data-history-filter={typeFilter}
             aria-label={t("notifications.filters")}
             aria-haspopup="menu"
@@ -307,20 +309,32 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
         {error && (
           <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-control bg-danger-wash px-3.5 py-2.5 text-label text-red">
             <span className="min-w-0 break-words">{t("notifications.load_failed", { error })}</span>
-            <Button size="sm" tone="secondary" onClick={() => void load()}>
-              {t("notifications.refresh")}
+            <Button size="sm" tone="secondary" busy={loading} onClick={() => void load()} className="touch-hit">
+              {t("inbox-inboxlist.retry")}
             </Button>
           </div>
         )}
 
-        {loading && items.length === 0 ? (
+        {loading && items.length === 0 && !error ? (
           <div className="flex justify-center py-12">
             <Loading label={t("notifications.loading")} />
           </div>
         ) : visibleItems.length === 0 ? (
-          <div data-notifications-empty className="mt-3 rounded-card bg-surface px-6 py-10 text-center shadow-card">
-            <p className="text-meta font-medium text-ink">{t("notifications.empty_all_title")}</p>
-            <p className="mt-1 text-label text-ink-3">{t("notifications.empty_all_body")}</p>
+          (!error || items.length > 0) && <div data-notifications-empty role="status" className="mt-3 rounded-card bg-surface px-6 py-10 text-center shadow-card">
+            {items.length > 0 ? (
+              <>
+                <p className="text-meta font-medium text-ink">{t("notifications.empty_filtered")}</p>
+                <Button tone="secondary" className="mt-2 touch-hit" onClick={() => {
+                  setTypeFilter("all");
+                  filterButton.current?.focus();
+                }}>{t("inbox-inboxlist.clear_filters")}</Button>
+              </>
+            ) : (
+              <>
+                <p className="text-meta font-medium text-ink">{t("notifications.empty_all_title")}</p>
+                <p className="mt-1 text-label text-ink-3">{t("notifications.empty_all_body")}</p>
+              </>
+            )}
           </div>
         ) : (
           <div ref={list} data-notifications-list>

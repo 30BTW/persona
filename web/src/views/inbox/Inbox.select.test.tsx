@@ -10,7 +10,18 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 
-const calls = vi.hoisted(() => ({ list: [] as { path: string; method: string; json?: unknown }[], items: [] as unknown[] }));
+const calls = vi.hoisted(() => ({ list: [] as { path: string; method: string; json?: unknown }[], items: [] as unknown[], cleanAll: undefined as (() => void) | undefined }));
+vi.mock("../../ui/atoms", async (orig) => {
+  const m = await orig<typeof import("../../ui/atoms")>();
+  return {
+    ...m,
+    Menu: (props: React.ComponentProps<typeof m.Menu>) => {
+      const entry = props.items.find((item) => item.key === "clean-all");
+      if (entry) calls.cleanAll = entry.onSelect;
+      return <m.Menu {...props} />;
+    },
+  };
+});
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   api: (path: string, init?: { method?: string; json?: { items?: { id: string }[] } }) => {
@@ -30,6 +41,7 @@ vi.mock("../../lib/store", async (orig) => {
   return { ...m, useStore: <T,>(sel: (s: ReturnType<typeof m.getState>) => T) => m.useStore((s) => sel({ ...s, loaded: true })) };
 });
 
+import { t } from "../../i18n";
 import { resetInboxForTests, type InboxItem } from "../../lib/inbox";
 import { Inbox } from "./Inbox";
 
@@ -57,6 +69,7 @@ const click = async (el: Element | undefined) => {
 
 beforeEach(async () => {
   calls.list = [];
+  calls.cleanAll = undefined;
   // two in Needs you, one in FYI, one in Collapsed (closed at first), one done
   calls.items = [item("a1", { agent: { state: "drafted", draft: "好的，周五前给你。" } as InboxItem["agent"] }), item("a2"), item("f1", { tier: "fyi" }), item("n1", { tier: "noise" }), item("d1", { done_at: "2026-11-09T03:00:00Z", done_by: "user" })];
   resetInboxForTests();
@@ -103,6 +116,27 @@ describe("inbox selection (#2059)", () => {
     expect(bulk).toHaveLength(1);
     expect(bulk[0].json).toEqual({ action: "done", items: [{ id: "a1", version: "v-a1" }, { id: "a2", version: "v-a2" }] });
     expect(bar()).toBeNull();
+  });
+
+  it("disables Clean up all in the toolbar and overflow while only one item is selected", async () => {
+    const toolbar = host.querySelector<HTMLButtonElement>("[data-clean-all]")!;
+    const more = host.querySelector<HTMLButtonElement>(`[data-inbox-filters] button[aria-label="${t("inbox-inboxlist.more")}"]`)!;
+    expect(toolbar.disabled).toBe(false);
+
+    await click(button("选择"));
+    await click(boxes()[1]);
+    expect(host.querySelectorAll("[data-picked]")).toHaveLength(1);
+    expect(toolbar.disabled).toBe(true);
+    await click(more);
+    const cleanAll = menuItem(t("inbox-inboxlist.clean_all")) as HTMLButtonElement;
+    await click(cleanAll);
+    expect(calls.list.filter((c) => c.path === "/inbox/bulk")).toHaveLength(0);
+    expect(cleanAll.disabled).toBe(true);
+
+    // Call the action without the widget's disabled check: the handler must enforce selection too.
+    expect(calls.cleanAll).toBeDefined();
+    await act(async () => calls.cleanAll!());
+    expect(calls.list.filter((c) => c.path === "/inbox/bulk")).toHaveLength(0);
   });
 
   it("the selecting menu's Stop selecting ends it", async () => {

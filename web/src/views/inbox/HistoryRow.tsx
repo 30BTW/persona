@@ -65,7 +65,13 @@ function itemIcon(item: UnifiedNotificationItem): IconName {
     case "needs_user":
       return "todo";
     case "interaction":
-      return item.interactionKind === "question" ? "chat" : "shield";
+      switch (item.interactionKind) {
+        case "permission": return "shield";
+        case "plan": return "list";
+        case "elicitation": return "file";
+        case "screen": return "monitor";
+        default: return "chat";
+      }
     case "routine_push":
       return "clock";
   }

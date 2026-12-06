@@ -55,6 +55,7 @@ vi.mock("../../lib/store", async (orig) => {
   return { ...m, useStore: <T,>(sel: (s: ReturnType<typeof m.getState>) => T) => m.useStore((s) => sel({ ...s, loaded: true })) };
 });
 
+import { t } from "../../i18n";
 import { loadRoutedItem, reloadInbox, resetInboxForTests, setDone, type InboxItem } from "../../lib/inbox";
 import { getState } from "../../lib/store";
 import { resetMailForTests } from "../../lib/mail";
@@ -216,7 +217,7 @@ describe("inbox groups (#2059)", () => {
     act(() => root.render(<Inbox onToggleSidebar={() => {}} />));
     await flush();
     expect(groups("action")[0]).toBe("agents");
-    expect(head("action", "agents").textContent).toContain("等待你的 Agent1");
+    expect(head("action", "agents").textContent).toContain(`${t("lib-inbox-groups.group_agents")}1`);
     Object.assign(getState(), { interactions: [] });
   });
 
@@ -300,6 +301,34 @@ describe("Done's day counts from the hub (#2969)", () => {
     expect(ask.get("before_id")).toBeTruthy(); // where the first page ended
     await allRows();
     expect(head("done", "week").querySelectorAll("[data-item]").length).toBe(151);
+    expect(button("加载更早消息")).toBeUndefined();
+  });
+
+  it("opens a sole old Done group without a heading and retries and pages from its button", async () => {
+    calls.items = [lark("open")];
+    calls.history = Array.from({ length: 101 }, (_, i) => lark(`old-${String(i).padStart(3, "0")}`, { done_at: ago(40), done_by: "user" }));
+    calls.days = true;
+    calls.historyStatus = 500;
+    await remount();
+    expect(historyAsks()).toHaveLength(0);
+
+    await click(host.querySelector('[data-bar-choice="done"]'));
+    expect(groups("done")).toEqual([]);
+    expect(historyAsks()).toHaveLength(1);
+    expect(historyAsks()[0].get("before")).toBe(midnight(29).toISOString());
+    expect(host.querySelector('[data-section="done"]')?.textContent).toContain("not found");
+
+    calls.historyStatus = 200;
+    await click(button("加载更早消息"));
+    expect(historyAsks()).toHaveLength(2);
+    expect(historyAsks()[1].get("before_id")).toBeNull();
+    await allRows();
+    expect(host.querySelectorAll('[data-section="done"] [data-item]')).toHaveLength(100);
+    expect(host.querySelector('[data-item="old-100"]')).not.toBeNull();
+    expect(host.querySelector('[data-section="done"]')?.textContent).not.toContain("not found");
+    await click(button("加载更早消息"));
+    expect(historyAsks()).toHaveLength(3);
+    expect(historyAsks()[2].get("before_id")).toBe("old-001");
     expect(button("加载更早消息")).toBeUndefined();
   });
 

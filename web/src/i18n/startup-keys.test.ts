@@ -149,6 +149,13 @@ describe("startupMatcher", () => {
     for (const key of Object.keys(notifyMessages)) expect(configured(`notify.${key}`), key).toBe(false);
   });
 
+  it("keeps Inbox History's states and card titles out of startup", () => {
+    const configured = startupMatcher(startup);
+    for (const key of ["load_failed", "empty_all_title", "empty_all_body", "empty_filtered", "plan_title", "form_title", "link_title"]) {
+      expect(configured(`notifications.${key}`), key).toBe(false);
+    }
+  });
+
   it("defers assistant-view and body-only assistantcard strings while keeping shell and bubble keys eager", () => {
     const configured = startupMatcher(startup);
     for (const key of Object.keys(assistantViewMessages)) expect(configured(`lib-assistant-view.${key}`), key).toBe(false);
