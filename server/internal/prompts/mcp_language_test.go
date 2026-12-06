@@ -32,7 +32,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, workspaceOrchestrationTools...)
 	newTools = append(newTools, workspaceGovernanceTools...)
 	newTools = append(newTools, workspaceProgressTools...)
-	newTools = append(newTools, "expand_event")
+	newTools = append(newTools, "expand_event", "inbox_reconcile")
 	// ST2 MCP protocol folding meta-tools (#23568): synthesized by personad mcp, their definitions live under
 	// mcp/fold/ and are loaded like every other MCP prompt.
 	newTools = append(newTools, "persona_tools_search", "persona_tool_call")

@@ -5,6 +5,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentref"
 	"github.com/nwverse/persona/server/internal/agentref/agentrefadapt"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
@@ -46,6 +47,7 @@ func (m inboxModule) Register(k seam.Kernel) {
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxPostMethod, s.inboxPostCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxTriagePreviewMethod, s.inboxTriagePreviewCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxUnmuteMethod, s.inboxUnmuteCall))
+	k.Tool(seam.NewTool(inboxreconcile.ToolName, s.toolInboxReconcile))
 	k.TurnSettled(s.inboxTurnSettled)
 	k.Connected(s.inboxConnected)
 	k.Snapshot(s.inboxSnapshot)

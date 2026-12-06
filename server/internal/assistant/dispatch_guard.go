@@ -220,6 +220,7 @@ func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto
 	tools := append(s.Tools(ctx), s.healthTools(ctx, machine, session)...)
 	tools = append(tools, s.externalSourceTools(ctx, machine, session)...)
 	tools = append(tools, s.externalWatchTools(ctx, machine, session)...)
+	tools = append(tools, s.inboxReconcileTools(ctx, machine, session)...)
 	return visibility.Filter(append(s.guardTools(ctx, machine, session, tools), s.spaceTools(ctx, machine, session)...), compat.MCPToolIdentity)
 }
 

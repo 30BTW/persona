@@ -132,6 +132,7 @@ go server/internal/assistant/inboxage core
 go server/internal/assistant/inboxoffer core
 go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
+go server/internal/assistant/inboxreconcile core
 go server/internal/assistant/inboxview core
 go server/internal/assistant/infotagwait core
 go server/internal/assistant/inturn core

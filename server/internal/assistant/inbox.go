@@ -436,3 +436,5 @@ func (it *InboxItem) done(at time.Time, by string) {
 	t := at
 	it.DoneAt, it.DoneBy = &t, by
 }
+
+func (it *InboxItem) reopen() { it.DoneAt, it.DoneBy = nil, "" }
