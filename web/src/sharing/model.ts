@@ -17,6 +17,7 @@ export class SharingModel {
   private epoch = 0;
   private prepared: { fingerprint: string; policy: CreatePolicy | UpdatePolicy } | null = null;
   constructor(readonly client: SharesClient, private readonly changed: () => void) {}
+  get targetKind() { return this.client.targetKind; }
   dispose() { this.dead = true; this.epoch++; this.client.dispose(); this.state.publicURL = null; this.state.preview = null; this.state.catalog = null; this.state.sealed = null; this.state.shares = []; this.state.target = null; this.prepared = null; }
   private emit() { if (!this.dead) this.changed(); }
   private async run(operation: () => Promise<void>) {
@@ -31,13 +32,14 @@ export class SharingModel {
   private invalidate() { this.state.preview = null; this.state.acknowledged = false; this.state.transportAcknowledged = false; this.prepared = null; }
   change(patch: Partial<Pick<SharingState, "selection" | "includeFuture" | "showTools" | "days" | "expiresAt" | "removed">>) {
     if (this.state.busy || this.dead) return;
-    Object.assign(this.state, patch); this.invalidate(); this.emit();
+    const next = this.client.targetKind === "assistant" && patch.showTools ? { ...patch, showTools: false } : patch;
+    Object.assign(this.state, next); this.invalidate(); this.emit();
   }
   acknowledge(value: boolean) { this.state.acknowledged = value && this.previewValid(); this.emit(); }
   acknowledgeTransport(value: boolean) { this.state.transportAcknowledged = value && this.previewValid(); this.emit(); }
   previewValid() {
     const p = this.state.preview;
-    return !!p && !p.next_cursor && Date.parse(p.expires_at) > Date.now() && this.prepared?.fingerprint === JSON.stringify(this.policy()) && this.client.valid();
+    return !!p && !!p.preview_id && p.can_create !== false && !p.next_cursor && Date.parse(p.expires_at) > Date.now() && this.prepared?.fingerprint === JSON.stringify(this.policy()) && this.client.valid();
   }
   async list() {
     await this.run(async () => {
@@ -68,7 +70,7 @@ export class SharingModel {
     await this.run(async () => {
       const result = await this.client.get(id); this.valid();
       this.state.stage = "edit"; this.state.target = result.share; this.state.canWiden = result.can_widen; this.state.widenReason = result.reason;
-      this.state.includeFuture = result.share.include_future; this.state.showTools = result.share.show_tools; this.state.expiresAt = result.share.expires_at;
+      this.state.includeFuture = result.share.include_future; this.state.showTools = this.client.targetKind === "assistant" ? false : result.share.show_tools; this.state.expiresAt = result.share.expires_at;
       this.state.replacing = false; this.state.removed = []; this.state.catalog = null; this.state.sealed = null; this.invalidate(); this.emit();
       const messages = await this.client.messages(id); this.valid();
       if (messages.revision !== result.share.revision || messages.content_version !== result.share.content_version) throw new ShareError("revision_conflict");
@@ -99,14 +101,14 @@ export class SharingModel {
     }
     if (s.stage === "create" && c?.snapshot_id && c.snapshot_version) return {
       snapshot_id: c.snapshot_id, snapshot_version: c.snapshot_version, selection: s.selection,
-      include_future: s.includeFuture, show_tools: s.showTools, expires_in_days: s.days,
+      include_future: s.includeFuture, show_tools: this.client.targetKind === "assistant" ? false : s.showTools, expires_in_days: s.days,
     };
     const target = s.target; if (!target || target.status !== "active") return null;
     const expiry = Date.parse(s.expiresAt);
     if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.parse(target.created_at) + 30 * 86400000) return null;
     const update: UpdatePolicy = { expected_revision: target.revision };
     if (s.includeFuture !== target.include_future || (s.includeFuture && target.publication_status === "paused")) update.include_future = s.includeFuture;
-    if (s.showTools !== target.show_tools) update.show_tools = s.showTools;
+    if (this.client.targetKind !== "assistant" && s.showTools !== target.show_tools) update.show_tools = s.showTools;
     if (expiry !== Date.parse(target.expires_at)) update.expires_at = new Date(expiry).toISOString();
     if (s.replacing && c?.snapshot_id && c.snapshot_version) Object.assign(update, { snapshot_id: c.snapshot_id, snapshot_version: c.snapshot_version, selection: s.selection });
     else if (s.removed.length) update.remove_message_ids = s.removed;
@@ -134,7 +136,7 @@ export class SharingModel {
     await this.run(async () => {
       const page = await this.client.previewPage(base.preview_id, base.next_cursor!); this.valid();
       if (page.preview_id !== base.preview_id || page.policy_version !== base.policy_version || page.expires_at !== base.expires_at || page.requires_insecure_transport_ack !== base.requires_insecure_transport_ack || this.state.preview !== base) { this.invalidate(); throw new ShareError("revision_conflict"); }
-      this.state.preview = { ...page, messages: [...base.messages, ...page.messages] };
+      this.state.preview = { ...base, ...page, messages: [...base.messages, ...page.messages] };
     });
   }
   canSave() { return !this.state.busy && !!this.policy() && (!this.needsPreview() || (this.state.acknowledged && this.previewValid() && (!this.state.preview?.requires_insecure_transport_ack || this.state.transportAcknowledged))); }
@@ -152,13 +154,13 @@ export class SharingModel {
           this.state.publicURL = result.public_url; this.state.target = result.share; this.state.stage = "created"; this.invalidate();
         } catch (e) {
           this.invalidate();
-          if (e instanceof ShareError && ["public_origin_unavailable", "revision_conflict", "owner_enrollment_required", "not_owner", "scope_changed", "source_unsupported", "source_incomplete", "source_limit", "node_outdated", "machine_offline", "mesh_machine_unsupported", "manager_unsupported"].includes(e.code)) throw e;
+          if (e instanceof ShareError && ["public_origin_unavailable", "revision_conflict", "owner_enrollment_required", "manager_owner_unbound", "empty_after_filter", "conversation_cleared", "conversation_archived", "not_owner", "scope_changed", "source_unsupported", "source_incomplete", "source_limit", "node_outdated", "machine_offline", "mesh_machine_unsupported", "manager_unsupported"].includes(e.code)) throw e;
           throw new ShareError("lost");
         }
       } else {
         const result = await this.client.update(this.state.target!.share_id, policy as UpdatePolicy, acknowledgement); this.valid();
         this.state.target = result.share; this.invalidate(); this.state.sealed = null; this.state.removed = []; this.state.replacing = false;
-        this.state.includeFuture = result.share.include_future; this.state.showTools = result.share.show_tools; this.state.expiresAt = result.share.expires_at;
+        this.state.includeFuture = result.share.include_future; this.state.showTools = this.client.targetKind === "assistant" ? false : result.share.show_tools; this.state.expiresAt = result.share.expires_at;
         const messages = await this.client.messages(result.share.share_id); this.valid();
         if (messages.revision !== result.share.revision || messages.content_version !== result.share.content_version) throw new ShareError("revision_conflict");
         this.state.sealed = messages;

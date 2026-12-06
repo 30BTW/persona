@@ -44,6 +44,8 @@
   "err_mesh_machine_unsupported": "通过其他 hub 连接的电脑暂不支持分享。",
   "err_authority_unavailable": "负责这台电脑的助手当前不可用。",
   "err_manager_unsupported": "负责此电脑的助手暂不支持分享归属。",
+  "err_revision_conflict": "该分享链接已在别处变更，请刷新后重试。",
+  "err_manager_owner_unbound": "此助手尚未绑定到分享所有者。",
   "rate_limited_seconds_other": "尝试次数过多，请在 {count} 秒后重试。",
   "rate_limited": "尝试次数过多，请稍后重试。",
   "hub_unreachable": "无法连接到 hub"

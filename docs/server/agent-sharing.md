@@ -112,9 +112,13 @@ session, access scope, JSON write checks and `X-Persona-CSRF` protection.
 | Administrative request | JSON fields / result |
 | --- | --- |
 | `GET /api/v1/admin/owner-subjects` | `{subjects:[{owner_subject,label,revision}]}` |
-| `GET /api/v1/admin/owner-subjects/overview` | `{subjects:[{owner_subject,label,revision,devices,sessions,shares}],inventory_partial?}`; batch overview across Hub DB and connected sharing-capable managers; share entries carry status/expiry metadata only, never tokens or token hashes |
+| `GET /api/v1/admin/owner-subjects/overview` | `{subjects:[{owner_subject,label,revision,devices,sessions,shares}],managers:[{id,name,online,sharing_capable,owner_subject,owner_label?,binding_revision,bound_at?}],inventory_partial?}`; batch overview across Hub DB and connected sharing-capable managers; share entries carry `target_kind`, `revision`, status and expiry metadata only, never bodies, tokens or token hashes |
 | `POST /api/v1/admin/owner-subjects` | `{label,reason}` → 201 `{owner_subject,revision,label}` |
 | `PUT /api/v1/admin/owner-subjects/{subject}` | `{label,expected_revision,reason}` → `{owner_subject,label,revision}`; advances revision and records an append-only `subject_renamed` audit entry |
+| `GET /api/v1/admin/managers/{id}/owner` | `{manager_id,owner_subject:null or UUID,binding_revision,bound_at?}` (see [assistant-sharing.md](assistant-sharing.md)) |
+| `PUT /api/v1/admin/managers/{id}/owner` | `{owner_subject,expected_revision,reason}` → audited manager-owner binding |
+| `DELETE /api/v1/admin/managers/{id}/owner` | `{expected_revision,reason}` → audited manager unbind |
+| `DELETE /api/v1/admin/shares/{share_id}` | `{manager_id?,expected_revision,reason}` (non-empty `reason` required) → `{share_id,revision,status:"revoked",target_kind,owner_subject,manager_id,audit_id,notified_credentials}`; revokes any active Agent or assistant share, records `share_revocation_audit`, and notifies the link owner without exposing shared bodies or link secrets |
 | `GET /api/v1/admin/devices/{credential_id}/owner` | `{credential_id,owner_subject:null or UUID,binding_revision,revoked}` |
 | `PUT /api/v1/admin/devices/{credential_id}/owner` | `{owner_subject,expected_revision,reason}` → binding |
 | `DELETE /api/v1/admin/devices/{credential_id}/owner` | `{expected_revision,reason}` → retired binding; credential revoked atomically |
@@ -152,10 +156,15 @@ hub):
   sharing enrollment status, enrolls eligible full-access credentials, and
   withdraws enrollment (revoking the credential).
 - **Hub Admin › `Sharing`** (`web/src/admin/pages/Sharing.tsx`):
-  - **Sharing owners**: lists every owner subject with its bound devices (active
-    and revoked), attributed sessions (computer and title), and tokenless
-    sharing links (status and expiry only), and provides create and audited
-    rename dialogs.
+  - **Sharing owners**: lists registered assistants with one-time owner binding
+    controls (bind, change owner, unbind), lists every owner subject with its
+    bound devices (active and revoked), attributed sessions (computer and
+    title), and tokenless sharing links for both Agent sessions and assistant
+    conversations (status, kind, and expiry only), provides create and audited
+    rename dialogs, and allows administrators to revoke any active link after
+    entering a mandatory reason (audited and delivered to the link owner without
+    exposing link bodies or secrets; administrators cannot create, preview, or
+    extend shares).
   - **Claim sessions**: lets administrators browse and search sessions by
     computer without hand-typing IDs, displays each session's title, recent
     activity, and current owner status, requires loading `ownership-inspection`
@@ -308,12 +317,13 @@ bounded display items. Codex `history_mutation` formats are denied until their
 adapter can prove branch continuity. Any unrecognized non-complete projection
 reason from a node is also normalized to `source_unsupported`.
 
-**Assistant conversations are not shareable through Agent session sharing.**
-Until a dedicated assistant-conversation sharing pipeline exists, sessions
-identified as assistant conversations (`proto.Session.Assistant == true`,
-including main, direction/space, meeting, and ordinary assistant conversations)
-fail closed with `source_unsupported` across every Agent-sharing entry point on
-the hub and manager (`share-catalog`, `share-preview` create/read,
+**Assistant conversations remain refused on Agent-session sharing routes.**
+Dedicated assistant-conversation sharing is served on its own routes and
+documented in [assistant-sharing.md](assistant-sharing.md). Sessions identified
+as assistant conversations (`proto.Session.Assistant == true`, including main,
+direction/space, meeting, and ordinary assistant conversations) still fail
+closed with `source_unsupported` across every Agent-sharing entry point on the
+hub and manager (`share-catalog`, `share-preview` create/read,
 `POST /api/v1/agent-shares`, `GET /api/v1/agent-shares/{share_id}`,
 `PATCH /api/v1/agent-shares/{share_id}` including `include_future` refresh,
 `ownership-claim`, admin `ownership-inspection`, and admin attribution), without

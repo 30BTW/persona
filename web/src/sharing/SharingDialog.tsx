@@ -11,10 +11,10 @@ import { ShareSize } from "../ui/share-tokens";
 import "../ui/share-tokens.css";
 import { SharesClient } from "./client";
 import { SharingModel } from "./model";
-import type { PublicMessage, Selection } from "./types";
+import type { PublicMessage, Selection, ShareTargetKind } from "./types";
 
 const label = (key: string, params?: Record<string, string | number>) => t(`agent-sharing.${key}`, params);
-const reasons = new Set(["ownership_unbound", "owner_enrollment_required", "not_owner", "source_unsupported", "source_incomplete", "source_limit", "node_outdated", "machine_offline", "mesh_machine_unsupported", "authority_unavailable", "manager_unsupported", "public_origin_unavailable", "scope_changed", "lost"]);
+const reasons = new Set(["ownership_unbound", "owner_enrollment_required", "manager_owner_unbound", "empty_after_filter", "conversation_cleared", "conversation_archived", "not_owner", "source_unsupported", "source_incomplete", "source_limit", "node_outdated", "machine_offline", "mesh_machine_unsupported", "authority_unavailable", "manager_unsupported", "public_origin_unavailable", "scope_changed", "lost"]);
 const GUIDANCE_KEYS = {
   ownership_unbound: {
     title: "ownership_unbound_title",
@@ -26,10 +26,15 @@ const GUIDANCE_KEYS = {
     why: "owner_enrollment_required_why",
     next: "owner_enrollment_required_next",
   },
+  manager_owner_unbound: {
+    title: "manager_owner_unbound_title",
+    why: "manager_owner_unbound_why",
+    next: "manager_owner_unbound_next",
+  },
 } as const;
 type GuidanceCode = keyof typeof GUIDANCE_KEYS;
 function isGuidanceCode(code: string | null | undefined): code is GuidanceCode {
-  return code === "ownership_unbound" || code === "owner_enrollment_required";
+  return code === "ownership_unbound" || code === "owner_enrollment_required" || code === "manager_owner_unbound";
 }
 function OwnershipGuidance({ code, alert, action }: { code: GuidanceCode; alert?: boolean; action?: ReactNode }) {
   const keys = GUIDANCE_KEYS[code];
@@ -46,27 +51,41 @@ export function sharingError(code: string | null) {
   if (!code) return "";
   return label(reasons.has(code) ? code : /conflict|expired|changed|stale/.test(code) ? "conflict" : "failure");
 }
-function scope(session: Session) {
-  const state = getState(); const machine = state.machines.find((m) => m.id === session.machine_id);
+function scope(session: Session, kind: ShareTargetKind) {
+  const state = getState();
+  if (kind === "assistant") {
+    return JSON.stringify({
+      owner: credentialOwner(), manager: shownManager(), default: defaultManager(), known: defaultKnown(),
+      mesh: state.mesh.map((m) => [m.hub_id, m.self]).sort(),
+      session: [session.machine_id, session.session_id, session.manager],
+    });
+  }
+  const machine = state.machines.find((m) => m.id === session.machine_id);
   const live = state.sessions[session.machine_id]?.find((s) => s.session_id === session.session_id && (!session.manager || s.manager === session.manager)) ?? session;
   return JSON.stringify({ owner: credentialOwner(), manager: shownManager(), default: defaultManager(), known: defaultKnown(),
     mesh: state.mesh.map((m) => [m.hub_id, m.self]).sort(), machine: machine && [machine.id, machine.machine_uid, machine.manager, machine.hub_id],
     session: [live.machine_id, live.session_id, live.manager, live.source_instance_id] });
 }
-export default function SharingDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+export default function SharingDialog({ session, targetKind, onClose }: { session: Session; targetKind?: ShareTargetKind; onClose: () => void }) {
+  const kind: ShareTargetKind = targetKind ?? (session.assistant ? "assistant" : "agent");
   const [, redraw] = useState(0); const modelRef = useRef<SharingModel | null>(null);
   const [model, setModel] = useState<SharingModel | null>(null);
   const [confirmation, setConfirmation] = useState<"save" | "revoke" | null>(null);
   const [copied, setCopied] = useState(false); const [copyFailed, setCopyFailed] = useState(false);
   const publicURL = model?.state.publicURL;
   useEffect(() => { setCopied(false); setCopyFailed(false); }, [publicURL]);
-  const props = useRef({ session, onClose }); props.current = { session, onClose };
+  const props = useRef({ session, onClose, kind }); props.current = { session, onClose, kind };
   useEffect(() => {
-    const original = scope(session);
-    const machine = getState().machines.find((m) => m.id === session.machine_id);
-    const conflict = !!session.manager && !!machine?.manager && session.manager !== machine.manager;
-    const manager = conflict ? "" : session.manager ?? machine?.manager ?? (defaultKnown() ? defaultManager() : "");
-    const client = new SharesClient(manager, session.machine_id, session.session_id, () => scope(props.current.session) === original);
+    const original = scope(session, kind);
+    let manager: string;
+    if (kind === "assistant") {
+      manager = session.manager || shownManager() || (defaultKnown() ? defaultManager() : "");
+    } else {
+      const machine = getState().machines.find((m) => m.id === session.machine_id);
+      const conflict = !!session.manager && !!machine?.manager && session.manager !== machine.manager;
+      manager = conflict ? "" : session.manager ?? machine?.manager ?? (defaultKnown() ? defaultManager() : "");
+    }
+    const client = new SharesClient(manager, session.machine_id, session.session_id, () => scope(props.current.session, props.current.kind) === original, kind);
     const next = new SharingModel(client, () => redraw((n) => n + 1));
     modelRef.current = next; setModel(next); void next.list();
     const retire = () => { next.dispose(); props.current.onClose(); };
@@ -74,7 +93,7 @@ export default function SharingDialog({ session, onClose }: { session: Session; 
     const offs = [onCredentialChange(retire), onManagerChoice(retire), subscribe(check), onHubEvent("hello", retire), onHubEvent("managers", retire)];
     const storage = () => { credentialOwner(); check(); }; window.addEventListener("storage", storage);
     return () => { offs.forEach((off) => off()); window.removeEventListener("storage", storage); next.dispose(); modelRef.current = null; };
-  }, [session.machine_id, session.session_id, session.manager]);
+  }, [session.machine_id, session.session_id, session.manager, kind]);
   const close = () => { if (!model?.state.busy) { model?.dispose(); onClose(); } };
   const state = model?.state;
   const deadlines = [state?.preview?.expires_at, state?.catalog?.expires_at].filter((value): value is string => !!value).map(Date.parse);
@@ -110,7 +129,7 @@ export default function SharingDialog({ session, onClose }: { session: Session; 
           <h3>{label("links")}</h3>
           {!state.shares.length && !state.busy && <p className="share-label">{label("empty")}</p>}
           {state.shares.map((share) => <div key={share.share_id} className="share-box share-row">
-            <div className="min-w-0 flex-1"><strong>{label(share.status)}</strong><div className="share-label">{label(share.publication_status)} · {label("expiry")} {displayTime(share.expires_at)}</div><div className="share-label">{label("selected", { count: share.selection.count })} · {label(share.show_tools ? "tools_on" : "tools_off")}</div></div>
+            <div className="min-w-0 flex-1"><strong>{label(share.status)}</strong><div className="share-label">{label(share.publication_status)} · {label("expiry")} {displayTime(share.expires_at)}</div><div className="share-label">{label("selected", { count: share.selection.count })}{kind !== "assistant" && ` · ${label(share.show_tools ? "tools_on" : "tools_off")}`}</div></div>
             <Button onClick={() => void model?.edit(share.share_id)} disabled={state.busy}>{label("edit")}</Button>
           </div>)}
         </section>}
@@ -130,14 +149,48 @@ export default function SharingDialog({ session, onClose }: { session: Session; 
     </div>}><p>{label(confirmation === "save" ? "save_help" : "revoke_help")}</p></Dialog>}
   </>;
 }
+function pauseReasonHelp(reason: string | null) {
+  if (reason === "conversation_cleared") return label("paused_cleared");
+  if (reason === "conversation_archived") return label("paused_archived");
+  if (reason === "source_changed") return label("paused_source_changed");
+  return label("paused_help");
+}
+function OmissionBreakdown({ omissions, counts }: { omissions?: string[]; counts?: Record<string, number> }) {
+  const unique = [...new Set(omissions ?? [])];
+  if (!unique.length) return null;
+  return (
+    <div className="share-label" data-sharing-omissions>
+      <p>{label("omission_help")}</p>
+      <ul className="share-reasons">
+        {unique.map((reason) => {
+          const count = counts?.[reason];
+          const text = omissionReason(reason);
+          return <li key={reason}>{typeof count === "number" && count > 0 ? label("omission_item_count", { label: text, count }) : text}</li>;
+        })}
+      </ul>
+    </div>
+  );
+}
+function EmptyAfterFilterNotice({ omittedCount, omissions, omissionCounts }: { omittedCount: number; omissions?: string[]; omissionCounts?: Record<string, number> }) {
+  return (
+    <div className="share-stack share-box" data-sharing-empty-after-filter>
+      <h3>{label("empty_after_filter_title")}</h3>
+      <p className="share-label share-text">{label("empty_after_filter_body")}</p>
+      <p className="share-label">{label("selected_now", { count: 0 })} · {label("omitted", { count: omittedCount })}</p>
+      <OmissionBreakdown omissions={omissions} counts={omissionCounts} />
+    </div>
+  );
+}
 function SharingForm({ model }: { model: SharingModel }) {
   const s = model.state; const expiryID = useId(); const ackID = useId(); const transportID = useId();
+  const isAssistant = model.targetKind === "assistant";
   const active = !s.target || s.target.status === "active";
   const blocked = s.busy || !active;
   const disabledWiden = blocked || !s.canWiden || s.removed.length > 0;
   const futureUnavailable = s.stage === "create" || s.replacing ? !s.catalog?.can_include_future : !s.canWiden;
+  const previewEmpty = !!s.preview && (s.preview.can_create === false || s.preview.reason === "empty_after_filter");
   return <div className="share-stack">
-    {s.target && <div className="share-box"><strong>{label(s.target.status)}</strong><p className="share-label">{label(s.target.publication_status)}</p>{s.target.publication_status === "paused" && <p className="share-label">{label("paused_help")}</p>}</div>}
+    {s.target && <div className="share-box"><strong>{label(s.target.status)}</strong><p className="share-label">{label(s.target.publication_status)}</p>{s.target.publication_status === "paused" && <p className="share-label">{pauseReasonHelp(s.target.pause_reason)}</p>}</div>}
     {s.stage === "create" || s.replacing ? <CatalogSelection model={model} /> : <section className="share-stack">
       <h3>{label("sealed")}</h3><p className="share-label">{label("remove_help")}</p>
       {s.sealed?.messages.map((m) => <MessageChoice key={m.message_id} message={m} type="checkbox" checked={s.removed.includes(m.message_id)} disabled={blocked || s.removed.length >= 1000 && !s.removed.includes(m.message_id)} onChange={() => model.change({ removed: s.removed.includes(m.message_id) ? s.removed.filter((id) => id !== m.message_id) : [...s.removed, m.message_id] })} />)}
@@ -146,7 +199,7 @@ function SharingForm({ model }: { model: SharingModel }) {
       {!s.canWiden && <p className="share-label">{sharingError(s.widenReason || "authority_unavailable")}</p>}
     </section>}
     <div className="share-toggle"><div><strong>{label("future")}</strong><p className="share-label">{label("future_help")}</p></div><Switch label={label("future")} on={s.includeFuture} disabled={blocked || !s.includeFuture && (futureUnavailable || s.removed.length > 0)} onChange={(includeFuture) => model.change({ includeFuture })} /></div>
-    <div className="share-toggle"><div><strong>{label("tools")}</strong><p className="share-label">{label("tools_help")}</p></div><Switch label={label("tools")} on={s.showTools} disabled={blocked || !s.showTools && s.stage === "edit" && (!s.canWiden || s.removed.length > 0)} onChange={(showTools) => model.change({ showTools })} /></div>
+    {!isAssistant && <div className="share-toggle"><div><strong>{label("tools")}</strong><p className="share-label">{label("tools_help")}</p></div><Switch label={label("tools")} on={s.showTools} disabled={blocked || !s.showTools && s.stage === "edit" && (!s.canWiden || s.removed.length > 0)} onChange={(showTools) => model.change({ showTools })} /></div>}
     <label className="share-stack" htmlFor={expiryID}><strong>{label(s.stage === "create" ? "lifetime" : "expiry")}</strong>
       {s.stage === "create" ? <select id={expiryID} className="share-field" value={s.days} disabled={blocked} onChange={(e) => model.change({ days: Number(e.target.value) as 1 | 3 | 7 | 30 })}>
         {[1, 3, 7, 30].map((days) => <option key={days} value={days}>{label(days === 1 ? "day" : "days", { count: days })}</option>)}
@@ -154,12 +207,18 @@ function SharingForm({ model }: { model: SharingModel }) {
       <span className="share-label">{label("cap")}</span>
     </label>
     {s.preview && <section className="share-stack share-box"><h3>{label("preview_title")}</h3>
-      <p className="share-warning share-label">{label("warning")}</p>
-      <p className="share-label">{label("selected_now", { count: s.preview.selected_count })} · {label("omitted", { count: s.preview.omitted_count })}</p>
-      <div className="share-messages">{s.preview.messages.map((m) => <PlainMessage key={m.message_id} message={m} />)}</div>
-      {s.preview.next_cursor && <Button disabled={blocked} onClick={() => void model.morePreview()}>{label("older")}</Button>}
-      <label htmlFor={ackID} className="share-selection"><input id={ackID} type="checkbox" checked={s.acknowledged} disabled={blocked || !model.previewValid()} onChange={(e) => model.acknowledge(e.target.checked)} /><span>{label("ack")}</span></label>
-      {s.preview.requires_insecure_transport_ack && <><p className="share-warning share-label" role="note">{transportWarning(s.preview.transport_warning)}</p><label htmlFor={transportID} className="share-selection"><input id={transportID} type="checkbox" checked={s.transportAcknowledged} disabled={blocked || !model.previewValid()} onChange={(e) => model.acknowledgeTransport(e.target.checked)} /><span>{label("transport_ack")}</span></label></>}
+      {s.preview.automated_summary_warning && <p className="share-warning share-label" role="note" data-sharing-automated-warning>{label("automated_summary_warning")}</p>}
+      {previewEmpty
+        ? <EmptyAfterFilterNotice omittedCount={s.preview.omitted_count} omissions={s.preview.omissions} omissionCounts={s.preview.omission_counts} />
+        : <>
+            <p className="share-warning share-label">{label(isAssistant ? "assistant_warning" : "warning")}</p>
+            <p className="share-label">{label("selected_now", { count: s.preview.selected_count })} · {label("omitted", { count: s.preview.omitted_count })}</p>
+            <OmissionBreakdown omissions={s.preview.omissions} counts={s.preview.omission_counts} />
+            <div className="share-messages">{s.preview.messages.map((m) => <PlainMessage key={m.message_id} message={m} />)}</div>
+            {s.preview.next_cursor && <Button disabled={blocked} onClick={() => void model.morePreview()}>{label("older")}</Button>}
+            <label htmlFor={ackID} className="share-selection"><input id={ackID} type="checkbox" checked={s.acknowledged} disabled={blocked || !model.previewValid()} onChange={(e) => model.acknowledge(e.target.checked)} /><span>{label("ack")}</span></label>
+            {s.preview.requires_insecure_transport_ack && <><p className="share-warning share-label" role="note">{transportWarning(s.preview.transport_warning)}</p><label htmlFor={transportID} className="share-selection"><input id={transportID} type="checkbox" checked={s.transportAcknowledged} disabled={blocked || !model.previewValid()} onChange={(e) => model.acknowledgeTransport(e.target.checked)} /><span>{label("transport_ack")}</span></label></>}
+          </>}
     </section>}
   </div>;
 }
@@ -194,6 +253,9 @@ function CatalogSelection({ model }: { model: SharingModel }) {
   if (wasBrowsing !== browsing) { setWasBrowsing(browsing); setCatalogOpen(browsing); }
   if (!c) return null;
   if (!c.can_share) {
+    if (c.reason === "empty_after_filter") {
+      return <EmptyAfterFilterNotice omittedCount={c.omitted_messages ?? 0} omissions={c.omissions} omissionCounts={c.omission_counts} />;
+    }
     return isGuidanceCode(c.reason)
       ? <OwnershipGuidance code={c.reason} />
       : <p className="share-label">{sharingError(c.reason || "unavailable")}</p>;
@@ -201,17 +263,18 @@ function CatalogSelection({ model }: { model: SharingModel }) {
   const modes: Selection["mode"][] = ["all", "from", "individual"];
   const pick = (mode: Selection["mode"]): Selection => mode === "all" ? { mode } : mode === "from" ? { mode, from_message_id: "" } : { mode, message_ids: [] };
   return <section className="share-stack">
+    {c.automated_summary_warning && <p className="share-warning share-label" role="note" data-sharing-automated-warning>{label("automated_summary_warning")}</p>}
     <h3>{label("selection")}</h3><div className="share-row" role="radiogroup" aria-label={label("selection")}>{modes.map((mode) => <label key={mode} className="share-choice"><input type="radio" name={group} checked={selection.mode === mode} disabled={s.busy} onChange={() => model.change({ selection: pick(mode) })} />{label(mode)}</label>)}</div>
     <p className="share-label">{label("total", { count: c.total_messages ?? 0 })} · {label("omitted", { count: c.omitted_messages ?? 0 })}</p>
     {selectedCount(c, selection) !== null && <p className="share-label" role="status" data-sharing-selected>{label("selected_now", { count: selectedCount(c, selection)! })}</p>}
-    {!!c.omissions?.length && <div className="share-label"><p>{label("omission_help")}</p><ul className="share-reasons">{[...new Set(c.omissions)].map((reason) => <li key={reason}>{omissionReason(reason)}</li>)}</ul></div>}
+    <OmissionBreakdown omissions={c.omissions} counts={c.omission_counts} />
     {!c.complete && <p className="share-warning share-label">{label("coverage")}</p>}
     <div className="share-work"><DisclosureHeader open={catalogOpen} onToggle={() => setCatalogOpen((o) => !o)} className="flex min-h-11 w-full min-w-0 items-center gap-2">{label("catalog")}</DisclosureHeader>
     <DisclosureBody open={catalogOpen}><div>{c.messages.map((m) => selection.mode === "all" ? <PlainMessage key={m.message_id} message={m} /> : <MessageChoice key={m.message_id} message={m} type={selection.mode === "from" ? "radio" : "checkbox"} name={group + "message"} checked={selection.mode === "from" ? selection.from_message_id === m.message_id : selection.message_ids.includes(m.message_id)} disabled={s.busy || !m.selectable || selection.mode === "individual" && selection.message_ids.length >= 1000 && !selection.message_ids.includes(m.message_id)} onChange={() => model.change({ selection: selection.mode === "from" ? { mode: "from", from_message_id: m.message_id } : { mode: "individual", message_ids: selection.mode === "individual" && selection.message_ids.includes(m.message_id) ? selection.message_ids.filter((id) => id !== m.message_id) : [...(selection.mode === "individual" ? selection.message_ids : []), m.message_id] } })} />)}</div>
     {c.next_cursor && <Button disabled={s.busy} onClick={() => void model.moreCatalog()}>{label("older")}</Button>}</DisclosureBody></div>
   </section>;
 }
-const omissionReasons = new Set(["unknown_provenance", "unfinished_turn", "unassociated_execution", "component_incomplete", "component_limit"]);
+const omissionReasons = new Set(["unknown_provenance", "unfinished_turn", "unassociated_execution", "component_incomplete", "component_limit", "context_snapshot", "forwarded_content", "relayed_turn", "tool_output", "unattended_turn", "compaction_summary", "card_or_approval", "delegation_brief", "incomplete_or_unclosed"]);
 function omissionReason(code: string) { return label(omissionReasons.has(code) ? `omission_${code}` : "omission_other"); }
 /** How many messages the selection covers. "From" counts against the complete catalog, whose pages arrive oldest first. */
 export function selectedCount(c: { total_messages?: number; messages: { message_id: string }[] }, selection: Selection): number | null {

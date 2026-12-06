@@ -3,7 +3,7 @@ import { BASE } from "../lib/base";
 import { credentialOwner, getToken } from "../lib/api";
 import { currentLanguage } from "../i18n";
 import { uuid } from "../lib/format";
-import type { Acknowledgement, Catalog, CreatePolicy, MessagePage, Preview, ShareMetadata, UpdatePolicy } from "./types";
+import type { Acknowledgement, Catalog, CreatePolicy, MessagePage, Preview, ShareMetadata, ShareTargetKind, UpdatePolicy } from "./types";
 
 export class ShareError extends Error {
   constructor(readonly code: string, readonly status = 0) { super(code); }
@@ -12,7 +12,7 @@ export class SharesClient {
   private readonly token = getToken();
   private readonly owner = credentialOwner();
   private readonly controller = new AbortController();
-  constructor(readonly manager: string, readonly machine: string, readonly session: string, private readonly current: () => boolean) {}
+  constructor(readonly manager: string, readonly machine: string, readonly session: string, private readonly current: () => boolean, readonly targetKind: ShareTargetKind = "agent") {}
   dispose() { this.controller.abort(); }
   valid() { return !this.controller.signal.aborted && this.owner === credentialOwner() && this.token === getToken() && this.current(); }
   private async request<T>(path: string, method = "GET", json?: unknown): Promise<T> {
@@ -52,7 +52,12 @@ export class SharesClient {
       throw new ShareError(this.valid() ? "request_failed" : "scope_changed");
     } finally { clearTimeout(timer); this.controller.signal.removeEventListener("abort", abort); }
   }
-  private get sessionPath() { return `/sessions/${encodeURIComponent(this.machine)}/${encodeURIComponent(this.session)}`; }
+  private get sessionPath() {
+    const mid = encodeURIComponent(this.machine);
+    const sid = encodeURIComponent(this.session);
+    return this.targetKind === "assistant" ? `/assistant-shares/conversations/${mid}/${sid}` : `/sessions/${mid}/${sid}`;
+  }
+  private get sharesBase() { return this.targetKind === "assistant" ? "/assistant-shares" : "/agent-shares"; }
   catalog(snapshot?: string, cursor?: string) {
     const q = new URLSearchParams({ limit: "100" });
     if (snapshot) q.set("snapshot_id", snapshot); if (cursor) q.set("cursor", cursor);
@@ -60,20 +65,30 @@ export class SharesClient {
   }
   preview(policy: CreatePolicy | UpdatePolicy, share?: string) {
     const { remove_message_ids: _remove, ...update } = policy as UpdatePolicy;
+    const body = share
+      ? { operation: "update", share_id: share, ...update, ...(this.targetKind === "assistant" && update.show_tools !== undefined ? { show_tools: false } : {}) }
+      : { operation: "create", ...policy, ...(this.targetKind === "assistant" ? { show_tools: false } : {}) };
     // Offline removal is narrowing and never needs a preview; the preview endpoint accepts target policies only.
-    return this.request<Preview>(`${this.sessionPath}/share-preview`, "POST", share ? { operation: "update", share_id: share, ...update } : { operation: "create", ...policy });
+    return this.request<Preview>(`${this.sessionPath}/share-preview`, "POST", body);
   }
   previewPage(id: string, cursor: string) { return this.request<Preview>(`${this.sessionPath}/share-preview/${encodeURIComponent(id)}?${new URLSearchParams({ cursor, limit: "100" })}`); }
   create(policy: CreatePolicy, acknowledgement: Acknowledgement) {
-    return this.request<{ share: ShareMetadata; public_url: string }>("/agent-shares", "POST", {
-      client_request_id: uuid(), machine: this.machine, session_id: this.session, ...policy, acknowledgement,
+    return this.request<{ share: ShareMetadata; public_url: string }>(this.sharesBase, "POST", {
+      client_request_id: uuid(), machine: this.machine, session_id: this.session, ...policy,
+      ...(this.targetKind === "assistant" ? { show_tools: false } : {}),
+      acknowledgement,
     }); // Deliberately one attempt. A lost response is recovered through tokenless list/revoke/recreate.
   }
-  list() { return this.request<{ shares: ShareMetadata[] }>(`/agent-shares?${new URLSearchParams({ machine: this.machine, session_id: this.session })}`); }
-  get(id: string) { return this.request<{ share: ShareMetadata; can_widen: boolean; reason: string | null }>(`/agent-shares/${encodeURIComponent(id)}`); }
-  messages(id: string, cursor?: string) { return this.request<MessagePage>(`/agent-shares/${encodeURIComponent(id)}/messages?${new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) })}`); }
+  list() { return this.request<{ shares: ShareMetadata[] }>(`${this.sharesBase}?${new URLSearchParams({ machine: this.machine, session_id: this.session })}`); }
+  get(id: string) { return this.request<{ share: ShareMetadata; can_widen: boolean; reason: string | null }>(`${this.sharesBase}/${encodeURIComponent(id)}`); }
+  messages(id: string, cursor?: string) { return this.request<MessagePage>(`${this.sharesBase}/${encodeURIComponent(id)}/messages?${new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) })}`); }
   update(id: string, policy: UpdatePolicy, acknowledgement?: Acknowledgement) {
-    return this.request<{ share: ShareMetadata }>(`/agent-shares/${encodeURIComponent(id)}`, "PATCH", { ...policy, ...(acknowledgement ? { acknowledgement } : {}) });
+    const body = {
+      ...policy,
+      ...(this.targetKind === "assistant" && policy.show_tools !== undefined ? { show_tools: false } : {}),
+      ...(acknowledgement ? { acknowledgement } : {}),
+    };
+    return this.request<{ share: ShareMetadata }>(`${this.sharesBase}/${encodeURIComponent(id)}`, "PATCH", body);
   }
-  revoke(id: string, revision: number) { return this.request<{ share_id: string; revision: number; status: "revoked" }>(`/agent-shares/${encodeURIComponent(id)}`, "DELETE", { expected_revision: revision }); }
+  revoke(id: string, revision: number) { return this.request<{ share_id: string; revision: number; status: "revoked" }>(`${this.sharesBase}/${encodeURIComponent(id)}`, "DELETE", { expected_revision: revision }); }
 }

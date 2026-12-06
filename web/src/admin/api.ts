@@ -6,7 +6,7 @@ import { HubUnreachableError, isNetworkFailure } from "../lib/network-failure";
 import { currentLanguage, t } from "../i18n";
 import { previewConsent } from "../lib/extension-model";
 import { catalogOf, catalogQuery, marketView, type Catalog, type Market, type ExtensionRemovalResult } from "../lib/extension-market";
-import type { AddedMachine, AdminExtension, AdminExtensions, AdminOwnerOverviewResponse, AdminSessionsResponse, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
+import type { AddedMachine, AdminExtension, AdminExtensions, AdminOwnerOverviewResponse, AdminSessionsResponse, AdminShareRevokeResult, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, ManagerOwnerBinding, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
 
 export class AdminError extends Error {
   status: number;
@@ -136,6 +136,9 @@ const MESSAGE_KEYS: Record<string, string> = {
   mesh_machine_unsupported: "admin-api.err_mesh_machine_unsupported",
   authority_unavailable: "admin-api.err_authority_unavailable",
   manager_unsupported: "admin-api.err_manager_unsupported",
+  revision_conflict: "admin-api.err_revision_conflict",
+  share_changed: "admin-api.err_revision_conflict",
+  manager_owner_unbound: "admin-api.err_manager_owner_unbound",
 };
 
 // errorText is what a person reads for a failed call. Codes not listed here (pair_failed, member_hub,
@@ -360,3 +363,11 @@ export const attributeSessionOwner = (
   sessionId: string,
   payload: { verification_id: string; verification_version: string; owner_subject: string; expected_owner_revision: 0; confirmed: true; reason: string },
 ) => adminApi<SessionAttributionResult>(`/sessions/${enc(machineId)}/${enc(sessionId)}/owner`, "POST", payload);
+export const getManagerOwner = (managerId: string) =>
+  adminApi<ManagerOwnerBinding>(`/managers/${enc(managerId)}/owner`);
+export const bindManagerOwner = (managerId: string, ownerSubject: string, expectedRevision: number, reason: string) =>
+  adminApi<ManagerOwnerBinding>(`/managers/${enc(managerId)}/owner`, "PUT", { owner_subject: ownerSubject, expected_revision: expectedRevision, reason });
+export const unbindManagerOwner = (managerId: string, expectedRevision: number, reason: string) =>
+  adminApi<ManagerOwnerBinding>(`/managers/${enc(managerId)}/owner`, "DELETE", { expected_revision: expectedRevision, reason });
+export const revokeAdminShare = (shareId: string, payload: { manager_id?: string; expected_revision: number; reason: string }) =>
+  adminApi<AdminShareRevokeResult>(`/shares/${enc(shareId)}`, "DELETE", payload);

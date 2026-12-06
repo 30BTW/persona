@@ -1,4 +1,5 @@
 // Frozen sharing HTTP DTOs. These types deliberately have no authenticated application dependencies.
+export type ShareTargetKind = "agent" | "assistant";
 export type Selection = { mode: "all" } | { mode: "from"; from_message_id: string } | { mode: "individual"; message_ids: string[] };
 export type Execution = { kind: "text"; text: string } | { kind: "tool"; tool_id: string; name: string; arguments: string; results: { text: string }[] } | { kind: "agent"; tool_id: string; text: string };
 export interface PublicMessage { message_id: string; role: "user" | "assistant"; text: string; execution?: Execution[] }
@@ -14,6 +15,8 @@ export interface Catalog {
   can_share: boolean; reason: string | null; can_include_future: boolean;
   snapshot_id?: string; snapshot_version?: string; expires_at?: string; complete?: boolean;
   total_messages?: number; omitted_messages?: number; omissions?: string[];
+  omission_counts?: Record<string, number>;
+  automated_summary_warning?: boolean;
   messages: (PublicMessage & { selectable: boolean })[]; next_cursor?: string | null;
 }
 export interface CreatePolicy {
@@ -28,7 +31,11 @@ export interface UpdatePolicy {
 }
 export interface Preview {
   preview_id: string; expires_at: string; policy_version: number;
-  selected_count: number; omitted_count: number; messages: PublicMessage[]; next_cursor: string | null;
+  can_create?: boolean; reason?: string | null;
+  selected_count: number; omitted_count: number;
+  omissions?: string[]; omission_counts?: Record<string, number>;
+  automated_summary_warning?: boolean;
+  messages: PublicMessage[]; next_cursor: string | null;
   requires_insecure_transport_ack?: boolean;
   /** The hub's localized HTTP transport warning; null or absent for HTTPS origins. */
   transport_warning?: string | null;

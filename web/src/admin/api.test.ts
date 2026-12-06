@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import { adminCatalog } from "./catalog";
-import { addUsageSource, attributeSessionOwner, createOwnerSubject, editUsageSource, enrollDeviceOwner, getAdminSessions, getDeviceOwner, getOwnerSubjects, getOwnerSubjectsOverview, getUsageSources, inspectSessionOwnership, removeUsageSource, renameOwnerSubject, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, resetExtensionRoot, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension, withdrawDeviceOwner } from "./api";
+import { addUsageSource, attributeSessionOwner, bindManagerOwner, createOwnerSubject, editUsageSource, enrollDeviceOwner, getAdminSessions, getDeviceOwner, getManagerOwner, getOwnerSubjects, getOwnerSubjectsOverview, getUsageSources, inspectSessionOwnership, removeUsageSource, renameOwnerSubject, revokeAdminShare, saveUsageSettings, testUsageSource, unbindManagerOwner, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, resetExtensionRoot, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension, withdrawDeviceOwner } from "./api";
 
 type Call = { url: string; init: RequestInit };
 
@@ -294,6 +294,27 @@ describe("trusted sharing ownership (docs/server/agent-sharing.md「Trusted owne
       expect(errorText(new AdminError(409, "raw", { code: "mesh_machine_unsupported" }))).toContain(mesh);
     } finally {
       await initI18n("zh-Hans", adminCatalog);
+    }
+  });
+
+  it("binds/unbinds assistant managers and revokes any share with CSRF and audit reason", async () => {
+    setCsrf("tok");
+    const calls = stub(200, { share_id: "sh-1", revision: 2, status: "revoked", target_kind: "assistant", owner_subject: "sub-1", manager_id: "assistant", audit_id: "aud-1", notified_credentials: 2 });
+    await getManagerOwner("assistant/1");
+    await bindManagerOwner("assistant/1", "sub-1", 0, "Bind assistant to owner");
+    await unbindManagerOwner("assistant/1", 1, "Unbind assistant");
+    await revokeAdminShare("sh/1", { manager_id: "assistant", expected_revision: 1, reason: "Contains accidental secret" });
+    expect(calls.map((c) => `${c.init.method} ${c.url.replace("/api/v1/admin", "")}`)).toEqual([
+      "GET /managers/assistant%2F1/owner",
+      "PUT /managers/assistant%2F1/owner",
+      "DELETE /managers/assistant%2F1/owner",
+      "DELETE /shares/sh%2F1",
+    ]);
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ owner_subject: "sub-1", expected_revision: 0, reason: "Bind assistant to owner" });
+    expect(JSON.parse(String(calls[2].init.body))).toEqual({ expected_revision: 1, reason: "Unbind assistant" });
+    expect(JSON.parse(String(calls[3].init.body))).toEqual({ manager_id: "assistant", expected_revision: 1, reason: "Contains accidental secret" });
+    for (const c of [calls[1], calls[2], calls[3]]) {
+      expect((c.init.headers as Record<string, string>)["X-Persona-CSRF"]).toBe("tok");
     }
   });
 });

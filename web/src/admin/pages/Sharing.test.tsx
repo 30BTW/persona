@@ -430,4 +430,259 @@ describe("Sharing Admin page", () => {
       await initI18n("zh-Hans", adminCatalog);
     }
   });
+
+  it("binds and unbinds an assistant manager to a sharing owner once on the Owners tab", async () => {
+    const calls: RecordedCall[] = [];
+    let overview: AdminOwnerOverviewResponse = {
+      ...structuredClone(SAMPLE_OVERVIEW),
+      managers: [
+        {
+          id: "assistant",
+          name: "Persona Assistant",
+          online: true,
+          sharing_capable: true,
+          owner_subject: null,
+          binding_revision: 0,
+        },
+      ],
+    };
+
+    setTransport(async (url, init) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ method, path: url, body, csrf: headers["X-Persona-CSRF"] });
+      if (url === "/api/v1/admin/owner-subjects/overview") return new Response(JSON.stringify(overview), { status: 200 });
+      if (url === "/api/v1/admin/machines") return new Response(JSON.stringify({ machines: SAMPLE_MACHINES, tls: false, restart: { required: false, reasons: [] } }), { status: 200 });
+      if (url === "/api/v1/admin/managers/assistant/owner" && method === "PUT") {
+        overview = {
+          ...overview,
+          managers: [
+            {
+              id: "assistant",
+              name: "Persona Assistant",
+              online: true,
+              sharing_capable: true,
+              owner_subject: "sub-1",
+              owner_label: "我",
+              binding_revision: 1,
+              bound_at: new Date().toISOString(),
+            },
+          ],
+        };
+        return new Response(JSON.stringify({ manager_id: "assistant", owner_subject: "sub-1", binding_revision: 1 }), { status: 200 });
+      }
+      if (url === "/api/v1/admin/managers/assistant/owner" && method === "DELETE") {
+        overview = {
+          ...overview,
+          managers: [
+            {
+              id: "assistant",
+              name: "Persona Assistant",
+              online: true,
+              sharing_capable: true,
+              owner_subject: null,
+              binding_revision: 2,
+            },
+          ],
+        };
+        return new Response(JSON.stringify({ manager_id: "assistant", owner_subject: null, binding_revision: 2 }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    await act(async () => root.render(<Sharing />));
+    await flush();
+
+    expect(host.textContent).toContain("Persona Assistant");
+    const bindBtn = findButton(host, "绑定所有者")!;
+    expect(bindBtn).toBeTruthy();
+    await act(async () => bindBtn.click());
+    await flush();
+
+    const bindDlg = dialog()!;
+    const confirmBind = findButton(bindDlg, "确认绑定")!;
+    await act(async () => confirmBind.click());
+    await flush();
+
+    const putCall = calls.find((c) => c.method === "PUT" && c.path === "/api/v1/admin/managers/assistant/owner");
+    expect(putCall?.csrf).toBe("csrf-tok");
+    expect(putCall?.body).toMatchObject({ owner_subject: "sub-1", expected_revision: 0 });
+    expect(String(putCall?.body.reason).length).toBeGreaterThan(0);
+
+    // Unbind manager
+    const unbindBtn = findButton(host, "解除绑定")!;
+    expect(unbindBtn).toBeTruthy();
+    await act(async () => unbindBtn.click());
+    await flush();
+    const unbindDlg = dialog()!;
+    const confirmUnbind = findButton(unbindDlg, "确认解绑")!;
+    await act(async () => confirmUnbind.click());
+    await flush();
+
+    const delCall = calls.find((c) => c.method === "DELETE" && c.path === "/api/v1/admin/managers/assistant/owner");
+    expect(delCall?.csrf).toBe("csrf-tok");
+    expect(delCall?.body).toMatchObject({ expected_revision: 1 });
+    expect(String(delCall?.body.reason).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    { lang: "en", assistantTag: "Assistant", agentTag: "Agent", revokeBtn: "Revoke…", confirmBtn: "Revoke link" },
+    { lang: "zh-Hans", assistantTag: "助手对话", agentTag: "Agent 会话", revokeBtn: "撤销…", confirmBtn: "撤销链接" },
+    { lang: "ja", assistantTag: "アシスタント会話", agentTag: "Agent セッション", revokeBtn: "失効…", confirmBtn: "リンクを失効" },
+  ])(
+    "lists assistant and Agent share metadata without body/secret and requires a reason to revoke either in $lang",
+    async ({ lang, assistantTag, agentTag, revokeBtn, confirmBtn }) => {
+      await initI18n(lang, adminCatalog);
+      try {
+        const calls: RecordedCall[] = [];
+        let overview: AdminOwnerOverviewResponse = {
+          subjects: [
+            {
+              ...structuredClone(SAMPLE_OVERVIEW.subjects[0]),
+              shares: [
+                {
+                  share_id: "sh-agent-1",
+                  manager_id: "assistant",
+                  target_kind: "agent",
+                  revision: 1,
+                  machine_id: "workstation",
+                  machine_name: "Workstation",
+                  session_id: "sess-owned",
+                  session_title: "Agent synthesis chat",
+                  status: "active",
+                  publication_status: "frozen",
+                  selection_count: 5,
+                  include_future: false,
+                  show_tools: false,
+                  created_at: new Date().toISOString(),
+                  expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+                },
+                {
+                  share_id: "sh-asst-1",
+                  manager_id: "assistant",
+                  target_kind: "assistant",
+                  revision: 2,
+                  conversation_role: "ordinary",
+                  machine_id: "hub",
+                  machine_name: "Persona Assistant",
+                  session_id: "conv-1",
+                  session_title: "Assistant synthesis chat",
+                  status: "active",
+                  publication_status: "live",
+                  selection_count: 3,
+                  include_future: true,
+                  show_tools: false,
+                  created_at: new Date().toISOString(),
+                  expires_at: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
+                },
+              ],
+            },
+          ],
+          managers: [],
+        };
+
+        setTransport(async (url, init) => {
+          const method = init?.method ?? "GET";
+          const body = init?.body ? JSON.parse(String(init.body)) : {};
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          calls.push({ method, path: url, body, csrf: headers["X-Persona-CSRF"] });
+          if (url === "/api/v1/admin/owner-subjects/overview") return new Response(JSON.stringify(overview), { status: 200 });
+          if (url === "/api/v1/admin/machines") return new Response(JSON.stringify({ machines: SAMPLE_MACHINES, tls: false, restart: { required: false, reasons: [] } }), { status: 200 });
+          if (method === "DELETE" && url.startsWith("/api/v1/admin/shares/")) {
+            const shareId = url.slice("/api/v1/admin/shares/".length);
+            const target = overview.subjects[0].shares.find((s) => s.share_id === shareId)!;
+            const nextRev = (target.revision ?? 1) + 1;
+            overview = {
+              ...overview,
+              subjects: [
+                {
+                  ...overview.subjects[0],
+                  shares: overview.subjects[0].shares.map((s) => (s.share_id === shareId ? { ...s, status: "revoked", revision: nextRev } : s)),
+                },
+              ],
+            };
+            return new Response(
+              JSON.stringify({
+                share_id: shareId,
+                revision: nextRev,
+                status: "revoked",
+                target_kind: target.target_kind,
+                owner_subject: "sub-1",
+                manager_id: "assistant",
+                audit_id: `aud-${shareId}`,
+                notified_credentials: 1,
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response("{}", { status: 200 });
+        });
+
+        await act(async () => root.render(<Sharing />));
+        await flush();
+
+        // Both Agent and Assistant shares show metadata only; no URL/token/create/preview/extend actions exist.
+        expect(host.textContent).toContain("Agent synthesis chat");
+        expect(host.textContent).toContain("Assistant synthesis chat");
+        expect(host.textContent).toContain(agentTag);
+        expect(host.textContent).toContain(assistantTag);
+        expect(host.textContent).not.toContain("/share/");
+
+        const setTextArea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+
+        // 1. Revoke assistant share: submit disabled while reason is blank, enabled once reason is entered.
+        const revokeBtns = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === revokeBtn);
+        expect(revokeBtns).toHaveLength(2);
+        await act(async () => revokeBtns[1].click());
+        await flush();
+
+        const dlg1 = dialog()!;
+        const submit1 = findButton(dlg1, confirmBtn)!;
+        expect(submit1.disabled).toBe(true);
+        const ta1 = dlg1.querySelector<HTMLTextAreaElement>("textarea")!;
+        await act(async () => {
+          setTextArea.call(ta1, "Accidental internal memo");
+          ta1.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(submit1.disabled).toBe(false);
+        await act(async () => submit1.click());
+        await flush();
+
+        const delAsst = calls.find((c) => c.method === "DELETE" && c.path === "/api/v1/admin/shares/sh-asst-1");
+        expect(delAsst?.csrf).toBe("csrf-tok");
+        expect(delAsst?.body).toEqual({
+          manager_id: "assistant",
+          expected_revision: 2,
+          reason: "Accidental internal memo",
+        });
+
+        // 2. Revoke Agent share too.
+        const remainingRevoke = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === revokeBtn);
+        expect(remainingRevoke).toHaveLength(1);
+        await act(async () => remainingRevoke[0].click());
+        await flush();
+
+        const dlg2 = dialog()!;
+        const ta2 = dlg2.querySelector<HTMLTextAreaElement>("textarea")!;
+        await act(async () => {
+          setTextArea.call(ta2, "Revoked Agent link per owner request");
+          ta2.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => findButton(dlg2, confirmBtn)!.click());
+        await flush();
+
+        const delAgent = calls.find((c) => c.method === "DELETE" && c.path === "/api/v1/admin/shares/sh-agent-1");
+        expect(delAgent?.csrf).toBe("csrf-tok");
+        expect(delAgent?.body).toEqual({
+          manager_id: "assistant",
+          expected_revision: 1,
+          reason: "Revoked Agent link per owner request",
+        });
+        expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === revokeBtn)).toHaveLength(0);
+      } finally {
+        await initI18n("zh-Hans", adminCatalog);
+      }
+    },
+  );
 });

@@ -191,6 +191,10 @@ export interface AdminOwnerSession {
 
 export interface AdminOwnerShare {
   share_id: string;
+  manager_id?: string;
+  target_kind?: "agent" | "assistant" | string;
+  revision?: number;
+  conversation_role?: string;
   machine_id: string;
   machine_name: string;
   session_id: string;
@@ -204,6 +208,37 @@ export interface AdminOwnerShare {
   expires_at: string;
 }
 
+export interface AdminOwnerManager {
+  id: string;
+  name: string;
+  online: boolean;
+  sharing_capable: boolean;
+  owner_subject: string | null;
+  owner_label?: string;
+  binding_revision: number;
+  bound_at?: string;
+}
+
+export interface ManagerOwnerBinding {
+  manager_id: string;
+  owner_subject: string | null;
+  binding_revision: number;
+  bound_by?: string;
+  bound_at?: string;
+  updated_at?: string;
+}
+
+export interface AdminShareRevokeResult {
+  share_id: string;
+  revision: number;
+  status: "revoked" | string;
+  target_kind: "agent" | "assistant" | string;
+  owner_subject: string;
+  manager_id: string;
+  audit_id: string;
+  notified_credentials: number;
+}
+
 export interface AdminOwnerSubjectDetail {
   owner_subject: string;
   label: string;
@@ -215,6 +250,7 @@ export interface AdminOwnerSubjectDetail {
 
 export interface AdminOwnerOverviewResponse {
   subjects: AdminOwnerSubjectDetail[];
+  managers?: AdminOwnerManager[];
   inventory_partial?: boolean;
 }
 
