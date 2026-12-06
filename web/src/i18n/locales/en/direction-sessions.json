@@ -12,8 +12,6 @@
   "not_available": "Not available on this hub",
   "not_available_page": "This direction is no longer available.",
   "agent_fallback": "Agent",
-  "view_all": "View all",
-  "view_all_named": "View all sessions in {name}",
   "added_here": "Added here",
   "ended_readonly": "This direction has ended. You can view it, but nothing here can be moved.",
   "sessions_unavailable": "Couldn't load sessions added here.",

@@ -12,8 +12,6 @@
   "not_available": "当前 Hub 暂不支持此操作",
   "not_available_page": "此方向已不可用。",
   "agent_fallback": "Agent",
-  "view_all": "查看全部",
-  "view_all_named": "查看「{name}」的全部关联会话",
   "added_here": "关联会话",
   "ended_readonly": "此方向已结束，仅可查看，无法移动其中的会话。",
   "sessions_unavailable": "暂时无法读取关联会话。",

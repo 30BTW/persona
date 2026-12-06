@@ -12,8 +12,6 @@
   "not_available": "このハブでは利用できません",
   "not_available_page": "この方向は利用できなくなりました。",
   "agent_fallback": "エージェント",
-  "view_all": "すべて表示",
-  "view_all_named": "「{name}」の関連セッションをすべて表示",
   "added_here": "ここに追加したセッション",
   "ended_readonly": "この方向は終了しています。閲覧のみ可能で、移動はできません。",
   "sessions_unavailable": "追加されたセッションを読み込めませんでした。",
