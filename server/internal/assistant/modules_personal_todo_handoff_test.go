@@ -205,7 +205,7 @@ func TestPersonalTodoHandoffStartsMainOnce(t *testing.T) {
 	}
 }
 
-type personalHandoffReceiptFailure struct{ *repositorystore.Store }
+type personalHandoffReceiptFailure struct{}
 
 func (personalHandoffReceiptFailure) RecordPersonalTodoHandoff(context.Context, string, string, time.Time, int) (bool, error) {
 	return false, errors.New("receipt write failed")
@@ -213,7 +213,7 @@ func (personalHandoffReceiptFailure) RecordPersonalTodoHandoff(context.Context, 
 
 func TestPersonalTodoHandoffRetryKeepsItsDestination(t *testing.T) {
 	st := personalTodoHandoffStore(t)
-	first := personalTodoEnv(t, personalHandoffReceiptFailure{st})
+	first := personalTodoEnv(t, overrideRepos(st, personalHandoffReceiptFailure{}))
 	setSettings(t, first.s, func(cfg *Settings) { cfg.Main, cfg.MainMachineID = "old-main", "server" })
 	id := first.create("A legacy item without details").ID
 	path := personalItems + "/" + id + "/handoff"

@@ -267,7 +267,7 @@ func TestPersonalTodoDetailsValidation(t *testing.T) {
 }
 
 type personalTodoLinkReadStore struct {
-	*repositorystore.Store
+	Store   *repositorystore.Store
 	batches [][]string
 }
 
@@ -285,14 +285,14 @@ func TestPersonalTodosBatchLinkedTaskSummaries(t *testing.T) {
 		{ID: "todo_done", Title: "A completed task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 		{ID: "todo_unrelated", Title: "Unrelated task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 	} {
-		if err := st.CreateTodo(ctx, row); err != nil {
+		if err := st.Store.CreateTodo(ctx, row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.UpdateTodo(ctx, "todo_done", nil, nil, new(true), now); err != nil {
+	if _, err := st.Store.UpdateTodo(ctx, "todo_done", nil, nil, new(true), now); err != nil {
 		t.Fatal(err)
 	}
-	e := personalTodoEnv(t, st)
+	e := personalTodoEnv(t, overrideRepos(st.Store, st))
 	first, second := e.create("First note"), e.create("Second note")
 	for _, link := range []db.TaskLinkRow{
 		{ID: "first-open", TaskID: "todo_open", Kind: db.PersonalTodoLinkKind, ExternalRef: first.ID},
@@ -301,7 +301,7 @@ func TestPersonalTodosBatchLinkedTaskSummaries(t *testing.T) {
 		{ID: "other", TaskID: "todo_unrelated", Kind: "artifact", ExternalRef: first.ID},
 	} {
 		link.Role, link.CreatedAt, link.UpdatedAt = db.TaskLinkReference(), now, now
-		if _, err := st.TaskLinks().CreateLink(ctx, link); err != nil {
+		if _, err := st.Store.TaskLinks().CreateLink(ctx, link); err != nil {
 			t.Fatal(err)
 		}
 	}

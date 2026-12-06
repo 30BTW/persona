@@ -298,3 +298,21 @@ func (o RepoOverride) NoteConversationSpaces(ctx context.Context, rows []db.Conv
 	}
 	return o.Store.NoteConversationSpaces(ctx, rows)
 }
+
+func (o RepoOverride) PersonalTodoTaskIDs(ctx context.Context, ids []string) (map[string][]string, error) {
+	if f, ok := o.over.(interface {
+		PersonalTodoTaskIDs(context.Context, []string) (map[string][]string, error)
+	}); ok {
+		return f.PersonalTodoTaskIDs(ctx, ids)
+	}
+	return o.Store.PersonalTodoTaskIDs(ctx, ids)
+}
+
+func (o RepoOverride) RecordPersonalTodoHandoff(ctx context.Context, id string, op string, at time.Time, limit int) (bool, error) {
+	if f, ok := o.over.(interface {
+		RecordPersonalTodoHandoff(context.Context, string, string, time.Time, int) (bool, error)
+	}); ok {
+		return f.RecordPersonalTodoHandoff(ctx, id, op, at, limit)
+	}
+	return o.Store.RecordPersonalTodoHandoff(ctx, id, op, at, limit)
+}
