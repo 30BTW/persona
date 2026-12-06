@@ -77,7 +77,10 @@ final class FileSaveModel {
             } catch {
                 guard !error.isCancellation else { return }
                 Haptics.error()
-                model.toast = Toast(String(localized: "Couldn’t download “\(name)”: \(error.localizedDescription)"), style: .error)
+                let detail = ref.entry != nil
+                    ? (ArchiveProblem.of(error, listing: false)?.message ?? error.localizedDescription)
+                    : error.localizedDescription
+                model.toast = Toast(String(localized: "Couldn’t download “\(name)”: \(detail)"), style: .error)
             }
         }
     }

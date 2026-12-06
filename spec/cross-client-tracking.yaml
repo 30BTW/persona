@@ -794,15 +794,15 @@ items:
         status: shipped
         note: Lazy-loaded `ArchiveView` in session file preview and machine file browser with collapsible virtualized tree, single-entry preview/download, and whole-archive fallback.
       ios:
-        status: gap
-        note: Tracked in #23801 for a follow-up PR; currently shows an archive icon with download only in `FileViewer.swift`.
+        status: shipped
+        note: "`ArchivePreview.swift`, `ArchiveFileView.swift`, and `FileViewer.swift` gate archive browsing on `file_archive`, render the collapsible directory tree off the main actor with encrypted/symlink/too-large markers and search filter, open individual entries in existing previewers with single-entry and whole-archive download/share, localize plain-language errors in en/zh-Hans/ja, and fall back to download-only on older hubs/nodes."
       android:
         status: gap
         note: Planned as a separate follow-up issue after server, web and iOS land.
       harmony:
         status: gap
         note: Planned as a separate follow-up issue after server, web and iOS land.
-    exit_bar: iOS, Android and HarmonyOS render an archive directory tree and preview/download individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
+    exit_bar: Android and HarmonyOS render an archive directory tree and preview/download individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
     evidence:
       issues: [23801]
       paths:
@@ -813,5 +813,10 @@ items:
         - server/internal/hub/archive.go
         - web/src/views/session/files/archive.ts
         - web/src/views/session/files/ArchiveView.tsx
+        - apple/Persona/Views/Chat/ArchivePreview.swift
+        - apple/Persona/Views/Chat/ArchiveFileView.swift
+        - apple/Persona/Views/Chat/FileViewer.swift
+        - apple/PersonaTests/ArchivePreviewTests.swift
         - docs/protocol/protocol.md
         - docs/web/web.md
+        - docs/apple/ios.md

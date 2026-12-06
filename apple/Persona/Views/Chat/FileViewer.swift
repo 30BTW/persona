@@ -29,7 +29,12 @@ nonisolated struct FileContent: Decodable, Sendable {
         if let text { return text }
         guard let data, let bytes = Data(base64Encoded: data) else { return nil }
         if mediaType.hasPrefix("text/") { return String(decoding: bytes, as: UTF8.self) }
-        // Binary control bytes (including ZIP's PK header) must not turn Office files into code previews.
+        return Self.plainText(bytes)
+    }
+
+    /// Bytes as text when they are UTF-8 without control bytes (a file in an archive, too, #23801): binary control
+    /// bytes (including ZIP's PK header) must not turn Office files into code previews.
+    static func plainText(_ bytes: Data) -> String? {
         guard !bytes.contains(where: { $0 < 0x20 && $0 != 0x09 && $0 != 0x0a && $0 != 0x0c && $0 != 0x0d && $0 != 0x1b }) else { return nil }
         return String(data: bytes, encoding: .utf8)
     }
@@ -63,7 +68,9 @@ nonisolated struct FileRef: Identifiable, Hashable, Sendable {
     var cwd: String?
     /// The line to show (1-based), from a message's `path:12`: the viewer scrolls to it and marks it.
     var line: Int? = nil
-    var id: String { MachineRef(group: group, id: machineID).path + ":" + path }
+    /// A file inside the archive at `path`, opened on its own (#23801): its bytes come from `…/file/archive/entry`.
+    var entry: ArchiveEntryRef? = nil
+    var id: String { MachineRef(group: group, id: machineID).path + ":" + path + (entry.map { "!/" + $0.path } ?? "") }
     var machineRef: MachineRef { MachineRef(group: group, id: machineID) }
 }
 
@@ -159,6 +166,11 @@ struct FileViewer: View {
     var key: SessionKey? = nil
     @State private var page: FileViewerModel?
     @State private var history: [FileRef] = []
+    /// The archive a file was opened from (#23801): Back shows it again as it was, without listing it again.
+    @State private var parked: FileViewerModel?
+    #if DEBUG
+    @State private var didOpenDebugEntry = false
+    #endif
     @State private var link: LinkTarget?
     #if os(iOS)
     /// The file open in the editor (#5829).
@@ -174,8 +186,8 @@ struct FileViewer: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(page?.file?.name ?? (ref.path as NSString).lastPathComponent)
-                .navigationSubtitleWhenSupported(model.machine(ref.machineRef)?.name ?? ref.machineID)
+                .navigationTitle(page?.file?.name ?? ref.entry?.name ?? (ref.path as NSString).lastPathComponent)
+                .navigationSubtitleWhenSupported(ref.entry?.archiveName ?? model.machine(ref.machineRef)?.name ?? ref.machineID)
                 .navigationBarTitleDisplayMode(.inline)
                 .pageToolbar {
                     // ‹ after following a file link, else the sheet's ✕ (#9653).
@@ -187,7 +199,9 @@ struct FileViewer: View {
                         SheetClose(id: "file-close") { dismiss() }
                     }
                     #if os(iOS)
-                    if page?.kind != .directory, page?.missing != true { // a file that is gone has nothing to save
+                    if page?.kind != .directory, page?.missing != true, page?.entryProblem == nil,
+                       page?.archive?.problem != .notFound, page?.preview?.archiveProblem == nil,
+                       page?.audio?.archiveProblem == nil { // a file that is gone or refused has nothing to save
                         ToolbarItem(placement: .primaryAction) { download }
                     }
                     #endif
@@ -218,7 +232,11 @@ struct FileViewer: View {
                 #endif
                 .task(id: ref) { await open() }
                 .onAppear { FrameMeter.shared.start((ref.path as NSString).lastPathComponent) }
-                .onDisappear { FrameMeter.shared.stop() }
+                .onDisappear {
+                    FrameMeter.shared.stop()
+                    page?.close()
+                    if parked !== page { parked?.close() }
+                }
         }
         .environment(\.openLink, openLink)
         // A picture in this sheet (the file itself, or one in a Markdown file) opens its own viewer on top of it: the chat
@@ -255,9 +273,46 @@ struct FileViewer: View {
         page?.video?.stop()
         page?.preview?.stop()
         page?.audio?.stop()
-        let p = FileViewerModel(ref: ref, api: model.api(ref.group), stream: model.features(ref.group).contains("file_stream"))
+        if let parked, parked.ref == ref { // Back from a file in an archive: the list as it was
+            page?.close()
+            page = parked
+            self.parked = nil
+            return
+        }
+        if page !== parked { page?.close() }
+        let features = model.features(ref.group)
+        let p = FileViewerModel(ref: ref, api: model.api(ref.group), stream: features.contains("file_stream"),
+                                archives: features.contains(ArchiveFileType.feature))
         page = p
         await p.load()
+        #if DEBUG
+        if !didOpenDebugEntry, ref.entry == nil, let archive = p.archive, let tree = archive.tree,
+           let target = UserDefaults.standard.string(forKey: "openArchiveEntry"), !target.isEmpty,
+           let index = tree.nodes.firstIndex(where: { $0.path == target }),
+           let entry = archive.entryRef(index) {
+            didOpenDebugEntry = true
+            archive.lastOpened = index
+            openEntry(entry)
+        }
+        #endif
+    }
+
+    /// A file in the archive shown, opened on its own with Back to the list (#23801).
+    private func openEntry(_ entry: FileRef) {
+        parked = page
+        history.append(ref)
+        ref = entry
+    }
+
+    /// The archive changed under an opened file: back to the list, read again.
+    private func reloadArchive() {
+        parked = nil
+        if ref.entry != nil, let back = history.last {
+            history.removeLast()
+            ref = back
+        } else {
+            Task { await open() }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -308,23 +363,69 @@ struct FileViewer: View {
                         .accessibilityIdentifier("file-image")
                 }
             case .pdf:
-                if let data = file.data, let bytes = Data(base64Encoded: data), let doc = PDFDocument(data: bytes) {
+                if let doc = page.pdfDocument ?? (file.data.flatMap { Data(base64Encoded: $0) }.flatMap(PDFDocument.init(data:))) {
                     PDFKitView(document: doc)
+                } else {
+                    EmptyStateView(symbol: Theme.Icon.missingFile, title: String(localized: "Can't Preview"),
+                                   message: "\(file.mime ?? String(localized: "Binary file")) · \(file.size.storageText)")
                 }
             case .video:
                 if let video = page.video { VideoFileView(model: video) }
             case .quickLook:
-                if let preview = page.preview { QuickLookFileView(model: preview) }
+                if let preview = page.preview {
+                    if let problem = preview.archiveProblem {
+                        ArchiveProblemView(problem: problem,
+                                           retry: problem == .changed ? { reloadArchive() } : { Task { await preview.load() } },
+                                           download: problem == .notFound ? nil : downloadArchive)
+                    } else {
+                        QuickLookFileView(model: preview)
+                    }
+                }
             case .audio:
-                if let audio = page.audio { AudioFileView(model: audio) }
+                if let audio = page.audio {
+                    if let problem = audio.archiveProblem {
+                        ArchiveProblemView(problem: problem,
+                                           retry: problem == .changed ? { reloadArchive() } : { Task { await audio.load() } },
+                                           download: problem == .notFound ? nil : downloadArchive)
+                    } else {
+                        AudioFileView(model: audio)
+                    }
+                }
+            case .archive:
+                if let archive = page.archive {
+                    ArchiveFileView(model: archive, open: openEntry, retry: { Task { await open() } },
+                                    downloadArchive: downloadArchive, saveEntry: saveEntry)
+                }
             case .empty:
                 EmptyStateView(symbol: Theme.Icon.document, title: String(localized: "This File Is Empty"),
                                message: String(localized: "Reload to check for new content."))
                     .accessibilityIdentifier("file-empty")
+            case .binary where page.ref.entry != nil:
+                // A file in an archive: say why there is no preview, and offer the file itself.
+                let large = page.entryTooLarge
+                EmptyStateView(symbol: Theme.Icon.missingFile,
+                               title: large ? String(localized: "File Is Too Large to Preview Here") : String(localized: "No Preview for This File"),
+                               message: large ? String(localized: "Download this file to view it on your device.") : String(localized: "Download this file to open it on your device."),
+                               action: downloadEntry.map { (String(localized: "Download File"), $0) })
+                    .accessibilityIdentifier("archive-entry-no-preview")
             case .binary:
                 EmptyStateView(symbol: Theme.Icon.missingFile, title: String(localized: "Can't Preview"),
                                message: "\(file.mime ?? String(localized: "Binary file")) · \(file.size.storageText)")
             }
+        } else if let page, let problem = page.entryProblem {
+            ArchiveProblemView(problem: problem, retry: problem == .changed ? { reloadArchive() } : { Task { await open() } },
+                               download: problem == .notFound ? nil : downloadArchive)
+        } else if let page, let progress = page.entryProgress {
+            VStack(spacing: Theme.Space.m) {
+                ProgressView(value: Double(progress.done), total: Double(max(progress.total, max(progress.done, 1))))
+                Text("Downloading file…").font(Theme.Font.body)
+                Text(progress.total > 0 ? progress.done.storageText + " / " + progress.total.storageText : progress.done.storageText)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(Theme.Space.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("archive-entry-loading")
         } else if let page, let error = page.error {
             EmptyStateView(symbol: page.missing ? Theme.Icon.missingFile : Theme.Icon.error, title: String(localized: "Can't Open This File"),
                            message: page.missing ? missingText : error)
@@ -349,7 +450,8 @@ struct FileViewer: View {
     /// Edit (#5829): text files up to 1 MB, read whole; the reason in the menu otherwise. Only where the hub writes files.
     @ViewBuilder private var editItem: some View {
         let features = model.features(ref.group)
-        if let page, let file = page.file, page.kind != .directory, features.isEmpty || features.contains("file_write") {
+        if let page, let file = page.file, page.kind != .directory, page.kind != .archive, ref.entry == nil,
+           features.isEmpty || features.contains("file_write") {
             let limit = FileEditLimit.check(text: page.text, size: file.size, truncated: file.truncated, next: page.next)
             Section {
                 Button {
@@ -373,7 +475,7 @@ struct FileViewer: View {
     /// Download (#5826): a tap saves a picture or a video to Photos and anything else through Save to Files; a long
     /// press offers the other ways. The bytes the viewer already holds are used when it has them.
     private var download: some View {
-        let name = page?.file?.name ?? (ref.path as NSString).lastPathComponent
+        let name = page?.file?.name ?? ref.entry?.name ?? (ref.path as NSString).lastPathComponent
         return Menu {
             if FileSaveKind.photosResource(name) != nil {
                 Button { save(.photos) } label: { Label("Save to Photos", systemImage: Theme.Icon.photos) }
@@ -393,20 +495,61 @@ struct FileViewer: View {
 
     private func save(_ target: FileSaveTarget) {
         let file = page?.file
-        let name = file?.name ?? (ref.path as NSString).lastPathComponent
+        let name = file?.name ?? ref.entry?.name ?? (ref.path as NSString).lastPathComponent
+        let size = file?.size ?? ref.entry?.size ?? 0
         // A picture already shown is saved from its bytes; a played video or a QuickLook copy from its file.
         Haptics.tap()
-        saver.save(target, ref: ref, name: name, size: file?.size ?? 0, local: page?.localFile,
+        saver.save(target, ref: ref, name: name, size: size, local: page?.localFile,
                    base64: page?.kind == .image ? file?.data : nil, model: model)
     }
     #endif
+
+    /// The whole archive, as the toolbar's Download saves it (an archive or entry that can't be previewed offers it).
+    private var downloadArchive: (() -> Void)? {
+        #if os(iOS)
+        {
+            Haptics.tap()
+            var archiveRef = ref
+            archiveRef.entry = nil
+            let name = ref.entry?.archiveName ?? page?.archive?.listing?.name ?? page?.file?.name ?? (ref.path as NSString).lastPathComponent
+            let size = ref.entry == nil ? (page?.archive?.listing?.size ?? page?.file?.size ?? 0)
+                : (parked?.archive?.listing?.size ?? parked?.file?.size ?? 0)
+            saver.save(.files, ref: archiveRef, name: name, size: size, local: nil, base64: nil, model: model)
+        }
+        #else
+        nil
+        #endif
+    }
+
+    /// The file from the archive this page shows, as the toolbar's Download saves it.
+    private var downloadEntry: (() -> Void)? {
+        #if os(iOS)
+        let name = page?.file?.name ?? ref.entry?.name ?? ""
+        return { save(FileSaveKind.defaultTarget(name)) }
+        #else
+        nil
+        #endif
+    }
+
+    /// One file of the archive saved or shared from the list, without opening it.
+    private var saveEntry: ((FileRef, String, Int64, ArchiveEntrySave) -> Void)? {
+        #if os(iOS)
+        { entry, name, size, target in
+            Haptics.tap()
+            let to: FileSaveTarget = switch target { case .photos: .photos; case .files: .files; case .share: .share }
+            saver.save(to, ref: entry, name: name, size: size, local: nil, base64: nil, model: model)
+        }
+        #else
+        nil
+        #endif
+    }
 
     private var menu: some View {
         Menu {
             Button { Task { await open() } } label: {
                 Label("Refresh", systemImage: Theme.Icon.reload)
             }
-            .disabled(page != nil && page?.file == nil && page?.error == nil)
+            .disabled(page != nil && page?.file == nil && page?.error == nil && page?.entryProblem == nil)
             .accessibilityIdentifier("file-reload")
             #if os(iOS)
             editItem
@@ -448,6 +591,17 @@ struct FileViewer: View {
                             Button { outline.setAll(open: true) } label: { Label("Expand All", systemImage: Theme.Icon.enlarge) }
                         }
                     }
+                case .archive:
+                    if let archive = page.archive, archive.hasFolders, !archive.filtering {
+                        if !archive.expanded.isEmpty {
+                            Button { archive.setAll(open: false) } label: { Label("Collapse All", systemImage: Theme.Icon.shrink) }
+                                .accessibilityIdentifier("archive-collapse-all")
+                        }
+                        if !archive.allOpen {
+                            Button { archive.setAll(open: true) } label: { Label("Expand All", systemImage: Theme.Icon.enlarge) }
+                                .accessibilityIdentifier("archive-expand-all")
+                        }
+                    }
                 default:
                     EmptyView()
                 }
@@ -455,7 +609,7 @@ struct FileViewer: View {
             if let showInFiles, page?.kind != .directory {
                 Section {
                     Button {
-                        let shown = page?.file?.path ?? ref.path
+                        let shown = ref.entry != nil ? ref.path : page?.file?.path ?? ref.path
                         let full = shown.hasPrefix("/") || shown.hasPrefix("~") ? shown : ((ref.cwd ?? "") as NSString).appendingPathComponent(shown)
                         dismiss()
                         showInFiles(full)
@@ -463,7 +617,7 @@ struct FileViewer: View {
                     .accessibilityIdentifier("file-show-in-files")
                 }
             }
-            Button { UIPasteboard.general.string = ref.path } label: { Label("Copy Path", systemImage: Theme.Icon.copy) }
+            Button { UIPasteboard.general.string = ref.entry?.path ?? ref.path } label: { Label("Copy Path", systemImage: Theme.Icon.copy) }
             if let text = page?.text {
                 Button { UIPasteboard.general.string = text } label: { Label("Copy Contents", systemImage: Theme.Icon.copy) }
                 ShareLink(item: text, subject: Text(page?.file?.name ?? "")) { Label("Share", systemImage: Theme.Icon.share) }
@@ -493,7 +647,8 @@ struct FileViewer: View {
 
     /// An image the markdown file refers to, read from the same machine.
     private func loadImageFile(_ path: String) async -> FileContent? {
-        try? await model.api(ref.group)?.file(machine: ref.machineID, path: path, cwd: ref.cwd)
+        guard ref.entry == nil else { return nil } // a Markdown file in an archive: its pictures aren't files on the computer
+        return try? await model.api(ref.group)?.file(machine: ref.machineID, path: path, cwd: ref.cwd)
     }
 
     static func symbol(for path: String) -> String {
@@ -507,7 +662,7 @@ struct FileViewer: View {
         case "xls", "xlsx", "numbers", "csv", "tsv": Theme.Icon.sheet
         case "ppt", "pptx": Theme.Icon.slides
         case "json", "yml", "yaml", "toml", "plist": "curlybraces"
-        case "zip", "gz", "tgz", "tar", "7z", "rar", "xz", "bz2": Theme.Icon.fileArchive
+        case "zip", "gz", "tgz", "tar", "tbz2", "tbz", "txz", "tzst", "7z", "rar", "xz", "bz2", "zst": Theme.Icon.fileArchive
         case "": path.hasSuffix("/") ? Theme.Icon.folder : Theme.Icon.file
         default: Theme.Icon.code
         }
@@ -581,12 +736,30 @@ private struct MarkdownFile: View {
 /// the code document, the JSON outline or the Markdown pieces off the main thread, and fetches further pages.
 @MainActor @Observable
 final class FileViewerModel {
-    enum Kind { case directory, empty, markdown, json, code, image, pdf, video, audio, quickLook, table, notebook, html, binary }
+    enum Kind { case directory, empty, markdown, json, code, image, pdf, video, audio, quickLook, table, notebook, html, binary, archive }
+
+    /// An archive file's download under way, for the page's progress bar.
+    struct Progress: Equatable {
+        var done: Int64
+        var total: Int64
+    }
 
     let ref: FileRef
     @ObservationIgnored private let api: APIClient?
     /// Ask for binary files without their bytes and download them (the hub has `file_stream`).
     @ObservationIgnored private let stream: Bool
+    /// Open archives as their contents (the hub has `file_archive`, #23801).
+    @ObservationIgnored private let archives: Bool
+    /// The archive's list (`kind == .archive`).
+    private(set) var archive: ArchiveBrowserModel?
+    /// A file in an archive (`ref.entry`): its bytes on this device once downloaded, the download's progress until then,
+    /// why it could not be opened, and that it is too large to read as text here.
+    private(set) var entryFile: URL?
+    private(set) var entryProgress: Progress?
+    private(set) var entryProblem: ArchiveProblem?
+    private(set) var entryTooLarge = false
+    /// Decoded once when a PDF arrives so SwiftUI redraws never re-parse PDF bytes in `body` (P4).
+    private(set) var pdfDocument: PDFDocument?
     private(set) var file: FileContent?
     private(set) var error: String?
     /// The hub said the file, or a folder above it, is not on the computer (404 not_found, #18227): the page says it is
@@ -633,22 +806,30 @@ final class FileViewerModel {
     /// JSON is read whole (up to this) before it is parsed into an outline.
     static let maxJSONBytes: Int64 = 24 << 20
 
-    init(ref: FileRef, api: APIClient?, stream: Bool = false) {
+    init(ref: FileRef, api: APIClient?, stream: Bool = false, archives: Bool = false) {
         self.ref = ref
         self.api = api
         self.stream = stream
+        self.archives = archives
         perf = FilePerf(ref.path)
+    }
+
+    /// The page is gone: a file from an archive leaves this device.
+    func close() {
+        MachineFileDownload.remove(entryFile)
+        entryFile = nil
     }
 
     var text: String? { text_.isEmpty ? nil : text_.joined() }
     /// A file on the same machine by its absolute path (an HTML page's pictures and style sheets, `HTMLResources`).
     var fetch: HTMLResources.Fetch {
-        let api = api, machine = ref.machineID, cwd = ref.cwd
-        return { path in try? await api?.fileBytes(machine: machine, path: path, cwd: cwd) }
+        let api = api, machine = ref.machineID, cwd = ref.cwd, inArchive = ref.entry != nil
+        // A page from an archive: what it refers to is in the archive, not on the computer.
+        return { path in inArchive ? nil : try? await api?.fileBytes(machine: machine, path: path, cwd: cwd) }
     }
 
     /// The file as downloaded for its player or QuickLook, to share.
-    var localFile: URL? { preview?.localURL ?? video?.localURL ?? audio?.localURL }
+    var localFile: URL? { preview?.localURL ?? video?.localURL ?? audio?.localURL ?? entryFile }
 
     var shownSource: CodeLineSource? {
         if kind == .json, !showSource, let outline { return outline }
@@ -659,6 +840,13 @@ final class FileViewerModel {
 
     func load() async {
         guard let api else { return }
+        if let entry = ref.entry {
+            await loadEntry(entry, api: api)
+            return
+        }
+        // An archive is listed while the file is described, so its contents come with no extra wait (#23801).
+        let eagerArchive = archives && ArchiveFileType.matches((ref.path as NSString).lastPathComponent)
+        async let listed = Self.listArchive(api, ref, wanted: eagerArchive)
         var f: FileContent
         do {
             f = try await api.file(machine: ref.machineID, path: ref.path, cwd: ref.cwd, stream: stream)
@@ -680,6 +868,29 @@ final class FileViewerModel {
             next = 0
             return
         }
+        if archives, ArchiveFileType.matches(f.name) || ArchiveFileType.matches((ref.path as NSString).lastPathComponent) {
+            let browser = ArchiveBrowserModel(ref: ref)
+            archive = browser
+            kind = .archive
+            let result = eagerArchive ? await listed : await Self.listArchive(api, ref, wanted: true)
+            switch result {
+            case .success(let listing)?:
+                await browser.show(listing)
+                return
+            case .failure(let error)?:
+                if error.isCancellation { return }
+                if let problem = ArchiveProblem.of(error, listing: true) {
+                    browser.fail(problem)
+                    return
+                }
+            case nil:
+                break
+            }
+            // The hub or the computer can't list archives (an older node or hub): the archive to download, as before.
+            archive = nil
+            kind = .binary
+            return
+        }
         do {
             f = try await resolveText(f, api: api)
         } catch {
@@ -689,6 +900,11 @@ final class FileViewerModel {
         }
         file = f
         next = f.next ?? 0
+        await present(f, api: api)
+    }
+
+    /// Picks how to show a file read (or a file from an archive) and prepares it.
+    private func present(_ f: FileContent, api: APIClient) async {
         if f.text == nil, TableFileType.isWorkbook(f.name) {
             kind = .table
             table = TableFileModel(ref: ref, file: f, api: api)
@@ -742,6 +958,99 @@ final class FileViewerModel {
         default: break
         }
         if f.truncated, f.next == nil { note = String(localized: "File too large; showing the first \(Int64(text.utf8.count).storageText)") }
+    }
+
+    /// The archive's listing when one is wanted; a failure is kept for the page to explain (or fall back on).
+    nonisolated private static func listArchive(_ api: APIClient, _ ref: FileRef, wanted: Bool) async -> Result<ArchiveListing, any Error>? {
+        guard wanted else { return nil }
+        do {
+            return .success(try await api.archiveListing(machine: ref.machineID, path: ref.path, cwd: ref.cwd))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// A file in an archive (#23801): Office, iWork, video and audio go to their players, which download the entry
+    /// themselves; a picture, a PDF or anything that may be text is downloaded here (up to `textPreviewMax` for text) and
+    /// shown as a file on the computer would be. Its copy stays on this device for Download and Share until the page goes.
+    private func loadEntry(_ entry: ArchiveEntryRef, api: APIClient) async {
+        var f = FileContent(path: entry.path, name: entry.name, size: entry.size, mime: entry.mime, text: nil, data: nil,
+                            truncated: false, isDir: false, revision: entry.revision)
+        let kind = ArchiveEntryKind.of(name: entry.name, mime: entry.mime)
+        switch kind {
+        case .quickLook:
+            file = f
+            self.kind = .quickLook
+            preview = QuickLookFileModel(ref: ref, file: f, api: api)
+            return
+        case .audio:
+            file = f
+            self.kind = .audio
+            audio = AudioFileModel(ref: ref, file: f, api: api)
+            return
+        case .textOrBinary where entry.sizeKnown && entry.size > ArchiveEntryKind.textPreviewMax:
+            file = f
+            self.kind = .binary
+            entryTooLarge = true
+            return
+        case .image, .pdf, .textOrBinary:
+            break
+        }
+        entryProgress = Progress(done: 0, total: entry.sizeKnown ? entry.size : 0)
+        defer { entryProgress = nil }
+        do {
+            let url = try await MachineFileDownload.fetch(ref, path: ref.path, name: entry.name, api: api, prefix: "persona-entry-") { [weak self] done, total in
+                self?.entryProgress = Progress(done: done, total: total > 0 ? total : (entry.sizeKnown ? entry.size : 0))
+            }
+            entryFile = url
+            let bytes = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
+            try Task.checkCancellation()
+            f.size = Int64(bytes.count)
+            if bytes.isEmpty {
+                file = f
+                self.kind = .empty
+                text_ = [""]
+                return
+            }
+            switch kind {
+            case .image:
+                f.mime = ArchiveEntryKind.mime(name: entry.name, listed: entry.mime, kind: kind)
+                f.data = await Task.detached(priority: .userInitiated) { bytes.base64EncodedString() }.value
+                try Task.checkCancellation()
+            case .pdf:
+                f.mime = ArchiveEntryKind.mime(name: entry.name, listed: entry.mime, kind: kind)
+                pdfDocument = PDFDocument(data: bytes)
+                if pdfDocument == nil {
+                    file = f
+                    self.kind = .binary
+                    return
+                }
+                file = f
+                self.kind = .pdf
+                return
+            default:
+                if f.size > ArchiveEntryKind.textPreviewMax {
+                    entryTooLarge = true
+                } else {
+                    f.text = await Task.detached(priority: .userInitiated) { FileContent.plainText(bytes) }.value
+                    try Task.checkCancellation()
+                }
+                if f.text == nil {
+                    file = f
+                    self.kind = .binary
+                    return
+                }
+            }
+        } catch {
+            if error.isCancellation {
+                close()
+                return
+            }
+            entryProblem = ArchiveProblem.of(error, listing: false) ?? .failed(listing: false, detail: error.shown)
+            return
+        }
+        file = f
+        await present(f, api: api)
     }
 
     /// Keep binary-only streaming for known viewers. Unknown streamed files get the bounded preview page for UTF-8
