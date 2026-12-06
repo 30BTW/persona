@@ -339,6 +339,7 @@ func TestProjectionReadsOnlyTheLinkedRunsOnTheFleet(t *testing.T) {
 			Activity: "measuring the hedge"},
 		{SessionID: "s2", Title: "Something else", Status: proto.StatusIdle, UpdatedAt: began},
 	})
+	s.publishList("box")
 	created := began.Add(-time.Hour)
 	todo := func(id, machine, sid string) listedTodo {
 		return listedTodo{Todo: formatTodo(Todo{ID: id, Title: id, CreatedAt: created, UpdatedAt: created,

@@ -78,6 +78,8 @@ func TestDecoratedListsAnswerAsAfresh(t *testing.T) {
 		kept := swapAsks(s, nil) // afresh
 		want, _ := s.decoratedUnarchived("box", true)
 		swapAsks(s, kept)
+		clearReadStateTimes(got)
+		clearReadStateTimes(want)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: decorated with the memo\n%+v\nafresh\n%+v", c.name, got, want)
 		}

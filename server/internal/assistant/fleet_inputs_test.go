@@ -36,6 +36,7 @@ func roundOf(t *testing.T, agents []fleetInput, ixs []proto.Interaction, told ma
 	for _, a := range agents {
 		r.rows, r.machines, r.muted, r.started = append(r.rows, *a.Session), append(r.machines, a.Machine), append(r.muted, a.Muted), append(r.started, a.TurnStart)
 	}
+	clearReadStateTimes(r.rows)
 	r.json = roundJSON(t, r)
 	return r
 }

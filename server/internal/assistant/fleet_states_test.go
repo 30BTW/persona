@@ -3,13 +3,17 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -180,31 +184,6 @@ func TestTurnTracker(t *testing.T) {
 	})
 }
 
-func TestAgentState(t *testing.T) {
-	now := time.Now()
-	cases := []struct {
-		s    proto.Session
-		seen time.Time
-		want string
-	}{
-		{proto.Session{Status: proto.StatusBlocked}, time.Time{}, proto.StateNeedsYou},
-		{proto.Session{Status: proto.StatusWorking, PendingInteractions: 1}, time.Time{}, proto.StateNeedsYou},
-		{proto.Session{Status: proto.StatusWorking}, time.Time{}, proto.StateWorking},
-		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, time.Time{}, proto.StateUnread},
-		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, now.Add(-time.Minute), proto.StateUnread},
-		{proto.Session{Status: proto.StatusDone, UpdatedAt: now}, now.Add(time.Second), proto.StateIdle},
-		{proto.Session{Status: proto.StatusDone, Archived: true, UpdatedAt: now}, time.Time{}, proto.StateIdle},
-		{proto.Session{Status: proto.StatusIdle, UpdatedAt: now}, time.Time{}, proto.StateIdle},
-		{proto.Session{Status: proto.StatusOffline}, time.Time{}, proto.StateOffline},
-		{proto.Session{Status: proto.StatusUnknown}, time.Time{}, proto.StateUnknown},
-	}
-	for i, c := range cases {
-		if got := agentState(c.s, c.seen); got != c.want {
-			t.Errorf("case %d: %s, want %s", i, got, c.want)
-		}
-	}
-}
-
 // The question and the turn have independent lifetimes. Exercise the inventory used by
 // both the assistant conversation snapshot and the published Agent lists.
 func TestPendingCardUnseenResult(t *testing.T) {
@@ -269,141 +248,167 @@ func TestMainCardAfterSilentRound(t *testing.T) {
 	}
 }
 
-// A turn that ended with background commands or subagents still running is working (#2228); needs-you, offline and
-// the assistant's conversations keep their state, and a subagent that finished is no background work.
-func TestBackgroundState(t *testing.T) {
-	shell := []proto.BackgroundTask{{ID: "b1", Kind: "shell"}}
-	running := []proto.Subagent{{ID: "a1", Running: true}}
-	cases := []struct {
-		name  string
-		state string
-		s     proto.Session
-		want  string
+func TestPublishedStateMarksIgnoreReads(t *testing.T) {
+	const machine = "mac"
+	reads := []struct {
+		name string
+		read func(*testing.T, *Service) ([]proto.Session, error)
 	}{
-		{"unread with a background command", proto.StateUnread, proto.Session{Background: shell}, proto.StateWorking},
-		{"seen with a background command", proto.StateIdle, proto.Session{Background: shell}, proto.StateWorking},
-		{"unknown with a subagent running", proto.StateUnknown, proto.Session{Subagents: running}, proto.StateWorking},
-		{"a finished subagent", proto.StateIdle, proto.Session{Subagents: []proto.Subagent{{ID: "a1"}}}, proto.StateIdle},
-		{"nothing in the background", proto.StateUnread, proto.Session{}, proto.StateUnread},
-		{"needs you first", proto.StateNeedsYou, proto.Session{Background: shell}, proto.StateNeedsYou},
-		{"offline", proto.StateOffline, proto.Session{Background: shell}, proto.StateOffline},
-		{"the assistant's own tasks", proto.StateIdle, proto.Session{Assistant: true, Background: shell, Subagents: running}, proto.StateIdle},
-		// #2935: a turn that ended to wait for its workflow's notification is not done.
-		{"unread with a workflow running", proto.StateUnread, proto.Session{Workflows: []proto.Workflow{{TaskID: "w1",
-			Status: proto.WorkflowRunning, Running: true}}}, proto.StateWorking},
-		{"a workflow that ended", proto.StateUnread, proto.Session{Workflows: []proto.Workflow{{TaskID: "w1",
-			Status: proto.WorkflowCompleted}}}, proto.StateUnread},
-		{"a stalled workflow", proto.StateIdle, proto.Session{Workflows: []proto.Workflow{{TaskID: "w1",
-			Status: proto.WorkflowStalled}}}, proto.StateIdle},
-		{"a Monitor watching", proto.StateUnread, proto.Session{Background: []proto.BackgroundTask{{ID: "b2", Kind: "monitor"}}},
-			proto.StateWorking},
+		{"decoratedInto", func(_ *testing.T, s *Service) ([]proto.Session, error) {
+			kept := map[string][]proto.Session{machine: make([]proto.Session, 0, 2)}
+			s.fleetInputsInto(kept)
+			return kept[machine], nil
+		}},
+		{"decorated", func(_ *testing.T, s *Service) ([]proto.Session, error) {
+			return s.decorated(machine), nil
+		}},
+		{"decoratedApart", func(_ *testing.T, s *Service) ([]proto.Session, error) {
+			shown, _, _ := s.decoratedApart(machine, s.archiveMark())
+			return shown, nil
+		}},
+		{"listedSessions", func(_ *testing.T, s *Service) ([]proto.Session, error) {
+			return s.listedSessions(context.Background(), machine)
+		}},
+		{"listedSession", func(t *testing.T, s *Service) ([]proto.Session, error) {
+			var rows []proto.Session
+			for _, id := range []string{"changed", "new"} {
+				row, ok := s.listedSession(machine, id)
+				if !ok {
+					t.Fatalf("missing %s", id)
+				}
+				rows = append(rows, row)
+			}
+			return rows, nil
+		}},
+		{"todoRunSessions", func(_ *testing.T, s *Service) ([]proto.Session, error) {
+			return s.todoRunSessions(context.Background(), machine, map[string]bool{"changed": true, "new": true, "absent": true})
+		}},
+		{"foldSeedMachine", func(t *testing.T, s *Service) ([]proto.Session, error) {
+			want := fleetinventory.Entries([]proto.Session{{SessionID: "changed", State: proto.StateWorking}, {SessionID: "new", State: proto.StateIdle}}, nil)
+			if entries := s.foldSeedMachine(machine); !slices.Equal(entries, want) {
+				t.Fatalf("fold seed did not see the transient rows: %+v", entries)
+			}
+			return nil, nil // fold entries do not keep StateSince
+		}},
+		{"incompleteWithPublishOption", func(_ *testing.T, s *Service) ([]proto.Session, error) {
+			rows, _ := s.nodeSessions(machine, nil, false)
+			return s.decorateInventory(machine, rows, false, inventoryOption{publish: true}), nil
+		}},
 	}
-	for _, c := range cases {
-		if got := backgroundState(c.state, c.s); got != c.want {
-			t.Errorf("%s: %s, want %s", c.name, got, c.want)
-		}
-		// background_working: working only because of the background
-		if got, bg := stateWithBackground(c.state, c.s); bg != (got == proto.StateWorking && c.state != proto.StateWorking) {
-			t.Errorf("%s: background_working %v", c.name, bg)
-		}
-	}
-	if _, bg := stateWithBackground(proto.StateWorking, proto.Session{Background: shell}); bg {
-		t.Error("a turn still running with background work is plain working")
-	}
-	if st, bg := stateWithBackground(proto.StateUnread, proto.Session{Workflows: []proto.Workflow{{TaskID: "w", Running: true}}}); st != proto.StateWorking || !bg {
-		t.Errorf("a turn waiting for its workflow: %s %v", st, bg)
+	for _, tc := range reads {
+		t.Run(tc.name, func(t *testing.T) {
+			ft := newFleetTestNoStore(t)
+			s := ft.s
+			stable := []proto.Session{{SessionID: "changed", Status: proto.StatusIdle}, {SessionID: "absent", Status: proto.StatusOffline}}
+			ft.d.setSessions(machine, stable)
+			s.publishListAtArchiveMark(machine)
+			first := ft.lastList(machine)
+			if marks := s.fleet.stateMarks.Len(); len(first) != len(stable) || marks != len(stable) {
+				t.Fatalf("first publish told %d rows and kept %d marks, want %d of each", len(first), marks, len(stable))
+			}
+			marks := make(map[string]fleetstate.Mark, len(stable))
+			for _, row := range stable {
+				mark, ok := s.fleet.stateMarks.Get(machine, row.SessionID)
+				if !ok {
+					t.Fatalf("first publish did not mark %s", row.SessionID)
+				}
+				marks[row.SessionID] = mark
+			}
+			s.fleet.hooked = map[[2]string]bool{{machine, "absent"}: true}
+			ft.d.setSessions(machine, []proto.Session{{SessionID: "changed", Status: proto.StatusWorking}, {SessionID: "new", Status: proto.StatusIdle}})
+			before := time.Now()
+			rows, err := tc.read(t, s)
+			after := time.Now()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name != "foldSeedMachine" {
+				if len(rows) != 2 || rows[0].SessionID != "changed" || rows[0].State != proto.StateWorking || rows[1].SessionID != "new" {
+					t.Fatalf("read did not see the transient rows: %+v", rows)
+				}
+				if !rows[0].StateSince.Equal(first[0].StateSince) {
+					t.Fatalf("read used %v for a marked row, want published %v", rows[0].StateSince, first[0].StateSince)
+				}
+				if got := rows[1].StateSince; got.Before(before) || got.After(after) {
+					t.Fatalf("unmarked row's read time %v is outside [%v, %v]", got, before, after)
+				}
+			}
+			for id, want := range marks {
+				if got, ok := s.fleet.stateMarks.Get(machine, id); !ok || got != want {
+					t.Errorf("read changed the published mark for %s: %+v, want %+v", id, got, want)
+				}
+			}
+			if s.fleet.stateMarks.Len() != len(marks) || !s.hasHooks(machine, stable[1]) {
+				t.Error("read changed the number of marks or lost a hook flag")
+			}
+			ft.d.setSessions(machine, stable)
+			again, known := s.publishListAtArchiveMark(machine)
+			if !known || !slices.EqualFunc(again, first, func(a, b proto.Session) bool {
+				return a.SessionID == b.SessionID && a.State == b.State && a.StateSince.Equal(b.StateSince)
+			}) {
+				t.Errorf("unchanged publish after read: got %+v, want %+v", again, first)
+			}
+			if got := len(ft.toldOf(assistantwire.EventFleetSessions)); got != 1 {
+				t.Errorf("read or unchanged publish sent another list: %d publishes, want 1", got)
+			}
+		})
 	}
 }
 
-// Waiting in the background (#6045): working only because of background commands that the node found only waiting;
-// a running subagent or workflow, or a turn that goes on, is work.
-func TestBackgroundWaiting(t *testing.T) {
-	shell := []proto.BackgroundTask{{ID: "b1", Kind: "shell"}}
-	for _, c := range []struct {
-		name  string
-		state string // the agent's own state, before the background
-		s     proto.Session
-		want  bool
-	}{
-		{"its background commands only wait", proto.StateIdle, proto.Session{Background: shell, BackgroundWaiting: true}, true},
-		{"they work", proto.StateIdle, proto.Session{Background: shell}, false},
-		{"its turn goes on", proto.StateWorking, proto.Session{Background: shell, BackgroundWaiting: true}, false},
-		{"a subagent runs too", proto.StateUnread, proto.Session{Background: shell, BackgroundWaiting: true,
-			Subagents: []proto.Subagent{{ID: "a1", Running: true}}}, false},
-		{"a workflow runs too", proto.StateUnread, proto.Session{Background: shell, BackgroundWaiting: true,
-			Workflows: []proto.Workflow{{TaskID: "w", Running: true}}}, false},
-		{"needs you comes first", proto.StateNeedsYou, proto.Session{Background: shell, BackgroundWaiting: true}, false},
-	} {
-		s := c.s
-		s.State, s.BackgroundWorking = stateWithBackground(c.state, s)
-		if got := backgroundWaiting(s); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
-		}
-		if got := backgroundWaiting(s); got && s.State != proto.StateWorking {
-			t.Errorf("%s: waiting in the background is a working state for older apps, got %s", c.name, s.State)
-		}
+func TestPublishedStateMarksTrackPublish(t *testing.T) {
+	for _, apart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("archivedApart=%t", apart), func(t *testing.T) {
+			ft := newFleetTestNoStore(t)
+			ft.f.setHello(func(h *Hello) { h.ArchivedApart = apart })
+			ft.d.setSessions("mac", []proto.Session{{SessionID: "changed", Status: proto.StatusIdle}, {SessionID: "gone", Status: proto.StatusOffline}})
+			ft.s.publishListAtArchiveMark("mac")
+			first := ft.lastList("mac")
+			if len(first) != 2 || first[0].StateSince.IsZero() {
+				t.Fatalf("first publish: %+v", first)
+			}
+			gone := [2]string{"mac", "gone"}
+			ft.s.fleet.hooked = map[[2]string]bool{gone: true}
+			if _, ok := ft.s.fleet.stateMarks.Get(gone[0], gone[1]); !ok {
+				t.Fatal("first publish did not mark gone")
+			}
+			ft.d.setSessions("mac", []proto.Session{{SessionID: "changed", Status: proto.StatusWorking}})
+			ft.s.publishListAtArchiveMark("mac")
+			latest := ft.lastList("mac")
+			if len(latest) != 1 || latest[0].State != proto.StateWorking || !latest[0].StateSince.After(first[0].StateSince) {
+				t.Fatalf("state change after %v: %+v", first[0].StateSince, latest)
+			}
+			if _, ok := ft.s.fleet.stateMarks.Get(gone[0], gone[1]); ok || ft.s.hasHooks("mac", first[1]) {
+				t.Fatal("publish kept a removed session's mark or hook flag")
+			}
+		})
 	}
 }
 
-func TestMarkStates(t *testing.T) {
-	s := withKnowledge(&Service{})
-	t0 := time.Now()
-	list := []proto.Session{{SessionID: "a", State: proto.StateWorking}}
-	s.markStates("m", list, t0)
-	if !list[0].StateSince.Equal(t0) {
-		t.Fatalf("first sight: %v", list[0].StateSince)
+func TestWaitKeyUsesPublishedStateMarks(t *testing.T) {
+	s := newFleetTestNoStore(t).s
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	row := proto.Session{MachineID: "mac", SessionID: "run", State: proto.StateNeedsYou, StateSince: at.Add(time.Second)}
+	if got := s.waitKey("mac", "run", row); got != "" {
+		t.Fatalf("unpublished wait got key %q", got)
 	}
-	list = []proto.Session{{SessionID: "a", State: proto.StateWorking}}
-	s.markStates("m", list, t0.Add(time.Minute))
-	if !list[0].StateSince.Equal(t0) {
-		t.Fatalf("same state moved: %v", list[0].StateSince)
+	s.fleet.interactions = map[string]*pending{"card": {ix: proto.Interaction{MachineID: "mac", SessionID: "run"}}}
+	if got := s.waitKey("mac", "run", row); got != "run|card" {
+		t.Fatalf("wait on an unpublished card got key %q, want run|card", got)
 	}
-	list = []proto.Session{{SessionID: "a", State: proto.StateNeedsYou}}
-	s.markStates("m", list, t0.Add(2*time.Minute))
-	if !list[0].StateSince.Equal(t0.Add(2 * time.Minute)) {
-		t.Fatalf("state change kept old time: %v", list[0].StateSince)
+	delete(s.fleet.interactions, "card")
+	s.fillStateMarks("mac", []proto.Session{{SessionID: "run", State: proto.StateWorking}}, at, true)
+	if got := s.waitKey("mac", "run", row); got != "" {
+		t.Fatalf("wait read ahead of the published state got key %q", got)
 	}
-}
-
-// A session the node stops listing loses its state mark and its hook flag; other machines and listed sessions keep
-// theirs. A hook flag for a session not yet listed (its hook came before the list) is kept.
-func TestMarkStatesForgetsEndedSessions(t *testing.T) {
-	s := withKnowledge(&Service{})
-	// What a non-report-only hook.event records (NodeEvent; a bare Service has no fleet to take the event).
-	hook := func(machine, sid string) {
-		if s.fleet.hooked == nil {
-			s.fleet.hooked = map[[2]string]bool{}
-		}
-		s.fleet.hooked[[2]string{machine, sid}] = true
+	s.fillStateMarks("mac", []proto.Session{row}, at.Add(time.Minute), true)
+	want := "run|" + row.State + "@" + at.Add(time.Minute).Format(time.RFC3339Nano)
+	if got := s.waitKey("old-mac", "run", row); got != want {
+		t.Fatalf("published wait got key %q, want %q", got, want)
 	}
-	t0 := time.Now()
-	s.markStates("other", []proto.Session{{SessionID: "o", State: proto.StateWorking}}, t0)
-	s.markStates("m", []proto.Session{{SessionID: "keep", State: proto.StateWorking}}, t0)
-	for i := range 500 {
-		sid := fmt.Sprintf("s%d", i)
-		s.markStates("m", []proto.Session{{SessionID: "keep", State: proto.StateWorking}, {SessionID: sid, State: proto.StateWorking}}, t0.Add(time.Second))
-		hook("m", sid)
-	}
-	hook("other", "o")
-	hook("m", "early")
-	list := []proto.Session{{SessionID: "keep", State: proto.StateWorking}}
-	s.markStates("m", list, t0.Add(time.Minute))
-	if !list[0].StateSince.Equal(t0) {
-		t.Fatalf("a listed session's mark moved: %v", list[0].StateSince)
-	}
-	if n := len(s.fleet.stateSince); n != 2 {
-		t.Fatalf("stateSince keeps %d marks, want 2 (m/keep, other/o)", n)
-	}
-	if _, ok := s.fleet.stateSince[[2]string{"other", "o"}]; !ok {
-		t.Fatal("another machine's mark was dropped")
-	}
-	for k := range s.fleet.hooked {
-		if k[0] == "m" && strings.HasPrefix(k[1], "s") {
-			t.Fatalf("hooked keeps ended session %v", k)
-		}
-	}
-	if !s.fleet.hooked[[2]string{"other", "o"}] || !s.fleet.hooked[[2]string{"m", "early"}] {
-		t.Fatalf("hooked dropped a live flag: %v", s.fleet.hooked)
+	legacy := &Service{}
+	want = "run|" + row.State + "@" + row.StateSince.Format(time.RFC3339Nano)
+	if got := legacy.waitKey("mac", "run", row); got != want {
+		t.Fatalf("hub wait got key %q, want %q", got, want)
 	}
 }
 
@@ -553,9 +558,7 @@ func TestDecorateInventoryPreservesNodeBlockedStatus(t *testing.T) {
 
 	// Simulate the session already being in StateNeedsYou for 20s while ActivityAt advances.
 	s.fleet.mu.Lock()
-	s.fleet.stateSince = map[[2]string]stateMark{
-		{"m1", "s1"}: {state: proto.StateNeedsYou, at: time.Now().Add(-20 * time.Second)},
-	}
+	s.fleet.stateMarks.Set("m1", "s1", proto.StateNeedsYou, time.Now().Add(-20*time.Second))
 	s.fleet.mu.Unlock()
 
 	for pass := 1; pass <= 2; pass++ {

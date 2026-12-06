@@ -262,6 +262,7 @@ func TestDecoratedSessionIsTheListsRow(t *testing.T) {
 	ft.s.markSeen(context.Background(), "mac", "claude-session")
 	for _, listed := range [][]proto.Session{{rows[0], rows[1], done}, {rows[0], done}} { // then codex's row is gone
 		ft.d.setSessions("mac", slices.Clone(listed))
+		ft.s.publishList("mac")
 		for _, want := range ft.s.decorated("mac") {
 			got, ok := ft.s.decoratedSession("mac", want.SessionID)
 			if !ok || !reflect.DeepEqual(got, want) {

@@ -98,15 +98,18 @@ func sameRowsJSON(t *testing.T, what string, got, want any) {
 	}
 }
 
-// The whole list made from the archive's index is the one made before, byte for byte, when the node's list changes
-// in other rows (the index is reused), when the node lists a row only the archive had and stops listing it again, and
-// when a record changes (the index is made again).
+// The archive's index returns the same rows as the old scan, apart from each read's own times. Compare after
+// another row changes (index reuse), after the node starts or stops listing an archived row, and after a record
+// changes (index rebuild).
 func TestArchiveIndexKeepsTheWholeList(t *testing.T) {
 	ft, rows := apartService(t)
 	check := func(what string) {
 		t.Helper()
 		want := wholeBefore(t, ft.s, "mac")
-		sameRowsJSON(t, what, ft.s.decorated("mac"), want)
+		got := ft.s.decorated("mac")
+		clearReadStateTimes(got)
+		clearReadStateTimes(want)
+		sameRowsJSON(t, what, got, want)
 	}
 	check("first")
 	rows[5].Title = "Renamed"

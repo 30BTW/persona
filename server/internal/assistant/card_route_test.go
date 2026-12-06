@@ -258,10 +258,7 @@ func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 	s.fleet.mu.Lock()
 	r := p.route
 	at, todo, machine, onChain := r.at(), r.todo, r.machineAt(), r.onChain
-	if s.fleet.stateSince == nil {
-		s.fleet.stateSince = map[[2]string]stateMark{}
-	}
-	s.fleet.stateSince[[2]string{machine, "writing"}] = stateMark{state: proto.StateWorking, at: time.Now()} // on a turn
+	s.fleet.stateMarks.Set(machine, "writing", proto.StateWorking, time.Now()) // on a turn
 	s.fleet.mu.Unlock()
 	if at != "writing" || todo != "todo_w" || onChain || machine == "" {
 		t.Fatalf("routed to %q on %q for %q (onChain=%v), want writing for todo_w", at, machine, todo, onChain)

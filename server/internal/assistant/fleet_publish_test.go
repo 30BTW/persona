@@ -265,8 +265,8 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 					s.fleet.mu.Lock()
 					defer s.fleet.mu.Unlock()
 					for _, row := range before {
-						mark := s.fleet.stateSince[[2]string{"mac", row.SessionID}]
-						if mark.state != row.State || !mark.at.Equal(row.StateSince) {
+						mark, ok := s.fleet.stateMarks.Get("mac", row.SessionID)
+						if !ok || mark.State() != row.State || !mark.At().Equal(row.StateSince) {
 							t.Fatalf("%s changed %s's mark to %+v", step, row.SessionID, mark)
 						}
 					}
@@ -312,18 +312,18 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 				}
 				s.fleet.mu.Lock()
 				defer s.fleet.mu.Unlock()
-				if _, ok := s.fleet.stateSince[[2]string{"mac", "offline"}]; ok {
+				if _, ok := s.fleet.stateMarks.Get("mac", "offline"); ok {
 					t.Fatal("successful removal kept the removed session's mark")
 				}
 				for _, row := range before {
-					mark := s.fleet.stateSince[[2]string{"mac", row.SessionID}]
+					mark, ok := s.fleet.stateMarks.Get("mac", row.SessionID)
 					switch row.SessionID {
 					case "idle":
-						if mark.state != proto.StateWorking || !mark.at.After(row.StateSince) {
+						if !ok || mark.State() != proto.StateWorking || !mark.At().After(row.StateSince) {
 							t.Fatalf("a real state change did not advance the mark: %+v", mark)
 						}
 					case "logical":
-						if mark.state != row.State || !mark.at.Equal(row.StateSince) {
+						if !ok || mark.State() != row.State || !mark.At().Equal(row.StateSince) {
 							t.Fatalf("recovery changed a surviving row's mark: %+v", mark)
 						}
 					}
@@ -374,16 +374,21 @@ func TestFleetLogicalIndexRemovedMachine(t *testing.T) {
 			ft.d.mu.Unlock()
 			s.decoratedInto("gone", live)
 			s.fleet.mu.Lock()
-			_, marked := s.fleet.stateSince[[2]string{"gone", "idle"}]
+			_, marked := s.fleet.stateMarks.Get("gone", "idle")
 			s.fleet.mu.Unlock()
-			if marked {
-				t.Fatal("live round kept a mark from a removed machine")
+			if !marked {
+				t.Fatal("live round cleared a mark from a removed machine")
 			}
 			if got, known := s.publishListAtArchiveMark("gone"); !known || len(got) != 0 {
 				t.Fatalf("removed machine list = %v, known = %t", got, known)
 			}
 			if got := ft.lastList("gone"); len(got) != 0 || len(ft.toldOf(assistantwire.EventFleetSessions)) != sent+1 {
 				t.Fatalf("a removed machine's list was not cleared at the hub: %v", got)
+			}
+			s.fleet.mu.Lock()
+			defer s.fleet.mu.Unlock()
+			if _, ok := s.fleet.stateMarks.Get("gone", "idle"); ok {
+				t.Fatal("publish kept a mark from a removed machine")
 			}
 		})
 	}

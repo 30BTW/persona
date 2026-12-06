@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -34,12 +33,13 @@ func TestAssistantViewSelectsBeforeDecorating(t *testing.T) {
 	}
 	key := [2]string{"box", "coding"}
 	s.fleet.hooked = map[[2]string]bool{key: true}
-	// Populate all marks first, as a regular inventory publication would.
+	// Publish first so both kinds of reads use the same authoritative times.
+	s.publishListAtArchiveMark("box")
 	full, err := s.sessions(context.Background(), "box")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mark := s.fleet.stateSince[key]
+	mark, _ := s.fleet.stateMarks.Get(key[0], key[1])
 	for _, tc := range []struct {
 		space    string
 		archived bool
@@ -58,7 +58,7 @@ func TestAssistantViewSelectsBeforeDecorating(t *testing.T) {
 		if string(gotJSON) != string(wantJSON) || len(got) != tc.count {
 			t.Fatalf("space=%q archived=%v: got %s, want %s", tc.space, tc.archived, gotJSON, wantJSON)
 		}
-		if !reflect.DeepEqual(s.fleet.stateSince[key], mark) || !s.fleet.hooked[key] {
+		if got, _ := s.fleet.stateMarks.Get(key[0], key[1]); !reflect.DeepEqual(got, mark) || !s.fleet.hooked[key] {
 			t.Fatal("a Persona-only read removed a coding session's state or hook flag")
 		}
 	}
@@ -139,22 +139,5 @@ func TestAssistantViewIncludesLogicalOfflinePinnedLeaders(t *testing.T) {
 	wantWithArchived := append(append([]string{}, wantIDs...), "dir-archived")
 	if got := idsOf(withArchived.Conversations); !reflect.DeepEqual(got, wantWithArchived) {
 		t.Fatalf("view(withArchived=true).Conversations = %v, want %v", got, wantWithArchived)
-	}
-}
-
-func TestPartialStateMarksKeepOtherSessions(t *testing.T) {
-	s := withKnowledge(&Service{})
-	start := time.Now()
-	s.markStates("box", []proto.Session{{SessionID: "coding", State: proto.StateWorking}}, start)
-	key := [2]string{"box", "coding"}
-	s.fleet.hooked = map[[2]string]bool{key: true}
-	rows := []proto.Session{{SessionID: "main", State: proto.StateWorking}}
-	s.fillStateMarks("box", rows, start.Add(time.Minute), false)
-	if !s.fleet.stateSince[key].at.Equal(start) || !s.fleet.hooked[key] || !rows[0].StateSince.Equal(start.Add(time.Minute)) {
-		t.Fatal("partial decoration lost state continuity")
-	}
-	s.markStates("box", rows, start.Add(2*time.Minute))
-	if _, ok := s.fleet.stateSince[key]; ok || s.fleet.hooked[key] {
-		t.Fatal("complete inventories must still forget removed sessions")
 	}
 }
