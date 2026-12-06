@@ -33,6 +33,9 @@ import settingsLabsMessages from "./locales/en/settings-labs.json";
 import inboxDetailEn from "./locales/en/inbox-inboxdetail.json";
 import inboxDetailJa from "./locales/ja/inbox-inboxdetail.json";
 import inboxDetailZh from "./locales/zh-Hans/inbox-inboxdetail.json";
+import inboxEventEn from "./locales/en/inbox-inboxevent.json";
+import inboxEventJa from "./locales/ja/inbox-inboxevent.json";
+import inboxEventZh from "./locales/zh-Hans/inbox-inboxevent.json";
 import inboxLineEn from "./locales/en/inbox-inboxline.json";
 import inboxLineJa from "./locales/ja/inbox-inboxline.json";
 import inboxLineZh from "./locales/zh-Hans/inbox-inboxline.json";
@@ -86,6 +89,12 @@ describe("startupMatcher", () => {
     ] as const) {
       expect(configured(`inbox-inboxdetail.${key}`), key).toBe(false);
       for (const catalog of [inboxDetailEn, inboxDetailJa, inboxDetailZh]) expect(catalog[key], key).toMatch(/\S/);
+    }
+    for (const key of [
+      "waiting_task", "waiting_external", "waiting_fallback_check",
+    ] as const) {
+      expect(configured(`inbox-inboxevent.${key}`), key).toBe(false);
+      for (const catalog of [inboxEventEn, inboxEventJa, inboxEventZh]) expect(catalog[key], key).toMatch(/\S/);
     }
     for (const key of ["kind_task", "kind_personal_todo"] as const) {
       expect(configured(`inbox-inboxline.${key}`), key).toBe(false);

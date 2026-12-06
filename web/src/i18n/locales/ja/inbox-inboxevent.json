@@ -29,5 +29,8 @@
   "todo_title": "ToDoのタイトル",
   "todo_day": "期限の日",
   "todo_time": "期限の時刻",
-  "todo_all_day": "終日"
+  "todo_all_day": "終日",
+  "waiting_task": "タスク待ち：{target}",
+  "waiting_external": "外部の進展待ち：{target}",
+  "waiting_fallback_check": " · {time}に予備確認"
 }

@@ -1,4 +1,5 @@
 import { ConnectorPicture } from "./ConnectorPicture";
+import "./inbox-row-focus.css";
 // The inbox list (docs/assistant/inbox.md"App"): the section bar on top (Needs you, In progress, FYI, Done or All;
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
@@ -1078,7 +1079,8 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
   // (a reply to confirm, the AI on it, a failure) gets a line
   const needsYou = !done && barSectionOf(it) === "action";
   const plain = needsYou && it.now === "needs_you";
-  const mark = !plain && (nowText(it) !== undefined || (done ? it.done_by === "manager" : Boolean(it.suggestion || it.handling))) ? <EventMark it={it} /> : null;
+  const staleWaiting = done && it.now === "waiting";
+  const mark = !plain && ((!staleWaiting && nowText(it) !== undefined) || (done ? it.done_by === "manager" : Boolean(it.suggestion || it.handling))) ? <EventMark it={it} /> : null;
   const forward = it.todo_forward;
   const rows = !done ? it.doc?.rows ?? [] : [];
   const first = rows[0];
@@ -1148,7 +1150,7 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
   return (
     // selecting: a click anywhere on the row picks it (its draft and the rest under it are inert, so clicks there land here)
     <div data-item={it.id} data-manager={it.manager} data-picked={picked || undefined} data-filled={filled || undefined} onClick={pick ? () => pick(it) : undefined} {...(picking ? (pickMenu ? contextMenuProps((at) => pickMenu(it, at)) : {}) : contextMenuProps((at) => setMenu(at)))}
-      className={cx(ROW, "group scroll-my-3 transition-[background-color,box-shadow,opacity] duration-150 has-[a:focus-visible]:shadow-[0_0_0_1.5px_var(--accent)]", pick && "after:left-[74px]", off && "opacity-45",
+      className={cx(ROW, "inbox-item-row group scroll-my-3 transition-[background-color,box-shadow,opacity] duration-150", pick && "after:left-[74px]", off && "opacity-45",
         filled ? "bg-accent/10 after:hidden" : !off && "hover:bg-hover")}>
       {pick ? (
         <button type="button" role="checkbox" aria-checked={picked} className={cx(lines, "w-full text-left outline-offset-[-2px]")}>{head}</button>

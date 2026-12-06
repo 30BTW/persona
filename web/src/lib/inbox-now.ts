@@ -39,6 +39,41 @@ function present(value?: string): string | undefined {
   return value?.trim() ? value : undefined;
 }
 
+export type FollowWaitTarget =
+  | { kind: "task"; taskId: string; label: string; checkAt?: string; next?: string }
+  | { kind: "external_entity"; ref: string; label: string; checkAt?: string; next?: string };
+
+/**
+ * Explicit waiting target on `item.follow` when the hub records a structured `task` or `external_entity`
+ * subscription. Returns undefined for `counterparty`, omitted (older hub), unknown target kinds, or blank refs.
+ */
+export function followWaitTarget(item: InboxItem, now = new Date()): FollowWaitTarget | undefined {
+  const follow = item.follow;
+  if (!follow) return undefined;
+  const next = present(follow.next);
+  const checkAt = follow.check_at ? followTime(follow.check_at, now) || undefined : undefined;
+  if (follow.target_kind === "task") {
+    const taskId = follow.task_id?.trim();
+    if (!taskId) return undefined;
+    const linkedTitle = item.linked_tasks?.find((link) => link.id === taskId)?.title?.trim();
+    const label = linkedTitle || follow.who?.trim() || taskId;
+    return { kind: "task", taskId, label, checkAt, next };
+  }
+  if (follow.target_kind === "external_entity") {
+    const ref = follow.external_ref?.trim();
+    if (!ref) return undefined;
+    const label = follow.who?.trim() || ref;
+    return { kind: "external_entity", ref, label, checkAt, next };
+  }
+  return undefined;
+}
+
+/** Formats the next-step tail for an explicit waiting target, avoiding consecutive colons when check_at is absent. */
+export function followWaitNextText(target: Pick<FollowWaitTarget, "checkAt" | "next">): string {
+  if (!target.next) return "";
+  return target.checkAt ? t("lib-inbox-now.next", { next: target.next }) : ` · ${target.next}`;
+}
+
 /** The item's current state in words, or undefined when this app does not know the manager's key. */
 export function nowText(item: InboxItem): string | undefined {
   const key = item.now;
@@ -49,6 +84,14 @@ export function nowText(item: InboxItem): string | undefined {
   const who = present(follow?.who);
   const next = present(follow?.next);
   if (key === "waiting") {
+    const target = followWaitTarget(item);
+    if (target) {
+      const waiting = target.kind === "task"
+        ? t("inbox-inboxevent.waiting_task", { target: target.label })
+        : t("inbox-inboxevent.waiting_external", { target: target.label });
+      const fallback = target.checkAt ? t("inbox-inboxevent.waiting_fallback_check", { time: target.checkAt }) : "";
+      return `${waiting}${fallback}${followWaitNextText(target)}`;
+    }
     const waiting = who ? t("lib-inbox-now.waiting", { who }) : t("lib-inbox-now.waiting_anyone");
     const time = follow?.check_at ? followTime(follow.check_at) : "";
     const again = time ? t("lib-inbox-now.look_again", { time }) : "";

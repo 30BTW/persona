@@ -128,6 +128,8 @@ export interface InboxLinkedPersonalTodo {
   done: boolean;
 }
 
+export type InboxFollowTargetKind = "counterparty" | "task" | "external_entity";
+
 export interface InboxExternalEntity {
   ref: ExternalRef;
   kind: string;
@@ -212,7 +214,14 @@ export interface InboxItem extends InboxItemOffers {
   /** The section of an open item; absent: by `tier` as before. */
   status?: InboxStatus;
   /** What or whom it waits on, the next step, and when to look again. */
-  follow?: { who?: string; next?: string; check_at?: string };
+  follow?: {
+    who?: string;
+    next?: string;
+    check_at?: string;
+    target_kind?: InboxFollowTargetKind | (string & {});
+    task_id?: string;
+    external_ref?: string;
+  };
   /** The manager's state key; apps translate it with the shared table in spec/fixtures/inbox/now.json. */
   now?: string;
   /** Urgent: stays in "Needs you" while the AI prepares a suggestion. */

@@ -29,5 +29,8 @@
   "todo_title": "To-do title",
   "todo_day": "Due day",
   "todo_time": "Due time",
-  "todo_all_day": "All day"
+  "todo_all_day": "All day",
+  "waiting_task": "Waiting on task: {target}",
+  "waiting_external": "Waiting on external update: {target}",
+  "waiting_fallback_check": " · fallback check {time}"
 }
