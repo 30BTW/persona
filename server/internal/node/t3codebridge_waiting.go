@@ -101,7 +101,8 @@ func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics 
 	case w == nil:
 		return &rpc.Error{Code: "session_gone", Message: "这个会话已经不在 T3 Code 里了"}
 	case threadID != "":
-		return b.send(ctx, threadID, text, pics)
+		_, err := b.send(ctx, threadID, text, pics)
+		return err
 	}
 	th, err := b.launch(ctx, project, text, pics, asked)
 	if err != nil {

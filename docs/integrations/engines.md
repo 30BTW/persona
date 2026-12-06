@@ -568,15 +568,30 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server
   that leaves the count out keeps the old reading, `waiting` as Needs you.
-- **Questions on the phone**: `t3_pending_request` lists, reads and answers a thread's questions. T3 Code takes an answer only from a caller
-  whose mode ceiling covers the thread's mode, so a question becomes a card (`interaction.create`, id `t3code_<hash of thread and request>`)
-  only in a thread at approval-required, and the card's answer goes back with `t3_pending_request respond` (option values where options have
-  them, a multi-select as a list, typed text where the question takes it). A question answered in T3 Code takes its card back; a card handed
-  back to the computer leaves the question to T3 Code. In a thread above the ceiling, full access among them, the question is shown in the
-  chat and answered in T3 Code.
+- **Questions on the phone** (`node/t3codebridge_questions.go`, #17893): `t3_pending_request` lists, reads and answers a thread's
+  questions, and each question a thread waits on becomes a card (`interaction.create`, id `t3code_<hash of thread and request>`) whose
+  answer goes back with `t3_pending_request respond` (option values where options have them, a multi-select as a list, typed text where
+  the question takes it). T3 Code lists and reads a thread's questions for the bridge's own session whatever the thread's mode, but takes
+  an answer only from a caller whose mode ceiling covers the thread's mode, and refuses the bridge's session (approval-required) in a
+  broader one with `runtime_mode_escalation_denied` (measured on T3 Code 0.1.11). So the answer in a thread at approval-required goes
+  with the bridge's own session, and in a thread above it (full access, T3 Code's default; auto; auto-accept-edits; a mode the bridge does
+  not know) with a full-access session signed in for that answer (`Persona answer <id>`) the way pictures are (below) and revoked once
+  the answer is in. Listing and reading stay on the bridge's own session: a refresh never signs in. A question answered in T3 Code takes
+  its card back; a card handed back to the computer leaves the question to T3 Code.
+  - An answer T3 Code did not take (it refused it, the call failed) asks again on a new card, whose id is the first one's with the
+    attempt in it, since the hub answers a card raised again under an id it already answered with that answer; a second failure leaves
+    the question to T3 Code. A full-access sign-in that fails (a T3 Code without the sign-in for MCP clients, no t3 command line) leaves
+    the question to T3 Code at once, and for ten minutes the new questions of threads above the ceiling get no card, which nobody could
+    answer (cards already up stay until their questions are answered); then they get cards again. A thread at approval-required keeps
+    its cards throughout. A question left to T3 Code is what every question above the ceiling was before
+    #17893: its thread stays Needs you, the question shown in the chat, answered in T3 Code. Each failure is in the node's log.
+  - A message typed instead of answering does not answer the question: T3 Code queues it behind the turn that waits on it (a busy thread
+    gets a message as its next turn), and `t3 thread send` says so (`delivery: queued`), which the bridge passes on as `queued: true`
+    ([runtimes.md](runtimes.md), `send`), as it does for any message to a busy thread.
 - **Writing**: a message is `t3 thread send` and a new thread `t3 thread start` (the message on standard input; pictures below), which run with the machine
   owner's authority as T3 Code's own clients do. A session the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which
-  would refuse sending to threads in T3 Code's default full-access mode. A new thread goes to the T3 project whose folder is the deepest one holding
+  would refuse sending to threads in T3 Code's default full-access mode. A message to a busy thread waits for its running turn to end;
+  the send answers `queued: true` then. A new thread goes to the T3 project whose folder is the deepest one holding
   the chosen directory, in the permission mode picked (below), else that project's default mode; a directory outside every T3 project is refused.
 - **Provider and model of a new thread** (`node/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
   its default model for the project, options and all: the project's own, else the default for all projects (Settings › Threads › New
@@ -646,11 +661,19 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   (`image_input_unsupported`), never sent without them. A start through the node still carries its pictures as saved files named in its
   prompt, as for every runtime but Antigravity's. T3 Code's MCP timeline leaves a message's attachments out, so a thread read through it
   (one whose row names no Claude transcript, above) shows the message's text in Persona and its pictures in T3 Code.
-- **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the session's ceiling allows only for threads at approval-required; a
-  thread above it is refused with a line saying to stop it in T3 Code. Closing archives the thread.
-- **Not supported**: answering approvals (T3 Code's MCP tools cannot) and questions in threads above approval-required (both show as Needs
-  you and are answered in T3 Code), changing a thread's mode, effort or model after it started, worktrees, rewinding. The tests run a synthetic MCP server and
-  command line; starts and pictures were also checked against a throwaway T3 Code 0.1.11 server.
+- **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the bridge's session's ceiling allows only for threads at approval-required; a
+  thread above it is stopped with a full-access session signed in for that stop (`Persona stop <id>`) and revoked after it, as an answer
+  is (above); measured on T3 Code 0.1.11, the bridge's own session is refused there (`runtime_mode_escalation_denied`). A stop whose
+  sign-in fails is refused with a line saying to stop the thread in T3 Code. Closing archives the thread.
+- **Tokens**: every token stays on this computer, in the node's memory: the bridge's own session, issued with the t3 command line and
+  revoked when the bridge stops (the engine is switched away from T3 Code, the node stops), and each full-access session, signed in on
+  the loopback origin for one message with pictures, start, answer or stop and revoked right after it, found by its name in
+  `t3 auth session list`. None is written to disk or sent to the hub. A full-access session a node that died left behind is listed in
+  T3 Code's Settings › Sharing & access under its name.
+- **Not supported**: answering approvals (T3 Code's MCP tools cannot; they show as Needs you and are answered in T3 Code), changing a
+  thread's mode, effort or model after it started, worktrees, rewinding. The tests run a synthetic MCP server and command line; starts and
+  pictures were also checked against a throwaway T3 Code 0.1.11 server, and answers and stops in full-access threads against a T3 Code
+  0.1.11 server with a throwaway project (#17893).
 
 ## tmux (approvals only)
 

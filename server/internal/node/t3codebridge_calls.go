@@ -77,17 +77,23 @@ func (b *t3codeBridge) request(ctx context.Context, method string, params json.R
 		if strings.TrimSpace(p.Text) == "" && len(pics) == 0 {
 			return ok, nil
 		}
-		if err := b.send(ctx, threadID, p.Text, pics); err != nil {
+		queued, err := b.send(ctx, threadID, p.Text, pics)
+		if err != nil {
 			return nil, err
+		}
+		if queued { // it waits behind the running turn, or the question that turn waits on (docs/integrations/runtimes.md)
+			return map[string]any{"ok": true, "queued": true}, nil
 		}
 		return ok, nil
 	case "session.interrupt":
 		var res struct {
 			Status string `json:"status"`
 		}
-		err := b.mcp.call(ctx, "t3_thread_interrupt", map[string]any{"threadId": threadID, "stop": true}, &res)
-		var te *t3codeToolError
-		if errors.As(err, &te) && strings.HasSuffix(te.Code, "_escalation_denied") {
+		// Above the bridge's ceiling, with a full-access session signed in for this stop (actOnThread).
+		err := b.actOnThread(ctx, threadID, "stop", "t3_thread_interrupt", map[string]any{"threadId": threadID, "stop": true}, &res)
+		var signIn *t3codeSignInError
+		if errors.As(err, &signIn) || t3codeEscalationDenied(err) {
+			b.logf("t3code bridge: stopping thread %s: %v", threadID, err)
 			return nil, &rpc.Error{Code: "unsupported", Message: "unsupported: 这个线程的权限比 Persona 拿到的高，请在 T3 Code 里停下它"}
 		}
 		if err != nil {
@@ -107,19 +113,26 @@ func (b *t3codeBridge) request(ctx context.Context, method string, params json.R
 }
 
 // send sends a message to the thread threadID: `t3 thread send`, or with its pictures through T3 Code's MCP tools
-// (t3codebridge_pictures.go).
-func (b *t3codeBridge) send(ctx context.Context, threadID, text string, pics []t3codePicture) error {
-	var err error
+// (t3codebridge_pictures.go). queued is T3 Code saying the message only waits behind the thread's running turn (a busy
+// thread gets it as its next turn), a turn that may be waiting on a question.
+func (b *t3codeBridge) send(ctx context.Context, threadID, text string, pics []t3codePicture) (queued bool, err error) {
+	var said struct {
+		Status   string `json:"status"`
+		Delivery string `json:"delivery"`
+	}
 	if len(pics) > 0 {
-		err = b.sendPictures(ctx, threadID, text, pics)
+		err = b.sendPictures(ctx, threadID, text, pics, &said)
 	} else {
-		_, err = t3codeRun(ctx, text, "thread", "send", "--json", threadID, "-")
+		var out []byte
+		if out, err = t3codeRun(ctx, text, "thread", "send", "--json", threadID, "-"); err == nil {
+			_ = json.Unmarshal(out, &said)
+		}
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	b.wakeSoon()
-	return nil
+	return said.Delivery == "queued" || said.Status == "queued", nil
 }
 
 // known is the Persona session id and T3 thread id of id, a Persona session id or a T3 thread id.
@@ -138,7 +151,7 @@ func (b *t3codeBridge) known(id string) (string, string) {
 // resumed answers a start that resumes a thread T3 Code still has: its prompt and pictures, if any, are sent to it.
 func (b *t3codeBridge) resumed(ctx context.Context, sid, threadID, prompt string, pics []t3codePicture) (any, error) {
 	if strings.TrimSpace(prompt) != "" || len(pics) > 0 {
-		if err := b.send(ctx, threadID, prompt, pics); err != nil {
+		if _, err := b.send(ctx, threadID, prompt, pics); err != nil {
 			return nil, err
 		}
 	}

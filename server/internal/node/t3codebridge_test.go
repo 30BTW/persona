@@ -70,6 +70,11 @@ type fakeT3Code struct {
 	pictured   []string // "<thread> <message> <picture>..." (t3_thread_send_attachments)
 	launched   []string // "<project> <title> <message> <picture>..." (t3_thread_launch)
 	refuseSend bool     // t3_thread_send_attachments fails (an archived thread)
+
+	// Answers and stops above the bridge's ceiling (t3codebridge_questions.go).
+	fullCalls     []string // "<tool> [<action>] <thread>" of each call a full-access session made
+	refuseRespond int      // how many more answers T3 Code does not take (a provider that refused the answer)
+	noPairing     bool     // `t3 auth pairing create` is not there (a T3 Code without the sign-in for MCP clients)
 }
 
 // t3codeFakeLaunched is the thread t3_thread_launch makes: T3 Code names one launched for an MCP caller "mcp:" and a
@@ -317,6 +322,12 @@ func (f *fakeT3Code) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := msg.Params.Arguments
+	if fullAccess && msg.Params.Name != "" {
+		f.mu.Lock()
+		f.fullCalls = append(f.fullCalls, strings.Join(slices.DeleteFunc([]string{msg.Params.Name, fmt.Sprint(args["action"]),
+			fmt.Sprint(args["threadId"])}, func(s string) bool { return s == "<nil>" }), " "))
+		f.mu.Unlock()
+	}
 	switch msg.Params.Name {
 	case "t3_project_list":
 		f.mu.Lock()
@@ -340,10 +351,10 @@ func (f *fakeT3Code) serve(w http.ResponseWriter, r *http.Request) {
 	case "t3_thread_read":
 		f.read(w, msg.ID, args)
 	case "t3_pending_request":
-		f.pendingRequest(w, msg.ID, args)
+		f.pendingRequest(w, msg.ID, args, fullAccess)
 	case "t3_thread_interrupt":
 		tid, _ := args["threadId"].(string)
-		if tid == "thr-1" { // full access, above a CLI-issued session's ceiling
+		if tid == "thr-1" && !fullAccess { // full access, above a CLI-issued session's ceiling
 			writeT3Failure(w, msg.ID, "runtime_mode_escalation_denied", "This session's access is approval-required.")
 			return
 		}
@@ -583,9 +594,10 @@ func (f *fakeT3Code) read(w http.ResponseWriter, id json.RawMessage, args map[st
 	_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", body)
 }
 
-// pendingRequest answers t3_pending_request as T3 Code does for a session held to approval-required: it lists and reads
-// a thread's questions, and takes an answer only in a thread at that mode.
-func (f *fakeT3Code) pendingRequest(w http.ResponseWriter, id json.RawMessage, args map[string]any) {
+// pendingRequest answers t3_pending_request as T3 Code does: it lists and reads a thread's questions for any session,
+// and takes an answer in the full-access thread thr-1 only from a full-access session, not from one held to
+// approval-required.
+func (f *fakeT3Code) pendingRequest(w http.ResponseWriter, id json.RawMessage, args map[string]any, fullAccess bool) {
 	tid, _ := args["threadId"].(string)
 	req, _ := args["requestId"].(string)
 	f.mu.Lock()
@@ -601,12 +613,17 @@ func (f *fakeT3Code) pendingRequest(w http.ResponseWriter, id json.RawMessage, a
 		}
 		writeT3Tool(w, id, map[string]any{"requestId": req, "questions": f.asked[req]})
 	case "respond":
-		if tid == "thr-1" { // full access, above the session's ceiling
+		if tid == "thr-1" && !fullAccess { // full access, above the session's ceiling
 			writeT3Failure(w, id, "runtime_mode_escalation_denied", "This session's access is approval-required.")
 			return
 		}
 		if !waiting {
 			writeT3Failure(w, id, "invalid_request", "The user-input request was already answered.")
+			return
+		}
+		if f.refuseRespond > 0 {
+			f.refuseRespond--
+			writeT3Failure(w, id, "invalid_request", "The provider did not take the answer.")
 			return
 		}
 		raw, _ := json.Marshal(args["answers"])
@@ -657,6 +674,8 @@ func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byt
 			}
 		}
 		return json.Marshal(list)
+	case strings.HasPrefix(joined, "auth pairing create ") && f.noPairing:
+		return nil, errors.New("t3 auth: unknown command pairing")
 	case strings.HasPrefix(joined, "auth pairing create "):
 		label, ok := strings.CutPrefix(joined[strings.Index(joined, "--label "):], "--label ")
 		label = strings.TrimSuffix(label, " --json")
@@ -669,7 +688,16 @@ func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byt
 		return json.Marshal(map[string]any{"id": "pair-1", "credential": "PAIRCODE2345", "label": label})
 	case strings.HasPrefix(joined, "thread send --json "):
 		f.sends = append(f.sends, args[3]+" "+stdin)
-		return json.Marshal(map[string]any{"threadId": args[3], "delivery": "queued"})
+		// A busy thread (a running turn, one waiting on a question among them) gets the message as its next turn.
+		threads, delivery := f.threads, "started"
+		if threads == nil {
+			threads = t3codeFakeThreads()
+		}
+		if i := slices.IndexFunc(threads, func(th map[string]any) bool { return th["threadId"] == args[3] }); i >= 0 &&
+			t3codeLive(fmt.Sprint(threads[i]["status"])) {
+			delivery = "queued"
+		}
+		return json.Marshal(map[string]any{"threadId": args[3], "status": delivery, "delivery": delivery})
 	case strings.HasPrefix(joined, "thread start --json "):
 		// t3 thread start --json [--provider <instance> --model <model> [--option <id>=<value>]...] <project> -
 		rest, flags, opts := args[3:], map[string]string{}, []string{}
@@ -1009,9 +1037,8 @@ func TestT3CodeBridgeSessionsAndOperations(t *testing.T) {
 	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": "t3code-thr-1", "text": "also the tests", "client_msg_id": "msg-1"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = nodeCall(t, n, "session.interrupt", map[string]any{"session_id": "t3code-thr-1"})
-	if err == nil || !strings.Contains(err.Error(), "T3 Code") {
-		t.Fatalf("interrupting a full-access thread: %v, want the refusal that points to T3 Code", err)
+	if _, err := nodeCall(t, n, "session.interrupt", map[string]any{"session_id": "t3code-thr-1"}); err != nil {
+		t.Fatalf("interrupting a full-access thread: %v", err) // with a full-access session of its own
 	}
 	if _, err := nodeCall(t, n, "session.interrupt", map[string]any{"session_id": "t3code-thr-2"}); err != nil {
 		t.Fatal(err)
@@ -1033,18 +1060,21 @@ func TestT3CodeBridgeSessionsAndOperations(t *testing.T) {
 	if len(f.sends) != 1 || f.sends[0] != "thr-1 also the tests" {
 		t.Errorf("sends = %q", f.sends)
 	}
-	if len(f.interrupts) != 1 || f.interrupts[0] != "thr-2" || len(f.archived) != 1 || f.archived[0] != "thr-2 archive" {
+	if !slices.Equal(f.interrupts, []string{"thr-1", "thr-2"}) || len(f.archived) != 1 || f.archived[0] != "thr-2 archive" {
 		t.Errorf("interrupts = %q archived = %q", f.interrupts, f.archived)
 	}
 	if len(f.starts) != 1 || f.starts[0] != "proj-2 Write the guide" { // the deepest project holding the folder
 		t.Errorf("starts = %q", f.starts)
+	}
+	if len(f.pairings) != 1 || !strings.HasPrefix(f.pairings[0], "Persona stop ") || !slices.Equal(f.fullCalls, []string{"t3_thread_interrupt thr-1"}) {
+		t.Errorf("pairings = %q, full-access calls = %q: want one sign-in, for stopping thr-1", f.pairings, f.fullCalls)
 	}
 	f.mu.Unlock()
 
 	n.runtimeHost.setT3CodeBridge(false)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.revoked) == 0 || f.revoked[0] != "sess-1" {
+	if !slices.Equal(f.revoked, []string{"sess-full-1", "sess-1"}) { // the stop's session, then the bridge's
 		t.Errorf("the bridge's session was not revoked when it stopped: %q", f.revoked)
 	}
 }
@@ -1415,9 +1445,9 @@ func (h *runtimeHub) askedCards() []proto.Interaction {
 	return append([]proto.Interaction{}, h.asked...)
 }
 
-// A thread that asks shows as Needs you while it waits, though its run keeps running in T3 Code. In a thread at
-// approval-required the question becomes a card, and its answer goes back to T3 Code; a full-access thread's question
-// gets no card, since T3 Code would refuse the bridge's answer.
+// A thread that asks shows as Needs you while it waits, though its run keeps running in T3 Code, and its question
+// becomes a card whose answer goes back to T3 Code: in a thread at approval-required with the bridge's own session, in
+// a full-access one with a full-access session signed in for that answer, as T3 Code refuses the bridge's there.
 func TestT3CodeQuestionsAreNeedsYouAndAnsweredFromACard(t *testing.T) {
 	f := newFakeT3Code(t)
 	f.threads = t3codeQuestionThreads()
@@ -1434,30 +1464,241 @@ func TestT3CodeQuestionsAreNeedsYouAndAnsweredFromACard(t *testing.T) {
 		m := listed(t, n)
 		return m["t3code-thr-1"].Status == proto.StatusBlocked && m["t3code-thr-3"].Status == proto.StatusBlocked
 	})
-	waitFor(t, "the approval-required thread's card", func() bool { return len(hub.askedCards()) > 0 })
+	waitFor(t, "both threads' cards", func() bool { return len(hub.askedCards()) == 2 })
+	// A message typed instead waits in T3 Code behind the turn that asks: the send says it only queued.
+	sent := func(sid string) map[string]any {
+		t.Helper()
+		raw, err := nodeCall(t, n, "session.send", map[string]any{"session_id": sid, "text": "use the new folder", "client_msg_id": "m-" + sid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		return m
+	}
+	if m := sent("t3code-thr-1"); m["ok"] != true || m["queued"] != true {
+		t.Fatalf("a message to a thread waiting on its question: %v, want it queued", m)
+	}
 	release <- struct{}{}
-	waitFor(t, "the answer in T3 Code", func() bool {
+	release <- struct{}{}
+	waitFor(t, "the answers in T3 Code", func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		return len(f.responds) > 0
+		return len(f.responds) == 2
 	})
-	waitFor(t, "the answered thread back at work", func() bool { return listed(t, n)["t3code-thr-3"].Status == proto.StatusWorking })
+	waitFor(t, "the answered threads back at work", func() bool {
+		m := listed(t, n)
+		return m["t3code-thr-1"].Status == proto.StatusWorking && m["t3code-thr-3"].Status == proto.StatusWorking
+	})
 
 	f.mu.Lock()
-	if want := `thr-3 req-1 {"q1":"new","q2":["Video","Audio"]}`; len(f.responds) != 1 || f.responds[0] != want {
+	slices.Sort(f.responds)
+	want := []string{`thr-1 req-full {"q1":"new","q2":["Video","Audio"]}`, `thr-3 req-1 {"q1":"new","q2":["Video","Audio"]}`}
+	if !slices.Equal(f.responds, want) {
 		t.Errorf("responds = %q, want %q", f.responds, want)
 	}
-	f.mu.Unlock()
-	cards := hub.askedCards()
-	if len(cards) != 1 {
-		t.Fatalf("cards = %+v, want only the approval-required thread's", cards)
+	if !slices.Equal(f.fullCalls, []string{"t3_pending_request respond thr-1"}) || len(f.pairings) != 1 || len(f.full) != 0 {
+		t.Errorf("full-access calls = %q, pairings = %q, sessions left = %d: want only thr-1's answer, signed in once and revoked",
+			f.fullCalls, f.pairings, len(f.full))
 	}
-	if c := cards[0]; c.ID != t3codeAskID("thr-3", "req-1") || c.SessionID != "t3code-thr-3" || c.Kind != proto.IxQuestion ||
+	f.threads[1]["status"] = "completed"
+	f.mu.Unlock()
+	if m := sent("t3code-thr-3"); m["ok"] != true || m["queued"] != nil {
+		t.Fatalf("a message to a thread at rest: %v, want it delivered", m)
+	}
+	cards := hub.askedCards()
+	slices.SortFunc(cards, func(a, b proto.Interaction) int { return strings.Compare(a.SessionID, b.SessionID) })
+	if c := cards[1]; c.ID != t3codeAskID("thr-3", "req-1") || c.SessionID != "t3code-thr-3" || c.Kind != proto.IxQuestion ||
 		len(c.Questions) != 2 || c.Questions[0].Header != "Folder" || c.Questions[0].Options[1].Description != "Everything you save" {
 		t.Fatalf("card = %+v", c)
 	}
+	if c := cards[0]; c.ID != t3codeAskID("thr-1", "req-full") || c.SessionID != "t3code-thr-1" || len(c.Questions) != 2 {
+		t.Fatalf("full-access thread's card = %+v", c)
+	}
+}
+
+// T3 Code takes an answer and a stop in a full-access thread only from a caller whose ceiling covers full access, and
+// refuses the bridge's own session (held to approval-required) both. So the card's answer and Stop each go with a
+// full-access session signed in for them and revoked after, while the threads are listed and read with the bridge's
+// own session: no sign-in for a refresh (#17893).
+func TestT3CodeFullAccessThreadAnsweredAndStoppedFromThePhone(t *testing.T) {
+	f := newFakeT3Code(t)
+	f.threads = t3codeQuestionThreads()[:1] // thr-1, full access
+	f.questions["thr-1"] = []string{"req-full"}
+	f.asked["req-full"] = t3codeFakeQuestions()
+
+	// The bridge's own session: T3 Code lists and reads the question for it, but refuses its answer and its stop.
+	own := newT3CodeMCP(f.srv.URL+"/mcp", f.token)
+	ctx := context.Background()
+	if err := own.initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var listedReqs struct {
+		RequestIDs []string `json:"requestIds"`
+	}
+	if err := own.call(ctx, "t3_pending_request", map[string]any{"action": "list", "threadId": "thr-1"}, &listedReqs); err != nil ||
+		!slices.Equal(listedReqs.RequestIDs, []string{"req-full"}) {
+		t.Fatalf("listing with the bridge's session: %v %q", err, listedReqs.RequestIDs)
+	}
+	err := own.call(ctx, "t3_pending_request", map[string]any{"action": "respond", "threadId": "thr-1", "requestId": "req-full",
+		"answers": map[string]any{"q1": "new"}}, nil)
+	if !t3codeEscalationDeniedForTest(err) {
+		t.Fatalf("answering with the bridge's session: %v, want runtime_mode_escalation_denied", err)
+	}
+	if err := own.call(ctx, "t3_thread_interrupt", map[string]any{"threadId": "thr-1", "stop": true}, nil); !t3codeEscalationDeniedForTest(err) {
+		t.Fatalf("stopping with the bridge's session: %v, want runtime_mode_escalation_denied", err)
+	}
+	own.close()
+
+	n, hub := startT3CodeQuestions(t, f, func(ix proto.Interaction) proto.Resolution {
+		return proto.Resolution{Answers: map[string]string{"Which folder should it scan?": "Default", "Which kinds?": "Audio"}}
+	})
+	waitFor(t, "the full-access thread's card", func() bool { return len(hub.askedCards()) == 1 })
+	if c := hub.askedCards()[0]; c.SessionID != "t3code-thr-1" || c.ID != t3codeAskID("thr-1", "req-full") {
+		t.Fatalf("card = %+v", c)
+	}
+	waitFor(t, "the answer in T3 Code", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.responds) == 1
+	})
+	waitFor(t, "the answered thread back at work", func() bool { return listed(t, n)["t3code-thr-1"].Status == proto.StatusWorking })
+	if _, err := nodeCall(t, n, "session.interrupt", map[string]any{"session_id": "t3code-thr-1"}); err != nil {
+		t.Fatalf("Stop on the full-access thread: %v", err)
+	}
+	f.mu.Lock()
+	seen := f.listCalls
+	f.mu.Unlock()
+	waitFor(t, "a few more refreshes", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.listCalls >= seen+5
+	})
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if want := `thr-1 req-full {"q1":"Default","q2":["Audio"]}`; len(f.responds) != 1 || f.responds[0] != want {
+		t.Errorf("responds = %q, want %q", f.responds, want)
+	}
+	if !slices.Equal(f.interrupts, []string{"thr-1"}) {
+		t.Errorf("interrupts = %q", f.interrupts)
+	}
+	if want := []string{"t3_pending_request respond thr-1", "t3_thread_interrupt thr-1"}; !slices.Equal(f.fullCalls, want) {
+		t.Errorf("full-access calls = %q, want %q: lists and reads go with the bridge's own session", f.fullCalls, want)
+	}
+	if len(f.pairings) != 2 || !strings.HasPrefix(f.pairings[0], "Persona answer ") || !strings.HasPrefix(f.pairings[1], "Persona stop ") {
+		t.Errorf("pairings = %q, want one sign-in for the answer and one for the stop", f.pairings)
+	}
+	if !slices.Contains(f.revoked, "sess-full-1") || !slices.Contains(f.revoked, "sess-full-2") || len(f.full) != 0 {
+		t.Errorf("revoked = %q, full-access sessions left = %d: want both revoked", f.revoked, len(f.full))
+	}
+}
+
+// t3codeEscalationDeniedForTest is T3 Code's refusal of a caller below the thread's mode (runtime_mode_escalation_denied).
+func t3codeEscalationDeniedForTest(err error) bool {
+	var te *t3codeToolError
+	return errors.As(err, &te) && te.Code == "runtime_mode_escalation_denied"
+}
+
+// An answer T3 Code does not take leaves the phone something: the question asks again on a new card, once; when that
+// answer fails too, the question is left to T3 Code, its thread Needs you, and no card comes back.
+func TestT3CodeFailedAnswerAsksAgainThenLeavesItToT3Code(t *testing.T) {
+	f := newFakeT3Code(t)
+	f.threads = t3codeQuestionThreads()[:1]
+	f.questions["thr-1"] = []string{"req-full"}
+	f.asked["req-full"] = t3codeFakeQuestions()
+	f.refuseRespond = 2
+	n, hub := startT3CodeQuestions(t, f, func(ix proto.Interaction) proto.Resolution {
+		return proto.Resolution{Answers: map[string]string{"Which folder should it scan?": "A new one"}}
+	})
+	waitFor(t, "the card asked again after the failed answer", func() bool { return len(hub.askedCards()) == 2 })
+	cards := hub.askedCards()
+	if cards[0].ID != t3codeAskID("thr-1", "req-full") || cards[1].ID == cards[0].ID || cards[1].SessionID != "t3code-thr-1" ||
+		len(cards[1].Questions) != 2 {
+		t.Fatalf("cards = %+v, want the question again on a card of a new id", cards)
+	}
+	waitFor(t, "the second answer tried", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.refuseRespond == 0
+	})
+	f.mu.Lock()
+	seen := f.listCalls
+	f.mu.Unlock()
+	waitFor(t, "a few more refreshes", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.listCalls >= seen+5
+	})
+	if got := len(hub.askedCards()); got != 2 {
+		t.Fatalf("%d cards, want none after the second failed answer", got)
+	}
 	if s := listed(t, n)["t3code-thr-1"]; s.Status != proto.StatusBlocked {
-		t.Fatalf("the full-access thread still waits on T3 Code: %+v", s)
+		t.Fatalf("thr-1 = %+v, want Needs you: its question is left to T3 Code", s)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.responds) != 0 || len(f.pairings) != 2 || len(f.full) != 0 {
+		t.Fatalf("responds = %q, pairings = %q, sessions left = %d", f.responds, f.pairings, len(f.full))
+	}
+}
+
+// A T3 Code that cannot sign in at full access (one without the sign-in for MCP clients) cannot take an answer in a
+// thread above the bridge's ceiling: the question is left to T3 Code, and for a while so are the next ones there, which
+// get no card nobody could answer. A thread at approval-required still gets its cards.
+func TestT3CodeFullAccessSignInFailingLeavesQuestionsToT3Code(t *testing.T) {
+	f := newFakeT3Code(t)
+	f.threads = t3codeQuestionThreads()[:1]
+	f.questions["thr-1"] = []string{"req-full"}
+	f.asked["req-full"], f.asked["req-full-2"], f.asked["req-1"] = t3codeFakeQuestions(), t3codeFakeQuestions(), t3codeFakeQuestions()
+	f.noPairing = true
+	n, hub := startT3CodeQuestions(t, f, func(ix proto.Interaction) proto.Resolution {
+		return proto.Resolution{Answers: map[string]string{"Which folder should it scan?": "A new one"}}
+	})
+	waitFor(t, "the card", func() bool { return len(hub.askedCards()) == 1 })
+	waitFor(t, "the sign-in tried", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.clients) == 1
+	})
+	f.mu.Lock()
+	seen := f.listCalls
+	f.mu.Unlock()
+	waitFor(t, "a few more refreshes", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.listCalls >= seen+3
+	})
+	f.mu.Lock()
+	f.threads = t3codeQuestionThreads()
+	f.questions["thr-1"] = []string{"req-full", "req-full-2"} // a new question in the full-access thread
+	f.questions["thr-3"] = []string{"req-1"}                  // and one at approval-required
+	f.mu.Unlock()
+	waitFor(t, "the approval-required thread's answer", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.responds) == 1
+	})
+	f.mu.Lock()
+	seen = f.listCalls
+	f.mu.Unlock()
+	waitFor(t, "a few more refreshes", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.listCalls >= seen+5
+	})
+	cards := hub.askedCards()
+	if len(cards) != 2 || cards[0].SessionID != "t3code-thr-1" || cards[1].SessionID != "t3code-thr-3" {
+		t.Fatalf("cards = %+v, want thr-1's first question and thr-3's, no more", cards)
+	}
+	if s := listed(t, n)["t3code-thr-1"]; s.Status != proto.StatusBlocked {
+		t.Fatalf("thr-1 = %+v, want Needs you", s)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.responds, []string{`thr-3 req-1 {"q1":"new"}`}) || len(f.fullCalls) != 0 || len(f.clients) != 1 {
+		t.Fatalf("responds = %q, full-access calls = %q, sign-ins = %d: want one sign-in tried, thr-3 answered",
+			f.responds, f.fullCalls, len(f.clients))
 	}
 }
 

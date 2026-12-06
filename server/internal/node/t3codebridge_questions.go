@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,17 +17,28 @@ import (
 // says it waits, with pendingRequestCount, which is how T3 Code's own command line tells. The bridge reads that count
 // for live threads, so such a thread shows as Needs you rather than as working.
 //
-// t3_pending_request lists, reads and answers a thread's questions (never its approvals). T3 Code takes an answer only
-// from a caller whose mode ceiling covers the thread's mode, and the session the bridge issues is held to
-// approval-required, so a question becomes a card on the phone only in a thread at that mode. A thread in a broader
-// mode (full access, T3 Code's default) shows as Needs you with its question in the chat, answered in T3 Code.
+// t3_pending_request lists, reads and answers a thread's questions (never its approvals), and each question becomes a
+// card on the phone. T3 Code lists and reads them for the bridge's own session in a thread of any mode, but takes an
+// answer (and t3_thread_interrupt, a stop) only from a caller whose mode ceiling covers the thread's mode. The session
+// the bridge issues is held to approval-required, so in a thread in a broader mode (full access, T3 Code's default,
+// auto, auto-accept-edits) the card's answer goes with a full-access session signed in for that answer and revoked
+// after it (withFullAccess, t3codebridge_pictures.go). An answer T3 Code did not take asks again on a new card, once;
+// after that, or when the full-access sign-in fails, the question is left to T3 Code: the thread stays Needs you with
+// its question in the chat.
 
 var (
 	// t3codePendingProbeMost is the most live threads one refresh reads for what they wait on.
 	t3codePendingProbeMost = 30
 	// t3codeAskRetry is the wait before asking again after a card could not be raised (no hub, a read that failed).
 	t3codeAskRetry = 5 * time.Second
+	// t3codeFullAccessRetry is how long, after a full-access sign-in failed, the questions of threads above the
+	// bridge's ceiling are left to T3 Code without a card, which no answer could leave.
+	t3codeFullAccessRetry = 10 * time.Minute
 )
+
+// t3codeAnswerTries is how many answers a question's cards take: an answer T3 Code did not take asks again on a new
+// card until then.
+const t3codeAnswerTries = 2
 
 // t3codeAsk is a card raised, or to raise, for a question a thread waits on.
 type t3codeAsk struct {
@@ -33,6 +46,7 @@ type t3codeAsk struct {
 	requestID string
 	cancel    context.CancelFunc
 	retryAt   time.Time
+	failed    int // answers T3 Code did not take: each asks again on a card of a new id (cardID)
 }
 
 // t3codeLive reports whether a thread's status is that of a run going on (one that may wait on the user).
@@ -44,9 +58,39 @@ func t3codeLive(status string) bool {
 	return false
 }
 
-// t3codeAnswerable reports whether T3 Code takes the bridge's answer to th's questions: only at approval-required,
-// the ceiling of the session the bridge issues.
-func t3codeAnswerable(th t3codeThreadListed) bool { return th.RuntimeMode == "approval-required" }
+// t3codeWithinCeiling reports whether T3 Code takes an answer or a stop in a thread in runtimeMode from the bridge's
+// own session: only at approval-required, that session's ceiling. An unknown mode counts as above it.
+func t3codeWithinCeiling(runtimeMode string) bool { return runtimeMode == "approval-required" }
+
+// t3codeEscalationDenied reports whether err is T3 Code refusing a caller whose mode ceiling is below the thread's.
+func t3codeEscalationDenied(err error) bool {
+	var te *t3codeToolError
+	return errors.As(err, &te) && strings.HasSuffix(te.Code, "_escalation_denied")
+}
+
+// actOnThread calls tool, which acts on the thread threadID, with the bridge's own session when T3 Code takes it from
+// that session: when the thread's mode, as last listed, is within its ceiling, and T3 Code does not refuse it as above
+// (the mode changed since). Otherwise it calls it with a full-access session signed in for it (what names it) and
+// revoked after; a sign-in that fails is a *t3codeSignInError. Reads never come here: the bridge's session reads a
+// thread of any mode.
+func (b *t3codeBridge) actOnThread(ctx context.Context, threadID, what, tool string, args map[string]any, out any) error {
+	b.mu.Lock()
+	mode := b.threads[threadID].RuntimeMode
+	b.mu.Unlock()
+	if t3codeWithinCeiling(mode) {
+		if err := b.mcp.call(ctx, tool, args, out); !t3codeEscalationDenied(err) {
+			return err
+		}
+	}
+	return b.withFullAccess(ctx, what, func(m *t3codeMCP) error { return m.call(ctx, tool, args, out) })
+}
+
+// fullAccessDown reports whether a full-access sign-in failed less than t3codeFullAccessRetry ago.
+func (b *t3codeBridge) fullAccessDown() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return time.Now().Before(b.fullAccessDownUntil)
+}
 
 // readPending reads how many approvals and questions each live thread waits on into its pending. A thread whose read
 // fails keeps pending nil, as does one past t3codePendingProbeMost.
@@ -72,9 +116,10 @@ func (b *t3codeBridge) readPending(ctx context.Context, threads []t3codeThreadLi
 	}
 }
 
-// syncQuestions raises a card for each question an answerable thread waits on and withdraws the cards of questions
-// that wait no more (answered in T3 Code, or the run ended). The cards of a live thread whose count could not be read,
-// or whose questions could not be listed, stay.
+// syncQuestions raises a card for each question a thread waits on and withdraws the cards of questions that wait no
+// more (answered in T3 Code, or the run ended). The cards of a live thread whose count could not be read, or whose
+// questions could not be listed, stay. While a full-access sign-in is down, a thread above the bridge's ceiling gets no
+// new card.
 func (b *t3codeBridge) syncQuestions(ctx context.Context, threads []t3codeThreadListed) {
 	waiting := map[string]bool{} // ask keys whose questions still wait
 	keep := map[string]bool{}    // threads whose cards stay as they are
@@ -85,9 +130,10 @@ func (b *t3codeBridge) syncQuestions(ctx context.Context, threads []t3codeThread
 			}
 			continue
 		}
-		if *th.pending == 0 || !t3codeAnswerable(th) {
+		if *th.pending == 0 {
 			continue
 		}
+		raise := t3codeWithinCeiling(th.RuntimeMode) || !b.fullAccessDown() // else no new card: none could be answered
 		var res struct {
 			RequestIDs []string `json:"requestIds"`
 		}
@@ -98,7 +144,9 @@ func (b *t3codeBridge) syncQuestions(ctx context.Context, threads []t3codeThread
 		for _, id := range res.RequestIDs {
 			if id = strings.TrimSpace(id); id != "" {
 				waiting[th.ThreadID+"/"+id] = true
-				b.askQuestion(ctx, th.ThreadID, id)
+				if raise {
+					b.askQuestion(ctx, th.ThreadID, id)
+				}
 			}
 		}
 	}
@@ -122,8 +170,18 @@ func t3codeAskID(threadID, requestID string) string {
 	return "t3code_" + hex.EncodeToString(sum[:8])
 }
 
+// cardID is the id of a's card: t3codeAskID, and after answers T3 Code did not take, an id of its own for each, since
+// the hub answers a card asked again under an id it has answered with that answer.
+func (a *t3codeAsk) cardID() string {
+	if a.failed == 0 {
+		return t3codeAskID(a.threadID, a.requestID)
+	}
+	return t3codeAskID(a.threadID, a.requestID+"#"+strconv.Itoa(a.failed))
+}
+
 // askQuestion raises the card of a question threadID waits on, unless it is up already, and answers the question in
-// T3 Code with what the phone answered. A card handed back to the computer leaves the question to T3 Code.
+// T3 Code with what the phone answered (answerQuestion). A card handed back to the computer leaves the question to T3
+// Code.
 func (b *t3codeBridge) askQuestion(ctx context.Context, threadID, requestID string) {
 	key := threadID + "/" + requestID
 	b.mu.Lock()
@@ -158,7 +216,6 @@ func (b *t3codeBridge) askQuestion(ctx context.Context, threadID, requestID stri
 	if ix == nil {
 		return // nothing a card can ask: left to T3 Code
 	}
-	ix.ID = t3codeAskID(threadID, requestID)
 	askCtx, cancel := context.WithCancel(ctx)
 	b.mu.Lock()
 	if b.asks[key] != a { // withdrawn meanwhile
@@ -166,6 +223,7 @@ func (b *t3codeBridge) askQuestion(ctx context.Context, threadID, requestID stri
 		cancel()
 		return
 	}
+	ix.ID = a.cardID()
 	a.cancel = cancel
 	b.mu.Unlock()
 	go func() {
@@ -189,14 +247,42 @@ func (b *t3codeBridge) askQuestion(ctx context.Context, threadID, requestID stri
 		if len(answers) == 0 {
 			return
 		}
-		err = b.mcp.call(ctx, "t3_pending_request", map[string]any{"action": "respond", "threadId": threadID,
-			"requestId": requestID, "answers": answers}, nil)
-		if err != nil {
-			b.logf("t3code bridge: answering a question of thread %s: %v", threadID, err)
-			return
-		}
-		b.wakeSoon()
+		b.answerQuestion(ctx, a, answers)
 	}()
+}
+
+// answerQuestion answers a's question in T3 Code (actOnThread: a thread above the bridge's ceiling with a full-access
+// session signed in for the answer). An answer T3 Code did not take asks again on a new card while a's cards have
+// answers left (t3codeAnswerTries); after that, or when the sign-in failed, the question is left to T3 Code, and after
+// a failed sign-in so are those of other threads above the ceiling for t3codeFullAccessRetry. Either way the thread
+// stays Needs you, its question in the chat.
+func (b *t3codeBridge) answerQuestion(ctx context.Context, a *t3codeAsk, answers map[string]any) {
+	err := b.actOnThread(ctx, a.threadID, "answer", "t3_pending_request", map[string]any{"action": "respond",
+		"threadId": a.threadID, "requestId": a.requestID, "answers": answers}, nil)
+	if err == nil {
+		b.wakeSoon()
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	var signIn *t3codeSignInError
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case errors.As(err, &signIn):
+		b.fullAccessDownUntil = time.Now().Add(t3codeFullAccessRetry)
+		b.logf("t3code bridge: answering a question of thread %s: %v (its questions are left to T3 Code)", a.threadID, err)
+	case a.failed+1 >= t3codeAnswerTries || t3codeEscalationDenied(err):
+		b.logf("t3code bridge: answering a question of thread %s: %v (left to T3 Code)", a.threadID, err)
+	default:
+		b.logf("t3code bridge: answering a question of thread %s: %v (asking again)", a.threadID, err)
+		if b.asks[a.threadID+"/"+a.requestID] == a {
+			a.failed++
+			a.cancel, a.retryAt = nil, time.Now()
+			b.wakeSoon()
+		}
+	}
 }
 
 // text is what a question asks: its question, else its header, else its id. A card's answers are keyed by it.
