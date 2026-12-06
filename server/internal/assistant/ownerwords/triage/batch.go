@@ -44,9 +44,11 @@ const (
 	modelMax   = 200 // owner_utterances' triage_model
 	// maxTokens is the room for one batch's answer (asked again with twice the room once when it is cut off).
 	maxTokens = 4096
-	// The ids a batch gives its lines and lanes: "m" and the line's id, "s" and a number.
+	// The ids a batch gives its lines, lanes and tasks: "m" and the line's id, "s" and a number, "t" and a number. A
+	// task's own id is 20 characters of hex the model miscopied (#24292); a short one it writes back as given.
 	lineIDPrefix = "m"
 	laneIDPrefix = "s"
+	taskIDPrefix = "t"
 )
 
 // The evidence rules of owner_utterances a batch tells apart (modapi.OwnerUtteranceRule).
@@ -133,6 +135,8 @@ type batch struct {
 	lines  map[string]db.OwnerUtteranceRow // by the id the model is shown
 	lanes  map[string][2]string            // lane id → machine, session
 	laneOf map[string]string               // machine \x00 session → lane id
+	tasks  map[string]string               // the id the model is shown → the task's own
+	taskOf map[string]string               // the task's own id → the id the model is shown
 }
 
 // newBatch reads what the model is shown about lines: the lines oldest first with their place, the turns around a
@@ -140,7 +144,7 @@ type batch struct {
 // sessions; the projects; and the owner's latest corrections.
 func newBatch(ctx context.Context, g ground, lines []db.OwnerUtteranceRow) (*batch, error) {
 	b := &batch{offer: &sortingadapt.Batch{}, lines: map[string]db.OwnerUtteranceRow{}, lanes: map[string][2]string{},
-		laneOf: map[string]string{}}
+		laneOf: map[string]string{}, tasks: map[string]string{}, taskOf: map[string]string{}}
 	b.in.Lines, b.in.Tasks, b.in.Projects, b.in.Lanes, b.in.Corrections =
 		[]prompts.OwnerWordsTriageLine{}, []prompts.OwnerWordsTriageTask{}, []string{}, []prompts.OwnerWordsTriageLane{},
 		[]prompts.OwnerWordsTriageCorrection{}
@@ -157,8 +161,10 @@ func newBatch(ctx context.Context, g ground, lines []db.OwnerUtteranceRow) (*bat
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range tasks {
-		task := prompts.OwnerWordsTriageTask{ID: t.ID, Title: textfmt.OneLine(t.Title),
+	for i, t := range tasks {
+		short := taskIDPrefix + strconv.Itoa(i+1)
+		b.tasks[short], b.taskOf[t.ID] = t.ID, short
+		task := prompts.OwnerWordsTriageTask{ID: short, Title: textfmt.OneLine(t.Title),
 			Notes: textfmt.Clip(strings.TrimSpace(t.Notes), notesMax), Project: t.Project}
 		for _, l := range latest {
 			if l.TaskID == t.ID {
@@ -169,7 +175,7 @@ func newBatch(ctx context.Context, g ground, lines []db.OwnerUtteranceRow) (*bat
 			task.Sessions = append(task.Sessions, prompts.OwnerWordsTriageSession{Title: textfmt.OneLine(s.Title), Directory: s.Dir})
 		}
 		b.in.Tasks = append(b.in.Tasks, task)
-		b.offer.Task(t.ID)
+		b.offer.Task(short)
 		if t.Project != "" && !slices.Contains(b.in.Projects, t.Project) {
 			b.in.Projects = append(b.in.Projects, t.Project)
 		}
@@ -229,8 +235,8 @@ func (b *batch) line(ctx context.Context, g ground, r db.OwnerUtteranceRow, hint
 		line.Lane = lane
 	}
 	for _, h := range hints {
-		if h.MachineID == r.MachineID && h.SessionID == r.SessionID && titles[h.TaskID] != "" {
-			line.SessionHint = &prompts.OwnerWordsTriageHint{Task: h.TaskID, Lines: h.Lines}
+		if short, ok := b.taskOf[h.TaskID]; ok && h.MachineID == r.MachineID && h.SessionID == r.SessionID && titles[h.TaskID] != "" {
+			line.SessionHint = &prompts.OwnerWordsTriageHint{Task: short, Lines: h.Lines}
 		}
 	}
 	return line
@@ -265,7 +271,7 @@ func (b *batch) write(ctx context.Context, g ground, j judge, sorted []sortingad
 			Reason: rec.Reason, Model: model, PromptVersion: PromptVersion, At: now}}
 		switch rec.Verdict {
 		case modapi.OwnerUtteranceVerdictTask:
-			task := rec.Task
+			task := b.tasks[rec.Task]
 			if rec.Opener != "" {
 				if task, ok = opened[rec.Opener]; !ok {
 					continue // its new task was not created: both stay pending

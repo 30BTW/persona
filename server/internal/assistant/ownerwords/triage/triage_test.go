@@ -91,6 +91,17 @@ func (m *fakeModel) calls() []shown {
 	return append([]shown(nil), m.shown...)
 }
 
+// taskShown is the id the batch shows the model for its open task titled title ("" for none): a short one of the
+// batch's own, not the task's (#24292).
+func taskShown(in prompts.OwnerWordsTriageInput, title string) string {
+	for _, t := range in.Tasks {
+		if t.Title == title {
+			return t.ID
+		}
+	}
+	return ""
+}
+
 // rows is an answer of the given rows: {"lines":[…]}.
 func rows(lines ...string) string { return `{"lines":[` + strings.Join(lines, ",") + `]}` }
 
@@ -159,7 +170,7 @@ const (
 func TestARoundSortsEachLineIntoTheWorkspace(t *testing.T) {
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
 		return rows(
-			`{"id":"`+in.Lines[0].ID+`","outcome":"attach","task":"todo_login","reason":"The login fix again."}`,
+			`{"id":"`+in.Lines[0].ID+`","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"The login fix again."}`,
 			`{"id":"`+in.Lines[1].ID+`","outcome":"new","title":"Write the release notes","project":"web","lane":"`+in.Lines[1].Lane+`","reason":"New work."}`,
 			`{"id":"`+in.Lines[2].ID+`","outcome":"attach","task":"new:`+in.Lines[1].ID+`","reason":"More of the notes."}`,
 			`{"id":"`+in.Lines[3].ID+`","outcome":"not_task","reason":"Thanks only."}`)
@@ -460,7 +471,7 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 	w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
 		var out []string
 		for _, l := range in.Lines {
-			out = append(out, `{"id":"`+l.ID+`","outcome":"attach","task":"todo_login","reason":"Same matter."}`)
+			out = append(out, `{"id":"`+l.ID+`","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"Same matter."}`)
 		}
 		return rows(out...)
 	})
@@ -503,7 +514,7 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 	if agentLine.Lane == "" || len(in.Lanes) != 1 || in.Lanes[0].ID != agentLine.Lane || in.Lanes[0].Directory != "/work/agent-1" {
 		t.Errorf("the Agent's line and lanes: %+v %+v", agentLine, in.Lanes)
 	}
-	if agentLine.SessionHint == nil || agentLine.SessionHint.Task != "todo_login" || agentLine.SessionHint.Lines != 1 {
+	if agentLine.SessionHint == nil || agentLine.SessionHint.Task != taskShown(in, "Fix the login page") || agentLine.SessionHint.Lines != 1 {
 		t.Errorf("the hint = %+v, want todo_login after one line", agentLine.SessionHint)
 	}
 	if convLine.Lane != "" || len(convLine.Before) != 1 || convLine.Before[0].Text != "The login page is fixed." ||
@@ -511,7 +522,7 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 		convLine.After[2].Role != "user" || len([]rune(convLine.After[2].Text)) > 301 {
 		t.Errorf("the conversation's line = %+v", convLine)
 	}
-	if len(in.Tasks) != 1 || in.Tasks[0].Project != "web" || len(in.Tasks[0].Latest) != 1 ||
+	if len(in.Tasks) != 1 || in.Tasks[0].ID != "t1" || in.Tasks[0].Project != "web" || len(in.Tasks[0].Latest) != 1 ||
 		in.Tasks[0].Latest[0] != "Look at the login redirect." || in.Tasks[0].Sessions[0].Directory != "/work/web" {
 		t.Errorf("tasks = %+v", in.Tasks)
 	}

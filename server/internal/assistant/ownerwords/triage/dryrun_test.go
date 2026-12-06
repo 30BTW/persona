@@ -56,7 +56,7 @@ func dryStore() *ownerwordstest.Store {
 // batches after; it writes nothing and prints the counts, the calls and what they spent, and one row a line.
 func TestDryRunSortsAWindowWritingNothing(t *testing.T) {
 	model, client := newModel(t, func(in prompts.OwnerWordsTriageInput) string {
-		return rows(`{"id":"m1","outcome":"attach","task":"todo_login","reason":"The login fix."}`,
+		return rows(`{"id":"m1","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"The login fix."}`,
 			`{"id":"m2","outcome":"new","title":"Write the release notes","project":"web","lane":"s1","reason":"New work."}`,
 			`{"id":"m3","outcome":"attach","task":"new:m2","reason":"More of the notes."}`,
 			`{"id":"m4","outcome":"unsure","reason":"Too short to tell."}`)
@@ -267,8 +267,8 @@ func boolInt(b bool) int {
 
 // A line whose answer did not hold keeps, in its row only, why and what the model wrote for it, for a hand check.
 func TestDryRunRowsKeepTheAnswerThatDidNotHold(t *testing.T) {
-	_, client := newModel(t, func(prompts.OwnerWordsTriageInput) string {
-		return rows(`{"id":"m1","outcome":"attach","task":"todo_login","reason":"The login fix.","confidence":"high"}`,
+	_, client := newModel(t, func(in prompts.OwnerWordsTriageInput) string {
+		return rows(`{"id":"m1","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","reason":"The login fix.","confidence":"high"}`,
 			`{"id":"m2","outcome":"later","reason":"Not now."}`,
 			`{"id":"m3","outcome":"unsure","reason":"Too short to tell."}`)
 	})
@@ -293,11 +293,11 @@ func TestDryRunRowsKeepTheAnswerThatDidNotHold(t *testing.T) {
 // A join to another line's new task is read in the two spellings a model wrote it on a real hub, besides the prompt's
 // "task":"new:m1": the line in a field of its own, and the line named in "task" without the prefix.
 func TestDryRunReadsAJoinHoweverItIsSpelled(t *testing.T) {
-	_, client := newModel(t, func(prompts.OwnerWordsTriageInput) string {
+	_, client := newModel(t, func(in prompts.OwnerWordsTriageInput) string {
 		return rows(`{"id":"m1","outcome":"new","title":"Write the release notes","reason":"New work."}`,
 			`{"id":"m2","outcome":"attach","new":"m1","reason":"More of the notes."}`,
 			`{"id":"m3","outcome":"attach","task":"m1","reason":"Still the notes."}`,
-			`{"id":"m4","outcome":"attach","task":"todo_login","new":"m1","reason":"The login fix."}`)
+			`{"id":"m4","outcome":"attach","task":"`+taskShown(in, "Fix the login page")+`","new":"m1","reason":"The login fix."}`)
 	})
 	var out bytes.Buffer
 	if err := triage.DryRun(t.Context(), dryStore(), client, i18n.En, windowLines(), &out, true, 1); err != nil {

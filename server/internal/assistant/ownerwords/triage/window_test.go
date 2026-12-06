@@ -117,10 +117,10 @@ func TestAWindowRunSortsOnlyItsWindowOldestFirst(t *testing.T) {
 		t.Errorf("the batches are not the window's lines oldest first")
 	}
 	opened := w.host.Created()
-	if len(opened) != 1 || len(calls[1].in.Tasks) != 1 || calls[1].in.Tasks[0].ID != opened[0].ID {
+	if len(opened) != 1 || len(calls[1].in.Tasks) != 1 || calls[1].in.Tasks[0].Title != opened[0].Title || calls[1].in.Tasks[0].ID != "t1" {
 		t.Fatalf("the second batch was not offered the task the first opened: %+v", calls[1].in.Tasks)
 	}
-	if h := calls[1].in.Lines[0].SessionHint; h == nil || h.Task != opened[0].ID || h.Lines != 1 {
+	if h := calls[1].in.Lines[0].SessionHint; h == nil || h.Task != calls[1].in.Tasks[0].ID || h.Lines != 1 {
 		t.Errorf("the second batch's hint = %+v, want the task its session's line of the day before opened", h)
 	}
 	if w.row(in[19]).Triage != "task:"+opened[0].ID || w.row(first).Triage != "new:"+opened[0].ID {
