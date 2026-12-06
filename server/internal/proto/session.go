@@ -644,6 +644,13 @@ const (
 	// CodeAgyColdStartTimeout: the Antigravity cold-start courtesy gate timed out before starting a worker (#21106).
 	// Nothing ran.
 	CodeAgyColdStartTimeout = "agy_cold_start_timeout"
+	// CodeAgyStartTimeout: a dispatched agy start had already opened its terminal tab and typed the start command, but
+	// herdr never reported the pane's Antigravity agent as registered within the bounded work-agent wait (#24107). This
+	// is a post-dispatch failure, unlike CodeAgyCompanionOffline (the explicit host=agy refusal before anything opens,
+	// "Nothing ran"): the tab and command exist and the companion may even be connected while the pane's agent still
+	// fails to come up. Data may carry last_error, the agy bridge's latest deterministic reason. The start is recorded
+	// as failed for task_retry or a launcher switch, and the same idempotency key replays the definitive reply.
+	CodeAgyStartTimeout = "agy_start_timeout"
 	// CodeAgyIncompatible: the installed Antigravity CLI failed Persona's compatibility probe (#16311, #21106).
 	// Nothing ran.
 	CodeAgyIncompatible = "agy_incompatible"

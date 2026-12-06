@@ -72,6 +72,21 @@ func (n *Node) agyRuntimeConnected() bool {
 	return runtimes.byRuntime(agyAgent) != nil
 }
 
+// agyBridgeLastError returns the agy companion bridge's latest startup reason (for example the embedded runtime
+// package was not built with go generate), "" when the node has no runtime host, the bridge has no recorded failure,
+// or a companion is currently connected (a stored earlier failure is then stale and must not be attributed to a later
+// registration timeout, #24107 review P2-1). A bounded start refusal appends the reason so the dispatching task shows
+// the real cause instead of a generic timeout (#24107).
+func (n *Node) agyBridgeLastError() string {
+	if n == nil || n.runtimeHost == nil {
+		return ""
+	}
+	if n.runtimeHost.agyConnected() {
+		return ""
+	}
+	return n.runtimeHost.agy.lastError()
+}
+
 // startRuntimeIn is startRuntime for a start in ctx: the start host's exclusive engine runtime for a name it offers,
 // else what a terminal host's start would go to.
 func (n *Node) startRuntimeIn(ctx context.Context, name string) (*runtimeConn, string) {

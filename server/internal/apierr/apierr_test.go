@@ -144,6 +144,24 @@ func TestPlainStartRefusalLocalization(t *testing.T) {
 	}
 }
 
+// TestAgyStartTimeoutSentence covers the post-dispatch agy timeout (#24107): with no bridge reason it uses the plain
+// sentence (which says a tab was opened and the command typed, not that nothing ran), and with last_error it uses the
+// reason template in every language so the deterministic diagnostic is rendered instead of being dropped.
+func TestAgyStartTimeoutSentence(t *testing.T) {
+	code := proto.CodeAgyStartTimeout
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		if got := Sentence(lang, code, nil); got != i18n.T(lang, "rpc-errors."+code) {
+			t.Fatalf("%s plain sentence = %q, want %q", lang, got, i18n.T(lang, "rpc-errors."+code))
+		}
+		reason := "this personad carries no Antigravity runtime package"
+		got := Sentence(lang, code, map[string]any{"last_error": reason})
+		want := i18n.T(lang, "rpc-errors."+code+"_reason", i18n.Args{"last_error": reason})
+		if got != want || !strings.Contains(got, reason) {
+			t.Fatalf("%s reason sentence = %q, want %q", lang, got, want)
+		}
+	}
+}
+
 // A Stop that found the turn already over (#10828) is said in the request's language, not the node's.
 func TestTurnOverBackgroundLocalization(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {

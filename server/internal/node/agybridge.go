@@ -61,6 +61,34 @@ type agyBridge struct {
 	// (restoreAgyCompanion). Both only while the bridge runs.
 	expected string
 	adopted  chan *agyCompanion
+	// lastErr is the bridge loop's latest startup/supervision failure (e.g. the embedded Antigravity runtime package
+	// was not built with go generate). It is guarded by mu and surfaced on a bounded start refusal so the dispatching
+	// task shows the real reason instead of hanging (#24107). Cleared once a companion is connected.
+	lastErr string
+}
+
+// setLastError records the bridge's latest failure; a nil error clears it.
+func (b *agyBridge) setLastError(err error) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		b.lastErr = err.Error()
+	} else {
+		b.lastErr = ""
+	}
+}
+
+// lastError returns the bridge's latest recorded failure reason.
+func (b *agyBridge) lastError() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lastErr
 }
 
 // agyChannelSpec carries per-session / per-probe channel routing and credentials to the Antigravity companion over
@@ -393,6 +421,9 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 		}
 		agyBin := findAgyExecutable()
 		if agyBin == "" || rh.agyConnected() {
+			if rh.agyConnected() {
+				rh.agy.setLastError(nil)
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -407,6 +438,7 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 			return
 		}
 		if yielded {
+			rh.agy.setLastError(nil)
 			wait = agyBridgeRestartMin
 			continue
 		}
@@ -414,6 +446,7 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 			wait = agyBridgeRestartMin
 		}
 		if err != nil {
+			rh.agy.setLastError(err)
 			if strings.Contains(err.Error(), "Node.js") {
 				if !loggedMissingJS {
 					loggedMissingJS = true

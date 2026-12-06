@@ -25,6 +25,9 @@ func TestAgyCodedStartRefusalsSurfaceLocalizedCardsWithoutAutoRetry(t *testing.T
 		{proto.CodeAgyPoolFull, true},
 		{proto.CodeAgyUpgrading, true},
 		{proto.CodeAgyColdStartTimeout, true},
+		// A post-dispatch registration timeout is a launcher/runtime failure (health record and launcher switch),
+		// not a pre-run request refusal; it still fails the card without auto-retry via the coded-error rule.
+		{proto.CodeAgyStartTimeout, false},
 		{proto.CodeAgyIncompatible, false},
 	}
 	for _, tc := range cases {

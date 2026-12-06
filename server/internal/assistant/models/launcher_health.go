@@ -1140,6 +1140,10 @@ func isNativeNotLoggedIn(cleanErr, kind, code string, explicit bool) bool {
 var codedLauncherErrorKinds = map[string]string{
 	proto.CodeCodexNotLoggedIn:  ErrKindAuth, // Codex opened on its sign-in screen (node/codex_start.go)
 	proto.CodeClaudeNotLoggedIn: ErrKindAuth, // Claude's pre-start auth probe authoritatively reported signed out (node/claude_start_signin.go)
+	// The bounded agy work-agent wait expired after the tab and command were dispatched and the agent never
+	// registered (#24107): the agy launcher/runtime failed on this computer (e.g. its embedded runtime package is
+	// missing), a launcher-specific timeout rather than a pre-run request refusal.
+	proto.CodeAgyStartTimeout: ErrKindTimeout,
 }
 
 // CodedLauncherErrorKind is the class err's code names (codedLauncherErrorKinds), "" when it names none: its words

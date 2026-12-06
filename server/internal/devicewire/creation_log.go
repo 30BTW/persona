@@ -68,6 +68,7 @@ var creationFailureReasons = map[string]bool{
 	"agy_pool_full":             true,
 	"agy_upgrading":             true,
 	"agy_cold_start_timeout":    true,
+	"agy_start_timeout":         true,
 	"agy_incompatible":          true,
 	"agy_companion_offline":     true,
 	"rpc_timeout":               true,

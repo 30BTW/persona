@@ -215,8 +215,9 @@ func (e *workspaceExecutor) rejectLaunch(id string, closed bool) error {
 // should reach the hub card intact instead of being replaced with generic engine_start_failed (#21106).
 func isPreservedStartRefusal(err error) bool {
 	switch rpcCode(err) {
-	case proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout, proto.CodeAgyIncompatible,
-		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive:
+	case proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout,
+		proto.CodeAgyStartTimeout, proto.CodeAgyIncompatible, proto.CodeWorkspaceStartInFlight,
+		proto.CodeWorkspaceSessionActive:
 		return true
 	default:
 		return false

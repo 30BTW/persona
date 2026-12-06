@@ -283,9 +283,17 @@ func (n *Node) finishStartRequest(path string, result any, startErr *error) erro
 		var coded *rpc.Error
 		if errors.As(*startErr, &coded) {
 			switch coded.Code {
-			case proto.CodeStartGoalUnsupported, proto.CodeCodexEffortTerminal, proto.CodeAgyCompanionOffline, "ultracode_unsupported":
+			case proto.CodeStartGoalUnsupported, proto.CodeCodexEffortTerminal, "ultracode_unsupported":
 				// These refusals precede dispatch. The manager can adjust the
 				// unsupported option and send the same start again.
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				return workspaceSyncDir(filepath.Dir(path))
+			case proto.CodeAgyCompanionOffline:
+				// The explicit host=agy refusal happens before any tab is opened and deletes the receipt so the
+				// manager can adjust and resend. The post-dispatch registration timeout (#24107) uses its own
+				// agy_start_timeout code, which is not in this delete list and is therefore recorded for same-key replay.
 				if err := os.Remove(path); err != nil {
 					return err
 				}

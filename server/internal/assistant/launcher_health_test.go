@@ -1368,3 +1368,41 @@ func TestCodexSignInStartCountsAsAuth(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+// An agy start whose bounded registration wait expired after the tab was opened and the command typed (#24107) is a
+// failure of that launcher/runtime on the computer (the embedded Antigravity runtime package may be missing), not a
+// pre-run request refusal: the code names a timeout for launcher health, the start is recorded against the launcher
+// health, and another launcher on the same computer stays a retry suggestion. The task keeps the agy_start_timeout
+// code for the hub to word in the user's language.
+func TestAgyStartTimeoutCountsAsLauncherTimeout(t *testing.T) {
+	s, f := launcherHealthHubOn(t, newStorelessService)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		release := make(chan struct{})
+		f.onCheck = func(*fakeHub) { <-release } // the start's record, before the check it calls for replaces it
+		err := fmt.Errorf("session.start: %w", &rpc.Error{Code: proto.CodeAgyStartTimeout,
+			Message: "Antigravity opened a terminal tab on this computer and the start command was typed, but its agent did not register in time, so the start failed. Check the Antigravity runtime in that terminal, then try again.\nthis personad carries no Antigravity runtime package (built without go generate ./internal/runtimepkg)"})
+		if models.StartStalled(err) || models.StartRefused(err) {
+			t.Fatalf("agy start timeout must be a launcher/runtime failure, not a stalled or pre-run refusal: stalled=%v refused=%v", models.StartStalled(err), models.StartRefused(err))
+		}
+		if kind := models.CodedLauncherErrorKind(err); kind != models.ErrKindTimeout {
+			t.Fatalf("CodedLauncherErrorKind = %q, want %q", kind, models.ErrKindTimeout)
+		}
+		if !launcherSpecificFailure(err) {
+			t.Fatal("agy start timeout must count as a launcher-specific failure so another launcher is suggested")
+		}
+		if code, _ := models.CodedStartRefusal(err); code != proto.CodeAgyStartTimeout {
+			t.Fatalf("task code %q, want %q", code, proto.CodeAgyStartTimeout)
+		}
+		s.models().RecordStartFailure(ctx, "l4", "work", err)
+		synctest.Wait()
+		if r := healthState(s, "l4", "work"); r.Kind != models.ErrKindTimeout {
+			t.Fatalf("recorded kind = %q, want %q (full %+v)", r.Kind, models.ErrKindTimeout, r)
+		}
+		if r := healthState(s, "l4", "work"); r.Source != models.HealthSourceStart || r.State == models.HealthOK {
+			t.Fatalf("recorded source/state = %v/%v", r.Source, r.State)
+		}
+		close(release)
+		synctest.Wait()
+	})
+}
