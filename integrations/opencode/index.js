@@ -32,10 +32,18 @@ function config() {
   }
 }
 
+const moduleMarker = Symbol('persona-opencode-host')
+
 /** One host per server process: every location's plugin registers with it. */
 function host() {
   const slot = (globalThis.__personaOpencode ??= {})
-  if (slot.host) return slot.host // it connects again by itself when a location registers after all went away
+  if (slot.host && slot.marker === moduleMarker) return slot.host // it connects again by itself when a location registers after all went away
+  if (slot.host) {
+    try {
+      slot.host.stop?.()
+    } catch {}
+    slot.host = undefined
+  }
   const c = config()
   const configuredModel = typeof c.model === 'string' && c.model.trim()
     ? c.model.trim()
@@ -54,6 +62,7 @@ function host() {
     model: configuredModel || undefined,
     instance: `opencode-${process.pid}`,
   })
+  slot.marker = moduleMarker
   return slot.host
 }
 

@@ -238,7 +238,9 @@ func TestDistBudget(t *testing.T) {
 	// raise the budget to the measured size rather than weakening the gate (#24179).
 	// Hydrating OpenCode 2.4+ assistant message parts from `session_part` (opencode/lib/map.js, opencode.js,
 	// companion.js; #24280) adds 1,177 B (419,161 B -> 420,338 B).
-	const budget = 420_338
+	// Replacing stale globalThis.__personaOpencode.host across plugin module hot-reloads (opencode/index.js; #24300)
+	// adds 65 B (420,338 B -> 420,403 B).
+	const budget = 420_403
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
