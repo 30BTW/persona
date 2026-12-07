@@ -780,12 +780,16 @@ export function placeholderLocalNames(code: string): string {
     ts.forEachChild(node, visit);
   };
   visit(source);
-  let out = code;
-  for (let i = replacements.length - 1; i >= 0; i--) {
-    const r = replacements[i];
-    out = out.slice(0, r.start) + LOCAL_NAME_PLACEHOLDER + out.slice(r.end);
+  // One forward pass (the visit finds them in source order): splicing the whole file once per name took minutes on
+  // one large chunk (#24981).
+  const parts: string[] = [];
+  let at = 0;
+  for (const r of replacements) {
+    parts.push(code.slice(at, r.start), LOCAL_NAME_PLACEHOLDER);
+    at = r.end;
   }
-  return out;
+  parts.push(code.slice(at));
+  return parts.join("");
 }
 
 /** The hashes in the build's file names (`names`); a name without one (sw.js, index.html) has none. */
