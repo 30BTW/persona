@@ -274,6 +274,7 @@ internal data class AssistantSettingsUiState(
     val places: PlacesState = PlacesState(),
     val skills: SkillsState = SkillsState(),
     val modelLedBundle: ModelLedBundleUiState = ModelLedBundleUiState(),
+    val pendingAutonomousConfirmation: Boolean = false,
     val followPhone: Boolean = true,
     val taskTrust: TaskTrustState = TaskTrustState(),
     val directionNotes: DirectionNotesState = DirectionNotesState(),
@@ -529,26 +530,38 @@ internal class AssistantSettingsState(
         if (!ok) set { copy(config = this.config?.copy(mainSupervisesOwnTasks = !on)) }
     }
 
-    /** Task orchestration policy (#18766): confirmed by hub echo. */
-    suspend fun setOrchestrationPolicy(policy: OrchestrationPolicy) {
+    /** Task orchestration policy (#18766): confirmed by hub echo. Autonomous always requires explicit confirmation. */
+    suspend fun setOrchestrationPolicy(policy: OrchestrationPolicy, confirmAutonomous: Boolean = false) {
         val config = state.value.config ?: return
         val current = config.effectiveOrchestrationPolicy ?: return
         if (state.value.busy || current == policy || policy !in OrchestrationPolicy.OPTIONS) return
+        if (policy == OrchestrationPolicy.Autonomous && !confirmAutonomous) return
+        val update = if (policy == OrchestrationPolicy.Autonomous) {
+            AssistantConfigUpdate(orchestrationPolicy = policy, confirmAutonomous = true)
+        } else {
+            AssistantConfigUpdate(orchestrationPolicy = policy)
+        }
         confirmConfigUpdate(
-            AssistantConfigUpdate(orchestrationPolicy = policy),
+            update,
             SettingsText(R.string.assistant_settings_orchestration_policy_unconfirmed),
         ) { it.effectiveOrchestrationPolicy == policy }
     }
 
     /**
-     * Picks an orchestration policy from the settings UI. Switching into Model-led first previews the
-     * recommended companion bundle; older hubs (404 -> null) or already-satisfied hubs switch directly.
+     * Picks an orchestration policy from the settings UI:
+     * - Switching into Autonomous opens an explicit confirmation dialog first (never writes immediately).
+     * - Upgrading into Model-led (Balanced) previews the recommended companion bundle first.
+     * - Stepping down from Autonomous to Model-led or Guided saves immediately in one tap.
      */
     suspend fun chooseOrchestrationPolicy(policy: OrchestrationPolicy) {
         val config = state.value.config ?: return
         val current = config.effectiveOrchestrationPolicy ?: return
         if (state.value.busy || state.value.modelLedBundle.loading || current == policy || policy !in OrchestrationPolicy.OPTIONS) return
-        if (policy != OrchestrationPolicy.ModelLed) {
+        if (policy == OrchestrationPolicy.Autonomous) {
+            set { copy(pendingAutonomousConfirmation = true, notice = null) }
+            return
+        }
+        if (policy != OrchestrationPolicy.ModelLed || current == OrchestrationPolicy.Autonomous) {
             setOrchestrationPolicy(policy)
             return
         }
@@ -576,6 +589,17 @@ internal class AssistantSettingsState(
         }
         set { copy(busy = false, modelLedBundle = ModelLedBundleUiState()) }
         setOrchestrationPolicy(policy)
+    }
+
+    fun cancelAutonomousConfirmation() {
+        if (state.value.busy) return
+        set { copy(pendingAutonomousConfirmation = false) }
+    }
+
+    suspend fun confirmAutonomousPolicy() {
+        if (!state.value.pendingAutonomousConfirmation || state.value.busy) return
+        set { copy(pendingAutonomousConfirmation = false) }
+        setOrchestrationPolicy(OrchestrationPolicy.Autonomous, confirmAutonomous = true)
     }
 
     /** Opens the recommended companion bundle while already in Model-led mode. */

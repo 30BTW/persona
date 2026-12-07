@@ -47,6 +47,9 @@ class AssistantSettingsManagerTest {
         override suspend fun config() = values.getValue(owner)
         override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig {
             val previous = values.getValue(owner)
+            if (update.orchestrationPolicy == persona.core.contracts.api.OrchestrationPolicy.Autonomous) {
+                require(update.confirmAutonomous == true) { "confirm_autonomous required" }
+            }
             return previous.copy(
                 defaultPermissionMode = update.defaultPermissionMode ?: previous.defaultPermissionMode,
                 timezone = update.timezone ?: previous.timezone,

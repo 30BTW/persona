@@ -46,6 +46,7 @@ import {
 } from "../../lib/model-led-bundle";
 import { captureTaskTrustScope, emitTaskTrust, taskTrustLedger } from "../../lib/task-trust";
 import { ModelLedBundleEntryRow } from "./ModelLedBundleEntry";
+import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "./OrchestrationPolicyControl";
 
 const ModelLedBundleDialog = lazyPage(() => import("./ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
@@ -158,7 +159,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   supervision_dedup_window_minutes?: number;
   /** Three-tier PR/Issue delivery closeout gate (#12034): "off", "merged" (default), or "live"; unset from a hub before it. */
   delivery_gate?: string;
-  /** Task orchestration policy: "guided" (default) or "model_led"; unset from a hub before it. */
+  /** Task orchestration policy: "guided" (default), "model_led", or "autonomous"; unset from a hub before it. */
   orchestration_policy?: string;
   autopull_idle_directions?: boolean;
   /** Days a closed session stays listed before it archives itself (#3618, docs/assistant/todos.md "Closed sessions
@@ -211,8 +212,6 @@ const reminderWords = (m: number) =>
 const MEETING_ROLES = ["off", "listener", "participant"] as const;
 /** `delivery_gate`'s values, in the picker's order. */
 const DELIVERY_GATES = ["off", "merged", "live"] as const;
-/** `orchestration_policy`'s values, in the picker's order. */
-const ORCHESTRATION_POLICIES = ["guided", "model_led"] as const;
 /** `auto_supervision_mode`'s values, in the picker's order; a hub that has only the older switch offers the first and last. */
 const SUPERVISION_MODES = ["all", "outcomes", "off"] as const;
 const LEGACY_SUPERVISION_MODES = ["all", "off"] as const;
@@ -404,21 +403,30 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   const [bundlePreview, setBundlePreview] = useState<ModelLedBundlePreview | null>(null);
   const [bundleOpen, setBundleOpen] = useState(false);
   const [bundleLoading, setBundleLoading] = useState(false);
+  const [autonomousConfirmOpen, setAutonomousConfirmOpen] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  const saveOrchestrationPolicyDirectly = async (policy: string) => {
-    const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { orchestration_policy: policy } });
+  const saveOrchestrationPolicyDirectly = async (policy: string, confirmAutonomous?: boolean) => {
+    const payload = confirmAutonomous
+      ? { orchestration_policy: policy, confirm_autonomous: true }
+      : { orchestration_policy: policy };
+    const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: payload });
     if (!mountedRef.current) return;
     if (r.manager !== manager || r.orchestration_policy !== policy) throw new Error(t("settings-assistantsettings.orchestration_policy_unconfirmed"));
     setInfo((i) => i ? { ...i, orchestration_policy: r.orchestration_policy } : i);
   };
-  const setOrchestrationPolicy = async (policy: string) => {
+  const setOrchestrationPolicy = async (policy: OrchestrationPolicy) => {
+    if (orchestrationBusy || policy === info?.orchestration_policy) return;
+    if (policy === "autonomous") {
+      setAutonomousConfirmOpen(true);
+      return;
+    }
     setOrchestrationBusy(true);
     try {
-      if (policy === "model_led" && info?.orchestration_policy !== "model_led") {
+      if (policy === "model_led" && info?.orchestration_policy !== "model_led" && info?.orchestration_policy !== "autonomous") {
         const preview = await fetchModelLedBundlePreview(manager);
         if (!mountedRef.current) return;
         if (preview && preview.manager === manager && hasPendingBundleItems(preview)) {
@@ -431,6 +439,20 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     } catch (e) {
       if (mountedRef.current) toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally { if (mountedRef.current) setOrchestrationBusy(false); }
+  };
+  const confirmAutonomousPolicy = async () => {
+    if (orchestrationBusy) return;
+    setOrchestrationBusy(true);
+    try {
+      await saveOrchestrationPolicyDirectly("autonomous", true);
+    } catch (e) {
+      if (mountedRef.current) toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      if (mountedRef.current) {
+        setOrchestrationBusy(false);
+        setAutonomousConfirmOpen(false);
+      }
+    }
   };
   const openModelLedBundle = async () => {
     if (bundleLoading || orchestrationBusy || info?.manager !== manager) return;
@@ -1258,15 +1280,11 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                 </Row>
               )}
               {typeof info.orchestration_policy === "string" && (
-                <Row label={t("settings-assistantsettings.orchestration_policy")} hint={t("settings-assistantsettings.orchestration_policy_hint")} wrapHint stackOnNarrow anchor="orchestration-policy">
-                  <select aria-label={t("settings-assistantsettings.orchestration_policy")} value={info.orchestration_policy}
-                    disabled={info.manager !== manager || orchestrationBusy}
-                    className={settingsFieldClass}
-                    onChange={(e) => void setOrchestrationPolicy(e.target.value)}>
-                    {!(ORCHESTRATION_POLICIES as readonly string[]).includes(info.orchestration_policy) && <option value={info.orchestration_policy} disabled>{info.orchestration_policy}</option>}
-                    {ORCHESTRATION_POLICIES.map((policy) => <option key={policy} value={policy}>{t(`settings-assistantsettings.orchestration_policy_${policy}`)}</option>)}
-                  </select>
-                </Row>
+                <OrchestrationPolicyRow
+                  value={info.orchestration_policy}
+                  disabled={info.manager !== manager || orchestrationBusy}
+                  onSelect={(policy) => void setOrchestrationPolicy(policy)}
+                />
               )}
               <ModelLedBundleEntryRow
                 info={info}
@@ -1597,6 +1615,12 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
           onChanged={() => void loadMemory()}
         />
       )}
+      <AutonomousConfirmDialog
+        open={autonomousConfirmOpen}
+        busy={orchestrationBusy}
+        onCancel={() => setAutonomousConfirmOpen(false)}
+        onConfirm={() => void confirmAutonomousPolicy()}
+      />
       {bundleOpen && bundlePreview && (
         <Suspense fallback={null}>
           <ModelLedBundleDialog

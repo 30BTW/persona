@@ -257,9 +257,8 @@ class AssistantModelLedBundleTest {
         rule.waitForIdle()
 
         // Switch Guided -> Model-led opens the one-stop bundle sheet.
-        rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Model-led").performClick()
+        rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo()
+        rule.onNodeWithText("Balanced").performClick()
         rule.waitForIdle()
 
         rule.onNodeWithTag("assistant-model-led-bundle-sheet").assertIsDisplayed()
@@ -322,9 +321,8 @@ class AssistantModelLedBundleTest {
         AssistantManagerChoice.choose("hub", null, "assistant")
         rule.waitForIdle()
 
-        rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Model-led").performClick()
+        rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo()
+        rule.onNodeWithText("Balanced").performClick()
         rule.waitForIdle()
 
         rule.onNodeWithText("No additional bound project folders need to be trusted.").assertIsDisplayed()

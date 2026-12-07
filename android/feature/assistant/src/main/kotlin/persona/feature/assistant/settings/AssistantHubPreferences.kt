@@ -1,16 +1,22 @@
 package persona.feature.assistant.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -19,12 +25,17 @@ import persona.core.contracts.api.AutoSupervisionMode
 import persona.core.contracts.api.OrchestrationPolicy
 import persona.core.contracts.api.StandingMemoryBytes
 import persona.core.designsystem.GroupPosition
+import persona.core.designsystem.JButton
+import persona.core.designsystem.JCard
+import persona.core.designsystem.JDialog
 import persona.core.designsystem.JGroupItem
 import persona.core.designsystem.JRadio
 import persona.core.designsystem.JRow
-import persona.core.designsystem.JButton
+import persona.core.designsystem.JSegment
+import persona.core.designsystem.JSegmented
 import persona.core.designsystem.JSheet
 import persona.core.designsystem.JTextField
+import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
 import persona.feature.assistant.R
@@ -33,7 +44,16 @@ import persona.feature.assistant.R
 internal fun orchestrationPolicyLabel(policy: OrchestrationPolicy): String = when (policy) {
     OrchestrationPolicy.Guided -> stringResource(R.string.assistant_settings_orchestration_policy_guided)
     OrchestrationPolicy.ModelLed -> stringResource(R.string.assistant_settings_orchestration_policy_model_led)
+    OrchestrationPolicy.Autonomous -> stringResource(R.string.assistant_settings_orchestration_policy_autonomous)
     is OrchestrationPolicy.Unknown -> policy.wire
+}
+
+@Composable
+internal fun orchestrationPolicyDescription(policy: OrchestrationPolicy): String = when (policy) {
+    OrchestrationPolicy.Guided -> stringResource(R.string.assistant_settings_orchestration_policy_desc_guided)
+    OrchestrationPolicy.ModelLed -> stringResource(R.string.assistant_settings_orchestration_policy_desc_model_led)
+    OrchestrationPolicy.Autonomous -> stringResource(R.string.assistant_settings_orchestration_policy_desc_autonomous)
+    is OrchestrationPolicy.Unknown -> stringResource(R.string.assistant_settings_orchestration_policy_caption)
 }
 
 @Composable
@@ -106,45 +126,73 @@ internal fun AssistantFollowUpBehaviorRow(
 }
 
 /**
- * Task orchestration policy picker (#18766): Guided (default) / Model-led, shown only when the hub reports
- * `orchestration_policy`. Unknown future values stay visible without coercion.
+ * Three-tier task orchestration policy segmented control (Conservative / Balanced / Autonomous),
+ * rendered natively across Glass, Brief, and Board via [JSegmented] inside a [JCard].
+ * Shown only when the hub reports `orchestration_policy`; unknown future values stay visible without coercion.
  */
 @Composable
-internal fun AssistantOrchestrationPolicyRow(
+internal fun AssistantOrchestrationPolicyCard(
     policy: OrchestrationPolicy,
     enabled: Boolean,
     onPick: (OrchestrationPolicy) -> Unit,
 ) {
-    var choosing by remember { mutableStateOf(false) }
-    val title = stringResource(R.string.assistant_settings_orchestration_policy)
-    JRow(
-        title = title,
-        modifier = Modifier.testTag("assistant-orchestration-policy"),
-        leadingIcon = PersonaIcons.todo,
-        value = orchestrationPolicyLabel(policy),
-        enabled = enabled,
-        onClick = { choosing = true },
-    )
-    if (choosing && enabled) {
-        val options = OrchestrationPolicy.OPTIONS
-        val items = if (policy in options) options else listOf(policy) + options
-        JSheet(onDismiss = { choosing = false }, title = title) {
-            LazyColumn {
-                itemsIndexed(items, key = { _, it -> it.wire }) { index, option ->
-                    val pickable = option in options
-                    JGroupItem(GroupPosition.of(index, items.size)) {
-                        JRow(
-                            title = orchestrationPolicyLabel(option),
-                            leading = { JRadio(policy == option, null, enabled = pickable) },
-                            chevron = false,
-                            enabled = pickable,
-                            onClick = if (pickable) ({ choosing = false; onPick(option) }) else null,
-                        )
-                    }
-                }
+    val options = OrchestrationPolicy.OPTIONS
+    val selected = options.indexOf(policy)
+    JCard(Modifier.testTag("assistant-orchestration-policy")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.assistant_settings_orchestration_policy),
+                style = PersonaTheme.type.label,
+                color = PersonaTheme.palette.ink,
+            )
+            if (policy is OrchestrationPolicy.Unknown) {
+                Text(
+                    policy.wire,
+                    style = PersonaTheme.type.caption,
+                    color = PersonaTheme.palette.ink3,
+                )
             }
         }
+        Spacer(Modifier.height(Tokens.Space.s))
+        JSegmented(
+            options = options.map { JSegment(orchestrationPolicyLabel(it)) },
+            selected = selected,
+            onSelect = { index ->
+                if (enabled) {
+                    options.getOrNull(index)?.let(onPick)
+                }
+            },
+            compact = true,
+        )
+        Spacer(Modifier.height(Tokens.Space.s))
+        Text(
+            orchestrationPolicyDescription(policy),
+            style = PersonaTheme.type.caption,
+            color = PersonaTheme.palette.ink2,
+        )
     }
+}
+
+/** Explicit confirmation dialog required before escalating to Full Autonomy (`autonomous`). */
+@Composable
+internal fun AssistantAutonomousConfirmDialog(
+    busy: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    JDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.assistant_settings_autonomous_confirm_title),
+        text = stringResource(R.string.assistant_settings_autonomous_confirm_body),
+        confirm = stringResource(R.string.assistant_settings_autonomous_confirm_action) to onConfirm,
+        dismiss = stringResource(R.string.assistant_settings_cancel) to onDismiss,
+        confirmEnabled = !busy,
+        confirmLoading = busy,
+    )
 }
 
 /**

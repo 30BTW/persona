@@ -31,6 +31,7 @@ import {
 } from "../../lib/model-led-bundle";
 import { captureTaskTrustScope, emitTaskTrust, taskTrustLedger } from "../../lib/task-trust";
 import { ModelLedBundleEntryRow } from "../settings/ModelLedBundleEntry";
+import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "../settings/OrchestrationPolicyControl";
 
 const ModelLedBundleDialog = lazyPage(() => import("../settings/ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
@@ -81,7 +82,6 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile {
 const MAX_ARCHIVE_DAYS = 3650;
 const MAX_IDLE_HOURS = 8760;
 const DELIVERY_GATES = ["off", "merged", "live"] as const;
-const ORCHESTRATION_POLICIES = ["guided", "model_led"] as const;
 const SUPERVISION_MODES = ["all", "outcomes", "off"] as const;
 const LEGACY_SUPERVISION_MODES = ["all", "off"] as const;
 const AGENT_CARD_SUPERVISION_SCOPES = ["main_only", "supervised", "all", "off"] as const;
@@ -266,15 +266,20 @@ function AutomationPageInner({
   const [bundlePreview, setBundlePreview] = useState<ModelLedBundlePreview | null>(null);
   const [bundleOpen, setBundleOpen] = useState(false);
   const [bundleLoading, setBundleLoading] = useState(false);
+  const [autonomousConfirmOpen, setAutonomousConfirmOpen] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
-  const chooseOrchestrationPolicy = async (policy: string) => {
-    if (busyField) return;
-    if (policy === "model_led" && info?.orchestration_policy !== "model_led") {
+  const chooseOrchestrationPolicy = async (policy: OrchestrationPolicy) => {
+    if (busyField || policy === info?.orchestration_policy) return;
+    if (policy === "autonomous") {
+      setAutonomousConfirmOpen(true);
+      return;
+    }
+    if (policy === "model_led" && info?.orchestration_policy !== "model_led" && info?.orchestration_policy !== "autonomous") {
       setBusyField("orchestration_policy");
       try {
         const preview = await fetchModelLedBundlePreview(manager);
@@ -297,6 +302,17 @@ function AutomationPageInner({
       (r) => r.orchestration_policy === policy,
       "settings-assistantsettings.orchestration_policy_unconfirmed",
     );
+  };
+
+  const confirmAutonomousPolicy = async () => {
+    if (busyField) return;
+    await patchConfirmed(
+      "orchestration_policy",
+      { orchestration_policy: "autonomous", confirm_autonomous: true },
+      (r) => r.orchestration_policy === "autonomous",
+      "settings-assistantsettings.orchestration_policy_unconfirmed",
+    );
+    if (mountedRef.current) setAutonomousConfirmOpen(false);
   };
 
   const openModelLedBundle = async () => {
@@ -918,30 +934,13 @@ function AutomationPageInner({
             </Row>
           )}
           {typeof info.orchestration_policy === "string" && (
-            <Row
-              anchor="orchestration-policy"
-              label={t("settings-assistantsettings.orchestration_policy")}
-              hint={t("settings-assistantsettings.orchestration_policy_hint")}
-              wrapHint
-              stackOnNarrow
-            >
-              <select
-                aria-label={t("settings-assistantsettings.orchestration_policy")}
-                value={info.orchestration_policy}
-                disabled={readOnly || busyField === "orchestration_policy"}
-                className={settingsFieldClass}
-                onChange={(e) => {
-                  void chooseOrchestrationPolicy(e.target.value);
-                }}
-              >
-                {!(ORCHESTRATION_POLICIES as readonly string[]).includes(info.orchestration_policy) && (
-                  <option value={info.orchestration_policy} disabled>{info.orchestration_policy}</option>
-                )}
-                {ORCHESTRATION_POLICIES.map((pol) => (
-                  <option key={pol} value={pol}>{t(`settings-assistantsettings.orchestration_policy_${pol}`)}</option>
-                ))}
-              </select>
-            </Row>
+            <OrchestrationPolicyRow
+              value={info.orchestration_policy}
+              disabled={readOnly || busyField === "orchestration_policy"}
+              onSelect={(pol) => {
+                void chooseOrchestrationPolicy(pol);
+              }}
+            />
           )}
           <ModelLedBundleEntryRow
             info={info}
@@ -1038,6 +1037,12 @@ function AutomationPageInner({
         />
       )}
 
+      <AutonomousConfirmDialog
+        open={autonomousConfirmOpen}
+        busy={busyField === "orchestration_policy"}
+        onCancel={() => setAutonomousConfirmOpen(false)}
+        onConfirm={() => void confirmAutonomousPolicy()}
+      />
       {bundleOpen && bundlePreview && (
         <Suspense fallback={null}>
           <ModelLedBundleDialog

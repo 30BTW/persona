@@ -145,11 +145,20 @@ const SHARED_INDEX: SearchGroup[] = [
     ["supervision_triage", "supervision-triage"],
     ["supervision_digest", "supervision-digest"],
     ["delivery_gate", "delivery-gate"],
-    ["orchestration_policy", "orchestration-policy"],
     ["claude_interactive", "claude-interactive"],
   ] as const).map(([key, anchor]): SearchGroup => ({
     tab: "persona", group: path(t("settings-assistantsettings.advanced_automation"), t(`settings-assistantsettings.${key}`)), anchor,
   })),
+  {
+    tab: "persona",
+    group: path(t("settings-assistantsettings.advanced_automation"), t("settings-assistantsettings.orchestration_policy")),
+    hint: words(
+      t("settings-assistantsettings.orchestration_policy_guided"),
+      t("settings-assistantsettings.orchestration_policy_model_led"),
+      t("settings-assistantsettings.orchestration_policy_autonomous"),
+    ),
+    anchor: "orchestration-policy",
+  },
   { tab: "persona", group: t("settings-assistantsettings.default_permissions"), hint: words(t("settings-directionnotes.title"), t("settings-directionnotes.permissions")), anchor: "default-permissions" },
   { tab: "persona", group: t("settings-assistantsettings.readonly_mode"), anchor: "readonly-mode" },
   { tab: "persona", group: t("settings-assistantsettings.approval_mirror_main"), anchor: "approval-mirror-main" },

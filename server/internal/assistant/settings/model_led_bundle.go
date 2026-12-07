@@ -240,10 +240,7 @@ func ParseProjectBindingDir(raw string) (machine, dir string, ok bool) {
 // BuildModelLedBundlePreview constructs the canonical preview shared by HTTP clients and persona_settings.
 func BuildModelLedBundlePreview(snap ModelLedBundleSnapshot) assistantwire.ModelLedBundlePreview {
 	v := snap.values
-	currentPolicy := v.orchestrationPolicy
-	if currentPolicy == "" {
-		currentPolicy = "guided"
-	}
+	currentPolicy := NormalizeOrchestrationPolicy(v.orchestrationPolicy)
 	agentCards := v.agentCardSupervision
 	if agentCards == "" {
 		agentCards = "main_only"
@@ -507,7 +504,9 @@ func FormatModelLedBundleToolPreview(preview assistantwire.ModelLedBundlePreview
 	}
 
 	nextStep := "Review the pending items with the user (they may uncheck any item or switch mode only), then submit the chosen subset via persona_settings with action=\"batch\" and changes=[...] so the user approves everything on one atomic card."
-	if len(changes) == 0 {
+	if preview.CurrentPolicy == OrchestrationAutonomous {
+		nextStep = "The assistant is currently in autonomous mode; assistant.model_led_bundle targets the balanced model_led tier and never escalates to autonomous. Confirm with the user before submitting any downgrade to model_led via persona_settings action=\"batch\"."
+	} else if len(changes) == 0 {
 		nextStep = "model_led and all recommended companion settings and bound directories are already enabled; no changes needed."
 	}
 	out := modelLedToolPreviewWire{

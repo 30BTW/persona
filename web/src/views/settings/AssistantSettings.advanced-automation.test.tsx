@@ -106,7 +106,7 @@ describe("Settings › Assistant › Advanced automation", () => {
     expect(disclosure()?.textContent).toContain(t("settings-assistantsettings.advanced_automation_customized"));
     await click(disclosure()!);
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.delivery_gate")}"]`)?.value).toBe("live");
-    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.orchestration_policy")}"]`)?.value).toBe("model_led");
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="orchestration-policy-model_led"]')?.getAttribute("aria-checked")).toBe("true");
   });
 
   it.each([

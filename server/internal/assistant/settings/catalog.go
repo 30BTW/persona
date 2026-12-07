@@ -164,21 +164,23 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.orchestration_policy": {
 			Title: "Task orchestration policy",
-			About: "guided (the default) keeps step-by-step workflow instructions and strict ceremony checks. " +
-				"model_led keeps all safety, ownership, delivery-gate, and anti-runaway guardrails while replacing " +
+			About: "three-tier autonomy level: guided (conservative default) keeps step-by-step workflow instructions and strict ceremony checks; " +
+				"model_led (balanced) keeps all safety, ownership, delivery-gate, and anti-runaway guardrails while replacing " +
 				"tactical workflow scripts with concise principles, softening non-safety ceremony refusals into advisories, " +
-				"and surfacing unstarted backlog after task closeout. When switching to model_led, read assistant.model_led_bundle " +
-				"to preview recommended companion settings and bound project directories for tasks.trust, then submit the owner's " +
-				"chosen subset in one atomic changes batch card. Switch back to guided to restore the default",
-			Value: "guided or model_led",
+				"and surfacing unstarted backlog after task closeout; autonomous (full autonomy, opt-in) can only be enabled by " +
+				"the owner directly in App or Web Settings with explicit confirmation and can never be escalated via persona_settings " +
+				"or any AI/MCP tool. When switching to model_led, read assistant.model_led_bundle to preview recommended companion " +
+				"settings and bound project directories for tasks.trust, then submit the owner's chosen subset in one atomic changes " +
+				"batch card. Switching down to model_led or guided takes effect immediately",
+			Value: "guided, model_led, or autonomous (persona_settings may only set guided or model_led)",
 		},
 		ModelLedBundleKey: {
 			Title: "Model-led recommended enablement bundle",
 			About: "read-only preview of recommended companion settings (agent_card_supervision=supervised, task_lessons=true, " +
 				"auto_supervision_mode=all, autopull_idle_directions=true, supervision_batch_minutes=15) and unbound project " +
-				"directories for tasks.trust when switching to or tuning assistant.orchestration_policy=model_led. Already-met " +
-				"settings and already-trusted directories are automatically skipped. Submit selected changes via persona_settings " +
-				"changes (action=\"batch\") so the owner confirms them on one atomic approval card",
+				"directories for tasks.trust when switching to or tuning the balanced assistant.orchestration_policy=model_led tier " +
+				"(never escalates to autonomous). Already-met settings and already-trusted directories are automatically skipped. " +
+				"Submit selected changes via persona_settings changes (action=\"batch\") so the owner confirms them on one atomic approval card",
 			Value: "read-only (action=\"get\")",
 		},
 		"assistant.max_rework_rounds": {
@@ -190,7 +192,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.autopull_idle_directions": {
 			Title: "Idle direction autopull",
-			About: "off by default (false). Active only when assistant.orchestration_policy is model_led: periodically scans " +
+			About: "off by default (false). Active only when assistant.orchestration_policy is model_led or autonomous: periodically scans " +
 				"active directions with open capacity and quietly wakes idle direction leaders that have unattended-eligible " +
 				"ready to-dos. Skips during usage-limit cooldowns or when execution nodes lack headroom, stays quiet during " +
 				"todos_v2_quiet_hours, and never bypasses P0 owner-approval gates",
@@ -198,7 +200,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.autopull_replenish_idle_directions": {
 			Title: "Idle direction autopull replenishment",
-			About: "off by default (false). Active only when assistant.orchestration_policy is model_led, " +
+			About: "off by default (false). Active only when assistant.orchestration_policy is model_led or autonomous, " +
 				"auto_supervision_mode is all, and assistant.autopull_idle_directions is true: quietly wakes " +
 				"idle repo-bound direction leaders with zero active agents and zero unattended-eligible ready to-dos " +
 				"(at most once per 24h per direction, with exponential quality backoff) to run a read-only repo scan " +

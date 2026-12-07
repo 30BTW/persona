@@ -10,14 +10,16 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 const (
-	orchestrationPolicyKey = "assistant.orchestration_policy"
-	maxReworkRoundsKey     = "assistant.max_rework_rounds"
-	orchestrationGuided    = "guided"
-	orchestrationModelLed  = "model_led"
+	orchestrationPolicyKey  = settings.OrchestrationPolicyKey
+	maxReworkRoundsKey      = "assistant.max_rework_rounds"
+	orchestrationGuided     = settings.OrchestrationGuided
+	orchestrationModelLed   = settings.OrchestrationModelLed
+	orchestrationAutonomous = settings.OrchestrationAutonomous
 
 	supervisorBacklogLimit     = 5
 	scheduledWorkQueueMaxRunes = 800
@@ -40,19 +42,12 @@ type backlogHintBook struct {
 	byDir  map[string]backlogHintStamp
 }
 
-func validOrchestrationPolicy(policy string) bool {
-	return policy == orchestrationGuided || policy == orchestrationModelLed
-}
-
 func orchestrationPolicyOf(v Settings) string {
-	if v.OrchestrationPolicy == orchestrationModelLed {
-		return orchestrationModelLed
-	}
-	return orchestrationGuided
+	return settings.NormalizeOrchestrationPolicy(v.OrchestrationPolicy)
 }
 
 func (v Settings) modelLedOn() bool {
-	return orchestrationPolicyOf(v) == orchestrationModelLed
+	return settings.UsesModelLedOrchestration(v.OrchestrationPolicy)
 }
 
 func (s *Service) modelLedOrchestration(ctx context.Context) bool {
@@ -60,9 +55,9 @@ func (s *Service) modelLedOrchestration(ctx context.Context) bool {
 }
 
 func (s *Service) setOrchestrationPolicy(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var policy string
-	if err := json.Unmarshal(raw, &policy); err != nil || !validOrchestrationPolicy(policy) {
-		return nil, i18n.Err("assistant-profile.bad_orchestration_policy")
+	policy, err := settings.ValidateOrchestrationPolicyToolWrite(raw)
+	if err != nil {
+		return nil, err
 	}
 	before := orchestrationPolicyOf(s.settings(ctx))
 	if policy == before {
@@ -72,15 +67,13 @@ func (s *Service) setOrchestrationPolicy(ctx context.Context, raw json.RawMessag
 		return nil, fmt.Errorf("no database on this manager")
 	}
 	return &ownChange{
-		cardText: func(l i18n.Lang) string {
-			return i18n.T(l, "assistant-settings_tool.change_orchestration_policy", i18n.Args{"before": before, "after": policy})
-		},
+		cardText: func(l i18n.Lang) string { return settings.OrchestrationPolicyCardText(l, before, policy) },
 		apply: func(ctx context.Context) (string, error) {
 			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.OrchestrationPolicy = policy; return nil }); err != nil {
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return orchestrationPolicyKey + " is " + policy + " for new supervision turns and task checks", nil
+			return settings.OrchestrationPolicyAppliedSummary(policy), nil
 		},
 	}, nil
 }

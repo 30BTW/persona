@@ -120,7 +120,7 @@ data class AssistantConfig(
      */
     @SerialName("memory_dreaming") val memoryDreaming: Boolean? = null,
     /** Task orchestration policy (`orchestration_policy` on `GET` / `PUT /api/v1/assistant`, #18766):
-     * `guided` (default) or `model_led`; null from a hub before it.
+     * `guided` (conservative default), `model_led` (balanced), or `autonomous` (full autonomy opt-in); null from a hub before it.
      */
     @SerialName("orchestration_policy") val orchestrationPolicy: OrchestrationPolicy? = null,
     /** Supervisor scope for ordinary Agents' cards (`agent_card_supervision` on `GET` / `PUT /api/v1/assistant`). */
@@ -335,8 +335,10 @@ data class AssistantConfigUpdate(
     @SerialName("memory_extension_standing_bytes") val memoryExtensionStandingBytes: StandingMemoryBytes? = null,
     /** Consolidate durable preferences into memory (#18472). */
     @SerialName("memory_dreaming") val memoryDreaming: Boolean? = null,
-    /** Task orchestration policy (`guided` / `model_led`, #18766). */
+    /** Task orchestration policy (`guided` / `model_led` / `autonomous`, #18766). */
     @SerialName("orchestration_policy") val orchestrationPolicy: OrchestrationPolicy? = null,
+    /** Explicit owner confirmation flag required by the hub when escalating `orchestration_policy` to `autonomous`. */
+    @SerialName("confirm_autonomous") val confirmAutonomous: Boolean? = null,
     /** Unified Integrations & Extensions toggle (`integrations_v2`, #14802); null leaves the setting unchanged. */
     @SerialName("integrations_v2") val integrationsV2: Boolean? = null,
     /** Optimistic-lock expected current value for `integrations_v2`; serialized only when non-null. */
@@ -530,14 +532,16 @@ sealed interface OrchestrationPolicy {
 
     data object Guided : OrchestrationPolicy { override val wire: String = "guided" }
     data object ModelLed : OrchestrationPolicy { override val wire: String = "model_led" }
+    data object Autonomous : OrchestrationPolicy { override val wire: String = "autonomous" }
     data class Unknown(override val wire: String) : OrchestrationPolicy
 
     companion object {
-        val OPTIONS: List<OrchestrationPolicy> = listOf(Guided, ModelLed)
+        val OPTIONS: List<OrchestrationPolicy> = listOf(Guided, ModelLed, Autonomous)
 
         fun fromWire(value: String): OrchestrationPolicy = when (value) {
             Guided.wire -> Guided
             ModelLed.wire -> ModelLed
+            Autonomous.wire -> Autonomous
             else -> Unknown(value)
         }
     }

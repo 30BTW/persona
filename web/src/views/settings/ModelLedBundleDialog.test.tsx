@@ -22,7 +22,7 @@ vi.mock("./Skills", () => ({ SkillsGroup: () => null }));
 vi.mock("../../lib/store", () => ({ useStore: () => [], refreshAssistant: vi.fn() }));
 vi.mock("../../ui/atoms", async (original) => ({ ...await original<typeof import("../../ui/atoms")>(), toast: vi.fn() }));
 
-import { initI18n, t } from "../../i18n";
+import { initI18n } from "../../i18n";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import type { ModelLedBundleApplyRequest, ModelLedBundlePreview } from "../../lib/model-led-bundle";
 import { toast } from "../../ui/atoms";
@@ -155,12 +155,16 @@ describe("ModelLedBundleDialog & AssistantSettings integration", () => {
   }
 
   async function selectPolicy(value: string) {
-    const sel = host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.orchestration_policy")}"]`)!;
+    const btn = host.querySelector<HTMLButtonElement>(`[data-testid="orchestration-policy-${value}"]`)!;
     await act(async () => {
-      sel.value = value;
-      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      btn.click();
     });
     await flush();
+  }
+
+  function selectedPolicy() {
+    const checked = host.querySelector<HTMLButtonElement>('[data-testid="orchestration-policy-segmented"] [role="radio"][aria-checked="true"]');
+    return checked?.getAttribute("data-testid")?.replace("orchestration-policy-", "") ?? "";
   }
 
   it("opens bundle dialog on switching to model_led, skips already-met items, and applies default selection atomically", async () => {
@@ -192,7 +196,7 @@ describe("ModelLedBundleDialog & AssistantSettings integration", () => {
       directory_keys: ["m1|/srv/persona|edit"],
     }]);
     expect(directPuts).toEqual([]);
-    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.orchestration_policy")}"]`)!.value).toBe("model_led");
+    expect(selectedPolicy()).toBe("model_led");
   });
 
   it("supports partial uncheck plus opting into an offline directory", async () => {
@@ -286,6 +290,6 @@ describe("ModelLedBundleDialog & AssistantSettings integration", () => {
     const dialog = document.body.querySelector("[data-model-led-bundle-dialog]");
     expect(dialog).not.toBeNull();
     expect(dialog!.querySelector('[role="alert"]')?.textContent).toContain("Store unavailable");
-    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.orchestration_policy")}"]`)!.value).toBe("guided");
+    expect(selectedPolicy()).toBe("guided");
   });
 });

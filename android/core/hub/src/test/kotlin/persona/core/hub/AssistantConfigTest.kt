@@ -276,6 +276,16 @@ class AssistantConfigTest {
             assertEquals("""{"orchestration_policy":"model_led"}""", req.body.readUtf8())
             assertEquals(OrchestrationPolicy.ModelLed, saved.effectiveOrchestrationPolicy)
 
+            server.enqueue(MockResponse().setBody("""{"manager":"work","orchestration_policy":"autonomous"}"""))
+            val autoSaved = api.updateConfig(
+                AssistantConfigUpdate(orchestrationPolicy = OrchestrationPolicy.Autonomous, confirmAutonomous = true),
+            )
+            val autoReq = server.takeRequest()
+            assertEquals("PUT", autoReq.method)
+            assertEquals("work", autoReq.getHeader(ManagerHeader))
+            assertEquals("""{"orchestration_policy":"autonomous","confirm_autonomous":true}""", autoReq.body.readUtf8())
+            assertEquals(OrchestrationPolicy.Autonomous, autoSaved.effectiveOrchestrationPolicy)
+
             server.enqueue(MockResponse().setBody("""{"manager":"work"}"""))
             assertNull(api.config().effectiveOrchestrationPolicy)
             server.takeRequest()

@@ -351,6 +351,58 @@ describe("Settings v2 AutomationPage", () => {
     await flush();
     expect(puts).toContainEqual({ main_compact_window: 250000 });
   });
+
+  it("switches orchestration policy across three tiers with explicit autonomous confirmation and one-click downgrade", async () => {
+    const puts: Record<string, unknown>[] = [];
+    let currentPolicy = "guided";
+    installApiMock((_url, body) => {
+      puts.push(body);
+      if (typeof body.orchestration_policy === "string") currentPolicy = body.orchestration_policy;
+      return { ...fullAssistantProfile, ...body, orchestration_policy: currentPolicy };
+    });
+
+    history.replaceState(null, "", "/settings?tab=automation");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    const seg = host.querySelector('[data-testid="orchestration-policy-segmented"]');
+    expect(seg).not.toBeNull();
+    expect(host.querySelector('[data-testid="orchestration-policy-guided"]')?.getAttribute("aria-checked")).toBe("true");
+
+    // Clicking Autonomous opens confirmation dialog without writing yet.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="orchestration-policy-autonomous"]')!.click();
+    });
+    await flush();
+    expect(document.body.querySelector("[data-autonomous-confirm-dialog]")).not.toBeNull();
+    expect(puts).toEqual([]);
+
+    // Confirming submits confirm_autonomous: true.
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="autonomous-confirm-submit"]')!.click();
+    });
+    await flush();
+    expect(document.body.querySelector("[data-autonomous-confirm-dialog]")).toBeNull();
+    expect(puts).toEqual([{ orchestration_policy: "autonomous", confirm_autonomous: true }]);
+    expect(host.querySelector('[data-testid="orchestration-policy-autonomous"]')?.getAttribute("aria-checked")).toBe("true");
+
+    // Downgrading Autonomous -> Balanced works in one click with no confirmation dialog or bundle popup.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="orchestration-policy-model_led"]')!.click();
+    });
+    await flush();
+    expect(document.body.querySelector("[data-autonomous-confirm-dialog]")).toBeNull();
+    expect(document.body.querySelector("[data-model-led-bundle-dialog]")).toBeNull();
+    expect(puts.at(-1)).toEqual({ orchestration_policy: "model_led" });
+    expect(host.querySelector('[data-testid="orchestration-policy-model_led"]')?.getAttribute("aria-checked")).toBe("true");
+  });
 });
 
 describe("Settings v2 PermissionsPage", () => {

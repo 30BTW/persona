@@ -116,15 +116,32 @@ class AssistantHubPreferencesTest {
         assertEquals(AutoSupervisionMode.Off, values.getValue("assistant").autoSupervisionMode)
         assertEquals(false, values.getValue("assistant").autoSupervisionMessages)
 
-        // Orchestration policy: Guided (default) -> Model-led
+        // Orchestration policy: three-tier segmented control (Conservative -> Balanced -> Autonomous with JDialog -> one-tap downgrade)
         rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo()
-        rule.onNodeWithText("Guided (default)").assertExists()
-        rule.onNodeWithTag("assistant-orchestration-policy").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Model-led").performClick()
+        rule.onNodeWithText("Conservative").assertExists()
+        rule.onNodeWithText("Balanced").performClick()
         rule.waitForIdle()
         assertEquals(OrchestrationPolicy.ModelLed, values.getValue("assistant").orchestrationPolicy)
-        rule.onNodeWithText("Model-led").assertExists()
+
+        // Escalating to Autonomous opens JDialog; cancelling leaves Balanced unchanged.
+        rule.onNodeWithText("Autonomous").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Enable Full Autonomy?").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitForIdle()
+        assertEquals(OrchestrationPolicy.ModelLed, values.getValue("assistant").orchestrationPolicy)
+
+        // Confirming Autonomous dialog sends confirm_autonomous=true and updates policy.
+        rule.onNodeWithText("Autonomous").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Enable Autonomous").performClick()
+        rule.waitForIdle()
+        assertEquals(OrchestrationPolicy.Autonomous, values.getValue("assistant").orchestrationPolicy)
+
+        // One-tap downgrade back to Conservative requires no dialog.
+        rule.onNodeWithText("Conservative").performClick()
+        rule.waitForIdle()
+        assertEquals(OrchestrationPolicy.Guided, values.getValue("assistant").orchestrationPolicy)
 
         // Follow-up behavior: Queue (default) -> Send immediately
         rule.onNodeWithTag("assistant-follow-up-behavior").performScrollTo()
@@ -257,10 +274,7 @@ class AssistantHubPreferencesTest {
 
         rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo()
         rule.onNodeWithText("custom_future").assertExists()
-        rule.onNodeWithTag("assistant-orchestration-policy").performClick()
-        rule.waitForIdle()
-        rule.onNode(hasText("custom_future") and hasNoClickAction()).assertExists()
-        rule.onNodeWithText("Model-led").assertIsEnabled().performClick()
+        rule.onNodeWithText("Balanced").assertIsEnabled().performClick()
         rule.waitForIdle()
         assertEquals(OrchestrationPolicy.ModelLed, values.getValue("assistant").orchestrationPolicy)
     }

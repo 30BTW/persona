@@ -140,11 +140,8 @@ type Settings struct {
 	TaskWorkspacePreference string `json:"task_workspace_preference,omitempty"`
 	// ReadonlyMode leaves runtime protection unchanged unless the owner opts into prompt-only task constraints.
 	ReadonlyMode string `json:"readonly_mode,omitempty"`
-	// OrchestrationPolicy controls how strictly Persona prescribes task workflows
-	// in prompts and non-safety review/plan ceremony checks.
-	// Empty / "guided" (default) keeps current step-by-step SOPs and checks.
-	// "model_led" keeps all safety, ownership and anti-runaway guardrails while
-	// delegating workflow tactics to the assistant model and surfacing backlog hints.
+	// OrchestrationPolicy selects the autonomy tier: "guided" (conservative default),
+	// "model_led" (balanced), or "autonomous" (opt-in full autonomy, owner Settings REST only).
 	OrchestrationPolicy string `json:"orchestration_policy,omitempty"`
 
 	// These prompt overrides are saved through the owner-approved settings tool.

@@ -343,6 +343,13 @@ private fun AssistantSettingsDetails(
             confirm = stringResource(R.string.assistant_settings_move_confirm) to { scope.launch { controller.confirmMove() }; Unit },
             dismiss = stringResource(R.string.assistant_settings_cancel) to controller::cancelMove)
     }
+    if (state.pendingAutonomousConfirmation) {
+        AssistantAutonomousConfirmDialog(
+            busy = state.busy,
+            onConfirm = { scope.launch { controller.confirmAutonomousPolicy() } },
+            onDismiss = controller::cancelAutonomousConfirmation,
+        )
+    }
     if (state.modelLedBundle.preview != null) {
         AssistantModelLedBundleSheet(
             bundle = state.modelLedBundle,
@@ -608,26 +615,26 @@ private fun SettingsHome(
             val policy = config.effectiveOrchestrationPolicy
             if (config.mainSupervisesOwnTasks != null || supervisionMode != null || policy != null) {
                 item("supervise") { JSectionHeader(stringResource(R.string.assistant_settings_supervise_header)) }
+                if (policy != null) {
+                    item("orchestration-policy") {
+                        AssistantOrchestrationPolicyCard(policy, ownerReady, orchestrationPolicy)
+                    }
+                }
                 val superviseRows = mutableListOf<@Composable () -> Unit>()
+                if (policy == OrchestrationPolicy.ModelLed) {
+                    superviseRows += {
+                        AssistantModelLedBundleRow(
+                            config = config,
+                            enabled = ownerReady,
+                            loading = state.modelLedBundle.loading,
+                            onOpen = openModelLedBundle,
+                        )
+                    }
+                }
                 config.mainSupervisesOwnTasks?.let { own ->
                     superviseRows += {
                         JSwitchRow(stringResource(R.string.assistant_settings_supervise_own), own, superviseOwn,
                             leadingIcon = PersonaIcons.todo, enabled = !state.busy)
-                    }
-                }
-                if (policy != null) {
-                    superviseRows += {
-                        AssistantOrchestrationPolicyRow(policy, ownerReady, orchestrationPolicy)
-                    }
-                    if (policy == OrchestrationPolicy.ModelLed) {
-                        superviseRows += {
-                            AssistantModelLedBundleRow(
-                                config = config,
-                                enabled = ownerReady,
-                                loading = state.modelLedBundle.loading,
-                                onOpen = openModelLedBundle,
-                            )
-                        }
                     }
                 }
                 if (supervisionMode != null) {
@@ -665,12 +672,12 @@ private fun SettingsHome(
                             leadingIcon = PersonaIcons.model, enabled = ready, onClick = supervisorModel)
                     }
                 }
+                if (policy != null && superviseRows.isNotEmpty()) {
+                    item("orchestration-policy-spacer") { Spacer(Modifier.height(Tokens.Space.s)) }
+                }
                 rows("supervise", superviseRows)
                 if (config.mainSupervisesOwnTasks != null) {
                     item("supervise-caption") { Caption(stringResource(R.string.assistant_settings_supervise_caption)) }
-                }
-                if (policy != null) {
-                    item("orchestration-policy-caption") { Caption(stringResource(R.string.assistant_settings_orchestration_policy_caption)) }
                 }
                 if (supervisionMode != null) {
                     item("supervision-mode-caption") { Caption(stringResource(R.string.assistant_settings_auto_supervision_mode_caption)) }

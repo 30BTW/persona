@@ -271,6 +271,12 @@ class AssistantSetupTest {
         assertEquals(OrchestrationPolicy.ModelLed, modelLed.orchestrationPolicy)
         assertEquals(OrchestrationPolicy.ModelLed, modelLed.effectiveOrchestrationPolicy)
 
+        val autonomous = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+            put("orchestration_policy", "autonomous")
+        })
+        assertEquals(OrchestrationPolicy.Autonomous, autonomous.orchestrationPolicy)
+        assertEquals(OrchestrationPolicy.Autonomous, autonomous.effectiveOrchestrationPolicy)
+
         val future = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
             put("orchestration_policy", "custom_future")
         })
@@ -283,8 +289,16 @@ class AssistantSetupTest {
             assertEquals(policy.wire, update.getValue("orchestration_policy").jsonPrimitive.content)
         }
 
+        val confirmedAutonomous = JsonCodec.encodeToJsonElement(
+            AssistantConfigUpdate(orchestrationPolicy = OrchestrationPolicy.Autonomous, confirmAutonomous = true),
+        ).jsonObject
+        assertEquals(setOf("orchestration_policy", "confirm_autonomous"), confirmedAutonomous.keys)
+        assertEquals("autonomous", confirmedAutonomous.getValue("orchestration_policy").jsonPrimitive.content)
+        assertEquals("true", confirmedAutonomous.getValue("confirm_autonomous").jsonPrimitive.content)
+
         val emptyUpdate = JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject
         assertFalse("orchestration_policy" in emptyUpdate)
+        assertFalse("confirm_autonomous" in emptyUpdate)
     }
 
     @Test fun modelLedBundleContractsRoundTripAndUnmetCounter() {

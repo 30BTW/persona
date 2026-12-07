@@ -5171,12 +5171,9 @@ MANAGER_ORCHESTRATION_POLICY = {}
 
 
 def validate_orchestration_policy_put(h, body):
-    """Matches hub explicitSettingsTarget, role, and enum validation for orchestration_policy."""
+    """Matches hub explicitSettingsTarget, role, enum, and confirm_autonomous validation for orchestration_policy."""
     if "orchestration_policy" not in body:
         return None
-    val = body["orchestration_policy"]
-    if type(val) is not str or val not in ("guided", "model_led"):
-        return ({"error": "Task orchestration policy must be guided or model_led.", "code": "bad_request"}, 400)
     header = h.headers.get("X-Persona-Manager")
     query = (parse_qs(urlparse(h.path).query).get("manager") or [None])[0]
     if not (header or query):
@@ -5185,6 +5182,19 @@ def validate_orchestration_policy_put(h, body):
         return ({"code": "bad_request"}, 400)
     if is_read_only(h):
         return ({"error": "only devices with full credentials can do this", "code": "forbidden"}, 403)
+    val = body["orchestration_policy"]
+    if type(val) is not str or val not in ("guided", "model_led", "autonomous"):
+        return ({"error": "Task orchestration policy must be guided, model_led, or autonomous.", "code": "bad_request"}, 400)
+    if val == "autonomous":
+        confirm = body.get("confirm_autonomous")
+        if confirm is not True:
+            return (
+                {
+                    "error": "Enabling autonomous mode requires explicit owner confirmation (confirm_autonomous: true).",
+                    "code": "autonomous_confirmation_required",
+                },
+                400,
+            )
     return None
 
 
@@ -30172,7 +30182,7 @@ class H(BaseHTTPRequestHandler):
                 ASSISTANT_CONFIG["task_lessons"] = body["task_lessons"]
             if isinstance(body.get("memory_dreaming"), bool) and not os.environ.get("MOCK_LEGACY_HUB"):
                 ASSISTANT_CONFIG["memory_dreaming"] = body["memory_dreaming"]
-            if body.get("orchestration_policy") in ("guided", "model_led") and not os.environ.get("MOCK_LEGACY_HUB"):
+            if body.get("orchestration_policy") in ("guided", "model_led", "autonomous") and not os.environ.get("MOCK_LEGACY_HUB"):
                 ASSISTANT_CONFIG["orchestration_policy"] = body["orchestration_policy"]
             if isinstance(body.get("inbox_signals"), bool):
                 ASSISTANT_CONFIG["inbox_signals"] = body["inbox_signals"]
