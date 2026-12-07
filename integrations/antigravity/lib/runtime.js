@@ -1281,13 +1281,14 @@ let unknownReport="";const seenUnknownSummaryStatuses=new Set,SUMMARY_STATUS_TOK
   if (ctx?.signal?.aborted) throw abortErr(ctx.signal);
   const rawId = ownedId(params.session_id);
   if (!conversationExists(rawId)) throw new RpcError("Antigravity session not found", "not_found");
+  const closed = archived.has(rawId);
   // Tails are kept for large transcripts only; the tip of any unchanged transcript answers a read past its end (the
   // Hub's 30 s tail probe) without reading the file again.
   const lookupCold = coldHistoryContext(rawId, { allowWatched: true, minBytes: 0 });
   const tailCold = lookupCold && lookupCold.version.size >= MIN_COLD_HISTORY_BYTES ? lookupCold : null;
   const tail = coldTailPage(coldHistoryHit(rawId, rawId, tailCold), params) ??
     coldTipPage(coldTipHit(rawId, lookupCold), params);
-  if (tail) return tail;
+  if (tail) return closed ? { ...tail, closed: true } : tail;
   maybePinPaging(rawId);
   const cold = watchedRawIds.has(rawId) ? null : lookupCold;
   const priority = itemsPriority(params, ctx);
@@ -1299,6 +1300,7 @@ let unknownReport="";const seenUnknownSummaryStatuses=new Set,SUMMARY_STATUS_TOK
   const out = page(allItems, params, { history, toSeq });
   if (committedToSeq !== undefined && committedToSeq < toSeq && params.after_seq == null &&
       !(params.before_seq > 0) && !(params.through_seq > 0)) out.committed_to_seq = committedToSeq;
+  if (closed || archived.has(rawId)) out.closed = true;
   return out;
 }
 
