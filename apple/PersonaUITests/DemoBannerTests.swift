@@ -27,4 +27,29 @@ final class DemoBannerTests: XCTestCase {
                 .write(to: URL(fileURLWithPath: dir).appendingPathComponent("demo-banner.png"))
         }
     }
+
+    /// #25371: the strip took room the shell never gave up, so it landed on the face and the Assistant | Agents
+    /// switch — the first screen App Review sees in Demo Mode. Both layouts, because they draw different top bars.
+    @MainActor func testTheStripPushesTheTopBarDownInTheSeparateLayout() {
+        app.launchPinned()
+        assertTheStripIsAboveTheTopBar()
+    }
+
+    @MainActor func testTheStripPushesTheTopBarDownInTheTabBarLayout() {
+        app.launchArguments += ["-app.navigation", "tabs", "-shell.tabs.noticeSeen", "YES"]
+        app.launchPinned()
+        assertTheStripIsAboveTheTopBar()
+    }
+
+    @MainActor private func assertTheStripIsAboveTheTopBar() {
+        let banner = app.descendants(matching: .any)["demo.banner"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 30), "no demo strip:\n\(app.debugDescription)")
+        // The face at the bar's leading edge, which opens the drawer; it is the highest thing in the top bar.
+        let face = app.buttons["assistant-sidebar-button"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 30), "no top bar to check:\n\(app.debugDescription)")
+        // A point of overlap is a covered tap target; the frames may touch.
+        XCTAssertGreaterThanOrEqual(
+            face.frame.minY, banner.frame.maxY - 1,
+            "the strip \(banner.frame) covers the top bar's face \(face.frame)")
+    }
 }

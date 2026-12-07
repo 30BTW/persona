@@ -3589,3 +3589,16 @@ invisible in such a shot:
   A bottom safe-area inset on the strip is the obvious alternative and does not work here: each page hangs
   its own composer in a safe-area inset inside its own stack, which an inset applied outside that stack does
   not reach — measured, the bar sat at 788…840 over a composer at 813…834.
+
+## An inset reserves room nothing in the shell reads (2026-12-07, #25371)
+
+The Demo Mode strip was added over the whole app with `.safeAreaInset(edge: .top)` — the tool the room is for — and
+still landed on the persona's face and the Assistant | Agents switch. A page draws its top bar as an
+`.overlay(alignment: .top)` on the conversation (`AssistantView.conversationPage`), and an overlay aligns to its
+container's edge, not to the safe area inside it, so the bar never moved.
+
+This is the top-edge twin of the bar's room at the foot above: **an inset moves what reads the safe area and nothing
+else.** Chrome over a shell whose bars are overlays takes its own room instead — `VStack(spacing: 0) { strip; content }`
+at the root (`RootView.DemoStripAbove`) — which shortens the container every page is laid out in. Keep the stack in
+place whether or not the strip shows, so turning the mode on does not rebuild the app under it, and draw the strip over
+its neighbour (`zIndex`), because the page below is free to spread its background into the safe area.
