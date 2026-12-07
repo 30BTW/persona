@@ -261,7 +261,7 @@ func revokeConversationSharesTx(ctx context.Context, tx pgx.Tx, machine, session
 			return 0, err
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE agent_shares SET active = false, live = false, header = $2, body = $3 WHERE id = $1`,
+			`UPDATE agent_shares SET active = false, live = false, token_sealed = '', header = $2, body = $3 WHERE id = $1`,
 			p.id, header, body); err != nil {
 			return 0, err
 		}

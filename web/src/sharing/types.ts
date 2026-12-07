@@ -15,6 +15,7 @@ export interface ShareMetadata {
   created_at: string; updated_at: string; expires_at: string;
   status: "active" | "revoked" | "expired";
   publication_status: "frozen" | "live" | "paused"; pause_reason: string | null;
+  public_url?: string;
 }
 export interface Catalog {
   can_share: boolean; reason: string | null; can_include_future: boolean;

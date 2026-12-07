@@ -17,6 +17,8 @@ type ShareTx struct {
 }
 type ShareRow struct {
 	ID, Issuer, Subject, Machine, Session, Hash string
+	SecondaryHash                               string
+	TokenSealed                                 string
 	TargetKind                                  string
 	Expires                                     time.Time
 	Live, Active                                bool
@@ -69,24 +71,24 @@ func (t *ShareTx) PutObject(id, kind, actor string, expires time.Time, v any) er
 }
 func scanShare(row pgx.Row) (ShareRow, error) {
 	var r ShareRow
-	err := row.Scan(&r.ID, &r.Issuer, &r.Subject, &r.Machine, &r.Session, &r.Hash, &r.TargetKind, &r.Expires, &r.Live, &r.Body, &r.Active, &r.Header)
+	err := row.Scan(&r.ID, &r.Issuer, &r.Subject, &r.Machine, &r.Session, &r.Hash, &r.SecondaryHash, &r.TokenSealed, &r.TargetKind, &r.Expires, &r.Live, &r.Body, &r.Active, &r.Header)
 	return r, err
 }
 
-const shareColumns = `id,issuer,subject::text,machine,session_id,token_hash,target_kind,expires_at,live,body,active,header`
+const shareColumns = `id,issuer,subject::text,machine,session_id,token_hash,COALESCE(secondary_token_hash,''),token_sealed,target_kind,expires_at,live,body,active,header`
 
 func (t *ShareTx) Share(id string) (ShareRow, error) {
 	return scanShare(t.tx.QueryRow(t.ctx, `SELECT `+shareColumns+` FROM agent_shares WHERE id=$1 FOR UPDATE`, id))
 }
 func (t *ShareTx) ByHash(hash string) (ShareRow, error) {
-	return scanShare(t.tx.QueryRow(t.ctx, `SELECT `+shareColumns+` FROM agent_shares WHERE token_hash=$1 FOR UPDATE`, hash))
+	return scanShare(t.tx.QueryRow(t.ctx, `SELECT `+shareColumns+` FROM agent_shares WHERE token_hash=$1 OR secondary_token_hash=$1 FOR UPDATE`, hash))
 }
 func (t *ShareTx) SaveShare(r ShareRow) error {
 	if len(r.Header) == 0 {
 		r.Header = json.RawMessage(`{}`)
 	}
 	targetKind := normalizeShareTargetKind(r.TargetKind)
-	_, err := t.tx.Exec(t.ctx, `INSERT INTO agent_shares(id,issuer,subject,machine,session_id,token_hash,target_kind,expires_at,live,body,active,header) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET expires_at=EXCLUDED.expires_at,live=EXCLUDED.live,body=EXCLUDED.body,active=EXCLUDED.active,header=EXCLUDED.header`, r.ID, r.Issuer, r.Subject, r.Machine, r.Session, r.Hash, targetKind, r.Expires, r.Live, r.Body, r.Active, r.Header)
+	_, err := t.tx.Exec(t.ctx, `INSERT INTO agent_shares(id,issuer,subject,machine,session_id,token_hash,secondary_token_hash,token_sealed,target_kind,expires_at,live,body,active,header) VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(id) DO UPDATE SET secondary_token_hash=EXCLUDED.secondary_token_hash,token_sealed=EXCLUDED.token_sealed,expires_at=EXCLUDED.expires_at,live=EXCLUDED.live,body=EXCLUDED.body,active=EXCLUDED.active,header=EXCLUDED.header`, r.ID, r.Issuer, r.Subject, r.Machine, r.Session, r.Hash, r.SecondaryHash, r.TokenSealed, targetKind, r.Expires, r.Live, r.Body, r.Active, r.Header)
 	return err
 }
 
@@ -98,7 +100,7 @@ func (t *ShareTx) ShareCounts(issuer, subject string, now time.Time) (retained, 
 // ShareHeaders never fetches full publication bodies. The manager prepares the
 // bounded header and active flag in the same transaction as the sealed content.
 func (t *ShareTx) ShareHeaders(issuer, subject string) ([]ShareRow, error) {
-	rows, err := t.tx.Query(t.ctx, `SELECT id,issuer,subject::text,machine,session_id,token_hash,target_kind,expires_at,live,active,header FROM agent_shares WHERE issuer=$1 AND subject=$2::uuid ORDER BY expires_at DESC LIMIT 1000`, issuer, subject)
+	rows, err := t.tx.Query(t.ctx, `SELECT id,issuer,subject::text,machine,session_id,token_hash,COALESCE(secondary_token_hash,''),token_sealed,target_kind,expires_at,live,active,header FROM agent_shares WHERE issuer=$1 AND subject=$2::uuid ORDER BY expires_at DESC LIMIT 1000`, issuer, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +108,7 @@ func (t *ShareTx) ShareHeaders(issuer, subject string) ([]ShareRow, error) {
 	var out []ShareRow
 	for rows.Next() {
 		var r ShareRow
-		if err := rows.Scan(&r.ID, &r.Issuer, &r.Subject, &r.Machine, &r.Session, &r.Hash, &r.TargetKind, &r.Expires, &r.Live, &r.Active, &r.Header); err != nil {
+		if err := rows.Scan(&r.ID, &r.Issuer, &r.Subject, &r.Machine, &r.Session, &r.Hash, &r.SecondaryHash, &r.TokenSealed, &r.TargetKind, &r.Expires, &r.Live, &r.Active, &r.Header); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -118,6 +118,10 @@ describe("assistant conversation sharing client and model", () => {
           next_cursor: null,
         });
       }
+      if (path.endsWith("/link") && method === "POST") {
+        const url = `https://share.example.test/share/${"C".repeat(64)}`;
+        return response({ share: assistantShare({ public_url: url }), public_url: url, preserved_previous: true });
+      }
       if (method === "POST") {
         return response({ share: assistantShare(), public_url: `https://share.example.test/share/${"B".repeat(64)}` }, 201);
       }
@@ -147,8 +151,11 @@ describe("assistant conversation sharing client and model", () => {
     expect(model.state.stage).toBe("created");
 
     await model.edit("asst-share-1");
+    await model.issueLink("asst-share-1");
+    expect(model.state.target?.public_url).toBe(`https://share.example.test/share/${"C".repeat(64)}`);
     await model.revoke();
     expect(model.state.target?.status).toBe("revoked");
+    expect(model.state.target?.public_url).toBeUndefined();
 
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "GET /api/v1/assistant-shares?machine=hub&session_id=conv-1",
@@ -157,6 +164,7 @@ describe("assistant conversation sharing client and model", () => {
       "POST /api/v1/assistant-shares",
       "GET /api/v1/assistant-shares/asst-share-1",
       "GET /api/v1/assistant-shares/asst-share-1/messages?limit=100",
+      "POST /api/v1/assistant-shares/asst-share-1/link",
       "DELETE /api/v1/assistant-shares/asst-share-1",
     ]);
     // Verify no agent-shares or /sessions/ route was called and show_tools stayed false.

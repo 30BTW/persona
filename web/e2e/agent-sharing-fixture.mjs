@@ -51,18 +51,24 @@ async function api(req, res, url, publicHost) {
   if (p === "/api/v1/agent-shares") {
     if (req.method === "POST") {
       if (!body.acknowledgement?.insecure_transport || !prepared.has(body.acknowledgement?.preview_id)) return json(res, { code: "preview_required" }, 409);
-      const rows = choose(body.selection); const share = { share_id: `share-${++creation}`, revision: 1, content_version: 1, selection: { mode: body.selection.mode, count: rows.length }, include_future: body.include_future, show_tools: body.show_tools, created_at: stamp(), updated_at: stamp(), expires_at: new Date(Date.now() + body.expires_in_days * 86400000).toISOString(), status: "active", publication_status: body.include_future ? "live" : "frozen", pause_reason: null };
-      shares.push(share); selections.set(share.share_id, rows); activePublicShare = share.share_id; return json(res, { share, public_url: `http://127.0.0.1:${publicPort}/share/${token}` }, 201);
+      const publicURL = `http://127.0.0.1:${publicPort}/share/${token}`;
+      const rows = choose(body.selection); const share = { share_id: `share-${++creation}`, revision: 1, content_version: 1, selection: { mode: body.selection.mode, count: rows.length }, include_future: body.include_future, show_tools: body.show_tools, created_at: stamp(), updated_at: stamp(), expires_at: new Date(Date.now() + body.expires_in_days * 86400000).toISOString(), status: "active", publication_status: body.include_future ? "live" : "frozen", pause_reason: null, public_url: publicURL };
+      shares.push(share); selections.set(share.share_id, rows); activePublicShare = share.share_id; return json(res, { share, public_url: publicURL }, 201);
     }
     return json(res, { shares });
   }
   if (p.startsWith("/api/v1/agent-shares/")) {
     const id = p.split("/")[4], share = shares.find((s) => s.share_id === id); if (!share) return json(res, {}, 404);
     if (p.endsWith("/messages")) return json(res, { revision: share.revision, content_version: share.content_version, ...paginate(project(share.status === "active" ? selections.get(id) : [], share.show_tools), url.searchParams.get("cursor")) });
+    if (p.endsWith("/link") && req.method === "POST") {
+      if (share.status !== "active") return json(res, {}, 404);
+      share.public_url ||= `http://127.0.0.1:${publicPort}/share/${token}`;
+      return json(res, { share, public_url: share.public_url, preserved_previous: true });
+    }
     if (req.method === "PATCH" || req.method === "DELETE") {
       if (body.expected_revision !== share.revision) return json(res, { code: "revision_conflict" }, 409);
       share.revision++; share.content_version++;
-      if (req.method === "DELETE") { share.status = "revoked"; return json(res, { share_id: id, revision: share.revision, status: "revoked" }); }
+      if (req.method === "DELETE") { share.status = "revoked"; delete share.public_url; return json(res, { share_id: id, revision: share.revision, status: "revoked" }); }
       for (const key of ["show_tools", "include_future", "expires_at"]) if (key in body) share[key] = body[key];
       if (body.selection) { const rows = choose(body.selection); selections.set(id, rows); share.selection = { mode: body.selection.mode, count: rows.length }; }
       if (body.remove_message_ids) { const rows = selections.get(id).filter((m) => !body.remove_message_ids.includes(m.message_id)); selections.set(id, rows); share.selection.count = rows.length; }

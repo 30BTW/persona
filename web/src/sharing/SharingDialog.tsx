@@ -12,7 +12,7 @@ import { ShareSize } from "../ui/share-tokens";
 import "../ui/share-tokens.css";
 import { SharesClient } from "./client";
 import { SharingModel } from "./model";
-import type { PublicMessage, Selection, ShareTargetKind } from "./types";
+import type { PublicMessage, Selection, ShareMetadata, ShareTargetKind } from "./types";
 
 const label = (key: string, params?: Record<string, string | number>) => t(`agent-sharing.${key}`, params);
 const reasons = new Set(["ownership_unbound", "owner_enrollment_required", "manager_owner_unbound", "empty_after_filter", "conversation_cleared", "conversation_archived", "not_owner", "source_unsupported", "source_incomplete", "source_limit", "source_changed", "ownership_conflict", "member_hub", "node_outdated", "machine_offline", "mesh_machine_unsupported", "authority_unavailable", "manager_unsupported", "public_origin_unavailable", "scope_changed", "lost"]);
@@ -72,9 +72,10 @@ export default function SharingDialog({ session, targetKind, onClose }: { sessio
   const [, redraw] = useState(0); const modelRef = useRef<SharingModel | null>(null);
   const [model, setModel] = useState<SharingModel | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
-  const [copied, setCopied] = useState(false); const [copyFailed, setCopyFailed] = useState(false);
+  const [copyState, setCopyState] = useState<{ key: string; status: "copied" | "failed" } | null>(null);
   const publicURL = model?.state.publicURL;
-  useEffect(() => { setCopied(false); setCopyFailed(false); }, [publicURL]);
+  const stage = model?.state.stage;
+  useEffect(() => { setCopyState(null); }, [stage, publicURL]);
   const props = useRef({ session, onClose, kind }); props.current = { session, onClose, kind };
   useEffect(() => {
     const original = scope(session, kind);
@@ -105,10 +106,15 @@ export default function SharingDialog({ session, targetKind, onClose }: { sessio
     const timer = setTimeout(() => redraw((n) => n + 1), Math.min(remaining + 1, 2_147_483_647));
     return () => clearTimeout(timer);
   }, [validityDeadline]);
-  const copy = async () => {
-    const current = modelRef.current; const url = current?.state.publicURL; if (!url || !current?.client.valid()) return;
-    try { await navigator.clipboard.writeText(url); if (current === modelRef.current && current.client.valid()) setCopied(true); }
-    catch { if (current === modelRef.current && current.client.valid()) setCopyFailed(true); }
+  const copyURL = async (key: string, url: string) => {
+    const current = modelRef.current; if (!url || !current?.client.valid()) return;
+    setCopyState(null);
+    try { await navigator.clipboard.writeText(url); if (current === modelRef.current && current.client.valid()) setCopyState({ key, status: "copied" }); }
+    catch { if (current === modelRef.current && current.client.valid()) setCopyState({ key, status: "failed" }); }
+  };
+  const issueLink = (id: string) => {
+    setCopyState((prev) => (prev?.key === id ? null : prev));
+    void model?.issueLink(id);
   };
   const catalogBlocked = state?.stage === "create" && !!state.catalog && !state.catalog.can_share;
   return <>
@@ -130,18 +136,29 @@ export default function SharingDialog({ session, targetKind, onClose }: { sessio
         {state?.stage === "list" && <section className="share-stack">
           <h3>{label("links")}</h3>
           {!state.shares.length && !state.busy && <p className="share-label">{label("empty")}</p>}
-          {state.shares.map((share) => <div key={share.share_id} className="share-box share-row">
-            <div className="min-w-0 flex-1"><strong>{label(share.status)}</strong><div className="share-label">{label(share.publication_status)} · {label("expiry")} {displayTime(share.expires_at)}</div><div className="share-label">{label("selected", { count: share.selection.count })}{kind !== "assistant" && ` · ${label(share.show_tools ? "tools_on" : "tools_off")}`}</div></div>
-            <Button onClick={() => void model?.edit(share.share_id)} disabled={state.busy}>{label("edit")}</Button>
+          {state.shares.map((share) => <div key={share.share_id} className="share-box share-card" data-sharing-item={share.share_id}>
+            <div className="share-row">
+              <div className="min-w-0 flex-1"><strong>{label(share.status)}</strong><div className="share-label">{label(share.publication_status)} · {label("expiry")} {displayTime(share.expires_at)}</div><div className="share-label">{label("selected", { count: share.selection.count })}{kind !== "assistant" && ` · ${label(share.show_tools ? "tools_on" : "tools_off")}`}</div></div>
+              <Button onClick={() => void model?.edit(share.share_id)} disabled={state.busy}>{label("edit")}</Button>
+            </div>
+            <ShareLinkControl
+              share={share}
+              busy={state.busy}
+              issuing={state.issuingLinkID === share.share_id}
+              justIssued={!!state.issuedLinks[share.share_id]}
+              copyStatus={copyState?.key === share.share_id ? copyState.status : null}
+              onCopy={(url) => void copyURL(share.share_id, url)}
+              onIssueLink={() => issueLink(share.share_id)}
+            />
           </div>)}
         </section>}
         {state?.stage === "created" && <div className="share-stack share-box">
-          <h3>{label("created")}</h3><p className="share-label">{label("once")}</p>
-          <div className="share-link" data-sharing-link>{state.publicURL}</div>
-          <div className="share-buttons"><Button onClick={() => void copy()}>{label("copy")}</Button><Button onClick={() => void model?.list()}>{label("links")}</Button></div>
-          {(copied || copyFailed) && <p role="status" className="share-label">{label(copyFailed ? "copy_failed" : "copied")}</p>}
+          <h3>{label("created")}</h3><p className="share-label">{label("created_help")}</p>
+          <div className="share-link share-link-box" data-sharing-link>{state.publicURL}</div>
+          <div className="share-buttons"><Button onClick={() => state.publicURL && void copyURL("created", state.publicURL)}>{label("copy")}</Button><Button onClick={() => void model?.list()}>{label("links")}</Button></div>
+          {copyState?.key === "created" && <p role="status" className={copyState.status === "failed" ? "share-error share-label" : "share-label"}>{label(copyState.status === "failed" ? "copy_failed" : "copied")}</p>}
         </div>}
-        {(state?.stage === "create" || state?.stage === "edit") && model && <SharingForm model={model} />}
+        {(state?.stage === "create" || state?.stage === "edit") && model && <SharingForm model={model} copyState={copyState} onCopy={copyURL} onIssueLink={issueLink} />}
         {state?.stage === "edit" && state.target && <div className="share-buttons"><Button tone="danger" onClick={() => setConfirmRevoke(true)} disabled={state.busy || state.target.status !== "active"}>{label("revoke")}</Button></div>}
       </div>
     </Dialog>
@@ -183,7 +200,56 @@ function EmptyAfterFilterNotice({ omittedCount, omissions, omissionCounts }: { o
     </div>
   );
 }
-function SharingForm({ model }: { model: SharingModel }) {
+function ShareLinkControl({
+  share,
+  busy,
+  issuing,
+  justIssued,
+  copyStatus,
+  onCopy,
+  onIssueLink,
+}: {
+  share: ShareMetadata;
+  busy: boolean;
+  issuing: boolean;
+  justIssued: boolean;
+  copyStatus: "copied" | "failed" | null;
+  onCopy: (url: string) => void;
+  onIssueLink: () => void;
+}) {
+  if (share.status !== "active") return null;
+  if (share.public_url) {
+    return (
+      <div className="share-link-section">
+        <div className="share-link-bar">
+          <div className="share-link share-link-box" data-sharing-link={share.share_id}>{share.public_url}</div>
+          <Button onClick={() => onCopy(share.public_url!)} disabled={busy} data-sharing-copy={share.share_id}>{label("copy")}</Button>
+        </div>
+        {copyStatus && <p role="status" className={copyStatus === "failed" ? "share-error share-label" : "share-label"} data-sharing-copy-status={share.share_id}>{label(copyStatus === "failed" ? "copy_failed" : "copied")}</p>}
+        {justIssued && <p role="status" className="share-label" data-sharing-legacy-issued={share.share_id}>{label("legacy_link_ready")}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="share-legacy" data-sharing-legacy={share.share_id}>
+      <p className="share-label share-text">{label("legacy_link_help")}</p>
+      <div className="share-buttons">
+        <Button onClick={onIssueLink} disabled={busy} busy={issuing} data-sharing-issue-link={share.share_id}>{label("legacy_get_link")}</Button>
+      </div>
+    </div>
+  );
+}
+function SharingForm({
+  model,
+  copyState,
+  onCopy,
+  onIssueLink,
+}: {
+  model: SharingModel;
+  copyState: { key: string; status: "copied" | "failed" } | null;
+  onCopy: (key: string, url: string) => void;
+  onIssueLink: (id: string) => void;
+}) {
   const s = model.state; const expiryID = useId(); const transportID = useId();
   const isAssistant = model.targetKind === "assistant";
   const active = !s.target || s.target.status === "active";
@@ -193,7 +259,18 @@ function SharingForm({ model }: { model: SharingModel }) {
   const previewEmpty = !!s.preview && (s.preview.can_create === false || s.preview.reason === "empty_after_filter");
   const catalogBlocked = s.stage === "create" && !!s.catalog && !s.catalog.can_share;
   return <div className="share-stack">
-    {s.target && <div className="share-box"><strong>{label(s.target.status)}</strong><p className="share-label">{label(s.target.publication_status)}</p>{s.target.publication_status === "paused" && <p className="share-label">{pauseReasonHelp(s.target.pause_reason)}</p>}</div>}
+    {s.target && <div className="share-box share-card">
+      <div><strong>{label(s.target.status)}</strong><p className="share-label">{label(s.target.publication_status)}</p>{s.target.publication_status === "paused" && <p className="share-label">{pauseReasonHelp(s.target.pause_reason)}</p>}</div>
+      <ShareLinkControl
+        share={s.target}
+        busy={s.busy}
+        issuing={s.issuingLinkID === s.target.share_id}
+        justIssued={!!s.issuedLinks[s.target.share_id]}
+        copyStatus={copyState?.key === s.target.share_id ? copyState.status : null}
+        onCopy={(url) => void onCopy(s.target!.share_id, url)}
+        onIssueLink={() => onIssueLink(s.target!.share_id)}
+      />
+    </div>}
     {s.stage === "create" || s.replacing ? <CatalogSelection model={model} /> : <section className="share-stack">
       <h3>{label("sealed")}</h3><p className="share-label">{label("remove_help")}</p>
       {s.sealed?.messages.map((m) => <MessageChoice key={m.message_id} message={m} type="checkbox" checked={s.removed.includes(m.message_id)} disabled={blocked || s.removed.length >= 1000 && !s.removed.includes(m.message_id)} onChange={() => model.change({ removed: s.removed.includes(m.message_id) ? s.removed.filter((id) => id !== m.message_id) : [...s.removed, m.message_id] })} />)}

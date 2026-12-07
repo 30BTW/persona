@@ -54,6 +54,7 @@ func (d *Devices) shareRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/agent-shares/{share_id}", wrap(d.shareGet))
 	mux.HandleFunc("GET /api/v1/agent-shares/{share_id}/messages", wrap(d.shareMessages))
 	mux.HandleFunc("PATCH /api/v1/agent-shares/{share_id}", wrap(d.sharePatch))
+	mux.HandleFunc("POST /api/v1/agent-shares/{share_id}/link", wrap(d.shareIssueLink))
 	mux.HandleFunc("DELETE /api/v1/agent-shares/{share_id}", wrap(d.shareRevoke))
 	mux.HandleFunc("GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-catalog", wrap(d.assistantShareCatalog))
 	mux.HandleFunc("POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview", wrap(d.assistantSharePreviewCreate))
@@ -63,6 +64,7 @@ func (d *Devices) shareRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/assistant-shares/{share_id}", wrap(d.assistantShareGet))
 	mux.HandleFunc("GET /api/v1/assistant-shares/{share_id}/messages", wrap(d.assistantShareMessages))
 	mux.HandleFunc("PATCH /api/v1/assistant-shares/{share_id}", wrap(d.assistantSharePatch))
+	mux.HandleFunc("POST /api/v1/assistant-shares/{share_id}/link", wrap(d.assistantShareIssueLink))
 	mux.HandleFunc("DELETE /api/v1/assistant-shares/{share_id}", wrap(d.assistantShareRevoke))
 	mux.HandleFunc("GET /api/public/agent-shares/{token}", wrap(d.shareReadPublic))
 	mux.HandleFunc("GET /api/v1/admin/sessions/{mid}/{sid}/ownership-inspection", wrap(d.shareInspect))
@@ -439,23 +441,28 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 			}
 			applyShareFuture(&s, future)
 		}
-		raw := make([]byte, 48)
-		copy(raw, handle)
-		if _, err := rand.Read(raw[16:]); err != nil {
+		token, err := d.mintShareToken(handle)
+		if err != nil {
 			return err
 		}
-		token := base64.RawURLEncoding.EncodeToString(raw)
+		sealedToken, err := d.sealShareToken(token)
+		if err != nil {
+			return err
+		}
 		for i := range s.Messages {
 			s.Messages[i].Message.ID = devicewire.PublicShareMessageID(rand.Text())
 		}
-		row := db.ShareRow{ID: s.Meta.ID, Issuer: owner.Issuer, Subject: owner.Subject, Machine: req.Machine, Session: req.Session, Hash: shareHash([]byte(token))}
+		row := db.ShareRow{ID: s.Meta.ID, Issuer: owner.Issuer, Subject: owner.Subject, Machine: req.Machine, Session: req.Session, Hash: shareHash([]byte(token)), TokenSealed: sealedToken, Active: true}
 		if err = saveSealed(t, row, s); err != nil {
 			return err
 		}
 		if err = t.PutCreation(actor, req.RequestID, digest, s.Meta.ID); err != nil {
 			return err
 		}
-		body = map[string]any{"share": s.Meta, "public_url": origin + "/share/" + token}
+		publicURL := origin + "/share/" + token
+		metaOut := s.Meta
+		metaOut.PublicURL = publicURL
+		body = map[string]any{"share": metaOut, "public_url": publicURL}
 		shareReport(w, s.Authority)
 		return nil
 	})
@@ -518,7 +525,7 @@ func (d *Devices) shareList(w http.ResponseWriter, r *http.Request) error {
 				s.Meta.Status = "expired"
 				s.Meta.Publication = "frozen"
 			}
-			items = append(items, s.Meta)
+			items = append(items, d.withOwnerURL(row, s.Meta))
 		}
 		return nil
 	})
@@ -530,7 +537,7 @@ func (d *Devices) shareList(w http.ResponseWriter, r *http.Request) error {
 func (d *Devices) shareGet(w http.ResponseWriter, r *http.Request) error {
 	var body any
 	err := d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
-		_, s, err := d.manageShare(r.Context(), t, r.PathValue("share_id"))
+		row, s, err := d.manageShare(r.Context(), t, r.PathValue("share_id"))
 		if err != nil {
 			return err
 		}
@@ -550,7 +557,7 @@ func (d *Devices) shareGet(w http.ResponseWriter, r *http.Request) error {
 		}
 		insecure, transportWarning := d.shareTransportInfo(r)
 		body = map[string]any{
-			"share":                           s.Meta,
+			"share":                           d.withOwnerURL(row, s.Meta),
 			"can_widen":                       canWiden,
 			"reason":                          reason,
 			"requires_insecure_transport_ack": insecure,
@@ -770,7 +777,62 @@ func (d *Devices) sharePatch(w http.ResponseWriter, r *http.Request) error {
 		if widening {
 			shareReport(w, s.Authority)
 		}
-		body = map[string]any{"share": s.Meta}
+		body = map[string]any{"share": d.withOwnerURL(row, s.Meta)}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return shareEncode(w, body)
+}
+func (d *Devices) shareIssueLink(w http.ResponseWriter, r *http.Request) error {
+	if err := shareEmptyJSON(w, r); err != nil {
+		return err
+	}
+	var body any
+	err := d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
+		row, s, err := d.manageShare(r.Context(), t, r.PathValue("share_id"))
+		if err != nil {
+			return err
+		}
+		if s.Meta.Status != "active" || !s.Meta.Expires.After(time.Now()) {
+			return shareMissing()
+		}
+		if d.isAssistantSession(s.Owner.Machine, s.Owner.SessionID) {
+			return shareFail("source_unsupported")
+		}
+		if _, err = d.requireAuthority(r.Context(), s.Owner); err != nil {
+			return err
+		}
+		origin, handle := d.sharingOrigin()
+		if origin == "" || len(handle) != 16 {
+			return shareFail("public_origin_unavailable")
+		}
+		if existingURL := d.recoverShareURL(row, s.Meta); existingURL != "" {
+			metaOut := s.Meta
+			metaOut.PublicURL = existingURL
+			body = map[string]any{"share": metaOut, "public_url": existingURL, "preserved_previous": row.SecondaryHash != ""}
+			shareReport(w, s.Authority)
+			return nil
+		}
+		token, err := d.mintShareToken(handle)
+		if err != nil {
+			return err
+		}
+		sealedToken, err := d.sealShareToken(token)
+		if err != nil {
+			return err
+		}
+		row.SecondaryHash = shareHash([]byte(token))
+		row.TokenSealed = sealedToken
+		if err = saveSealed(t, row, s); err != nil {
+			return err
+		}
+		publicURL := origin + "/share/" + token
+		metaOut := s.Meta
+		metaOut.PublicURL = publicURL
+		body = map[string]any{"share": metaOut, "public_url": publicURL, "preserved_previous": true}
+		shareReport(w, s.Authority)
 		return nil
 	})
 	if err != nil {
@@ -819,9 +881,10 @@ func (d *Devices) shareReadPublic(w http.ResponseWriter, r *http.Request) error 
 	if err != nil || len(raw) != 48 || base64.RawURLEncoding.EncodeToString(raw) != token || string(raw[:16]) != string(handle) {
 		return shareMissing()
 	}
+	tokenHash := shareHash([]byte(token))
 	var body any
 	err = d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
-		row, err := t.ByHash(shareHash([]byte(token)))
+		row, err := t.ByHash(tokenHash)
 		if err != nil {
 			return shareMissing()
 		}
@@ -834,7 +897,7 @@ func (d *Devices) shareReadPublic(w http.ResponseWriter, r *http.Request) error 
 		}
 		if row.TargetKind == db.ShareTargetAssistant || s.TargetKind == db.ShareTargetAssistant {
 			var pubErr error
-			body, pubErr = d.shareReadPublicAssistant(w, r, t, row, s)
+			body, pubErr = d.shareReadPublicAssistant(w, r, t, row, s, tokenHash)
 			return pubErr
 		}
 		o, err := t.SessionShareOwner(s.Owner.Machine, s.Owner.SessionID)
@@ -853,7 +916,7 @@ func (d *Devices) shareReadPublic(w http.ResponseWriter, r *http.Request) error 
 			shareReport(w, s.Authority)
 			return nil
 		}
-		page, next, err := sharePage(t, r, "public:"+row.Hash, s.Meta.ID, shareVersion(s), sharePublic(s.Messages, s.Meta.Tools, "public:"+s.Meta.ID))
+		page, next, err := sharePage(t, r, "public:"+tokenHash, s.Meta.ID, shareVersion(s), sharePublic(s.Messages, s.Meta.Tools, "public:"+s.Meta.ID))
 		if err != nil {
 			return err
 		}

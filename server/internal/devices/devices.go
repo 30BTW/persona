@@ -37,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretkey"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -136,6 +137,9 @@ type Options struct {
 	// TailcatKey is the identity file the computers reached over tailcat trust (tunnel.LoadOrCreateHubKey); "": this
 	// machine's data directory's (tunnel.HubKeyPath).
 	TailcatKey string
+	// SecretKey is the path to the manager's secret.key used to seal share capability tokens at rest
+	// (same key file as assistant.Options.SecretKey and extmgr.Options.SecretKey); "": ephemeral in-memory key (tests).
+	SecretKey string
 	// HeldChanged: what is held for a machine's Agents changed (held.go): its rows are published again, with
 	// HeldMessages' read anew (the assistant's publishSessions). nil: nobody draws them.
 	HeldChanged func(machine string)
@@ -196,10 +200,12 @@ type Devices struct {
 	// fileTransfer: the machines the user turned file transfer on for (transfer_settings.go).
 	fileTransfer fileTransferSwitches
 	// orcaChats: the machines the user turned "Start new Agents as Orca chats" on for (orca_chat_starts.go).
-	orcaChats orcaChatSwitches
-	links     linkSet
-	stopping  atomic.Bool
-	workers   sync.WaitGroup
+	orcaChats       orcaChatSwitches
+	links           linkSet
+	shareSecretOnce sync.Once
+	shareSecret     *secretkey.Box
+	stopping        atomic.Bool
+	workers         sync.WaitGroup
 
 	// attention: the assistant's latest "Needs you" summary for Persona Link (attention.go); nil before the first.
 	attention atomic.Pointer[link.Attention]

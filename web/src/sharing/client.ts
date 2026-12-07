@@ -96,5 +96,8 @@ export class SharesClient {
     };
     return this.request<{ share: ShareMetadata }>(`${this.sharesBase}/${encodeURIComponent(id)}`, "PATCH", body);
   }
+  issueLink(id: string) {
+    return this.request<{ share: ShareMetadata; public_url: string; preserved_previous?: boolean }>(`${this.sharesBase}/${encodeURIComponent(id)}/link`, "POST", {});
+  }
   revoke(id: string, revision: number) { return this.request<{ share_id: string; revision: number; status: "revoked" }>(`${this.sharesBase}/${encodeURIComponent(id)}`, "DELETE", { expected_revision: revision }); }
 }

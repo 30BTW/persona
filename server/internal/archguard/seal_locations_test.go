@@ -39,6 +39,7 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/modules/mail/store.go":                             4, // its box, encrypt and its calls: mail_accounts
 		"internal/modules/mail/oauth.go":                             1, // the OAuth state, in the sign-in URL only
 		"internal/modules/mail/microsoft.go":                         1, // mail.microsoft_client
+		"internal/devices/sharing.go":                                2, // its box and sealShareToken: agent_shares.token_sealed
 		// other keys
 		"internal/assistant/knowledge/kb_owner.go":             1, // handles.key's cipher for the owner record
 		"internal/hub/secretkey.go":                            3, // the hub's own secret.key

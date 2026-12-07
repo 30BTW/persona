@@ -609,4 +609,189 @@ describe("sharing uses the frozen HTTP contract", () => {
       await initI18n("zh-Hans");
     }
   });
+
+  it.each([
+    {
+      lang: "en",
+      copyBtn: "Copy link",
+      copiedText: "Link copied",
+      copyFailedText: "Couldn't copy the link",
+      legacyBtn: "Get copyable link",
+      legacyKeepsOld: /existing link keeps working/i,
+      legacyReady: /previous link keeps working/i,
+      forbiddenOnce: /shown only once/i,
+      createdHint: /Existing links/,
+    },
+    {
+      lang: "zh-Hans",
+      copyBtn: "复制链接",
+      copiedText: "链接已复制",
+      copyFailedText: "无法复制链接",
+      legacyBtn: "获取可复制链接",
+      legacyKeepsOld: /旧链接.*仍可继续使用/,
+      legacyReady: /旧链接.*仍可继续使用/,
+      forbiddenOnce: /仅显示一次|只显示一次/,
+      createdHint: /已有链接/,
+    },
+    {
+      lang: "ja",
+      copyBtn: "リンクをコピー",
+      copiedText: "コピーしました",
+      copyFailedText: "コピーできませんでした",
+      legacyBtn: "コピー用リンクを取得",
+      legacyKeepsOld: /元のリンク.*引き続き使えます/,
+      legacyReady: /元のリンク.*引き続き使えます/,
+      forbiddenOnce: /一度だけ表示/,
+      createdHint: /既存のリンク/,
+    },
+  ])(
+    "shows copyable links in existing links, one-click legacy issuance, copy success/failure, edit copy, and removes once-only wording in $lang",
+    async ({ lang, copyBtn, copiedText, copyFailedText, legacyBtn, legacyKeepsOld, legacyReady, forbiddenOnce, createdHint }) => {
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+      await initI18n(lang);
+      const activeURL = `https://share.example.com/share/${"A".repeat(64)}`;
+      const issuedLegacyURL = `https://share.example.com/share/${"C".repeat(64)}`;
+      const createdURL = `https://share.example.com/share/${"D".repeat(64)}`;
+      const activeShare = share({ share_id: "share-active", public_url: activeURL });
+      const legacyShare = share({ share_id: "share-legacy" });
+      const revokedShare = share({ share_id: "share-revoked", status: "revoked", public_url: `https://share.example.com/share/${"R".repeat(64)}` });
+      const expiredShare = share({ share_id: "share-expired", status: "expired", public_url: `https://share.example.com/share/${"E".repeat(64)}` });
+
+      const calls: { method: string; url: string }[] = [];
+      let clipboardShouldFail = false;
+      const writeText = vi.fn(async (text: string) => {
+        if (clipboardShouldFail) throw new Error("clipboard denied");
+        return text;
+      });
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async (input, init) => {
+          const url = String(input);
+          const method = init?.method ?? "GET";
+          calls.push({ method, url });
+          if (url.endsWith("/share-legacy/link") && method === "POST") {
+            return response({
+              share: share({ share_id: "share-legacy", public_url: issuedLegacyURL }),
+              public_url: issuedLegacyURL,
+              preserved_previous: true,
+            });
+          }
+          if (url.includes("/share-active/messages")) {
+            return response({ revision: 1, content_version: 1, messages: [], next_cursor: null });
+          }
+          if (url.endsWith("/share-active") && method === "GET") {
+            return response({ share: activeShare, can_widen: true, reason: null });
+          }
+          if (url.includes("/share-catalog")) return response({ ...catalog, next_cursor: null });
+          if (url.includes("/share-preview")) {
+            return response({ preview_id: "pv-new", policy_version: 1, expires_at: now(), selected_count: 1, omitted_count: 0, messages: [], next_cursor: null });
+          }
+          if (url.endsWith("/agent-shares") && method === "POST") {
+            return response({ share: share({ share_id: "share-new", public_url: createdURL }), public_url: createdURL }, 201);
+          }
+          return response({ shares: [activeShare, legacyShare, revokedShare, expiredShare] });
+        }),
+      );
+
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+      const sess = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+
+      try {
+        await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+        await flush();
+
+        // 1. Active share shows its full URL and copies with success/failure feedback.
+        expect(document.querySelector('[data-sharing-link="share-active"]')?.textContent).toBe(activeURL);
+        const copyActiveBtn = document.querySelector<HTMLButtonElement>('[data-sharing-copy="share-active"]')!;
+        expect(copyActiveBtn.textContent?.trim()).toBe(copyBtn);
+        await act(async () => copyActiveBtn.click());
+        await flush();
+        expect(writeText).toHaveBeenCalledWith(activeURL);
+        expect(document.querySelector('[data-sharing-copy-status="share-active"]')?.textContent).toContain(copiedText);
+
+        clipboardShouldFail = true;
+        await act(async () => copyActiveBtn.click());
+        await flush();
+        expect(document.querySelector('[data-sharing-copy-status="share-active"]')?.textContent).toContain(copyFailedText);
+        clipboardShouldFail = false;
+
+        // 2. Revoked & expired shares never show a link, copy button, or legacy action (even if a payload leaked one).
+        for (const id of ["share-revoked", "share-expired"]) {
+          expect(document.querySelector(`[data-sharing-link="${id}"]`)).toBeNull();
+          expect(document.querySelector(`[data-sharing-copy="${id}"]`)).toBeNull();
+          expect(document.querySelector(`[data-sharing-legacy="${id}"]`)).toBeNull();
+        }
+
+        // 3. Legacy active share explains old link keeps working and gets a copyable link in one click.
+        const legacyBox = document.querySelector<HTMLElement>('[data-sharing-legacy="share-legacy"]')!;
+        expect(legacyBox).toBeTruthy();
+        expect(legacyBox.textContent).toMatch(legacyKeepsOld);
+        const issueBtn = document.querySelector<HTMLButtonElement>('[data-sharing-issue-link="share-legacy"]')!;
+        expect(issueBtn.textContent?.trim()).toBe(legacyBtn);
+        await act(async () => issueBtn.click());
+        await flush();
+        expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/v1/agent-shares/share-legacy/link"))).toBe(true);
+        expect(document.querySelector('[data-sharing-link="share-legacy"]')?.textContent).toBe(issuedLegacyURL);
+        expect(document.querySelector('[data-sharing-legacy-issued="share-legacy"]')?.textContent).toMatch(legacyReady);
+        await act(async () => document.querySelector<HTMLButtonElement>('[data-sharing-copy="share-legacy"]')!.click());
+        await flush();
+        expect(writeText).toHaveBeenCalledWith(issuedLegacyURL);
+
+        // 4. Edit view also displays the active share's link and copy button.
+        const activeRow = document.querySelector<HTMLElement>('[data-sharing-item="share-active"]')!;
+        const editActiveBtn = [...activeRow.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.hasAttribute("data-sharing-copy"))!;
+        await act(async () => editActiveBtn.click());
+        await flush();
+        expect(document.querySelector('[data-sharing-link="share-active"]')?.textContent).toBe(activeURL);
+        expect(document.querySelector('[data-sharing-copy="share-active"]')).toBeTruthy();
+
+        // 5. Post-creation screen removes "shown only once" wording and points to Existing links.
+        const backBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => ["Back", "返回", "戻る"].includes(b.textContent?.trim() ?? ""))!;
+        await act(async () => backBtn.click());
+        await flush();
+        const newBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => ["New link", "新建链接", "新しいリンク"].includes(b.textContent?.trim() ?? ""))!;
+        await act(async () => newBtn.click());
+        await flush();
+        const createBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => ["Create link", "创建链接", "リンクを作成"].includes(b.textContent?.trim() ?? ""))!;
+        await act(async () => createBtn.click());
+        await flush();
+        expect(document.querySelector("[data-sharing-link]")?.textContent).toBe(createdURL);
+        expect(document.body.textContent).toMatch(createdHint);
+        expect(document.body.textContent).not.toMatch(forbiddenOnce);
+      } finally {
+        await act(async () => root.unmount());
+        host.remove();
+        await initI18n("zh-Hans");
+      }
+    },
+  );
+
+  it("drops invalid or same-origin URLs from list and rejects them from issueLink", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url).endsWith("/link") && init?.method === "POST") {
+        return response({ share: share(), public_url: `${location.origin}/share/${"A".repeat(64)}` });
+      }
+      return response({
+        shares: [
+          share({ share_id: "same-origin", public_url: `${location.origin}/share/${"A".repeat(64)}` }),
+          share({ share_id: "bad-path", public_url: "https://share.example.com/not-share/short" }),
+          share({ share_id: "good", public_url: `https://share.example.com/share/${"B".repeat(64)}` }),
+        ],
+      });
+    });
+    const model = setup(fetch);
+    await model.list();
+    expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBeUndefined();
+    expect(model.state.shares.find((s) => s.share_id === "bad-path")?.public_url).toBeUndefined();
+    expect(model.state.shares.find((s) => s.share_id === "good")?.public_url).toBe(`https://share.example.com/share/${"B".repeat(64)}`);
+    await model.issueLink("same-origin");
+    expect(model.state.error).toBe("invalid_response");
+    expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBeUndefined();
+    model.dispose();
+  });
 });

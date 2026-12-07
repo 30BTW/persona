@@ -349,7 +349,7 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(`{"can_share":false,"reason":"manager_owner_unbound","can_include_future":false,"messages":[]}`))
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/api/v1/assistant-shares/conversations/") || (r.URL.Path == "/api/v1/assistant-shares" && r.Method == http.MethodPost) {
+			if strings.HasPrefix(r.URL.Path, "/api/v1/assistant-shares/conversations/") || (r.URL.Path == "/api/v1/assistant-shares" && r.Method == http.MethodPost) || (strings.HasSuffix(r.URL.Path, "/link") && r.Method == http.MethodPost) {
 				h.shareTransportError(w, r, http.StatusConflict, "manager_owner_unbound")
 				return
 			}

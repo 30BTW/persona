@@ -115,15 +115,24 @@ func TestSharePreparedHTTPContract(t *testing.T) {
 	}
 	other := caller
 	other.OwnerSubject = "10000000-0000-4000-8000-000000000002"
+	code, _, otherListed := call(other, "GET", "/api/v1/agent-shares", nil)
+	if code != 200 || strings.Contains(otherListed, id) || strings.Contains(otherListed, token) {
+		t.Fatal("different subject saw share or link in list")
+	}
 	code, _, _ = call(other, "GET", "/api/v1/agent-shares/"+id, nil)
 	if code != 404 {
 		t.Fatal("different subject managed share")
 	}
+	code, _, _ = call(other, "POST", "/api/v1/agent-shares/"+id+"/link", map[string]any{})
+	if code != 404 {
+		t.Fatal("different subject issued link")
+	}
 	second := caller
 	second.CredentialID = "synthetic-device-two"
 	code, _, listed := call(second, "GET", "/api/v1/agent-shares", nil)
-	if code != 200 || !strings.Contains(listed, id) || strings.Contains(listed, token) {
-		t.Fatal("same-subject list is not tokenless")
+	wantURL := d.cfg.SharePublicOrigin + "/share/" + token
+	if code != 200 || !strings.Contains(listed, id) || !strings.Contains(listed, wantURL) {
+		t.Fatal("same-subject list did not return active share public_url")
 	}
 	code, out, _ = call(second, "GET", "/api/v1/agent-shares/"+id+"/messages", nil)
 	if code != 200 {
@@ -148,6 +157,14 @@ func TestSharePreparedHTTPContract(t *testing.T) {
 	code, _, _ = call(second, "DELETE", "/api/v1/agent-shares/"+id, map[string]any{"expected_revision": 2})
 	if code != 200 {
 		t.Fatal("revoke failed")
+	}
+	code, _, listedAfterRevoke := call(second, "GET", "/api/v1/agent-shares", nil)
+	if code != 200 || strings.Contains(listedAfterRevoke, token) {
+		t.Fatal("revoked share still exposed link in list")
+	}
+	code, _, detailAfterRevoke := call(second, "GET", "/api/v1/agent-shares/"+id, nil)
+	if code != 200 || strings.Contains(detailAfterRevoke, token) {
+		t.Fatal("revoked share still exposed link in detail")
 	}
 	code, _, _ = call(anonymous, "GET", "/api/public/agent-shares/"+token+"?cursor=invalid", nil)
 	if code != 404 {
@@ -213,8 +230,8 @@ func TestSharePreparedHTTPContract(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if strings.Contains(string(row.Body), token) || row.Hash == token || strings.Contains(string(row.Body), raw) {
-			t.Fatal("raw capability persisted")
+		if strings.Contains(string(row.Body), token) || strings.Contains(string(row.Header), token) || row.Hash == token || row.TokenSealed != "" || strings.Contains(string(row.Body), raw) {
+			t.Fatal("raw capability persisted or sealed token retained after revoke")
 		}
 		return nil
 	}); err != nil {

@@ -56,6 +56,12 @@
 .share-warning { color: var(--orange); }
 .share-error { color: var(--red); }
 .share-link { user-select: all; overflow-wrap: anywhere; font-family: var(--share-mono); }
+.share-card { display: flex; flex-direction: column; gap: var(--share-space-m); min-width: 0; }
+.share-link-section { display: flex; flex-direction: column; gap: var(--share-space-xs); min-width: 0; }
+.share-link-bar { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--share-space-s); min-width: 0; }
+.share-link-box { flex: 1 1 16rem; min-width: 0; padding: var(--share-space-s) var(--share-space-m); border-radius: var(--share-control-radius); background: var(--field); border: 1px solid var(--line); font-size: var(--share-code); line-height: 1.45; display: flex; align-items: center; }
+.share-link-bar > button { min-height: var(--share-tap); }
+.share-legacy { display: flex; flex-direction: column; gap: var(--share-space-s); min-width: 0; padding-top: var(--share-space-s); border-top: 1px solid var(--line); }
 .share-toggle { min-height: var(--share-tap); display: flex; justify-content: space-between; gap: var(--share-space-l); align-items: center; }
 .share-toggle > div { min-width: 0; }
 .share-messages { display: flex; flex-direction: column; gap: var(--share-space-xl); }

@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretkey"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -58,6 +59,31 @@ func shareJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		return shareFault{400, "invalid_request"}
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return shareFault{400, "invalid_request"}
+	}
+	return nil
+}
+func shareEmptyJSON(w http.ResponseWriter, r *http.Request) error {
+	if r.Body == nil {
+		return nil
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
+	if err != nil {
+		return shareFault{400, "invalid_request"}
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		return shareFault{400, "invalid_request"}
+	}
+	var empty struct{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&empty); err != nil {
 		return shareFault{400, "invalid_request"}
 	}
 	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
@@ -136,6 +162,7 @@ type shareMetadata struct {
 	Status      string    `json:"status"`
 	Publication string    `json:"publication_status"`
 	Pause       *string   `json:"pause_reason"`
+	PublicURL   string    `json:"public_url,omitempty"`
 }
 type sealedShare struct {
 	TargetKind         string `json:"target_kind,omitempty"`
@@ -270,6 +297,64 @@ func (d *Devices) sharingOrigin() (string, []byte) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.cfg.SharePublicOrigin, append([]byte(nil), d.cfg.ShareRoutingHandle...)
+}
+
+func (d *Devices) shareSecretBox() *secretkey.Box {
+	d.shareSecretOnce.Do(func() {
+		d.shareSecret = secretkey.NewWithFallback(d.opts.SecretKey)
+	})
+	return d.shareSecret
+}
+
+func (d *Devices) sealShareToken(token string) (string, error) {
+	return d.shareSecretBox().Seal(token)
+}
+
+func (d *Devices) openShareToken(sealed string) (string, error) {
+	if sealed == "" {
+		return "", nil
+	}
+	return d.shareSecretBox().Open(sealed)
+}
+
+func (d *Devices) mintShareToken(handle []byte) (string, error) {
+	raw := make([]byte, 48)
+	copy(raw, handle)
+	if _, err := rand.Read(raw[16:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// recoverShareURL decrypts the owner's stored capability token for an active,
+// unexpired share and reconstructs the public URL. Revoked, expired, legacy
+// hash-only, or unverified rows return "".
+func (d *Devices) recoverShareURL(row db.ShareRow, meta shareMetadata) string {
+	if meta.Status != "active" || !meta.Expires.After(time.Now()) || !row.Active || row.TokenSealed == "" {
+		return ""
+	}
+	origin, handle := d.sharingOrigin()
+	if origin == "" || len(handle) != 16 {
+		return ""
+	}
+	token, err := d.openShareToken(row.TokenSealed)
+	if err != nil || token == "" {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) != 48 || base64.RawURLEncoding.EncodeToString(raw) != token || !bytes.Equal(raw[:16], handle) {
+		return ""
+	}
+	h := shareHash([]byte(token))
+	if h != row.Hash && (row.SecondaryHash == "" || h != row.SecondaryHash) {
+		return ""
+	}
+	return origin + "/share/" + token
+}
+
+func (d *Devices) withOwnerURL(row db.ShareRow, meta shareMetadata) shareMetadata {
+	meta.PublicURL = d.recoverShareURL(row, meta)
+	return meta
 }
 func (d *Devices) isDerivedMachine(machine string) bool {
 	m := d.machineByID(machine)
@@ -754,6 +839,8 @@ func shareCreationReplay(ctx context.Context, t *db.ShareTx, actor, requestID, d
 }
 
 func saveSealed(t *db.ShareTx, r db.ShareRow, s sealedShare) error {
+	// Never persist plaintext public URLs or capability tokens in JSONB columns.
+	s.Meta.PublicURL = ""
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -783,6 +870,9 @@ func saveSealed(t *db.ShareTx, r db.ShareRow, s sealedShare) error {
 	}
 	r.Body, r.Header, r.Expires = raw, header, s.Meta.Expires
 	r.Active = s.Meta.Status == "active"
+	if !r.Active {
+		r.TokenSealed = ""
+	}
 	r.Live = r.Active && s.Meta.Future && s.Meta.Publication == "live"
 	return t.SaveShare(r)
 }

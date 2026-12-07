@@ -521,6 +521,10 @@ func TestHubAssistantSharingSingleOwnerAutoBindAndUnbindRespect(t *testing.T) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "manager_owner_unbound") {
 		t.Fatalf("preview after explicit unbind: %d %s", w.Code, w.Body.String())
 	}
+	w = deviceReq(http.MethodPost, "/api/v1/assistant-shares/share-1/link", tokA, `{}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "manager_owner_unbound") {
+		t.Fatalf("issue-link after explicit unbind: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func encodeRawURLBase64(b []byte) string {
