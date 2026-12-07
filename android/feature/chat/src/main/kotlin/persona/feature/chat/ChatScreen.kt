@@ -1042,6 +1042,7 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
     ) {
         val list = ctx.pageReader.list
         val isListScrolling = remember(list) { { list.isScrollInProgress } }
+        TrackGlassScroll(isListScrolling)
         ChatLinkHost(
             Modifier.fillMaxSize().background(PersonaTheme.palette.background)
                 .then(if (inputs.embedded) Modifier else Modifier.imePadding())
