@@ -673,9 +673,14 @@ func TestReadAgyProcEnv(t *testing.T) {
 		t.Fatalf("env %v", env)
 	}
 	// A process that is not one of agy's commands reads as none (not nil: its environment was read); one that has
-	// exited runs nothing.
+	// exited runs nothing. Read once it has started: Linux shows a process still in exec with an empty environment
+	// for some microseconds after Start returns, and that reads as unreadable (nil), which keeps a card.
 	other, _ := idleTerminalTestProcess(t)
-	if env := readAgyProcEnv(other); env == nil || len(env) != 0 {
+	waitFor(t, "the other process's environment", func() bool {
+		env = readAgyProcEnv(other)
+		return env != nil
+	})
+	if len(env) != 0 {
 		t.Fatalf("another process: %v", env)
 	}
 	stop()

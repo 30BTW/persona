@@ -731,8 +731,8 @@ through the model, so it needs no turn of the Agent's and never enters its conte
   - no process under the pane's agy carrying the environment agy gives the commands it runs (`ANTIGRAVITY_LS_ADDRESS` with
     `ANTIGRAVITY_CSRF_TOKEN`; not its hooks or MCP servers), every process there readable, read after the log's last write: the command
     that printed the prompt no longer runs. The card list reads the processes at most every 5 seconds, and only while a log ends at a prompt.
-    A process whose environment cannot be read (another user's, a zombie, a system binary such as `/bin/zsh` or `sudo` on macOS) keeps the
-    card: the command may be that one.
+    A process whose environment cannot be read (another user's, a zombie, a system binary such as `/bin/zsh` or `sudo` on macOS, or on Linux
+    one still in `exec`, whose environment reads empty for some microseconds) keeps the card: the command may be that one (#25627).
 - **The answer** goes back as a Codex card's does (`codex.answer`). The node checks that the task still waits on the same prompt: output past
   it gives `prompt_changed`, and a task that waits for nothing any more by the rules above, or no command of agy's left under the pane,
   gives `command_input_gone`; either way nothing is typed and the card ends. It finds the language server of the pane's agy in the

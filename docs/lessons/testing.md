@@ -466,6 +466,16 @@ Gradle then called the tests up to date and skipped them. A deliberately broken 
 
 **To check the setup**, break one rule on purpose and confirm the binding tests fail before trusting them.
 
+## Linux shows a child still in exec with an empty environment (2026-12-08, #25627)
+
+`exec.Cmd.Start` returns once the child has started its `exec`, not once it has finished: on Linux, for some
+microseconds after that, `/proc/<pid>/environ` reads as empty (no error), because the new program's environment is
+not set up yet. Measured on a Linux test machine: 39–43 of 50 reads taken right after `Start` were empty, each full
+within about 20 µs. macOS does not show the window. `TestReadAgyProcEnv` (#25605) read its second child at once,
+passed on the Mac and failed every canary round on Linux. A test that reads a child's environment, arguments or
+`/proc` entries waits until they are there (`waitFor`), as one that reads its output waits for a line; code that
+reads other processes treats an empty read as "cannot tell", never as "nothing there".
+
 ## Go's test cache can repeat a pass the change broke (2026-11-22, #12724)
 
 Every Go test command the repository's scripts run passes `-count=1`
