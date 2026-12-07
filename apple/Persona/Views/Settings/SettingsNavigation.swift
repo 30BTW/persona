@@ -13,7 +13,7 @@ extension SettingsPage {
              .subscriptions(_, let manager), .feishu(let manager):
             manager == nil || model.settingsRoute(manager) == nil
         #if os(iOS)
-        case .meetings: true
+        case .meetings, .repositories: true
         #endif
         default: false
         }

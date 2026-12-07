@@ -402,6 +402,7 @@ enum SettingsPage: Hashable {
     case alarms
     /// Settings v2 (#24134): focused native list for a multi-entry v2 category.
     case v2Category(SettingsV2Registry.Category)
+    case repositories
     #endif
     case persona, themeColor, style, colorScheme, language, assistant, claude, codex, agy, devices, phoneData, mail, feishuBot, messages, notifications, storage, translation, modelConfiguration
     /// Settings › Connectors › This iPhone › iPhone Control: the guided setup (#8199).
@@ -589,6 +590,7 @@ private struct SettingsDestinations: ViewModifier {
         case .meetings: MeetingSettingsView()
         case .alarms: AlarmsPage()
         case .v2Category(let category): SettingsV2CategoryView(category: category)
+        case .repositories: RepositoriesCatalogPage()
         #endif
         case .module(let id): Modules.registry.settingsEntry(id: id)?.page()
         case .messages: MessagesSettingsView()

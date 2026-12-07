@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Assistant-scoped experimental toggles surfaced under **Settings › Advanced › Labs** (#18803, #18885).
+/// Assistant-scoped Labs toggles surfaced under **Settings › Advanced › Labs** (#18803, #18885).
 /// Each experiment follows its own `GET/PUT /api/v1/assistant` contract.
 enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     case agentsHighlights
@@ -32,7 +32,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .agentsHighlights: String(localized: "Agents Highlights tab [Settings Labs]")
-        case .settingsV2: String(localized: "Settings preview [Settings Labs]")
+        case .settingsV2: String(localized: "New Settings layout [Settings Labs]")
         }
     }
 
@@ -41,7 +41,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         case .agentsHighlights:
             String(localized: "Off by default. Adds a Highlights tab to the Agents list ranked by what needs you, your recent opens and replies, pins, and active work. [Settings Labs]")
         case .settingsV2:
-            String(localized: "Try the upcoming Settings layout. [Settings Labs]")
+            String(localized: "The new Settings layout is on by default. [Settings Labs]")
         }
     }
 
@@ -61,7 +61,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         case .agentsHighlights:
             String(localized: "Takes effect immediately. Turning this on adds the Highlights tab without switching you away from your current view. [Settings Labs]")
         case .settingsV2:
-            String(localized: "The preview takes effect immediately. [Settings Labs]")
+            String(localized: "Changes take effect immediately. [Settings Labs]")
         }
     }
 
@@ -70,7 +70,7 @@ enum LabExperiment: String, CaseIterable, Identifiable, Hashable {
         case .agentsHighlights:
             String(localized: "Turn this off anytime to hide the Highlights tab and return to your previous view. Your sessions and history are kept. [Settings Labs]")
         case .settingsV2:
-            String(localized: "Turn it off to return to the standard Settings. [Settings Labs]")
+            String(localized: "Turn it off to return to standard Settings. [Settings Labs]")
         }
     }
 

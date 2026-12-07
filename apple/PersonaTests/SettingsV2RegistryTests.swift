@@ -21,7 +21,7 @@ struct SettingsV2RegistryTests {
         let expected: [(Registry.Group, [Registry.Category])] = [
             (.preferences, [.general, .appearance, .notifications]),
             (.intelligence, [.assistant, .memory, .knowledge, .automation, .safety]),
-            (.capabilities, [.models, .agents, .integrations]),
+            (.capabilities, [.models, .agents, .repositories, .skills, .integrations]),
             (.system, [.modules, .devices, .hub, .labs])
         ]
         #expect(Registry.groups == expected.map(\.0))
@@ -32,11 +32,14 @@ struct SettingsV2RegistryTests {
             #expect(Registry.categories(in: group, for: model) == categoryList)
             #expect(group.assistantScoped == (group == .intelligence || group == .capabilities))
         }
+        #expect(categories.count == 17)
         #expect(Set(categories.filter(\.assistantScoped)) ==
-                [.assistant, .memory, .knowledge, .automation, .safety, .models, .agents, .integrations])
+                [.assistant, .memory, .knowledge, .automation, .safety, .models, .agents, .repositories, .skills, .integrations])
 
         #expect(Registry.entries(in: .hub, for: model).map(\.page) == [.hubs, .hub])
-        #expect(Registry.entries(in: .memory, for: model).map(\.page) == [.assistantProfile(.memory), .assistantProfile(.prompts)])
+        #expect(Registry.entries(in: .memory, for: model).map(\.page) == [.assistantProfile(.memory), .assistantProfile(.notes)])
+        #expect(Registry.entries(in: .repositories, for: model).map(\.page) == [.repositories])
+        #expect(Registry.entries(in: .skills, for: model).map(\.page) == [.skills, .assistantProfile(.prompts)])
         #expect(Set(Registry.entries(in: .automation, for: model).map(\.page)) ==
                 [.assistantProfile(.routines), .triage, .agentFollowUp])
         #expect(Set(Registry.entries(in: .safety, for: model).map(\.page)) ==
@@ -59,6 +62,10 @@ struct SettingsV2RegistryTests {
             ("notifications", Registry.Category.notifications, SettingsPage.notifications),
             ("themeColor", .appearance, .themeColor),
             ("memory", .memory, .assistantProfile(.memory)),
+            ("about-me", .memory, .assistantProfile(.notes)),
+            ("repositories", .repositories, .repositories),
+            ("skills", .skills, .skills),
+            ("saved-prompts", .skills, .assistantProfile(.prompts)),
             ("triage", .automation, .triage),
             ("default-permissions", .safety, .defaultPermissions),
             ("sent", .safety, .sent)
@@ -69,6 +76,9 @@ struct SettingsV2RegistryTests {
             })
         }
         #expect(Registry.search("memory", for: model).categories == [.memory])
+        #expect(Registry.search("repositories", for: model).categories == [.repositories])
+        #expect(Registry.search("skills", for: model).categories == [.skills])
+        #expect(Registry.search("CLI", for: model).entries.contains { $0.entry.page == .skills })
         #expect(Registry.search("  ", for: model).entries.isEmpty)
     }
 
@@ -108,6 +118,7 @@ struct SettingsV2RegistryTests {
         #expect(!Registry.entries(in: .safety, for: model).contains { $0.page == .sent })
         #expect(Registry.search("hub", for: model).categories.isEmpty)
         #expect(Registry.search("labs", for: model).categories.isEmpty)
+        #expect(Registry.search("repositories", for: model).categories.isEmpty)
     }
 
     @Test func modifiedCategoriesUseNativeDefaultsAndIgnoreMissingFields() {
@@ -117,30 +128,33 @@ struct SettingsV2RegistryTests {
 
         state.mainTasksQuiet = true
         state.kbTopics = true
-        state.settingsV2 = false
+        state.settingsV2 = true
         state.defaultPermissionMode = "default"
         state.meetingAttendanceDefault = "off"
         #expect(Registry.modifiedCategories(state: state).isEmpty)
 
         state.notes = "Keep replies brief."
-        state.memoryDreaming = true
+        #expect(Registry.modifiedCategories(state: state) == [.memory])
         state.kbTopics = false
         state.startRequestedTasks = false
         state.defaultPermissionMode = "plan"
-        state.settingsV2 = true
+        state.settingsV2 = false
         #expect(Registry.modifiedCategories(state: state, device: .init(language: .ja, colorScheme: .dark)) ==
-                [.general, .appearance, .assistant, .memory, .knowledge, .automation, .safety, .labs])
+                [.general, .appearance, .memory, .knowledge, .automation, .safety, .labs])
     }
 
     @Test func singleEntryCategoriesJumpDirectlyAndMultiEntryOpenCategoryPage() throws {
         let model = try makeModel()
         #expect(Registry.destination(for: .notifications, model: model) == .notifications)
         #expect(Registry.destination(for: .knowledge, model: model) == .knowledgeSelection)
+        #expect(Registry.destination(for: .repositories, model: model) == .repositories)
         #expect(Registry.destination(for: .labs, model: model) == .labs)
+        #expect(SettingsPage.repositories.belongsToCurrentAssistant(in: model))
+        #expect(SettingsPage.skills.belongsToCurrentAssistant(in: model))
 
         for category: Registry.Category in [
             .general, .appearance, .assistant, .memory, .automation, .safety,
-            .models, .agents, .integrations, .devices, .hub
+            .models, .agents, .skills, .integrations, .devices, .hub
         ] {
             #expect(Registry.destination(for: category, model: model) == .v2Category(category), "\(category.rawValue)")
         }

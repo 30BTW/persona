@@ -23,7 +23,7 @@ enum SettingsV2Registry {
     enum Category: String, CaseIterable, Identifiable, Hashable {
         case general, appearance, notifications
         case assistant, memory, knowledge, automation, safety
-        case models, agents, integrations
+        case models, agents, repositories, skills, integrations
         case modules, devices, hub, labs
 
         var id: String { rawValue }
@@ -32,7 +32,7 @@ enum SettingsV2Registry {
             switch self {
             case .general, .appearance, .notifications: .preferences
             case .assistant, .memory, .knowledge, .automation, .safety: .intelligence
-            case .models, .agents, .integrations: .capabilities
+            case .models, .agents, .repositories, .skills, .integrations: .capabilities
             case .modules, .devices, .hub, .labs: .system
             }
         }
@@ -51,6 +51,8 @@ enum SettingsV2Registry {
             case .safety: String(localized: "Safety [Settings V2]")
             case .models: String(localized: "Models")
             case .agents: String(localized: "Agents")
+            case .repositories: String(localized: "Repositories")
+            case .skills: String(localized: "Skills")
             case .integrations: String(localized: "Integrations [Settings Entry]")
             case .modules: String(localized: "Modules [Settings V2]")
             case .devices: String(localized: "Devices & Pairing")
@@ -71,6 +73,8 @@ enum SettingsV2Registry {
             case .safety: Theme.Icon.permissions
             case .models: Theme.Icon.model
             case .agents: Theme.Icon.agents
+            case .repositories: Theme.Icon.gitRepository
+            case .skills: Theme.Icon.skills
             case .integrations: Theme.Icon.integrations
             case .modules: Theme.Icon.options
             case .devices: Theme.Icon.credentials
@@ -86,12 +90,14 @@ enum SettingsV2Registry {
             case .appearance, .themeColor, .style, .colorScheme, .layout, .sidebarPages: self = .appearance
             case .notifications: self = .notifications
             case .assistant, .persona, .managers: self = .assistant
-            case .assistantProfile(.memory), .assistantProfile(.prompts): self = .memory
+            case .assistantProfile(.memory), .assistantProfile(.notes): self = .memory
             case .knowledgeSelection: self = .knowledge
             case .assistantProfile(.routines), .triage, .agentFollowUp: self = .automation
             case .standingAuthorizations, .sent, .defaultPermissions: self = .safety
             case .models, .modelConfiguration: self = .models
             case .agents, .templates, .claude, .codex, .agy: self = .agents
+            case .repositories: self = .repositories
+            case .skills, .assistantProfile(.prompts): self = .skills
             case .integrations, .channels, .connectors, .inboxSources, .plugins: self = .integrations
             case .meetings, .health, .alarms, .module, .assistantProfile(.replySpeech): self = .modules
             case .pairing, .phoneData, .computers: self = .devices
@@ -205,10 +211,10 @@ enum SettingsV2Registry {
             modified.insert(.appearance)
         }
         guard let state else { return modified }
-        if state.notes?.isEmpty == false || state.mainTasksQuiet == false || state.ownerReplyApproval == true {
+        if state.mainTasksQuiet == false || state.ownerReplyApproval == true {
             modified.insert(.assistant)
         }
-        if state.memoryDreaming == true { modified.insert(.memory) }
+        if state.notes?.isEmpty == false || state.memoryDreaming == true { modified.insert(.memory) }
         if state.kbTopics == false { modified.insert(.knowledge) }
         if state.startRequestedTasks == false || state.mainSupervisesOwnTasks == true || state.agentTasks == true ||
             state.orchestrationPolicy == "model_led" {
@@ -218,7 +224,7 @@ enum SettingsV2Registry {
         if let attendance = state.meetingAttendanceDefault, !attendance.isEmpty, attendance != "off" {
             modified.insert(.modules)
         }
-        if state.settingsV2 == true || state.agentsHighlights == true { modified.insert(.labs) }
+        if state.settingsV2 == false || state.agentsHighlights == true { modified.insert(.labs) }
         return modified
     }
 
@@ -233,6 +239,12 @@ enum SettingsV2Registry {
     private static let directEntries: [SettingsEntry] = [
         .init(id: "memory", title: String(localized: "Memory [Assistant Profile View 7a6335]"), symbol: Theme.Icon.memory,
               group: .assistant, page: .assistantProfile(.memory), aliases: ""),
+        .init(id: "about-me", title: String(localized: "About Me"), symbol: Theme.Icon.person,
+              group: .assistant, page: .assistantProfile(.notes), aliases: ""),
+        .init(id: "repositories", title: String(localized: "Repositories"), symbol: Theme.Icon.gitRepository,
+              group: .assistant, page: .repositories, aliases: "Git", shown: .pairedHub),
+        .init(id: "skills", title: String(localized: "Skills"), symbol: Theme.Icon.skills,
+              group: .assistant, page: .skills, aliases: "CLI"),
         .init(id: "saved-prompts", title: String(localized: "Saved Prompts"), symbol: Theme.Icon.quickCommands,
               group: .assistant, page: .assistantProfile(.prompts), aliases: ""),
         .init(id: "routines", title: String(localized: "Scheduled Tasks"), symbol: Theme.Icon.schedule,

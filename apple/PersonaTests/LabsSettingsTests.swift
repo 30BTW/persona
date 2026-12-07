@@ -144,6 +144,7 @@ struct LabsSettingsTests {
             let state = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.settingsV2State(enabled).utf8))
             #expect(state.settingsV2 == enabled)
             #expect(SettingsV2Registry.isEnabled(state: state) == enabled)
+            #expect(SettingsV2Registry.modifiedCategories(state: state).contains(.labs) == !enabled)
 
             let data = try JSONEncoder().encode(APIClient.AssistantConfigBody(settingsV2: enabled))
             #expect(String(decoding: data, as: UTF8.self) == #"{"settings_v2":\#(enabled)}"#)
@@ -151,7 +152,9 @@ struct LabsSettingsTests {
 
         let older = try JSONDecoder().decode(APIClient.AssistantState.self, from: Data(Self.olderHubState.utf8))
         #expect(older.settingsV2 == nil)
+        #expect(LabExperiment.settingsV2.read(from: older) == nil)
         #expect(!SettingsV2Registry.isEnabled(state: older))
+        #expect(!SettingsV2Registry.modifiedCategories(state: older).contains(.labs))
         #expect(!SettingsV2Registry.isEnabled(state: nil))
         let empty = try JSONEncoder().encode(APIClient.AssistantConfigBody())
         #expect(String(decoding: empty, as: UTF8.self) == "{}")
@@ -159,16 +162,16 @@ struct LabsSettingsTests {
 
     @Test func settingsV2SavesBothValuesToTheNamedAssistant() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(false))
+        hub.on("GET", "/api/v1/assistant", json: Self.settingsV2State(true))
         let seen = Seen()
         let page = makeModel(hub, shown: "work", seen: seen)
         await page.load()
         #expect(page.isSupported(.settingsV2))
         #expect(page.experiments(in: .settings) == [.settingsV2])
-        #expect(!page.value(for: .settingsV2))
+        #expect(page.value(for: .settingsV2))
         seen.saved.removeAll()
 
-        for enabled in [true, false] {
+        for enabled in [false, true] {
             hub.onAsync("PUT", "/api/v1/assistant") { _ in
                 #expect(page.value(for: .settingsV2) == enabled)
                 #expect(page.saving.contains(.settingsV2))
@@ -179,9 +182,9 @@ struct LabsSettingsTests {
         }
 
         let puts = hub.sent("PUT", "/api/v1/assistant")
-        #expect(puts.map { Self.jsonObject($0.body) as? [String: Bool] } == [["settings_v2": true], ["settings_v2": false]])
+        #expect(puts.map { Self.jsonObject($0.body) as? [String: Bool] } == [["settings_v2": false], ["settings_v2": true]])
         #expect(hub.requests.map { $0.headers[APIClient.managerHeader] } == ["work", "work", "work"])
-        #expect(seen.saved.compactMap(\.settingsV2) == [true, false])
+        #expect(seen.saved.compactMap(\.settingsV2) == [false, true])
         #expect(seen.toasts.isEmpty && page.saving.isEmpty)
     }
 
