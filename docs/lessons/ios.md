@@ -563,6 +563,16 @@ after `/assistant/directions/tree` replaced the tree entry and intermittently re
 Merge newly announced fallback rows with the held tree rows, and let the tree win per direction. Test the inverted order
 with a gated FakeHub response: a fixed sleep makes this race look random and misses the actual state transition.
 
+## State keyed by the hub's address must wait for the request's route (#25125)
+
+`HubLinks.api` starts from the paired address (`fallback`) until the socket is up, and sets `requestRoute`, which waits
+for the address the socket actually uses; `APIClient` applies that route only inside each request. `InboxStore` keyed its
+delta cursor and ETag by `api.config.url` read before the route was known: a cursor saved for the socket's address did not
+match, so the first read after opening asked for the whole Inbox (`since=0`), and its new cursor was filed under the
+starting address, so the next read was whole too. On a phone that was two ~665 KB answers in the first minute, then small
+deltas. Resolve the route first (`try await api.requestRoute?()`, applied to a copy with `requestRoute` cleared) and take
+every address-keyed identity from that config. A `FakeHub` client whose `requestRoute` returns another URL reproduces it.
+
 ## Example-domain labels must be generic too (#3593)
 
 An `example.com` suffix does not make its hostname label anonymous: `scripts/privacy_check.py` still blocks a label that matches a private machine value. Use neutral fixture labels; never exempt it.

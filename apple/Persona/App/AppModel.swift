@@ -4670,7 +4670,7 @@ final class AppModel {
         case .agents(let ids):
             if isHub { PersonalAgentSync.shared.received(ids) }
         case .inbox:
-            if isHub { InboxStore.shared.reload() }
+            if isHub { InboxStore.shared.pushed() }
         case .todos:
             // Every report of a running Agent pushes this: the store spaces its reads and asks the revision first.
             if isHub {
