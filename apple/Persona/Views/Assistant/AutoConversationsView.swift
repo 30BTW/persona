@@ -31,6 +31,7 @@ struct AutoConversationsView: View {
     @State private var filter: Filter
     /// The chat whose Pin / Unpin confirmation is open (#6214): the menu asks before the hub call.
     @State private var leaderConfirm: Session?
+    @State private var deleting = ConversationDeleteController()
     private let taskChats = AssistantTaskChatsStore.shared
     var open: (SessionKey) -> Void
 
@@ -74,6 +75,7 @@ struct AutoConversationsView: View {
                     ToolbarItem(placement: .primaryAction) { recentMenu(on) }
                 }
             }
+            .confirmPermanentDelete(deleting)
         }
     }
 
@@ -187,6 +189,15 @@ struct AutoConversationsView: View {
                     Label("Archive", systemImage: Theme.Icon.archive)
                 }
                 ConversationOrderMenu(id: s.sessionID, shown: among)
+                if model.canDeleteAssistantConversation(s) {
+                    Divider()
+                    Button(role: .destructive) {
+                        deleting.requestConfirmation(for: s, canDelete: true)
+                    } label: {
+                        Label(ConversationDeleteText.menuTitle, systemImage: Theme.Icon.delete)
+                    }
+                    .accessibilityIdentifier("auto-conversation-delete")
+                }
             }
         }
         .accessibleConfirmationDialog(

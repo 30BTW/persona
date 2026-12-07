@@ -1103,8 +1103,8 @@ items:
         status: shipped
         note: Admin console removes computers via `DELETE /api/v1/admin/machines/{id}` (`web/src/admin/pages/Machines.tsx`).
       ios:
-        status: gap
-        note: No Remove computer entry on iOS machine details yet.
+        status: shipped
+        note: "`RemovalRules.machine`, `AppModel.removeMachine`, and `MachineRemoveSection` remove paired computers from `MachineDetailView` behind `machine_remove` and `kind != \"hub\"`, with destructive confirmation, `409 link_switch_in_progress` localized errors, and restart-required notices."
       android:
         status: shipped
         note: "`MachineManagement.remove`, `MachineActionsViewModel.remove`, and `RemoveMachineDialog` remove paired computers across Glass, Brief, and Board with feature and `kind != \"hub\"` gating."
@@ -1113,9 +1113,12 @@ items:
         note: No Remove computer entry on HarmonyOS machine details yet.
     exit_bar: Every full client offers Remove computer when `machine_remove` is advertised, requires destructive confirmation, surfaces localized hub refusals, and refreshes its computer list immediately.
     evidence:
-      issues: [15257]
+      issues: [15257, 24997]
       paths:
         - server/internal/hub/machine_remove.go
+        - apple/Shared/Removal.swift
+        - apple/Persona/Views/Machines/MachineRemovalView.swift
+        - apple/Persona/Views/Machines/MachineDetailView.swift
         - android/feature/machines/src/main/kotlin/persona/feature/machines/MachineManagementSections.kt
         - android/feature/machines/src/main/kotlin/persona/feature/machines/MachineActions.kt
         - docs/protocol/protocol.md
@@ -1137,8 +1140,8 @@ items:
         status: shipped
         note: "`conversationDeleteAllowed` and `DeleteConversationDialog` permanently delete eligible chats from the sidebar and archived lists (`web/src/lib/conversation-delete.ts`)."
       ios:
-        status: gap
-        note: No permanent assistant conversation deletion UI on iOS yet.
+        status: shipped
+        note: "`RemovalRules.conversation`, `AppModel.deleteAssistantConversation`, and `ConversationDeleteView` permanently delete eligible chats from the Assistant sidebar, conversation menus, and Archived sheet while dropping `deleted: true` tombstones and falling back to routed main."
       android:
         status: shipped
         note: "`HttpAssistantManagement.deleteConversation`, `ConversationDelete.kt`, and `ConversationHistory.kt` delete eligible open and archived chats across Glass, Brief, and Board while protecting main, background supervisor, and busy chats."
@@ -1147,10 +1150,15 @@ items:
         note: No permanent assistant conversation deletion UI on HarmonyOS yet.
     exit_bar: "Every client deletes eligible non-main and archived assistant chats behind `assistant_conversation_delete`, drops `deleted: true` tombstones everywhere, and switches safely back to main when the open chat is deleted."
     evidence:
-      issues: [6172, 15257]
+      issues: [6172, 15257, 24997]
       paths:
         - server/internal/assistant/conversation_delete.go
         - web/src/lib/conversation-delete.ts
+        - apple/Shared/Removal.swift
+        - apple/Persona/Views/Assistant/ConversationDeleteView.swift
+        - apple/Persona/Views/Assistant/AssistantSidebar.swift
+        - apple/Persona/Views/Assistant/AssistantTopBar.swift
+        - apple/Persona/Views/Assistant/ArchivedConversationsView.swift
         - android/feature/assistant/src/main/kotlin/persona/feature/assistant/ConversationDelete.kt
         - docs/protocol/protocol.md
 

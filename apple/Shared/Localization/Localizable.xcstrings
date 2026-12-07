@@ -1305,6 +1305,28 @@
         }
       }
     },
+    "Couldn't Delete Conversation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Delete Conversation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話を削除できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除对话"
+          }
+        }
+      }
+    },
     "Couldn't End the Meeting": {
       "localizations": {
         "en": {
@@ -1745,6 +1767,28 @@
       },
       "extractionState": "manual"
     },
+    "Couldn't remove computer: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't remove computer: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターを削除できませんでした：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能移除电脑：%@"
+          }
+        }
+      }
+    },
     "Couldn't return: %@ [To Verify]": {
       "extractionState": "manual",
       "localizations": {
@@ -1920,6 +1964,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Delete “%@” Permanently?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete “%@” Permanently?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を完全に削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除「%@」？"
+          }
+        }
+      }
     },
     "Delivery is unconfirmed. Check this to-do for an update before sending again.": {
       "comment": "A task decision's typed answer: nobody can say it reached the Agent",
@@ -4257,6 +4323,94 @@
         }
       }
     },
+    "Remove Computer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Computer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除电脑"
+          }
+        }
+      }
+    },
+    "Removed %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を削除しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除 %@"
+          }
+        }
+      }
+    },
+    "Removed %@. Restart the hub to finish removing it from the list.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed %@. Restart the hub to finish removing it from the list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を削除しました。一覧から完全に消すにはハブを再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除 %@，重启中心后将从列表彻底消失。"
+          }
+        }
+      }
+    },
+    "Removing…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removing…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在移除…"
+          }
+        }
+      }
+    },
     "Replies stay on %@ until you switch back; the same request may be refused again after that.": {
       "extractionState": "manual",
       "localizations": {
@@ -4649,6 +4803,50 @@
         }
       }
     },
+    "This chat can't be deleted while it's working or waiting for a response.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This chat can't be deleted while it's working or waiting for a response."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話は処理中または応答待ちのため、削除できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此对话正在运行或等待回复，暂时无法删除。"
+          }
+        }
+      }
+    },
+    "This removes %@ from your computers and revokes its Persona Link pairing immediately. Running agents on the computer aren't stopped, and browser logins or app permissions on it aren't changed. To connect it again later, pair it as a new computer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removes %@ from your computers and revokes its Persona Link pairing immediately. Running agents on the computer aren't stopped, and browser logins or app permissions on it aren't changed. To connect it again later, pair it as a new computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をコンピューター一覧から削除し、Persona Link のペアリング認証を直ちに無効にします。コンピューター上で実行中の Agent は停止されず、ブラウザのログイン状態やアプリ権限も変更されません。再度接続するには新しくペアリングしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这会将「%@」从电脑列表移除，并立即撤销它的 Persona Link 配对凭据。电脑上正在运行的 Agent 不会被停止，浏览器登录态和应用授权也不会被清理。以后如需重新连接，需要重新配对。"
+          }
+        }
+      }
+    },
     "Try Again [To-dos Split]": {
       "extractionState": "manual",
       "localizations": {
@@ -4714,6 +4912,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开后助手会重启一次，大约一分钟。"
+          }
+        }
+      }
+    },
+    "Unlike Archive, this permanently removes this chat and its messages from Persona and can't be undone. Linked tasks, agents, saved knowledge, and transcript files on the computer are kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlike Archive, this permanently removes this chat and its messages from Persona and can't be undone. Linked tasks, agents, saved knowledge, and transcript files on the computer are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブとは異なり、この会話とメッセージを Persona から完全に削除します。元に戻すことはできません。関連タスク、Agent、保存済みの知識、コンピューター上の会話記録ファイルは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与归档不同，此操作会永久移除 Persona 中的此对话及其消息，且无法撤销。关联任务、Agent、已保存的知识和电脑上的对话记录文件会保留。"
           }
         }
       }

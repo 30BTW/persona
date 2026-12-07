@@ -1129,6 +1129,8 @@ enum AssistantSidebarPart {
     /// What was said in the chats, found by the manager (#6284), merged into the title / last-message matches. Lazy (P3):
     /// made by the first search; it is observable itself, so the results redraw when its answer comes.
     @ObservationIgnored lazy var chatSearch = AssistantChatSearch()
+    /// Permanent deletion confirmation state for assistant conversations (`assistant_conversation_delete`). Lazy (P3).
+    @ObservationIgnored lazy var deleting = ConversationDeleteController()
 }
 
 /// A value measured from layout and written back to state that the same layout reads (docs/apple/performance.md, P7): a
@@ -1178,6 +1180,7 @@ struct AssistantSidebarPresenters: ViewModifier {
     func body(content: Content) -> some View {
         content
         .confirmClose(Bindable(ui).ending)
+        .confirmPermanentDelete(ui.deleting)
         .renameSessionAlert(Bindable(ui).renaming)
         .accessibleConfirmationDialog(
             ui.leaderConfirm.map { session in
@@ -2252,6 +2255,14 @@ extension AssistantSidebar {
             } label: { Label("Copy Diagnostics", systemImage: Theme.Icon.diagnostics) }
             if s.status.isLive, !builtIn {
                 Button(role: .destructive) { ui.ending = s } label: { Label("End…", systemImage: Theme.Icon.end) }
+            }
+            if model.canDeleteAssistantConversation(s) {
+                Button(role: .destructive) {
+                    ui.deleting.requestConfirmation(for: s, canDelete: true)
+                } label: {
+                    Label(ConversationDeleteText.menuTitle, systemImage: Theme.Icon.delete)
+                }
+                .accessibilityIdentifier("sidebar-conversation-delete")
             }
         }, preview: {
             // The long-press preview: what it last said (the row itself shows only the title).
