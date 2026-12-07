@@ -429,17 +429,19 @@ machine at `4a92acf2df`, 8192 MB cap, `vite build` alone, two runs each:
 Left alone, Rolldown cuts the code the first screen loads into hundreds of small files where Rollup made a few dozen:
 320 files for App's group against 27. It is the same code, but small files compress worse one by one and each names
 its imports by hash, so the first screen came out about 155 KB over `FIRST_SCREEN_BUDGET`. `web/src/chunk-groups.ts`
-gives Rolldown's `output.codeSplitting` three kinds of group, all worked out from the module graph rather than from a list:
+uses the module graph to define the following groups for Rolldown's `output.codeSplitting`.
 
+- After excluding service worker dependencies and modules assigned to `modules-standalone`, `entry-shared` holds
+  the static dependencies of `main.tsx` that the admin page also loads, and `entry-first` holds the rest.
 - `app-first`: what App and its theme provider load at start, beyond what an entry (main, the admin page, the service
   worker, the font loader) has already loaded;
 - one chunk per page loaded at idle (`lazyPage(…, { idle: true })`, which `startup-preload` finds while it
   transforms) for what it loads beyond those;
 - `modules-standalone`, as `manualChunks` made it before.
 
-A group takes exactly its own modules (`includeDependenciesRecursively: false`), so an entry loads nothing more than
-before. `src/chunk-groups.test.ts` holds what goes where. The plan names its roots as module ids, with forward slashes
-on every platform (`vite.config.ts` `src()` goes through `normalizePath`), and a root the module graph does not hold
+A group takes exactly its own modules (`includeDependenciesRecursively: false`). `src/chunk-groups.test.ts` holds
+what goes where. The plan names its roots as module ids, with forward slashes on every platform (`vite.config.ts`
+`src()` goes through `normalizePath`), and a root the module graph does not hold
 stops the build: on Windows, backslash roots once matched nothing and put the idle pages on the first screen (#25293).
 
 **One large first-screen chunk, and the cache.** `app-first` is about 436 KB in brotli, nearly the whole first screen,
