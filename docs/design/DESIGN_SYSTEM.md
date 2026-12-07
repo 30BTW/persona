@@ -2603,10 +2603,11 @@ Severity ladder to adopt:
 3. Needs extra choices (keep or remove the worktree): a content-height sheet.
 4. `.alert` for short prompts and text entry, except where the text needs what the alert would cover (below).
 
-One Undo toast on every platform (#18014, HIG-005): a toast that carries an action (Undo) stays at least eight seconds,
-its action has at least a 44 pt (Android 48 dp) target, and it does not time out while the pointer, keyboard focus or
-screen-reader focus is on it. A caller may lengthen the time, never shorten it. On the web this is `UNDO_TOAST_MS` in
-`web/src/ui/atoms.tsx`. No list swipe deletes a to-do for good: the swipe is reversible (with Undo), and permanent delete
+One Undo toast on every platform (#18014, HIG-005): a toast that carries an action (Undo) stays at least five seconds on
+the web and eight on iOS and Android, its action has at least a 44 pt (Android 48 dp) target, and it does not time out
+while the pointer, keyboard focus or screen-reader focus is on it; that hold, not the visible stay, is what gives keyboard
+and screen-reader users their time (#25164). A caller may lengthen the time, never shorten it. On the web this is
+`UNDO_TOAST_MS` in `web/src/ui/atoms.tsx`; on iOS `Theme.Motion.undoToast`, on Android `UndoToastMillis`. No list swipe deletes a to-do for good: the swipe is reversible (with Undo), and permanent delete
 sits in the row's menu or detail behind rung 2. The web never shows the browser's `window.confirm`; every question goes
 through `askConfirm` (`web/src/ui/confirm.tsx`), the shared `Dialog` with Cancel and a button that repeats the verb, and
 `web/src/no-native-confirm.test.ts` keeps it that way. Removing a task always asks, whether or not its Agent ran. On a
