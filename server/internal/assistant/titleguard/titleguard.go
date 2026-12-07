@@ -1,4 +1,10 @@
-package assistant
+// Package titleguard keeps a model's chain of thought out of short generated titles (todo.title, agent.title,
+// assistant.title): it strips explicit reasoning blocks from a naming reply and rejects a first line that reads as
+// leaked self-instruction rather than a title. It holds no state and calls no model; the assistant's root package
+// asks for titles and calls it (docs/server/architecture.md "The assistant root package").
+//
+//persona:layer library
+package titleguard
 
 import (
 	"strings"
@@ -33,16 +39,16 @@ var titleThinkOpenTail = lazyre.New(`(?is)<(?:think|thinking)\b[^>]*>.*$`)
 // titleThinkingTag matches any reasoning tag residue, including a truncated one, after the stripping above.
 var titleThinkingTag = lazyre.New(`(?i)<\s*/?\s*(?:think|thinking)\b`)
 
-// stripTitleThinking removes explicit reasoning blocks from a naming reply. Text without the tags is returned
+// StripThinking removes explicit reasoning blocks from a naming reply. Text without the tags is returned
 // unchanged.
-func stripTitleThinking(s string) string {
+func StripThinking(s string) string {
 	s = titleThinkBlock.ReplaceAllString(s, " ")
 	s = titleThinkOpenTail.ReplaceAllString(s, "")
 	return s
 }
 
-// firstTitleLine is the first non-empty trimmed line of a model reply (the line every title path names from).
-func firstTitleLine(s string) string {
+// FirstLine is the first non-empty trimmed line of a model reply (the line every title path names from).
+func FirstLine(s string) string {
 	for l := range strings.SplitSeq(s, "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			return l
@@ -164,13 +170,13 @@ func titleMonologueLeak(line string) bool {
 	return meta >= 1 && structural
 }
 
-// titleReplyIsThinkingLeak judges a whole naming reply after stripTitleThinking: residual reasoning-tag syntax,
+// ReplyIsThinkingLeak judges a whole naming reply after StripThinking: residual reasoning-tag syntax,
 // or a meta-reasoning first line.
-func titleReplyIsThinkingLeak(stripped string) bool {
+func ReplyIsThinkingLeak(stripped string) bool {
 	if titleThinkingTag.MatchString(stripped) {
 		return true
 	}
-	return titleLineIsThinking(firstTitleLine(stripped))
+	return titleLineIsThinking(FirstLine(stripped))
 }
 
 // titleWordsEN returns the lowercase letter runs of s as words.

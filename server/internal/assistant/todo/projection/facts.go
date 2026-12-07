@@ -148,6 +148,10 @@ type Ask struct {
 	Deadline    *time.Time                     `json:"deadline,omitempty"`
 	Default     string                         `json:"default,omitempty"`
 	ForBriefing bool                           `json:"for_briefing,omitempty"`
+	// Delivery "blocked": the round's answer is recorded and the Agent's computer refused it before anything was
+	// typed, so it stays open until answered again (#25490); Chosen is that recorded answer.
+	Delivery string `json:"delivery,omitempty"`
+	Chosen   string `json:"chosen,omitempty"`
 }
 
 // DecisionReview is the decision round under review; DismissalID is set when the owner chose Don't handle on it.
@@ -267,7 +271,9 @@ const (
 	outcomeDone   = "done"
 	outcomeCannot = "cannot"
 	outcomeDecide = "decide"
-	defaultTaken  = "taken"
+	// deliveryBlocked: the ask's recorded answer was refused before anything was typed (#25490).
+	deliveryBlocked = "blocked"
+	defaultTaken    = "taken"
 
 	deliveryLive   = "live"
 	deliveryMerged = "merged"

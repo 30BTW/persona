@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_conversation
-
-package assistant
+package titleguard
 
 import "testing"
 
@@ -110,8 +108,8 @@ func TestStripTitleThinking(t *testing.T) {
 		{"<think>unclosed reasoning we need answer", ""},
 		{"Good title<think>then reasoning to the end", "Good title"},
 	} {
-		if got := stripTitleThinking(c.in); got != c.want {
-			t.Errorf("stripTitleThinking(%q) = %q, want %q", c.in, got, c.want)
+		if got := StripThinking(c.in); got != c.want {
+			t.Errorf("StripThinking(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
@@ -130,9 +128,9 @@ func TestTitleReplyIsThinkingLeak(t *testing.T) {
 		{"empty", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			cleaned := stripTitleThinking(c.in)
-			if got := titleReplyIsThinkingLeak(cleaned); got != c.want {
-				t.Errorf("titleReplyIsThinkingLeak(strip(%q)) = %v, want %v", c.in, got, c.want)
+			cleaned := StripThinking(c.in)
+			if got := ReplyIsThinkingLeak(cleaned); got != c.want {
+				t.Errorf("ReplyIsThinkingLeak(strip(%q)) = %v, want %v", c.in, got, c.want)
 			}
 		})
 	}
@@ -145,8 +143,8 @@ func TestFirstTitleLine(t *testing.T) {
 		{"\n\n  real first\nnext", "real first"},
 		{"\n  \n", ""},
 	} {
-		if got := firstTitleLine(c.in); got != c.want {
-			t.Errorf("firstTitleLine(%q) = %q, want %q", c.in, got, c.want)
+		if got := FirstLine(c.in); got != c.want {
+			t.Errorf("FirstLine(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

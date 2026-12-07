@@ -756,6 +756,16 @@ data class TodoDecisionAsk(
     val verdict: String = "",
     val summary: String? = null,
     val recommend: String? = null,
+    /**
+     * blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before
+     * anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends
+     * the recorded answer (#25490). Absent otherwise.
+     */
+    val delivery: String? = null,
+    /**
+     * With delivery blocked: the answer recorded for this round (an option's label, or the owner's words).
+     */
+    val chosen: String? = null,
     val link: String? = null,
     val links: List<TodoCardLink>? = null,
     @SerialName("asked_at") val askedAt: String = "",

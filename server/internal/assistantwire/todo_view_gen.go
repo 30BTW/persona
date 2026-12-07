@@ -361,6 +361,12 @@ type OwnerAsk struct {
 	Run *TodoRunRef `json:"run,omitempty"`
 	// The label of the option the hub recommends; absent when none is.
 	Recommend string `json:"recommend,omitempty"`
+	// blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before
+	// anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends the
+	// recorded answer (#25490). Absent otherwise.
+	Delivery string `json:"delivery,omitempty"`
+	// With delivery blocked: the answer recorded for this round (an option's label, or the owner's words).
+	Chosen string `json:"chosen,omitempty"`
 	// A decision's options, the recommended one first; absent when the ask has none.
 	Options []OwnerAskOption `json:"options,omitempty"`
 	// It can wait for the briefing: listed under Can wait, not counted. Written only when true.

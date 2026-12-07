@@ -479,10 +479,16 @@ type TodoDecisionRuleSuggestion struct {
 
 // TodoDecisionAsk: the to-do's own answerable ask. Expired multi-question forms are handled separately on the to-do.
 type TodoDecisionAsk struct {
-	Outcome        string                `json:"outcome,omitempty"`
-	Verdict        string                `json:"verdict"`
-	Summary        string                `json:"summary,omitempty"`
-	Recommend      string                `json:"recommend,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
+	Verdict   string `json:"verdict"`
+	Summary   string `json:"summary,omitempty"`
+	Recommend string `json:"recommend,omitempty"`
+	// blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before
+	// anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends the
+	// recorded answer (#25490). Absent otherwise.
+	Delivery string `json:"delivery,omitempty"`
+	// With delivery blocked: the answer recorded for this round (an option's label, or the owner's words).
+	Chosen         string                `json:"chosen,omitempty"`
 	Link           string                `json:"link,omitempty"`
 	Links          []proto.TodoCardLink  `json:"links,omitempty"`
 	AskedAt        time.Time             `json:"asked_at"`

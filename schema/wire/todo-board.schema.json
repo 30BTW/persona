@@ -357,6 +357,17 @@
         "verdict": {"type": "string"},
         "summary": {"type": "string"},
         "recommend": {"type": "string"},
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "blocked"
+          ],
+          "description": "blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends the recorded answer (#25490). Absent otherwise."
+        },
+        "chosen": {
+          "type": "string",
+          "description": "With delivery blocked: the answer recorded for this round (an option's label, or the owner's words)."
+        },
         "link": {"type": "string"},
         "links": {"type": "array", "items": {"$ref": "card-links.schema.json#/$defs/TodoCardLink"}},
         "asked_at": {"type": "string", "format": "date-time"},

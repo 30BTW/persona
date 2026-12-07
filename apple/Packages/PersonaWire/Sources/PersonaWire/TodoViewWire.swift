@@ -555,6 +555,12 @@ public nonisolated struct OwnerAsk: Codable, Hashable, Sendable {
     public var run: TodoRunRef?
     /// The label of the option the hub recommends; absent when none is.
     public var recommend: String?
+    /// blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before
+    /// anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends
+    /// the recorded answer (#25490). Absent otherwise.
+    public var delivery: String?
+    /// With delivery blocked: the answer recorded for this round (an option's label, or the owner's words).
+    public var chosen: String?
     /// A decision's options, the recommended one first; absent when the ask has none.
     public var options: [OwnerAskOption]?
     /// It can wait for the briefing: listed under Can wait, not counted. Written only when true.
@@ -570,7 +576,7 @@ public nonisolated struct OwnerAsk: Codable, Hashable, Sendable {
     /// hub holds no card for the run (its kind is then question).
     public var interaction: InteractionID?
 
-    public init(id: String = "", kind: String = "", home: String = "", round: String? = nil, text: String? = nil, run: TodoRunRef? = nil, recommend: String? = nil, options: [OwnerAskOption]? = nil, canWait: Bool? = nil, defaultAt: String? = nil, risk: String? = nil, lockscreen: String? = nil, interaction: InteractionID? = nil) {
+    public init(id: String = "", kind: String = "", home: String = "", round: String? = nil, text: String? = nil, run: TodoRunRef? = nil, recommend: String? = nil, delivery: String? = nil, chosen: String? = nil, options: [OwnerAskOption]? = nil, canWait: Bool? = nil, defaultAt: String? = nil, risk: String? = nil, lockscreen: String? = nil, interaction: InteractionID? = nil) {
         self.id = id
         self.kind = kind
         self.home = home
@@ -578,6 +584,8 @@ public nonisolated struct OwnerAsk: Codable, Hashable, Sendable {
         self.text = text
         self.run = run
         self.recommend = recommend
+        self.delivery = delivery
+        self.chosen = chosen
         self.options = options
         self.canWait = canWait
         self.defaultAt = defaultAt
@@ -594,6 +602,8 @@ public nonisolated struct OwnerAsk: Codable, Hashable, Sendable {
         case text
         case run
         case recommend
+        case delivery
+        case chosen
         case options
         case canWait = "can_wait"
         case defaultAt = "default_at"
@@ -611,6 +621,8 @@ public nonisolated struct OwnerAsk: Codable, Hashable, Sendable {
         self.text = try? c.decodeIfPresent(String.self, forKey: .text)
         self.run = try? c.decodeIfPresent(TodoRunRef.self, forKey: .run)
         self.recommend = try? c.decodeIfPresent(String.self, forKey: .recommend)
+        self.delivery = try? c.decodeIfPresent(String.self, forKey: .delivery)
+        self.chosen = try? c.decodeIfPresent(String.self, forKey: .chosen)
         self.options = try? c.decodeIfPresent([OwnerAskOption].self, forKey: .options)
         self.canWait = try? c.decodeIfPresent(Bool.self, forKey: .canWait)
         self.defaultAt = try? c.decodeIfPresent(String.self, forKey: .defaultAt)

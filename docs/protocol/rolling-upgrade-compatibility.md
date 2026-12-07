@@ -586,6 +586,14 @@ delivery went (`todo.answer_delivery`, offered by the hub's hello as `todo_answe
 | New hub, new manager | Pending is `unknown`, then `delivered` or `failed` once settled; a refusal is `failed`, the answer kept. A settlement the hub missed while the manager was away is told again when it connects (answers settled in the last day). |
 | Older app | It reads `todo_send_state` as before; `unknown` then a later final state for the same op id. |
 
+Since #25490 the refused round also stays among the owner's asks, its ask (`todo.ask`, the view's `asks`) saying
+`delivery: "blocked"` and the recorded answer as `chosen`, until it is answered again. Both fields are additive.
+
+| Pair | What happens |
+| --- | --- |
+| New manager, older client | The round shows as an ordinary open ask: the same answer sends the recorded one again; another option is refused 400, as a label that is none of the round's would be. |
+| New client, older manager | No refused round is listed: once refused it leaves the asks, as before. |
+
 ### An activity's summary and the Agent's own words (`activity_summary`, `activity_original`, #24549)
 
 Two optional session fields the manager works out from the node's `activity` line, with words the hub already has in

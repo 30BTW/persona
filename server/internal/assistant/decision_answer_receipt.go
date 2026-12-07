@@ -46,6 +46,11 @@ type decisionAnswerReceipt struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+// answerBlocked: a's recorded answer was refused by the Agent's computer before anything was typed (#25490).
+func answerBlocked(a *acceptAsk) bool {
+	return a.Answer != nil && a.Answer.Delivery == decisionAnswerBlocked
+}
+
 func decisionReceiptKey(askedAt time.Time) string {
 	return "todo:decision@" + askedAt.UTC().Format(timeKeyLayout)
 }

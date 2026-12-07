@@ -342,7 +342,7 @@
     },
     {
       "name": "answer_words_refused",
-      "description": "The answer is recorded before delivery (#24952); the Agent's computer refused the words with a code of its own (input_draft) and typed nothing: the refusal with its code, delivered none, and recorded (the answer is kept; answering the same round again sends it), failed on the hub (#25289).",
+      "description": "The answer is recorded before delivery (#24952); the Agent's computer refused the words with a code of its own (input_draft) and typed nothing: the refusal with its code, delivered none, and recorded (the answer is kept, and the round stays in the owner's asks marked blocked until it is answered again or let go, #25490; answering the same round again sends it), failed on the hub (#25289).",
       "source": [
         "server/internal/assistant/decision_answer_receipt.go deliverDecisionAnswerOnce",
         "server/internal/assistant/todo_asks_routes.go answered",

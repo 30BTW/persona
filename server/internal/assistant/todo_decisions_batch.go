@@ -266,7 +266,8 @@ type pendingDecisionEntry struct {
 }
 
 func batchDecisionCandidate(todo Todo, ask *todoAsk) bool {
-	return todo.DoneAt == nil && ask != nil && ask.Outcome == outcomeDecide && len(ask.Questions) == 0 &&
+	// A blocked round (#25490) waits for its own answer to be sent again, not for a pick among its options.
+	return todo.DoneAt == nil && ask != nil && ask.Outcome == outcomeDecide && len(ask.Questions) == 0 && ask.Delivery == "" &&
 		slices.ContainsFunc(ask.Options, func(o DecisionOption) bool { return strings.TrimSpace(o.Label) != "" })
 }
 

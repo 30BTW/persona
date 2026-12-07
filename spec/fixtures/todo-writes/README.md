@@ -72,7 +72,10 @@ final `todo_send_state` the hub sends for that op id and the state it records th
   as delivered while that is not settled: its `200` (`202` on the accept route) says `delivered: "pending"` with a
   `delivery_ref`, `unknown` on the hub, and the app shows it as on its way, not as failed and not as delivered. One the
   Agent's computer refused before anything was typed is `failed` like any refusal that typed nothing, with
-  `recorded: true`: the answer stays recorded and answering the same round again sends it. A `200` that says
+  `recorded: true`: the answer stays recorded and answering the same round again sends it. That round stays among the
+  owner's asks (`todo.ask` and the view's `asks`, `delivery: "blocked"` with the recorded answer as `chosen`, counted
+  in Needs you) until it is answered again or the owner lets it go (#25490); no reminder, board, briefing or deadline
+  default takes it up again, and nothing resends it unasked. A `200` that says
   `delivered: "none"` (recorded and handed to the supervisor) stays delivered: the owner's answer has gone where it
   goes.
 - **Settled later, once, by the same rules.** When a pending answer's delivery settles, the manager tells the hub

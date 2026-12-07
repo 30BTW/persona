@@ -240,6 +240,14 @@ export interface OwnerAsk {
   run?: TodoRunRef;
   /** The label of the option the hub recommends; absent when none is. */
   recommend?: string;
+  /**
+   * blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before
+   * anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends the
+   * recorded answer (#25490). Absent otherwise.
+   */
+  delivery?: string;
+  /** With delivery blocked: the answer recorded for this round (an option's label, or the owner's words). */
+  chosen?: string;
   /** A decision's options, the recommended one first; absent when the ask has none. */
   options?: OwnerAskOption[];
   /** It can wait for the briefing: listed under Can wait, not counted. Written only when true. */

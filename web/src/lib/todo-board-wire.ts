@@ -470,6 +470,14 @@ export interface TodoDecisionAsk {
   verdict: string;
   summary?: string;
   recommend?: string;
+  /**
+   * blocked: the owner answered this round and the answer is recorded, but the Agent's computer refused it before
+   * anything was typed (a dialog in its terminal). The round stays open until it is answered again, which resends the
+   * recorded answer (#25490). Absent otherwise.
+   */
+  delivery?: string;
+  /** With delivery blocked: the answer recorded for this round (an option's label, or the owner's words). */
+  chosen?: string;
   link?: string;
   links?: TodoCardLink[];
   asked_at: string;
