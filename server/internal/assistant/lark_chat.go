@@ -462,6 +462,9 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 		return "success", acceptedNote(l, &ask)
 	}
 	if result.taken {
+		if cur, ok := s.askCopy(id); ok && cur.Answer != nil {
+			ask = cur
+		}
 		return "success", acceptedNote(l, &ask) // "verified", "got it", or the recommendation taken (conclusion.go)
 	}
 	return "info", i18n.T(l, "assistant-feishu_cards.already_handled")

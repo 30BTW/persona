@@ -320,6 +320,7 @@ type acceptResult struct {
 	taken             bool
 	undelivered       error
 	supervisorHandled bool
+	delivery          string // "pending" when the answer is durable but Agent delivery is not confirmed
 }
 
 func acceptSucceeded() acceptResult { return acceptResult{taken: true} }
@@ -368,6 +369,13 @@ func ownerPassPending(a *acceptAsk, t Todo) bool {
 
 // acceptTryAsDismissalLocked holds only this task's action lock across its send, not the book mutex.
 func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card string, askedAt time.Time, byDefault bool) (acceptResult, error) {
+	if !byDefault && !askedAt.IsZero() {
+		if asked := askedAt.Format(timeKeyLayout); asked != "" {
+			if result, found, err := s.replayDecisionAnswer(ctx, id, asked, ""); found {
+				return result, err
+			}
+		}
+	}
 	t, todoOK := s.todoNow(id)
 	if todoOK && byDefault { // Hidden is not answered: no default is taken for a dismissed round
 		if dismissed, err := s.decisionDismissed(ctx, t); err != nil || dismissed {

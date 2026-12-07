@@ -718,6 +718,7 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	}
 	label = strings.TrimSpace(label)
 	i := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == label })
+	asked = a.AskedAt.Format(timeKeyLayout)
 	if a.OutsideID != "" {
 		if i < 0 {
 			return acceptResult{}, errDecisionOption
@@ -747,6 +748,20 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	l := s.botLang(ctx)
 	s.deadlineAnswered(ctx, id, a.AskedAt) // their own answer: no default at its deadline, even if the send fails
 	msg := i18n.T(l, "assistant-reports.decision_chosen_to_agent", i18n.Args{"option": label, "leads_to": fullOptionLeadsTo(a, i)})
+	if a.Check == "" && !supervisorDecisionSettlement(ctx) {
+		at := decisionNow()
+		row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id,
+			Question: cmp.Or(a.Reason, i18n.T(l, "assistant-reports.verdict_decide")), Choice: decisionText(label),
+			Source: db.DecisionManual, SourceMachine: relayedDecisionRef(ctx).MachineID, SourceSession: relayedDecisionRef(ctx).SessionID,
+			Reason: ownerChatDecisionProof(ctx).Reason, SourceMessage: ownerChatDecisionProof(ctx).SourceMessage, CreatedAt: at}
+		result, decisionID, err := s.takeRecordedDecisionAnswer(ctx, id, t, a, row, msg, label)
+		if err != nil {
+			return acceptResult{}, err
+		}
+		s.issueCompositeOneShot(ctx, t, a, i, decisionID)
+		completeDismissal()
+		return result, nil
+	}
 	var sendErr error
 	if a.Check == "" { // a recurring check's decision goes to the supervisor instead (checkDecided)
 		sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
@@ -912,22 +927,22 @@ func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t 
 	s.deadlineAnswered(ctx, id, a.AskedAt)
 	var item FeedItem
 	var sendErr error
-	if a.Check == "" {
-		sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
-		item, sendErr = s.routeToTaskChecked(sendCtx, t.Origin, id, text, func(cur Todo) bool {
-			return cur.DoneAt == nil && !acceptAskStale(a, cur)
-		})
-		if sendErr != nil {
-			if !undeliverable || !decisionWaitsForSupervisor(sendErr) {
-				return FeedItem{}, acceptResult{}, sendErr
-			}
-			s.logf("task %s: decision in words to agent: %v", id, sendErr)
-		}
-	}
 	at := decisionNow()
 	row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id,
 		Question: cmp.Or(a.Reason, i18n.T(s.botLang(ctx), "assistant-reports.verdict_decide")),
 		Choice:   decisionText(text), Source: db.DecisionManual, SourceMessage: item.ID, CreatedAt: at}
+	if a.Check == "" {
+		row.Reason = ownerChatDecisionProof(ctx).Reason
+		result, _, err := s.takeRecordedDecisionAnswer(ctx, id, t, a, row, text, "")
+		if err != nil {
+			return FeedItem{}, acceptResult{}, err
+		}
+		completeDismissal()
+		if answered, _ := s.storedDecisionAnswer(ctx, id, a.AskedAt.Format(timeKeyLayout)); answered != nil && answered.Answer != nil {
+			item.ID = answered.Answer.FeedItemID
+		}
+		return item, result, nil
+	}
 	if _, err := s.insertDecision(ctx, st, row); err != nil {
 		if a.Check == "" && sendErr == nil { // The Agent already has the words.
 			err = wordsSent{err}

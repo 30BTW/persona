@@ -170,6 +170,7 @@
   "decision_response_explain_first": "先に背景を教えてください",
   "decision_response_noted": "「{response}」と回答しました：担当の会話に渡しました。何も実行していません",
   "decision_chosen_noted": "選択：{option}。ToDo の決定に記録し、エージェントに送りました",
+  "decision_chosen_pending_delivery": "選択：{option}。ToDo に記録しました。Agent への到達はまだ確認できていません",
   "decision_chosen_recorded": "選択：{option}。ToDo の決定に記録しました",
   "decision_chosen_for_supervisor": "選択：{option}。監督役が対応できるよう ToDo に記録しました",
   "verdict_taken_supervisor": "おすすめで進めます。Agent ではなく、このタスクの監督役に渡しました",
