@@ -306,7 +306,7 @@ reads supervision's conclusions (`todo_get`) and does not review acceptance agai
   waiting}`, `503` while unavailable). One run at a time: the background lease `owner-words-progress`.
 - Both progress triggers take the progress lease and run one triage round if the owner has opted in. They then
   **list** the open tasks
-  (`todos` of item type `task`) with new activity by cursors only: a linked session (`todo_agents`) whose `rev` moved
+  (`todos` not marked `personal`: most to-dos have no item type, #25158) with new activity by cursors only: a linked session (`todo_agents`) whose `rev` moved
   past the cursor the last run left (one no run read counts when it changed within a day), or a line of the owner's on
   the task from the last 7 days with no response yet. Newest activity first, at most 12 a run; the rest are named "not
   read yet" for the next run. A run nobody asked for with nothing to tell shows nothing. Otherwise it shows the card,
