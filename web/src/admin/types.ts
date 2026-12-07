@@ -618,3 +618,65 @@ export interface UsageSourceInput {
 }
 
 export type UsageTestResult = ({ ok: true } & Pick<UsageSeen, "accounts" | "windows" | "providers" | "listed" | "quota_hidden">) | { ok: false; code: string };
+
+// ── web publishing (docs/server/web-publishing.md): tokenless admin inventory & emergency controls ──
+
+export interface AdminArtifactsLimits {
+  max_site_bytes: number;
+  max_file_bytes: number;
+  max_files_per_site: number;
+  max_active_per_owner: number;
+  max_versions_per_site: number;
+  max_pending_drafts_per_owner: number;
+  max_total_hub_bytes: number;
+}
+
+export interface AdminArtifactItem {
+  artifact_id: string;
+  owner_subject: string;
+  owner_label?: string;
+  title: string;
+  status: "active" | "revoked";
+  expired: boolean;
+  current_version: number;
+  revision: number;
+  network_level: "offline" | "standard" | "open";
+  allow_downloads: boolean;
+  total_bytes: number;
+  file_count: number;
+  auto_update_enabled: boolean;
+  view_count: number;
+  last_viewed_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  revoked_by_kind?: string;
+  revoked_reason?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminArtifactsListResponse {
+  enabled: boolean;
+  public_origin: string;
+  mode: string;
+  default_network: string;
+  paused: boolean;
+  pause_reason: string;
+  pause_updated_at?: string | null;
+  storage_bytes: number;
+  blob_count: number;
+  limits: AdminArtifactsLimits;
+  artifacts: AdminArtifactItem[];
+}
+
+export interface AdminArtifactsPauseResponse {
+  paused: boolean;
+  pause_reason: string;
+  pause_updated_at: string;
+}
+
+export interface AdminArtifactRevokeResponse {
+  artifact_id: string;
+  status: string;
+  reason: string;
+}

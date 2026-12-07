@@ -6,7 +6,7 @@ import { HubUnreachableError, isNetworkFailure } from "../lib/network-failure";
 import { currentLanguage, t } from "../i18n";
 import { previewConsent } from "../lib/extension-model";
 import { catalogOf, catalogQuery, marketView, type Catalog, type Market, type ExtensionRemovalResult } from "../lib/extension-market";
-import type { AddedMachine, AdminExtension, AdminExtensions, AdminOwnerOverviewResponse, AdminSessionsResponse, AdminShareRevokeResult, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, ManagerOwnerBinding, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
+import type { AddedMachine, AdminArtifactRevokeResponse, AdminArtifactsListResponse, AdminArtifactsPauseResponse, AdminExtension, AdminExtensions, AdminOwnerOverviewResponse, AdminSessionsResponse, AdminShareRevokeResult, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, ManagerOwnerBinding, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
 
 export class AdminError extends Error {
   status: number;
@@ -371,3 +371,11 @@ export const unbindManagerOwner = (managerId: string, expectedRevision: number, 
   adminApi<ManagerOwnerBinding>(`/managers/${enc(managerId)}/owner`, "DELETE", { expected_revision: expectedRevision, reason });
 export const revokeAdminShare = (shareId: string, payload: { manager_id?: string; expected_revision: number; reason: string }) =>
   adminApi<AdminShareRevokeResult>(`/shares/${enc(shareId)}`, "DELETE", payload);
+
+// ── web publishing (docs/server/web-publishing.md): tokenless inventory, global pause, force offline ──
+
+export const getAdminArtifacts = () => adminApi<AdminArtifactsListResponse>("/artifacts");
+export const setAdminArtifactsPause = (paused: boolean, reason: string) =>
+  adminApi<AdminArtifactsPauseResponse>("/artifacts/pause", "PUT", { paused, reason });
+export const revokeAdminArtifact = (artifactId: string, reason: string) =>
+  adminApi<AdminArtifactRevokeResponse>(`/artifacts/${enc(artifactId)}/revoke`, "POST", { reason });
