@@ -137,6 +137,44 @@ describe("PersonalTodosPage", () => {
     expect(shownManager()).toBe("alpha");
   });
 
+  // D2 (#24893): a search narrows the list and the board to what has the words, the filters' counts stay whole, and
+  // nothing found says so with the way back
+  it("searches titles, notes, sections and steps, keeps the counts, and offers Clear Search when nothing matches", async () => {
+    const items = [
+      makeItem({ id: "todo_a", title: "Buy oat milk", notes: "Two cartons" }),
+      makeItem({ id: "todo_b", title: "Book the dentist", notes: "", section: "Health" }),
+      makeItem({ id: "todo_c", title: "Pack for the trip", notes: "", checklist: [{ id: "s1", title: "Passport", done: false }] }),
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ items }));
+    await act(async () => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+    const field = host.querySelector<HTMLInputElement>(`input[placeholder="${t("personal-todos.search_placeholder")}"]`)!;
+    expect(field).not.toBeNull();
+    const type = async (text: string) => {
+      act(() => setControlValue(field, text));
+      await settle();
+    };
+    const shown = () => host.querySelector('[data-testid="personal-todos-list"]')?.textContent ?? "";
+    await type("CARTONS");
+    expect(shown()).toContain("Buy oat milk");
+    expect(shown()).not.toContain("Book the dentist");
+    await type("health");
+    expect(shown()).toContain("Book the dentist");
+    await type("  passport ");
+    expect(shown()).toContain("Pack for the trip");
+    expect(shown()).not.toContain("Buy oat milk");
+    expect(host.textContent).toContain(`${t("personal-todos.filter_active")} (3)`);
+    await type("ryokan");
+    const missed = host.querySelector('[data-testid="personal-todos-search-empty"]');
+    expect(missed?.textContent).toContain(t("personal-todos.search_empty_title", { query: "ryokan" }));
+    const clear = [...missed!.querySelectorAll("button")].find((b) => b.textContent === t("personal-todos.search_clear"))!;
+    act(() => clear.click());
+    await settle();
+    expect(field.value).toBe("");
+    expect(shown()).toContain("Buy oat milk");
+    expect(shown()).toContain("Book the dentist");
+  });
+
   it("shows a Settings action when a direct visit reaches an assistant without the collection route", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("404 page not found", { status: 404 }));
     await act(async () => root.render(<PersonalTodosPage path={[]} />));

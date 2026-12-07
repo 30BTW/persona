@@ -273,3 +273,13 @@ export function buildListSectionGroups(
 
   return groups;
 }
+
+/** Whether `item` matches a search (D2, #24893): its title, notes, section or a checklist step has the query, case
+ *  ignored, the query's ends trimmed. An empty query matches everything. As the To-dos page, it only narrows what the
+ *  current filter shows; the filters' counts stay whole. */
+export function matchesPersonalSearch(item: PersonalTodo, query: string): boolean {
+  const q = query.trim().toLocaleLowerCase();
+  if (!q) return true;
+  const has = (text: string | undefined) => (text ?? "").toLocaleLowerCase().includes(q);
+  return has(item.title) || has(item.notes) || has(item.section) || (item.checklist ?? []).some((step) => has(step.title));
+}

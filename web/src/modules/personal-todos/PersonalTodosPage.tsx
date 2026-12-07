@@ -11,6 +11,7 @@ import { useShownManager } from "../../lib/manager-choice";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { Button, Dialog, IconButton, Loading, Menu, Pill, cx, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { SearchField } from "../../ui/SearchField";
 import { Empty, Field, Segmented, fieldClass, inputClass, textareaClass } from "../../views/assistant/parts";
 import {
   PERSONAL_TODO_SECTION_MAX,
@@ -55,6 +56,7 @@ import {
   saveView,
   validateSectionName,
   type PersonalTodoViewMode,
+  matchesPersonalSearch,
 } from "./sections";
 import "./personal-todos.css";
 
@@ -93,6 +95,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
   const linkedItemId = pathSegment === "items" ? path[1] : undefined;
   const [view, setView] = useState<PersonalTodoViewMode>(() => resolveInitialView(path));
   const [filter, setFilter] = useState<ListFilter>("active");
+  // The search (D2, #24893): kept on this page only, never saved, as the other search fields
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<PersonalTodo[]>([]);
   const [savedSections, setSavedSections] = useState<string[]>(() => readSavedSections(manager));
   const [loading, setLoading] = useState(true);
@@ -262,11 +266,33 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
+      if (!matchesPersonalSearch(item, query)) return false;
       if (filter === "done") return isItemDone(item);
       if (filter === "someday") return isItemSomeday(item, now);
       return !isItemDone(item) && !isItemSomeday(item, now);
     });
-  }, [items, filter, now]);
+  }, [items, filter, now, query]);
+
+  // the search field beside the filter: on a phone a row of its own; the same field as the To-dos page's search
+  const searchField = (
+    <SearchField
+      tone="inset"
+      value={query}
+      onChange={setQuery}
+      placeholder={t("personal-todos.search_placeholder")}
+      className="w-full sm:w-60"
+    />
+  );
+  // nothing the search found: said in the results' place, with the way back
+  const searchMissed = query.trim() !== "" && visibleItems.length === 0 && items.length > 0 ? (
+    <div className="rounded-card bg-surface shadow-card" data-testid="personal-todos-search-empty">
+      <Empty
+        icon="search"
+        title={t("personal-todos.search_empty_title", { query: query.trim() })}
+        action={<Button size="sm" tone="secondary" onClick={() => setQuery("")}>{t("personal-todos.search_clear")}</Button>}
+      />
+    </div>
+  ) : null;
 
   const defaultSectionLabel = t("personal-todos.section_default");
 
@@ -764,6 +790,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
                     ]}
                     onChange={setFilter}
                   />
+                  {searchField}
                 </div>
 
                 {error && (
@@ -779,6 +806,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
                   <div className="flex flex-1 items-center justify-center rounded-card bg-surface py-12 shadow-card">
                     <Loading />
                   </div>
+                ) : searchMissed ? (
+                  searchMissed
                 ) : (
                   <PersonalTodoBoardView
                     columns={boardColumns}
@@ -937,6 +966,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
                     ]}
                     onChange={setFilter}
                   />
+                  {searchField}
                 </div>
 
                 {error && (
@@ -952,6 +982,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
                   <div className="flex items-center justify-center rounded-card bg-surface py-12 shadow-card">
                     <Loading />
                   </div>
+                ) : searchMissed ? (
+                  searchMissed
                 ) : visibleItems.length === 0 ? (
                   <div className="rounded-card bg-surface shadow-card">
                     <Empty
