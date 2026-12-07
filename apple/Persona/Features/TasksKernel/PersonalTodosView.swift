@@ -26,6 +26,8 @@ struct PersonalTodosView: View {
     @StoredValue("todos.view") private var viewMode = TodosViewMode.list
     @StoredValue("todos.calendar.mode") private var calendarMode = TodoCalendarMode.day
     @State private var filter: PersonalTodoFilter = .active
+    /// The list's search (#24893): kept on this page only, never saved, gone when the page goes.
+    @State private var query = ""
     @State private var calendarAnchor: Date = Date()
     /// The page's "+" in the calendar: New To-Do due on the day shown (`TodoCalendarView.newToDo`).
     @State private var calendarAdds = 0
@@ -49,7 +51,10 @@ struct PersonalTodosView: View {
                 PersonalTodosFilterStrip(store: store, filter: $filter)
                     .padding(.horizontal, Theme.Space.page)
                     .padding(.bottom, Theme.Space.s)
+                // The list's alone, as on the web: the calendar has no search, as To-dos' calendar has none.
                 listContent
+                    .pageSearchable(text: $query, placement: TodoListView.searchPlacement,
+                                    prompt: String(localized: "Search Personal To-dos [Tasks Kernel]"))
             }
         }
         // the calendar's "+" makes one due on the day shown, over a day's card when one is up (the calendar's sheet)
@@ -61,6 +66,10 @@ struct PersonalTodosView: View {
             showCreate = false
             calendarAdds += 1
         }
+        #if DEBUG
+        // `-searchPersonalTodos <words>`: the list opens searched (screenshots).
+        .onAppear { if let words = UserDefaults.standard.string(forKey: "searchPersonalTodos") { query = words } }
+        #endif
         .accessibleConfirmationDialog(
             String(localized: "Delete Personal To-Do [Tasks Kernel]"),
             isPresented: Binding(
@@ -130,7 +139,10 @@ struct PersonalTodosView: View {
     }
 
     private func itemsList(_ allItems: [PersonalTodoItem], error: (any Error)?) -> some View {
+        // Searched within the filter shown; the filters' counts stay whole, as on the To-dos page.
+        let words = TodoSearch.words(query)
         let visible = TasksKernelFormat.filteredPersonalItems(allItems, filter: filter)
+            .filter { TasksKernelFormat.personalItem($0, matches: words) }
         return List {
             if let error {
                 Section {
@@ -144,7 +156,20 @@ struct PersonalTodosView: View {
                 }
             }
 
-            if visible.isEmpty {
+            if visible.isEmpty, !words.isEmpty {
+                Section {
+                    EmptyStateView(
+                        symbol: Theme.Icon.search,
+                        title: String(localized: "No Results for “\(words)”"),
+                        message: String(localized: "Searched titles, notes, sections and checklists in \(filter.title) only. [Tasks Kernel]"),
+                        action: (title: String(localized: "Clear Search"), run: { query = "" })
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Theme.Space.xl)
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("tasksKernel.personal.searchEmpty")
+                }
+            } else if visible.isEmpty {
                 Section {
                     EmptyStateView(
                         symbol: emptySymbol,

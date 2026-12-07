@@ -427,4 +427,23 @@ struct TasksKernelSessionTests {
         #expect(!offers(.cancelled, false, false))
         #expect(!offers(.idle, true, false))
     }
+
+    /// Personal To-dos' search (#24893), the web's rule: the title, notes, section or a step, case ignored; "" is all.
+    @Test func personalSearchMatchesTitleNotesSectionAndSteps() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let item = try decoder.decode(PersonalTodoItem.self, from: Data(#"""
+        {"id":"todo_p1","title":"Renew the passport","notes":"Bring two photos","section":"Paperwork",
+         "created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T09:00:00Z",
+         "checklist":[{"id":"s1","title":"Book the appointment","done":false}]}
+        """#.utf8))
+        let matches = { (query: String) in TasksKernelFormat.personalItem(item, matches: TodoSearch.words(query)) }
+        #expect(matches(""))
+        #expect(matches("   "))
+        #expect(matches("PASSPORT"))
+        #expect(matches(" photos "))
+        #expect(matches("paperwork"))
+        #expect(matches("appointment"))
+        #expect(!matches("groceries"))
+    }
 }

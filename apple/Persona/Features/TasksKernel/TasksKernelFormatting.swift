@@ -256,6 +256,17 @@ nonisolated enum TasksKernelFormat {
         }
     }
 
+    /// Personal To-dos' search (#24893, the web's `matchesPersonalSearch`): `words` (`TodoSearch.words`, "" for no
+    /// search) in the title, the notes, the section or a checklist step, compared as the To-dos page's search compares
+    /// (`localizedStandardContains`: case and width ignored).
+    static func personalItem(_ item: PersonalTodoItem, matches words: String) -> Bool {
+        guard !words.isEmpty else { return true }
+        return item.title.localizedStandardContains(words)
+            || item.notes?.localizedStandardContains(words) == true
+            || item.section?.localizedStandardContains(words) == true
+            || item.checklist?.contains { $0.title.localizedStandardContains(words) } == true
+    }
+
     static func personalCounts(_ items: [PersonalTodoItem], now: Date = .now) -> (active: Int, someday: Int, done: Int) {
         var active = 0
         var someday = 0

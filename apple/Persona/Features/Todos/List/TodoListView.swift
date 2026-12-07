@@ -261,8 +261,8 @@ struct TodoListView: View {
 
     /// Where the search field is: iOS 26's foot toolbar (the system's); before it, the drawer under the title, always
     /// shown, since under an inline title the system's drawer starts folded away until a pull, and a calm list would
-    /// show no way to search at all.
-    private static var searchPlacement: SearchFieldPlacement? {
+    /// show no way to search at all. Personal To-dos' list puts its own there too.
+    static var searchPlacement: SearchFieldPlacement? {
         if #available(iOS 26.0, *) { return nil }
         return .navigationBarDrawer(displayMode: .always)
     }
