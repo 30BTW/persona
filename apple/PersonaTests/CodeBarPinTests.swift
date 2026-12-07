@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import PersonaKit
+@testable import Persona
 
 /// A long code block's title bar stays at the top of the chat while the block scrolls under it, and leaves with the
 /// block's bottom edge (`CodeBarPin`, #25186). In the bar's own coordinates: its top is 0, here a 32 pt bar on a
