@@ -19,7 +19,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -33,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shareproof"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -681,8 +681,8 @@ const (
 )
 
 var (
-	shareTitleTagRe  = regexp.MustCompile(`(?is)<title>.*?</title>`)
-	shareSocialTagRe = regexp.MustCompile(`(?is)\s*<meta\b[^>]*\b(?:property\s*=\s*["']og:[^"']*["']|name\s*=\s*["']twitter:[^"']*["'])[^>]*/?>`)
+	shareTitleTagRe  = lazyre.New(`(?is)<title>.*?</title>`)
+	shareSocialTagRe = lazyre.New(`(?is)\s*<meta\b[^>]*\b(?:property\s*=\s*["']og:[^"']*["']|name\s*=\s*["']twitter:[^"']*["'])[^>]*/?>`)
 )
 
 func sanitizeShareMetaTitle(raw string) string {
@@ -731,7 +731,7 @@ func injectSharePageMeta(doc []byte, title string) []byte {
 	out := shareSocialTagRe.ReplaceAll(doc, nil)
 	titleTag := []byte("<title>" + escDocTitle + "</title>")
 	if shareTitleTagRe.Match(out) {
-		out = shareTitleTagRe.ReplaceAllLiteral(out, titleTag)
+		out = shareTitleTagRe.Regexp().ReplaceAllLiteral(out, titleTag)
 	}
 	metaBlock := []byte(
 		"\n    <meta property=\"og:type\" content=\"article\" />" +
