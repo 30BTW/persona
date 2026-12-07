@@ -160,6 +160,24 @@ describe("what the pages list", () => {
     expect(scoped(items, scopeOf(ROSTER, "m-1")).map((x) => x.id)).toEqual([3]);
     expect(scopeOf(ROSTER, "m-1").manager?.name).toBe("工作");
   });
+
+  it("uses one visible assistant for Agents and preserves ownership for merged lists", () => {
+    const hidden: ManagerList = { default: "studio", managers: [
+      { id: "studio", name: "Studio", online: true, default: true },
+      { id: "assistant", name: "Assistant", online: true, builtin: true, hide: true, hidden: true },
+    ] };
+    const own = { manager: "studio" };
+    const unstamped = { manager: undefined };
+    const agents = [own, unstamped];
+    const scope = scopeOf(hidden, "studio");
+    expect(scope.several).toBe(false);
+    expect(scoped(agents, scope)).toBe(agents);
+
+    const builtin = { manager: "assistant" };
+    const merged = [...agents, builtin];
+    expect(scoped(merged, scopeOf(hidden, "studio", null, "installed"))).toEqual(agents);
+    expect(scoped(merged, scopeOf(hidden, "assistant", "assistant"))).toEqual([builtin]);
+  });
 });
 
 describe("what the pages list before the roster is read", () => {

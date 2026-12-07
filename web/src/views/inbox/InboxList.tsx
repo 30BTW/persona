@@ -119,9 +119,9 @@ const alwaysBeside = () => true;
 export function InboxList({ selected, routed, picked = null, onPicked, listBeside = alwaysBeside }: { selected?: { id: string; manager?: string }; routed?: InboxItem; picked?: Picked; onPicked?: Dispatch<SetStateAction<Picked>>; listBeside?: () => boolean }) {
   const view = useInboxView();
   // with several assistants the list is the current one's (docs/assistant/managers.md "Clients"); one: every item
-  const mine = useScope();
+  const mine = useScope("installed");
   const workScope = useInboxWorkScope();
-  const all = useScoped(useInbox((s) => s.items));
+  const all = useScoped(useInbox((s) => s.items), "installed");
   // an Inbox scope picked in the header (lib/inbox-scopes.ts, #21259): the rows it names, out of the same list; the
   // folders, the sources to filter by and the whole Inbox's own states still go by every row
   const items = useInboxScopeRows(all);
@@ -201,7 +201,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   // machines push that leaves them as they were keeps the same array (useStore compares it item by item) and the list,
   // with every row in it, does not render again. Under a scope, only the cards of the Agent session it stands for (none
   // for a scope that stands for none): they are the apps' own rows, which the hub's filter never sees.
-  const waitingAll = useScoped(useStore((st) => waitingAgents(directoryVisibleCards(st.interactions), st.sessions, st.mutes, { source, kind, query, folder })));
+  const waitingAll = useScoped(useStore((st) => waitingAgents(directoryVisibleCards(st.interactions), st.sessions, st.mutes, { source, kind, query, folder })), "installed");
   const agents = useMemo(() => scopeWaiting(waitingAll, narrowedTo), [waitingAll, narrowedTo]);
   // the sections opened or closed by hand, by "<manager group>:<section>" (each manager's group keeps its own; one
   // manager: the group ""), the others as they are at first
@@ -1323,7 +1323,7 @@ async function mutesByManager(managers: Manager[]): Promise<MuteGroup[]> {
  *  with "Unmute". Only what comes in later comes back. With several assistants, the current one's. */
 function MutesDialog({ onClose }: { onClose: () => void }) {
   // several assistants: the current one's mutes, asked of it by name
-  const mine = useScope().manager;
+  const mine = useScope("installed").manager;
   const managers = useMemo(() => (mine ? [mine] : null), [mine]);
   const [list, setList] = useState<InboxMute[] | null>(null);
   const [groups, setGroups] = useState<MuteGroup[] | null>(null);

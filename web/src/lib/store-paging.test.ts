@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { useCounts } from "./sessions";
+import { boundedCounts, useCounts } from "./sessions";
 import { applyCompleteSessions, connect, getSession, getState, rememberSessionRow, reset, upsertSession } from "./store";
 import { archiveAgent, appArchiveDeps } from "./agent-archives";
-import { runtimeSessions } from "./runtime-list";
+import { runtimeAgents, runtimeSessions } from "./runtime-list";
 import { isWaiting } from "./agent-groups";
 import { backgroundCount, workflowShortLine } from "./workflows";
 import { t } from "../i18n";
@@ -94,7 +94,7 @@ describe("negotiated bounded runtime lists", () => {
     hello(["sessions_list", "sessions_lookup", "sessions_hierarchy", "sessions_agents_only"]);
     await settle();
 
-    expect(countsShown()).toMatchObject({ needs: 1, working: 3, unread: 2, badge: 1, quietCounted: true });
+    expect(countsShown()).toEqual({ badge: 1, quietCounted: true });
     const scoped = requests.filter((url) => url.searchParams.get("agents_only") === "1");
     expect(scoped).toHaveLength(2);
     expect(scoped.every((url) => url.searchParams.get("roots") === "1")).toBe(true);
@@ -103,7 +103,7 @@ describe("negotiated bounded runtime lists", () => {
     scopedNeeds = 0;
     Socket.last.push({ type: "sessions_list", revision: "r2" });
     await settleThrottled();
-    expect(countsShown()).toMatchObject({ needs: 0, badge: 0 });
+    expect(countsShown().badge).toBe(0);
   });
 
   it("takes the Agents that only wait in the background out of the hub's working count (#10938)", async () => {
@@ -111,14 +111,15 @@ describe("negotiated bounded runtime lists", () => {
     hello(["sessions_list", "sessions_lookup", "sessions_hierarchy", "sessions_agents_only"]);
     await settle();
 
-    expect(countsShown()).toMatchObject({ working: 1, waiting: 2, unread: 2 });
+    const { counts } = runtimeAgents.getSnapshot();
+    expect(counts && boundedCounts(counts, false)).toMatchObject({ working: 1, waiting: 2, unread: 2 });
   });
 
   it("retains the legacy aggregate on a paged hub without the scoped query", async () => {
     hello(["sessions_list", "sessions_lookup"]);
     await settle();
 
-    expect(countsShown()).toMatchObject({ needs: 3, working: 5, unread: 4, badge: 3, quietCounted: true });
+    expect(countsShown()).toEqual({ badge: 3, quietCounted: true });
     expect(requests.some((url) => url.searchParams.has("agents_only"))).toBe(false);
   });
 
@@ -344,11 +345,11 @@ describe("archive failure rollback with negotiated lists", () => {
     Socket.last.push({ type: "hello", features: ["sessions_list", "sessions_lookup", "sessions_hierarchy", "sessions_agents_only"], push_grading: false });
     await settle();
     expect(getState().pushGrading).toBe(false);
-    expect(countsShown()).toMatchObject({ needs: 3, badge: 3 });
+    expect(countsShown().badge).toBe(3);
 
     Socket.last.push({ type: "push_grading", enabled: true });
     expect(getState().pushGrading).toBe(true);
-    expect(countsShown()).toMatchObject({ needs: 3, badge: 1 });
+    expect(countsShown().badge).toBe(1);
 
     // A P1 interaction update refreshes bounded counts so held_needs updates without a session row change.
     const countsBefore = requests.filter((r) => r.searchParams.has("counts")).length;
@@ -356,9 +357,9 @@ describe("archive failure rollback with negotiated lists", () => {
     Socket.last.push({ type: "interaction", interaction: { id: "ix_p1", machine_id: "demo", session_id: "s1", kind: "permission", push_level: "P1" } });
     await settleThrottled();
     expect(requests.filter((r) => r.searchParams.has("counts")).length).toBeGreaterThan(countsBefore);
-    expect(countsShown()).toMatchObject({ needs: 3, badge: 0 });
+    expect(countsShown().badge).toBe(0);
 
     Socket.last.push({ type: "push_grading", enabled: false });
-    expect(countsShown()).toMatchObject({ needs: 3, badge: 3 });
+    expect(countsShown().badge).toBe(3);
   });
 });

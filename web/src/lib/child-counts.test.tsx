@@ -81,7 +81,7 @@ describe("child sessions counted once, under their parent (#5120, #14323)", () =
       return null;
     }
     renderToStaticMarkup(<Probe />);
-    expect(out).toMatchObject({ list: ["lead", "plain"], full: ["lead", "plain"], counts: { needs: NEEDS, working: WORKING, unread: UNREAD, badge: NEEDS } });
+    expect(out).toMatchObject({ list: ["lead", "plain"], full: ["lead", "plain"], counts: { badge: NEEDS } });
     expect(tabTitle("Agents", stateCounts(shown).badge)).toBe(`(${NEEDS}) Agents · Persona`);
   });
 

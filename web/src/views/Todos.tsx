@@ -85,7 +85,7 @@ function TodosWorkspace({
   // with several assistants, the current one's to-dos (docs/assistant/managers.md "Clients"); a link to another assistant's
   // to-do still opens it, without switching
   const everyTodo = useStore((s) => s.todos);
-  const scope = useScope();
+  const scope = useScope("installed");
   const assistant = useStore((s) => s.assistant);
   const { layout, board } = useTodoRead(scope);
   const todosV2 = layout === true;

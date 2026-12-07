@@ -79,7 +79,7 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
     if (id && loaded && !item) void loadRoutedItem(id, manager);
   }, [id, manager, loaded, item]);
   // a new mail is the current assistant's (docs/assistant/managers.md "Clients"): its own mail accounts, sent through it
-  const scope = useScope();
+  const scope = useScope("installed");
   const showTodoShortcut = canAddInboxTodo(useInboxWorkScope()(item ? item.manager : manager ?? scope.id));
   const composer = scope.several ? otherManager(scope.id) : undefined;
   // Inbox scopes (#21259, lib/inbox-scopes.ts): the current assistant's, read here rather than in the list, which is drawn

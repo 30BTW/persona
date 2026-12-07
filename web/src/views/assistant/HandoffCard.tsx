@@ -25,7 +25,7 @@ import { BoundMentions, ReplyRichText } from "../inbox/ReplyBody";
 
 /** The item the card is about: the list's, else the history's, asked for once when neither has it. */
 function useCardItem(id: string): { item?: InboxItem; asking: boolean } {
-  const scope = useScope();
+  const scope = useScope("installed");
   const item = useInbox((s) => s.items.find((x) => x.id === id && scope.has(x.manager)) ?? s.history.find((x) => x.id === id && scope.has(x.manager)));
   const loaded = useInbox((s) => s.loaded);
   const asking = useInbox((s) => s.routing.some((k) => k.endsWith(`\u0000${id}`)));

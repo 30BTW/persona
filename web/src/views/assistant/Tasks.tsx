@@ -660,7 +660,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const parkedCount = useMemo(() => new Set(parkedTaskRoots(entries.parked, todos).values()).size, [entries.parked, todos]);
   // the Inbox items handed to this conversation that still want a write-back (#24989): the same list the Wrap up
   // chips drew over the composer, now the Wrap up entry's own, so the capsule row is the one row of entries
-  const scope = useScope();
+  const scope = useScope("installed");
   const wrapUp = useInbox((s) => conversationWrapUps(s.items, s.history, scope, conversation));
   const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: parkedCount, review: badgeOf(entries.review), finished: entries.finished.filter((item) => item.fresh).length, wrapup: wrapUp.length };
   const openOwn = (id: string, keepBar = false) => {

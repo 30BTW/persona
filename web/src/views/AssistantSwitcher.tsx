@@ -10,7 +10,7 @@ import { useAssistantIdentity } from "../lib/assistant-identity";
 import { BREATHING, connStatus, phaseTone, type ConnPhase } from "../lib/connection";
 import { chooseManager, useShownManager } from "../lib/manager-choice";
 import { useManagerBadges } from "../lib/manager-attention";
-import { loadRoster, managerError, managerOf, multiManager, renewCode, statusLine, switcherLine, useRoster, type InstallCode, type Manager, type Tone } from "../lib/managers";
+import { loadRoster, managerError, managerOf, renewCode, statusLine, switcherLine, switcherShowsSeveral, useRoster, type InstallCode, type Manager, type Tone } from "../lib/managers";
 import { refreshReadiness } from "../lib/readiness";
 import { navigate, type Route } from "../lib/router";
 import { routeAfterSwitch } from "../lib/persona-nav";
@@ -90,11 +90,10 @@ const DefaultAssistantFace = memo(function DefaultAssistantFace({ tone, waiting 
   );
 });
 
-// Waiting counts keep their separate gate: only several installed assistants subscribe to sessions and cards. One
-// assistant still shows identity and the roster without subscribing to those counts, and SwitcherRow stays mounted
-// across roster arrival so the avatar and menu never flash or reset.
+// The collector subscribes to sessions and cards when the switcher lists several assistants.
+// SwitcherRow stays mounted across roster arrival so the avatar and menu keep their state.
 export const AssistantSwitcher = memo(function AssistantSwitcher(props: SwitcherProps) {
-  const several = multiManager(useRoster());
+  const several = switcherShowsSeveral(useRoster());
   const [badges, setBadges] = useState<Record<string, number>>(NO_BADGES);
   return (
     <>
@@ -283,7 +282,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
 /** Settings' Switch beside "<name>'s settings": the sidebar's list of assistants (the same rows: switch, New assistant,
  *  Manage assistants…) under a text button. Shown with one assistant too; a hub without a roster has none to show. */
 export function AssistantSwitchButton({ route }: { route: Route }) {
-  const several = multiManager(useRoster());
+  const several = switcherShowsSeveral(useRoster());
   const [badges, setBadges] = useState<Record<string, number>>(NO_BADGES);
   return (
     <>

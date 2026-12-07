@@ -2,6 +2,7 @@
 import { act, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ManagerList } from "../lib/managers";
 import type { Route } from "../lib/router";
 import type { Session } from "../lib/types";
 
@@ -33,6 +34,12 @@ const cursor = `${baseline}&cursor=next`;
 const main: Route = { name: "persona" };
 const overview: Route = { name: "home" };
 const agents: Route = { name: "agent-list" };
+const pagingFeatures = ["sessions_list", "sessions_lookup", "sessions_agents_only", "agent_view", "counts_view"];
+const rosterWithBuiltin = (hidden: boolean): ManagerList => ({ default: "studio", managers: [
+  { id: "studio", name: "Studio", online: true, default: true, counts_view: true },
+  { id: "assistant", name: "Assistant", online: true, builtin: true, hide: true, ...(hidden ? { hidden: true } : { inbox_needs_you: 1 }), counts_view: true },
+] });
+const agentsDisplay = { show_botmux: true, configured: true, show_filter: true };
 const noop = () => {};
 let host: HTMLDivElement;
 let root: Root;
@@ -77,26 +84,32 @@ async function reconnect(features: string[]) {
   await flush();
 }
 
-function hub({ several = false, pinned = false, mainItems }: { several?: boolean; pinned?: boolean; mainItems?: Promise<void> } = {}) {
+function hub({ several = false, pinned = false, mainItems, roster }: {
+  several?: boolean; pinned?: boolean; mainItems?: Promise<void>; roster?: () => ManagerList;
+} = {}) {
+  const completeReads = reads;
+  const lastPage = tailPending;
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const url = new URL(input, "http://hub.example.com");
     const q = url.searchParams;
     const page = { remove: [], revision: "r1", total: 2 };
     switch (url.pathname) {
       case "/api/v1/sessions": {
-        if (q.get("summary") === "0" && !q.has("session_id")) {
-          reads.push(url.search);
-          if (q.has("since")) return Response.json({ ...page, sessions: [], has_more: false });
-          if (q.has("cursor")) {
-            await tailPending;
-            return Response.json({ ...page, sessions: [tail], has_more: false });
-          }
+        if (q.has("counts")) return Response.json({ total: 2, state: { working: 2 }, machine: { computer: 2 }, group: {}, project: {}, revision: page.revision });
+        const complete = q.get("summary") === "0" && !q.has("session_id");
+        if (complete) completeReads.push(url.search);
+        if (q.has("since")) return Response.json({ ...page, sessions: [], has_more: false });
+        if (q.has("cursor")) {
+          if (complete) await lastPage;
+          return Response.json({ ...page, sessions: [tail], has_more: false });
         }
         return Response.json({ ...page, sessions: [summary], has_more: true, next_cursor: "next" });
       }
+      case "/api/v1/agents/display-settings":
+        return Response.json(agentsDisplay);
       case "/api/v1/managers":
-        return Response.json({ default: "assistant", managers: [
-          { id: "assistant", name: "Assistant", online: true },
+        return Response.json(roster?.() ?? { default: "assistant", managers: [
+          { id: "assistant", name: "Assistant", online: true, counts_view: true },
           ...(several ? [{ id: "studio", name: "Studio", online: true, inbox_needs_you: 3 }] : []),
         ] });
       case "/api/v1/assistant":
@@ -125,63 +138,114 @@ function hub({ several = false, pinned = false, mainItems }: { several?: boolean
 beforeEach(async () => {
   vi.resetModules();
   localStorage.clear();
+  sessionStorage.clear();
   localStorage.setItem("persona.agentGrouping", "state");
   history.replaceState(null, "", "/persona");
-  [store, gate, sidebar, i18n] = await Promise.all([
-    import("../lib/store"), import("../lib/first-screen-gate"), import("./Sidebar"), import("../i18n"),
+  i18n = await import("../i18n");
+  await i18n.initI18n(i18n.SOURCE_LANG);
+  [store, gate, sidebar] = await Promise.all([
+    import("../lib/store"), import("../lib/first-screen-gate"), import("./Sidebar"),
   ]);
   const { seedAgentsDisplay } = await import("../lib/agents-display");
-  seedAgentsDisplay({ show_botmux: true, configured: true, show_filter: true });
+  seedAgentsDisplay(agentsDisplay);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   reads = [];
   tailPending = undefined;
   answerTail = undefined;
-  vi.useFakeTimers();
+  // React's async act yields through Node's setImmediate. Leave it on the real clock.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"] });
   vi.stubGlobal("WebSocket", Socket);
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-    store.reset();
-    answerTail?.();
-    gate.openFirstScreenGate();
-  });
-  host.remove();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  try {
+    await act(async () => {
+      root.unmount();
+      store.reset();
+      answerTail?.();
+      gate.openFirstScreenGate();
+    });
+    await vi.dynamicImportSettled();
+  } finally {
+    host.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });
 
-describe("the complete catalog on the main first screen", () => {
-  it("waits for the first messages in the App shell on / when paging is known at mount", async () => {
+describe("the complete catalog on the main first screen in the App shell", () => {
+  let App: typeof import("../App")["App"];
+
+  beforeEach(async () => {
     history.replaceState(null, "", "/");
+    // Load the shell before timing the test that holds its first messages.
+    ({ App } = await import("../App"));
+  });
+
+  it.each([
+    { layout: "Status grouping", grouping: "state", hidden: undefined, complete: true },
+    { layout: "one visible assistant and a hidden built-in", grouping: "machine", hidden: true, complete: false },
+    { layout: "two visible assistants", grouping: "machine", hidden: false, complete: true },
+  ])("selects the sidebar list after first messages with $layout", async ({ grouping, hidden, complete }) => {
+    localStorage.setItem("persona.agentGrouping", grouping);
     const { setToken } = await import("../lib/api");
     setToken("test-credential");
     let answerItems!: () => void;
     const mainItems = new Promise<void>((resolve) => { answerItems = resolve; });
-    hub({ mainItems });
-    // Mount with paging already known so the sidebar's first effect can start the catalog.
-    await hello();
+    hub({ mainItems, roster: hidden === undefined ? undefined : () => rosterWithBuiltin(hidden) });
+    // Mount with paging already known so the sidebar can choose its list before the first messages.
+    await hello(pagingFeatures);
     vi.spyOn(store, "connect").mockImplementation(noop);
-    const { App } = await import("../App");
+    const paged = () => host.querySelector("[data-sidebar-column] [data-paged-sessions=runtime]");
     try {
       await act(async () => root.render(<App />));
       await flush();
       expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/sessions/computer/main/items?turns=2"))).toBe(true);
       expect(gate.isMainFirstScreenPending()).toBe(true);
       expect(reads).toEqual([]);
-      expect(host.querySelector("[data-sidebar-column] [data-agents-preview]")?.textContent).toContain(summary.title);
+      expect(Boolean(paged())).toBe(!complete);
+      if (complete) expect(host.querySelector("[data-sidebar-column] [data-agents-preview]")?.textContent).toContain(summary.title);
 
       await act(async () => answerItems());
       await flush();
       expect(gate.isFirstScreenGateOpen()).toBe(true);
-      expect(reads).toEqual([baseline, cursor]);
+      expect(reads).toEqual(complete ? [baseline, cursor] : []);
+      expect(Boolean(paged())).toBe(!complete);
+      if (!complete) {
+        await advance(3_000);
+        expect(reads).toEqual([]);
+        expect(vi.mocked(fetch).mock.calls.some(([input]) => {
+          const { pathname, searchParams } = new URL(String(input), location.origin);
+          return pathname === "/api/v1/sessions" && searchParams.get("agents_only") === "1" && searchParams.get("summary") === "1";
+        })).toBe(true);
+      }
     } finally {
       await act(async () => answerItems());
     }
+  });
+});
+
+describe("the complete catalog on the main first screen", () => {
+  it("switches to the complete sidebar list when a roster push reveals the built-in assistant", async () => {
+    localStorage.setItem("persona.agentGrouping", "machine");
+    let hidden = true;
+    hub({ roster: () => rosterWithBuiltin(hidden) });
+    await mountSidebar();
+    await hello(pagingFeatures);
+    await act(async () => gate.openFirstScreenGate());
+    await flush();
+    expect(host.querySelector("[data-paged-sessions=runtime]")).not.toBeNull();
+    expect(reads).toEqual([]);
+
+    hidden = false;
+    await act(async () => Socket.latest.push({ type: "managers" }));
+    await flush();
+    expect(host.querySelector("[data-paged-sessions=runtime]")).toBeNull();
+    expect(reads).toEqual([baseline, cursor]);
+    expect(host.textContent).toContain(tail.title);
   });
 
   it.each(["/", "/persona"])("keeps the summary on %s and starts one paged baseline after first messages, even with a waiting hello", async (path) => {

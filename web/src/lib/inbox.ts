@@ -1682,7 +1682,7 @@ export function useInbox<T>(select: (s: InboxState) => T): T {
 /** How many unread open items the inbox has (the sidebar's badge). */
 export function useInboxBadge(): number {
   // the current assistant's, with several (docs/assistant/managers.md "Clients")
-  const scope = useScope();
+  const scope = useScope("installed");
   return useInbox((s) => badgeCount(scoped(s.items, scope)));
 }
 

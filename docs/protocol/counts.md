@@ -106,6 +106,7 @@ The hub is transport: it passes each manager's view on as the manager wrote it a
   while that manager is online and its hello named the capability. A client takes a manager as absent, and draws the
   surfaces whose scope holds it from its fallback, when the hello lacks the feature, the manager's entry is online
   without the flag, or it never kept a view of that manager; offline and `view: null` are not absence.
+  On the web, navigation badges use already loaded data while the roster or an online capable manager's first view is due.
 - **What a client keeps (D13).** The last view per hub and manager, persisted, through `view: null`, going offline and a
   hub restart; a new epoch replaces it whatever its rev, and a lower rev within an epoch loses. It is dropped when the
   roster no longer lists the manager, at sign-out and on D10's explicit absence. `spec/fixtures/counts/views.json`
