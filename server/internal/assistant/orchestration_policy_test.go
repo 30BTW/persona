@@ -262,20 +262,6 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("B5_review_criteria_matching", func(t *testing.T) {
-		doneWhen := []string{"unit tests pass", "docs updated"}
-		if err := completeReviewCriteriaError(doneWhen, nil); err == nil {
-			t.Fatal("guided should refuse missing done_when checks")
-		}
-		if err := modelLedReviewCriteriaError(doneWhen, "Verified test output and diff.", nil); err != nil {
-			t.Fatalf("model_led should accept non-empty note: %v", err)
-		}
-		if err := modelLedReviewCriteriaError(doneWhen, "", []ReviewCheck{{Criterion: "summary", Met: true, Evidence: "go test passed"}}); err != nil {
-			t.Fatalf("model_led should accept check with evidence: %v", err)
-		}
-		if err := modelLedReviewCriteriaError(doneWhen, "   ", nil); err == nil {
-			t.Fatal("model_led must still refuse empty note and empty checks")
-		}
-
 		// End-to-end toolTaskReview contrast.
 		for _, policy := range []string{orchestrationGuided, orchestrationModelLed} {
 			s, _, todo := newSupervisedService(t)

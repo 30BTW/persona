@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -57,7 +58,7 @@ func TestDeliveryGateContractPrecedence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "")
+			_, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "", false)
 			if tc.refusal == "" && err != nil {
 				t.Fatalf("delivery was refused: %v", err)
 			}
@@ -86,7 +87,7 @@ artifact: pr https://github.com/example/app/pull/45
 	f.mu.Lock()
 	before := f.itemReads
 	f.mu.Unlock()
-	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", ""); err != nil {
+	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "", false); err != nil {
 		t.Fatalf("the recorded merged PR did not satisfy the contract: %v", err)
 	}
 	f.mu.Lock()
@@ -111,7 +112,7 @@ func TestDeliveryGateRetriesWhenCompletionModeChangesDuringVerification(t *testi
 	}
 	setMode("landed")
 	s.deploy.forge = scopeChangeForge{forge, func() { setMode("verified") }}
-	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", ""); err == nil || !strings.Contains(err.Error(), "changed its completion mode") {
+	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "", false); err == nil || !strings.Contains(err.Error(), "changed its completion mode") {
 		t.Fatalf("review used stale delivery checks: %v", err)
 	}
 }
@@ -164,6 +165,60 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 			}
 			if v := got.Supervision; v != nil && v.State == reviewAccepted {
 				t.Fatalf("the ledger says accepted: %+v", v)
+			}
+		})
+	}
+}
+
+func TestAcceptedLocalDeployWithDisplayPR(t *testing.T) {
+	const pr, issue = "https://github.com/o/r/pull/9", "https://github.com/o/r/issues/42"
+	for _, tc := range []struct {
+		name, binding, role, refusal string
+		deploy, stagePR, merged      bool
+	}{
+		{name: "local deploy", deploy: true},
+		{name: "reference issue", deploy: true, binding: issue, role: repository.LinkRoleReference},
+		{name: "no deployment evidence", refusal: "the PR is not merged"},
+		{name: "stage PR", deploy: true, stagePR: true, refusal: "the PR is not merged"},
+		{name: "delivery PR", deploy: true, binding: pr, role: repository.LinkRoleDelivery, merged: true, refusal: "does not contain it yet"},
+		{name: "delivery issue", deploy: true, binding: issue, role: repository.LinkRoleDelivery, refusal: "the PR is not merged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newMemRepoStore()
+			s, _ := newQuietServiceOn(t, st)
+			todo := startPlanTask(t, s, planTaskArgs(false, "Deploy locally", "Verify the local build", "Local deployment verified"))
+			setDeliveryGate(t, s, deliveryGateLive)
+			if tc.stagePR {
+				s.setTaskStage(t.Context(), todo.ID, "review", pr)
+			}
+			if tc.binding != "" {
+				if _, err := st.SetTodoRepositoryLinks(t.Context(), todo.ID, "repo_o_r", repository.LinksInput{
+					Links: []repository.LinkInput{{URL: tc.binding, Role: tc.role}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.deploy.forge = &fakeForge{merged: tc.merged, sha: mergeSHA, contains: map[string]bool{oldHub: false}}
+			s.deploy.hubBuild = (&runningHub{commit: oldHub}).build
+			s.deploy.listPaths = []string{}
+			checks := completeReviewChecks(todo)
+			if tc.deploy {
+				checks[0].Artifacts = []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindDeploy, Build: "local-build"}}
+			}
+			_, err := acceptReview(s, todo.ID, map[string]any{"link": pr, "checks": checks})
+			got := todoNow(s, todo.ID)
+			if tc.refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refusal) || got.DoneAt != nil {
+					t.Fatalf("delivery should stay open with %q, got %v", tc.refusal, err)
+				}
+				return
+			}
+			if err != nil || got.DoneAt == nil {
+				t.Fatalf("local deployment did not close: %v", err)
+			}
+			last := got.Supervision.Reviews[len(got.Supervision.Reviews)-1]
+			if last.Link != pr || got.PRURL != "" {
+				t.Fatalf("display PR was lost or bound to the task: review %q, task %q", last.Link, got.PRURL)
 			}
 		})
 	}

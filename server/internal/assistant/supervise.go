@@ -239,12 +239,7 @@ type OwnerWait struct {
 	CardlessToldAt *time.Time `json:"cardless_told_at,omitempty"`
 }
 
-type ReviewCheck struct {
-	Artifacts []assistantwire.CriterionArtifact `json:"artifacts,omitempty"`
-	Criterion string                            `json:"criterion"`
-	Met       bool                              `json:"met"`
-	Evidence  string                            `json:"evidence,omitempty"`
-}
+type ReviewCheck = assistantwire.ReviewCheck
 
 func (v *Supervision) clone() *Supervision {
 	if v == nil {

@@ -12,31 +12,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestCriterionArtifactsCaptureHeadAndRejectForgedFacts(t *testing.T) {
+func TestCriterionArtifactsCaptureObservedHead(t *testing.T) {
 	task := Todo{PRStatus: &TodoPRStatus{URL: "https://github.com/example/demo/pull/12", HeadOID: "observed-head"}}
-	input := []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: task.PRStatus.URL, Stale: true, CurrentBuild: "forged"}}
+	input := []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: task.PRStatus.URL}}
 	got, err := cleanCriterionArtifacts(task, input)
-	if err != nil || got[0].HeadOid != "observed-head" || got[0].Stale || got[0].CurrentBuild != "" {
+	if err != nil || got[0].HeadOid != "observed-head" {
 		t.Fatalf("registered: %+v, %v", got, err)
-	}
-	if input[0].HeadOid != "" || !input[0].Stale {
-		t.Fatal("mutated caller evidence")
 	}
 	input[0].HeadOid = "checked-head"
 	got, err = cleanCriterionArtifacts(task, input)
 	if err != nil || got[0].HeadOid != "checked-head" {
 		t.Fatalf("overwrote checked head: %+v, %v", got, err)
-	}
-	for _, bad := range []assistantwire.CriterionArtifact{
-		{Kind: assistantwire.CriterionArtifactKindURL, URL: "javascript:alert(1)"},
-		{Kind: assistantwire.CriterionArtifactKindURL, URL: "https://user:secret@example.com"},
-		{Kind: assistantwire.CriterionArtifactKindFile, MachineID: "unrelated", Path: "/tmp/export.html"},
-		{Kind: assistantwire.CriterionArtifactKindDeploy},
-		{Kind: assistantwire.CriterionArtifactKind("future")},
-	} {
-		if _, err := cleanCriterionArtifacts(task, []assistantwire.CriterionArtifact{bad}); err == nil {
-			t.Fatalf("accepted unsafe evidence: %+v", bad)
-		}
 	}
 }
 
@@ -64,9 +50,6 @@ func TestCriterionArtifactsAgentReviewAndClone(t *testing.T) {
 	got.applyChecks([]ReviewCheck{{Criterion: task.Supervision.DoneWhen[0], Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}, at, "supervisor:conv1")
 	if got.Criteria[0].Artifacts[0].Build != "build-1" || got.Criteria[0].By != "supervisor:conv1" {
 		t.Fatal("review evidence lost")
-	}
-	if err := completeReviewCriteriaError([]string{"Preview"}, []ReviewCheck{{Criterion: "Preview", Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -111,27 +94,5 @@ func TestCriterionArtifactsThroughReportingTools(t *testing.T) {
 	sup := todoNow(s, task.ID).Supervision
 	if sup.Criteria[0].Artifacts[0].Build != "build-reviewed" || sup.Reviews[len(sup.Reviews)-1].Checks[0].Artifacts[0].Build != "build-reviewed" {
 		t.Fatal("review tool lost artifacts")
-	}
-}
-
-func TestCriterionArtifactsNodePaths(t *testing.T) {
-	task := Todo{Agents: []TodoAgent{{MachineID: "node"}}}
-	for _, kind := range []assistantwire.CriterionArtifactKind{assistantwire.CriterionArtifactKindFile, assistantwire.CriterionArtifactKindImage} {
-		for _, path := range []string{`C:\reports\result.html`, `d:/reports/result.png`, `\\server\share\result.png`, `/tmp/result.html`} {
-			a := assistantwire.CriterionArtifact{Kind: kind, MachineID: "node", Path: path}
-			got, err := cleanCriterionArtifacts(task, []assistantwire.CriterionArtifact{a})
-			if err != nil || len(got) != 1 || got[0].Path != path {
-				t.Errorf("%s %q: %+v %v", kind, path, got, err)
-			}
-			a.MachineID = "unrelated"
-			if _, err := cleanCriterionArtifacts(task, []assistantwire.CriterionArtifact{a}); err == nil {
-				t.Errorf("accepted unrelated computer: %q", path)
-			}
-		}
-		for _, path := range []string{`C:result.html`, `reports/result.png`, `\\server`, ""} {
-			if _, err := cleanCriterionArtifacts(task, []assistantwire.CriterionArtifact{{Kind: kind, MachineID: "node", Path: path}}); err == nil {
-				t.Errorf("accepted relative/incomplete path %q", path)
-			}
-		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -288,10 +289,28 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", errors.New("owner_cancel_decision_id requires cancelled and a note explaining the owner's choice")
 		}
 	}
+	var doneWhen []string
+	if t.Supervision != nil {
+		doneWhen = t.Supervision.DoneWhen
+	}
+	selectorsResolved, err := taskapp.ResolveReviewChecks(doneWhen, a.Checks)
+	if err != nil {
+		return "", err
+	}
+	criteriaCurrent := func(cur Todo) bool {
+		return !selectorsResolved || cur.Supervision != nil && slices.Equal(doneWhen, cur.Supervision.DoneWhen)
+	}
+	criteriaChanged := errors.New("done_when changed during verification; read the current task and review again")
 	if a.Verdict == reviewFindings {
-		return s.reviewInvestigationFindings(ctx, t, a.Findings, a.Checks, self, func(cur Todo) bool {
-			return s.canReviewLedger(ctx, self, cur, cur.Supervision)
+		stale := false
+		result, err := s.reviewInvestigationFindings(ctx, t, a.Findings, a.Checks, self, func(cur Todo) bool {
+			stale = !criteriaCurrent(cur)
+			return !stale && s.canReviewLedger(ctx, self, cur, cur.Supervision)
 		})
+		if stale {
+			return "", criteriaChanged
+		}
+		return result, err
 	}
 	if a.Findings != nil {
 		return "", errors.New("record findings_review with verdict findings before changing task state")
@@ -334,33 +353,19 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 	}
 
-	if t.Supervision != nil && slices.ContainsFunc(t.Supervision.Criteria, func(c db.TodoCriterion) bool { return c.ReturnPending }) {
-		if a.Verdict == reviewAccepted && !a.UserCheck {
-			return "", fmt.Errorf("owner-returned criteria require owner verification; use user_check")
-		}
-		for i, c := range a.Checks {
-			for _, prior := range t.Supervision.Criteria {
-				if sameCriterion(prior.Criterion, c.Criterion) && !prior.ReturnPending {
-					a.Checks[i].Met = prior.State == "met" && !slices.ContainsFunc(prior.Artifacts, func(a assistantwire.CriterionArtifact) bool { return a.Stale })
-					a.Checks[i].Evidence = prior.Evidence
-					a.Checks[i].Artifacts = slices.Clone(prior.Artifacts)
-					break
-				}
-			}
-		}
+	returned := t.Supervision != nil && slices.ContainsFunc(t.Supervision.Criteria, func(c db.TodoCriterion) bool { return c.ReturnPending })
+	if returned && a.Verdict == reviewAccepted && !a.UserCheck {
+		return "", fmt.Errorf("owner-returned criteria require owner verification; use user_check")
 	}
-	checks := make([]ReviewCheck, 0, len(a.Checks))
-	for i, c := range a.Checks {
-		var err error
-		c.Artifacts, err = cleanCriterionArtifacts(t, c.Artifacts)
-		if err != nil {
-			return "", err
-		}
-		a.Checks[i].Artifacts = c.Artifacts
-		c.Criterion, c.Evidence = clip(oneLine(c.Criterion), 200), clip(strings.TrimSpace(c.Evidence), 600)
-		if c.Criterion != "" {
-			checks = append(checks, c)
-		}
+	var returnedCriteria []db.TodoCriterion
+	if returned {
+		returnedCriteria = t.Supervision.Criteria
+	}
+	checks, hasDeployArtifact, err := taskapp.PrepareReviewChecks(a.Checks, returnedCriteria, func(artifacts []assistantwire.CriterionArtifact) ([]assistantwire.CriterionArtifact, error) {
+		return cleanCriterionArtifacts(t, artifacts)
+	})
+	if err != nil {
+		return "", err
 	}
 	verdict, note := a.Verdict, clip(a.Note, 2000)
 	if a.UserCheck && verdict != reviewAccepted {
@@ -406,9 +411,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if a.Outcome != outcomeCannot && t.Supervision != nil {
 			var err error
 			if modelLed {
-				err = modelLedReviewCriteriaError(t.Supervision.DoneWhen, note, a.Checks)
+				err = taskapp.ModelLedReviewCriteriaError(t.Supervision.DoneWhen, note, a.Checks)
 			} else {
-				err = completeReviewCriteriaError(t.Supervision.DoneWhen, a.Checks)
+				err = taskapp.CompleteReviewCriteriaError(t.Supervision.DoneWhen, a.Checks)
 			}
 			if err != nil {
 				return "", err
@@ -422,7 +427,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				return "", err
 			}
 		}
-		if deliveryNote, delivery, err = s.acceptedDeliveryError(ctx, t, strings.TrimSpace(a.Link), a.Outcome); err != nil {
+		if deliveryNote, delivery, err = s.acceptedDeliveryError(ctx, t, strings.TrimSpace(a.Link), a.Outcome, hasDeployArtifact); err != nil {
 			return "", err
 		}
 	}
@@ -435,9 +440,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if t.Supervision != nil && a.Outcome != outcomeCannot {
 			var err error
 			if modelLed {
-				err = modelLedReviewCriteriaError(t.Supervision.DoneWhen, note, a.Checks)
+				err = taskapp.ModelLedReviewCriteriaError(t.Supervision.DoneWhen, note, a.Checks)
 			} else {
-				err = completeReviewCriteriaError(t.Supervision.DoneWhen, a.Checks)
+				err = taskapp.CompleteReviewCriteriaError(t.Supervision.DoneWhen, a.Checks)
 			}
 			if err != nil {
 				return "", err
@@ -585,8 +590,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		var followUpInvalid bool
 		var ownerResultChanged bool
 		var guard func(Todo) bool
-		if a.FollowUpTodoID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
+		if selectorsResolved || a.FollowUpTodoID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
 			guard = func(cur Todo) bool {
+				if !criteriaCurrent(cur) {
+					criteriaErr = criteriaChanged
+					return false
+				}
 				if a.FollowUpTodoID != "" {
 					// Read the linked to-do inside the manager's write boundary.
 					followUp, ok := s.todoNow(a.FollowUpTodoID)
@@ -654,9 +663,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 			if verdict == reviewAccepted && a.Outcome != outcomeCannot {
 				if modelLed {
-					criteriaErr = modelLedReviewCriteriaError(v.DoneWhen, note, a.Checks)
+					criteriaErr = taskapp.ModelLedReviewCriteriaError(v.DoneWhen, note, a.Checks)
 				} else {
-					criteriaErr = completeReviewCriteriaError(v.DoneWhen, a.Checks)
+					criteriaErr = taskapp.CompleteReviewCriteriaError(v.DoneWhen, a.Checks)
 				}
 				if criteriaErr != nil {
 					return false

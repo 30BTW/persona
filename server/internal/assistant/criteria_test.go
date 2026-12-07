@@ -197,8 +197,7 @@ func TestCriteriaReportAndReview(t *testing.T) {
 	}
 }
 
-// An ordinary accepted/done review proves every current criterion in this call. Invalid checks write no review,
-// criterion state, brief result or completion; cannot, cancelled and a task without criteria keep their old behavior.
+// An ordinary acceptance requires proof for every current criterion before any write.
 func TestAcceptedReviewRequiresCompleteCurrentCriteria(t *testing.T) {
 	for _, stored := range []bool{false, true} {
 		name := "memory"
@@ -213,33 +212,15 @@ func TestAcceptedReviewRequiresCompleteCurrentCriteria(t *testing.T) {
 			s, _, todo := newSupervisedServiceOn(t, st)
 			before := todoNow(s, todo.ID)
 			valid := completeReviewChecks(before)
-			for _, tc := range []struct {
-				name      string
-				checks    []ReviewCheck
-				want      string
-				userCheck bool
-			}{
-				{name: "no checks", want: "has no check", userCheck: true},
-				{name: "missing current criterion", checks: valid[:1], want: "has no check"},
-				{name: "duplicate check", checks: []ReviewCheck{valid[0], valid[0], valid[1]}, want: "duplicate"},
-				{name: "unknown criterion", checks: append(append([]ReviewCheck{}, valid...), ReviewCheck{Criterion: "old criterion", Met: true, Evidence: "old"}), want: "unknown current done_when"},
-				{name: "blank criterion", checks: append(append([]ReviewCheck{}, valid...), ReviewCheck{Criterion: " ", Met: true, Evidence: "blank"}), want: "unknown current done_when"},
-				{name: "unmet current criterion", checks: []ReviewCheck{valid[0], {Criterion: before.Supervision.DoneWhen[1], Evidence: "still missing"}}, want: "not met"},
-				{name: "blank evidence", checks: []ReviewCheck{valid[0], {Criterion: before.Supervision.DoneWhen[1], Met: true, Evidence: " \n\t"}}, want: "non-empty evidence"},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					res, err := reviewErr(s, todo.ID, map[string]any{"verdict": "accepted", "checks": tc.checks, "user_check": tc.userCheck})
-					if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was written") {
-						t.Fatalf("accepted invalid checks: %s, %v", res, err)
-					}
-					after := todoNow(s, todo.ID)
-					if after.DoneAt != nil || !reflect.DeepEqual(after.Supervision, before.Supervision) {
-						t.Fatalf("a refused review wrote the task or ledger: before %+v, after %+v", before.Supervision, after.Supervision)
-					}
-					if brief, ok := s.briefOfTodo(todo.ID); ok && brief.Result != nil {
-						t.Fatalf("a refused review wrote the brief result: %+v", brief.Result)
-					}
-				})
+			res, err := reviewErr(s, todo.ID, map[string]any{"verdict": "accepted", "user_check": true})
+			if err == nil || !strings.Contains(err.Error(), "has no check") || !strings.Contains(err.Error(), "nothing was written") {
+				t.Fatalf("accepted a review without checks: %s, %v", res, err)
+			}
+			if after := todoNow(s, todo.ID); after.DoneAt != nil || !reflect.DeepEqual(after.Supervision, before.Supervision) {
+				t.Fatalf("a refused review wrote the task or ledger: before %+v, after %+v", before.Supervision, after.Supervision)
+			}
+			if brief, ok := s.briefOfTodo(todo.ID); ok && brief.Result != nil {
+				t.Fatalf("a refused review wrote the brief result: %+v", brief.Result)
 			}
 			if res, err := reviewErr(s, todo.ID, map[string]any{"verdict": "accepted", "checks": valid}); err != nil ||
 				!strings.Contains(res, "accepted and closed") || todoNow(s, todo.ID).DoneAt == nil {
@@ -298,21 +279,38 @@ func TestAcceptedReviewUsesCurrentCriteriaAfterScopeChange(t *testing.T) {
 	}
 }
 
-func TestCriteriaReturnedScopeUsesNormalizedMatching(t *testing.T) {
-	for _, text := range []string{"  Check preview  ", "Check\tpreview", "Check   preview", "Check\npreview"} {
-		t.Run(text, func(t *testing.T) {
-			v := Supervision{DoneWhen: []string{"Check preview", "Keep screenshot"}, Criteria: []db.TodoCriterion{
-				{Criterion: "Check preview", State: "not_met", Evidence: "old proof", ReturnPending: true, ReturnReason: "Fix this item"},
-				{Criterion: "Keep screenshot", State: "met", Evidence: "keep this proof"},
-			}}
-			at := time.Now().UTC()
-			v.applyChecks([]ReviewCheck{{Criterion: text, Met: true, Evidence: "rechecked proof"}, {Criterion: "  Keep   screenshot ", Met: false, Evidence: "must not overwrite"}}, at, "supervisor:main")
-			if v.Criteria[0].State != "met" || v.Criteria[0].Evidence != "rechecked proof" || !v.Criteria[0].ReturnPending || v.Criteria[0].ReturnReason != "Fix this item" {
-				t.Fatalf("returned recheck silently dropped or scope cleared: %+v", v.Criteria[0])
-			}
-			if v.Criteria[1].State != "met" || v.Criteria[1].Evidence != "keep this proof" {
-				t.Fatalf("recheck changed an unrelated criterion: %+v", v.Criteria[1])
-			}
-		})
+func TestAcceptedReviewCriterionSelectors(t *testing.T) {
+	s, _, todo := newSupervisedService(t)
+	criteria := []string{"Check preview screen", "Check preview logs", "Record the deployed build", "Leave a note...", "Leave a note for the owner"}
+	s.superviseTodo(t.Context(), todo.ID, "conv1", criteria, 0)
+	check := func(criterion string, evidence string) ReviewCheck {
+		return ReviewCheck{Criterion: criterion, Met: true, Evidence: evidence}
+	}
+	indexed := ReviewCheck{Index: new(2), Met: true, Evidence: "indexed proof"}
+	if _, err := acceptReview(s, todo.ID, map[string]any{"checks": []ReviewCheck{check("Check preview…", "proof")}}); err == nil || !strings.Contains(err.Error(), "is ambiguous") {
+		t.Fatalf("ambiguous selector error: %v", err)
+	}
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || len(got.Supervision.Reviews) != 0 {
+		t.Fatal("invalid selector wrote a review or closed the task")
+	}
+	checks := []ReviewCheck{
+		indexed, check("Check preview sc…", "unicode prefix proof"), check("Record the deployed...", "ASCII prefix proof"),
+		check(criteria[3], "literal ellipsis proof"), check(criteria[4], "exact proof"),
+	}
+	if _, err := acceptReview(s, todo.ID, map[string]any{"checks": checks}); err != nil {
+		t.Fatal(err)
+	}
+	got := todoNow(s, todo.ID)
+	if got.DoneAt == nil {
+		t.Fatal("task stayed open after all criteria were met")
+	}
+	for i, want := range []string{"unicode prefix proof", "indexed proof", "ASCII prefix proof", "literal ellipsis proof", "exact proof"} {
+		if c := got.Supervision.Criteria[i]; c.Criterion != criteria[i] || c.State != "met" || c.Evidence != want {
+			t.Fatalf("criterion %d = %+v, want met with %q", i+1, c, want)
+		}
+	}
+	review := got.Supervision.Reviews[len(got.Supervision.Reviews)-1]
+	if review.Checks[0].Criterion != criteria[1] || review.Checks[0].Index != nil || review.Checks[1].Criterion != criteria[0] {
+		t.Fatalf("review did not store resolved criterion text: %+v", review.Checks)
 	}
 }

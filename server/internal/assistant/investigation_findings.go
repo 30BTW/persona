@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -956,7 +957,7 @@ func (s *Service) receivedFindingsTransitionError(ctx context.Context, t Todo, c
 		}
 		if len(checks) > 0 && reviewChecksHaveEvidence(checks) &&
 			findingHandoffBound(Todo{ID: received.ParentID}, t, f.Next) &&
-			(len(t.Supervision.DoneWhen) == 0 || completeReviewCriteriaError(t.Supervision.DoneWhen, checks) == nil) {
+			(len(t.Supervision.DoneWhen) == 0 || taskapp.CompleteReviewCriteriaError(t.Supervision.DoneWhen, checks) == nil) {
 			continue
 		}
 		return i18n.ErrEnglish("assistant-tasks.investigation_handoff_open", i18n.Args{"finding": f.Summary, "parent_todo_id": received.ParentID, "finding_id": f.ID})

@@ -3624,12 +3624,17 @@
           "items": {
             "type": "object",
             "required": [
-              "criterion",
               "met"
             ],
             "properties": {
               "criterion": {
-                "type": "string"
+                "type": "string",
+                "description": "Exact text or unique prefix ending in … or ..."
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based done_when index"
               },
               "met": {
                 "type": "boolean"
@@ -3641,7 +3646,6 @@
               "artifacts": {
                 "type": "array",
                 "maxItems": 8,
-                "description": "artifacts",
                 "items": {
                   "type": "object",
                   "required": [
@@ -3775,8 +3779,7 @@
             ],
             "properties": {
               "label": {
-                "type": "string",
-                "description": "label"
+                "type": "string"
               },
               "leads_to": {
                 "type": "string",
@@ -3851,8 +3854,7 @@
         },
         "deferred_scope": {
           "type": "string",
-          "maxLength": 600,
-          "description": "deferred scope"
+          "maxLength": 600
         },
         "follow_up_todo_id": {
           "type": "string",
@@ -3879,13 +3881,11 @@
                 "external_event",
                 "date",
                 "watch"
-              ],
-              "description": "wait kind"
+              ]
             },
             "target": {
               "type": "string",
-              "maxLength": 200,
-              "description": "wait target"
+              "maxLength": 200
             },
             "wake": {
               "type": "string",
@@ -3902,8 +3902,7 @@
             },
             "url": {
               "type": "string",
-              "maxLength": 2000,
-              "description": "URL"
+              "maxLength": 2000
             },
             "interaction_id": {
               "type": "string",

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -904,9 +905,9 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		}
 		if verdict == reviewAccepted {
 			if modelLed {
-				criteriaErr = modelLedReviewCriteriaError(v.DoneWhen, note, a.Checks)
+				criteriaErr = taskapp.ModelLedReviewCriteriaError(v.DoneWhen, note, a.Checks)
 			} else {
-				criteriaErr = completeReviewCriteriaError(v.DoneWhen, a.Checks)
+				criteriaErr = taskapp.CompleteReviewCriteriaError(v.DoneWhen, a.Checks)
 			}
 			if criteriaErr != nil {
 				return false

@@ -67,12 +67,13 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["criterion", "met"],
+        "required": ["met"],
         "properties": {
-          "criterion": {"type": "string"},
+          "criterion": {"type": "string", "description": "Exact text or unique prefix ending in … or ..."},
+          "index": {"type": "integer", "minimum": 1, "description": "1-based done_when index"},
           "met": {"type": "boolean"},
           "evidence": {"type": "string", "description": "proof"},
-          "artifacts": {"type":"array","maxItems":8,"description":"artifacts","items":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["pr","file","image","url","deploy"]},"url":{"type":"string"},"machine_id":{"type":"string"},"path":{"type":"string"},"label":{"type":"string"},"head_oid":{"type":"string"},"build":{"type":"string"}}}}
+          "artifacts": {"type":"array","maxItems":8,"items":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["pr","file","image","url","deploy"]},"url":{"type":"string"},"machine_id":{"type":"string"},"path":{"type":"string"},"label":{"type":"string"},"head_oid":{"type":"string"},"build":{"type":"string"}}}}
         }
       }
     },
@@ -134,7 +135,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
         "type": "object",
         "required": ["label", "leads_to"],
         "properties": {
-          "label": {"type": "string", "description": "label"},
+          "label": {"type": "string"},
           "leads_to": {"type": "string", "maxLength": 80, "description": "effect"},
           "follow_up_message": {
             "type": "object",
@@ -183,8 +184,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
     },
     "deferred_scope": {
       "type": "string",
-      "maxLength": 600,
-      "description": "deferred scope"
+      "maxLength": 600
     },
     "follow_up_todo_id": {
       "type": "string",
@@ -200,13 +200,12 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["person_reply", "merge_review", "external_event", "date", "watch"],
-          "description": "wait kind"
+          "enum": ["person_reply", "merge_review", "external_event", "date", "watch"]
         },
-        "target": {"type": "string", "maxLength": 200, "description": "wait target"},
+        "target": {"type": "string", "maxLength": 200},
         "wake": {"type": "string", "maxLength": 600, "description": "change ending wait"},
         "next_actor": {"type": "string", "enum": ["external", "owner"], "description": "owner->needs_user"},
-        "url": {"type": "string", "maxLength": 2000, "description": "URL"},
+        "url": {"type": "string", "maxLength": 2000},
         "interaction_id": {"type": "string", "maxLength": 200, "description": "request id"},
         "pr_event": {
           "type": "string",
