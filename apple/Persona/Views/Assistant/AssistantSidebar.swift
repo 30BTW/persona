@@ -801,6 +801,7 @@ struct AssistantSidebar: View {
     var openTodos: (() -> Void)? = nil
     var onOverview: (() -> Void)? = nil
     var onMachines: (() -> Void)? = nil
+    var openTerminal: (() -> Void)? = nil
     /// Opens an extension's main-navigation page (nav_page, #2961): listed after the places to go, with its badge.
     /// nil where they are listed elsewhere (the Mac's sections column).
     // Not `openExtension`: Swift keeps property names in the binary, and that is a DEBUG switch release.sh rejects.
@@ -1436,6 +1437,7 @@ extension AssistantSidebar {
             meetingRow
             publishedPagesRow
             shellSyncedPages(openInbox: openInbox, onMachines: onMachines)
+            terminalRow
             #else
             VStack(alignment: .leading, spacing: 0) {
                 meetingRow
@@ -1457,6 +1459,7 @@ extension AssistantSidebar {
                 action(String(localized: "Knowledge"), Theme.Icon.knowledge, place: .knowledge, run: openKnowledge)
                 if let openHealth, hasHealth { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", place: .health, run: openHealth) }
                 action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
+                terminalRow
                 extensionRows
             }
             #endif
@@ -1561,6 +1564,12 @@ extension AssistantSidebar {
             action(String(localized: "Knowledge"), Theme.Icon.knowledge, run: openKnowledge)
             if let openHealth, hasHealth { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", run: openHealth) }
             extensionRows
+        }
+    }
+
+    @ViewBuilder private var terminalRow: some View {
+        if let openTerminal, model.supportsHomeTerminal {
+            action(String(localized: "Terminal"), Theme.Icon.terminal, id: "sidebar-terminal", place: .terminal, run: openTerminal)
         }
     }
 

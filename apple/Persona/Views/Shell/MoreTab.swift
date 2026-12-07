@@ -159,6 +159,10 @@ struct MorePage: View {
             main.append(Card(id: "published-pages", title: String(localized: "Published Pages [Web Publishing]"),
                              symbol: Theme.Icon.web, color: Theme.Hue.blue, target: .route(.publishedPages)))
         }
+        if model.supportsHomeTerminal {
+            main.append(Card(id: "terminal", title: String(localized: "Terminal"), symbol: Theme.Icon.terminal,
+                             color: Theme.Hue.slate, target: .route(.terminal)))
+        }
         var away: [Card] = []
         #if os(iOS) && canImport(PersonaNavigationSchedules)
         let nav = SidebarNavigationController.shared

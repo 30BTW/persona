@@ -25,6 +25,7 @@ enum SidebarPageRoot: Hashable {
             case .inbox: .inbox
             case .todos: .todos
             case .machines: .machines
+            case .terminal: .terminal
             case .profile: .profile
             case .routines: .routines
             case .knowledge: .knowledge
@@ -138,6 +139,7 @@ extension SidebarPageRoot {
         case .inbox: .page(ShellRoute.inbox)
         case .todos: .page(ShellRoute.todos)
         case .machines: .page(ShellRoute.machines)
+        case .terminal: .page(ShellRoute.terminal)
         case .profile: .page(ShellRoute.profile)
         case .routines: .page(ShellRoute.routines)
         case .knowledge: .page(ShellRoute.knowledge)
@@ -166,6 +168,7 @@ struct SidebarAgentsRootPage: View {
         case let r as MachineRoute: MachineSpacesView(ref: r.ref)
         case let r as MachineListRoute: MachinesView(initialSection: r.section)
         case let r as TerminalsRoute: TerminalsView(only: r.machine)
+        case let r as HomeTerminalRoute: HomeTerminalView(initialMachine: r.machine, initialTerminal: r.terminal)
         case let r as MachineDetailRoute: MachineDetailView(ref: r.ref)
         case let r as MachineUsageMapRoute: UsageMapView(route: r)
         case is PersonalAgentsRoute: PersonalAgentListView()

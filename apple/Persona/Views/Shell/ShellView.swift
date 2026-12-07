@@ -182,6 +182,7 @@ struct ShellView: View {
                          openTodos: { go(.todos) },
                          onOverview: { go(.overview) },
                          onMachines: { go(.machines) },
+                         openTerminal: { go(.terminal) },
                          onOpenExtension: { go(.extensionPage($0)) },
                          openHealth: { go(.health) },
                          openSpace: { go(.space($0)) },

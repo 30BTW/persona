@@ -289513,6 +289513,903 @@
           }
         }
       }
+    },
+    "homeTerminal.allTerminals": {
+      "comment": "Toolbar button on Terminal page to inspect all terminals across workspaces",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのターミナル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.checking": {
+      "comment": "Loading label while reading terminal listings across online computers",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking your computers…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターを確認しています…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查你的电脑…"
+          }
+        }
+      }
+    },
+    "homeTerminal.chooseComputer": {
+      "comment": "Computer switcher label when no computer is selected on Terminal",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a computer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターを選択"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择电脑"
+          }
+        }
+      }
+    },
+    "homeTerminal.closed.detail": {
+      "comment": "Empty state detail after the last shell in My terminals was closed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a new one on %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ で新しく開けます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以在 %@ 上打开一个新的。"
+          }
+        }
+      }
+    },
+    "homeTerminal.closed.title": {
+      "comment": "Empty state title after the last shell in My terminals was closed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This terminal was closed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このターミナルは閉じられました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个终端已关闭"
+          }
+        }
+      }
+    },
+    "homeTerminal.forbidden": {
+      "comment": "Error title when a non-full-access device attempts to open a terminal",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminals open only on a device with full access."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルはフルアクセスのデバイスでのみ開けます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端只能在拥有完全访问权限的设备上打开。"
+          }
+        }
+      }
+    },
+    "homeTerminal.hubOutdated.detail": {
+      "comment": "Detail when the connected hub does not support Terminal home space",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hub this device is connected to can't open your terminals yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中の hub はまだターミナルを開けません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前连接的 hub 还不能打开你的终端。"
+          }
+        }
+      }
+    },
+    "homeTerminal.hubOutdated.title": {
+      "comment": "Title when the connected hub does not support Terminal home space",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the hub to use Terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルを使うには hub を更新してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 hub 后即可使用终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.loading.detail": {
+      "comment": "Detail while checking terminals on a computer",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the terminals on %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ のターミナルを確認しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查 %@ 上的终端。"
+          }
+        }
+      }
+    },
+    "homeTerminal.loading.title": {
+      "comment": "Title while checking or opening a shell on a computer",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening a shell on %@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でシェルを開いています…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在 %@ 上打开 Shell…"
+          }
+        }
+      }
+    },
+    "homeTerminal.new": {
+      "comment": "Button to open a new shell tab in My terminals",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいターミナル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.noComputers.detail": {
+      "comment": "Empty state detail when no computers are paired",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal opens a shell on one of your computers. Add one to start."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルはお使いのコンピューターでシェルを開きます。まずコンピューターを追加してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端会在你的一台电脑上打开 Shell。先添加一台电脑吧。"
+          }
+        }
+      }
+    },
+    "homeTerminal.noEngine.detail": {
+      "comment": "Detail when the computer has no terminal engine Persona can use",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It has no terminal app Persona can use. Its page shows what to set up."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona が使えるターミナルアプリがありません。コンピューターのページで設定内容を確認できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上没有 Persona 可用的终端程序。它的页面会说明需要设置什么。"
+          }
+        }
+      }
+    },
+    "homeTerminal.noEngine.title": {
+      "comment": "Title when the computer has no terminal engine Persona can use",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't open terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ではターミナルを開けません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 无法打开终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.nodeOutdated.detail": {
+      "comment": "Detail when the computer's Persona node is too old for My terminals",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Persona on this computer is too old to keep your terminals. Update it from its page."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターの Persona は古いため、ターミナルを保持できません。コンピューターのページから更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 Persona 版本太旧，无法保留你的终端。请在它的页面上更新。"
+          }
+        }
+      }
+    },
+    "homeTerminal.nodeOutdated.title": {
+      "comment": "Title when the computer's Persona node is too old for My terminals",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona on %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の Persona を更新してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上更新 Persona"
+          }
+        }
+      }
+    },
+    "homeTerminal.noneCapable.detail": {
+      "comment": "Empty state detail when no online computer supports home space",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona on a computer, or set up a terminal app there, to open terminals on it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターの Persona を更新するか、ターミナルアプリを設定すると、そこでターミナルを開けます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在电脑上更新 Persona 或设置终端程序后，就能在那里打开终端。"
+          }
+        }
+      }
+    },
+    "homeTerminal.noneCapable.title": {
+      "comment": "Empty state title when no online computer supports home space",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None of your computers can keep terminals yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルを保持できるコンピューターがまだありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的电脑都还不能保留终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.noneOnline.detail": {
+      "comment": "Empty state detail when no paired computer is online",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your terminals come back once a computer reconnects."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターが再接続すると、ターミナルに戻れます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑重新连接后，你的终端就会回来。"
+          }
+        }
+      }
+    },
+    "homeTerminal.noneOnline.title": {
+      "comment": "Empty state title when no paired computer is online",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None of your computers is online"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンラインのコンピューターがありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的电脑都不在线"
+          }
+        }
+      }
+    },
+    "homeTerminal.offline.detail": {
+      "comment": "Detail when the chosen computer for Terminal is offline",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your terminals there come back once it reconnects. You can also pick another computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再接続すると、そこのターミナルに戻れます。別のコンピューターを選ぶこともできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新连接后，那里的终端会回来。你也可以选择另一台电脑。"
+          }
+        }
+      }
+    },
+    "homeTerminal.offline.title": {
+      "comment": "Title when the chosen computer for Terminal is offline",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is offline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ はオフラインです"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已离线"
+          }
+        }
+      }
+    },
+    "homeTerminal.openFailed.title": {
+      "comment": "Error title when opening a home-space shell failed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't open a shell on %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でシェルを開けませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在 %@ 上打开 Shell"
+          }
+        }
+      }
+    },
+    "homeTerminal.openingTab": {
+      "comment": "Inline status chip in My terminals strip while opening a new shell",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開いています…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打开…"
+          }
+        }
+      }
+    },
+    "homeTerminal.otherEngine.detail": {
+      "comment": "Detail when the computer only has terminal engines without home space support",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal apps on it can't keep your terminals. Its page shows what to set up."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターのターミナルアプリではターミナルを保持できません。コンピューターのページで設定内容を確認できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的终端程序不能保留你的终端。它的页面会说明需要设置什么。"
+          }
+        }
+      }
+    },
+    "homeTerminal.otherEngine.title": {
+      "comment": "Title when the computer only has terminal engines without home space support",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't keep your terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ではターミナルを保持できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 无法保留你的终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.pick.detail": {
+      "comment": "Prompt detail when multiple capable computers are available on first Terminal open",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal opens a shell there, and comes back to it next time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "そのコンピューターでシェルを開き、次回もそこに戻ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端会在那里打开 Shell，下次也会回到这台电脑。"
+          }
+        }
+      }
+    },
+    "homeTerminal.pick.title": {
+      "comment": "Prompt title when multiple capable computers are available on first Terminal open",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a computer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターを選んでください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择一台电脑"
+          }
+        }
+      }
+    },
+    "homeTerminal.readFailed.title": {
+      "comment": "Error title when reading a computer's terminal listing failed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't read the terminals on %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ のターミナルを読み取れませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 %@ 上的终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.hubOutdated": {
+      "comment": "Short switcher reason when the computer's hub does not support Terminal home space",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub needs an update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hub の更新が必要です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要更新 hub"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.noEngine": {
+      "comment": "Short switcher reason when the computer has no supported terminal engine",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't open terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルを開けません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.offline": {
+      "comment": "Short switcher reason when a computer is offline",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフライン"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离线"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.otherEngine": {
+      "comment": "Short switcher reason when the computer's terminal engine cannot keep home space",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't keep terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルを保持できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保留终端"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.outdated": {
+      "comment": "Short switcher reason when the computer's node is outdated",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs a Persona update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona の更新が必要です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要更新 Persona"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.readFailed": {
+      "comment": "Short switcher reason when reading a computer's terminals failed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't check"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法检查"
+          }
+        }
+      }
+    },
+    "homeTerminal.reason.reading": {
+      "comment": "Short switcher reason while reading a computer's terminals",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查…"
+          }
+        }
+      }
+    },
+    "homeTerminal.stripEmpty": {
+      "comment": "Hint inside the My terminals group when no plain shell is open",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No personal shells open yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人のターミナルはまだ開いていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有打开个人终端。"
+          }
+        }
+      }
+    },
+    "homeTerminal.unknown.detail": {
+      "comment": "Detail when the requested computer is not paired",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick one of your computers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お使いのコンピューターから選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择你的一台电脑。"
+          }
+        }
+      }
+    },
+    "homeTerminal.unknown.title": {
+      "comment": "Title when the requested computer is not paired",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer isn't listed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターが見つかりません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到这台电脑"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

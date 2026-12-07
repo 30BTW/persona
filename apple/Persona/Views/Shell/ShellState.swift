@@ -167,7 +167,7 @@ import SwiftUI
 
 /// Pages the Assistant page pushes for the shell.
 nonisolated enum ShellPage: Hashable, Sendable {
-    case newConversation, overview, profile, inbox, todos, routines, knowledge, machines, health
+    case newConversation, overview, profile, inbox, todos, routines, knowledge, machines, terminal, health
     #if os(iOS)
     case starred
     #endif
@@ -187,7 +187,7 @@ nonisolated enum ShellPage: Hashable, Sendable {
 /// What the Assistant page pushes by value for the shell (the inbox and the machines push values of their own on top).
 /// Every place the sidebar opens is one, so what it pushes by value is part of the path it keeps (`ShellPlaces`).
 nonisolated enum ShellRoute: Hashable, Sendable {
-    case overview, inbox, todos, machines, profile, routines, knowledge, recordings, publishedPages
+    case overview, inbox, todos, machines, terminal, profile, routines, knowledge, recordings, publishedPages
     #if os(iOS)
     case starred
     #endif

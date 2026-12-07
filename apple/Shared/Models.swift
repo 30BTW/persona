@@ -1473,7 +1473,17 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var alsoOpenIn: [String]? = nil
     var spaceID: String?
     var spaceName: String?
+    /// The node-reported role of the workspace (`space_role: "home"` for My terminals); nil for ordinary workspaces.
+    var spaceRole: String? = nil
     var spaceIndex: Int?
+
+    /// Whether this Agent runs inside the computer's home space (My terminals).
+    var isHomeSpace: Bool { spaceRole == "home" }
+
+    /// The space's localized display name: My terminals for the home space, raw `spaceName` for ordinary workspaces.
+    var displaySpaceName: String? {
+        isHomeSpace ? String(localized: "My terminals", comment: "Name of the computer's space for personal shell terminals") : spaceName
+    }
     /// The space this one is nested under in its host (same machine and `spaceKind`): an Orca child worktree's parent
     /// (`parent_space_id`, #2073). Nil for a top-level space and from older nodes.
     var parentSpaceID: String? = nil
@@ -1934,7 +1944,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         case machineID = "machine_id", sessionID = "session_id", paneID = "pane_id", tabID = "tab_id",
              workspaceID = "workspace_id", agentName = "agent_name", startedByPersona = "started_by_persona", assistant, archived, deleted, guest, switching, pendingInput = "pending_input", state, view,
              assistantSpace = "space",
-             spaceKind = "space_kind", host, alsoOpenIn = "also_open_in", spaceID = "space_id", spaceName = "space_name", spaceIndex = "space_index", parentSpaceID = "parent_space_id",
+             spaceKind = "space_kind", host, alsoOpenIn = "also_open_in", spaceID = "space_id", spaceName = "space_name", spaceRole = "space_role", spaceIndex = "space_index", parentSpaceID = "parent_space_id",
              slotID = "slot_id", slotName = "slot_name", slotIndex = "slot_index", paneIndex = "pane_index", seenAt = "seen_at", stateSince = "state_since", queued, background, loop, goal, subagents, workflows, ports,
              updatedAt = "updated_at", lastText = "last_text", asks, awaitsReply = "awaits_reply", backgroundWaiting = "background_waiting", backgroundWorking = "background_working", activity, activityAt = "activity_at", pendingInteractions = "pending_interactions", rev, suggestion, suggestionRisky = "suggestion_risky",
              starting, awaitingFirstMessage = "awaiting_first_message", startError = "start_error", startErrorCode = "start_error_code", startErrorArgs = "start_error_args", todo, quiet, hubGroup = "app_hub_group",
@@ -2031,6 +2041,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         alsoOpenIn = (try? c.decodeIfPresent([String].self, forKey: .alsoOpenIn)).flatMap { $0.isEmpty ? nil : $0 }
         spaceID = try c.decodeIfPresent(String.self, forKey: .spaceID)
         spaceName = try c.decodeIfPresent(String.self, forKey: .spaceName)
+        spaceRole = try c.decodeIfPresent(String.self, forKey: .spaceRole)
         spaceIndex = try c.decodeIfPresent(Int.self, forKey: .spaceIndex)
         parentSpaceID = try c.decodeIfPresent(String.self, forKey: .parentSpaceID)
         slotID = try c.decodeIfPresent(String.self, forKey: .slotID)
