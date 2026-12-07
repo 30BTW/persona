@@ -483,7 +483,7 @@ on-demand model panel, not the everyday Assistant home (#6887).
 - Dictation bar (iOS, `apple/Persona/DesignSystem/DictationBar.swift`): the tapped mic turns the capsule into `[✕] wave` and ■ ↑ laid over the one-line composer. ■ (stop: the words go into the draft, nothing is sent) takes the place where the mic was tapped, so a second tap there stops (#9619): `[■] [↑]` where something followed the mic (voice or stop on the line, send in the card), `[↑] [■]` where the mic ended its row. This overrides the bar's first layout (#5843, #7586), which put ↑ in the mic's place: a second tap on the mic sent words the owner had not finished, and the owner asked for the mic to switch off where it switched on. ✕ and ■ are muted round buttons (`ComposerRoundButton(muted:)`, `Theme.Shell.roundMuted` or BeautifulUI `inset`), ↑ the ink one; a spinner replaces the symbol while the last words are transcribed (`busy`). Wave and motion tokens: `Theme.DictationBar`, `Theme.Motion.dictation…`. While listening only the wave changes: a `Canvas` redrawn per sample (`TimelineView(.periodic)`) and slid by Core Animation between samples; Reduce Motion stops the slide.
 - Accessibility: every control labelled. A mic says "Listening…" while it listens and its hint says what a tap does now (start, or "Tap to stop."), and that it can be held; its activation is the tap (`micAccessibility` in `apple/Persona/DesignSystem/MicPress.swift`). Reduce Motion read in the bar.
 - Source: `apple/Persona/DesignSystem/ShellComposerBar.swift:11`, `apple/Persona/DesignSystem/ComposerButtons.swift`.
-- Platforms: web composer (14 px radius, 28 px buttons, `web/src/views/chat/Composer.tsx:648`); Android `ComposerFrame` (radius 32 in Glass) with its round button in `ComposerActionSlot`.
+- Platforms: web composer (14 px radius, 28 px buttons, `web/src/views/chat/Composer.tsx:1151`); Android `ComposerFrame` (radius 32 in Glass) with its round button in `ComposerActionSlot`.
 - Web and Android text growth (owner-requested correction, #5645 / #5648): grow with the draft to six visible lines,
   then scroll inside the same field. Keep the caret visible when typing or moving it; unrelated updates never take
   over a manual draft scroll. Web reserves room for its toolbar in exceptionally short visible viewports (35% input
@@ -577,11 +577,11 @@ on-demand model panel, not the everyday Assistant home (#6887).
   while waiting. Fresh results preserve the selected identity while it is available.
 - Editing state (web, #4503): editing the last message puts its words and quotes back into the box under a one-line bar at the box's top, above the context chips and quote bars. The bar has an accent pencil, **Editing last message** (`ink-2`, medium), a truncating hint (`ink-3`, precise pointers only) and a × with the quote bar's 24 px look. It is the only sign of the state, and the text field stays the same field. The irreversible step (the rewind) waits for an explicit send, which the bar's hint names. Esc or × leaves with nothing changed (`docs/web/web.md` "Pages", **Edit last message**).
 - Queued messages (web, #5327): drawn as cindy's pending queue at the owner's request (where cindy and the older design
-  differ, cindy wins for this area). They sit in the composer's `top` slot: a tab on the card's top edge (the owner, 2026-12-02):
-  a surface beside the card, so its top corners take the card radius (`--radius-card`, 14 px), and one radius narrower
-  on each side, so its sides rise where the card's corners end; a `line` border on its top and sides, and its foot
-  tucked 4 px under the card's edge, so the queue reads as part of the composer without widening it. List: at
-  most 196 px, then it scrolls; padding 4 px sides, 6 px top. Row: 8 px radius, 2 px vertical padding, 6 px gap, one
+  differ, cindy wins for this area). They sit in the composer's `top` slot, a card of their own 8 px above the composer
+  card, as wide and as round (`rounded-card`, 14 px; #24437 replaced the tab on its top edge). List: at most 196 px,
+  then it scrolls; padding 6 px on every side, the composer card's inset, so a row's 8 px corners are concentric with
+  the card's 14 px ones (#25229). The header (**Queued, not sent yet**) puts its clock in the rows' 20 px handle
+  column, so its words start where every row's do. Row: 8 px radius, 4 px vertical padding in a 1 px clear border, 6 px gap, one
   line of 13 px / 1.25 text, `ink-2` at rest and `ink` with the `hover` fill while hovered or focused; no visible
   number (labels carry the index). Left, a 20 px drag handle (`grip` icon, 12 px, `ink-3`) shown with the row's actions;
   right, 20 px round buttons with a `line` ring on `surface` (↑ Send now 12 px, pencil and trash 11 px), shown on hover
