@@ -241,6 +241,7 @@ go server/internal/assistant/todo/timeline core
 go server/internal/assistant/todo/visual core
 go server/internal/assistant/todocategory core
 go server/internal/assistant/todohandoff core
+go server/internal/assistant/todolist core
 go server/internal/assistant/topicsnapshot core
 go server/internal/assistant/turnchanges core
 go server/internal/assistant/usagelimit core

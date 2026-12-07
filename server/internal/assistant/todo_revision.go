@@ -8,13 +8,13 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -94,18 +94,8 @@ func todoReadMetadataOf(v Settings) assistantwire.TodoReadMetadata {
 	}
 }
 
-// todoCountRevision mints the opaque revision a board-count snapshot is named by. Besides the process instance,
-// the write counter and the effective settings fingerprint, it fingerprints the board totals themselves: a
-// clock-driven projection boundary (for example a seen external run aging out of the pending-review window) can
-// change the counts without any todo write, and the old three-segment revision stayed identical across that
-// boundary, so a client could apply a write delta computed against the new projection to its stale snapshot.
-// The count segment makes every distinct board total a distinct usable revision; the client's existing
-// base-revision mismatch path refreshes the board.
 func (s *Service) todoCountRevision(writes uint64, cfg Settings, counts assistantwire.TodoBoardCounts) string {
-	raw, _ := json.Marshal(counts)
-	sum := sha256.Sum256(raw)
-	return s.trevision.id() + "." + strconv.FormatUint(writes, 10) + "." + todoReadMetadataOf(cfg).SettingsRevision +
-		"." + hex.EncodeToString(sum[:16])
+	return todolist.CountRevision(s.trevision.id(), writes, todoReadMetadataOf(cfg).SettingsRevision, counts)
 }
 
 // todoBoardCountsAt projects the complete board at now and returns its canonical totals, the same counts the

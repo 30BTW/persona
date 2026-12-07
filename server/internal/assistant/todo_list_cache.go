@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -101,16 +102,6 @@ type todoListReply struct {
 	body    []byte
 }
 
-func (reply *todoListReply) send(w http.ResponseWriter) {
-	for key, values := range reply.header {
-		w.Header()[key] = append([]string(nil), values...)
-	}
-	if reply.status != 0 {
-		w.WriteHeader(reply.status)
-	}
-	_, _ = w.Write(reply.body)
-}
-
 type todoListCapture struct {
 	parent http.ResponseWriter
 	header http.Header
@@ -176,7 +167,7 @@ func (cache *todoListResponseCache) replace(key todoListQuery, reply *todoListRe
 		cache.size -= len(previous.body)
 		delete(cache.entries, key)
 	}
-	if reply == nil || len(reply.body) > todoListCacheBytes {
+	if reply == nil {
 		return
 	}
 	for len(cache.order) >= todoListCacheEntries || cache.size+len(reply.body) > todoListCacheBytes {
@@ -235,7 +226,7 @@ func (s *Service) serveCachedTodoList(w http.ResponseWriter, r *http.Request, ke
 			finish(keep)
 		}
 		if response != nil {
-			response.send(w)
+			todolist.WriteResponse(w, r, response.header, response.status, response.body)
 		}
 	}()
 	if s.cachedTodoListCurrent(ctx, store, cached) {
@@ -253,8 +244,12 @@ func (s *Service) serveCachedTodoList(w http.ResponseWriter, r *http.Request, ke
 	capture := &todoListCapture{parent: w, header: make(http.Header)}
 	build(capture, context.WithValue(ctx, todoListInputsKey{}, inputs))
 	reply := &todoListReply{version: version, inputs: inputs, status: capture.status, header: capture.header, body: capture.body.Bytes()}
-	if (reply.status == 0 || reply.status == http.StatusOK) && len(reply.body) != 0 && !inputs.incomplete && ctx.Err() == nil {
+	if (reply.status == 0 || reply.status == http.StatusOK) && len(reply.body) != 0 && len(reply.body) <= todoListCacheBytes &&
+		!inputs.incomplete && ctx.Err() == nil {
 		if after, err := s.todoListVersion(ctx, store); err == nil && version == after && inputs.currentAt(s.todoViewNow()) {
+			if !key.paged {
+				reply.header.Set("ETag", todolist.ETag(reply.body))
+			}
 			keep = reply
 		}
 	}

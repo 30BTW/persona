@@ -102,34 +102,6 @@ func TestTodoCountRevisionFencesClockExpiredBoardPostgres(t *testing.T) {
 	}
 }
 
-// TestTodoCountRevisionFingerprintStableAndDistinct is the store-agnostic unit guard for the count segment: the same
-// totals mint the same revision, different totals mint different revisions, and the instance/writes/settings prefix
-// is preserved.
-func TestTodoCountRevisionFingerprintStableAndDistinct(t *testing.T) {
-	e := newTodoEnv(t, &memStore{})
-	setTodosV2Enabled(t, e.s, true)
-	cfg, _ := e.s.settingsLastGood(t.Context())
-	c1 := assistantwire.TodoBoardCounts{PendingReview: 1, Todo: 1, OpenTotal: 2}
-	c2 := assistantwire.TodoBoardCounts{PendingReview: 0, Todo: 2, OpenTotal: 2}
-	rA := e.s.todoCountRevision(7, cfg, c1)
-	rA2 := e.s.todoCountRevision(7, cfg, c1)
-	rB := e.s.todoCountRevision(7, cfg, c2)
-	rWrite := e.s.todoCountRevision(8, cfg, c2)
-	if rA != rA2 {
-		t.Fatalf("same counts must be stable: %q vs %q", rA, rA2)
-	}
-	if rA == rB {
-		t.Fatalf("different counts must differ: %q", rA)
-	}
-	if rB == rWrite {
-		t.Fatalf("different write counters must differ: %q", rB)
-	}
-	// Four opaque segments: instance.writes.settings.counts.
-	if got := len(splitRevisionSegments(rA)); got != 4 {
-		t.Fatalf("revision %q has %d segments, want 4", rA, got)
-	}
-}
-
 func addBoardCounts(a, b assistantwire.TodoBoardCounts) assistantwire.TodoBoardCounts {
 	return assistantwire.TodoBoardCounts{
 		NeedsYou:      a.NeedsYou + b.NeedsYou,
@@ -143,16 +115,4 @@ func addBoardCounts(a, b assistantwire.TodoBoardCounts) assistantwire.TodoBoardC
 		Cancelled:     a.Cancelled + b.Cancelled,
 		OpenTotal:     a.OpenTotal + b.OpenTotal,
 	}
-}
-
-func splitRevisionSegments(r string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(r); i++ {
-		if r[i] == '.' {
-			out = append(out, r[start:i])
-			start = i + 1
-		}
-	}
-	return append(out, r[start:])
 }
