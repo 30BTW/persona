@@ -190,7 +190,7 @@ export async function dismissMessage(card: FeedItem): Promise<string | undefined
   const latest = currentCard(card);
   if (card.kind !== "message" || getFeedState().busy[card.id] || cardSent(latest) || cardFiled(latest) || cardDismissed(latest)) return;
   const headers = draftHeaders(card);
-  const beforeBody = JSON.stringify(currentCard(card).body);
+  const beforeBody = currentCard(card).body;
   setFeedActionBusy(card.id, true);
   try {
     const result = await api<{ item: FeedItem; dismissal_id: string }>(`/assistant/feed/${enc(card.id)}/dismiss`, {
@@ -207,7 +207,7 @@ export async function dismissMessage(card: FeedItem): Promise<string | undefined
 export async function undoDismissMessage(card: FeedItem, dismissalId: string): Promise<boolean> {
   if (!dismissalId || getFeedState().busy[card.id]) return false;
   const headers = draftHeaders(card);
-  const beforeBody = JSON.stringify(currentCard(card).body);
+  const beforeBody = currentCard(card).body;
   setFeedActionBusy(card.id, true);
   try {
     const result = await api<{ item: FeedItem }>(`/assistant/feed/${enc(card.id)}/undo-dismiss`, {

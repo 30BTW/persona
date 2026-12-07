@@ -392,6 +392,56 @@ describe("the assistant's feed among the chat's lines (docs/assistant/unified-en
     expect(mergeInto([a], [b, a]).map((i) => i.id)).toEqual(["b", "a"]);
   });
 
+  it("ignores jsonb object key order when checking whether a feed item body changed", () => {
+    const written: FeedItem = {
+      id: "today-1",
+      conversation: "c",
+      at: "2026-12-07T08:00:00Z",
+      kind: "today",
+      body: {
+        date: "2026-12-07",
+        done: [{ id: "t1", title: "Ship fix", at: "2026-12-07T07:30:00Z" }],
+        waiting: [{ id: "t2", title: "Need review", at: "2026-12-07T07:45:00Z" }],
+        working: 2,
+        at_me: [{ name: "Alex", unread: 1, preview: "ping" }],
+        unread: 3,
+      },
+    };
+    const stored: FeedItem = {
+      ...written,
+      body: {
+        date: "2026-12-07",
+        done: [{ at: "2026-12-07T07:30:00Z", id: "t1", title: "Ship fix" }],
+        at_me: [{ name: "Alex", unread: 1, preview: "ping" }],
+        unread: 3,
+        waiting: [{ at: "2026-12-07T07:45:00Z", id: "t2", title: "Need review" }],
+        working: 2,
+      },
+    };
+    const list = [written];
+    expect(mergeInto(list, [stored])).toBe(list);
+
+    const changedValue: FeedItem = {
+      ...stored,
+      body: { ...stored.body, working: 3 },
+    };
+    const afterValue = mergeInto(list, [changedValue]);
+    expect(afterValue).not.toBe(list);
+    expect(afterValue[0]).toBe(changedValue);
+
+    const changedRowOrder: FeedItem = {
+      ...written,
+      body: {
+        ...written.body,
+        done: [
+          { id: "t2", title: "Second", at: "2026-12-07T07:40:00Z" },
+          { id: "t1", title: "Ship fix", at: "2026-12-07T07:30:00Z" },
+        ],
+      },
+    };
+    expect(mergeInto(list, [changedRowOrder])).not.toBe(list);
+  });
+
   it("puts an item at the end of the exchange it happened in, the rest last, with a day line per day", () => {
     // Two days apart at noon: minutes before now crossed midnight between s2 and mid from 00:20 to 00:30 (#3290).
     const lines = [seg("s1", noon(2)), seg("s2", noon(1))];
@@ -921,4 +971,95 @@ it("clears an already-loaded side plan on the first authoritative empty Main sna
     await loadFeed("first-empty-main-snapshot");
     expect(getFeedState().plans[plan.id]).toBeUndefined();
   } finally { vi.unstubAllGlobals(); }
+});
+
+it("keeps a Today card unchanged when read back from the feed with jsonb key order", async () => {
+  const conversation = "today-jsonb-order";
+  const written: FeedItem = {
+    id: "today-jsonb",
+    conversation,
+    at: "2026-12-07T08:00:00Z",
+    kind: "today",
+    body: {
+      date: "2026-12-07",
+      done: [{ id: "t1", title: "Ship fix", at: "2026-12-07T07:30:00Z" }],
+      working: 1,
+      unread: 2,
+    },
+  };
+  const stored: FeedItem = {
+    ...written,
+    body: {
+      date: "2026-12-07",
+      done: [{ at: "2026-12-07T07:30:00Z", id: "t1", title: "Ship fix" }],
+      unread: 2,
+      working: 1,
+    },
+  };
+  vi.stubGlobal("localStorage", { getItem: () => "tok", setItem() {}, removeItem() {} });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input, "http://localhost");
+    if (url.pathname.endsWith("/today")) return Response.json({ item: written });
+    return Response.json({ items: [stored] });
+  }));
+  try {
+    await loadToday(conversation);
+    const before = getFeedState().feeds[conversation];
+    expect(before).toEqual([written]);
+    await loadFeed(conversation);
+    expect(getFeedState().feeds[conversation]).toBe(before);
+    expect(getFeedState().feeds[conversation][0]).toBe(before[0]);
+    expect(Object.keys(getFeedState().feeds[conversation][0].body ?? {})).toEqual(["date", "done", "working", "unread"]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("does not bump a message card revision when re-received with jsonb key order", async () => {
+  const conversation = "message-jsonb-revision";
+  const initial: FeedItem = {
+    id: "msg-jsonb",
+    conversation,
+    at: "2026-12-07T08:00:00Z",
+    kind: "message",
+    body: { draft: "hello", target: "alice", channel: "lark" },
+  };
+  const reordered: FeedItem = {
+    ...initial,
+    body: { draft: "hello", channel: "lark", target: "alice" },
+  };
+  const sent: FeedItem = {
+    ...initial,
+    body: { sent: "hello", draft: "hello", target: "alice", channel: "lark", sent_at: "2026-12-07T08:01:00Z" },
+  };
+  let feedCalls = 0;
+  let release!: (r: Response) => void;
+  let socket!: { onmessage?: (message: { data: string }) => void; close(): void };
+  class Socket {
+    onmessage?: (message: { data: string }) => void;
+    constructor() { socket = this; }
+    close() {}
+  }
+  vi.stubGlobal("localStorage", { getItem: () => "tok", setItem() {}, removeItem() {} });
+  vi.stubGlobal("location", { protocol: "http:", host: "localhost" });
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("fetch", vi.fn((input: string) => {
+    const url = new URL(input, "http://localhost");
+    if (!url.pathname.endsWith("/feed")) return Promise.resolve(Response.json({}));
+    feedCalls++;
+    if (feedCalls === 1) return Promise.resolve(Response.json({ items: [initial] }));
+    return new Promise<Response>((resolve) => { release = resolve; });
+  }));
+  connect();
+  try {
+    await loadFeed(conversation);
+    const reading = loadFeed(conversation);
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    // A live echo with only jsonb-reordered keys must not bump itemRevisions and suppress the in-flight sent update.
+    socket.onmessage?.({ data: JSON.stringify({ type: "assistant_feed", item: reordered }) });
+    release(Response.json({ items: [sent] }));
+    await reading;
+    expect(cardSent(getFeedState().feeds[conversation][0])).toEqual({ at: "2026-12-07T08:01:00Z", text: "hello" });
+  } finally {
+    disconnect();
+    vi.unstubAllGlobals();
+  }
 });
