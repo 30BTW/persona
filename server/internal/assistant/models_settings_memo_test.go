@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
@@ -61,10 +62,12 @@ func memoFixture(t *testing.T) (*Service, *downStore, *settingReadCounter) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gateways := httptest.NewServer(http.NotFoundHandler()) // without a model catalog (#25509 looks for one)
+	t.Cleanup(gateways.Close)
 	var list []models.StoredLauncher
 	for i := range 3 {
 		list = append(list, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Kind: "api", Name: fmt.Sprintf("api%d", i),
-			BaseURL: fmt.Sprintf("https://api%d.example.com", i), Model: "m"}, KeySealed: key})
+			BaseURL: fmt.Sprintf("%s/api%d", gateways.URL, i), Model: "m"}, KeySealed: key})
 	}
 	putLaunchers(t, s, list...)
 	if err := s.models().PutSetting(context.Background(), models.LaunchersHiddenKey, []string{"api0", "work"}); err != nil {
@@ -72,6 +75,9 @@ func memoFixture(t *testing.T) (*Service, *downStore, *settingReadCounter) {
 	}
 	setModel(t, s, "kb", ModelBinding{Provider: "launcher.api2", Model: "large"})
 	setModel(t, s, assistantwire.ExtensionPurposePrefix+"curator", ModelBinding{Provider: "launcher.api1"})
+	for _, l := range list { // waits for its catalog discovery to end: the pages a test compares never catch it in flight
+		request(s, "GET", "/api/v1/launchers/"+l.Name, "")
+	}
 	counter := &settingReadCounter{downStore: st, reads: map[string]int{}}
 	s.setStore(func() Store { return counter })
 	return s, st, counter

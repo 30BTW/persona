@@ -25,10 +25,6 @@ func (h *reviewPlanHost) ProfileChanged(context.Context) {
 	h.profileChanges++
 }
 
-func (h *reviewPlanHost) WithoutRequestDeviceMemo(ctx context.Context) context.Context {
-	return ctx
-}
-
 func newReviewPlanComponent(t *testing.T) (*Component, *reviewPlanHost) {
 	t.Helper()
 	_, baseHost := newReviewCodeComponent(t)

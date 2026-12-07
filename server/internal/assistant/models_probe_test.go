@@ -471,33 +471,36 @@ func TestProviderTestGenericNotAllowedElsewhere(t *testing.T) {
 	}
 }
 
+// pongGateway answers a connection test in api's protocol, keeping the last request's body in *body. It has no model
+// catalog (noCatalog). The server closes with the test.
+func pongGateway(t *testing.T, api string, body *map[string]any) string {
+	pong := map[string]string{
+		"responses": "data: {\"type\":\"response.completed\"}\n\n",
+		"chat":      "data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n",
+		"messages":  `{"type":"message","content":[]}`,
+	}[api]
+	gateway := httptest.NewServer(noCatalog(func(w http.ResponseWriter, r *http.Request) {
+		*body = nil
+		_ = json.NewDecoder(r.Body).Decode(body)
+		_, _ = w.Write([]byte(pong))
+	}))
+	t.Cleanup(gateway.Close)
+	return gateway.URL
+}
+
 func TestProviderTestInheritsSavedEffortWithoutSaving(t *testing.T) {
 	for _, api := range []string{"responses", "messages", "chat"} {
 		t.Run(api, func(t *testing.T) {
 			s, mux := launcherTestService(t)
 			var body map[string]any
-			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body = nil
-				_ = json.NewDecoder(r.Body).Decode(&body)
-				if api == "responses" {
-					_, _ = w.Write([]byte("data: {\"type\":\"response.completed\"}\n\n"))
-				} else if api == "chat" {
-					_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n"))
-				} else {
-					_, _ = w.Write([]byte(`{"type":"message","content":[]}`))
-				}
-			}))
-			defer gateway.Close()
-			saved, _ := json.Marshal(map[string]any{
-				"name": "gateway", "kind": "api", "api": api, "model": "saved-model",
-				"base_url": gateway.URL, "api_key": fakeKey, "effort": "high",
-			})
+			saved, _ := json.Marshal(map[string]any{"name": "gateway", "kind": "api", "api": api, "model": "saved-model", "base_url": pongGateway(t, api, &body), "api_key": fakeKey, "effort": "high"})
 			if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", string(saved)); code != http.StatusOK {
 				t.Fatal(raw)
 			}
 			if r := modelRequest(s, "PATCH", "kb", `{"revision":0,"provider":"launcher.gateway","effort":"low"}`); r.Code != http.StatusOK {
 				t.Fatal(r.Body.String())
 			}
+			launcherCall(t, mux, "GET", "/api/v1/launchers/gateway", "") // waits for its catalog discovery (#25509) to end
 			_, before := launcherCall(t, mux, "GET", "/api/v1/model-config", "")
 			for _, tc := range []struct {
 				name, want string
@@ -562,21 +565,11 @@ func TestProviderTestUsesDraftModelAndEffortWithoutSaving(t *testing.T) {
 		t.Run(tc.api+"/"+tc.model+"/"+tc.effort, func(t *testing.T) {
 			_, mux := launcherTestService(t)
 			var body map[string]any
-			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_ = json.NewDecoder(r.Body).Decode(&body)
-				if tc.api == "responses" {
-					_, _ = w.Write([]byte("data: {\"type\":\"response.completed\"}\n\n"))
-				} else if tc.api == "chat" {
-					_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n"))
-				} else {
-					_, _ = w.Write([]byte(`{"type":"message","content":[]}`))
-				}
-			}))
-			defer gateway.Close()
-			saved, _ := json.Marshal(map[string]any{"name": "gateway", "kind": "api", "api": tc.api, "model": "saved-model", "base_url": gateway.URL, "api_key": fakeKey})
+			saved, _ := json.Marshal(map[string]any{"name": "gateway", "kind": "api", "api": tc.api, "model": "saved-model", "base_url": pongGateway(t, tc.api, &body), "api_key": fakeKey})
 			if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", string(saved)); code != http.StatusOK {
 				t.Fatal(raw)
 			}
+			launcherCall(t, mux, "GET", "/api/v1/launchers/gateway", "") // waits for its catalog discovery (#25509) to end
 			_, before := launcherCall(t, mux, "GET", "/api/v1/model-config", "")
 			draft, _ := json.Marshal(map[string]any{"name": "gateway", "model": tc.model, "effort": tc.effort})
 			result := probeResult(t, mux, "/api/v1/launchers/test", string(draft))

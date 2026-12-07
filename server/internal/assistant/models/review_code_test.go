@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
 type reviewCodeHost struct {
@@ -35,6 +37,7 @@ func newReviewCodeComponent(t *testing.T) (*Component, *reviewCodeHost) {
 	h.base.SetHello(assistantwire.Hello{Locale: string(i18n.En)})
 	h.base.SetDevices(assistantwire.Device{ID: "server", Name: "Server", Online: true})
 	c := New(h)
+	c.SetModelsSecret(secretkey.New(filepath.Join(t.TempDir(), "key"))) // as the manager sets it: reading providers can open keys
 	c.discoveredAllowAll = true
 	c.ModelConfigRoutes()
 	return c, h
@@ -64,6 +67,9 @@ func (h *reviewCodeHost) Settings(context.Context) SettingsView      { return h.
 func (h *reviewCodeHost) Handle(pattern string, fn http.HandlerFunc) { h.mux.HandleFunc(pattern, fn) }
 func (h *reviewCodeHost) Standalone() bool                           { return false }
 func (h *reviewCodeHost) WithRequestDeviceMemo(ctx context.Context) context.Context {
+	return ctx
+}
+func (h *reviewCodeHost) WithoutRequestDeviceMemo(ctx context.Context) context.Context {
 	return ctx
 }
 

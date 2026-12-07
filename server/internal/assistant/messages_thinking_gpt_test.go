@@ -138,11 +138,7 @@ func TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics(t 
 				bodies []map[string]any
 			)
 			replyText := "Fix Login Crash"
-			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v1/models" { // the provider list's catalog discovery (#25509), not a model call
-					http.NotFound(w, r)
-					return
-				}
+			gateway := httptest.NewServer(noCatalog(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Error(err)

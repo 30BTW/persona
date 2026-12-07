@@ -64,7 +64,7 @@ func TestModelProbeWireProtocolsAndResults(t *testing.T) {
 	} {
 		t.Run(tc.api, func(t *testing.T) {
 			var body map[string]any
-			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gateway := httptest.NewServer(noCatalog(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != tc.wantPath {
 					t.Errorf("path = %q, want %q", r.URL.Path, tc.wantPath)
 				}
@@ -81,6 +81,7 @@ func TestModelProbeWireProtocolsAndResults(t *testing.T) {
 			}))
 			defer gateway.Close()
 			s, mux := modelProbeTestService(t, tc.api, gateway.URL)
+			launcherCall(t, mux, http.MethodGet, "/api/v1/launchers/managed", "") // waits for its catalog discovery (#25509) to end
 			_, before := launcherCall(t, mux, http.MethodGet, "/api/v1/model-config", "")
 			out, _ := runModelProbeTest(t, s, `{"provider":"managed","model":"synthetic-model","effort":"off","max_tokens":17,"samples":[{"id":"first","label":"First sample","system":"system words","user":"user words"}]}`)
 			if out.Provider != "managed" || out.API != tc.api || out.Model != "synthetic-model" || out.Effort != "off" ||

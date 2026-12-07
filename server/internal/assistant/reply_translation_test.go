@@ -95,10 +95,8 @@ func TestReplyTranslationHonorsIndependentModelChanges(t *testing.T) {
 	h := newInboxHub(t)
 	var mu sync.Mutex
 	var modelList []string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Model string `json:"model"`
-		}
+	upstream := httptest.NewServer(noCatalog(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Model string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			t.Error(err)
 		}

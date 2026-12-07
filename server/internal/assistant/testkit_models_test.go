@@ -951,6 +951,15 @@ func launcherCall(t *testing.T, mux http.Handler, method, path, body string) (in
 	mux.ServeHTTP(r, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return r.Code, r.Body.String()
 }
+
+// noCatalog is a fake gateway without a model catalog. Since #25509 a read of the provider list starts a background
+// GET /v1/models per managed gateway; it answers that 404, so h sees only the calls under test.
+func noCatalog(h http.HandlerFunc) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", h)
+	mux.Handle("GET /v1/models", http.NotFoundHandler())
+	return mux
+}
 func ptr[T any](v T) *T { return &v }
 
 // runDevs answers model.run as a node would, or with err.

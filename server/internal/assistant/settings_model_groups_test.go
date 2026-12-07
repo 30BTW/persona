@@ -190,7 +190,7 @@ func TestModelGroupConnectionTestDoesNotSave(t *testing.T) {
 	}{{"success", http.StatusOK, true}, {"failure", http.StatusUnauthorized, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(noCatalog(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if r.Header.Get("x-api-key") != "fake-model-group-credential" {
 					t.Error("provider check did not use its configured test credential")

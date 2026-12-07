@@ -284,10 +284,6 @@ func i18nParkDelayLabel(s *Service, agree bool) string {
 	return ""
 }
 
-func hasPendingKind(s *Service, id, kind string) bool {
-	return slices.Contains(pendingKinds(s, id), kind)
-}
-
 func hasPendingKindPrefix(s *Service, id, prefix string) bool {
 	return slices.ContainsFunc(pendingKinds(s, id), func(kind string) bool { return strings.HasPrefix(kind, prefix) })
 }
