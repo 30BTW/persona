@@ -182,3 +182,47 @@ func TestShareOriginNormalizesUppercaseDefaultPort(t *testing.T) {
 		t.Fatalf("share origin request fell through to app handler: status=%d called=%d, want 404/0", w.Code, called)
 	}
 }
+
+func TestInjectSharePageMeta(t *testing.T) {
+	baseHTML := []byte(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, noarchive" />
+    <title>Persona</title>
+    <meta property="og:title" content="Old default" />
+    <meta name="twitter:title" content="Old default" />
+  </head>
+  <body><main id="viewer"></main></body>
+</html>`)
+
+	// Hostile characters and regex $1 sequences must be safely HTML-escaped and kept literal.
+	got := string(injectSharePageMeta(baseHTML, "  Fix $1 & <script>\"alert\"</script>\n\tnow  "))
+	if !strings.Contains(got, `<title>Fix $1 &amp; &lt;script&gt;&#34;alert&#34;&lt;/script&gt; now — Persona</title>`) {
+		t.Fatalf("unexpected document title: %s", got)
+	}
+	if !strings.Contains(got, `<meta property="og:title" content="Fix $1 &amp; &lt;script&gt;&#34;alert&#34;&lt;/script&gt; now" />`) {
+		t.Fatalf("missing escaped og:title: %s", got)
+	}
+	if !strings.Contains(got, `<meta name="twitter:title" content="Fix $1 &amp; &lt;script&gt;&#34;alert&#34;&lt;/script&gt; now" />`) {
+		t.Fatalf("missing escaped twitter:title: %s", got)
+	}
+	if !strings.Contains(got, `<meta property="og:description" content="A shared read-only conversation on Persona." />`) ||
+		!strings.Contains(got, `<meta name="twitter:card" content="summary" />`) ||
+		!strings.Contains(got, `<meta name="robots" content="noindex, noarchive" />`) ||
+		!strings.Contains(got, `<meta name="referrer" content="no-referrer" />`) {
+		t.Fatalf("missing required social/security meta tags: %s", got)
+	}
+	if strings.Contains(got, "<script>") || strings.Contains(got, "Old default") {
+		t.Fatalf("unescaped or duplicate meta remained: %s", got)
+	}
+
+	// Empty title falls back cleanly to generic preview metadata.
+	fallback := string(injectSharePageMeta(baseHTML, "   \n\t "))
+	if !strings.Contains(fallback, `<title>Persona</title>`) ||
+		!strings.Contains(fallback, `<meta property="og:title" content="Shared conversation" />`) ||
+		!strings.Contains(fallback, `<meta name="twitter:title" content="Shared conversation" />`) {
+		t.Fatalf("unexpected fallback metadata: %s", fallback)
+	}
+}

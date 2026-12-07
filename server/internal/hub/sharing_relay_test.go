@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -78,7 +80,10 @@ func TestShareTrustedRelayAndAnonymousCenterDispatch(t *testing.T) {
 		captured = append(captured, req)
 		kind := mode
 		mu.Unlock()
-		res := assistantwire.HTTPResponse{Status: 200, Body: []byte(`{"revision":1,"content_version":1,"messages":[],"next_cursor":null}`), ShareAuthority: &route.Authority, Header: map[string][]string{"Set-Cookie": {"synthetic=private"}, "Location": {"https://example.test/"}, "WWW-Authenticate": {"Bearer"}, "X-Private": {"synthetic"}}}
+		res := assistantwire.HTTPResponse{Status: 200, Body: []byte(`{"revision":1,"content_version":1,"title":"Synthetic Share Title <demo>","messages":[],"next_cursor":null}`), ShareAuthority: &route.Authority, Header: map[string][]string{"Set-Cookie": {"synthetic=private"}, "Location": {"https://example.test/"}, "WWW-Authenticate": {"Bearer"}, "X-Private": {"synthetic"}}}
+		if strings.Contains(req.Query, "meta=1") {
+			res.Body = []byte(`{"title":"Synthetic Share Title <demo>"}`)
+		}
 		if kind == "missing-authority" {
 			res.ShareAuthority = nil
 		}
@@ -178,8 +183,41 @@ func TestShareTrustedRelayAndAnonymousCenterDispatch(t *testing.T) {
 	if w.Code != 403 && w.Code != 401 {
 		t.Fatal("cached revoked credential admitted")
 	}
+	w = request("GET", "http://share.example.test:18661/api/public/agent-shares/"+token, "", false)
+	if w.Code != 200 {
+		t.Fatalf("anonymous public relay (before page check): %d", w.Code)
+	}
+	// Serving /share/{token} injects escaped Open Graph / Twitter title metadata without message content.
+	shareDir := filepath.Join(h.cfg.dir, "web", "public-share")
+	if err = os.MkdirAll(shareDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(shareDir, "index.html"), []byte(`<!doctype html><html><head><meta name="referrer" content="no-referrer" /><meta name="robots" content="noindex, noarchive" /><title>Persona</title></head><body><main id="viewer"></main></body></html>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w = request("GET", "http://share.example.test:18661/share/"+token, "", false)
+	if w.Code != 200 {
+		t.Fatalf("share HTML page: %d", w.Code)
+	}
+	pageHTML := w.Body.String()
+	if !strings.Contains(pageHTML, `<title>Synthetic Share Title &lt;demo&gt; — Persona</title>`) ||
+		!strings.Contains(pageHTML, `<meta property="og:title" content="Synthetic Share Title &lt;demo&gt;" />`) ||
+		!strings.Contains(pageHTML, `<meta name="twitter:title" content="Synthetic Share Title &lt;demo&gt;" />`) ||
+		!strings.Contains(pageHTML, `<meta name="robots" content="noindex, noarchive" />`) ||
+		!strings.Contains(pageHTML, `<meta name="referrer" content="no-referrer" />`) {
+		t.Fatalf("share page missing expected OG/security meta: %s", pageHTML)
+	}
+	if w.Header().Get("Content-Security-Policy") != shareCSP ||
+		w.Header().Get("X-Robots-Tag") != "noindex, noarchive, nofollow" ||
+		w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("share page headers altered: %v", w.Header())
+	}
 	if err = store.RetireShareMachine(ctx, issuer, machine); err != nil {
 		t.Fatal(err)
+	}
+	w = request("GET", "http://share.example.test:18661/share/"+token, "", false)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "Synthetic Share Title") || !strings.Contains(w.Body.String(), `<meta property="og:title" content="Shared conversation" />`) {
+		t.Fatalf("retired share leaked title into OG meta: %d %s", w.Code, w.Body.String())
 	}
 	w = request("GET", "http://share.example.test:18661/api/public/agent-shares/"+token, "", false)
 	if w.Code != 404 {

@@ -630,3 +630,182 @@ func TestShareAssistantSessionRefusedAcrossAllRoutes(t *testing.T) {
 		t.Fatalf("admin attribute missing inspection = %d %v, want 409 source_unsupported", code, out)
 	}
 }
+
+func TestShareTitleMetadataAndMetaEndpoint(t *testing.T) {
+	ctx := context.Background()
+	dsn := os.Getenv(dbtest.Env)
+	if dsn == "" {
+		t.Skip("test database is required")
+	}
+	store, err := db.Open(ctx, dsn, db.AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	owner := db.SessionShareOwnership{
+		Machine: "synthetic-title-machine", SessionID: "synthetic-title-session",
+		Issuer: "synthetic-title-authority", Subject: "10000000-0000-4000-8000-000000000099",
+		Incarnation: "synthetic-incarnation", Generation: "synthetic-generation",
+	}
+	owner, err = store.AttributeSession(ctx, owner, "synthetic-admin", "Synthetic title test", "synthetic-checkpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := devicewire.ShareAuthority{Issuer: owner.Issuer, Machine: owner.Machine, Generation: owner.Generation}
+	handle := make([]byte, 16)
+	if _, err = rand.Read(handle); err != nil {
+		t.Fatal(err)
+	}
+	d := New(Options{Store: store})
+	d.cfg = devicewire.Config{
+		ShareAuthorities:   map[string]devicewire.ShareAuthority{owner.Machine: a},
+		SharePublicOrigin:  "https://share.example.test",
+		ShareRoutingHandle: handle,
+	}
+	d.byID[owner.Machine] = &Machine{
+		cfg: MachineConfig{ID: owner.Machine},
+		d:   d,
+		sessions: []proto.Session{{
+			MachineID:  owner.Machine,
+			SessionID:  owner.SessionID,
+			Title:      "Rate limiter architecture review",
+			Agent:      "claude",
+			AgentLabel: "Claude Code",
+			Model:      "sonnet-4.6",
+		}},
+	}
+	caller := devicewire.Caller{Kind: "device", Issuer: owner.Issuer, OwnerSubject: owner.Subject, CredentialID: "synthetic-dev", BindingRevision: 1, AdmissionID: "synthetic-adm"}
+	snap := shareSnapshot{
+		Machine: owner.Machine, Session: owner.SessionID, Owner: owner, Authority: a,
+		Version: "snap-title-v1", Expires: time.Now().Add(5 * time.Minute),
+		Projection: devicewire.ShareProjection{
+			Complete: true,
+			Messages: []devicewire.ShareProjectionMessage{
+				{Identity: "m1", Message: devicewire.PublicShareMessage{ID: "sel-1", Role: "user", Text: "Synthetic secret user prompt"}},
+				{Identity: "m2", Message: devicewire.PublicShareMessage{ID: "sel-2", Role: "assistant", Text: "Synthetic secret reply"}},
+			},
+		},
+	}
+	if err = store.ShareTransaction(ctx, func(tx *db.ShareTx) error {
+		return tx.PutObject("snap-title", "snapshot", shareActor(caller), snap.Expires, snap)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mux := d.Handler(http.NotFoundHandler())
+	call := func(c devicewire.Caller, method, path string, body any) (int, map[string]any, string) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		r = r.WithContext(devicewire.WithCaller(r.Context(), c))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("invalid json %d: %s", w.Code, w.Body.String())
+		}
+		return w.Code, out, w.Body.String()
+	}
+
+	policy := sharePolicy{Operation: "create", SnapshotID: "snap-title", SnapshotVersion: snap.Version, Selection: &devicewire.ShareSelection{Mode: "all"}, Days: 3}
+	code, preview, _ := call(caller, "POST", "/api/v1/sessions/"+owner.Machine+"/"+owner.SessionID+"/share-preview", policy)
+	if code != 200 {
+		t.Fatalf("preview: %d %v", code, preview)
+	}
+	// Default title comes from the session when req.Title is omitted.
+	req := shareCreateRequest{
+		RequestID: testShareUUID(t), Machine: owner.Machine, Session: owner.SessionID,
+		SnapshotID: "snap-title", SnapshotVersion: snap.Version,
+		Selection: devicewire.ShareSelection{Mode: "all"}, Days: 3,
+		Ack: shareAck{Sensitive: true, Policy: 1, Preview: preview["preview_id"].(string)},
+	}
+	code, created, _ := call(caller, "POST", "/api/v1/agent-shares", req)
+	if code != 201 {
+		t.Fatalf("create default title: %d %v", code, created)
+	}
+	shareMeta := created["share"].(map[string]any)
+	if shareMeta["title"] != "Rate limiter architecture review" {
+		t.Fatalf("share metadata title = %v, want session title", shareMeta["title"])
+	}
+	token := strings.TrimPrefix(created["public_url"].(string), "https://share.example.test/share/")
+
+	anon := devicewire.Caller{Kind: "anonymous"}
+	code, pub, _ := call(anon, "GET", "/api/public/agent-shares/"+token, nil)
+	if code != 200 || pub["title"] != "Rate limiter architecture review" || pub["agent"] != "claude" || pub["agent_label"] != "Claude Code" || pub["model"] != "sonnet-4.6" || pub["total_messages"] != float64(2) || pub["created_at"] == "" {
+		t.Fatalf("unexpected public metadata: %d %v", code, pub)
+	}
+	// ?meta=1 returns only the title and never any message content.
+	code, metaOnly, rawMeta := call(anon, "GET", "/api/public/agent-shares/"+token+"?meta=1", nil)
+	if code != 200 || metaOnly["title"] != "Rate limiter architecture review" || strings.Contains(rawMeta, "Synthetic secret") || strings.Contains(rawMeta, "messages") {
+		t.Fatalf("unexpected meta=1 response: %d %s", code, rawMeta)
+	}
+
+	// Custom title override on create.
+	code, preview2, _ := call(caller, "POST", "/api/v1/sessions/"+owner.Machine+"/"+owner.SessionID+"/share-preview", policy)
+	if code != 200 {
+		t.Fatalf("preview2: %d %v", code, preview2)
+	}
+	req2 := req
+	req2.RequestID = testShareUUID(t)
+	req2.Title = "  Custom\nDisplay Title  "
+	req2.Ack.Preview = preview2["preview_id"].(string)
+	code, created2, _ := call(caller, "POST", "/api/v1/agent-shares", req2)
+	if code != 201 {
+		t.Fatalf("create custom title: %d %v", code, created2)
+	}
+	token2 := strings.TrimPrefix(created2["public_url"].(string), "https://share.example.test/share/")
+	code, meta2, _ := call(anon, "GET", "/api/public/agent-shares/"+token2+"?meta=1", nil)
+	if code != 200 || meta2["title"] != "Custom Display Title" {
+		t.Fatalf("custom title meta=1 = %d %v", code, meta2)
+	}
+
+	// Revoking hides ?meta=1 behind uniform 404.
+	shareID := shareMeta["share_id"].(string)
+	code, _, _ = call(caller, "DELETE", "/api/v1/agent-shares/"+shareID, map[string]any{"expected_revision": 1})
+	if code != 200 {
+		t.Fatalf("revoke: %d", code)
+	}
+	code, _, rawRevoked := call(anon, "GET", "/api/public/agent-shares/"+token+"?meta=1", nil)
+	if code != 404 || strings.Contains(rawRevoked, "Rate limiter") {
+		t.Fatalf("revoked meta=1 leaked title: %d %s", code, rawRevoked)
+	}
+}
+
+func TestSharePublicMetadataHelpers(t *testing.T) {
+	if got := sanitizeShareText("  Line 1\n\tLine 2  ", 200); got != "Line 1 Line 2" {
+		t.Fatalf("sanitizeShareText = %q, want %q", got, "Line 1 Line 2")
+	}
+	if got := sanitizeShareText("中文标题很长需要按字符截断", 4); got != "中文标题" {
+		t.Fatalf("sanitizeShareText UTF-8 truncation = %q, want %q", got, "中文标题")
+	}
+	reqModel := "fallback-model"
+	if got := sessionShareModel(proto.Session{Model: "sonnet-4.6", RequestedModel: &reqModel}); got != "sonnet-4.6" {
+		t.Fatalf("sessionShareModel(Model) = %q, want sonnet-4.6", got)
+	}
+	if got := sessionShareModel(proto.Session{RequestedModel: &reqModel}); got != "fallback-model" {
+		t.Fatalf("sessionShareModel(RequestedModel) = %q, want fallback-model", got)
+	}
+
+	// Meta.Title takes precedence over ConversationTitle; assistant shares default agentLabel to Persona.
+	title, agent, label, model := sharePublicMetadata(sealedShare{
+		TargetKind:        db.ShareTargetAssistant,
+		ConversationTitle: "Older conversation title",
+		Model:             "sonnet-4.6",
+		Meta:              shareMetadata{Title: "Custom share title"},
+	})
+	if title != "Custom share title" || agent != "" || label != "Persona" || model != "sonnet-4.6" {
+		t.Fatalf("assistant sharePublicMetadata = (%q,%q,%q,%q)", title, agent, label, model)
+	}
+
+	// Older sealed shares with only ConversationTitle still expose a display title.
+	title, agent, label, model = sharePublicMetadata(sealedShare{
+		TargetKind:        db.ShareTargetAgent,
+		ConversationTitle: "Legacy agent title",
+		Agent:             "claude",
+		AgentLabel:        "Claude Code",
+	})
+	if title != "Legacy agent title" || agent != "claude" || label != "Claude Code" || model != "" {
+		t.Fatalf("legacy agent sharePublicMetadata = (%q,%q,%q,%q)", title, agent, label, model)
+	}
+}

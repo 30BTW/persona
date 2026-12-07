@@ -1,36 +1,333 @@
-// DOM for one shared message. Every value goes in as textContent: no HTML, links, images or attachments are ever made.
-import type { PublicMessage } from "../src/sharing/types";
+// DOM builders for the public read-only conversation share page.
+// Zero raw HTML strings, zero inline styles, fully CSP-compliant.
+import type { PublicLang, Translator } from "./i18n";
+import { brandMarkIcon, checkIcon, chevronIcon, linkIcon, toolsIcon } from "./icons";
+import { renderMarkdown } from "./markdown";
+import type { Execution, PublicShareMessage, PublicSharePage } from "./types";
 
-export type PublicKey = "public-share.user" | "public-share.assistant" | "public-share.work" | "public-share.arguments" | "public-share.results" | "public-share.report";
+const AGENT_LABELS: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  agy: "Antigravity",
+  opencode: "OpenCode",
+  pi: "pi",
+};
 
-export function element<K extends keyof HTMLElementTagNameMap>(tag: K, value?: string, className?: string) {
+const TRUNCATE_LINES = 8;
+const TRUNCATE_CHARS = 480;
+
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, value?: string, className?: string): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
-  if (value) el.textContent = value;
+  if (value !== undefined) el.textContent = value;
   if (className) el.className = className;
   return el;
 }
 
-/** One message; its work details stay collapsed unless the reader had opened them (super rule 2). */
-export function messageView(m: PublicMessage, t: (key: PublicKey) => string, open = false) {
-  const article = element("article", undefined, `public-message public-${m.role}`);
-  article.dataset.messageId = m.message_id;
-  article.append(element("h2", t(m.role === "user" ? "public-share.user" : "public-share.assistant"), "public-role"), element("div", m.text, "share-text"));
-  if (m.execution?.length) {
-    const details = element("details", undefined, "share-work");
-    details.open = open;
-    details.append(element("summary", t("public-share.work")));
-    for (const item of m.execution) {
-      const block = element("section", undefined, "share-box");
-      if (item.kind === "tool") {
-        block.append(element("h3", item.name), element("h4", t("public-share.arguments")), element("pre", item.arguments), element("h4", t("public-share.results")));
-        for (const result of item.results) block.append(element("pre", result.text));
-      } else {
-        if (item.kind === "agent") block.append(element("h3", t("public-share.report")));
-        block.append(element("div", item.text, "share-text"));
-      }
-      details.append(block);
-    }
-    article.append(details);
+export function messageAnchorId(messageId: string): string {
+  return `msg-${messageId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}
+
+export function formatAgentDisplay(page: Pick<PublicSharePage, "agent" | "agent_label" | "model">): string | null {
+  const label = page.agent_label?.trim() || (page.agent ? AGENT_LABELS[page.agent.trim().toLowerCase()] ?? page.agent.trim() : "");
+  const model = page.model?.trim() || "";
+  if (label && model) return `${label} · ${model}`;
+  return label || model || null;
+}
+
+function formatDate(iso: string, lang: PublicLang): string {
+  try {
+    return new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(new Date(iso));
+  } catch {
+    return iso;
   }
+}
+
+export function headerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
+  const header = element("header", undefined, "share-header");
+  const titleText = page?.title?.trim() || t("public-share.title");
+  header.append(element("h1", titleText, "share-title"));
+
+  if (page) {
+    const meta = element("div", undefined, "share-header-meta");
+    const items: HTMLElement[] = [];
+
+    const agentModel = formatAgentDisplay(page);
+    if (agentModel) {
+      items.push(element("span", agentModel, "share-meta-badge"));
+    }
+    if (page.created_at) {
+      const timeEl = element("time", formatDate(page.created_at, lang), "share-meta-item");
+      timeEl.dateTime = page.created_at;
+      items.push(timeEl);
+    }
+    const count = page.total_messages ?? page.messages.length;
+    items.push(element("span", t("public-share.messages", { count }), "share-meta-item"));
+
+    items.forEach((item, index) => {
+      if (index > 0) {
+        const sep = element("span", "·", "share-meta-sep");
+        sep.setAttribute("aria-hidden", "true");
+        meta.append(sep);
+      }
+      meta.append(item);
+    });
+    header.append(meta);
+  }
+
+  return header;
+}
+
+export function footerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
+  const footer = element("footer", undefined, "share-footer");
+
+  const brand = element("span", undefined, "share-footer-brand");
+  brand.append(brandMarkIcon(), element("span", t("public-share.brand")));
+
+  const items: HTMLElement[] = [brand, element("span", t("public-share.readonly_snapshot"), "share-footer-note")];
+
+  if (page?.expires_at) {
+    items.push(element("span", t("public-share.expires", { date: formatDate(page.expires_at, lang) }), "share-footer-expiry"));
+  }
+
+  items.forEach((item, index) => {
+    if (index > 0) {
+      const sep = element("span", "·", "share-meta-sep");
+      sep.setAttribute("aria-hidden", "true");
+      footer.append(sep);
+    }
+    footer.append(item);
+  });
+
+  return footer;
+}
+
+function formatToolPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+function truncateText(raw: string): { preview: string; truncated: boolean } {
+  const lines = raw.split("\n");
+  const overLines = lines.length > TRUNCATE_LINES;
+  const overChars = raw.length > TRUNCATE_CHARS;
+  if (!overLines && !overChars) {
+    return { preview: raw, truncated: false };
+  }
+  let preview = overLines ? lines.slice(0, TRUNCATE_LINES).join("\n") : raw;
+  if (preview.length > TRUNCATE_CHARS) {
+    preview = preview.slice(0, TRUNCATE_CHARS);
+  }
+  return { preview: `${preview.trimEnd()}…`, truncated: true };
+}
+
+function truncatedCodeBlock(raw: string, t: Translator): HTMLElement {
+  const wrap = element("div", undefined, "share-tool-code-wrap");
+  const pre = element("pre", undefined, "share-tool-pre");
+  const code = element("code");
+  const { preview, truncated } = truncateText(raw);
+  code.textContent = preview;
+  pre.append(code);
+  wrap.append(pre);
+
+  if (truncated) {
+    let expanded = false;
+    const toggle = element("button", t("public-share.show_more"), "share-tool-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => {
+      expanded = !expanded;
+      code.textContent = expanded ? raw : preview;
+      toggle.textContent = expanded ? t("public-share.show_less") : t("public-share.show_more");
+      toggle.setAttribute("aria-expanded", String(expanded));
+      wrap.classList.toggle("is-expanded", expanded);
+    });
+    wrap.append(toggle);
+  }
+  return wrap;
+}
+
+export function workSummaryLabel(execution: readonly Execution[], t: Translator): string {
+  const toolCount = execution.filter((item) => item.kind === "tool").length;
+  if (toolCount > 0) {
+    return t("public-share.used_tools", { count: toolCount });
+  }
+  return t("public-share.work_steps", { count: execution.length });
+}
+
+function executionDisclosure(
+  execution: readonly Execution[],
+  t: Translator,
+  open: boolean,
+  onToggle?: (isOpen: boolean) => void,
+  highlight?: boolean,
+): HTMLDetailsElement {
+  const details = element("details", undefined, "share-work");
+  details.open = open;
+  if (onToggle) {
+    details.addEventListener("toggle", () => onToggle(details.open));
+  }
+
+  const summary = element("summary", undefined, "share-work-summary");
+  summary.append(chevronIcon(), toolsIcon("share-icon share-work-icon"), element("span", workSummaryLabel(execution, t), "share-work-label"));
+  details.append(summary);
+
+  const list = element("div", undefined, "share-work-list");
+  for (const item of execution) {
+    if (item.kind === "tool") {
+      const entry = element("section", undefined, "share-work-entry share-work-tool");
+      const head = element("div", undefined, "share-work-entry-head");
+      head.append(element("code", item.name, "share-tool-name"));
+      entry.append(head);
+
+      const formattedArgs = formatToolPayload(item.arguments);
+      if (formattedArgs) {
+        const argBlock = element("div", undefined, "share-work-field");
+        argBlock.append(element("div", t("public-share.arguments"), "share-work-field-label"), truncatedCodeBlock(formattedArgs, t));
+        entry.append(argBlock);
+      }
+
+      if (item.results.length > 0) {
+        const resBlock = element("div", undefined, "share-work-field");
+        resBlock.append(element("div", t("public-share.results"), "share-work-field-label"));
+        for (const result of item.results) {
+          if (result.text.trim()) {
+            resBlock.append(truncatedCodeBlock(formatToolPayload(result.text), t));
+          }
+        }
+        entry.append(resBlock);
+      }
+      list.append(entry);
+    } else if (item.kind === "agent") {
+      const entry = element("section", undefined, "share-work-entry share-work-agent");
+      entry.append(element("div", t("public-share.report"), "share-work-field-label"));
+      const body = element("div", undefined, "share-work-prose share-prose");
+      body.append(renderMarkdown(item.text, t, { highlight }));
+      entry.append(body);
+      list.append(entry);
+    } else {
+      const entry = element("section", undefined, "share-work-entry share-work-note");
+      const body = element("div", undefined, "share-work-prose share-prose");
+      body.append(renderMarkdown(item.text, t, { highlight }));
+      entry.append(body);
+      list.append(entry);
+    }
+  }
+  details.append(list);
+  return details;
+}
+
+function copyAnchorUrl(hash: string): Promise<boolean> {
+  if (typeof window === "undefined" || !navigator.clipboard?.writeText) return Promise.resolve(false);
+  const url = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+  return navigator.clipboard.writeText(url).then(() => true, () => false);
+}
+
+function messageAnchor(anchorId: string, t: Translator): HTMLAnchorElement {
+  const hash = `#${anchorId}`;
+  const a = element("a", undefined, "share-anchor");
+  a.href = hash;
+  a.setAttribute("aria-label", t("public-share.copy_link"));
+  a.title = t("public-share.copy_link");
+  a.append(linkIcon());
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  a.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (typeof history !== "undefined" && history.replaceState) {
+      history.replaceState(null, "", hash);
+    } else if (typeof location !== "undefined") {
+      location.hash = hash;
+    }
+    const target = document.getElementById(anchorId);
+    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    void copyAnchorUrl(hash).then((ok) => {
+      if (!ok) return;
+      clearTimeout(timer);
+      a.classList.add("is-copied");
+      a.setAttribute("aria-label", t("public-share.link_copied"));
+      a.title = t("public-share.link_copied");
+      a.replaceChildren(checkIcon());
+      timer = setTimeout(() => {
+        a.classList.remove("is-copied");
+        a.setAttribute("aria-label", t("public-share.copy_link"));
+        a.title = t("public-share.copy_link");
+        a.replaceChildren(linkIcon());
+      }, 1600);
+    });
+  });
+
+  return a;
+}
+
+export interface MessageViewOptions {
+  open?: boolean;
+  onToggleWork?: (isOpen: boolean) => void;
+  highlight?: boolean;
+}
+
+/** Renders one shared message: right-aligned soft bubble for user turns, full-width prose + collapsed tools for assistant turns. */
+export function messageView(m: PublicShareMessage, t: Translator, optionsOrOpen: boolean | MessageViewOptions = false): HTMLElement {
+  const opts: MessageViewOptions = typeof optionsOrOpen === "boolean" ? { open: optionsOrOpen } : optionsOrOpen;
+  const anchorId = messageAnchorId(m.message_id);
+  const article = element("article", undefined, `public-message public-${m.role}`);
+  article.id = anchorId;
+  article.dataset.messageId = m.message_id;
+
+  const srRole = element("h2", t(m.role === "user" ? "public-share.user" : "public-share.assistant"), "sr-only");
+  article.append(srRole);
+
+  if (m.role === "user") {
+    const row = element("div", undefined, "share-user-row");
+    const anchor = messageAnchor(anchorId, t);
+
+    const bubble = element("div", undefined, "share-user-bubble");
+    const body = element("div", undefined, "share-prose share-prose-user");
+    body.append(renderMarkdown(m.text, t, { highlight: opts.highlight }));
+    bubble.append(body);
+
+    row.append(anchor, bubble);
+    article.append(row);
+  } else {
+    const turn = element("div", undefined, "share-assistant-turn");
+    if (m.execution?.length) {
+      turn.append(executionDisclosure(m.execution, t, Boolean(opts.open), opts.onToggleWork, opts.highlight));
+    }
+
+    const body = element("div", undefined, "share-prose share-prose-assistant");
+    body.append(renderMarkdown(m.text, t, { highlight: opts.highlight }));
+    turn.append(body);
+
+    const footer = element("div", undefined, "share-assistant-meta");
+    footer.append(messageAnchor(anchorId, t));
+    turn.append(footer);
+
+    article.append(turn);
+  }
+
   return article;
+}
+
+export function stateView(phase: "loading" | "unavailable" | "error", t: Translator, busy: boolean, onRetry?: () => void): HTMLElement {
+  const box = element("section", undefined, `share-state share-state-${phase}`);
+  box.setAttribute("role", "status");
+  box.append(element("h2", t(`public-share.${phase}` as "public-share.loading" | "public-share.unavailable" | "public-share.error")));
+  if (phase !== "loading") {
+    box.append(element("p", t(phase === "error" ? "public-share.error_help" : "public-share.unavailable_help")));
+  }
+  if (phase === "error" && onRetry) {
+    const retry = element("button", t("public-share.retry"), "share-button");
+    retry.type = "button";
+    retry.disabled = busy;
+    retry.addEventListener("click", onRetry);
+    box.append(retry);
+  }
+  return box;
 }

@@ -281,6 +281,14 @@ func TestAssistantShareEndToEndAndByteIdenticalPreview(t *testing.T) {
 		strings.Contains(rawPub, "relayed message") {
 		t.Fatalf("dropped content leaked in public share: %s", rawPub)
 	}
+	if pub["agent_label"] != "Persona" || pub["total_messages"] != float64(len(previewMsgs)) || pub["created_at"] == "" {
+		t.Fatalf("assistant public read missing display metadata: %v", pub)
+	}
+	code, metaOnly, rawMeta, metaRec := call(anon, nil, http.MethodGet, "/api/public/agent-shares/"+token+"?meta=1", nil)
+	if code != http.StatusOK || metaRec.assistantAuth == nil || strings.Contains(rawMeta, "messages") || strings.Contains(rawMeta, "Hello assistant") {
+		t.Fatalf("assistant meta=1 response unexpected: code=%d body=%s", code, rawMeta)
+	}
+	_ = metaOnly
 
 	// Agent share management route must NOT expose assistant shares.
 	code, _, _, _ = call(caller, &auth, http.MethodGet, "/api/v1/agent-shares/"+shareID, nil)
@@ -288,13 +296,17 @@ func TestAssistantShareEndToEndAndByteIdenticalPreview(t *testing.T) {
 		t.Fatalf("agent-shares/{id} on assistant share: got %d, want 404", code)
 	}
 
-	// Delete conversation -> share atomically revoked, public read returns 404.
+	// Delete conversation -> share atomically revoked, public read and meta=1 return 404.
 	if err := store.PutConversationDeletion(ctx, machine, session, json.RawMessage(`{"deleted":true}`)); err != nil {
 		t.Fatalf("PutConversationDeletion: %v", err)
 	}
 	code, _, _, _ = call(anon, nil, http.MethodGet, "/api/public/agent-shares/"+token, nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("public read after delete: got %d, want 404", code)
+	}
+	code, _, _, _ = call(anon, nil, http.MethodGet, "/api/public/agent-shares/"+token+"?meta=1", nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("public meta=1 after delete: got %d, want 404", code)
 	}
 }
 

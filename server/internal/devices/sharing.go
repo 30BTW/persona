@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -120,6 +121,7 @@ type shareSnapshot struct {
 }
 type shareMetadata struct {
 	ID             string `json:"share_id"`
+	Title          string `json:"title,omitempty"`
 	Revision       int64  `json:"revision"`
 	ContentVersion int64  `json:"content_version"`
 	Selection      struct {
@@ -139,6 +141,9 @@ type sealedShare struct {
 	TargetKind         string `json:"target_kind,omitempty"`
 	ConversationRole   string `json:"conversation_role,omitempty"`
 	ConversationTitle  string `json:"conversation_title,omitempty"`
+	Agent              string `json:"agent,omitempty"`
+	AgentLabel         string `json:"agent_label,omitempty"`
+	Model              string `json:"model,omitempty"`
 	Meta               shareMetadata
 	Owner              db.SessionShareOwnership
 	Authority          devicewire.ShareAuthority
@@ -156,10 +161,70 @@ type sealedShareHeader struct {
 	TargetKind         string `json:"target_kind,omitempty"`
 	ConversationRole   string `json:"conversation_role,omitempty"`
 	ConversationTitle  string `json:"conversation_title,omitempty"`
+	Agent              string `json:"agent,omitempty"`
+	AgentLabel         string `json:"agent_label,omitempty"`
+	Model              string `json:"model,omitempty"`
 	Meta               shareMetadata
 	Owner              db.SessionShareOwnership
 	Authority          devicewire.ShareAuthority
 	AssistantAuthority *devicewire.AssistantShareAuthority `json:"assistant_authority,omitempty"`
+}
+
+type publicShareMetaResponse struct {
+	Title string `json:"title,omitempty"`
+}
+
+func sanitizeShareText(raw string, maxRunes int) string {
+	var b strings.Builder
+	b.Grow(min(len(raw), maxRunes*4))
+	runes := 0
+	space := false
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			if runes > 0 {
+				space = true
+			}
+			continue
+		}
+		if space {
+			if runes >= maxRunes {
+				break
+			}
+			b.WriteByte(' ')
+			runes++
+			space = false
+		}
+		if runes >= maxRunes {
+			break
+		}
+		b.WriteRune(r)
+		runes++
+	}
+	return b.String()
+}
+
+func sessionShareModel(sess proto.Session) string {
+	if m := sanitizeShareText(sess.Model, 128); m != "" {
+		return m
+	}
+	if sess.RequestedModel != nil {
+		return sanitizeShareText(*sess.RequestedModel, 128)
+	}
+	return ""
+}
+
+func sharePublicMetadata(s sealedShare) (title, agent, agentLabel, model string) {
+	title = sanitizeShareText(s.Meta.Title, 200)
+	if title == "" {
+		title = sanitizeShareText(s.ConversationTitle, 200)
+	}
+	agent = sanitizeShareText(s.Agent, 64)
+	agentLabel = sanitizeShareText(s.AgentLabel, 128)
+	if agentLabel == "" && s.TargetKind == db.ShareTargetAssistant {
+		agentLabel = "Persona"
+	}
+	model = sanitizeShareText(s.Model, 128)
+	return title, agent, agentLabel, model
 }
 
 type sharePolicy struct {
@@ -634,6 +699,9 @@ func saveSealed(t *db.ShareTx, r db.ShareRow, s sealedShare) error {
 		TargetKind:         s.TargetKind,
 		ConversationRole:   s.ConversationRole,
 		ConversationTitle:  s.ConversationTitle,
+		Agent:              s.Agent,
+		AgentLabel:         s.AgentLabel,
+		Model:              s.Model,
 		Meta:               s.Meta,
 		Owner:              s.Owner,
 		Authority:          s.Authority,

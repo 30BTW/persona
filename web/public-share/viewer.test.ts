@@ -11,8 +11,11 @@ describe("public sharing transport", () => {
     const p = await readPublic("A".repeat(64), undefined, new AbortController().signal);
     expect(p.messages).toHaveLength(1);
     expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
-    const input = { ...page(), token: "not-public", machine: "not-public", messages: [{ ...page().messages[0], attachment: { url: "https://example.test/image" }, execution: [{ kind: "tool", name: "Synthetic tool", tool_id: "work-1", arguments: "safe", results: [{ text: "safe", child_payload: "hidden" }], raw: "hidden" }] }] };
-    expect(JSON.stringify(publicPage(input))).not.toMatch(/not-public|image|child_payload|hidden/);
+    const input = { ...page(), title: "Design discussion", agent: "claude", agent_label: "Claude Code", model: "sonnet-4.6", created_at: "2026-12-07T09:30:00Z", total_messages: 4, omitted_messages: 2, token: "not-public", machine: "not-public", messages: [{ ...page().messages[0], unknown_future_flag: true, unverified_source: true, interrupted: true, attachment: { url: "https://example.test/image" }, execution: [{ kind: "tool", name: "Synthetic tool", tool_id: "work-1", arguments: "safe", results: [{ text: "safe", child_payload: "hidden" }], raw: "hidden" }] }] };
+    const projected = publicPage(input);
+    expect(JSON.stringify(projected)).not.toMatch(/not-public|image|child_payload|hidden|unknown_future_flag|unverified_source|interrupted|omitted_messages/);
+    expect(projected).toMatchObject({ title: "Design discussion", agent: "claude", agent_label: "Claude Code", model: "sonnet-4.6", created_at: "2026-12-07T09:30:00Z", total_messages: 4 });
+    expect(publicPage({ ...page(), expires_at: undefined }).expires_at).toBeUndefined();
     expect(() => publicPage({ ...page(), messages: [{ ...page().messages[0], text: "x".repeat(32769) }] })).toThrow();
   });
   it("never consumes arbitrary errors and honors numeric/date Retry-After", async () => {

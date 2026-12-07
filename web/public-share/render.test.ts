@@ -1,22 +1,175 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
-import { messageView } from "./render";
+import { describe, expect, it, vi } from "vitest";
+import { createTranslator, resolveLanguage } from "./i18n";
+import { footerView, headerView, messageAnchorId, messageView, workSummaryLabel } from "./render";
+import type { PublicSharePage } from "./types";
 
-const t = (key: string) => key;
+const en = createTranslator("en");
+const zh = createTranslator("zh-Hans");
+const ja = createTranslator("ja");
+
 describe("public message rendering", () => {
-  it("keeps markup, links and scripts inert as plain text", () => {
-    const hostile = '<img src=x onerror="window.hit=1"><a href="https://example.test">link</a><script>window.hit=2</script> https://example.test';
-    const view = messageView({ message_id: "m-1", role: "assistant", text: hostile, execution: [{ kind: "tool", tool_id: "w-1", name: "<b>tool</b>", arguments: "<iframe src=x>", results: [{ text: "<svg onload=alert(1)>" }] }, { kind: "agent", tool_id: "w-2", text: "<video src=x>" }] }, t);
+  it("keeps hostile raw HTML inert across message text, tool calls, and agent reports", () => {
+    const hostile = '<img src=x onerror="window.hit=1"><a href="https://example.test">raw</a><script>window.hit=2</script>';
+    const view = messageView(
+      {
+        message_id: "m-1",
+        role: "assistant",
+        text: hostile,
+        execution: [
+          {
+            kind: "tool",
+            tool_id: "w-1",
+            name: "<b>tool</b>",
+            arguments: "<iframe src=x>",
+            results: [{ text: "<svg onload=alert(1)>" }],
+          },
+          { kind: "agent", tool_id: "w-2", text: "<video src=x>" },
+        ],
+      },
+      en,
+      { highlight: false },
+    );
     document.body.replaceChildren(view);
-    expect(document.querySelector("img,a,script,iframe,svg,video,b")).toBeNull();
-    expect(view.querySelector(".share-text")?.textContent).toBe(hostile);
+    expect(document.querySelector("img,script,iframe,video,b")).toBeNull();
+    // Only the internal per-message anchor link exists; raw HTML <a> is kept as text.
+    const links = [...view.querySelectorAll("a")];
+    expect(links.every((a) => a.classList.contains("share-anchor"))).toBe(true);
     expect(view.textContent).toContain("<iframe src=x>");
+    expect(view.textContent).toContain("<svg onload=alert(1)>");
+    expect(view.textContent).toContain("<video src=x>");
     expect((window as unknown as { hit?: number }).hit).toBeUndefined();
   });
-  it("collapses work details by default and only opens what the reader opened", () => {
-    const message = { message_id: "m-2", role: "assistant" as const, text: "Synthetic result", execution: [{ kind: "text" as const, text: "Synthetic narration" }] };
-    expect(messageView(message, t).querySelector("details")?.open).toBe(false);
-    expect(messageView(message, t, true).querySelector("details")?.open).toBe(true);
-    expect(messageView({ message_id: "m-3", role: "user", text: "Synthetic input" }, t).querySelector("details")).toBeNull();
+
+  it("renders user messages in right-aligned bubbles and assistant turns as full-width prose with anchors", () => {
+    const userEl = messageView({ message_id: "u-1", role: "user", text: "Hello there" }, en, { highlight: false });
+    expect(userEl.id).toBe(messageAnchorId("u-1"));
+    expect(userEl.querySelector(".share-user-bubble")).not.toBeNull();
+    expect(userEl.querySelector("details")).toBeNull();
+    expect(userEl.querySelector<HTMLAnchorElement>("a.share-anchor")?.getAttribute("href")).toBe("#msg-u-1");
+
+    const assistantEl = messageView({ message_id: "a-1", role: "assistant", text: "Here is the answer." }, en, { highlight: false });
+    expect(assistantEl.id).toBe(messageAnchorId("a-1"));
+    expect(assistantEl.querySelector(".share-user-bubble")).toBeNull();
+    expect(assistantEl.querySelector(".share-assistant-turn")).not.toBeNull();
+    expect(assistantEl.querySelector<HTMLAnchorElement>("a.share-anchor")?.getAttribute("href")).toBe("#msg-a-1");
+  });
+
+  it("ignores unknown internal markers without rendering provenance, interrupted, or omission labels", () => {
+    const userWithExtra = { message_id: "u-extra", role: "user" as const, text: "Hi", unverified_source: true, omitted_messages: 3 };
+    const userEl = messageView(userWithExtra, en, { highlight: false });
+    expect(userEl.textContent).not.toMatch(/unverified|omitted/i);
+
+    const assistantWithExtra = { message_id: "a-extra", role: "assistant" as const, text: "Done", interrupted: true };
+    const assistantEl = messageView(assistantWithExtra, en, { highlight: false });
+    expect(assistantEl.textContent).not.toMatch(/interrupted|omitted/i);
+  });
+
+  it("collapses tool calls by default, formats counts across locales, and truncates long results with Show more", () => {
+    const longOutput = Array.from({ length: 15 }, (_, i) => `line-${i + 1}: synthetic output payload`).join("\n");
+    const execution = [
+      { kind: "text" as const, text: "Inspecting files first." },
+      { kind: "tool" as const, tool_id: "t-1", name: "read_file", arguments: '{"path":"main.go"}', results: [{ text: longOutput }] },
+      { kind: "tool" as const, tool_id: "t-2", name: "run_tests", arguments: '{"pkg":"./..."}', results: [{ text: "ok" }] },
+      { kind: "tool" as const, tool_id: "t-3", name: "grep", arguments: '{"q":"rate"}', results: [{ text: "match" }] },
+    ];
+
+    expect(workSummaryLabel(execution, en)).toBe("Used 3 tools");
+    expect(workSummaryLabel(execution.slice(1, 2), en)).toBe("Used 1 tool");
+    expect(workSummaryLabel(execution, zh)).toBe("使用了 3 个工具");
+    expect(workSummaryLabel(execution, ja)).toBe("3 個のツールを使用");
+    expect(workSummaryLabel([{ kind: "text", text: "Thinking" }], en)).toBe("1 intermediate step");
+
+    const onToggleWork = vi.fn();
+    const message = { message_id: "m-2", role: "assistant" as const, text: "Done.", execution };
+    const collapsed = messageView(message, en, { open: false, onToggleWork, highlight: false });
+    const details = collapsed.querySelector("details")!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("summary")?.textContent).toContain("Used 3 tools");
+
+    const expanded = messageView(message, en, { open: true, highlight: false });
+    expect(expanded.querySelector("details")?.open).toBe(true);
+    // Pretty-printed JSON arguments
+    expect(expanded.querySelector(".share-tool-pre")?.textContent).toContain('  "path": "main.go"');
+
+    // Truncated output with Show more / Show less toggle
+    const toggle = expanded.querySelector<HTMLButtonElement>(".share-tool-toggle")!;
+    expect(toggle.textContent).toBe("Show more");
+    const codeEl = toggle.previousElementSibling!.querySelector("code")!;
+    expect(codeEl.textContent).not.toContain("line-15");
+
+    toggle.click();
+    expect(toggle.textContent).toBe("Show less");
+    expect(codeEl.textContent).toContain("line-15");
+
+    toggle.click();
+    expect(toggle.textContent).toBe("Show more");
+    expect(codeEl.textContent).not.toContain("line-15");
+  });
+});
+
+describe("public header and footer content", () => {
+  const samplePage: PublicSharePage = {
+    revision: 1,
+    content_version: 1,
+    title: "Rate limiter redesign",
+    agent: "claude",
+    agent_label: "Claude Code",
+    model: "sonnet-4.6",
+    created_at: "2026-12-07T09:30:00Z",
+    expires_at: "2026-12-14T09:30:00Z",
+    total_messages: 12,
+    publication_status: "live",
+    poll_after_seconds: 15,
+    messages: [{ message_id: "m-1", role: "user", text: "Hi" }],
+    next_cursor: null,
+  };
+
+  it("shows display title, agent/model, shared date, and message count without warnings or internal jargon", () => {
+    const header = headerView(samplePage, "en", en);
+    expect(header.querySelector("h1")?.textContent).toBe("Rate limiter redesign");
+    expect(header.textContent).toContain("Claude Code · sonnet-4.6");
+    expect(header.textContent).toContain("12 messages");
+    expect(header.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-07T09:30:00Z");
+    expect(header.textContent).not.toMatch(/sensitive|New messages included|Expires/i);
+
+    const fallbackHeader = headerView({ ...samplePage, title: undefined, total_messages: 1 }, "en", en);
+    expect(fallbackHeader.querySelector("h1")?.textContent).toBe("Shared conversation");
+    expect(fallbackHeader.textContent).toContain("1 message");
+  });
+
+  it("renders a slim footer with branding, read-only snapshot note, and expiry only when present", () => {
+    const withExpiry = footerView(samplePage, "en", en);
+    expect(withExpiry.textContent).toContain("Persona");
+    expect(withExpiry.textContent).toContain("Read-only snapshot");
+    expect(withExpiry.textContent).toContain("Expires");
+
+    const withoutExpiry = footerView({ ...samplePage, expires_at: undefined }, "en", en);
+    expect(withoutExpiry.textContent).toContain("Persona");
+    expect(withoutExpiry.textContent).toContain("Read-only snapshot");
+    expect(withoutExpiry.textContent).not.toContain("Expires");
+  });
+});
+
+describe("public-share language selection", () => {
+  it("selects en, ja, or zh-Hans from browser preferences with en fallback", () => {
+    expect(resolveLanguage(["zh-CN", "en-US"])).toBe("zh-Hans");
+    expect(resolveLanguage(["zh-Hant-TW"])).toBe("zh-Hans");
+    expect(resolveLanguage(["ja-JP", "en"])).toBe("ja");
+    expect(resolveLanguage(["en-GB", "zh-CN"])).toBe("en");
+    expect(resolveLanguage(["fr-FR", "ja-JP"])).toBe("ja");
+    expect(resolveLanguage(["de-DE", "es-ES"])).toBe("en");
+    expect(resolveLanguage([])).toBe("en");
+    expect(resolveLanguage(undefined)).toBe("en");
+  });
+
+  it("translates core UI strings across all three locales", () => {
+    expect(en("public-share.readonly_snapshot")).toBe("Read-only snapshot");
+    expect(zh("public-share.readonly_snapshot")).toBe("只读快照");
+    expect(ja("public-share.readonly_snapshot")).toBe("読み取り専用スナップショット");
+    expect(en("public-share.messages", { count: 1 })).toBe("1 message");
+    expect(en("public-share.messages", { count: 5 })).toBe("5 messages");
+    expect(zh("public-share.messages", { count: 5 })).toBe("5 条消息");
+    expect(ja("public-share.messages", { count: 5 })).toBe("5 件のメッセージ");
   });
 });
