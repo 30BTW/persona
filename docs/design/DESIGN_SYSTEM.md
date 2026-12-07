@@ -1042,6 +1042,8 @@ existing overview list style.
 
 ### 3.4 Lists and rows
 
+**Deferred owner decisions (#21149).** Decisions marked `can_wait` remain immediately visible and counted in the existing owner-decision entry. The server uses Needs you placement while retaining the deferred urgency marker; delaying a briefing or notification never hides the decision. Reuse the current decision row and actions, without generating a second card or an additional push. A plain awaiting-reply row remains in Can wait.
+
 **Prose-only Assistant questions (#21623).** Ordinary prose does not create a Needs you entry, card, count or push.
 The assistant alone receives optional guidance in its next live context to read the reply and use a structured
 question tool if a decision is still needed. This never prevents ending a turn. Legacy inferred cards are retired
@@ -3225,7 +3227,7 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
 
 **Personal verification** (#10047): a supervisor's `accepted` review with `user_check: true` is not a completed
 to-do. Reuse the review chip and caution tone for **Awaiting your verification** (zh-Hans **待你验收**, ja
-**あなたの確認待ち**), keep one actionable home in Needs you, and count it as open Waiting on you even when deployed.
+**あなたの確認待ち**). Optional verification uses the calm To verify layer (#15680/#15638), not the urgent Needs you count. The task stays open in To-dos. Tool receipts and Inbox guidance must name the main conversation’s Pending acceptance filter (also labeled To verify) (#21149), rather than promise that Needs you, the Inbox or Overview contains it. Keep the existing verification filter, layout and counts unchanged.
 The existing Agent state column continues to describe the Agent, not the task. Only the owner's Pass completes the
 task; change feedback returns it to ongoing work and invalidates that verification round. Reuse the existing
 verification card, Pass action and chat feedback path; no new setting, component, group or polling loop.

@@ -1,5 +1,9 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Deferred notification is separate from decision visibility (#21149)
+
+A persisted owner ask can be correct while the list and badge hide it. Test the final server projection and client selector together with the no-push assertions. Keep `for_briefing` as delivery policy, not a frontend visibility filter; keep deferred urgency without putting a real owner decision into an uncounted section. Use the same original ask so answering and dismissal do not leave duplicates.
+
 ## agy keeps its own working files under the data directory it was started on (#24923)
 
 An Inbox conversation on Antigravity ended with no suggestion whenever a tool returned a lot: the model was refused
