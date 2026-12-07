@@ -47,7 +47,7 @@ send the hub's `route` (`app`) and `principal` (`full_device`), the `client_msg_
 | `text` | the words, likely secrets masked, at most 8,000 characters |
 | `source`, `evidence` | `owner_app` or `owner_typed`, and what the rule saw |
 | `triage_state` | `pending`, `sorted` or `not_owner` |
-| `triage`, `triage_reason`, `triage_model`, `triage_prompt_version`, `triaged_at` | the latest triage: `task:<id>`, `new:<id>`, `not_task` or `unsure` |
+| `triage`, `triage_reason`, `triage_model`, `triage_prompt_version`, `triaged_at` | the latest triage: `task:<id>`, `new:<id>`, `suggest:<title>` (a new task suggested, #25296), `joins:<line>` (a line about a suggested task), `not_task` or `unsure` |
 | `corrected`, `corrected_at` | the owner's own correction, in the triage's form; a later triage never overwrites it |
 
 The item of a conversation line is its transcript item id. An app send has no transcript line yet when the hub reports
@@ -163,8 +163,14 @@ input, never a rule.
   (`assistant-owner_words`); never dropped. A call that fails as the same call may not (`ai.Transient`: a stream that
   stopped partway, a reset connection, an upstream's 5xx) is made again, three times at most, 5 and then 10 seconds
   apart (#24292). A failed call (no answer) leaves the batch pending for the next round.
+- **New work is a suggestion** (#25296): the triage never creates a task. A line the model calls new work keeps
+  `suggest:<title>`, and a line about the same matter `joins:<the suggesting line>`; neither is on any task. A pending
+  suggestion (of the last 7 days, or of a window run's window) is offered to later batches as a task with
+  `"suggested": true`, so the same matter is not suggested twice. The owner adds it, or says it is not a task, on the
+  progress card's confirm page ("Progress"). In two real window runs the triage opened 39 tasks of which 38 were wrong;
+  a wrong task is one more thing on the owner's list to clear, a wrong suggestion one row they dismiss.
 - **What it writes**, one transaction per line (`db.SortOwnerUtteranceInto`): the verdict on the line (`task:<id>`,
-  `new:<id>`, `not_task`, `unsure`) with the reason, the model and `PromptVersion`; and in the Task Workspace's tables
+  `suggest:<title>`, `joins:<line>`, `not_task`, `unsure`) with the reason, the model and `PromptVersion`; and in the Task Workspace's tables
   (`server/internal/db/migrations/manager/20261204152717_task_workspace_owner_words.sql`, keyed by the Task Kernel's
   task id, as agreed in #19908):
   - `task_workspace_utterances`: the line's task, who attached it (`triage` or `owner`) and whether it opened the task;
@@ -257,10 +263,10 @@ personad assistant owner-utterances correct --line 123 --not-task
   whole run, renewed every third of its ten minutes. While it runs no round sorts; while a round holds the lease it
   does not start (`409 triage_busy`; the command waits up to ten minutes for the round to end). One window run at a
   time per manager (`409 window_running`; the command follows the one of the same window).
-- **The limit**: `--max-new N` (30 by default, at most 500) is the most tasks one run opens. It stops before it would
-  open one more: that line and every line after it stay pending, for the main chat to look at the tasks it opened
-  first; running the same command again goes on from there. A rerun is idempotent: sorted lines are no longer pending,
-  and a task's id comes from its line, so a task is never opened twice.
+- **The limit**: `--max-new N` (30 by default, at most 500) is the most new tasks one run suggests. It stops before it
+  would suggest one more: that line and every line after it stay pending, for the main chat to look at the
+  suggestions first; running the same command again goes on from there. A rerun is idempotent: sorted lines are no
+  longer pending. The command prints the suggestions (`(suggested)` and the title) where it printed opened tasks.
 - **What the command prints**: how the run ended (`done`, `max_new`, or `failed`, `lease_lost`, `stopped`, which exit
   non-zero), the lines attached, the tasks opened (with their ids and titles), not a task, not sure (and how many of
   those because the answer did not hold), the window's lines left pending, the model calls and their input, cached
@@ -367,9 +373,12 @@ reads supervision's conclusions (`todo_get`) and does not review acceptance agai
   it reads differently (a digest of the drawn card in the state note). That is at most one card a minute: the reads of
   a drawing (the open tasks, at most 300, their lines from the last 7 days, the rows to confirm, and the to-do views of
   those tasks with the to-dos they read), and a write only on a change. So a decision answered elsewhere leaves the
-  card, and needs_look follows. The last section's "Review and confirm" opens a form: keep a task the
-  triage opened, or say it is not a task (its lines are corrected so and the task is closed); put an unsure line on one
-  of the latest open tasks, make it a new task, or call it not a task. **Apply** is served by the component, not the
+  card, and needs_look follows. The last section's "Review and confirm" opens a form: add a task the triage
+  suggested (a row with its title under a Suggested badge and "From N of your messages; a task only once you add it";
+  left as it is by default), which creates it then with every line about it, or say it is not a task (those lines are
+  corrected so) (#25296); keep a task the triage opened before #25296, or say it is not a task (its lines are corrected
+  so and the task is closed); put an unsure line on one of the latest open tasks, make it a new task, or call it not a
+  task. **Apply** is served by the component, not the
   chat (`postViewAction` hands it the card's key), at once and without any model, through the queue's correction and
   "seen" paths; the card is drawn again with each settled row saying what became of it. A newer run's card replaces
   the previous one, which says so. `view_update` refuses the card. The card is pinned to the top of the main chat
