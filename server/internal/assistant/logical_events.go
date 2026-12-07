@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -83,41 +84,29 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		return false
 	}
 	if event == "sessions.revs" {
-		var p struct {
-			Revs map[string]int64 `json:"revs"`
-		}
-		if json.Unmarshal(raw, &p) != nil {
-			return false
-		}
 		// Do not block a node's reader on a write lock held by an in-flight RPC.
 		s.inOrder(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			byMachine := map[string]map[string]int64{}
-			for sid, rev := range p.Revs {
+			byMachine, ok := histguard.ProjectRevs(raw, func(sid string, rev int64) (string, string, int64, bool) {
 				c, err := s.physicalLogicalConversation(ctx, st, machine, sid)
 				if err != nil {
-					continue
+					return "", "", 0, false
 				}
-				root, id, value := machine, sid, rev
-				if c != nil {
-					a, found := c.Active()
-					if !found || !s.physicalSameMachine(a.MachineID, machine) || a.SessionID != sid {
-						continue
-					}
-					if st.ObserveConversationRevision(ctx, a.MachineID, a.SessionID, rev) != nil {
-						continue
-					}
-					c, err = s.physicalLogicalConversation(ctx, st, machine, sid)
-					if err != nil || c == nil {
-						continue
-					}
-					root, id, value = c.MachineID, c.SessionID, c.Revision
+				if c == nil {
+					return machine, sid, rev, true
 				}
-				if byMachine[root] == nil {
-					byMachine[root] = map[string]int64{}
+				a, found := c.Active()
+				if !found || !s.physicalSameMachine(a.MachineID, machine) || a.SessionID != sid || st.ObserveConversationRevision(ctx, a.MachineID, a.SessionID, rev) != nil {
+					return "", "", 0, false
 				}
-				byMachine[root][id] = value
+				if c, err = s.physicalLogicalConversation(ctx, st, machine, sid); err != nil || c == nil {
+					return "", "", 0, false
+				}
+				return c.MachineID, c.SessionID, c.Revision, true
+			})
+			if !ok {
+				return
 			}
 			s.logicalChanged()
 			for root, revs := range byMachine {
@@ -155,37 +144,15 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		}
 		if page.History != "" && a.SourceHistory != "" && page.History != a.SourceHistory {
 			s.historyWake()
+			s.refreshLogicalSourceHistory(st, machine, sid, page.History)
 			return false
 		}
-		items := make([]proto.Item, 0, len(page.Items))
-		for _, it := range page.Items {
-			projected, visible, e := a.Project(it, c.MachineID, c.SessionID, c.History)
-			if e != nil {
-				return false
-			}
-			if visible {
-				items = append(items, projected)
-			}
-		}
-		p["items"], _ = json.Marshal(items)
-		if page.FromSeq != nil && page.ToSeq != nil {
-			from, to, e := a.Span(*page.FromSeq, *page.ToSeq)
-			if e != nil {
-				return false
-			}
-			p["from_seq"], _ = json.Marshal(from)
-			p["to_seq"], _ = json.Marshal(to)
-		}
-		p["history"], _ = json.Marshal(c.History)
-		if c.ClearFloorSeq != nil {
-			p["clear_floor_seq"], _ = json.Marshal(c.ClearFloorSeq)
+		if !histguard.ProjectItemsPayload(p, page.Items, page.FromSeq, page.ToSeq, page.CommittedToSeq, a.Offset, c.History, c.ClearFloorSeq,
+			func(it proto.Item) (proto.Item, bool, error) { return a.Project(it, c.MachineID, c.SessionID, c.History) }, a.Span) {
+			return false
 		}
 	}
-	p["session_id"], _ = json.Marshal(c.SessionID)
-	if _, ok := p["machine_id"]; ok {
-		p["machine_id"], _ = json.Marshal(c.MachineID)
-	}
-	projected, err := json.Marshal(p)
+	projected, err := histguard.RewriteSessionIdentity(p, c.MachineID, c.SessionID)
 	if err != nil {
 		return false
 	}
@@ -235,25 +202,46 @@ func (s *Service) logicalRebind(ctx context.Context, c *db.LogicalConversation) 
 	watch := append(json.RawMessage(nil), s.logical.watches[[2]string{c.MachineID, c.SessionID}]...)
 	s.logical.mu.Unlock()
 	if len(watch) > 0 {
-		var p map[string]any
-		_ = json.Unmarshal(watch, &p)
-		p["session_id"] = a.SessionID
-		p["since_seq"] = 0
-		p["history"] = a.SourceHistory
-		_, _ = s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), a.MachineID, "session.watch", p)
+		_, _ = s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), a.MachineID, "session.watch", histguard.RewriteWatchParams(watch, a.SessionID, a.SourceHistory))
 	}
 	if s.followed(c.MachineID, c.SessionID) {
 		_ = s.physicalDevices().Follow(ctx, a.MachineID, a.SessionID, true)
 	}
-	bridge := map[string]any{"session_id": c.SessionID, "items": []proto.Item{}, "history": c.History, "from_seq": a.Offset, "to_seq": a.Offset}
-	if c.ClearFloorSeq != nil {
-		bridge["clear_floor_seq"] = c.ClearFloorSeq
-	}
-	s.logicalEmit(c.MachineID, "session.items", bridge)
+	s.logicalEmit(c.MachineID, "session.items", histguard.BridgeEvent(c.SessionID, c.History, a.Offset, c.ClearFloorSeq))
 	if s.devs != nil {
 		if list, known := s.devs.Sessions(c.MachineID); known {
 			s.setSessions(c.MachineID, list)
 		}
 	}
 	s.publishSoon()
+}
+
+func (s *Service) activeLogicalState(ctx context.Context, st logicalConversationStore, machine, sid string) (histguard.ActiveLogicalState, bool) {
+	c, err := s.physicalLogicalConversation(ctx, st, machine, sid)
+	if err != nil || c == nil || c.Deleted {
+		return histguard.ActiveLogicalState{}, false
+	}
+	a, ok := c.Active()
+	if !ok || !s.physicalSameMachine(a.MachineID, machine) || a.SessionID != sid {
+		return histguard.ActiveLogicalState{}, false
+	}
+	return histguard.NewActiveLogicalState(
+		c.MachineID, c.SessionID, c.History, c.ClearFloorSeq,
+		a.MachineID, a.SessionID, a.SourceHistory, a.Offset,
+	), true
+}
+
+func (s *Service) refreshLogicalSourceHistory(st logicalConversationStore, machine, sid, hint string) {
+	s.inOrder(func() {
+		ctx, cancel := context.WithTimeout(s.runCtx(), 3*time.Second)
+		defer cancel()
+		histguard.RefreshSourceHistory(ctx, hint,
+			func(c context.Context) (histguard.ActiveLogicalState, bool) { return s.activeLogicalState(c, st, machine, sid) },
+			func(c context.Context, m, sID string) (json.RawMessage, error) {
+				return s.logicalPhysical(readOnlyPhysical(c), m, DeviceSessionItems, map[string]any{"session_id": sID, "limit": 1, "lazy_images": true})
+			},
+			st.ObserveConversationSource, s.logicalChanged,
+			func(m string, payload map[string]any) { s.logicalEmit(m, "session.items", payload) },
+		)
+	})
 }
