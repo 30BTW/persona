@@ -8640,10 +8640,39 @@ const (
 // AssistantApplicabilityModes are the values of AssistantApplicabilityMode, in order.
 var AssistantApplicabilityModes = []string{"limited", "any", "unstated"}
 
+// AssistantEntryPlaceKind: one level of the wide-to-narrow place line.
+// A value this side does not know keeps its raw string and is not Valid.
+type AssistantEntryPlaceKind string
+
+const (
+	AssistantEntryPlaceKindSystem  AssistantEntryPlaceKind = "system"
+	AssistantEntryPlaceKindSpace   AssistantEntryPlaceKind = "space"
+	AssistantEntryPlaceKindProject AssistantEntryPlaceKind = "project"
+	AssistantEntryPlaceKindTask    AssistantEntryPlaceKind = "task"
+)
+
+// AssistantEntryPlaceKinds are the values of AssistantEntryPlaceKind, in order.
+var AssistantEntryPlaceKinds = []AssistantEntryPlaceKind{AssistantEntryPlaceKindSystem, AssistantEntryPlaceKindSpace, AssistantEntryPlaceKindProject, AssistantEntryPlaceKindTask}
+
+// Valid reports whether v is one of AssistantEntryPlaceKinds.
+func (v AssistantEntryPlaceKind) Valid() bool {
+	switch v {
+	case AssistantEntryPlaceKindSystem, AssistantEntryPlaceKindSpace, AssistantEntryPlaceKindProject, AssistantEntryPlaceKindTask:
+		return true
+	}
+	return false
+}
+
+// AssistantEntryPlaceID: the stable slug or id of one place on the applicability line (a system, a space slug, a
+// project or workspace, or a task). Opaque: never parsed.
+type AssistantEntryPlaceID string
+
+// String returns the ID as it is on the wire.
+func (v AssistantEntryPlaceID) String() string { return string(v) }
+
 type AssistantEntryPlace struct {
-	// One level of the wide-to-narrow place line.
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind AssistantEntryPlaceKind `json:"kind"`
+	ID   AssistantEntryPlaceID   `json:"id"`
 	// Human-readable place name rendered with the entry.
 	Name string `json:"name,omitempty"`
 }
@@ -10339,14 +10368,46 @@ const (
 // MemoryApplicabilityModes are the values of MemoryApplicabilityMode, in order.
 var MemoryApplicabilityModes = []string{"limited", "any", "unstated"}
 
+// MemoryPlaceKind: one level of the wide-to-narrow applicability line: system (the product or platform the words were
+// said on), space (a space slug, the same vocabulary as origin_space), project (a project or workspace), task (one
+// task or session).
+// A value this side does not know keeps its raw string and is not Valid.
+type MemoryPlaceKind string
+
+const (
+	MemoryPlaceKindSystem  MemoryPlaceKind = "system"
+	MemoryPlaceKindSpace   MemoryPlaceKind = "space"
+	MemoryPlaceKindProject MemoryPlaceKind = "project"
+	MemoryPlaceKindTask    MemoryPlaceKind = "task"
+)
+
+// MemoryPlaceKinds are the values of MemoryPlaceKind, in order.
+var MemoryPlaceKinds = []MemoryPlaceKind{MemoryPlaceKindSystem, MemoryPlaceKindSpace, MemoryPlaceKindProject, MemoryPlaceKindTask}
+
+// Valid reports whether v is one of MemoryPlaceKinds.
+func (v MemoryPlaceKind) Valid() bool {
+	switch v {
+	case MemoryPlaceKindSystem, MemoryPlaceKindSpace, MemoryPlaceKindProject, MemoryPlaceKindTask:
+		return true
+	}
+	return false
+}
+
+// MemoryPlaceID: the stable slug or id of one place, which the hub compares against the conversation's facts (same
+// shape as an entry id). Opaque: never parsed.
+type MemoryPlaceID string
+
+// String returns the ID as it is on the wire.
+func (v MemoryPlaceID) String() string { return string(v) }
+
 // MemoryPlaceRef: one place on the wide-to-narrow applicability line. kind is the level: system (the product or
 // platform the words were said on), space (a space slug, the same vocabulary as origin_space), project (a project or
 // workspace), task (one task or session). id is the stable slug or id the hub compares against the conversation's
 // facts (same shape as an entry id); name is the human-readable name rendered with the entry so the line stands on
 // its own. A place and an ancestor place count as the same line when the hub checks the block.
 type MemoryPlaceRef struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind MemoryPlaceKind `json:"kind"`
+	ID   MemoryPlaceID   `json:"id"`
 	// The place's display name, written out so a rendered line never leaves a bare reference such as 'this workspace'.
 	Name string `json:"name,omitempty"`
 }

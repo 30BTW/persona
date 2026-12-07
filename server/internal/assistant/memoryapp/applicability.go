@@ -100,7 +100,7 @@ func whereOf(in *wire.MemoryWhere) (*proto.AssistantEntryWhere, bool) {
 	}{{in.Places, &out.Places}, {in.Excluded, &out.Excluded}} {
 		for _, p := range set.src {
 			kind := proto.AssistantEntryPlaceKind(p.Kind)
-			if !kind.Valid() || !entryIDPattern.MatchString(p.ID) || utf8.RuneCountInString(p.Name) > placeNameMost {
+			if !kind.Valid() || !entryIDPattern.MatchString(p.ID.String()) || utf8.RuneCountInString(p.Name) > placeNameMost {
 				return nil, false
 			}
 			*set.dst = append(*set.dst, proto.AssistantEntryPlace{Kind: kind, ID: proto.AssistantEntryPlaceID(p.ID), Name: p.Name})

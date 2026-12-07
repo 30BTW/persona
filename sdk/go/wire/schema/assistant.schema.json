@@ -613,24 +613,33 @@
       ],
       "description": "Three-way applicability value: limited names the places/actors/window; any states the dimension is unrestricted; unstated means the entry never says how far it reaches."
     },
+    "AssistantEntryPlaceKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "system",
+        "space",
+        "project",
+        "task"
+      ],
+      "description": "One level of the wide-to-narrow place line."
+    },
+    "AssistantEntryPlaceID": {
+      "type": "string",
+      "x-id": "AssistantEntryPlaceID",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "description": "The stable slug or id of one place on the applicability line (a system, a space slug, a project or workspace, or a task). Opaque: never parsed."
+    },
     "AssistantEntryPlace": {
       "type": "object",
       "properties": {
         "kind": {
-          "type": "string",
-          "enum": [
-            "system",
-            "space",
-            "project",
-            "task"
-          ],
-          "description": "One level of the wide-to-narrow place line."
+          "$ref": "#/$defs/AssistantEntryPlaceKind"
         },
         "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          "$ref": "#/$defs/AssistantEntryPlaceID"
         },
         "name": {
           "type": "string",

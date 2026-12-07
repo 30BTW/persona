@@ -64,10 +64,10 @@ func TestFleetSessionsPatchMatchesWholeLists(t *testing.T) {
 			continue
 		default:
 			p := assistantwire.FleetSessionsPatch{
-				MachineID: "box", Base: &base, Rows: map[wireids.SessionID]json.RawMessage{},
+				MachineID: "box", Base: &base, Rows: map[wireids.SessionID]assistantwire.FleetSessionRow{},
 			}
 			for _, row := range step.changes {
-				p.Rows[wireids.SessionID(row.SessionID)] = fleetPatchJSON(t, row)
+				p.Rows[wireids.SessionID(row.SessionID)] = assistantwire.FleetSessionRow(fleetPatchJSON(t, row))
 			}
 			if step.order != nil {
 				p.Order = &step.order

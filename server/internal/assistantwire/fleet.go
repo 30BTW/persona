@@ -194,10 +194,19 @@ const FleetSessionsEnvelopeBytes = len("{\"event\":\"" + EventFleetSessions + "\
 type FleetSessionsPatch struct {
 	MachineID wireids.MachineID                     `json:"machine_id"`
 	Base      *int                                  `json:"base"`
-	Rows      map[wireids.SessionID]json.RawMessage `json:"rows"`
+	Rows      map[wireids.SessionID]FleetSessionRow `json:"rows"`
 	Order     *[]wireids.SessionID                  `json:"order,omitempty"`
 	Muted     *[]string                             `json:"muted,omitempty"`
 	Spaces    *[]FleetSpace                         `json:"spaces,omitempty"`
+}
+
+// FleetSessionRow is one row of a FleetSessions list (a proto.Session) as the manager encoded it. The hub splices it
+// into the list it keeps without decoding it, so its bytes reach the apps unchanged.
+type FleetSessionRow json.RawMessage
+
+func (v FleetSessionRow) MarshalJSON() ([]byte, error) { return json.RawMessage(v).MarshalJSON() }
+func (v *FleetSessionRow) UnmarshalJSON(raw []byte) error {
+	return (*json.RawMessage)(v).UnmarshalJSON(raw)
 }
 
 // FleetSessionsResync is EventFleetSessionsResync's params.

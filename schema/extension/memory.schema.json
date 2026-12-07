@@ -59,12 +59,20 @@
       "type": "string",
       "enum": ["limited", "any", "unstated"]
     },
+    "MemoryPlaceKind": {
+      "description": "One level of the wide-to-narrow applicability line: system (the product or platform the words were said on), space (a space slug, the same vocabulary as origin_space), project (a project or workspace), task (one task or session).",
+      "type": "string", "x-enum": "closed", "enum": ["system", "space", "project", "task"]
+    },
+    "MemoryPlaceID": {
+      "description": "The stable slug or id of one place, which the hub compares against the conversation's facts (same shape as an entry id). Opaque: never parsed.",
+      "type": "string", "x-id": "MemoryPlaceID", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
     "MemoryPlaceRef": {
       "description": "One place on the wide-to-narrow applicability line. kind is the level: system (the product or platform the words were said on), space (a space slug, the same vocabulary as origin_space), project (a project or workspace), task (one task or session). id is the stable slug or id the hub compares against the conversation's facts (same shape as an entry id); name is the human-readable name rendered with the entry so the line stands on its own. A place and an ancestor place count as the same line when the hub checks the block.",
       "type": "object",
       "properties": {
-        "kind": {"type": "string", "enum": ["system", "space", "project", "task"]},
-        "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+        "kind": {"$ref": "#/$defs/MemoryPlaceKind"},
+        "id": {"$ref": "#/$defs/MemoryPlaceID"},
         "name": {"type": "string", "maxLength": 128, "description": "The place's display name, written out so a rendered line never leaves a bare reference such as 'this workspace'."}
       },
       "required": ["kind", "id"]

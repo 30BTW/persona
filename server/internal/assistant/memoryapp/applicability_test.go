@@ -81,7 +81,7 @@ func TestDecodeApplicabilityValidTriple(t *testing.T) {
 func TestValidateMalformedApplicability(t *testing.T) {
 	tooManyPlaces := make([]wire.MemoryPlaceRef, applicabilityPlacesMost+1)
 	for i := range tooManyPlaces {
-		tooManyPlaces[i] = wire.MemoryPlaceRef{Kind: "space", ID: fmt.Sprintf("qa-place-%02d", i)}
+		tooManyPlaces[i] = wire.MemoryPlaceRef{Kind: "space", ID: wire.MemoryPlaceID(fmt.Sprintf("qa-place-%02d", i))}
 	}
 	tooManyExecutors := []string{"main", "main", "leader", "worker", "background"} // five against maxItems 4
 	cases := map[string]wire.MemoryEntry{

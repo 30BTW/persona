@@ -116,7 +116,7 @@ func patchFleetSessions(msg assistantwire.FleetSessions, full []byte, last *sent
 		muted:  digestList(fields.Muted),
 		spaces: digestList(fields.Spaces),
 	}
-	p := assistantwire.FleetSessionsPatch{MachineID: msg.MachineID, Rows: make(map[wireids.SessionID]json.RawMessage)}
+	p := assistantwire.FleetSessionsPatch{MachineID: msg.MachineID, Rows: make(map[wireids.SessionID]assistantwire.FleetSessionRow)}
 	for i, row := range rows {
 		id := wireids.SessionID(msg.Sessions[i].SessionID)
 		if _, twice := next.rows[id]; twice || id == "" || !utf8.ValidString(string(id)) {
@@ -125,7 +125,7 @@ func patchFleetSessions(msg assistantwire.FleetSessions, full []byte, last *sent
 		digest := digestList(row)
 		next.rows[id], next.order[i] = digest, id
 		if last != nil && last.rows[id] != digest {
-			p.Rows[id] = json.RawMessage(row)
+			p.Rows[id] = assistantwire.FleetSessionRow(row)
 		}
 	}
 	if last == nil {
