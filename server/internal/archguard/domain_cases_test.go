@@ -1636,6 +1636,20 @@ func TestContractOtherPackageTypes(t *testing.T) {
 			},
 		},
 		{
+			name: "external versioned interface (github.com/jackc/pgx/v5.Tx) inside contract is refused on return and parameter",
+			files: adapt("import (\n\t\"github.com/jackc/pgx/v5\"\n\tpg \"github.com/jackc/pgx/v5\"\n)\n\n"+
+				"type WithTx struct{ Tx pgx.Tx }\n"+
+				"type WithAliasedTx struct{ Tx pg.Tx }\n",
+				"func Out(w fleetcount.Why) assistantwire.WithTx { return assistantwire.WithTx{} }\n"+
+					"func In(w fleetcount.Why, t assistantwire.WithTx) {}\n"+
+					"func OutAliased(w fleetcount.Why) assistantwire.WithAliasedTx { return assistantwire.WithAliasedTx{} }\n"+
+					"func InAliased(w fleetcount.Why, t assistantwire.WithAliasedTx) {}\n"),
+			want: []string{
+				"adapter-exported-result", "adapter-exported-result",
+				"adapter-exported-result", "adapter-exported-result",
+			},
+		},
+		{
 			name: "in-tree non-contract interface taking raw text is refused on return and parameter",
 			files: adapt(somelibImport+"type Env struct{ Sink somelib.RawSink }\n",
 				"func Out(w fleetcount.Why) assistantwire.Env { return assistantwire.Env{} }\n"+
