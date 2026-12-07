@@ -160,6 +160,13 @@ final class AgentFollowUpUITests: XCTestCase {
     @MainActor func testNewConversationPermissionFromAgentSettings() async throws {
         try await prepare()
         let app = launch()
+        // Agent is under Advanced since the Settings home kept ten core rows (#13536): "More Settings" with a short
+        // settings template.
+        let advanced = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["settings-advanced", "settings-more"])).firstMatch
+        reveal(advanced, in: app)
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10), "the Settings home has no Advanced row:\n\(app.debugDescription)")
+        advanced.tap()
         let agents = element(app, "settings-agents")
         reveal(agents, in: app)
         XCTAssertTrue(agents.waitForExistence(timeout: 10))
