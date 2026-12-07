@@ -315,6 +315,19 @@ nonisolated struct APIClient: Sendable {
     /// hub from before the rename.
     func extensionPath(_ rest: String) -> String { (extensionsAPI ? "/api/v1/extensions" : "/api/v1/plugins") + rest }
 
+    /// GET /api/v1/extensions/-/notification-categories (#13402): every alert category of every enabled extension,
+    /// with localized titles and the owner's switch state (`ExtensionAlertCategories`, generated PersonaWire). The
+    /// route is a kept route the hub serves while its manager is away. Nil on 404: an older hub or manager without
+    /// the route, so Settings › Notifications hides the Extension alerts section. The caller also gates on the
+    /// `extension_notify_categories` feature before calling.
+    func extensionAlertCategories() async throws -> ExtensionAlertCategories? {
+        do {
+            return try await get(extensionPath("/-/notification-categories"))
+        } catch let error as APIError where error.status == 404 {
+            return nil
+        }
+    }
+
     /// This client for one Feishu account's chats; nil: the hub's own.
     func lark(_ account: Int?) -> APIClient {
         var c = self
