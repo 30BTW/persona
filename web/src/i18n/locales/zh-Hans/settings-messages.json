@@ -16,5 +16,9 @@
   "mix_label": "在消息中显示个人 AI 助手",
   "mix_hint": "将个人 AI 助手与会话按最新消息时间混排在一起。仅影响此浏览器。",
   "coding_mix_label": "在消息中显示编码 Agent",
-  "coding_mix_hint": "将活跃的编码 Agent 与会话按最新动态混排在一起。默认关闭，仅影响此浏览器。"
+  "coding_mix_hint": "将活跃的编码 Agent 与会话按最新动态混排在一起。默认关闭，仅影响此浏览器。",
+  "collab_group": "群协作",
+  "collab_label": "开启群协作",
+  "collab_hint": "在消息页里放入由你的 Agent 组成的群。默认关闭，对整个 hub 生效。",
+  "collab_footer": "群里只有被你 @ 的成员会回答，每次一条；你随时可以暂停、接管或结束。任何要离开群的操作仍会在手机上请你确认。"
 }

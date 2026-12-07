@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+// A collaboration group in the Messages tab (#18605): which member and run each message came from, late replies
+// folded, @ relay through the messaging source's send, the owner's pause, and the "New group" seats.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CollabGroupDetail } from "../../lib/collab";
+import type { MessagingSourceProvider } from "../../lib/messaging-sources";
+import type { Session } from "../../lib/types";
+import { seatCandidates, seatMember } from "./CollabGroupModal";
+import { CollabThread, mentionsIn } from "./CollabThread";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+let calls: { method: string; url: string; body?: string }[] = [];
+
+const flush = async (n = 10) => {
+  for (let i = 0; i < n; i++) await act(async () => { await Promise.resolve(); });
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+export const groupDetail = (): CollabGroupDetail => ({
+  group: { id: "grp_1", name: "Release room", topic: "Ship 1.0", visibility: "private", default_policy: { mode: "linear" },
+    active_run_id: "run_7", epoch: 2, created_at: "2026-12-06T08:00:00Z", updated_at: "2026-12-06T08:05:00Z" },
+  members: [
+    { group_id: "grp_1", participant_id: "owner", display_name: "Owner", kind: "human", role: "owner",
+      binding: { endpoint_kind: "human_device" }, joined_at: "2026-12-06T08:00:00Z" },
+    { group_id: "grp_1", participant_id: "implementer", display_name: "Implementer · Codex", kind: "coding_agent", role: "member",
+      binding: { endpoint_kind: "coding_a2a", agent_ref: { machine: "m1", session: "s1" } }, joined_at: "2026-12-06T08:00:01Z" },
+    { group_id: "grp_1", participant_id: "reviewer", display_name: "Reviewer · Claude", kind: "persona_agent", role: "reviewer",
+      binding: { endpoint_kind: "persona_conversation", conversation_id: "c1" }, joined_at: "2026-12-06T08:00:02Z" },
+  ],
+  active_run: { id: "run_7", group_id: "grp_1", status: "running", policy: { mode: "linear" }, epoch: 2, current_round: 1,
+    causal_hops: 1, active_turn: { run_id: "run_7", epoch: 2, turn_id: "turn_9", speaker_id: "reviewer", round: 1 },
+    started_at: "2026-12-06T08:01:00Z", updated_at: "2026-12-06T08:05:00Z" },
+  runs: [],
+  budget: { group_id: "grp_1", max_group_hops: 40, used_group_hops: 1, max_group_tokens: 200000, used_group_tokens: 420,
+    max_run_tokens: 32000, used_run_tokens: 420 },
+  messages: [
+    { id: "msg_1", group_id: "grp_1", run_id: "run_7", turn_id: "turn_8", round: 1, epoch: 2, position: 1, revision: 1,
+      sender_id: "implementer", sender_name: "Implementer · Codex", sender_kind: "coding_agent", kind: "handoff",
+      text: "Drafted the store adapter. @reviewer", mentions: ["reviewer"],
+      annotations: [{ id: "ann_1", actor_id: "owner", kind: "critique", target_revision: 1, text: "Keep the rollback.", created_at: "2026-12-06T08:04:00Z" }],
+      created_at: "2026-12-06T08:03:00Z" },
+    { id: "msg_late", group_id: "grp_1", run_id: "run_6", turn_id: "turn_5", epoch: 1, position: 2, revision: 1,
+      sender_id: "implementer", sender_name: "Implementer · Codex", sender_kind: "coding_agent", kind: "statement",
+      text: "Stale output that arrived after the pause", returned_after_takeover: true, created_at: "2026-12-06T08:04:30Z" },
+  ],
+});
+
+export function collabProvider(send = vi.fn().mockResolvedValue({ message_id: "msg_sent" })): MessagingSourceProvider {
+  return {
+    source: { extension: "collab", id: "collab", name: "Collab", capabilities: ["send", "read", "pinned", "mentions", "reactions"] },
+    capabilities: {
+      canSend: true, canRead: true, isReadOnly: false, hasAccounts: false, hasPinned: true, hasMentions: true, hasAttachments: false,
+      hasAttachmentReplies: false, hasThreads: false, hasTopics: false, hasReactions: true, hasReadReceipts: false, hasChatPins: false,
+      hasProfiles: false, hasURLPreviews: false,
+    },
+    status: vi.fn(),
+    conversations: vi.fn(),
+    messages: vi.fn(),
+    send,
+    markRead: vi.fn().mockResolvedValue(undefined),
+  } as unknown as MessagingSourceProvider;
+}
+
+export function stubCollabFetch(detail: CollabGroupDetail) {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    calls.push({ method, url, body: init?.body ? String(init.body) : undefined });
+    if (method === "GET" && url.includes("/collab/groups/grp_1")) return json(detail);
+    if (method === "POST" && url.includes("/runs/run_7/pause")) return json({ run: { ...detail.active_run, status: "paused" } });
+    if (method === "POST") return json({ message: detail.messages[0], run: detail.active_run });
+    return json({});
+  }));
+}
+
+export const collabCalls = () => calls;
+
+beforeEach(() => {
+  calls = [];
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe("CollabThread", () => {
+  it("shows who and which run each message came from, folds late replies, relays @ and pauses", async () => {
+    const send = vi.fn().mockResolvedValue({ message_id: "msg_sent" });
+    stubCollabFetch(groupDetail());
+    await act(async () => { root.render(<CollabThread provider={collabProvider(send)} conversationId="grp_1" />); });
+    await flush();
+
+    expect(host.querySelector('[data-testid="collab-active-run"]')?.textContent).toContain("run_7");
+    expect(host.querySelector('[data-testid="msg-run-msg_1"]')?.textContent).toContain("run_7");
+    expect(host.querySelector('[data-testid="collab-msg-msg_1"]')?.textContent).toContain("Implementer · Codex");
+    expect(host.querySelector('[data-testid="collab-budget"]')?.textContent).toContain("1/40");
+    expect(host.textContent).toContain("Keep the rollback.");
+
+    // The late reply stays folded until opened.
+    expect(host.textContent).not.toContain("Stale output that arrived after the pause");
+    const tray = host.querySelector<HTMLButtonElement>('[data-testid="collab-quarantine-tray"] button')!;
+    await act(async () => tray.click());
+    expect(host.textContent).toContain("Stale output that arrived after the pause");
+
+    // @ chips put the member's id in the composer; the send carries it as a mention.
+    const chip = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "@reviewer")!;
+    await act(async () => chip.click());
+    const textarea = host.querySelector("textarea")!;
+    expect(textarea.value).toBe("@reviewer ");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "@reviewer check the rollback");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(send).toHaveBeenCalledWith("grp_1", expect.objectContaining({
+      text: "@reviewer check the rollback",
+      mentions: [{ user_id: "reviewer", name: "Reviewer · Claude" }],
+    }), undefined);
+
+    // Pause goes to the run's own route.
+    const pause = [...host.querySelectorAll("button")].find((b) => /Pause|暂停|一時停止/.test(b.textContent ?? ""))!;
+    await act(async () => pause.click());
+    await flush();
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/collab/groups/grp_1/runs/run_7/pause"))).toBe(true);
+  });
+
+  it("only mentions members that answer, once each", () => {
+    const d = groupDetail();
+    expect(mentionsIn("@owner @reviewer and @reviewer, @nobody, me@reviewer", d.members))
+      .toEqual([{ user_id: "reviewer", name: "Reviewer · Claude" }]);
+  });
+});
+
+describe("CollabGroupModal seats", () => {
+  const s = (machine: string, session: string, title: string) => ({ machine_id: machine, session_id: session, title }) as Session;
+
+  it("offers Persona chats first, then coding Agents, each once", () => {
+    const list = seatCandidates([s("hub", "c1", "Plans")], { mac: [s("mac", "x1", "Codex"), s("hub", "c1", "Plans")] });
+    expect(list.map((c) => [c.kind, c.session])).toEqual([["persona", "c1"], ["coding", "x1"]]);
+  });
+
+  it("binds a coding seat over A2A by machine and session, a Persona seat by conversation", () => {
+    const [persona, coding] = seatCandidates([s("hub", "c1", "Plans")], { mac: [s("mac", "x1", "Codex")] });
+    expect(seatMember({ id: "implementer", role: "member" }, coding).binding).toEqual({ endpoint_kind: "coding_a2a", agent_ref: { machine: "mac", session: "x1" } });
+    expect(seatMember({ id: "architect", role: "chair" }, persona)).toMatchObject({ participant_id: "architect", role: "chair", kind: "persona_agent",
+      binding: { endpoint_kind: "persona_conversation", conversation_id: "c1" } });
+  });
+});

@@ -16,5 +16,9 @@
   "mix_label": "Show AI assistants in Messages",
   "mix_hint": "List your personal AI assistants alongside conversations, newest message first. Only affects this browser.",
   "coding_mix_label": "Show coding Agents in Messages",
-  "coding_mix_hint": "List your active coding Agents alongside conversations, newest activity first. Off by default; only affects this browser."
+  "coding_mix_hint": "List your active coding Agents alongside conversations, newest activity first. Off by default; only affects this browser.",
+  "collab_group": "Group collaboration",
+  "collab_label": "Turn on group collaboration",
+  "collab_hint": "Puts groups of your Agents in Messages. Off by default; applies to the whole hub.",
+  "collab_footer": "In a group, only the members you @ answer, one reply each; you can pause, take over or end at any time. Anything that leaves the group still asks you on your phone."
 }

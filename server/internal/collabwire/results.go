@@ -28,3 +28,8 @@ type RelayResult struct {
 	Sent      bool `json:"sent"`
 	Duplicate bool `json:"duplicate,omitempty"`
 }
+
+// RoundtableResult answers POST /api/v1/collab/groups/{id}/roundtable: the run it opened.
+type RoundtableResult struct {
+	Run GroupRun `json:"run"`
+}

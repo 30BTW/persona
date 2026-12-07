@@ -144,3 +144,54 @@ func TestA2ATurnAnswerAndTranscriptReply(t *testing.T) {
 		t.Fatalf("reply for an unknown turn = %q", got)
 	}
 }
+
+// A roundtable started from the web: the chair's members speak in order, one turn each, through their transports.
+func TestCollabRoundtableRoute(t *testing.T) {
+	h := newTestManager(t)
+	h.store = newMemStore()
+	h.collab.pollInterval = 10 * time.Millisecond
+	t.Cleanup(h.stopCollab)
+	tok := deviceToken("phone-collab-rt", roleFull)
+	var mu sync.Mutex
+	var sentTo []string
+	h.opts.Assistant = func(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+		var tc assistantwire.ToolCall
+		_ = json.Unmarshal(raw, &tc)
+		var args map[string]any
+		_ = json.Unmarshal(tc.Arguments, &args)
+		if tc.Name == "conversation_send" {
+			mu.Lock()
+			sentTo = append(sentTo, args["id"].(string))
+			mu.Unlock()
+		}
+		return json.Marshal(proto.TextResult("{}", false))
+	}
+	mux := h.routes()
+	call(t, mux, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":true}`)
+	_, created := call(t, mux, http.MethodPost, "/api/v1/collab/groups", tok, `{"name":"RT","members":[
+		{"participant_id":"architect","display_name":"Architect","kind":"persona_agent","role":"chair","binding":{"endpoint_kind":"persona_conversation","conversation_id":"c-arch"}},
+		{"participant_id":"reviewer","display_name":"Reviewer","kind":"persona_agent","role":"reviewer","binding":{"endpoint_kind":"persona_conversation","conversation_id":"c-rev"}}]}`)
+	groupID := created["group"].(map[string]any)["id"].(string)
+	if code, out := call(t, mux, http.MethodPost, "/api/v1/collab/groups/"+groupID+"/roundtable", tok, `{"topic":""}`); code != http.StatusBadRequest {
+		t.Fatalf("empty topic: %d %v", code, out)
+	}
+	code, out := call(t, mux, http.MethodPost, "/api/v1/collab/groups/"+groupID+"/roundtable", tok, `{"topic":"Ship or wait?"}`)
+	if code != http.StatusOK {
+		t.Fatalf("roundtable: %d %v", code, out)
+	}
+	if mode := out["run"].(map[string]any)["policy"].(map[string]any)["mode"]; mode != "roundtable" {
+		t.Fatalf("run mode = %v", mode)
+	}
+	eventually(t, 5*time.Second, "the first speaker's turn", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(sentTo) == 1
+	})
+	if code, _ := call(t, mux, http.MethodPost, "/api/v1/collab/groups/"+groupID+"/roundtable", tok, `{"topic":"again"}`); code != http.StatusConflict {
+		t.Fatalf("a second roundtable while one runs: %d, want 409", code)
+	}
+	if code, out := call(t, mux, http.MethodPost, "/api/v1/collab/groups/"+groupID+"/takeover", tok, ``); code != http.StatusOK {
+		t.Fatalf("takeover: %d %v", code, out)
+	}
+	h.collab.executor.Wait()
+}

@@ -813,6 +813,7 @@ bots.feishu.handoff  POST /api/v1/bots/feishu/handoffs
 -                    POST /api/v1/collab/groups
 -                    POST /api/v1/collab/groups/{id}/members
 -                    POST /api/v1/collab/groups/{id}/messages/{msg}/relay
+-                    POST /api/v1/collab/groups/{id}/roundtable
 -                    POST /api/v1/collab/groups/{id}/runs/{run}/pause
 -                    POST /api/v1/collab/groups/{id}/runs/{run}/stop
 -                    POST /api/v1/collab/groups/{id}/takeover
