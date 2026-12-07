@@ -187,11 +187,9 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 				b.WriteString(s.recapActionLines(ctx, d.ID, &rc))
 			}
 		}
-		// A meeting's photos, their words (photos.md): after the minutes' action items, before the transcript.
+		// A meeting's photos (photos.md) and shared artifacts (artifacts.md): after the minutes' action items, before the transcript.
 		if a.Kind == kb.KindRecording {
-			if photos := e.PhotosMarkdown(d.ID); photos != "" {
-				fmt.Fprintf(&b, "\nphotos.md:\n%s", photos)
-			}
+			b.WriteString(e.RecordingMediaMarkdown(d.ID))
 		}
 		if a.Kind == kb.KindMeeting || a.Kind == kb.KindEvent {
 			b.WriteString(s.recordingsAt(ctx, e, a.Kind, d.ID))
