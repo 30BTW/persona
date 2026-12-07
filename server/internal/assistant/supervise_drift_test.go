@@ -3,10 +3,12 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -725,7 +727,10 @@ func TestDriftCheckCircuitProbeNoLeakAndBudgetCancelExempt(t *testing.T) {
 		var serverHits atomic.Int32
 		done := make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			serverHits.Add(1)
+			// Count only the drift check's calls: a Persona node on the machine probes this port too (GET /, persona-ports).
+			if body, _ := io.ReadAll(r.Body); bytes.Contains(body, []byte("slow ")) {
+				serverHits.Add(1)
+			}
 			select {
 			case <-r.Context().Done():
 			case <-done:
