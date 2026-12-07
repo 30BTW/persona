@@ -273,7 +273,15 @@ func TestDistBudget(t *testing.T) {
 	// 431,991 B with Go 1.27.4 on the releasecheck generation path (pristine origin/main measures 431,581 B with the
 	// same toolchain, so the hardening adds 410 packed bytes on this merged base). Raise the budget to the measured
 	// union size rather than weakening the gate.
-	const budget = 431_991
+	// PR #25402 (issue #25370, commit 2d435a8dec: reclaim closed runtime launch leases on continuation) reports
+	// `closed: true` on Antigravity session.items for irreversibly closed sessions and flushes runtime-sdk
+	// session.close list updates with schedulePush(0); the only integrations/ change between the #25258 budget raise
+	// and the v0.11.0-beta.4 source 0fec159ed0. The generated set measures 432,022 B with the module-pinned
+	// Go 1.27.1 on both the macOS CLI/Web release runner (run 47868293557, job 146805189808:
+	// "generated runtime packages are 432022 bytes, over the budget of 431991") and a Linux host at origin/main
+	// 23ecf0c892 (the five later commits do not touch integrations/). Raise the budget by the measured 31 B rather
+	// than weakening the gate (#25523).
+	const budget = 432_022
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
