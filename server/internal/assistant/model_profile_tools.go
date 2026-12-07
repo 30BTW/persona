@@ -7,9 +7,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -71,12 +73,23 @@ func (s *Service) toolModelProfile(ctx context.Context, machine, self, name stri
 		return "", err
 	}
 	var result any = v
-	if name == "model_profile_get" {
+	switch name {
+	case "model_profiles_list":
+		if profiles := s.modelProfileToolViews(ctx, machine, v.Profiles); profiles != nil {
+			result = struct {
+				models.ModelProfilesView
+				Profiles []modelProfileToolView `json:"profiles"`
+			}{v, profiles}
+		}
+	case "model_profile_get":
 		i := slices.IndexFunc(v.Profiles, func(p models.ModelProfileView) bool { return p.ID == a.ID })
 		if i < 0 {
 			return "", models.ErrModelProfileNotFound
 		}
 		result = v.Profiles[i]
+		if profiles := s.modelProfileToolViews(ctx, machine, v.Profiles[i:i+1]); profiles != nil {
+			result = profiles[0]
+		}
 	}
 	raw, err := json.Marshal(result)
 	if execution != nil {
@@ -86,6 +99,62 @@ func (s *Service) toolModelProfile(ctx context.Context, machine, self, name stri
 		return s.finishOwnerBuiltin(ctx, *execution, string(raw), err)
 	}
 	return string(raw), err
+}
+
+// Only the planning tools add warnings to the shared profile view.
+type modelProfileToolView struct {
+	models.ModelProfileView
+	QuotaWarnings map[string][]modelProfileQuotaWarning `json:"quota_warnings,omitempty"`
+}
+
+type modelProfileQuotaWarning struct {
+	Launcher   string  `json:"launcher"`
+	Model      string  `json:"model,omitempty"`
+	Percent    float64 `json:"percent"`
+	RecoversAt string  `json:"recovers_at,omitempty"`
+}
+
+func (s *Service) modelProfileToolViews(ctx context.Context, machine string, profiles []models.ModelProfileView) []modelProfileToolView {
+	if !slices.ContainsFunc(profiles, func(p models.ModelProfileView) bool { return len(p.Tiers) > 0 }) {
+		return nil
+	}
+	ctx = devices.WithCachedUsage(ctx)
+	m := s.models()
+	// An empty usage snapshot still leaves the in-memory gateway inventory and capacity available.
+	accounts := m.UsageAccounts(ctx)
+	ctx = withRequestDeviceMemo(ctx)
+	if machine == "" {
+		machine = s.settings(ctx).MachineID // also used by ModelProfileCandidates
+	}
+	now := time.Now().UTC()
+	// Keep the original JSON field order when there are no warnings.
+	var views []modelProfileToolView
+	for i, p := range profiles {
+		for name, tier := range p.Tiers {
+			policy := tier.Policy()
+			for _, candidate := range tier.List() {
+				h := m.CandidateHeadroomAtFor(ctx, accounts, machine, candidate.Launcher, candidate.Model, now, policy)
+				if !h.Known || h.Stale || h.H > 0 {
+					continue
+				}
+				warning := modelProfileQuotaWarning{Launcher: candidate.Launcher, Model: candidate.Model, Percent: h.Percent}
+				if h.RecoversAt != nil && h.RecoversAt.After(now) {
+					warning.RecoversAt = h.RecoversAt.UTC().Format(time.RFC3339Nano)
+				}
+				if views == nil {
+					views = make([]modelProfileToolView, len(profiles))
+					for j, profile := range profiles {
+						views[j].ModelProfileView = profile
+					}
+				}
+				if views[i].QuotaWarnings == nil {
+					views[i].QuotaWarnings = make(map[string][]modelProfileQuotaWarning)
+				}
+				views[i].QuotaWarnings[name] = append(views[i].QuotaWarnings[name], warning)
+			}
+		}
+	}
+	return views
 }
 
 // An exact batch grant and a standalone phone card both approve the same proposal.

@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -26,6 +27,59 @@ func poolAccount(provider, name string, stale bool, wins ...proto.UsageWindow) p
 	a := localAccount(provider, name, stale, wins...)
 	a.Sources = []string{"Relay"}
 	return a
+}
+
+func TestCachedUsageReadsKeepOneSnapshotWithoutPolling(t *testing.T) {
+	d := newTestDevices(t)
+	now := time.Now()
+	cooldown := now.Add(time.Hour)
+	d.usageGW.setConfig(UsageConfig{Sources: []UsageSourceConfig{{ID: "pool", Name: "Pool", Type: "relay"}}})
+	d.usageGW.mu.Lock()
+	d.usageGW.state["pool"] = &gatewayState{okAt: now, inventory: []proto.GatewayAccount{
+		gwAccount("claude", "cooldown", false, &cooldown, false),
+	}}
+	d.usageGW.mu.Unlock()
+	asked := usageMac(t, d, "seat", proto.UsageSnapshot{
+		Enabled: true,
+		Accounts: []proto.UsageNodeAccount{{UsageAccount: localAccount("codex", "Seat", false,
+			uw("5h", 300, 100, now.Add(time.Hour)))}},
+	}, nil)
+	checkCacheMiss := func(name string) {
+		t.Helper()
+		ctx := WithCachedUsage(t.Context())
+		if got := d.UsageAccounts(ctx); len(got) != 0 {
+			t.Errorf("%s cache returned usage accounts: %+v", name, got)
+		}
+		snap := d.CapacitySnapshot(ctx)
+		if len(snap.Providers) != 1 {
+			t.Fatalf("%s cache should leave only the gateway's capacity: %+v", name, snap.Providers)
+		}
+		if p, ok := snap.Provider("claude"); !ok || !p.Saturated() || p.EarliestRecovery == nil || !p.EarliestRecovery.Equal(cooldown) {
+			t.Errorf("%s cache lost the exhausted gateway's capacity: %+v", name, p)
+		}
+	}
+	checkCacheMiss("cold")
+	if got := asked(); len(got) != 0 {
+		t.Fatalf("cold cache called the node: %v", got)
+	}
+	if got := d.UsageAccounts(t.Context()); len(got) != 1 {
+		t.Fatalf("ordinary usage read did not populate the cache: %+v", got)
+	}
+	cached := WithCachedUsage(t.Context())
+	if got := d.UsageAccounts(cached); len(got) != 1 || got[0].Provider != "codex" {
+		t.Fatalf("warm cache: %+v", got)
+	}
+	// Simulate invalidation after the request captured its snapshot.
+	d.usageWin.mu.Lock()
+	d.usageWin.at = now.Add(-usageHubFresh)
+	d.usageWin.mu.Unlock()
+	checkCacheMiss("expired")
+	if p, ok := d.CapacitySnapshot(cached).Provider("codex"); !ok || !p.Saturated() {
+		t.Fatalf("capacity fallback did not use the request's original snapshot: %+v", p)
+	}
+	if got := asked(); !slices.Equal(got, []string{"usage.windows"}) {
+		t.Fatalf("node calls: %v, want only the ordinary usage read", got)
+	}
 }
 
 // The builder counts gateway accounts from the inventory with their schedulable/cooldown/disabled state, takes the

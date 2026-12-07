@@ -144,6 +144,15 @@ To try a profile before switching to it, copy the active profile, add ordered ca
 
 When a candidate's quota cannot be read or all matching accounts are stale, `headroom.known` is `false` (and `headroom.stale` is `true` when accounts were present but out of date); unknown headroom is never reported as full. `recovers_at` is included only when `known` is `true` and headroom is at or below zero. `stats.minutes_p50` and `stats.first_pass` are present exactly when `stats.n > 0`, so a measured 0 is still sent. Headroom is read for the hub's own machine. An unknown profile ID returns 404.
 
+Before planning a task, a supervisor can see `quota_warnings` on a profile returned by `model_profiles_list` or
+`model_profile_get`. The tools use the same cached usage windows for the calling computer, defaulting to the
+assistant's configured computer. Warnings are grouped by tier. Each names the launcher, the model if configured,
+and the candidate's remaining headroom as `percent` under the tier's policy. The tools warn when a candidate has
+known zero headroom under that policy and include a future `recovers_at` in UTC when available. An empty or
+expired usage cache does not poll the nodes or produce local subscription warnings. For gateway launchers,
+the tools can still report exhaustion from the in-memory pool inventory or provider capacity. They omit
+`quota_warnings` when no candidate has a warning. The warnings are advisory and do not block dispatch.
+
 **Aliases** are older names a tier still answers to. When a profile is read, the two tiers Persona seeded under strength names are renamed by the kind of work: `strong` becomes `core` and `standard` becomes `dev`, with the old name kept as an alias and nothing else changed; the next save stores it. A tier you made yourself keeps its name, as does a seeded one whose new name is already taken. So a stored plan task, a start-defaults preset or an older client naming `strong` or `standard` resolves to the same launcher and model as before. Within a profile an alias is a valid tier name that is neither another tier's name nor another tier's alias. Renaming a tier yourself does not add an alias; list the old name in `aliases` if anything still names it. History entries keep the names they were written with.
 
 A PUT from an older client sends a tier without `candidates`: its flat fields replace the first candidate, and the other candidates, aliases and an existing `candidate_policy` stay as they were. Omission preserves the stored policy, including through the older flat-shape rename below; a body that explicitly sends `candidate_policy: ""` or `"pace"` resets it to the canonical default, and `"ordered"` opts in. A body with `candidates` (or `aliases`) states them itself, and an empty list clears them; when it sends both, the flat fields follow the first candidate. A client that knows `candidates` sends a one-item `candidates` list when it cuts a tier down to one candidate, so the hub does not mistake it for an older client's flat shape and keep the removed ones. Twelve tiers of six candidates fit well within the 64 KB body limit.

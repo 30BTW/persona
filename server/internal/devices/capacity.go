@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -132,13 +133,41 @@ func exhaustedPlanReset(a proto.UsageAccount, now time.Time) *time.Time {
 	return out
 }
 
+type cachedUsageKey struct{}
+
+type cachedUsageRead struct {
+	once     sync.Once
+	accounts []proto.UsageAccount
+}
+
+// WithCachedUsage makes UsageAccounts and CapacitySnapshot share one fresh usage-window snapshot for the request.
+// An empty, expired or invalidated cache yields no usage windows, without polling or waiting for a refresh.
+func WithCachedUsage(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cachedUsageKey{}, &cachedUsageRead{})
+}
+
+func (d *Devices) usageAccounts(ctx context.Context, now time.Time) []proto.UsageAccount {
+	read, _ := ctx.Value(cachedUsageKey{}).(*cachedUsageRead)
+	if read == nil {
+		return d.usageWin.poll(ctx, d.usageSources(), now)
+	}
+	read.once.Do(func() {
+		d.usageWin.mu.Lock()
+		defer d.usageWin.mu.Unlock()
+		if !d.usageWin.at.IsZero() && now.Sub(d.usageWin.at) < usageHubFresh {
+			read.accounts = d.usageWin.merged
+		}
+	})
+	return read.accounts
+}
+
 // CapacitySnapshot is the scheduler's account-pool view, built from the gateways' inventory and the merged usage
 // windows. The windows come through usageWin.poll's own short, single-flight cache, so this does not hammer the
 // machines; it never causes an upstream gateway read (the background poll in usagegateways.go owns those).
 func (d *Devices) CapacitySnapshot(ctx context.Context) proto.CapacitySnapshot {
 	now := time.Now()
 	inventory := d.usageGW.gatewayAccounts()
-	accounts := d.usageWin.poll(ctx, d.usageSources(), now)
+	accounts := d.usageAccounts(ctx, now)
 	return buildCapacitySnapshot(inventory, accounts, now)
 }
 
@@ -147,6 +176,6 @@ func (d *Devices) CapacitySnapshot(ctx context.Context) proto.CapacitySnapshot {
 // through usageWin.poll's short single-flight cache and never causes an upstream gateway read. The caller owns the
 // slice; its rows' Windows are shared and must not be written into.
 func (d *Devices) UsageAccounts(ctx context.Context) []proto.UsageAccount {
-	accounts := d.usageWin.poll(ctx, d.usageSources(), time.Now())
+	accounts := d.usageAccounts(ctx, time.Now())
 	return append([]proto.UsageAccount(nil), accounts...)
 }
