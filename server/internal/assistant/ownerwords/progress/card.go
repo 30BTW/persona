@@ -388,7 +388,7 @@ func (p *Progress) view(ctx context.Context, r *run, n *cardNote) (wire.View, ma
 	if r != nil {
 		n.Title = head
 	}
-	v := wire.View{Title: head, Sections: b.sections, Counts: b.counts, NeedsLook: fresh(b.rows, n.Looked)}
+	v := wire.View{Title: head, Sections: b.sections, Counts: b.counts, EntryCount: min(b.entry, 999), NeedsLook: fresh(b.rows, n.Looked)}
 	if len(b.pages) > 0 {
 		v.Pages = b.pages
 	}
@@ -407,6 +407,7 @@ type builder struct {
 	fallback []string
 	offered  map[string]offer
 	counts   []wire.ViewCount
+	entry    int      // what waits for the owner's own hand: the card's entry_count (#25535)
 	rows     []string // the counted rows, by key (mark)
 }
 
@@ -464,9 +465,11 @@ func (b *builder) again(rows []wire.Component) []wire.Component {
 }
 
 // look is how a section of the card is drawn and counted (#23000): its title, its icon in its named color (the same color
-// as its count), its page of more rows, and its count's short label ("" for a section the card does not count).
+// as its count), its page of more rows, its count's short label ("" for a section the card does not count), and whether
+// its count is part of the card's entry_count, what only this card lists for the owner's own hand (#25535).
 type look struct {
 	title, icon, color, page, count string
+	entry                           bool
 }
 
 // The card's sections, in the order drawn: blue is the owner's call (Needs you is blue on every client), orange what got
@@ -474,10 +477,10 @@ type look struct {
 // it asks nothing of the owner, and the main chat's chips count it by another rule (#23240).
 var (
 	lookDecide     = look{title: "progress_section_decide", icon: "bell", color: "blue", page: "more_decide", count: "progress_count_decide"}
-	lookUnanswered = look{title: "progress_section_unanswered", icon: "chat", color: "orange", page: "more_unanswered", count: "progress_count_unanswered"}
+	lookUnanswered = look{title: "progress_section_unanswered", icon: "chat", color: "orange", page: "more_unanswered", count: "progress_count_unanswered", entry: true}
 	lookDone       = look{title: "progress_section_done", icon: "check", color: "green", page: "more_done", count: "progress_count_done"}
 	lookWorking    = look{title: "progress_section_working", icon: "clock", color: "gray", page: "more_working"}
-	lookConfirm    = look{title: "progress_section_confirm", icon: "tag", color: "purple", count: "progress_count_confirm"}
+	lookConfirm    = look{title: "progress_section_confirm", icon: "tag", color: "purple", count: "progress_count_confirm", entry: true}
 )
 
 // section is a section of the card in its look, its icon and title before items.
@@ -490,6 +493,9 @@ func (b *builder) section(key string, lk look, items []wire.Component) wire.Sect
 func (b *builder) count(lk look, n int) {
 	if lk.count != "" && n > 0 {
 		b.counts = append(b.counts, wire.ViewCount{Label: tr(b.l, lk.count), Count: n, Color: lk.color})
+		if lk.entry {
+			b.entry += n
+		}
 	}
 }
 

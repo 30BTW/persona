@@ -41,6 +41,10 @@ func TestTheCardInEachLanguage(t *testing.T) {
 			if !slices.Equal(v.Counts, counts) {
 				t.Errorf("counts %+v, want %+v", v.Counts, counts)
 			}
+			// the Summary entry's number (#25535): what only this card lists for the owner's own hand, 1 no reply + 3 to sort
+			if v.EntryCount != 4 {
+				t.Errorf("entry_count %d, want 4", v.EntryCount)
+			}
 			if keys := sectionKeys(v); !slices.Equal(keys, []string{"status", "decide", "unanswered", "done_for_review", "working", "confirm"}) || !v.NeedsLook {
 				t.Fatalf("sections %v, needs_look %v", keys, v.NeedsLook)
 			}
@@ -89,6 +93,9 @@ func TestTheCardInEachLanguage(t *testing.T) {
 			var back wire.View
 			if err := json.Unmarshal(raw, &back); err != nil || !slices.Equal(back.Counts, v.Counts) {
 				t.Errorf("the counts did not come back from the wire: %+v %v", back.Counts, err)
+			}
+			if back.EntryCount != v.EntryCount {
+				t.Errorf("entry_count did not come back from the wire: %d, want %d", back.EntryCount, v.EntryCount)
 			}
 			pretty, _ := json.MarshalIndent(v, "", "  ")
 			path := filepath.Join("testdata", "cards", "progress_card."+string(lang)+".golden")

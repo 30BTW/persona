@@ -360,7 +360,9 @@ reads supervision's conclusions (`todo_get`) and does not review acceptance agai
   answer, green done, gray in progress, purple to sort), and the card carries its counts (`View.counts`, #23000): Your
   call (by task), No reply, Done and To sort, each with its section's color and only when not zero, in the owner's
   language. In progress is not counted: it asks nothing of the owner, and the main chat's chips count it with the
-  To-dos list's rule (#23240).
+  To-dos list's rule (#23240). The card's one entry number (`View.entry_count`, #25535) is what only it lists for the
+  owner's own hand, No reply plus To sort: the main chat's Summary capsule shows it (Your call is counted under Needs
+  you already, Done under the finished entries).
 - **Whether it still needs the owner's look** (`View.needs_look`, #23246) is the hub's, one answer on every device: true
   while a counted row (Your call, No reply, Done, To sort) is on the card that was not on it when an app of theirs last
   opened it, false once one does or when no counted row is left. A row is known by its section, words and link (a row

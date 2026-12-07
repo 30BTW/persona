@@ -3733,6 +3733,14 @@ data class ExtensionView(
      */
     val counts: List<ExtensionViewCount>? = null,
     /**
+     * The one number of an assistant card that a client folding it into an entry (the main chat's Summary capsule,
+     * #25535) shows on that entry: what on the card waits for the owner's own hand, counted by the hub (the progress
+     * card: its replies nobody answered plus its lines still to sort; its decisions are counted under Needs you
+     * already). Clients draw it as given and never pick it out of counts. Absent for none, and from a hub before it:
+     * the entry then shows no number. The card's root only.
+     */
+    @SerialName("entry_count") val entryCount: Int? = null,
+    /**
      * An assistant card still needs the owner's look (#23246): the hub sets it while the card shows something for the
      * owner that no app of theirs has opened the card since, and clears it once one does (the card's action `opened`)
      * or nothing is left for them on it, so every device shows the same. Clients only read it. Absent for false. The

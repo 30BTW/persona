@@ -697,6 +697,17 @@ column or capability.
 | New client, older manager | No card carries `needs_look`, and an older manager answers `opened` with `400` (not an action the card offers): the client shows nothing as new and ignores that answer. |
 | Older client, new manager | The older client ignores the field and never sends `opened`: the card stays marked for the other devices until one of them opens it or nothing is left on it. |
 
+`entry_count` (#25535) is a new optional field of the card itself (`View.entry_count`, on the card's root only): the one
+number a client that folds the card into an entry shows on it, counted by the hub (the progress card's replies nobody
+answered plus its lines still to sort). It travels inside the stored card like `counts`; no new route, column or
+capability.
+
+| Pair | What happens |
+| --- | --- |
+| New client, new manager | The main chat's Summary entry shows the hub's number. |
+| New client, older manager | No card carries `entry_count`: the entry shows no number, only its mark (and "new" from `needs_look` where the manager has it). |
+| Older client, new manager | The older client ignores the field and keeps drawing the card as it did (pinned, with its counts). |
+
 ### A reply's language (#21695)
 
 `text_lang` is a new optional field of assistant text items. The node reads it off the reply on every path that hands

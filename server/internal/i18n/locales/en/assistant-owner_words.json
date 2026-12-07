@@ -13,7 +13,7 @@
   "progress_reading": "Reading {count} tasks…",
   "progress_updated": "Updated {time}",
   "progress_failed": "This summary stopped early; ask again later.",
-  "progress_nothing_new": "Nothing new since the last summary.",
+  "progress_nothing_new": "No new progress.",
   "progress_not_read": "{count} not read yet, next time",
   "progress_more": "{count} more",
   "progress_options": "Options: {options}",

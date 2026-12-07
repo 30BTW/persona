@@ -13,7 +13,7 @@
   "progress_reading": "{count} 件のタスクを読んでいます…",
   "progress_updated": "{time} に更新",
   "progress_failed": "このまとめは途中で止まりました。後でもう一度尋ねてください。",
-  "progress_nothing_new": "前回のまとめ以降、新しいことはありません。",
+  "progress_nothing_new": "新しい進展はありません。",
   "progress_not_read": "{count} 件は未読、次回に",
   "progress_more": "ほか {count} 件",
   "progress_options": "選択肢：{options}",

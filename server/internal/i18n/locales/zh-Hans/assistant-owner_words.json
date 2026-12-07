@@ -13,7 +13,7 @@
   "progress_reading": "正在读 {count} 件任务…",
   "progress_updated": "{time} 更新",
   "progress_failed": "这次汇总提前停了，稍后再问一次。",
-  "progress_nothing_new": "上次汇总以来没有新情况。",
+  "progress_nothing_new": "没有新进展。",
   "progress_not_read": "{count} 件还没读，下次继续",
   "progress_more": "还有 {count} 条",
   "progress_options": "选项：{options}",
