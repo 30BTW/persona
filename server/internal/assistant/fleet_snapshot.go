@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"time"
@@ -8,6 +9,34 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// seedFleetSessionViews seeds the cache from durable metadata before the first complete snapshot.
+func (s *Service) seedFleetSessionViews(ctx context.Context) {
+	if !s.fleetOn() {
+		return
+	}
+	r := &s.fleet.rep
+	r.mu.RLock()
+	ready := r.got || r.seedComplete
+	r.mu.RUnlock()
+	if ready {
+		return
+	}
+	cfg := s.settings(ctx)
+	views, view, _, partial := s.seedBookSessionViews(ctx, cfg)
+	if cfg.Main != "" {
+		view(cfg.Main, cfg.mainRouteMachine()).Title = mainTitle
+	}
+	seeded := make(map[string]SessionView, len(views))
+	for id, v := range views {
+		seeded[id] = *v
+	}
+	r.mu.Lock()
+	if !r.got && !r.seedComplete {
+		r.sessions, r.seedComplete = seeded, !partial
+	}
+	r.mu.Unlock()
+}
 
 // fleetKeepSnapshot updates Fleet's cache during publication and returns its follow-up work.
 func (s *Service) fleetKeepSnapshot(snap Snapshot) func() {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -115,7 +115,7 @@ func workOf(l i18n.Lang, sess proto.Session, reported *proto.WorkState, asking m
 	}
 	ix, asks := asking[sess.SessionID]
 	if asks && ix.ToolName != assistantwire.WorkCardTool { // the agent asks itself: that is what it waits for
-		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: interactionLine(l, ix)}
+		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: fleetview.InteractionWorkLine(l, ix)}
 	}
 	if sess.Status == proto.StatusBlocked && !asks {
 		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: i18n.T(l, "hub-agents_link.screen")}
@@ -189,43 +189,6 @@ func managerWaits(w *proto.WorkState) bool {
 		return false
 	}
 	return !w.WakeAt.IsZero() || w.On == proto.WaitExternal && w.Wait == "" && w.Agent == nil
-}
-
-// interactionLineMost is how many runes of a pending interaction's work line are kept (the ellipsis after them).
-const interactionLineMost = 60
-
-// interactionLine is what a pending interaction waits for, in a line, in l.
-func interactionLine(l i18n.Lang, ix proto.Interaction) string {
-	switch ix.Kind {
-	case proto.IxQuestion:
-		if len(ix.Questions) > 1 { // the count after the first question is kept whole; the question is what gets cut
-			more := func(q string) string {
-				return i18n.T(l, "hub-agents_link.more_questions", i18n.Args{"question": q, "count": len(ix.Questions) - 1})
-			}
-			q := oneLine(ix.Questions[0].Question)
-			if q == "" {
-				q = i18n.T(l, "hub-agents_link.question")
-			}
-			return more(clip(q, max(interactionLineMost-utf8.RuneCountInString(more("")), 1)))
-		}
-		if len(ix.Questions) > 0 {
-			return clip(oneLine(ix.Questions[0].Question), interactionLineMost)
-		}
-		return i18n.T(l, "hub-agents_link.question")
-	case proto.IxPlan:
-		if p := planTitle(ix.Plan); p != "" { // which plan: two agents' plans read apart
-			return clip(oneLine(i18n.T(l, "hub-agents_link.plan_for", i18n.Args{"plan": p})), interactionLineMost)
-		}
-		return i18n.T(l, "hub-agents_link.plan")
-	case proto.IxPermission:
-		if ix.Summary != "" {
-			return clip(oneLine(i18n.T(l, "hub-agents_link.permission_for", i18n.Args{"summary": ix.Summary})), interactionLineMost)
-		}
-		return i18n.T(l, "hub-agents_link.permission")
-	case proto.IxElicitation:
-		return i18n.T(l, "hub-agents_link.elicitation")
-	}
-	return i18n.T(l, "hub-agents_link.screen")
 }
 
 // decorateAwaits says whether sess (decorated, its work on it) stopped on a question to the user nobody answered yet

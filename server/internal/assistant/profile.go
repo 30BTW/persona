@@ -1491,6 +1491,7 @@ func (s *Service) viewMachineConversations(ctx context.Context, d Device) []prot
 		// Select the headless conversations before copying, decorating or serializing the inventory: coding
 		// sessions can outnumber them by thousands.
 		if m, found := s.fleetMachine(d.ID); found {
+			s.seedFleetSessionViews(ctx)
 			return s.decorateInventory(m.ID, s.assistantSessions(ctx, m), false)
 		}
 		return nil

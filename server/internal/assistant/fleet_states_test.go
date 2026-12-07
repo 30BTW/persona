@@ -501,6 +501,22 @@ func TestSnapshotPartsTheFleetReads(t *testing.T) {
 	}
 }
 
+func TestFleetKeepSnapshotPartialDoesNotSkipSeed(t *testing.T) {
+	ctx, ft := t.Context(), newFleetTest(t)
+	if err := ft.st.PutSetting(ctx, originsKey, map[string]*convOrigin{"conv-1": {MachineID: "mac", Origin: OriginUser}}); err != nil {
+		t.Fatal(err)
+	}
+	s := ft.s
+	s.fleetKeepSnapshot(Snapshot{Partial: true, Sessions: []SessionView{{MachineID: "mac", SessionID: "provisional"}}})
+	if s.fleet.rep.got || s.fleet.rep.sessions["provisional"].SessionID == "" {
+		t.Fatal("the initial partial snapshot did not stay provisional")
+	}
+	s.viewMachineConversations(ctx, Device{ID: "mac"})
+	if got := s.fleet.rep.sessions["conv-1"]; got.Origin != OriginUser || !s.fleet.rep.seedComplete {
+		t.Fatalf("seed after partial snapshot: complete=%t view=%+v", s.fleet.rep.seedComplete, got)
+	}
+}
+
 // The node's word on a failed turn comes first (a Codex turn's error is no words of its answer, #2185), and only
 // while the agent has stopped.
 func TestTurnErrorFromNode(t *testing.T) {

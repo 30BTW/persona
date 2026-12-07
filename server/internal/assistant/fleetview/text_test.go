@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -320,5 +321,61 @@ func TestWorkAgentFirstDialogAttentionLocalized(t *testing.T) {
 				t.Fatalf("LocalizeSession(%s) = %q, want %q", lang, s.AttentionReason, want)
 			}
 		})
+	}
+}
+
+// The work line of an agent waiting on the user reads in the language asked for, Chinese when none was said.
+func TestInteractionLineLanguages(t *testing.T) {
+	plan := proto.Interaction{Kind: proto.IxPlan}
+	perm := proto.Interaction{Kind: proto.IxPermission, Summary: "Bash: go test"}
+	for _, c := range []struct {
+		l    i18n.Lang
+		ix   proto.Interaction
+		want string
+	}{
+		{"", plan, "计划等你审批"},
+		{i18n.ZhHans, perm, "需要你授权：Bash: go test"},
+		{i18n.En, plan, "Plan awaiting approval"},
+		{i18n.En, perm, "Needs your permission: Bash: go test"},
+		{i18n.Ja, proto.Interaction{}, "ターミナルで対応が必要です"},
+	} {
+		if got := InteractionWorkLine(c.l, c.ix); got != c.want {
+			t.Errorf("%q %s: %q, want %q", c.l, c.ix.Kind, got, c.want)
+		}
+	}
+}
+
+// A plan's work line says what the plan is, and a card of several questions says more follow (#4331): the user tells
+// one agent's plan from another's and knows a question is not the only one before opening the card.
+func TestInteractionLineSaysWhatIsAsked(t *testing.T) {
+	plan := proto.Interaction{Kind: proto.IxPlan, Plan: "# Move the cache to Postgres\n\n1. add a table"}
+	long := strings.Repeat("问", 80)
+	two := proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{{Question: "部署到哪？"}, {Question: "要回滚吗？"}}}
+	three := proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{{Question: long}, {Question: "b"}, {Question: "c"}}}
+	for _, c := range []struct {
+		l    i18n.Lang
+		ix   proto.Interaction
+		want string
+	}{
+		{i18n.ZhHans, plan, "计划等你审批：Move the cache to Postgres"},
+		{i18n.En, plan, "Plan awaiting approval: Move the cache to Postgres"},
+		{i18n.ZhHans, two, "部署到哪？（还有 1 个问题）"},
+		{i18n.En, two, "部署到哪？ (1 more question)"},
+		{i18n.Ja, two, "部署到哪？（ほかに1問）"},
+		{i18n.En, proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{{Question: " "}, {Question: "b"}, {Question: "c"}}}, "Has a question (2 more questions)"},
+		{i18n.ZhHans, proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{{Question: "部署到哪？"}}}, "部署到哪？"},
+		{i18n.ZhHans, proto.Interaction{Kind: proto.IxPlan, Plan: " \n#\n"}, "计划等你审批"},
+		// The plan's first line without its Markdown marks (#4387).
+		{i18n.ZhHans, proto.Interaction{Kind: proto.IxPlan, Plan: "- [ ] **第一步**：改 `cache.go`\n- [ ] 第二步"}, "计划等你审批：第一步：改 cache.go"},
+	} {
+		if got := InteractionWorkLine(c.l, c.ix); got != c.want {
+			t.Errorf("%q %s: %q, want %q", c.l, c.ix.Kind, got, c.want)
+		}
+	}
+	// A long first question is what gets cut, never the count after it; the line is 60 runes and an ellipsis, as
+	// every other work line.
+	got := InteractionWorkLine(i18n.ZhHans, three)
+	if !strings.HasSuffix(got, "…（还有 2 个问题）") || utf8.RuneCountInString(got) != 61 {
+		t.Errorf("long question: %q (%d runes)", got, utf8.RuneCountInString(got))
 	}
 }
