@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // Client makes the app's REST calls with a tenant access token it keeps fresh.
@@ -139,6 +140,8 @@ type MeetingClient = interface {
 type MeetingHost interface {
 	BotClient() (client MeetingClient, ownerOpenID, ownerChatID, botOpenID string, ok bool)
 	MeetingsEnabled() bool
+	Capture() recordingwire.Capture
+	MeetingPreferences(ctx context.Context) (transcription, attendance string)
 	RunContext() context.Context
 	Logf(format string, args ...any)
 	UserLang() i18n.Lang

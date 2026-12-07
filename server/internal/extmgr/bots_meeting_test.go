@@ -536,3 +536,29 @@ func TestBotMeetingConfigureEndpoint(t *testing.T) {
 		}
 	})
 }
+
+func TestLarkMeetingHostCaptureAndPreferences(t *testing.T) {
+	h := newTestManager(t)
+	st := newBotStore()
+	h.store = st
+	host := larkMeetingHost{h: h}
+
+	if host.Capture() != nil {
+		t.Fatal("expected nil Capture when Options.RecordingCapture is unset")
+	}
+	tr, att := host.MeetingPreferences(t.Context())
+	if tr != "" || att != "" {
+		t.Fatalf("unset preferences = (%q, %q), want empty", tr, att)
+	}
+
+	if err := st.PutSetting(t.Context(), "assistant", map[string]any{
+		"meeting_transcription_default": "device",
+		"meeting_attendance_default":    "participant",
+	}); err != nil {
+		t.Fatalf("PutSetting assistant: %v", err)
+	}
+	tr, att = host.MeetingPreferences(t.Context())
+	if tr != "device" || att != "participant" {
+		t.Fatalf("stored preferences = (%q, %q), want (device, participant)", tr, att)
+	}
+}
