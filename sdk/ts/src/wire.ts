@@ -5636,11 +5636,16 @@ export interface ConnectorToolImage {
 }
 
 /**
- * A write as the card names it: visible says who will see it.
+ * A write as the card names it: visible says who will see it, and format how the card draws its text.
  */
 export interface ConnectorAction {
   name?: string;
   visible?: string;
+  /**
+   * "markdown": the card draws the text as Markdown, strictly (a link shows its address, a picture never loads).
+   * Empty or any other value: the text as written.
+   */
+  format?: string;
 }
 
 /**

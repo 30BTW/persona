@@ -568,11 +568,12 @@
       "required": ["data"]
     },
     "ConnectorAction": {
-      "description": "A write as the card names it: visible says who will see it.",
+      "description": "A write as the card names it: visible says who will see it, and format how the card draws its text.",
       "type": "object",
       "properties": {
         "name": {"type": "string"},
-        "visible": {"type": "string"}
+        "visible": {"type": "string"},
+        "format": {"type": "string", "description": "\"markdown\": the card draws the text as Markdown, strictly (a link shows its address, a picture never loads). Empty or any other value: the text as written."}
       }
     },
     "ConnectorDescribeResult": {

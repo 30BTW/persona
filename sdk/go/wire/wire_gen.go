@@ -5606,10 +5606,14 @@ type ConnectorToolImage struct {
 	Caption string `json:"caption,omitempty"`
 }
 
-// ConnectorAction: A write as the card names it: visible says who will see it.
+// ConnectorAction: A write as the card names it: visible says who will see it, and format how the card draws its
+// text.
 type ConnectorAction struct {
 	Name    string `json:"name,omitempty"`
 	Visible string `json:"visible,omitempty"`
+	// "markdown": the card draws the text as Markdown, strictly (a link shows its address, a picture never loads). Empty
+	// or any other value: the text as written.
+	Format string `json:"format,omitempty"`
 }
 
 // ConnectorDescribeResult: actions.describe: the card's action and its full content. No network; an error refuses the

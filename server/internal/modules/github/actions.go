@@ -106,7 +106,9 @@ func (c *Connector) Describe(ctx context.Context, name string, args json.RawMess
 	if _, err := c.Get(ctx, fmt.Sprintf("/repos/%s/issues/%d", a.Repo, a.Number), &it); err == nil && it.Title != "" {
 		where += "「" + it.Title + "」"
 	}
-	act := connectorwire.Action{Name: name, Visible: a.Repo + " 仓库能看到的所有人（公开仓库是所有人）"}
+	// The text is GitHub Markdown: the card draws it as it will read there (#24196). The title goes in unescaped, as
+	// GitHub shows it: escaping would put backslashes in a push and on a client that draws the card literally.
+	act := connectorwire.Action{Name: name, Visible: a.Repo + " 仓库能看到的所有人（公开仓库是所有人）", Format: connectorwire.FormatMarkdown}
 	var head string
 	switch {
 	case name == "github_comment":

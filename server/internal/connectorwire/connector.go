@@ -76,11 +76,18 @@ type ReadTools interface {
 }
 
 // Action is what the user is shown before a write: Visible says who will see it ("everyone on
-// example-org/example-repo#12"), and the card always says so.
+// example-org/example-repo#12"), and the card always says so. Format says how the card draws the text Describe
+// returns: FormatMarkdown for text the other side reads as Markdown (a GitHub comment), so the card shows it as it
+// will read; empty (the default, and what a connector or extension that does not set it sends) keeps it literal.
 type Action struct {
 	Name    string `json:"name,omitempty"`
 	Visible string `json:"visible,omitempty"`
+	Format  string `json:"format,omitempty"`
 }
+
+// FormatMarkdown is the one Action.Format a card draws as Markdown (proto.Interaction.Format's "markdown"); any other
+// value is literal text.
+const FormatMarkdown = "markdown"
 
 // Actions are tools that write (comment, send). They never run without the gate letting them through (Gate): by
 // default the user allows each one on the phone.

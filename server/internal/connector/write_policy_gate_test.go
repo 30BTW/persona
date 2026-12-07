@@ -22,6 +22,7 @@ type policyFake struct {
 	policies []WritePolicy
 	ident    ExtensionIdentity
 	noIdent  bool
+	format   string // the Format its Describe gives
 
 	mu   sync.Mutex
 	done []string
@@ -44,7 +45,7 @@ func (f *policyFake) Actions() []proto.Tool {
 	return out
 }
 func (f *policyFake) Describe(_ context.Context, name string, _ json.RawMessage) (Action, string, error) {
-	return Action{Name: name}, "Write " + name, nil
+	return Action{Name: name, Format: f.format}, "Write " + name, nil
 }
 func (f *policyFake) Do(_ context.Context, name string, args json.RawMessage) (string, error) {
 	f.mu.Lock()

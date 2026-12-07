@@ -51,6 +51,10 @@ func TestWritesDescribeTheCardAndPost(t *testing.T) {
 		act.Visible != "example-org/example-repo 仓库能看到的所有人（公开仓库是所有人）" {
 		t.Fatalf("card %q, visible %q", card, act.Visible)
 	}
+	// the comment is GitHub Markdown: the card draws it as it will read there (#24196)
+	if act.Format != "markdown" {
+		t.Fatalf("comment card format %q, want markdown", act.Format)
+	}
 	if out, err := c.Do(ctx, "github_comment", comment); err != nil || !strings.Contains(out, "Commented on example-org/example-repo#12") {
 		t.Fatalf("%q %v", out, err)
 	}

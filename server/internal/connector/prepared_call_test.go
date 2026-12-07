@@ -145,3 +145,21 @@ func TestRegistryApplyApprovedRechecksPolicyAndStatus(t *testing.T) {
 		t.Fatalf("runs while disabled = %d, want 1", c.runs())
 	}
 }
+
+// A connector's card says how to draw its text (#24196): Markdown when its Describe says so, literal otherwise, an
+// unknown value included, so a client never meets a format the contract does not name.
+func TestPrepareCallCarriesTheCardFormat(t *testing.T) {
+	for _, tc := range []struct{ format, want string }{{"", ""}, {"markdown", "markdown"}, {"html", ""}} {
+		c := newPolicyFake()
+		c.format = tc.format
+		r, _ := registryWith(t, c, nil)
+		prep, immediate := r.PrepareCall(context.Background(), exNote, json.RawMessage(`{"list":"inbox","text":"**hello**"}`))
+		if immediate != nil || prep == nil {
+			t.Fatalf("format %q: PrepareCall = %+v, %+v", tc.format, prep, immediate)
+		}
+		if got := prep.Format(); got != tc.want {
+			t.Errorf("format %q: card format %q, want %q", tc.format, got, tc.want)
+		}
+		prep.Discard()
+	}
+}

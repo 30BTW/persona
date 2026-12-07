@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -397,7 +398,9 @@ type gatePlan struct {
 	autoConfirm *AutoConfirmApproval
 	needsCard   bool
 	summary     string
-	batch       *batchKey
+	// format is how the card draws summary: connectorwire.FormatMarkdown, or "" for literal text.
+	format string
+	batch  *batchKey
 }
 
 // prepareGate evaluates the write gate up to (but not including) displaying the phone approval card.
@@ -573,7 +576,16 @@ confirmCard:
 	if notice != "" {
 		summary += "\n\n" + notice
 	}
-	return gatePlan{through: through, needsCard: true, summary: summary}
+	return gatePlan{through: through, needsCard: true, summary: summary, format: cardFormat(act.Format)}
+}
+
+// cardFormat is a connector's Action.Format as the card takes it: Markdown when it says so, literal text otherwise
+// (an extension's unknown value included), as proto.Interaction.Format promises clients.
+func cardFormat(format string) string {
+	if format == connectorwire.FormatMarkdown {
+		return connectorwire.FormatMarkdown
+	}
+	return ""
 }
 
 func matches(pattern, s string) bool {

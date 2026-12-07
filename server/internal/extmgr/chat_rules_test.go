@@ -112,8 +112,9 @@ func (s *memRuleStore) ids() []string {
 
 // chatGitHub is a connector with GitHub's id and write actions, whose writes are only counted.
 type chatGitHub struct {
-	mu  sync.Mutex
-	did []string
+	mu     sync.Mutex
+	did    []string
+	format string // the Format its Describe gives
 }
 
 func (*chatGitHub) ID() string   { return "github" }
@@ -127,8 +128,8 @@ func (*chatGitHub) Status(context.Context) connector.Status {
 func (*chatGitHub) Actions() []proto.Tool {
 	return []proto.Tool{{Name: "github_comment"}, {Name: "github_review"}}
 }
-func (*chatGitHub) Describe(_ context.Context, name string, args json.RawMessage) (connector.Action, string, error) {
-	return connector.Action{Name: name, Visible: "everyone who can see the repository"}, name + " " + string(args), nil
+func (c *chatGitHub) Describe(_ context.Context, name string, args json.RawMessage) (connector.Action, string, error) {
+	return connector.Action{Name: name, Visible: "everyone who can see the repository", Format: c.format}, name + " " + string(args), nil
 }
 func (c *chatGitHub) Do(_ context.Context, name string, args json.RawMessage) (string, error) {
 	c.mu.Lock()
