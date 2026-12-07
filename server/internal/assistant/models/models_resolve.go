@@ -634,6 +634,7 @@ func (c *Component) bindingFingerprint(ctx context.Context, b assistantwire.Mode
 	if name, ok := strings.CutPrefix(b.Provider, "launcher."); ok {
 		for _, l := range c.StoredLaunchers(ctx) {
 			if l.Name == name {
+				l.GatewayCatalog = nil // discovery is catalog data, not a change of execution settings
 				v, _ := json.Marshal(l)
 				if process {
 					v = []byte(l.ProcRevFor(l.KeySealed))

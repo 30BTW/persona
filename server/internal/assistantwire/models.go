@@ -42,6 +42,15 @@ type ConfiguredLauncher struct {
 	AgentType string `json:"agent_type,omitempty"`
 }
 
+// GatewayModelSyncState is the sync state reported with a managed provider's gateway catalog.
+type GatewayModelSyncState string
+
+const (
+	GatewayModelSyncing GatewayModelSyncState = "syncing"
+	GatewayModelReady   GatewayModelSyncState = "ready"
+	GatewayModelFailed  GatewayModelSyncState = "failed"
+)
+
 // The node's launcher methods the assistant calls (docs/protocol/protocol.md "hub ↔ node").
 const (
 	DeviceLaunchersZshrc      = "launchers.zshrc"       // {} → {aliases: [{alias, env, args, command, file}]}: the claude aliases of ~/.zshrc, ~/.bashrc and ~/.bash_aliases with their env (keys too)
@@ -221,7 +230,8 @@ var modelRoutes = []string{
 	"PUT /api/v1/launchers/{name}",
 	"DELETE /api/v1/launchers/{name}",
 	"POST /api/v1/launchers/{name}/check",
-	"POST /api/v1/launchers/{name}/refresh-key", // ask a key's provider extension again (launcher_secrets.go)
+	"POST /api/v1/launchers/{name}/refresh-key",    // ask a key's provider extension again (launcher_secrets.go)
+	"POST /api/v1/launchers/{name}/refresh-models", // reconcile a saved provider with its gateway's catalog
 	"GET /api/v1/launchers/health",
 	"POST /api/v1/launchers/health/check",
 	"POST /api/v1/launchers/health/quota/check",

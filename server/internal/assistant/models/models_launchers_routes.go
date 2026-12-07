@@ -34,11 +34,12 @@ func (c *Component) LauncherRoutes() {
 			ctx, _ = devicelist.LiveContext(ctx)
 			zshrc = c.ZshrcLaunchers(ctx, true)
 		}
-		views := c.withKeyMachines(ctx, c.launcherViewsOf(ctx, zshrc))
+		extension := r.Header.Get(assistantwire.RoleHeader) == roleExtension
+		views := c.withKeyMachines(ctx, c.launcherViewsFrom(ctx, zshrc, c.StoredLaunchers(ctx), !extension))
 		if b, ok := c.builtinClaude(ctx, zshrc); ok {
 			views = append(views, b)
 		}
-		if r.Header.Get(assistantwire.RoleHeader) == roleExtension {
+		if extension {
 			// The named launchers.read scope's redacted selector view; "sync" names machines, shells and rc files, so
 			// it stays with full credentials (extwire/launchers_scopes.go).
 			apierr.WriteJSON(w, map[string]any{"launchers": launchersForExtension(views)})
@@ -50,6 +51,10 @@ func (c *Component) LauncherRoutes() {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		name := r.PathValue("name")
+		if l, ok := c.ManagedNamed(ctx, name); ok {
+			c.writeGatewayLauncherView(w, ctx, l, false)
+			return
+		}
 		if b, ok := c.builtinClaude(ctx, c.ZshrcLaunchers(ctx, false)); ok && name == b.Name {
 			apierr.WriteJSON(w, map[string]any{"launcher": b})
 			return
@@ -297,6 +302,7 @@ func (c *Component) LauncherRoutes() {
 				return
 			}
 			c.forgetLauncherSecrets(name) // what was kept of its keys (launcher_secrets.go)
+			c.invalidateGatewayModelRows(name)
 			apierr.WriteJSON(w, map[string]any{"ok": true, "deleted": true})
 			return
 		}
@@ -348,6 +354,15 @@ func (c *Component) LauncherRoutes() {
 	// "Refresh key": the provider extension is asked again for the launcher's keys that are references (the secret was
 	// rotated in it); until then what is kept answers every use (launcher_secrets.go). Never a value in the answer.
 	c.host.Handle("POST /api/v1/launchers/{name}/refresh-key", c.refreshLauncherKey)
+	c.host.Handle("POST /api/v1/launchers/{name}/refresh-models", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		l, ok := c.ManagedNamed(ctx, r.PathValue("name"))
+		if !ok || !canSyncGatewayModels(l) {
+			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_models"))
+			return
+		}
+		c.writeGatewayLauncherView(w, ctx, l, true)
+	})
 	// What still names a launcher as its own (Model configuration's purposes, extensions' too, scheduled tasks, model
 	// profiles and their tiers), in words, for the hide confirmation (#4661): hiding an rc-file launcher only takes it
 	// out of the pickers, and these keep running on it.

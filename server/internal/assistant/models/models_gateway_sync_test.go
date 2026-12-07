@@ -1,0 +1,295 @@
+package models
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretkey"
+)
+
+type gatewaySyncTestHost struct {
+	*launcherInventoryHost
+	store       *platformtest.MemStore
+	agentModels []proto.AgentModel
+	presets     []LauncherPreset
+}
+
+func newGatewaySyncTest(t *testing.T, store *platformtest.MemStore) (*Component, *gatewaySyncTestHost) {
+	t.Helper()
+	if store == nil {
+		store = &platformtest.MemStore{}
+	}
+	h := &gatewaySyncTestHost{launcherInventoryHost: newLauncherInventoryHost(), store: store}
+	c := New(h)
+	c.SetModelsSecret(secretkey.New(filepath.Join(t.TempDir(), "key")))
+	c.LauncherRoutes()
+	return c, h
+}
+
+func (h *gatewaySyncTestHost) Store() platform.Store                        { return h.store }
+func (*gatewaySyncTestHost) Devices(context.Context) []assistantwire.Device { return nil }
+func (*gatewaySyncTestHost) SecretRefs() LauncherSecrets                    { return nil }
+func (*gatewaySyncTestHost) Logf(string, ...any)                            {}
+func (*gatewaySyncTestHost) HistoryTimeout() time.Duration                  { return time.Second }
+
+func (h *gatewaySyncTestHost) Call(ctx context.Context, device, method string, params, out any) error {
+	if method == assistantwire.DeviceLaunchersModels {
+		*out.(*proto.LauncherModels) = proto.LauncherModels{Agent: "claude", Models: slices.Clone(h.agentModels)}
+		return nil
+	}
+	return h.launcherInventoryHost.Call(ctx, device, method, params, out)
+}
+
+func (h *gatewaySyncTestHost) AppCall(_ context.Context, _, method string, _, out any) error {
+	if method == assistantwire.PluginsPresets {
+		raw, err := json.Marshal(map[string][]LauncherPreset{"presets": h.presets})
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+func gatewayTestRequest(c *Component, method, path, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	c.host.(*gatewaySyncTestHost).mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return w
+}
+
+func putGatewayTestLauncher(t *testing.T, c *Component, l StoredLauncher) {
+	t.Helper()
+	if err := c.PutSetting(t.Context(), LaunchersManagedKey, []StoredLauncher{l}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const gatewayTestPath = "/api/v1/launchers/example-gateway"
+
+func gatewayTestLauncher(base string) StoredLauncher {
+	return StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+		Name: "example-gateway", Kind: "launcher", API: "messages", Auth: "bearer", BaseURL: base,
+		Model: "former-default", SmallModel: "former-small", SubagentModel: "former-subagent", SonnetModel: "former-tier",
+		Models: []proto.ProviderModel{{ID: "former-pick"}, {ID: "former-default"}, {ID: "typed-model", Manual: true}, {ID: "live-stable", Name: "My stable model"}},
+	}}
+}
+
+func gatewayView(t *testing.T, s *Component, method, path string) LauncherView {
+	t.Helper()
+	return decodeGatewayView(t, gatewayTestRequest(s, method, path, ""))
+}
+
+func decodeGatewayView(t *testing.T, r *httptest.ResponseRecorder) LauncherView {
+	t.Helper()
+	var data struct{ Launcher LauncherView }
+	if err := json.Unmarshal(r.Body.Bytes(), &data); err != nil || r.Code != http.StatusOK {
+		t.Fatalf("launcher response = %d %s (%v)", r.Code, r.Body, err)
+	}
+	return data.Launcher
+}
+
+func TestManagedGatewayModelSyncReconcilesCatalog(t *testing.T) {
+	s, f := newGatewaySyncTest(t, nil)
+	start, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/prefix/v1/models" || r.Header.Get("Authorization") != "Bearer example-test-key" || r.Header.Get("x-api-key") != "" {
+			t.Errorf("unexpected discovery request path or authentication method: %q", r.URL.Path)
+		}
+		if calls.Add(1) == 1 {
+			close(start)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		fmt.Fprint(w, `{"data":[{"id":"live-stable"},{"id":"vendor/new-model","context_window":32000}]}`)
+	}))
+	defer gw.Close()
+	l := gatewayTestLauncher(gw.URL + "/prefix")
+	key, err := s.SealKey("example-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.KeySealed = key
+	f.agentModels = []proto.AgentModel{
+		{ID: "default", Default: true, Resolved: l.Model}, {ID: "former-pick"}, {ID: "former-alias", Resolved: "former-pick"},
+	}
+	f.presets = []LauncherPreset{{ID: "demo/gateway", Kind: "launcher", BaseURL: l.BaseURL, Models: []extension.ProviderModel{{ID: "former-preset"}}}}
+	putGatewayTestLauncher(t, s, l)
+	binding := assistantwire.ModelBinding{Provider: "launcher." + l.Name, Model: l.Model}
+	beforeFingerprint := s.ModelBindingFingerprint(t.Context(), binding)
+	for purpose, id := range map[string]string{"kb": "former-kb", "inbox.triage": "former-triage"} {
+		if err := s.PutSetting(t.Context(), ModelRecordKey(purpose), ModelRecord{Binding: assistantwire.ModelBinding{Provider: "launcher." + l.Name, Model: id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PutSetting(t.Context(), ModelProfilesKey, ModelProfiles{Profiles: []ModelProfile{{ID: "demo", Tiers: map[string]ModelTier{
+		"fast": {Launcher: l.Name, Model: "former-profile-tier"},
+	}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSetting(t.Context(), ModelProfileStateKey, ModelProfileState{Active: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		r := gatewayTestRequest(s, http.MethodGet, "/api/v1/launchers", "")
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"id":"former-pick"`) {
+			t.Fatalf("expected immediate saved list: %d %s", r.Code, r.Body)
+		}
+	}
+	select {
+	case <-start:
+	case <-time.After(3 * time.Second):
+		t.Fatal("opening Providers did not start lazy discovery")
+	}
+	close(release)
+	v := gatewayView(t, s, http.MethodGet, gatewayTestPath)
+	wantMissing := []string{"former-default", "former-kb", "former-profile-tier", "former-small", "former-subagent", "former-tier", "former-triage"}
+	if v.ModelSync == nil || v.ModelSync.State != "ready" || v.ModelSync.SyncedAt.IsZero() || !slices.Equal(v.ModelSync.Unlisted, wantMissing) {
+		t.Fatalf("sync status = %+v, want unlisted %v", v.ModelSync, wantMissing)
+	}
+	if len(v.Models) != 10 || v.Models[0].Name != "My stable model" || v.Models[1].ID != "vendor/new-model" || v.Models[1].ContextWindow != 32000 || !v.Models[2].Manual {
+		t.Fatalf("catalog = %+v", v.Models)
+	}
+	picker, err := s.AskLauncherModels(t.Context(), "server", l.Name, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, catalog := range []any{s.ModelProviders(t.Context()), picker} {
+		raw, err := json.Marshal(catalog)
+		body := string(raw)
+		if err != nil || !strings.Contains(body, "\"id\":\"vendor/new-model\"") || !strings.Contains(body, "\"id\":\"former-kb\"") ||
+			strings.Contains(body, "\"id\":\"former-pick\"") || strings.Contains(body, "\"id\":\"former-preset\"") || strings.Contains(body, "\"id\":\"former-alias\"") {
+			t.Fatalf("catalog = %s (%v)", body, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("sent %d gateway requests during the TTL", calls.Load())
+	}
+	stored := s.StoredLaunchers(t.Context())[0]
+	if stored.GatewayCatalog == nil || !stored.GatewayCatalog.SyncedAt.Equal(v.ModelSync.SyncedAt) || len(stored.Models) != len(l.Models) {
+		t.Fatalf("saved configuration/catalog = %+v", stored)
+	}
+	if stored.ProcRevFor(key) != l.ProcRevFor(key) || s.ModelBindingFingerprint(t.Context(), binding) != beforeFingerprint {
+		t.Fatal("refresh changed the running provider's revision or its model binding fingerprint")
+	}
+}
+
+func TestManagedGatewayModelSyncKeepsLastGood(t *testing.T) {
+	s, f := newGatewaySyncTest(t, nil)
+	var mode atomic.Int32
+	var calls atomic.Int32
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch mode.Load() {
+		case 0:
+			fmt.Fprint(w, `{"data":[{"id":"last-good-model"}]}`)
+		case 1:
+			fmt.Fprint(w, `{"data":[]}`)
+		case 2:
+			http.Error(w, "gateway unavailable", http.StatusBadGateway)
+		case 3:
+			if r.URL.RawQuery == "" {
+				fmt.Fprint(w, `{"data":[{"id":"partial-model"}],"has_more":true,"last_id":"partial-model"}`)
+			} else {
+				http.Error(w, "second page failed", http.StatusBadGateway)
+			}
+		case 4:
+			<-r.Context().Done()
+		case 5:
+			fmt.Fprint(w, `{"data":[{"id":"partial-model"}],"error":{"message":"incomplete"}}`)
+		}
+	}))
+	defer gw.Close()
+	putGatewayTestLauncher(t, s, gatewayTestLauncher(gw.URL))
+	good := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models")
+	if good.ModelSync == nil || good.ModelSync.State != "ready" || good.Models[0].ID != "last-good-model" {
+		t.Fatalf("first refresh = %+v", good)
+	}
+	for _, name := range []string{"empty", "bad status", "later page failure", "timeout", "incomplete envelope"} {
+		t.Run(name, func(t *testing.T) {
+			mode.Add(1)
+			view := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models")
+			if view.ModelSync == nil || view.ModelSync.State != "failed" || !view.ModelSync.SyncedAt.Equal(good.ModelSync.SyncedAt) ||
+				view.Models[0].ID != "last-good-model" || len(view.Models) != len(good.Models) {
+				t.Fatalf("refresh replaced the last good catalog: %+v", view)
+			}
+			before := calls.Load()
+			view = gatewayView(t, s, http.MethodGet, gatewayTestPath)
+			if view.ModelSync.State != "failed" || calls.Load() != before {
+				t.Fatalf("failed requests were not throttled: %+v", view.ModelSync)
+			}
+		})
+	}
+	// Age the persisted timestamp and reopen the same store through a new manager, without any in-memory cache.
+	stored := s.StoredLaunchers(t.Context())[0]
+	stored.GatewayCatalog.SyncedAt = time.Now().UTC().Add(-3 * time.Minute)
+	putGatewayTestLauncher(t, s, stored)
+	reopened, _ := newGatewaySyncTest(t, f.store)
+	view := gatewayView(t, reopened, http.MethodGet, gatewayTestPath)
+	if view.ModelSync == nil || view.ModelSync.State != "failed" || !view.ModelSync.SyncedAt.Equal(stored.GatewayCatalog.SyncedAt) || view.Models[0].ID != "last-good-model" {
+		t.Fatalf("restart with an expired catalog and a failing gateway: %+v", view)
+	}
+}
+
+func TestManagedGatewayModelSyncDoesNotOverwriteConcurrentSave(t *testing.T) {
+	s, _ := newGatewaySyncTest(t, nil)
+	started, release := make(chan struct{}), make(chan struct{})
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+			fmt.Fprint(w, `{"data":[{"id":"discard-late-answer"}]}`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer old.Close()
+	putGatewayTestLauncher(t, s, gatewayTestLauncher(old.URL))
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() { response <- gatewayTestRequest(s, http.MethodPost, gatewayTestPath+"/refresh-models", "") }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh did not start")
+	}
+	newGateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"new-gateway-list"}]}`)
+	}))
+	defer newGateway.Close()
+	saved := gatewayTestRequest(s, http.MethodPut, gatewayTestPath, fmt.Sprintf(`{"base_url":%q,"kind":"launcher","model":"new-default","models":[{"id":"typed-model"},{"id":"new-manual","manual":true}]}`, newGateway.URL))
+	close(release)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", saved.Code, saved.Body)
+	}
+	select {
+	case r := <-response:
+		if v := decodeGatewayView(t, r); v.ModelSync == nil || v.ModelSync.State != "failed" {
+			t.Fatalf("an outdated refresh succeeded: %+v", v.ModelSync)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh did not finish")
+	}
+	stored := s.StoredLaunchers(t.Context())[0]
+	if stored.BaseURL != newGateway.URL || stored.GatewayCatalog != nil || len(stored.Models) != 2 || !stored.Models[0].Manual || !stored.Models[1].Manual {
+		t.Fatalf("save was overwritten: %+v", stored)
+	}
+	if v := gatewayView(t, s, http.MethodPost, gatewayTestPath+"/refresh-models"); v.ModelSync.State != "ready" || v.Models[0].ID != "new-gateway-list" {
+		t.Fatalf("new gateway did not get its own refresh: %+v", v)
+	}
+}

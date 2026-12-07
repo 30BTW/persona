@@ -77,6 +77,7 @@ func (l StoredLauncher) SavedRev() string { return strconv.FormatInt(l.Updated.U
 // its model list and save times, so a change of the models alone leaves it.
 func (l StoredLauncher) ProcRevFor(keySealed string) string {
 	l.Models, l.Rev, l.ProcRev, l.Created, l.Updated, l.KeySealed = nil, "", "", time.Time{}, time.Time{}, keySealed
+	l.GatewayCatalog = nil
 	raw, _ := json.Marshal(l)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:12])

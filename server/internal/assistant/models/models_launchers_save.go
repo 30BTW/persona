@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -268,8 +269,10 @@ func (in LauncherInput) applyProvider(s *StoredLauncher) {
 	}
 	if in.Models != nil {
 		var models []proto.ProviderModel
+		saved := savedProviderModels(*s)
 		for i, m := range *in.Models {
 			m.ID, m.Name = strings.TrimSpace(m.ID), strings.TrimSpace(m.Name)
+			m.Manual = m.Manual || saved[m.ID].Manual
 			models = append(models, keepReported(m, s.Models, i < len(in.modelsNamed) && in.modelsNamed[i]))
 		}
 		s.Models = models
@@ -579,6 +582,10 @@ func (c *Component) SaveLauncher(ctx context.Context, in LauncherInput, old *Sto
 	if err != nil {
 		return StoredLauncher{}, err
 	}
+	if old != nil && (in.Models != nil && !reflect.DeepEqual(old.Models, l.Models) || gatewayDiscoveryConnection(*old) != gatewayDiscoveryConnection(l) || !slices.Equal(keys, newKeys)) {
+		// An explicit catalog edit or a connection change starts from the snapshot the user just saved.
+		l.GatewayCatalog = nil
+	}
 	l.APIKey, l.Headers, l.HasHeaders, l.Env, l.HasEnv = "", "", false, "", false // only ever stored sealed
 	l.Withheld, l.Rev = false, ""
 	var migrated migratedTierAliases
@@ -602,6 +609,9 @@ func (c *Component) SaveLauncher(ctx context.Context, in LauncherInput, old *Sto
 	}
 	if err := c.storeManagedWithKeys(ctx, list, keys, newKeys, migrated.settings); err != nil {
 		return l, err
+	}
+	if canSyncGatewayModels(l) || old != nil && canSyncGatewayModels(*old) {
+		c.invalidateGatewayModelRows(l.Name)
 	}
 	if migrated.profileChanged {
 		c.models.Mu.Unlock()

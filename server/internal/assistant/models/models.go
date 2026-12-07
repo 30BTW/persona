@@ -58,6 +58,7 @@ type ModelProvider struct {
 	HasKey          bool                    `json:"has_key,omitempty"`
 	PermissionModes proto.PermissionModeSet `json:"permission_modes,omitempty"`
 	Models          []proto.ProviderModel   `json:"models,omitempty"`
+	ModelSync       *gatewayModelSync       `json:"model_sync,omitempty"`
 	// ModelEfforts are exact API capabilities known to the request encoder. They can be used before discovery.
 	ModelEfforts map[string][]string `json:"model_efforts,omitempty"`
 	ModelAliases map[string]string   `json:"model_aliases,omitempty"`
@@ -366,16 +367,17 @@ type modelsState struct {
 	secret *secretkey.Box // secret.key; a key made for this run only in tests
 	quotas quotaCache     // the launchers' quota, kept a minute (models_quota.go)
 
-	CacheMu         sync.Mutex                        `json:"-"`
-	CacheAt         map[string]time.Time              `json:"-"`
-	Have            map[string]map[string]bool        `json:"-"` // machine \x00 launcher → its models (ids and what aliases resolve to)
-	declared        map[string][]string               // machine \x00 launcher → every id the launcher declared (ids, resolved, aliases)
-	aliases         map[string]map[string]string      // machine \x00 launcher → alias id → its resolved id
-	defaults        map[string]string                 // machine \x00 launcher → its default model's resolved or own id
-	RowsAt          map[string]time.Time              `json:"-"` // machine \x00 launcher (+\x00 purpose) → full row cache timestamp
-	Rows            map[string][]proto.AgentModel     `json:"-"`
-	LocalDefaultsAt map[string]time.Time              `json:"-"` // machine \x00 launcher (or \x00 agent:<name>) → LocalCLIDefault cache timestamp
-	LocalDefaults   map[string]*proto.LocalCLIDefault `json:"-"`
+	CacheMu          sync.Mutex                        `json:"-"`
+	CacheAt          map[string]time.Time              `json:"-"`
+	Have             map[string]map[string]bool        `json:"-"` // machine \x00 launcher → its models (ids and what aliases resolve to)
+	declared         map[string][]string               // machine \x00 launcher → every id the launcher declared (ids, resolved, aliases)
+	aliases          map[string]map[string]string      // machine \x00 launcher → alias id → its resolved id
+	defaults         map[string]string                 // machine \x00 launcher → its default model's resolved or own id
+	RowsAt           map[string]time.Time              `json:"-"` // machine \x00 launcher (+\x00 purpose) → full row cache timestamp
+	Rows             map[string][]proto.AgentModel     `json:"-"`
+	modelRowsChanged time.Time                         // discards cache fills started before a gateway catalog change
+	LocalDefaultsAt  map[string]time.Time              `json:"-"` // machine \x00 launcher (or \x00 agent:<name>) → LocalCLIDefault cache timestamp
+	LocalDefaults    map[string]*proto.LocalCLIDefault `json:"-"`
 
 	customMu     sync.Mutex // one change of the remembered typed ids at a time (models_custom.go)
 	requestedMu  sync.Mutex // one change of the extensions' requested candidate lists at a time (model_candidates.go)
@@ -607,7 +609,7 @@ func (s *Component) connectionProviders(ctx context.Context, launchers []ZshrcLa
 				}
 			}
 		}
-		out = append(out, ModelProvider{ID: "launcher." + v.Name, Name: cmp.Or(v.DisplayName, v.Name), Kind: kind, Source: v.Source, Agent: agent, API: apiName, ChatEffort: kind == "api" && apiName == "chat", Effort: v.Effort, Model: v.Model, Machines: v.Machines, Hidden: v.Hidden, HasKey: v.HasKey, PermissionModes: v.PermissionModes, Models: v.Models, ModelEfforts: ai.KnownConnectionEfforts(v.BaseURL, apiName), ModelAliases: aliases, builtinCompanion: v.builtinCompanion, companionMachines: v.companionMachines, modelRunMachines: v.ModelRunMachines, assistantMachines: v.assistantMachines, assistantCheckedMachines: v.assistantCheckedMachines, inboxMachines: v.inboxMachines, guestMachines: v.guestMachines})
+		out = append(out, ModelProvider{ID: "launcher." + v.Name, Name: cmp.Or(v.DisplayName, v.Name), Kind: kind, Source: v.Source, Agent: agent, API: apiName, ChatEffort: kind == "api" && apiName == "chat", Effort: v.Effort, Model: v.Model, Machines: v.Machines, Hidden: v.Hidden, HasKey: v.HasKey, PermissionModes: v.PermissionModes, Models: v.Models, ModelSync: v.ModelSync, ModelEfforts: ai.KnownConnectionEfforts(v.BaseURL, apiName), ModelAliases: aliases, builtinCompanion: v.builtinCompanion, companionMachines: v.companionMachines, modelRunMachines: v.ModelRunMachines, assistantMachines: v.assistantMachines, assistantCheckedMachines: v.assistantCheckedMachines, inboxMachines: v.inboxMachines, guestMachines: v.guestMachines})
 	}
 	if !slices.ContainsFunc(out, func(p ModelProvider) bool { return p.ID == "launcher.claude" }) {
 		p := ModelProvider{ID: "launcher.claude", Name: Mc(l, "provider_claude_default"), Kind: "launcher", Source: "builtin", Agent: "claude"}

@@ -96,7 +96,7 @@ import { GroupAction, GroupFooter, GroupTitle, hasFooter } from "./settings/Sett
 import { SHEET_QUERY, useMedia } from "../ui/overlay";
 import { lazyDialog, lazyOverlay, useOpened } from "./LazyOverlay";
 import { lazyPage } from "../lib/lazy-page";
-import { formatList, t } from "../i18n";
+import { formatDate, formatList, t } from "../i18n";
 import { settingsPrefill } from "../lib/settings-prefill";
 
 // ── types (docs/integrations/launchers.md) ───────────────────────────
@@ -1482,6 +1482,9 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
   // what still names an rc-file launcher, asked when its Hide is confirmed: they keep running on it (#4661)
   const [uses, setUses] = useState<string[] | null>(null);
   const [showDef, setShowDef] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [modelRefreshFailed, setModelRefreshFailed] = useState(false);
+  const modelRefresh = useRef<AbortController | null>(null);
   const mname = (id: string) => machines.find((m) => m.id === id)?.name ?? id;
   // extensions draw a section here (docs/extensions/extensions.md "Declarative UI" launcher_section)
   const hasExtensions = useStore((s) => hubHasExt(s.features, "manager"));
@@ -1497,6 +1500,8 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
     setConfirm(false);
     setUses(null);
     setShowDef(false);
+    setRefreshingModels(false);
+    setModelRefreshFailed(false);
     more.close();
     if (!name) return;
     let live = true;
@@ -1505,8 +1510,33 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
       .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
+      modelRefresh.current?.abort();
+      modelRefresh.current = null;
     };
   }, [name]);
+
+  const refreshModels = async () => {
+    if (!l?.model_sync || modelRefresh.current) return;
+    const controller = new AbortController();
+    modelRefresh.current = controller;
+    const current = () => modelRefresh.current === controller && shown.current === l.name;
+    setRefreshingModels(true);
+    setModelRefreshFailed(false);
+    try {
+      const { launcher } = await api<{ launcher: LauncherView }>(`${enLauncher(l.name)}/refresh-models`, { method: "POST", signal: controller.signal });
+      if (!current()) return;
+      if (launcher.model_sync) setL(launcher);
+      if (launcher.model_sync?.state === "ready") onChanged();
+      else setModelRefreshFailed(true);
+    } catch {
+      if (current()) setModelRefreshFailed(true);
+    } finally {
+      if (current()) {
+        modelRefresh.current = null;
+        setRefreshingModels(false);
+      }
+    }
+  };
 
   // machines whose launcher sets the same, once
   const groups = useMemo(() => {
@@ -1636,6 +1666,40 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
             ))}
             {l.hidden && <Pill>{t("settings.hidden")}</Pill>}
           </div>
+
+          {l.model_sync && (
+            <KV title={t("settings.model_list")}>
+              <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                <div role="status" className="text-submeta text-ink-2">
+                  {l.model_sync.synced_at ? (
+                    <>
+                      <div>{t("settings.model_sync_last")}</div>
+                      <time dateTime={l.model_sync.synced_at}>{formatDate(l.model_sync.synced_at, { dateStyle: "medium", timeStyle: "short" })}</time>
+                    </>
+                  ) : t("settings.model_sync_never")}
+                </div>
+                <Button tone="secondary" icon={refreshingModels ? undefined : "retry"} busy={refreshingModels} className="min-h-11" onClick={() => void refreshModels()}>
+                  {refreshingModels ? t("settings.model_sync_refreshing") : t("settings.model_sync_refresh")}
+                </Button>
+              </div>
+              {!refreshingModels && (modelRefreshFailed || l.model_sync.state === "failed") && (
+                <p role="alert" className="py-2 text-submeta text-red">{t("settings.model_sync_failed")}</p>
+              )}
+              {!!l.model_sync.unlisted_models?.length && (
+                <div className="py-2">
+                  <p className="text-submeta text-ink-2">{t("settings.model_sync_unlisted_note")}</p>
+                  <ul>
+                    {l.model_sync.unlisted_models.map((id) => (
+                      <li key={id} className="flex flex-wrap items-center gap-2 py-1.5">
+                        <code className="min-w-0 break-all text-submeta text-ink">{id}</code>
+                        <Pill tone="orange" wrap>{t("settings.model_sync_unlisted")}</Pill>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </KV>
+          )}
 
           {/* how much is left comes before trying it, as in the app */}
           {l.kind !== "api" && (managedProvider(l.source) || l.source === "zshrc" || l.source === "path") && <LauncherQuota name={l.name} />}

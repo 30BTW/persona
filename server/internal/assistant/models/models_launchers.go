@@ -64,9 +64,10 @@ type StoredLauncher struct {
 	proto.ManagedLauncher
 	KeySealed string `json:"key_sealed,omitempty"`
 	// HeadersSealed: Headers (ANTHROPIC_CUSTOM_HEADERS) sealed like the key; the embedded Headers is never stored.
-	HeadersSealed string `json:"headers_sealed,omitempty"`
-	EnvSealed     string `json:"env_sealed,omitempty"` // Env (#5953) sealed the same way; Env itself is never stored
-	Preset        string `json:"preset,omitempty"`     // the preset (built-in or a plugin's) it was added from
+	HeadersSealed  string               `json:"headers_sealed,omitempty"`
+	EnvSealed      string               `json:"env_sealed,omitempty"`      // Env (#5953) sealed the same way; Env itself is never stored
+	Preset         string               `json:"preset,omitempty"`          // the preset (built-in or a plugin's) it was added from
+	GatewayCatalog *gatewayModelCatalog `json:"gateway_catalog,omitempty"` // last complete gateway report, separate from saved model edits
 	// DisplayName is what the apps call it (any language, "Zhipu GLM"); Name stays the ASCII id the launch uses.
 	DisplayName string `json:"display_name,omitempty"`
 	// Share and ScopeMachines are its device scope (models_launchers_scope.go): "all", "selected", "none"; "" is a
@@ -112,6 +113,7 @@ type LauncherView struct {
 	Versions map[string]string `json:"versions,omitempty"`
 	// Managed only (#2455, proto.ManagedLauncher's fields): never header values, only has_headers and header_names.
 	Models        []proto.ProviderModel `json:"models,omitempty"`
+	ModelSync     *gatewayModelSync     `json:"model_sync,omitempty"`
 	OpusModel     string                `json:"opus_model,omitempty"`
 	SonnetModel   string                `json:"sonnet_model,omitempty"`
 	HaikuModel    string                `json:"haiku_model,omitempty"`

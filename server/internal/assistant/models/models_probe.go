@@ -834,6 +834,24 @@ func chatProbeCompleted(body io.Reader) bool {
 // ProviderDiscover reads the provider's model-list endpoint and, when the gateway has one, its capability report
 // (applyCapabilities), its models filled in from the catalog.
 func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[string]any {
+	t, err := c.ProbeTarget(ctx, in)
+	if err != nil {
+		return map[string]any{"models": []proto.ProviderModel{}, "error": i18n.Localize(err, i18n.From(ctx))}
+	}
+	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	defer cancel()
+	out := discoverProviderModels(ctx, t, true)
+	if t.storedRefresh && out["error"] == nil {
+		if ids := staleFalseImageInputIDs(t.models, out["models"].([]proto.ProviderModel)); len(ids) > 0 {
+			c.promoteStoredImageInput(ctx, in.Name, t.storedBase, ids)
+		}
+	}
+	return out
+}
+
+// The wizard also asks for protocol capabilities. Catalog sync uses the model endpoint itself as evidence that an
+// ID is listed, regardless of whether the optional capability endpoint advertises it for this protocol.
+func discoverProviderModels(ctx context.Context, t probeTarget, capabilities bool) map[string]any {
 	models := []proto.ProviderModel{}
 	guessed := map[string]bool{} // models whose "no thinking level" is only a guess (guessNoEffort)
 	enriched := func() []proto.ProviderModel {
@@ -847,12 +865,6 @@ func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[str
 		return out
 	}
 	fail := func(msg string) map[string]any { return map[string]any{"models": enriched(), "error": msg} }
-	t, err := c.ProbeTarget(ctx, in)
-	if err != nil {
-		return fail(i18n.Localize(err, i18n.From(ctx)))
-	}
-	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
-	defer cancel()
 	// failed is fail with what failure says, and its code when it has one
 	failed := func(res *http.Response, err error) map[string]any {
 		msg, code := t.failure(ctx, res, err)
@@ -871,6 +883,7 @@ func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[str
 	seenCursors := map[string]bool{}
 	query := url.Values{}
 	modelsEndpoint := t.modelsEndpoint()
+	remaining := int64(16 << 20) // across pages for a background sync, in addition to the per-page limit
 	for page := 0; page < maxPages; page++ {
 		endpoint := modelsEndpoint
 		if len(query) > 0 {
@@ -884,11 +897,19 @@ func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[str
 			}
 			return out
 		}
-		raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+		limit := int64(8 << 20)
+		if !capabilities {
+			limit = min(limit, remaining)
+		}
+		raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		res.Body.Close()
 		if err != nil {
 			return failed(nil, err)
 		}
+		if int64(len(raw)) > limit || res.StatusCode == http.StatusPartialContent || res.Header.Get("Content-Range") != "" {
+			return fail(pt(i18n.From(ctx), "models_pagination"))
+		}
+		remaining -= int64(len(raw))
 		listed, guesses, ok := parseModelsList(raw)
 		maps.Copy(guessed, guesses)
 		if !ok {
@@ -911,10 +932,14 @@ func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[str
 			NextPageToken      string          `json:"next_page_token"`
 			NextPageTokenCamel string          `json:"nextPageToken"`
 			Links              json.RawMessage `json:"links"`
+			Error              json.RawMessage `json:"error"`
 		}
 		if len(bytes.TrimSpace(raw)) > 0 && bytes.TrimSpace(raw)[0] == '{' {
 			if err := json.Unmarshal(raw, &meta); err != nil {
 				return fail(pt(i18n.From(ctx), "models_pagination"))
+			}
+			if e := string(meta.Error); e != "" && e != "null" && e != `""` && e != "false" {
+				return fail(pt(i18n.From(ctx), "models_unreadable"))
 			}
 		}
 		query = url.Values{}
@@ -973,15 +998,11 @@ func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[str
 		case meta.HasMore:
 			return fail(pt(i18n.From(ctx), "models_pagination"))
 		default:
-			models = t.applyCapabilities(ctx, models, guessed)
-			out := enriched()
-			if t.storedRefresh {
-				if ids := staleFalseImageInputIDs(t.models, out); len(ids) > 0 {
-					c.promoteStoredImageInput(ctx, in.Name, t.storedBase, ids)
-				}
+			if capabilities {
+				models = t.applyCapabilities(ctx, models, guessed)
 			}
 			// no auth: a model list may answer without looking at the key, so only the test says what a launch needs
-			return map[string]any{"models": out}
+			return map[string]any{"models": enriched()}
 		}
 		cursor := query.Encode()
 		if seenCursors[cursor] {

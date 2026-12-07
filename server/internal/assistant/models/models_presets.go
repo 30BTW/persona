@@ -356,11 +356,10 @@ func fillProviderModelEffort(row *proto.AgentModel, saved proto.ProviderModel) {
 
 // presetModels adds a managed launcher's configured models. Claude Code also gets the models of the preset behind
 // the launcher (managed: its preset or gateway; ~/.zshrc: the gateway the node read from it).
-func (c *Component) presetModels(ctx context.Context, machine, name string, res proto.LauncherModels) proto.LauncherModels {
+func (c *Component) presetModels(ctx context.Context, machine, name string, res proto.LauncherModels, l StoredLauncher, managed bool) proto.LauncherModels {
 	if proto.IsExternalLauncher(name) {
 		return res
 	}
-	l, managed := c.ManagedNamed(ctx, name)
 	if managed {
 		if l.Kind == "api" {
 			if MessagesAPI(l.API) && (res.Agent == "" || res.Agent == "claude") {
@@ -369,6 +368,9 @@ func (c *Component) presetModels(ctx context.Context, machine, name string, res 
 			return res
 		}
 		res = withProviderModels(res, l)
+		if l.GatewayCatalog != nil {
+			return res // the live catalog supersedes the preset's static seed list
+		}
 	}
 	if res.Agent != "" && res.Agent != "claude" {
 		return res
@@ -409,6 +411,9 @@ func (c *Component) DeclaredSpawnModel(ctx context.Context, machine string, pare
 	kind, preset, gateway := "launcher", "", ""
 	ctx = WithSettingsMemo(ctx)
 	if l, ok := c.ManagedNamed(ctx, name); ok && (l.Kind != "api" || MessagesAPI(l.API)) && c.LauncherScopeErr(ctx, machine, name) == nil {
+		if l.GatewayCatalog != nil {
+			return providerOffers(l, model)
+		}
 		if providerOffers(l, model) {
 			return true
 		}

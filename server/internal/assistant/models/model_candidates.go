@@ -175,6 +175,10 @@ func providerOffers(l StoredLauncher, model string) bool {
 			return true
 		}
 	}
+	if l.GatewayCatalog != nil {
+		return slices.ContainsFunc(l.GatewayCatalog.Models, func(m proto.ProviderModel) bool { return m.ID == model }) ||
+			slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == model && m.Manual })
+	}
 	return slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == model })
 }
 
@@ -210,7 +214,7 @@ func (s *Component) offeredCandidate(ctx context.Context, own assistantwire.Mode
 		}
 	}
 	for _, l := range providers {
-		if isOwn(l) && len(l.Models) == 0 {
+		if isOwn(l) && len(l.Models) == 0 && l.GatewayCatalog == nil {
 			if c, ok := try(l); ok {
 				return c
 			}

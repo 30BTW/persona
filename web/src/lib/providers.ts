@@ -48,6 +48,14 @@ export interface ReportedMeta {
   tool_calls?: boolean;
 }
 
+export interface ProviderModelSync {
+  state: "syncing" | "ready" | "failed";
+  /** The last complete, nonempty catalog from the gateway, even after a failed refresh. */
+  synced_at?: string;
+  /** Models still selected in current settings and absent from that catalog. */
+  unlisted_models?: string[];
+}
+
 const META_KEYS = ["max_output_tokens", "all_efforts", "no_effort", "image_input", "tool_calls"] as const;
 
 /** The reported fields of m, in a fixed order (a PUT compares models as JSON). */
@@ -79,6 +87,7 @@ export interface ProviderView extends ScopeView {
   key_reference?: SecretReference;
   auth?: AuthMethod;
   models?: ProviderModel[];
+  model_sync?: ProviderModelSync;
   opus_model?: string;
   sonnet_model?: string;
   haiku_model?: string;

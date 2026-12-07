@@ -180,6 +180,7 @@ type Component struct {
 	lastGood           lastGoodBook
 	modelPicks         ModelPickBook
 	models             modelsState
+	gatewayModels      gatewayModelRefreshes
 	purposeHealth      PurposeHealthBook
 	refPrices          referencePrices
 	tierRank           tierRanker

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -122,10 +123,15 @@ func (c *Component) LauncherViews(ctx context.Context) []LauncherView {
 }
 
 func (c *Component) launcherViewsOf(ctx context.Context, zshrc []ZshrcLaunchers) []LauncherView {
-	return c.LauncherViewsFrom(ctx, zshrc, c.StoredLaunchers(ctx))
+	_, draft := ctx.Value(ManagedSnapshotKey{}).([]StoredLauncher)
+	return c.launcherViewsFrom(ctx, zshrc, c.StoredLaunchers(ctx), !draft)
 }
 
 func (c *Component) LauncherViewsFrom(ctx context.Context, zshrc []ZshrcLaunchers, stored []StoredLauncher) []LauncherView {
+	return c.launcherViewsFrom(ctx, zshrc, stored, false)
+}
+
+func (c *Component) launcherViewsFrom(ctx context.Context, zshrc []ZshrcLaunchers, stored []StoredLauncher, syncModels bool) []LauncherView {
 	var out []LauncherView
 	checkedMachines := []string{}
 	agyAssistantMachines := []string{}
@@ -175,9 +181,14 @@ func (c *Component) LauncherViewsFrom(ctx context.Context, zshrc []ZshrcLauncher
 		}
 	}
 	managed := map[string]bool{}
+	bindings := sync.OnceValue(func() map[string][]string { return c.gatewayModelBindings(ctx) })
 	for _, l := range stored {
 		managed[l.Name] = true
-		v := c.launcherView(l)
+		var state assistantwire.GatewayModelSyncState
+		if syncModels {
+			l, state = c.gatewayModelSnapshot(ctx, l, false, false)
+		}
+		v := c.gatewayLauncherView(l, state, bindings)
 		if l.Kind != "api" {
 			switch l.Agent {
 			case "omp":
@@ -687,6 +698,7 @@ func (s *Component) declaredLauncherModels(ctx context.Context, machine, launche
 func (s *Component) LauncherModelSet(ctx context.Context, machine, launcher string) map[string]bool {
 	key := launcherModelCacheKey(ctx, machine, launcher)
 	c := &s.models
+	started := time.Now()
 	c.CacheMu.Lock()
 	if c.CacheAt != nil && time.Since(c.CacheAt[key]) < 5*time.Minute {
 		set := c.Have[key]
@@ -731,6 +743,10 @@ func (s *Component) LauncherModelSet(ctx context.Context, machine, launcher stri
 		return nil
 	}
 	c.CacheMu.Lock()
+	if c.modelRowsChanged.After(started) {
+		c.CacheMu.Unlock()
+		return set
+	}
 	if c.CacheAt == nil {
 		c.CacheAt, c.Have = map[string]time.Time{}, map[string]map[string]bool{}
 	}
@@ -772,16 +788,31 @@ func (s *Component) LauncherModelResolution(ctx context.Context, machine, launch
 // explicitly declared it takes no effort (NoEffort); a typed one keeps none, as the apps offer every level for it.
 // Each row's price is its model's reference price (modelPrice: the catalog's, else OpenRouter's list).
 func (s *Component) AskLauncherModels(ctx context.Context, machine, name string, refresh bool) (proto.LauncherModels, error) {
+	started := time.Now()
 	res, err := s.LauncherModelRows(ctx, machine, name, refresh)
 	if err != nil {
 		return res, err
 	}
-	res = s.oneRowPerModel(ctx, name, s.presetModels(ctx, machine, name, res))
+	l, managed := s.ManagedNamed(ctx, name)
+	if managed && canSyncGatewayModels(l) && (res.Agent == "" || res.Agent == l.AgentType()) {
+		l, _ = s.gatewayModelSnapshot(ctx, l, false, false)
+		if l.GatewayCatalog != nil {
+			if bindings := s.gatewayModelBindings(ctx); bindings != nil {
+				l.Models, _ = reconcileGatewayCatalog(l, bindings[l.Name])
+				res = gatewayLauncherModelRows(res, l)
+			} else {
+				l.GatewayCatalog = nil // the active bindings could not be read; keep the old list for this read
+			}
+		}
+	} else {
+		l.GatewayCatalog = nil
+	}
+	res = s.oneRowPerModel(ctx, name, s.presetModels(ctx, machine, name, res, l, managed))
 	res = s.ApplyChannelModelEdges(ctx, name, res)
 	claude := res.Agent == "" || res.Agent == "claude"
 	var saved map[string]proto.ProviderModel
 	if claude && !proto.IsExternalLauncher(name) {
-		if l, ok := s.ManagedNamed(ctx, name); ok && (l.Kind != "api" || MessagesAPI(l.API)) {
+		if managed && (l.Kind != "api" || MessagesAPI(l.API)) {
 			saved = savedProviderModels(l)
 		}
 	}
@@ -796,7 +827,7 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 			res.Models[i].Efforts = catalogClaudeEfforts(id)
 		}
 	}
-	s.CacheLauncherModelRows(ctx, machine, name, res.Models)
+	s.cacheLauncherModelRows(ctx, machine, name, res.Models, started)
 	s.cacheLauncherLocalDefault(ctx, machine, name, res.Agent, res.LocalDefault)
 	return res, nil
 }
@@ -804,6 +835,10 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 const launcherModelRowsTTL = 30 * time.Minute
 
 func (s *Component) CacheLauncherModelRows(ctx context.Context, machine, launcher string, models []proto.AgentModel) {
+	s.cacheLauncherModelRows(ctx, machine, launcher, models, time.Now())
+}
+
+func (s *Component) cacheLauncherModelRows(ctx context.Context, machine, launcher string, models []proto.AgentModel, started time.Time) {
 	if machine == "" || launcher == "" || len(models) == 0 {
 		return
 	}
@@ -821,11 +856,42 @@ func (s *Component) CacheLauncherModelRows(ctx context.Context, machine, launche
 	key := launcherModelCacheKey(ctx, machine, launcher)
 	c := &s.models
 	c.CacheMu.Lock()
+	if c.modelRowsChanged.After(started) {
+		c.CacheMu.Unlock()
+		return
+	}
 	if c.Rows == nil {
 		c.Rows, c.RowsAt = map[string][]proto.AgentModel{}, map[string]time.Time{}
 	}
 	c.Rows[key], c.RowsAt[key] = copied, time.Now()
 	c.CacheMu.Unlock()
+}
+
+func (s *Component) invalidateGatewayModelRows(name string) {
+	c := &s.models
+	c.CacheMu.Lock()
+	defer c.CacheMu.Unlock()
+	c.modelRowsChanged = time.Now()
+	match := func(key string) bool {
+		_, rest, _ := strings.Cut(key, "\x00")
+		launcher, _, _ := strings.Cut(rest, "\x00")
+		return launcher == name
+	}
+	for key := range c.CacheAt {
+		if match(key) {
+			delete(c.CacheAt, key)
+			delete(c.Have, key)
+			delete(c.declared, key)
+			delete(c.aliases, key)
+			delete(c.defaults, key)
+		}
+	}
+	for key := range c.RowsAt {
+		if match(key) {
+			delete(c.RowsAt, key)
+			delete(c.Rows, key)
+		}
+	}
 }
 
 // cachedLauncherModelRows returns previously fetched model rows for machine/launcher without calling any node.
