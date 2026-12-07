@@ -27,7 +27,10 @@ type ExtractDoneRecord struct {
 	Batch       string `json:"batch,omitempty"`
 	// Mode is the executor mode that produced the marker (shadow|pilot|active).
 	Mode string `json:"mode"`
-	At   string `json:"at"`
+	// Prompt is the daily contract prompt version used for the extraction this
+	// marker records. Optional/omitempty so pre-E2 markers decode empty.
+	Prompt string `json:"prompt,omitempty"`
+	At     string `json:"at"`
 	// Month is the YYYY-MM archive month.
 	Month string `json:"month"`
 	// ArchiveKey is RawEntry.Key inside the monthly archive.

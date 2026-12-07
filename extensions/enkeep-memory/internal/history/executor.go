@@ -11,6 +11,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/provenance"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/schema"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 )
 
@@ -546,7 +550,10 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 				oc.Error = derr.Error()
 				return oc
 			}
-			in := BuildDailyInput(it, day, "", cfg.Language)
+			// One shared provenance value feeds BOTH the model input and the
+			// archive row below (same source as the live evidence stamping).
+			prov := archiveProvenance(ctx, deps, it, day)
+			in := BuildDailyInput(it, day, "", cfg.Language, prov)
 			req, rerr := RenderContractRequest(it, in)
 			if rerr != nil {
 				oc.Status = "error"
@@ -577,7 +584,7 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 			}
 			if aerr := arch.Append(month, RawEntry{
 				Key: archiveKey, Chat: it.Chat, Day: it.Day, At: nowRFCUnit,
-				Step: "daily", Text: raw,
+				Step: "daily", Prompt: schema.DailyPrompt, Text: raw, Provenance: prov,
 			}); aerr != nil {
 				oc.Status = "error"
 				oc.Error = "archive raw answer: " + aerr.Error()
@@ -636,9 +643,16 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 		// not append duplicate lines.
 		appendMarker := !replayed || (hadDone && existingRec.Mode != string(cfg.Mode))
 		if appendMarker {
+			donePrompt := schema.DailyPrompt
+			if replayed {
+				// RE2-13: zero-model replay preserves the original extraction's
+				// prompt version (including "" for pre-E2 shadow records) and
+				// never stamps the current binary's prompt onto an older answer.
+				donePrompt = existingRec.Prompt
+			}
 			doneRec := ExtractDoneRecord{
 				Key: oc.Key, Chat: it.Chat, Day: it.Day, Fingerprint: it.Fingerprint,
-				Batch: it.Batch, Mode: string(cfg.Mode), At: nowRFCUnit,
+				Batch: it.Batch, Mode: string(cfg.Mode), Prompt: donePrompt, At: nowRFCUnit,
 				Month: month, ArchiveKey: archiveKey, AnswerBytes: len(raw),
 				Observations: p.Observations, NonRealFiltered: p.NonRealFiltered,
 				Entries: len(p.Entries), Slots: len(p.SlotResults),
@@ -780,6 +794,47 @@ func loadArchivedAnswer(store *Store, month, key string) (string, error) {
 		return "", fmt.Errorf("archived answer key %q not found in %s", key, month)
 	}
 	return found, nil
+}
+
+// archiveProvenance resolves the birth-context block for one history unit through
+// the SAME shared derivation as the live daily lane (internal/provenance): the
+// ref-prefix -> system-code table, tag normalization and metadata session-class
+// derivation live in that package, so the history channel keeps no second
+// mapping. Bare queue chat IDs are normalized to "chats/<id>" solely in SplitRef
+// here; the KB metadata is fetched through the injected adapter with the split
+// (entityKind, id). For S1 assistant chats, day.Messages runs the exact shared
+// CheckS1Lines cron check when lines are present, and leaves SessionClass empty
+// when no lines are available (likewise for untagged S3 agent sessions whose
+// SeenSessions/line heuristics are live-only). The shared Derive returns nil
+// when every dimension is empty, so the archive row and the model input omit the
+// block instead of storing {}.
+func archiveProvenance(ctx context.Context, deps ExecDeps, it QueueItem, day KBDay) *schema.Provenance {
+	entityKind, id, normRef := provenance.SplitRef(it.Chat)
+	var m kbsrc.Meta
+	if entityKind != "" && id != "" {
+		if ad, ok := deps.KB.(*KBSourceAdapter); ok && ad != nil && ad.Src != nil {
+			if detail, err := ad.Src.Get(ctx, entityKind, id); err == nil {
+				m = kbsrc.DecodeMeta(detail)
+			}
+		}
+	}
+	s1Lines := provenance.S1LinesUnknown
+	if strings.HasPrefix(normRef, "chats/persona-") && len(day.Messages) > 0 {
+		bodies := make([]string, len(day.Messages))
+		for i, msg := range day.Messages {
+			bodies[i] = norm.Parse(msg.N, msg.Text).Body
+		}
+		s1Lines = provenance.CheckS1Lines(bodies)
+	}
+	return provenance.Derive(provenance.Input{
+		Ref:       normRef,
+		Kind:      m.Kind,
+		Name:      m.Name,
+		Space:     m.Space,
+		Workspace: provenance.TagValue(m.Tags, "workspace:"),
+		Tags:      m.Tags,
+		S1Lines:   s1Lines,
+	})
 }
 
 // recordMemPeak atomically raises the shared peak-memory counter to miB.

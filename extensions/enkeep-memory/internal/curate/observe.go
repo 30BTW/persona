@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/provenance"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/relay"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/schema"
 	srcs "github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/sources"
@@ -174,28 +175,13 @@ func unitOrigin(ref string) entry.Origin {
 	return entry.Behavior
 }
 
-// unitSource is a unit's source code (design §3).
+// unitSource is a unit's source code (design §3). The prefix->code table is the
+// single shared provenance.SystemCodeStrict; this legacy reader keeps its
+// original loose fallback (empty/unknown reference -> S8) so every existing
+// caller and test sees an unchanged return value.
 func unitCode(u *Unit) string {
-	ref := u.Ref
-	switch {
-	case strings.HasPrefix(ref, "chats/persona-"):
-		return entry.SrcAssistant
-	case strings.HasPrefix(ref, "agents/"):
-		return entry.SrcAgent
-	case strings.HasPrefix(ref, "segments/") || u.Meta.Kind == "segments":
-		return entry.SrcTools
-	case strings.HasPrefix(ref, "asks/"):
-		return entry.SrcAsk
-	case strings.HasPrefix(ref, "todos/"):
-		return entry.SrcTodo
-	case strings.HasPrefix(ref, "about/"):
-		return entry.SrcAbout
-	case strings.HasPrefix(ref, refMemoryPre):
-		return entry.SrcMemory
-	case strings.HasPrefix(ref, "recordings/"):
-		return entry.SrcRecording
-	case strings.HasPrefix(ref, "ledger/"):
-		return entry.SrcLedger
+	if code := provenance.SystemCodeStrict(u.Ref, u.Meta.Kind); code != "" {
+		return code
 	}
 	return entry.SrcChat
 }
@@ -376,6 +362,37 @@ func (c *Curator) state() *store.State {
 		return nil
 	}
 	return c.St.S
+}
+
+// entryOriginVersion labels a rebuilt entry with the prompt version that produced
+// its answer (prompt@ruleset). Replaying a stored answer must keep its own
+// version instead of stamping the current prompt.
+func entryOriginVersion(prompt string) string {
+	if strings.TrimSpace(prompt) != "" {
+		return strings.TrimSpace(prompt) + "@" + schema.Ruleset
+	}
+	return schema.DailyPrompt + "@" + schema.Ruleset
+}
+
+// unitProvenance builds the optional provenance block for the live daily model
+// input through the shared internal/provenance derivation (one table and one
+// rule with the history lane). The session class is the same rich classifier
+// used to stamp Evidence.SessionClass. It returns nil when no birth-context
+// dimension is identifiable, so the input omits the block instead of
+// serializing an empty object.
+func unitProvenance(u *Unit, st *store.State) *schema.Provenance {
+	if u == nil {
+		return nil
+	}
+	return provenance.Derive(provenance.Input{
+		Ref:                  u.Ref,
+		Kind:                 u.Meta.Kind,
+		Name:                 u.Meta.Name,
+		Space:                u.Meta.Space,
+		Workspace:            unitWorkspace(u, st),
+		SessionClass:         UnitSessionClass(u, st),
+		SessionClassProvided: true,
+	})
 }
 
 func (c *Curator) entryEvidence(u *Unit, ev []obsEvidence, reported func(obsEvidence) bool) []entry.Evidence {
@@ -610,6 +627,10 @@ func tagCategories(e *entry.Entry, cats []string) {
 }
 
 // scopesOf turns an observation's scope into entry scopes: global, or a project, runtime or object.
+// E2 keeps this writing exactly as main: an empty model scope is filled with the
+// global default here; the transition marker Entry.ScopeDefaulted records that
+// the global was default-filled (set in ingestObservations from the answer's
+// prompt version and the raw scope). Existing readers see unchanged scopes.
 func scopesOf(f entry.Facet, scope, object string, k *known) []entry.Scope {
 	scope = strings.TrimSpace(scope)
 	switch q := norm.Q(scope); {
@@ -1281,6 +1302,15 @@ func (c *Curator) ingestObservations(w *verify.Window, u *Unit, k *known, tier s
 				// evidence rows (kind/vt/qual -> Entry; chg/unc -> Evidence).
 				applyExtractV2(r.e, nv)
 			}
+		}
+		if r.rej == "" && r.e != nil {
+			// Keep the answer's own prompt version so replaying an older stored
+			// answer is not relabeled with the current prompt.
+			r.e.OriginVersion = entryOriginVersion(done.Prompt)
+			// RE2-10 transition marker: computed after scopesOf so the marker is
+			// true iff the entry actually carries ScopeGlobal and a daily/21+
+			// answer stated no place (empty or "always"); older replays stay false.
+			r.e.ScopeDefaulted = scopeDefaultedAtBirth(done.Prompt, o.Scope, r.e.Scopes)
 		}
 		if r.rej == "" && r.domainInferred {
 			run.Counts["obs_domain_inferred"]++

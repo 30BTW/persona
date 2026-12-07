@@ -116,7 +116,12 @@ func (e contractError) Error() string { return string(e) }
 // prompt documents those prefixes directly. language is a BCP-47 tag
 // ("en", "zh-Hans"); the production wiring passes the configured target
 // language, tests pass "en".
-func BuildDailyInput(item QueueItem, day KBDay, kind, language string) schema.DailyInput {
+//
+// prov is the deterministic birth-context block shared with the archived raw
+// row (executor.archiveProvenance) and the live evidence stamping; the same
+// pointer is attached here so the model input and the archive row share one
+// caliber. A nil prov omits the optional field, keeping the pre-E2 JSON.
+func BuildDailyInput(item QueueItem, day KBDay, kind, language string, prov *schema.Provenance) schema.DailyInput {
 	if language == "" {
 		language = "en"
 	}
@@ -130,7 +135,7 @@ func BuildDailyInput(item QueueItem, day KBDay, kind, language string) schema.Da
 	if kind == "" {
 		kind = item.Source
 	}
-	return schema.DailyInput{
+	in := schema.DailyInput{
 		Day:      item.Day,
 		Chat:     item.Chat,
 		ChatName: item.Chat,
@@ -141,6 +146,8 @@ func BuildDailyInput(item QueueItem, day KBDay, kind, language string) schema.Da
 		UserWord: UserWordFor(language),
 		Graph:    false,
 	}
+	in.Provenance = prov
+	return in
 }
 
 // UserWordFor returns the prompt's word for the user in the target language.

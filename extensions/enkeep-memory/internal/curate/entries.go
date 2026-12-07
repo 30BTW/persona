@@ -334,7 +334,7 @@ func (c *Curator) observePrimaryLocked(e *entry.Entry, run string, checkLiveDelt
 	if e.Facet == entry.World && e.Predicate != "" && e.ValidFrom == "" {
 		e.ValidFrom = e.First // a relation holds from when it was first seen until newer evidence says otherwise
 	}
-	e.Scopes = unionScopes(nil, e.Scopes)
+	e.Scopes, e.ScopeDefaulted = accumulateScopesWithDefaulted(ScopeParty{}, scopePartyOf(e))
 	entry.AccumulateObservedProvenance(e, e.Evidence)
 	recountOwn(e)
 	e.Updated = now
@@ -362,7 +362,7 @@ func mergeSightingDelta(old, e *entry.Entry, day string, withScopes bool) *entry
 
 	mergeSighting(old, e, day)
 	if withScopes {
-		old.Scopes = unionScopes(old.Scopes, e.Scopes)
+		old.Scopes, old.ScopeDefaulted = accumulateScopesWithDefaulted(scopePartyOf(old), scopePartyOf(e))
 	}
 
 	p := &entry.EventPatch{Recount: true}
@@ -643,9 +643,10 @@ func recount(s *store.State, e *entry.Entry) {
 	if len(days) > 0 {
 		e.First, e.Last = days[0], days[len(days)-1]
 	}
+	memberParties := make([]ScopeParty, 0, len(e.Members))
 	for _, id := range e.Members {
 		if m := s.Entries[id]; m != nil {
-			e.Scopes = unionScopes(e.Scopes, m.Scopes)
+			memberParties = append(memberParties, scopePartyOf(m))
 			entry.AccumulateObservedProvenance(e, m.Evidence)
 			for _, sc := range m.ObservedSceneTypes {
 				if sc != "" && !slices.Contains(e.ObservedSceneTypes, sc) {
@@ -659,6 +660,7 @@ func recount(s *store.State, e *entry.Entry) {
 			}
 		}
 	}
+	e.Scopes, e.ScopeDefaulted = accumulateScopesWithDefaulted(scopePartyOf(e), memberParties...)
 	entry.AccumulateObservedProvenance(e, e.Evidence)
 	sort.Strings(e.ObservedSceneTypes)
 	sort.Strings(e.ObservedUserWeeks)
@@ -1525,7 +1527,7 @@ func (c *Curator) Merge(fromID, intoID, why, run string) error {
 		intoPatch.Leverage = sigPatch.Leverage
 		intoPatch.Tagged = sigPatch.Tagged
 	}
-	into.Scopes = unionScopes(into.Scopes, from.Scopes)
+	into.Scopes, into.ScopeDefaulted = accumulateScopesWithDefaulted(scopePartyOf(into), scopePartyOf(from))
 	if len(into.Members) > 0 {
 		reconcileMemberCategories(s, into)
 	} else {

@@ -414,10 +414,20 @@ type Entry struct {
 	// carries only the old model label, if any; the memory source answers tagged false while one is in the pool.
 	Tagged bool `json:"tagged,omitempty"`
 	// OriginSpace is the slug of the space the entry's first evidence was said in ("": the main space).
-	OriginSpace string     `json:"origin_space,omitempty"`
-	Scopes      []Scope    `json:"scopes,omitempty"`
-	Impact      Impact     `json:"impact"`
-	Evidence    []Evidence `json:"evidence"`
+	OriginSpace string  `json:"origin_space,omitempty"`
+	Scopes      []Scope `json:"scopes,omitempty"`
+	// ScopeDefaulted is a TRANSITIONAL truth marker (applicability redesign E2):
+	// true when the global scope on this entry was filled by the deterministic
+	// default because the model did not state how far the rule reaches (empty
+	// scope, or only time words such as "always") on a daily/21+ answer. An
+	// explicitly stated global or a concrete place leaves it false; every
+	// pre-E2 entry is treated as an explicit global (field absent = false).
+	// Existing readers do not read it; E9 switches the roster selection to the
+	// new applicability algorithm and then this marker together with the old
+	// global default is removed. omitempty keeps old state bytes unchanged.
+	ScopeDefaulted bool       `json:"scope_defaulted,omitempty"`
+	Impact         Impact     `json:"impact"`
+	Evidence       []Evidence `json:"evidence"`
 
 	// Members are lower-grain entries: a class's actions, an abstract entry's classes. Parent is the class an
 	// action was filed under. Counters are actions that went against it.
