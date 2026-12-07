@@ -8,6 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "node:zlib";
 import { LANG_MATCHES, LANGS, preferredLanguage } from "./i18n";
 import { rememberHubModules } from "./core/module-hub-storage";
+import { storedKeyAlias } from "./lib/compatibility";
 import { assetsIn } from "./lib/sw-routes";
 import {
   brotliCopies, BROTLI_MIN_SIZE, earlyAssistantScript, earlyCatalogBytes, EARLY_CATALOG_BUDGET, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes,
@@ -139,7 +140,7 @@ describe("inline assistant read", () => {
     history.replaceState(null, "", address);
     if (token) localStorage.setItem("persona.token", token);
     if (devMode !== undefined) localStorage.setItem("persona.devMode", devMode);
-    if (legacy) localStorage.setItem("jarvis.token", legacy);
+    if (legacy) localStorage.setItem(storedKeyAlias("persona.token")!, legacy);
     if (view) sessionStorage.setItem("persona.viewToken", view);
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     const removeItem = vi.spyOn(Storage.prototype, "removeItem");

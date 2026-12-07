@@ -1,4 +1,5 @@
 import type { TranscriptItem } from './Domain';
+import { legacyContextTag, legacyFileTag } from './WireCompatibility';
 
 export interface WithdrawnSendRecord {
   readonly id: string;
@@ -43,9 +44,9 @@ function isInjectedUserItem(item: TranscriptItem, isExternalInjected?: (item: Tr
   return isExternalInjected ? isExternalInjected(item) : false;
 }
 
-const CONTEXT_HEADER_RE = /^\s*<(persona-context|jarvis-context)\b[^>]*>[\s\S]*?<\/(persona-context|jarvis-context)>\s*/;
-const FILE_PAIR_RE = /<(persona-file|jarvis-file)\b[^>]*>[\s\S]*?<\/(persona-file|jarvis-file)>\s*/g;
-const FILE_SELF_RE = /<(?:persona-file|jarvis-file)\b[^>]*\/>\s*/g;
+const CONTEXT_HEADER_RE = new RegExp('^\\s*<(persona-context|' + legacyContextTag + ')\\b[^>]*>[\\s\\S]*?<\\/(persona-context|' + legacyContextTag + ')>\\s*');
+const FILE_PAIR_RE = new RegExp('<(persona-file|' + legacyFileTag + ')\\b[^>]*>[\\s\\S]*?<\\/(persona-file|' + legacyFileTag + ')>\\s*', 'g');
+const FILE_SELF_RE = new RegExp('<(?:persona-file|' + legacyFileTag + ')\\b[^>]*\\/>\\s*', 'g');
 const ATTACHED_IMAGES_RE = /\s*<attached_images>[\s\S]*?<\/attached_images>\s*/g;
 const PASTED_CONTENT_RE = /<\/?pasted_content[^>]*>/g;
 
