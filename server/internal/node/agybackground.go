@@ -141,6 +141,21 @@ type agyBackgroundTasks struct {
 	running    []proto.BackgroundTask
 	ended      []proto.BackgroundTask
 	nextExpiry time.Time
+	// over holds every task the transcript shows ended (ended keeps only the newest), and typed when agy last typed
+	// into each task itself (manage_task send_input), both by task id: what a command waiting for input checks
+	// (agyinput.go).
+	over  map[string]bool
+	typed map[string]time.Time
+}
+
+// taskOver says whether the transcript shows task id ended, or agy typing into it at or after since (when the task's
+// output last changed): either way the task no longer waits on what its output ends with.
+func (b agyBackgroundTasks) taskOver(id string, since time.Time) bool {
+	if b.over[id] {
+		return true
+	}
+	at, ok := b.typed[id]
+	return ok && !at.Before(since)
 }
 
 func (b agyBackgroundTasks) apply(s *proto.Session) {
@@ -260,6 +275,8 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 	byID := make(map[string]*agyTaskRecord)
 	var ordered []*agyTaskRecord
 	pending := make(map[int]agyBackgroundCall)
+	typed := make(map[string]time.Time)
+	over := make(map[string]bool) // also an end or a kill of a task whose start step is not in the transcript
 	var restarts []agyReconcileEvent
 	var messages []agyReconcileEvent
 	var inventories []agyReconcileEvent
@@ -294,8 +311,20 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 					continue
 				}
 				var args map[string]json.RawMessage
-				if json.Unmarshal(call.Args, &args) == nil && strings.EqualFold(agyToolString(args["Action"]), "kill") {
-					byID[agyQualifiedTaskID(conversation, agyToolString(args["TaskId"]))].finish(proto.BackgroundTaskStatusKilled, at, false)
+				if json.Unmarshal(call.Args, &args) != nil {
+					continue
+				}
+				switch action := agyToolString(args["Action"]); {
+				case strings.EqualFold(action, "kill"):
+					id := agyQualifiedTaskID(conversation, agyToolString(args["TaskId"]))
+					byID[id].finish(proto.BackgroundTaskStatusKilled, at, false)
+					if agyIsOwnTaskID(conversation, id) {
+						over[strings.Clone(id)] = true
+					}
+				case strings.EqualFold(action, "send_input") && !at.IsZero():
+					if id := agyQualifiedTaskID(conversation, strings.TrimSpace(agyToolString(args["TaskId"]))); agyIsOwnTaskID(conversation, id) && at.After(typed[id]) {
+						typed[strings.Clone(id)] = at
+					}
 				}
 			}
 		case "SYSTEM_MESSAGE":
@@ -308,7 +337,11 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 				case "failed":
 					status = proto.BackgroundTaskStatusFailed
 				}
-				byID[agyQualifiedTaskID(conversation, end[1])].finish(status, at, false)
+				id := agyQualifiedTaskID(conversation, end[1])
+				byID[id].finish(status, at, false)
+				if agyIsOwnTaskID(conversation, id) {
+					over[strings.Clone(id)] = true
+				}
 			}
 			m := agyTaskMessageIn(step.Content)
 			if restartAt, ok := agyServerRestartTime(step.Content, m, at); ok {
@@ -545,10 +578,12 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 		}
 		if record.task.EndedAt != nil {
 			result.ended = append(result.ended, record.task)
+			over[strings.Clone(string(record.task.ID))] = true
 		} else if len(result.running) < maxRuntimeBackground {
 			result.running = append(result.running, record.task)
 		}
 	}
+	result.over, result.typed = over, typed
 	slices.SortStableFunc(result.ended, func(a, b proto.BackgroundTask) int { return a.EndedAt.Compare(*b.EndedAt) })
 	if extra := len(result.ended) - agyBackgroundEndedLimit; extra > 0 {
 		result.ended = slices.Clone(result.ended[extra:])

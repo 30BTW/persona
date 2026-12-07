@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -29,11 +30,12 @@ const agyTestSignIn = "\r\nTo sign in, visit this URL in any browser:\r\n\r\n  h
 
 // agyInputFixture is an agy pane whose conversation runs task-7, a background task whose output is out.
 type agyInputFixture struct {
-	n     *Node
-	f     *fakeHerdr
-	brain string // <agy data>/brain/<conversation>/.system_generated
-	log   string
-	logs  *syncBuffer // the node's log
+	n          *Node
+	f          *fakeHerdr
+	brain      string // <agy data>/brain/<conversation>/.system_generated
+	log        string
+	transcript string
+	logs       *syncBuffer // the node's log
 }
 
 func newAgyInputFixture(t *testing.T, out string) *agyInputFixture {
@@ -47,9 +49,10 @@ func newAgyInputFixture(t *testing.T, out string) *agyInputFixture {
 	step, _ := json.Marshal(map[string]any{"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "RUNNING",
 		"content": "Tool is running as a background task with task id: " + agyTestID + "/task-7\nTask Description: example-cli login\n" +
 			"Task logs are available at: file:///tmp/task-7.log\nLog output:\n"})
-	agyTestFile(t, n.agyDataRoot(), agyTestID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"sign in"}`+"\n"+
+	transcript := agyTestFile(t, n.agyDataRoot(), agyTestID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"sign in"}`+"\n"+
 		string(step)+"\n")
-	fx := &agyInputFixture{n: n, f: f, brain: filepath.Join(n.agyDataRoot(), "brain", agyTestID, ".system_generated"), logs: &syncBuffer{}}
+	fx := &agyInputFixture{n: n, f: f, brain: filepath.Join(n.agyDataRoot(), "brain", agyTestID, ".system_generated"),
+		transcript: transcript, logs: &syncBuffer{}}
 	n.logger = log.New(fx.logs, "", 0)
 	for _, d := range []string{"tasks", "messages"} {
 		if err := os.MkdirAll(filepath.Join(fx.brain, d), 0o700); err != nil {
@@ -61,6 +64,9 @@ func newAgyInputFixture(t *testing.T, out string) *agyInputFixture {
 	// The pane's agy is this test's own process: started before any of its task logs.
 	f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"foreground_processes": []any{
 		map[string]any{"pid": os.Getpid(), "name": "agy", "argv0": "agy"}}}})
+	// It runs the task: a command whose environment names agy's language server (one no test reaches; a test that
+	// answers serves its own).
+	withAgyEnv(t, "127.0.0.1:9", "csrf-fixture-token")
 	return fx
 }
 
@@ -74,26 +80,51 @@ func (fx *agyInputFixture) waiting(t *testing.T, now time.Time, quiet bool) []ag
 	return fx.n.agyWaiting(context.Background(), panes[0], now, quiet)
 }
 
-// card is the one card the pane lists once its prompt has been quiet.
+// card is the one card the pane lists once its prompt has been quiet (and not before).
 func (fx *agyInputFixture) card(t *testing.T) proto.Interaction {
 	t.Helper()
-	now := time.Now()
-	fx.waiting(t, now, true) // first sight: not quiet yet
-	cards := fx.n.commandInputCards(context.Background())
-	if len(cards) != 0 {
+	fx.waiting(t, time.Now(), true) // first sight: not quiet yet
+	if cards := fx.n.commandInputCards(context.Background()); len(cards) != 0 {
 		t.Fatalf("a prompt not yet quiet was asked: %+v", cards)
 	}
+	cards := fx.cards(t)
+	if len(cards) != 1 {
+		t.Fatalf("cards: %+v", cards)
+	}
+	return cards[0]
+}
+
+// cards are the cards the pane lists once every log has been quiet as it looks now, its processes read afresh.
+func (fx *agyInputFixture) cards(t *testing.T) []proto.Interaction {
+	t.Helper()
+	fx.n.cx.input.mu.Lock()
+	clear(fx.n.cx.input.scans)
+	fx.n.cx.input.mu.Unlock()
+	fx.waiting(t, time.Now(), true) // a log that changed is seen as it looks now
 	fx.n.cx.input.mu.Lock()
 	for k, l := range fx.n.cx.input.logs {
 		l.since = l.since.Add(-agyInputQuiet)
 		fx.n.cx.input.logs[k] = l
 	}
 	fx.n.cx.input.mu.Unlock()
-	cards = fx.n.commandInputCards(context.Background())
-	if len(cards) != 1 {
-		t.Fatalf("cards: %+v", cards)
+	return fx.n.commandInputCards(context.Background())
+}
+
+// step appends one step to the conversation's transcript.
+func (fx *agyInputFixture) step(t *testing.T, step map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(step)
+	agyTestAppend(t, fx.transcript, string(b)+"\n")
+}
+
+// logTime is when the task's log was last written.
+func (fx *agyInputFixture) logTime(t *testing.T) time.Time {
+	t.Helper()
+	info, err := os.Stat(fx.log)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return cards[0]
+	return info.ModTime()
 }
 
 func (fx *agyInputFixture) message(t *testing.T, name string, m map[string]any) {
@@ -211,6 +242,209 @@ func TestAgyTaskThatIsNotRunningIsNoCard(t *testing.T) {
 		}
 		if got := fx.waiting(t, time.Now(), false); len(got) != 0 {
 			t.Fatalf("a task from before the pane's agy asked: %+v", got)
+		}
+	})
+}
+
+// What npx prints in a terminal when the package it runs is not installed, then waits for a y.
+const agyTestNpx = "\r\nNeed to install the following packages:\r\nexample-tool@1.2.3\r\nOk to proceed? (y) "
+
+// A task asking npx's question is a card until it waits for nothing any more, whatever says so: an end message of any
+// kind, its end or kill in the transcript, agy typing into it itself after its prompt.
+func TestAgyTaskThatEndedIsNoCard(t *testing.T) {
+	end := func(how string) func(*testing.T, *agyInputFixture) {
+		return func(t *testing.T, fx *agyInputFixture) {
+			fx.message(t, how+".json", map[string]any{"id": how, "recipient": agyTestID, "sender": agyTestID + "/task-7",
+				"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+				"content":   "Task id \"" + agyTestID + "/task-7\" " + how + " with result:\nCommand exited with code 1."})
+		}
+	}
+	for name, over := range map[string]func(*testing.T, *agyInputFixture){
+		"failed message":  end("failed"),
+		"killed message":  end("was killed"),
+		"stopped message": end("was stopped"),
+		"ended in the transcript": func(t *testing.T, fx *agyInputFixture) {
+			fx.step(t, map[string]any{"step_index": 2, "type": "SYSTEM_MESSAGE", "created_at": time.Now().UTC().Format(time.RFC3339Nano),
+				"content": "<SYSTEM_MESSAGE>\n[Message] timestamp=" + time.Now().UTC().Format(time.RFC3339Nano) + " sender=" + agyTestID +
+					"/task-7 priority=MESSAGE_PRIORITY_HIGH content=Task id \"" + agyTestID + "/task-7\" was canceled with result:\nTool execution was canceled\n</SYSTEM_MESSAGE>"})
+		},
+		"killed in the transcript": func(t *testing.T, fx *agyInputFixture) {
+			fx.step(t, map[string]any{"step_index": 2, "type": "PLANNER_RESPONSE", "created_at": time.Now().UTC().Format(time.RFC3339Nano),
+				"tool_calls": []any{map[string]any{"name": "manage_task", "args": map[string]any{"Action": "kill", "TaskId": "task-7"}}}})
+		},
+		"answered by agy": func(t *testing.T, fx *agyInputFixture) {
+			fx.step(t, map[string]any{"step_index": 2, "type": "PLANNER_RESPONSE", "created_at": fx.logTime(t).UTC().Format(time.RFC3339Nano),
+				"tool_calls": []any{map[string]any{"name": "manage_task", "args": map[string]any{"Action": `"send_input"`, "TaskId": `"` + agyTestID + `/task-7"`}}}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newAgyInputFixture(t, agyTestNpx)
+			ix := fx.card(t)
+			var in proto.CommandInput
+			if err := json.Unmarshal(ix.ToolInput, &in); err != nil || in.Prompt != "Ok to proceed? (y)" || in.Output != "Need to install the following packages:\nexample-tool@1.2.3" {
+				t.Fatalf("card %s (%v)", ix.ToolInput, err)
+			}
+			over(t, fx)
+			if cards := fx.cards(t); len(cards) != 0 {
+				t.Fatalf("a task that waits for nothing is still a card: %+v", cards)
+			}
+		})
+	}
+}
+
+// agy typed into the task, and the command asked again: the new prompt is a card.
+func TestAgyTaskAsksAgainAfterAgyAnswered(t *testing.T) {
+	fx := newAgyInputFixture(t, agyTestNpx)
+	first := fx.card(t)
+	answered := fx.logTime(t)
+	fx.step(t, map[string]any{"step_index": 2, "type": "PLANNER_RESPONSE", "created_at": answered.UTC().Format(time.RFC3339Nano),
+		"tool_calls": []any{map[string]any{"name": "manage_task", "args": map[string]any{"Action": "send_input", "TaskId": "task-7"}}}})
+	if cards := fx.cards(t); len(cards) != 0 {
+		t.Fatalf("a prompt agy answered is still a card: %+v", cards)
+	}
+	agyTestAppend(t, fx.log, "y\r\nOverwrite the existing config? (y/N) ")
+	later := answered.Add(2 * time.Second)
+	if err := os.Chtimes(fx.log, later, later); err != nil {
+		t.Fatal(err)
+	}
+	cards := fx.cards(t)
+	if len(cards) != 1 || cards[0].ID == first.ID || !strings.Contains(string(cards[0].ToolInput), "Overwrite the existing config? (y/N)") {
+		t.Fatalf("the next prompt: %+v", cards)
+	}
+}
+
+// withAgyEnvs makes every process's environment env(pid): nil when it cannot be read.
+func withAgyEnvs(t *testing.T, env func(pid int) map[string]string) {
+	t.Helper()
+	old := agyProcEnv
+	agyProcEnv = env
+	t.Cleanup(func() { agyProcEnv = old })
+}
+
+// withUnreadableCommand starts a process below the pane's agy (this test's) whose environment cannot be read, as
+// macOS keeps a system binary's (/bin/zsh, sudo); every other process reads as no command of agy's.
+func withUnreadableCommand(t *testing.T) {
+	t.Helper()
+	pid, _ := idleTerminalTestProcess(t)
+	withAgyEnvs(t, func(p int) map[string]string {
+		if p == pid {
+			return nil
+		}
+		return map[string]string{}
+	})
+}
+
+// expireScans makes the card list read the pane's processes again.
+func (fx *agyInputFixture) expireScans() {
+	fx.n.cx.input.mu.Lock()
+	defer fx.n.cx.input.mu.Unlock()
+	for k, sc := range fx.n.cx.input.scans {
+		sc.at = sc.at.Add(-agyInputScanKeep)
+		fx.n.cx.input.scans[k] = sc
+	}
+}
+
+// A task whose command no longer runs (no process under the pane's agy names its language server, and every process
+// there could be read) is no card, with no word from agy; it stays none when another command starts. A process that
+// cannot be read keeps the card: the command may be that one.
+func TestAgyTaskWhoseCommandIsGoneIsNoCard(t *testing.T) {
+	t.Run("gone", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestNpx)
+		fx.card(t)
+		withAgyEnvs(t, func(int) map[string]string { return map[string]string{} })
+		fx.expireScans()
+		if cards := fx.n.commandInputCards(context.Background()); len(cards) != 0 {
+			t.Fatalf("a command that no longer runs is still a card: %+v", cards)
+		}
+		withAgyEnv(t, "127.0.0.1:9", "csrf-fixture-token") // another command of agy's
+		fx.expireScans()
+		if cards := fx.n.commandInputCards(context.Background()); len(cards) != 0 {
+			t.Fatalf("the card came back: %+v", cards)
+		}
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestNpx)
+		ix := fx.card(t)
+		withUnreadableCommand(t)
+		fx.expireScans()
+		if cards := fx.n.commandInputCards(context.Background()); len(cards) != 1 || cards[0].ID != ix.ID {
+			t.Fatalf("a command that may run lost its card: %+v", cards)
+		}
+	})
+	t.Run("the pane's own process unreadable", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestNpx)
+		fx.card(t)
+		self := os.Getpid()
+		withAgyEnvs(t, func(p int) map[string]string {
+			if p == self { // agy itself, or the shell it was started from: never one of its commands
+				return nil
+			}
+			return map[string]string{}
+		})
+		fx.expireScans()
+		if cards := fx.n.commandInputCards(context.Background()); len(cards) != 0 {
+			t.Fatalf("a command that no longer runs is still a card: %+v", cards)
+		}
+	})
+	t.Run("kept reading", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestNpx)
+		ix := fx.card(t)
+		withAgyEnvs(t, func(int) map[string]string { return map[string]string{} })
+		// within agyInputScanKeep the last reading stands: the card goes at the next one
+		if cards := fx.n.commandInputCards(context.Background()); len(cards) != 1 || cards[0].ID != ix.ID {
+			t.Fatalf("cards: %+v", cards)
+		}
+	})
+}
+
+// An answer to a command that waits for nothing any more types nothing and ends its card (command_input_gone): the
+// command's process is gone, or agy says the task ended. One whose processes cannot be read is unreachable as before,
+// and its card stays.
+func TestAgyInputAnswerToACommandThatIsGone(t *testing.T) {
+	yes := true
+	line := proto.Resolution{Allow: &yes, Values: map[string]string{proto.CommandInputField: "y"}}
+	for name, gone := range map[string]func(*testing.T, *agyInputFixture){
+		"no command runs": func(t *testing.T, fx *agyInputFixture) {
+			withAgyEnvs(t, func(int) map[string]string { return map[string]string{} })
+		},
+		"ended in the transcript": func(t *testing.T, fx *agyInputFixture) {
+			fx.step(t, map[string]any{"step_index": 2, "type": "SYSTEM_MESSAGE", "created_at": time.Now().UTC().Format(time.RFC3339Nano),
+				"content": "Task id \"" + agyTestID + "/task-7\" finished with result: Command exited with code 1."})
+		},
+		"canceled message": func(t *testing.T, fx *agyInputFixture) {
+			fx.message(t, "c1.json", map[string]any{"id": "c1", "recipient": agyTestID, "sender": agyTestID + "/task-7",
+				"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+				"content":   "Task id \"" + agyTestID + "/task-7\" was canceled with result:\nTool execution was canceled\n"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newAgyInputFixture(t, agyTestNpx)
+			var ls agyLSRecorder
+			withAgyEnv(t, ls.serve(t), "csrf-test-token")
+			ix := fx.card(t)
+			gone(t, fx)
+			var re *rpc.Error
+			if err := fx.answer(t, ix, line); !errors.As(err, &re) || re.Code != codeCommandInputGone {
+				t.Fatalf("err %v", err)
+			}
+			if len(ls.sent()) != 0 || !fx.dismissed(ix.ID) {
+				t.Fatalf("sent %+v, dismissed %v", ls.sent(), fx.dismissed(ix.ID))
+			}
+			if cards := fx.n.commandInputCards(context.Background()); len(cards) != 0 {
+				t.Fatalf("listed again: %+v", cards)
+			}
+		})
+	}
+	t.Run("unreadable", func(t *testing.T) {
+		fx := newAgyInputFixture(t, agyTestNpx)
+		ix := fx.card(t)
+		withUnreadableCommand(t)
+		var re *rpc.Error
+		if err := fx.answer(t, ix, line); !errors.As(err, &re) || re.Code != codeCommandInputUnreachable {
+			t.Fatalf("err %v", err)
+		}
+		if fx.dismissed(ix.ID) {
+			t.Fatal("the card of a command that may run went")
 		}
 	})
 }
@@ -429,7 +663,7 @@ func TestReadAgyProcEnv(t *testing.T) {
 		t.Skip("agy's environment is not read on Windows")
 	}
 	// The test binary kept idle, not sleep: macOS's ps -E shows no environment for its own system binaries.
-	pid, _ := idleTerminalTestProcess(t, agyLSAddressEnv+"=127.0.0.1:43210", agyLSTokenEnv+"=csrf-env-token")
+	pid, stop := idleTerminalTestProcess(t, agyLSAddressEnv+"=127.0.0.1:43210", agyLSTokenEnv+"=csrf-env-token")
 	var env map[string]string
 	waitFor(t, "the child's environment", func() bool {
 		env = readAgyProcEnv(pid)
@@ -437,6 +671,16 @@ func TestReadAgyProcEnv(t *testing.T) {
 	})
 	if env[agyLSAddressEnv] != "127.0.0.1:43210" || env[agyLSTokenEnv] != "csrf-env-token" {
 		t.Fatalf("env %v", env)
+	}
+	// A process that is not one of agy's commands reads as none (not nil: its environment was read); one that has
+	// exited runs nothing.
+	other, _ := idleTerminalTestProcess(t)
+	if env := readAgyProcEnv(other); env == nil || len(env) != 0 {
+		t.Fatalf("another process: %v", env)
+	}
+	stop()
+	if env := readAgyProcEnv(pid); env == nil || len(env) != 0 {
+		t.Fatalf("an exited process: %v", env)
 	}
 }
 
@@ -473,6 +717,13 @@ func TestReadAgyMessage(t *testing.T) {
 	cancelled := write("c2.json", `{"id":"c2", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/task-54", "priority":"MESSAGE_PRIORITY_HIGH", "content":"Task id \"`+agyTestID+`/task-54\" was cancelled with result:\nTool execution was cancelled\n"}`)
 	if m := readAgyMessage(cancelled, agyTestID); m.task != "task-54" || !m.restart.IsZero() {
 		t.Fatalf("cancelled: %+v", m)
+	}
+	for i, how := range []string{"failed", "was killed", "was stopped"} {
+		task := fmt.Sprintf("task-%d", 60+i)
+		p := write(task+".json", `{"id":"x", "recipient":"`+agyTestID+`", "sender":"`+agyTestID+`/`+task+`", "content":"Task id \"`+agyTestID+`/`+task+`\" `+how+` with result:\nCommand exited with code 1."}`)
+		if m := readAgyMessage(p, agyTestID); m.task != task {
+			t.Fatalf("%s: %+v", how, m)
+		}
 	}
 	restart := write("r.json", `{"id":"r", "recipient":"`+agyTestID+`", "sender":"system", "timestamp":"2026-11-24T06:15:30.537038Z", "content":"[Notice] All your subagents and background tasks have been stopped due to server restart."}`)
 	if m := readAgyMessage(restart, agyTestID); m.task != "" || !m.restart.Equal(time.Date(2026, 11, 24, 6, 15, 30, 537038000, time.UTC)) {

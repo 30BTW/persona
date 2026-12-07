@@ -1363,6 +1363,7 @@ func TestCommandInputRefusals(t *testing.T) {
 		"command_input_refused":     "command-input.refused_plain",
 		"command_input_unconfirmed": "command-input.unconfirmed",
 		"command_input_line":        "command-input.line_control",
+		"command_input_gone":        "command-input.gone", // the command waits for nothing any more: the card ends
 	} {
 		ft, n := newCardFleet(t, false)
 		listCodex(ft.s, commandInputCardOf("ci_0123456789abcdef"))
@@ -1371,15 +1372,12 @@ func TestCommandInputRefusals(t *testing.T) {
 		n.mu.Unlock()
 		err := ft.s.resolve("ci_0123456789abcdef", answer)
 		var m *i18n.Message
-		if !errors.As(err, &m) || m.Key != key {
-			t.Fatalf("%s: err %v, want %s", code, err, key)
-		}
 		var refusal *commandInputRefusal
-		if !errors.As(err, &refusal) || refusal.code != code {
-			t.Fatalf("%s: err %v, want the code kept", code, err)
+		if !errors.As(err, &m) || m.Key != key || !errors.As(err, &refusal) || refusal.code != code {
+			t.Fatalf("%s: err %v, want %s with the code kept", code, err, key)
 		}
-		if pendingIDs(ft.s)["ci_0123456789abcdef"] == "" {
-			t.Fatalf("%s: the card did not stay", code)
+		if stayed := pendingIDs(ft.s)["ci_0123456789abcdef"] != ""; stayed == (code == "command_input_gone") {
+			t.Fatalf("%s: the card stayed %v", code, stayed)
 		}
 	}
 	ft, n := newCardFleet(t, false)
@@ -1405,6 +1403,7 @@ func TestCommandInputRefusalKeepsItsCodeOnTheRoute(t *testing.T) {
 		"command_input_refused":     http.StatusConflict,
 		"command_input_line":        http.StatusConflict,
 		"command_input_unconfirmed": http.StatusBadGateway,
+		"command_input_gone":        http.StatusConflict,
 	} {
 		t.Run(code, func(t *testing.T) {
 			ft, n := newCardFleet(t, false)

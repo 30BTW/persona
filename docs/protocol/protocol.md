@@ -4277,8 +4277,10 @@ one field is secret and required, its value is recorded only as `<redacted>`, an
   `{"dismiss": true}` type nothing, and the same prompt is not asked again. A line is one line of text: no line break or other control
   character, at most 4096 bytes. The answer is synchronous, as a Codex card's: the manager hands it to the node (`codex.answer`), and the hub
   answers the app only once the node typed it or refused. Refusals keep the card and come in the app's language: `prompt_changed` (the
-  command no longer waits on that prompt: the card ends), `command_input_line`, `command_input_unreachable` and `command_input_refused`
-  (nothing typed), `command_input_unconfirmed` (the line went out and the computer did not confirm it: look before sending it again).
+  command no longer waits on that prompt: the card ends), `command_input_gone` (409: the command waits for nothing any more, it ended or the
+  Agent answered it, nothing typed: the card ends; `docs/integrations/engines.md`, "Commands waiting for input"), `command_input_line`,
+  `command_input_unreachable` and `command_input_refused` (nothing typed), `command_input_unconfirmed` (the line went out and the computer
+  did not confirm it: look before sending it again).
 - A local runtime with `caps.input` reports waiting commands on its session rows (see "Runtime ↔ node"). The node
   constructs the same card and delivers an approved line directly to the reporting connection using `session.input`.
 - Only a node's card list (`codex.interactions`) makes one, in this shape (`proto.IsCommandInputCard`): a card with `tool_name: "command_input"`

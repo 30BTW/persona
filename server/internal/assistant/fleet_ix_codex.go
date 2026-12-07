@@ -205,11 +205,11 @@ func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
 		defer cancel()
 		err := s.nodeCall(ctx, machine, "codex.answer", map[string]any{"session_id": ix.SessionID, "id": ix.ID, "created_at": ix.CreatedAt, "resolution": r}, nil)
 		var re *rpc.Error
-		changed := errors.As(err, &re) && re.Code == screen.PromptChanged
+		changed := errors.As(err, &re) && (re.Code == screen.PromptChanged || re.Code == "command_input_gone")
 		if (err == nil || changed) && !r.Dismiss {
-			// Answered from the phone, or Codex no longer asks it (prompt_changed): either way the card is over and no
-			// longer pending, so the node's next list does not count it as gone. It ended now: listed again after
-			// codexAskedAgain, it is Codex asking again and rings (#4105).
+			// Answered from the phone, or Codex no longer asks it (prompt_changed, or command_input_gone: a command that
+			// waits for nothing): either way the card is over and no longer pending, so the node's next list does not count
+			// it as gone. It ended now: listed again after codexAskedAgain, it is Codex asking again and rings (#4105).
 			ended := time.Now()
 			if err == nil && ix.Kind == proto.IxPermission {
 				// An approval answered: the node saw its dialog leave the screen before it said done, and lists the
