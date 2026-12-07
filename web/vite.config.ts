@@ -202,7 +202,7 @@ function startupPreload(idle: Set<string>): Plugin {
           catalogs: catalogs("client-startup"),
           matches: Object.fromEntries(Object.entries(langs).flatMap(([lang, ms]) => ms.map((m) => [m.toLowerCase(), lang]))),
         };
-        const script = preloadScript(files);
+        const script = preloadScript(files, { earlyAssistant: true });
         // What runs with only the startup catalog: the groups and main.tsx's other imports (not preloaded).
         const own = Object.values(files.standalone).flatMap((p) => p.files);
         const first = new Set([...entry, ...shared, ...files.app, ...own, ...group(["/src/lib/back-close.ts", "/src/lib/error-reports-start.ts"].map(find), new Set())]);
