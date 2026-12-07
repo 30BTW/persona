@@ -5,30 +5,32 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
 // RunLarkCLI asks the node before executing. Missing/denied approvals execute nothing.
 // This PATH shim does not isolate CLI credentials or prevent direct binary execution.
 func RunLarkCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "--" {
-		fmt.Fprintln(stderr, "lark-cli runtime: expected -- before arguments")
+		fmt.Fprintln(stderr, "lark-cli: Expected -- before arguments.")
 		return 2
 	}
 	base, err := url.Parse(os.Getenv("PERSONA_LARK_CLI_GATE"))
 	if err != nil || base.Scheme != "http" || (base.Hostname() != "127.0.0.1" && base.Hostname() != "::1") || base.Port() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		fmt.Fprintln(stderr, "lark-cli runtime: no valid node approval lease")
+		fmt.Fprintln(stderr, "lark-cli: The Persona wrapper needs an active Persona-managed session."+
+			" In a standalone script or unmanaged terminal, run the original lark-cli binary directly.")
 		return 1
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(stderr, "lark-cli runtime: execution directory unavailable")
+		fmt.Fprintln(stderr, "lark-cli: Could not read the current directory.")
 		return 1
 	}
 	body, _ := json.Marshal(nodeproto.CLIInvocation{Args: args[1:], Cwd: cwd})
@@ -43,13 +45,23 @@ func RunLarkCLI(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
-		fmt.Fprintln(stderr, "lark-cli runtime: node approval unavailable")
+		fmt.Fprintln(stderr, "lark-cli: Could not reach the local Persona node approval service."+
+			" Check that personad is running. No command was run.")
 		return 1
 	}
 	defer res.Body.Close()
 	var approval nodeproto.CLIApproval
-	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&approval) != nil || !approval.Allow || !filepath.IsAbs(approval.Bin) {
-		fmt.Fprintln(stderr, "lark-cli runtime: operation not approved", approval.Reason)
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&approval) != nil || (approval.Allow && !filepath.IsAbs(approval.Bin)) {
+		fmt.Fprintln(stderr, "lark-cli: The local Persona node returned an invalid approval response."+
+			" No command was run. Try again from your Persona session.")
+		return 1
+	}
+	if !approval.Allow {
+		reason := approval.Reason
+		if reason == "" {
+			reason = "Check your session and any pending approval in Persona before retrying."
+		}
+		fmt.Fprintln(stderr, "lark-cli: Persona did not approve this command.", reason)
 		return 1
 	}
 	cmd := exec.CommandContext(ctx, approval.Bin, append(approval.Prefix, args[1:]...)...)
@@ -59,7 +71,7 @@ func RunLarkCLI(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		if exit, ok := err.(*exec.ExitError); ok {
 			return exit.ExitCode()
 		}
-		fmt.Fprintln(stderr, "lark-cli runtime: CLI could not start")
+		fmt.Fprintln(stderr, "lark-cli: Could not start the approved command.")
 		return 1
 	}
 	return 0
