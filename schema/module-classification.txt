@@ -46,6 +46,7 @@ module code-viewer
 module alarms
 module briefing
 module weekly-review
+module cache-monitor
 module personal-todos
 module task-workspace
 module second-opinion

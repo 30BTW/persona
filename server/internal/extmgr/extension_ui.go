@@ -87,6 +87,8 @@ func (ps *extensions) localizeUI(l i18n.Lang, places []UIPlace) []UIPlace {
 	return places
 }
 
+func (hp *hubExtension) hasUI() bool { return hp != nil && (hp.proc != nil || hp.builtinUI != nil) }
+
 func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 	out := []UIPlace{}
 	if ps == nil {
@@ -103,7 +105,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			continue
 		}
 		hp := ps.get(p.Record.ID)
-		hasProcess := hp != nil && hp.proc != nil
+		hasUI := hp.hasUI()
 		items := p.Manifest.UIs()
 		var navIconURL string
 		if (placement == "" || placement == "nav_page") &&
@@ -112,7 +114,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			navIconURL = installedNavIconURL(p.Record.ID, p.Record.Version)
 		}
 		for _, u := range items {
-			if !hasProcess && u.WebBundle.Tier == "" {
+			if !hasUI && u.WebBundle.Tier == "" {
 				continue
 			}
 			slot, known := extension.Slot(u.Placement)
@@ -125,7 +127,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 				continue
 			case u.Placement == "launcher_section" && (host == "" || (len(u.Hosts) > 0 && !hostMatches(host, u.Hosts)) || !p.Record.Granted.LauncherKeys):
 				continue
-			case u.Placement == "inbox_item" && !ps.servesConnector(hp, u.Connector):
+			case u.Placement == "inbox_item" && (hp == nil || !ps.servesConnector(hp, u.Connector)):
 				continue
 			}
 			selected, available := p.Manifest.UIFor(items, u, platform)
@@ -137,7 +139,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 				selected, available = p.Manifest.DeclarativeUIFor(items, u, platform)
 				custom = false
 			}
-			if !available || (!hasProcess && !custom) {
+			if !available || (!hasUI && !custom) {
 				continue
 			}
 			// The saved navigation entry and route keep the primary page's ID.
@@ -145,7 +147,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor}
 			if custom {
 				place.WebBundle = &extwire.WebBundlePlace{Tier: extwire.WebBundleTier(selected.WebBundle.Tier), Entry: selected.WebBundle.Entry}
-				if fallback, ok := p.Manifest.DeclarativeUIFor(items, u, platform); ok && hasProcess {
+				if fallback, ok := p.Manifest.DeclarativeUIFor(items, u, platform); ok && hasUI {
 					place.FallbackUI = fallback.ID
 				}
 			}
@@ -321,7 +323,7 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 	var res extension.ActionResult
 	p := h.extensions.reg.Get(id)
 	hp := h.extensions.get(id)
-	if p == nil || !p.Record.Enabled || hp == nil || hp.proc == nil {
+	if p == nil || !p.Record.Enabled || !hp.hasUI() || hp.builtinUI != nil && principalOf(ctx).Extension != "" {
 		return res, errNoExtension
 	}
 	items := p.Manifest.UIs()
@@ -430,12 +432,27 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		if in.Action != "" {
 			method = "ui.action"
 			// The owner acts on a full-access device: a write this action makes may be stored as theirs.
-			params.OwnerUIToken = h.ownerUITokenFor(id)
+			if hp.builtinUI == nil {
+				params.OwnerUIToken = h.ownerUITokenFor(id)
+			}
 		}
 		cctx, cancel := context.WithTimeout(ctx, uiTimeout)
 		defer cancel()
 		var out json.RawMessage
-		if err := hp.proc.Call(cctx, method, params, &out); err != nil {
+		var err error
+		if hp.builtinUI != nil {
+			// The built-in renderer only receives the public UI parameters.
+			params.OwnerUIToken = ""
+			view := hp.builtinUI(cctx, params)
+			if method == "ui.render" {
+				out, err = json.Marshal(view)
+			} else {
+				out, err = json.Marshal(extension.ActionResult{View: view})
+			}
+		} else {
+			err = hp.proc.Call(cctx, method, params, &out)
+		}
+		if err != nil {
 			var re *rpc.Error
 			if errors.As(err, &re) {
 				if re.Code == extension.CodeUnsupported {
