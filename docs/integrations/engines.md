@@ -242,6 +242,10 @@ The node remembers which conversation the last 256 pane rows it listed showed, i
 while the node was not running is not named. A pane that runs another conversation now names that one: its ID is its
 own row's again. Agents' A2A addresses are resolved through these IDs (`docs/integrations/a2a.md`).
 
+After an external agy CLI exits, its companion row can be archived as soon as the node confirms the exit, including
+when agy has yet to export background completion notices. The conversation and its recorded outcomes stay in history
+(`docs/integrations/runtimes.md`, "Antigravity CLI", #25468).
+
 **Close…** on an agy Agent that is not busy archives and closes it, as it does a Claude Code one (#14520): from its
 pane's row the pane closes (`session.retire`), from its own row the companion closes it. The archive is kept under
 `agy-<conversation id>`, also when made on a pane's row, so it holds for whichever row lists the conversation next, and

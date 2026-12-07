@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,11 +47,24 @@ const (
 type agyLockState uint8
 
 const (
-	agyLockMissing agyLockState = iota // presence file is missing or is a directory
-	agyLockHeld                        // kernel lock table or open-file probe indicates a holder
-	agyLockFree                        // probe completed and found no holder
-	agyLockUnknown                     // probe could not determine whether there is a holder
+	agyLockMissing  agyLockState = iota // presence file is missing or is a directory
+	agyLockHeld                         // kernel lock table or open-file probe indicates a holder
+	agyLockFree                         // probe completed and found no holder
+	agyLockUnknown                      // a read failed or the platform has no exit evidence
+	agyLockUnprobed                     // Windows can see the file but relies on the process table for exit evidence
 )
+
+// agyPresenceFile distinguishes a missing file from a failed read.
+func agyPresenceFile(path string) (os.FileInfo, agyLockState) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
+		return nil, agyLockMissing
+	}
+	if err != nil {
+		return nil, agyLockUnknown
+	}
+	return info, agyLockUnprobed
+}
 
 // agyPresenceOf is the conversation whose presence lock the process pid holds open, else "" (none, several, or a
 // system the node cannot look into). A variable so tests can stand in for the platform probe.
@@ -111,7 +125,7 @@ var agyProcFiles = agyOpenFiles
 // conversation open, or when that cannot be told of a lock the node could read (missing or free); else state. An
 // unknown lock stays unknown, as on systems with no open-file probe at all.
 func agyBrainState(state agyLockState, path string, open map[string][]int, ok bool) agyLockState {
-	if len(open[strings.TrimSuffix(filepath.Base(path), ".lock")]) > 0 || !ok && state != agyLockUnknown {
+	if len(open[strings.TrimSuffix(filepath.Base(path), ".lock")]) > 0 || !ok && (state == agyLockMissing || state == agyLockFree) {
 		return agyLockHeld
 	}
 	return state
@@ -481,7 +495,7 @@ func agyPresenceHeldWith(dir, conversation string, companionOwns func(writtenAt,
 		return false
 	case agyLockHeld:
 		return true
-	case agyLockUnknown:
+	case agyLockUnknown, agyLockUnprobed:
 		writtenAt := agyTranscriptWrittenAt(dir, conversation)
 		if writtenAt.IsZero() {
 			return false

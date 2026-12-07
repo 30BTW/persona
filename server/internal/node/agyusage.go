@@ -41,7 +41,8 @@ type agyMetaEntry struct {
 
 type agySessionMeta struct {
 	agyTranscriptUsage
-	background agyBackgroundTasks
+	background   agyBackgroundTasks
+	completeRead bool
 }
 
 func firstPositive64(vals ...int64) int64 {
@@ -465,17 +466,17 @@ func (n *Node) agyTranscriptMetaAt(conversation string, now time.Time) (agySessi
 	if n == nil || conversation == "" || !uuidRe.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
-	return n.agyTranscriptMetaIn(n.agyRootKnownFor(conversation), conversation, now)
+	return n.agyTranscriptMetaIn(n.agyRootKnownFor(conversation), conversation, now, agyTranscriptPath)
 }
 
 func (n *Node) agyDesktopTranscriptMeta(conversation string) (agySessionMeta, bool) {
 	if n == nil || conversation == "" || !uuidRe.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
-	return n.agyTranscriptMetaIn(n.agyDesktopDataRoot(), conversation, time.Now().UTC())
+	return n.agyTranscriptMetaIn(n.agyDesktopDataRoot(), conversation, time.Now().UTC(), agyTranscriptPath)
 }
 
-func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time) (agySessionMeta, bool) {
+func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time, rel string) (agySessionMeta, bool) {
 	if n == nil || dir == "" || conversation == "" || !uuidRe.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
@@ -484,14 +485,17 @@ func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time) (agy
 		return agySessionMeta{}, false
 	}
 	defer root.Close()
-	rel := agyTranscriptPath
 	info, err := root.Stat(rel)
 	if errors.Is(err, os.ErrNotExist) {
-		rel = agyFullTranscriptPath
-		info, err = root.Stat(rel)
-		if err != nil || !info.Mode().IsRegular() {
-			return agySessionMeta{}, false
+		fallback := agyFullTranscriptPath
+		if rel == agyFullTranscriptPath {
+			fallback = agyTranscriptPath
 		}
+		rel = fallback
+		info, err = root.Stat(rel)
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return agySessionMeta{}, false
 	}
 	key := filepath.Join(dir, conversation)
 	n.mu.Lock()
@@ -509,13 +513,14 @@ func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time) (agy
 	if err != nil {
 		return agySessionMeta{}, false
 	}
-	raw = raw[:bytes.LastIndexByte(raw, '\n')+1]
-	steps, _ := parseAgySteps(raw, conversation)
+	end := bytes.LastIndexByte(raw, '\n') + 1
+	completeRead := end > 0 && end == len(raw) && int64(end) == info.Size()
+	steps, _ := parseAgySteps(raw[:end], conversation)
 	usage := extractAgyUsage(steps)
 	usage.turn = summarizeAgyTurn(steps)
 	usage.modTime = info.ModTime().UTC()
 	usage.size = info.Size()
-	meta := agySessionMeta{agyTranscriptUsage: usage, background: agyBackgroundAt(steps, conversation, dir, root, now)}
+	meta := agySessionMeta{agyTranscriptUsage: usage, background: agyBackgroundAt(steps, conversation, dir, root, now), completeRead: completeRead}
 	meta.ownStrings()
 
 	n.mu.Lock()

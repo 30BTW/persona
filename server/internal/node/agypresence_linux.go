@@ -39,9 +39,9 @@ func agyOpenFiles(_ context.Context, pid int) ([]string, bool) {
 // (major, minor, inode) against /proc/locks (#14561). If /proc/locks cannot be read, it returns agyLockUnknown so the
 // caller falls back to transcript activity instead of calling flock.
 func agyPresenceLockState(path string) agyLockState {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return agyLockMissing
+	info, state := agyPresenceFile(path)
+	if info == nil {
+		return state
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -65,9 +65,9 @@ func agyPresenceLockStates(paths []string) []agyLockState {
 	files := make([]lockedFile, len(paths))
 	exist := false
 	for i, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			states[i] = agyLockMissing
+		info, state := agyPresenceFile(path)
+		if info == nil {
+			states[i] = state
 			continue
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)

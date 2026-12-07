@@ -1,6 +1,9 @@
 package node
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,11 +57,14 @@ func TestMarkAgyExited(t *testing.T) {
 			n, _, home := herdrNode(t)
 			root := filepath.Join(home, "agy")
 			t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", root)
-			if !c.noBrain {
+			if len(c.row.Background) > 0 {
+				agyTestFile(t, root, agyTestID, agyExitTestTranscript)
+			} else if !c.noBrain {
 				if err := os.MkdirAll(filepath.Join(root, "brain", agyTestID), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
+			withAgyExitProcesses(t, nil, nil, false)
 			var asked []string
 			sweep := agyPresenceLockSweep
 			agyPresenceLockSweep = func(paths []string) []agyLockState {
@@ -222,5 +228,116 @@ func TestMarkAgyExitedHeldButReachable(t *testing.T) {
 	n.markAgyExited(list)
 	if list[1].ReadOnlyReason != proto.ReadOnlyAgyTerminal || list[0].ReadOnlyReason != "" {
 		t.Fatalf("after the companion's turn: %q, %q", list[0].ReadOnlyReason, list[1].ReadOnlyReason)
+	}
+}
+
+const agyExitTestTranscript = `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Run the monitor"}
+{"step_index":1,"type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: ` + agyTestID + `/task-1\nTask Description: Monitor a long command"}
+{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","content":"The monitor is running."}
+`
+
+func withAgyExitProcesses(t *testing.T, procs map[int]proc, err error, acp bool) {
+	t.Helper()
+	oldProcs, oldACP := agyListProcs, agyIsACP
+	agyListProcs = func(context.Context) (map[int]proc, error) { return procs, err }
+	agyIsACP = func(int) bool { return acp }
+	t.Cleanup(func() { agyListProcs, agyIsACP = oldProcs, oldACP })
+}
+
+func TestAgyExitedBackgroundLiveness(t *testing.T) {
+	const sid = "agy-" + agyTestID
+	unrelatedACP := map[int]proc{42: {cmd: "agy", ppid: os.Getpid()}}
+	for _, c := range []struct {
+		name       string
+		lock       agyLockState
+		procs      map[int]proc
+		processErr error
+		acpProcess bool
+		acpReport  *bool
+		inFlight   bool
+		paneOnly   bool
+		invalid    bool
+		partial    bool
+		fullTail   string
+		offline    bool
+	}{
+		{name: "Windows process has exited", lock: agyLockUnprobed, offline: true},
+		{name: "no presence file after exit", lock: agyLockMissing, offline: true},
+		{name: "companion projects work only for a pane", lock: agyLockUnprobed, paneOnly: true, offline: true},
+		{name: "held lock", lock: agyLockHeld},
+		{name: "Windows CLI process is alive", lock: agyLockUnprobed, procs: map[int]proc{42: {cmd: "AGY.EXE"}}},
+		{name: "daemon is alive without the Unix lock", lock: agyLockFree, procs: map[int]proc{42: {cmd: "agy"}}},
+		{name: "lock unreadable", lock: agyLockUnknown},
+		{name: "process table unreadable", lock: agyLockUnprobed, processErr: errors.New("process snapshot failed")},
+		{name: "older companion with an unattributed ACP process", lock: agyLockFree, procs: unrelatedACP, acpProcess: true},
+		{name: "another ACP session under this node", lock: agyLockUnprobed, procs: unrelatedACP, acpProcess: true, acpReport: proto.Bool(false), offline: true},
+		{name: "an external ACP could own the conversation", lock: agyLockUnprobed, procs: map[int]proc{42: {cmd: "agy"}}, acpProcess: true, acpReport: proto.Bool(false)},
+		{name: "companion reports this session loaded", lock: agyLockUnprobed, acpReport: proto.Bool(true)},
+		{name: "node is sending through the companion", lock: agyLockFree, inFlight: true},
+		{name: "transcript unreadable", lock: agyLockFree, invalid: true},
+		{name: "transcript write incomplete", lock: agyLockFree, partial: true},
+		{name: "full transcript has a newer unfinished turn", lock: agyLockFree,
+			fullTail: `{"step_index":3,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"A new turn"}` + "\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n, _, home := herdrNode(t)
+			root := filepath.Join(home, "agy")
+			t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", root)
+			withAgyExitProcesses(t, c.procs, c.processErr, c.acpProcess)
+			oldSweep := agyPresenceLockSweep
+			agyPresenceLockSweep = func([]string) []agyLockState { return []agyLockState{c.lock} }
+			t.Cleanup(func() { agyPresenceLockSweep = oldSweep })
+
+			input := agyExitTestTranscript
+			if c.partial {
+				input += `{"step_index":3`
+			}
+			transcript := agyTestFile(t, root, agyTestID, input)
+			full := filepath.Join(root, "brain", agyTestID, agyFullTranscriptPath)
+			if c.fullTail != "" {
+				agyTestWrite(t, full, input+c.fullTail)
+			}
+			if c.invalid {
+				if err := os.Mkdir(full, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			n.runtimes = newRuntimeRegistry()
+			h := n.runtimes.add(nil)
+			h.ready, h.hello.Runtime = true, agyRuntimeID
+			tasks := []proto.BackgroundTask{{ID: agyTestID + "/task-1", Kind: "shell"}}
+			wire := map[string]any{"session_id": sid, "cwd": home, "status": proto.StatusWorking, "agy_native": true}
+			if c.acpReport != nil {
+				wire["agy_acp_active"] = *c.acpReport
+			}
+			if c.paneOnly {
+				wire["agy_pane_background"] = tasks
+			} else {
+				wire["background"] = tasks
+			}
+			push, err := json.Marshal(map[string]any{"sessions": []any{wire}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			(&RuntimeHost{reg: n.runtimes}).event(h, "runtime.sessions", push)
+			if c.inFlight {
+				finish := n.runtimes.agyWorkBegin(h, "session.send", sid)
+				defer finish(nil, false)
+			}
+
+			wantStatus, wantCount := proto.StatusWorking, 1
+			if c.offline {
+				wantStatus, wantCount = proto.StatusOffline, 0
+			}
+			if got := listed(t, n)[sid]; got.Status != wantStatus || len(got.Background) != wantCount ||
+				len(got.BackgroundEnded()) != 0 {
+				t.Fatalf("status=%q background=%v completed=%v, want %q with %d running",
+					got.Status, got.Background, got.BackgroundEnded(), wantStatus, wantCount)
+			}
+			if raw, err := os.ReadFile(transcript); err != nil || string(raw) != input {
+				t.Fatalf("transcript changed, read error=%v", err)
+			}
+		})
 	}
 }

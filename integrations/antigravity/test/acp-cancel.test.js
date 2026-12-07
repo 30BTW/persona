@@ -1292,3 +1292,29 @@ test('interrupt refuses with turn_over_background when only background work rema
   await n.peer.call('session.interrupt', { session_id: pid })
   assert.ok(received(record).filter((m) => m.method === 'session/cancel').length >= 2)
 })
+
+test('interrupt does not mistake an unloaded external transcript for live background work', async (t) => {
+  const { n, record } = await agyRuntime(t, {
+    beforeStart(agyDir) {
+      nativeSummary(agyDir, 'CASCADE_RUN_STATUS_IDLE', 3)
+      const logsDir = join(agyDir, 'brain', SESSION, '.system_generated', 'logs')
+      mkdirSync(logsDir, { recursive: true })
+      writeFileSync(join(logsDir, 'transcript.jsonl'), [
+        { step_index: 0, type: 'USER_INPUT', content: 'Start the monitor' },
+        { step_index: 1, type: 'GENERIC', status: 'RUNNING',
+          content: `Tool is running as a background task with task id: ${SESSION}/task-1\nTask Description: Watch build` },
+        { step_index: 2, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'The monitor is running.' },
+      ].map((step) => JSON.stringify(step)).join('\n') + '\n')
+    },
+  })
+  const session_id = toPersonaId(SESSION)
+  const row = await until('external transcript appears in inventory', () =>
+    n.last('runtime.sessions')?.sessions.find((row) => row.session_id === session_id), SLOW)
+  assert.equal(row.agy_native, true)
+  assert.equal(row.agy_acp_active, false)
+  assert.equal(row.agy_pane_background?.length, 1)
+  assert.equal(row.background, undefined)
+
+  await n.peer.call('session.interrupt', { session_id })
+  assert.ok(!received(record).some((event) => event.started || event.method === 'session/cancel'))
+})

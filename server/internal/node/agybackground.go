@@ -877,15 +877,19 @@ type agyRowExtras struct {
 	background map[string][]proto.BackgroundTask
 	// native: the rows whose conversation Persona neither started nor continued (agy_native, agyexited.go).
 	native map[string]bool
+	// acpActive says whether the companion itself has this native conversation loaded or is running a turn.
+	// An absent entry means the companion did not report its own activity.
+	acpActive map[string]bool
 }
 
-// agyRowExtrasFrom reads both of a runtime.sessions push in one pass.
+// agyRowExtrasFrom reads the companion-specific fields of a runtime.sessions push.
 func agyRowExtrasFrom(params json.RawMessage) agyRowExtras {
 	var push struct {
 		Sessions []struct {
-			ID     string                 `json:"session_id"`
-			Tasks  []proto.BackgroundTask `json:"agy_pane_background"`
-			Native bool                   `json:"agy_native"`
+			ID        string                 `json:"session_id"`
+			Tasks     []proto.BackgroundTask `json:"agy_pane_background"`
+			Native    bool                   `json:"agy_native"`
+			ACPActive *bool                  `json:"agy_acp_active"`
 		} `json:"sessions"`
 	}
 	if json.Unmarshal(params, &push) != nil {
@@ -907,6 +911,12 @@ func agyRowExtrasFrom(params json.RawMessage) agyRowExtras {
 				x.native = make(map[string]bool)
 			}
 			x.native[row.ID] = true
+			if row.ACPActive != nil {
+				if x.acpActive == nil {
+					x.acpActive = make(map[string]bool)
+				}
+				x.acpActive[row.ID] = *row.ACPActive
+			}
 		}
 	}
 	return x

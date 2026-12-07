@@ -454,6 +454,12 @@ step's creation time for completion. Cron iterations and heartbeat messages leav
   old-schema sidebar fallback, decode compressed rollout metadata as a stream, and bump the projection cache version
   when adding item types so existing history rebuilds instead of retaining dropped items (#17768).
 
+## Antigravity can defer task completions until the next turn (#25468)
+
+A CLI exit can leave a finished reply and running task entries in the export. A restart or completion notice may
+arrive only after a user resumes the conversation. Check the live owner before counting those entries as work.
+Use the completed transcript for history and keep task outcomes tied to the native records.
+
 ## Fold range reads carry the source history generation (#22899)
 
 - Logical conversations read folded steps from the runtime when durable history is stale. Return `history`, `from_seq`,

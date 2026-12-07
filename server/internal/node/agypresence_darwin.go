@@ -48,13 +48,17 @@ func agyOpenFiles(ctx context.Context, pid int) ([]string, bool) {
 func agyPresenceLockState(path string) agyLockState {
 	f, err := os.Open(path)
 	if err != nil {
-		if _, statErr := os.Stat(path); statErr != nil {
-			return agyLockMissing
+		if _, state := agyPresenceFile(path); state == agyLockMissing {
+			return state
 		}
 		return agyLockUnknown
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || info.IsDir() {
+	info, err := f.Stat()
+	if err != nil {
+		return agyLockUnknown
+	}
+	if info.IsDir() {
 		return agyLockMissing
 	}
 	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}

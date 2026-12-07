@@ -592,7 +592,11 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		_, err := call("session.rename", map[string]any{"session_id": p.SessionID, "title": strings.TrimSpace(*p.Title)})
 		return okResult(err), err, true
 	case "session.screen":
-		return map[string]any{"text": "", "status": n.runtimeStatus(h, p.SessionID)}, nil, true
+		status := proto.StatusUnknown
+		if row, ok := h.row(p.SessionID); ok {
+			status = n.agyRuntimeReadRow(h, row).Status
+		}
+		return map[string]any{"text": "", "status": status}, nil, true
 	case "session.info":
 		// The counts a transcript gives are unknown here, and usage_unknown says so: the apps leave them out rather than
 		// show "0 tokens, 0 turns" (#8261). They stay zero for the apps older than that, which decode them as required
@@ -605,6 +609,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			"compactions": 0, "turns": 0, "usage_unknown": true, "stop_cause": stopCause}
 		for _, s := range h.sessionsCopy() {
 			if s.SessionID == p.SessionID {
+				s = n.agyRuntimeReadRow(h, s)
 				info["cwd"], info["model"], info["agent"], info["last_activity"] = s.Cwd, s.Model, s.Agent, s.UpdatedAt
 				if s.Title != "" {
 					info["title"] = s.Title

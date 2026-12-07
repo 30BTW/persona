@@ -1,10 +1,13 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -16,13 +19,11 @@ import (
 // same way is offline.
 //
 // The companion says which rows are conversations Persona neither started nor continued (agy_native; one Persona sends
-// a message to is Persona's from then on, docs/integrations/runtimes.md "Antigravity CLI"). Such a row that is not
-// running is listed offline when agy's presence lock (agypresence.go) is free: the file exists, so an agy CLI had the
-// conversation open, and no process holds it, so that CLI has left it. Without a lock file only a conversation whose
-// folder is gone is offline. A held lock, one the node cannot read, and a missing one in a folder that is still there
-// leave the row as the companion says. Each list reads the locks once: a conversation an agy CLI opens right after the
-// read can be offline in that list, and the next list reads its lock held. The lock is never taken (#14561), and the
-// stop cause stays unknown, as for a Claude Code pane that closed: nothing says the user ended it.
+// a message to is Persona's from then on, docs/integrations/runtimes.md "Antigravity CLI"). An at-rest row can go
+// offline when its presence lock is free or both the lock and its workspace are gone. A reported working row with
+// a completed foreground reply and unfinished background entries also goes offline once the CLI has exited (#25468).
+// Windows uses the process snapshot for this decision because a readable presence file cannot establish lock ownership. A held lock, a possible
+// owner, or an inconclusive read keeps the work visible. The lock is never taken (#14561). The stop cause stays unknown.
 //
 // The row stays the companion's: its history and search keep it, and a message to it goes to the companion as before,
 // which makes the conversation Persona's.
@@ -37,7 +38,11 @@ import (
 // markAgyExited lists the companion's rows whose agy CLI exited as offline, and those an agy in an unknown terminal
 // has open as view only (above).
 func (n *Node) markAgyExited(list []proto.Session) {
-	companion := n.runtimes.agyCompanionRows() // its rows, each true when agy_native
+	n.projectAgyExits(list, true)
+}
+
+func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool) {
+	companion := n.runtimes.agyCompanionRows()
 	if len(companion) == 0 {
 		return
 	}
@@ -65,34 +70,103 @@ func (n *Node) markAgyExited(list []proto.Session) {
 	}
 	var panes map[string]agyLivePane // read once, and only when a lock is held
 	now := agyPresenceNow()
+	processes := sync.OnceValue(agyExitProcesses)
 	for k, state := range agyPresenceLockSweep(locks) {
 		s := &list[rows[k]]
+		conversation := conversations[k]
+		source := companion[s.SessionID]
 		if state == agyLockHeld {
+			if !terminalCapabilities {
+				continue
+			}
 			if panes == nil {
 				panes = n.agyLivePanes()
 			}
-			if _, inPane := panes[conversations[k]]; !inPane && !n.runtimes.agyCompanionOwnsWrite(conversations[k], now, now) &&
-				!n.agyOutsideReachable(conversations[k]) {
+			if _, inPane := panes[conversation]; !inPane && !n.runtimes.agyCompanionOwnsWrite(conversation, now, now) &&
+				!n.agyOutsideReachable(conversation) {
 				agyInTerminalRow(s)
 			}
 			continue
 		}
-		if !inRoot[k] || !companion[s.SessionID] || s.StartedByPersona || !agyAtRest(s.Status) {
+		if !inRoot[k] || !source.native || s.StartedByPersona || source.acpActive ||
+			s.Status != proto.StatusWorking && !agyAtRest(s.Status) ||
+			len(s.Queued) > 0 || s.PendingInteractions > 0 {
 			continue
 		}
 		switch state {
-		case agyLockFree:
-		case agyLockMissing:
-			// The conversation must be in this data directory, so the missing file is its own.
-			if !agyHasConversation(root, conversations[k]) || !folderGone(s.Cwd) {
-				continue
-			}
+		case agyLockFree, agyLockMissing, agyLockUnprobed:
 		default:
 			continue
 		}
+		reportedTasks := len(s.Background) > 0 || source.hasPaneBackground
+		checkWork := s.Status == proto.StatusWorking || reportedTasks
+		if checkWork {
+			p := processes()
+			if !p.complete || p.external || p.acp && !source.acpKnown {
+				continue
+			}
+			// The companion prefers the full export. An unfinished foreground turn, a partial export, and
+			// an unreadable export each leave the companion's status in place.
+			meta, ok := n.agyTranscriptMetaIn(root, conversation, now, agyFullTranscriptPath)
+			if !ok || !meta.completeRead || s.Status == proto.StatusWorking &&
+				(meta.turn.finalSeq == 0 || !reportedTasks && len(meta.background.running) == 0) {
+				continue
+			}
+		} else if state != agyLockFree &&
+			(state != agyLockMissing || !agyHasConversation(root, conversation) || !folderGone(s.Cwd)) {
+			continue
+		}
+		if n.runtimes.agyCompanionOwnsWrite(conversation, now, now) {
+			continue
+		}
 		s.Status = proto.StatusOffline
-		s.Background = nil // its tasks ended with the agy that ran them
+		s.Background = nil // discard stale running entries without inventing outcomes
 	}
+}
+
+// agyRuntimeReadRow gives per-session reads the same projection as the session list.
+func (n *Node) agyRuntimeReadRow(h *runtimeConn, row proto.Session) proto.Session {
+	if h.id() != agyRuntimeID || !n.runtimes.owns(h, row.SessionID) {
+		return row
+	}
+	rows := [1]proto.Session{row}
+	n.projectAgyExits(rows[:], false)
+	return rows[0]
+}
+
+type agyExitProcessSnapshot struct {
+	complete bool
+	external bool
+	acp      bool
+}
+
+// agyExitProcesses checks for a CLI that might still own work without a presence lock. Platforms that cannot
+// attribute an agy process to a conversation, including Windows, keep ambiguous rows until that process exits.
+func agyExitProcesses() agyExitProcessSnapshot {
+	ctx, cancel := context.WithTimeout(context.Background(), agyPresenceProbeTimeout)
+	defer cancel()
+	procs, err := agyListProcs(ctx)
+	if err != nil {
+		return agyExitProcessSnapshot{}
+	}
+	var found agyExitProcessSnapshot
+	self := os.Getpid()
+	for pid, proc := range procs {
+		if ctx.Err() != nil {
+			return agyExitProcessSnapshot{}
+		}
+		if strings.TrimSuffix(strings.ToLower(proc.cmd), ".exe") != agyAgent {
+			continue
+		}
+		// The companion's row describes its own worker. An ACP process outside the node still
+		// could be driving this conversation through another companion.
+		if !procUnder(procs, pid, self) || !agyIsACP(pid) {
+			return agyExitProcessSnapshot{complete: true, external: true}
+		}
+		found.acp = true
+	}
+	found.complete = ctx.Err() == nil
+	return found
 }
 
 // agyInTerminalRow lists s view only: no sending, no stopping, and why.

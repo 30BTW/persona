@@ -721,12 +721,22 @@ terminal ran and has since left: its pane closed, agy quit, or another conversat
 conversation Persona neither started nor continued carries `agy_native: true`. Starting a conversation makes it
 Persona's (`.persona-session.json`), and so does sending it a message: the companion then writes `.persona-driven` in the
 conversation's directory (mode 0600), and when that write fails it keeps the conversation as Persona's in memory and
-writes the file again with the next message. The node lists an `agy_native` row that is not running (`done`, `idle` or
-`unknown`) as `offline` when agy's presence lock `presence/<id>.lock` exists and no process holds it, or when there is no
-lock file, the conversation is in the node's agy data directory and its folder no longer exists
-(`server/internal/node/agyexited.go`). The node only reads the lock, through `/proc/locks` on Linux and `F_GETLK` on
-macOS, and never takes it (#14561); on other systems it cannot tell whether a lock is held, so only the missing-folder
-case applies. A lock the node cannot read leaves the row as the companion lists it. A held lock with no pane the node
+writes the file again with the next message. The node lists an at-rest `agy_native` row as `offline` when the
+presence file `presence/<id>.lock` is free, or when the lock file and the session's workspace are both gone and its
+conversation is in the node's agy data directory (`server/internal/node/agyexited.go`). The node reads `/proc/locks`
+on Linux and queries `F_GETLK` on macOS without taking the lock (#14561). For reported work on Windows, the node checks the presence file and uses
+the process table to confirm CLI exit.
+
+agy can defer background completion notices until the next user turn (#25468). A local external session with a
+completed foreground reply and unfinished background entries goes offline when the node confirms CLI exit, even
+if agy still reports it working. The node keeps the live status and task count while the lock is held, a possible
+CLI owner is alive, the companion is still working on the conversation, or the required evidence is unreadable.
+The companion reports its own work on external rows with `agy_acp_active`, independently of the native summary.
+An ACP process outside the node keeps the row in place because it may belong to another companion. With an older
+companion, a running ACP worker also keeps the row in place when the node has no per-conversation activity report.
+The offline row can be archived in Persona. Completed task outcomes still come from agy's records.
+
+A held lock with no pane the node
 knows running the conversation (agy in Warp, Terminal or any terminal no engine runs) lists any of the companion's rows,
 whoever started it, view only, unless that agy was started with a token the node can read ("agy in your own terminal"
 below): `send` and `interrupt` off and a `read_only_reason` the hub words in the app's language,
@@ -852,7 +862,8 @@ Running background tasks keep their loaded ACP worker alive through the idle tim
 When a pane stops or the ACP session is no longer loaded, its running tasks disappear. Losing the session does
 not record an outcome. A joined live pane uses the companion's inventory after the native rewind cut. When ACP
 does not have that session loaded, its companion row carries projected running tasks in `agy_pane_background`
-for the live pane only. Without a companion row, the pane reads its local export. The node links a task log when
+for the live pane only. The companion uses its loaded session to answer whether an interrupt found active background
+work. Without a companion row, the pane reads its local export. The node links a task log when
 the local export names the corresponding file in that conversation's task directory.
 
 A session is listed `unknown` when the evidence cannot say working, idle or done (`transcriptState` in

@@ -89,3 +89,53 @@ func TestAgyExitedConversationsListOffline(t *testing.T) {
 		}
 	}
 }
+
+// The external CLI can exit without flushing task completion into its transcript or summary.
+func TestAgyExternalBackgroundAfterCLIExit(t *testing.T) {
+	if _, err := os.ReadFile(agyProcLocksPath); err != nil {
+		t.Skipf("/proc/locks unreadable: %v", err)
+	}
+	n, _, home := herdrNode(t)
+	root := filepath.Join(home, "agy")
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", root)
+	withAgyExitProcesses(t, nil, nil, false)
+	withAgyBrainOpen(t, nil, true)
+	input := agyExitTestTranscript
+	transcript := agyTestFile(t, root, agyTestID, input)
+	meta, ok := n.agyTranscriptMeta(agyTestID)
+	if !ok || meta.turn.finalSeq != 3 || len(meta.background.running) != 1 {
+		t.Fatalf("expected completed turn with one unfinished task, got %+v", meta)
+	}
+
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready, h.hello.Runtime = true, agyRuntimeID
+	background, err := json.Marshal(meta.background.running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid = "agy-" + agyTestID
+	(&RuntimeHost{reg: n.runtimes}).event(h, "runtime.sessions", json.RawMessage(fmt.Sprintf(
+		`{"sessions":[{"session_id":%q,"cwd":%q,"agy_native":true,"status":"working","background":%s}]}`, sid, home, background)))
+
+	unlock := agyPresenceLockFile(t, root, agyTestID)
+	if row := listed(t, n)[sid]; row.Status != proto.StatusWorking || len(row.Background) != 1 {
+		t.Fatalf("live external CLI lost its work: status=%q background=%v", row.Status, row.Background)
+	}
+	unlock()
+	row := listed(t, n)[sid]
+	if row.SourceKind != proto.SourceRuntime || row.Status != proto.StatusOffline || len(row.Background) != 0 ||
+		len(row.BackgroundEnded()) != 0 {
+		t.Fatalf("after external CLI exit: source=%q status=%q background=%v completed=%v",
+			row.SourceKind, row.Status, row.Background, row.BackgroundEnded())
+	}
+	for _, method := range []string{"session.info", "session.screen"} {
+		result, err := request(t, n, method, map[string]any{"session_id": sid})
+		if err != nil || result["status"] != proto.StatusOffline {
+			t.Fatalf("%s after exit: %v, %v", method, result, err)
+		}
+	}
+	if raw, err := os.ReadFile(transcript); err != nil || string(raw) != input {
+		t.Fatalf("transcript changed, read error=%v", err)
+	}
+}
