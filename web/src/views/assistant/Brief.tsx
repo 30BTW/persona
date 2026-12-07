@@ -21,6 +21,7 @@ import { acceptBrief, feedItemManager, failedKey, type BriefBody, type BriefRow,
 import { handledLater } from "../../lib/feed-actions";
 import { safeWebURL, shortDuration } from "../../lib/format";
 import { formatDate, t } from "../../i18n";
+import { CardBlock, CardHead, CardOption, CardQuestion } from "../../ui/CardHead";
 import { Button, cx, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { TodoStageBar } from "../TodoStageBar";
@@ -125,10 +126,10 @@ function BriefAcceptRow({ row, manager }: { row: BriefRow; manager?: string }) {
   const withdrawn = !!todo && !todo.ask && sawAsk && !finishingPass;
   const ended = round !== null && ((liveRound !== null && liveRound > round) ||
     (reopened !== null && reopened > round) || withdrawn);
-  return <AcceptRow row={row} handled={row.handled || ended} manager={manager} verification={matches ? todo : undefined} />;
+  return <AcceptRow card row={row} handled={row.handled || ended} manager={manager} verification={matches ? todo : undefined} />;
 }
 
-export function AcceptRow({ row, handled = false, manager, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false, hideDeliverables = false, verifyDrawerContent }: { row: BriefRow; handled?: boolean; manager?: string; verification?: Todo; hideDeliverables?: boolean; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean; verifyDrawerContent?: ReactNode }) {
+export function AcceptRow({ row, handled = false, manager, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false, hideDeliverables = false, verifyDrawerContent, card = false }: { /** In the chat's brief: an acceptance draws as a card of its own (card audit P1, Q4); lists keep the row. */ card?: boolean; row: BriefRow; handled?: boolean; manager?: string; verification?: Todo; hideDeliverables?: boolean; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean; verifyDrawerContent?: ReactNode }) {
   const [result, setState] = useState<Accepting>("idle");
   const [returnBusy, setReturnBusy] = useState(false);
   const state = handled && result === "idle" ? "handled" : result;
@@ -200,6 +201,47 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
     </>}>
       {verifyDrawerContent}
     </VerifyDrawerLayout>
+  );
+  // In the chat's brief an acceptance is a card of its own (card audit P1, the owner's Q4, 2026-12-06): what it waits for
+  // and the task, "Is this done?", what it says it did, Pass and Return as answer rows each saying what follows, and Open
+  // at the foot. The same actions as the row; the tray, To-dos and Inbox keep the row, and the Labs drawer its layout.
+  // Inside the brief (itself a card) it is drawn as the task decision card is inside the tray: on the row's fill, its
+  // answer rows the surface, no shadow (DESIGN_SYSTEM, "The task decision card", #23243).
+  if (card && acceptance) return (
+    <div className="flex flex-col gap-2.5 rounded-control bg-field p-3" data-brief-row="accept" data-accept-card>
+      <div className="flex flex-col gap-1.5">
+        <CardHead
+          word={settled ? t(state === "finished" ? "assistant-brief.finished" : state === "handled" ? "assistant-brief.handled" : state === "recorded" ? "assistant-brief.recorded_not_delivered" : "assistant-brief.accepted") : t("assistant-brief.accept_card_word")}
+          name={row.title}
+          onName={() => openTask(row.id)}
+          nameTitle={t("assistant-brief.open_row", { title: row.title })}
+          settled={settled}
+        />
+        {!settled && <CardQuestion>{t("assistant-brief.accept_card_question")}</CardQuestion>}
+      </div>
+      <CardBlock label={t("assistant-brief.accept_card_said")}>
+        {row.verdict && <div className="text-meta [overflow-wrap:anywhere]" data-brief-verdict="deployed">{row.verdict}</div>}
+        {row.detail && <div className="line-clamp-4 text-label leading-relaxed text-ink-2 [overflow-wrap:anywhere]" title={row.detail}>{row.detail}</div>}
+        {!hideDeliverables && <><TaskGoal todo={verification} /><Suspense fallback={null}><TaskDeliverables todo={verification} /></Suspense></>}
+        <EvidenceLinks verification ask={{ link: row.evidence_link, links: row.links }} todoId={row.id} />
+      </CardBlock>
+      <div className="text-label text-ink-3" data-brief-meta>{meta(row)}</div>
+      {!settled && (
+        <div className="flex flex-col gap-1.5" data-accept-options>
+          {takes && (
+            <CardOption label={t("assistant-brief.accept")} detail={t("assistant-brief.accept_card_pass_detail")} recommended
+              busy={state === "busy"} disabled={blocked || !row.asked_at || state === "finishing" || returnBusy} onClick={accept} testId="accept-pass" onFill />
+          )}
+          {verification.goal_review
+            ? <GoalReturn todo={verification} disabled={blocked || state !== "idle"} option={{ detail: t("assistant-brief.accept_card_return_detail") }} />
+            : <CriterionReviewActions todo={verification} disabled={blocked || state !== "idle"} admission={admitted} onBusyChange={(busy) => { setReturnBusy(busy); onBusyChange?.(busy); }} option={{ detail: t("assistant-brief.accept_card_return_detail") }} />}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <button type="button" className="touch-hit text-meta text-ink-2 hover:text-ink" title={t("assistant-brief.open_row", { title: row.title })} onClick={() => openTask(row.id)}>{t("assistant-brief.accept_card_look")}</button>
+        {!settled && <VerificationFollowUp todo={verification} disabled={blocked || state !== "idle"} textLink />}
+      </div>
+    </div>
   );
   return (
     <div className="@container" data-brief-row="accept">
