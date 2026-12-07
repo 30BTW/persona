@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
@@ -14,6 +14,9 @@ import { modeTitle } from "../../lib/session-actions";
 import { ModelProfiles } from "./ModelProfiles";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => vi.unstubAllGlobals());
+// The editor is its own chunk (lazyPage in ModelProfiles.tsx). Its first load in a full parallel run outlasted the 1 s
+// waits below for it to open, so it is loaded once here: those waits cover opening the dialog, not compiling the module.
+beforeAll(async () => { await import("./ModelProfileEditor"); }, 60_000);
 it("switches profiles and exposes rollback", async () => {
  await initI18n();
  const writes: string[] = [];
