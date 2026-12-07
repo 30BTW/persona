@@ -233,11 +233,11 @@ func (s *Service) answerDecision(ctx context.Context, ask ownAsk, in assistantwi
 	case !decision && (in.Option != "" || in.Response != "" || in.Text != ""):
 		return errAnswerNotForThis // a conclusion that says it cannot be done is acknowledged, or declined
 	case in.Option != "":
-		result, err = s.chooseOption(ctx, ask.todo, ask.round, in.Option)
+		result, err = s.chooseOption(withOwnerDecisionAnswer(ctx), ask.todo, ask.round, in.Option)
 	case in.Response != "":
 		result.taken, err = s.ownerCannotAnswer(ctx, ask.todo, ask.round, in.Response)
 	case in.Text != "":
-		result, err = s.answerDecisionText(ctx, ask.todo, ask.round, in.Text)
+		result, err = s.answerDecisionText(withOwnerDecisionAnswer(ctx), ask.todo, ask.round, in.Text)
 	case decision:
 		return errAnswerNeeded // a decision has no one action: its recommendation is an option like the others
 	default:

@@ -810,7 +810,7 @@ func (s *Service) routeDecisionAnswer(ctx context.Context, conversation, id, ask
 	if !ok || t.Origin != conversation {
 		return FeedItem{}, i18n.Err("assistant-tasks.route_no_task")
 	}
-	item, result, err := s.answerDecisionTextLocked(ctx, st, t, asked, text, false)
+	item, result, err := s.answerDecisionTextLocked(withOwnerDecisionAnswer(ctx), st, t, asked, text, false)
 	if err == nil && !result.taken {
 		err = i18n.Err("assistant-feishu_cards.already_handled")
 	}
@@ -844,7 +844,7 @@ func (s *Service) answerDecisionTextFromAppLocked(ctx context.Context, id, asked
 	if !ok {
 		return acceptResult{}, nil
 	}
-	_, result, err := s.answerDecisionTextLocked(ctx, st, t, asked, text, true)
+	_, result, err := s.answerDecisionTextLocked(withOwnerDecisionAnswer(ctx), st, t, asked, text, true)
 	return result, err
 }
 

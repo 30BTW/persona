@@ -36,7 +36,7 @@ func (s *Service) todoAcceptRoute() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change todos"))
 			return
 		}
-		ctx := r.Context()
+		ctx := withOwnerDecisionAnswer(r.Context())
 		if ownerFindingDropRequest(r) {
 			ctx = withOwnerFindingDrop(ctx)
 		}
