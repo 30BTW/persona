@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -395,4 +396,186 @@ func TestSSHDialerCmdConnDeadlinesAndClose(t *testing.T) {
 			t.Fatal("Read did not unblock after Close")
 		}
 	})
+}
+
+func TestSSHArgs(t *testing.T) {
+	validCases := []struct {
+		addr       string
+		target     string
+		wantTarget string
+	}{
+		{"example.com:443", "bastion.example.com", "bastion.example.com"},
+		{"127.0.0.1:8443", "alice@host.example.com", "alice@host.example.com"},
+		{"[::1]:443", "[::1]", "::1"},
+		{"[::1]:443", "alice@[::1]", "alice@::1"},
+		{"[::1]:443", "alice@::1", "alice@::1"},
+		{"[fe80::1%en0]:443", "alice@[fe80::1%en0]", "alice@fe80::1%en0"},
+		{"[fe80::1%en0]:443", "alice@fe80::1%en0", "alice@fe80::1%en0"},
+	}
+	for _, tc := range validCases {
+		got, err := sshArgs(tc.addr, tc.target)
+		if err != nil {
+			t.Fatalf("sshArgs(%q, %q) = %v, want nil", tc.addr, tc.target, err)
+		}
+		want := []string{
+			"-o", "BatchMode=yes",
+			"-o", "ConnectTimeout=10",
+			"-o", "ServerAliveInterval=15",
+			"-W", tc.addr,
+			"--", tc.wantTarget,
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("sshArgs(%q, %q) = %q, want %q", tc.addr, tc.target, got, want)
+		}
+	}
+
+	invalidTargets := []string{
+		"",
+		"-oProxyCommand=id",
+		"-v",
+		"user@-oProxyCommand=id",
+		"{alice,-oProxyCommand=id}@host.example.com",
+		"{host,-e,sh}",
+		"[a-z]@host.example.com",
+		"#host",
+		"~root",
+		"=sh",
+		"!host",
+		"bad host",
+		"bad\nhost",
+		"bad\x00host",
+		"host\u200b",
+		"ssh://host.example.com",
+	}
+	for _, target := range invalidTargets {
+		if args, err := sshArgs("example.com:443", target); err == nil {
+			t.Errorf("sshArgs(valid, %q) = (%q, nil), want error", target, args)
+		}
+	}
+
+	invalidAddrs := []string{
+		"",
+		"-oProxyCommand=id",
+		"-oProxyCommand=id:443",
+		"[-evil]:443",
+		"{a,b}:443",
+		"/var/run/docker.sock",
+		"/tmp/sock:443",
+		"example.com",
+		":443",
+		"example.com:",
+		"example.com:0",
+		"example.com:0443",
+		"example.com:65536",
+		"example.com:+443",
+		"example.com:-443",
+		"example.com:https",
+		"[not-ipv6]:443",
+		"[127.0.0.1]:443",
+		"[fe80::1%-bad]:443",
+		"example.com:443 extra",
+		"example.com:443\n",
+		"example.com:443\x00",
+		"example.com:443\u200b",
+		"user@example.com:443",
+		"ex%h:443",
+		"::1:443",
+	}
+	for _, addr := range invalidAddrs {
+		if args, err := sshArgs(addr, "bastion.example.com"); err == nil {
+			t.Errorf("sshArgs(%q, valid) = (%q, nil), want error", addr, args)
+		}
+	}
+}
+
+func TestSSHDialerRejectsInvalidInputsWithoutSpawningSSH(t *testing.T) {
+	sentinel := filepath.Join(t.TempDir(), "ssh-spawned")
+	installFakeSSH(t, fmt.Sprintf("touch %q\nprintf 'ran\\n'", sentinel))
+
+	cases := []struct {
+		target string
+		addr   string
+	}{
+		{"", "example.com:443"},
+		{"-oProxyCommand=id", "example.com:443"},
+		{"-v", "example.com:443"},
+		{"user@-oProxyCommand=id", "example.com:443"},
+		{"{alice,-oProxyCommand=id}@host.example.com", "example.com:443"},
+		{"bad host", "example.com:443"},
+		{"bad\nhost", "example.com:443"},
+		{"bad\x00host", "example.com:443"},
+		{"bastion.example.com", ""},
+		{"bastion.example.com", "-oProxyCommand=id:443"},
+		{"bastion.example.com", "/var/run/docker.sock"},
+		{"bastion.example.com", "example.com:443\n"},
+	}
+	for _, tc := range cases {
+		conn, err := sshDialer(tc.target)(context.Background(), "tcp", tc.addr)
+		if err == nil {
+			_ = conn.Close()
+			t.Fatalf("sshDialer(%q)(%q) succeeded, want error", tc.target, tc.addr)
+		}
+	}
+
+	// Unvalidated Providers with unsafe SSH target or host-in-URL fail closed without spawning ssh or caching invalid targets.
+	badSSH := "-oProxyCommand=id"
+	badProv := &Provider{ID: "bad", URL: "ws://example.com:443/v1/live", SSH: badSSH}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com:443/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := badProv.httpClient().Do(req); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("httpClient().Do succeeded with unsafe Provider.SSH")
+	}
+	if _, cached := sshClients.Load(badSSH); cached {
+		t.Fatal("invalid Provider.SSH was cached in sshClients")
+	}
+
+	badURLProv := &Provider{ID: "badurl", URL: "ws://-oProxyCommand=id/v1/live", SSH: "bastion.example.com"}
+	t.Cleanup(func() { sshClients.Delete("bastion.example.com") })
+	badURLReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://-oProxyCommand=id:443/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := badURLProv.httpClient().Do(badURLReq); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("httpClient().Do succeeded with unsafe forward host")
+	}
+
+	if _, err := os.Stat(sentinel); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fake ssh was spawned for invalid input (stat err = %v)", err)
+	}
+}
+
+func TestSSHDialerPassesOptionTerminatorBeforeTarget(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "ssh-args.txt")
+	installFakeSSH(t, fmt.Sprintf("printf '%%s\\n' \"$@\" > %q\nprintf 'ok\\n'", argsFile))
+
+	conn, err := sshDialer("alice@host.example.com")(context.Background(), "tcp", "[::1]:443")
+	if err != nil {
+		t.Fatalf("sshDialer: %v", err)
+	}
+	buf := make([]byte, 3)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ok\n" {
+		_ = conn.Close()
+		t.Fatalf("read = %q, %v", buf, err)
+	}
+	_ = conn.Close()
+
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read recorded args: %v", err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	want := []string{
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=15",
+		"-W", "[::1]:443",
+		"--", "alice@host.example.com",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ssh argv = %q, want %q", got, want)
+	}
 }

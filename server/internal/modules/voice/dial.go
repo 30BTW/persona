@@ -15,9 +15,12 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -82,11 +85,17 @@ func (p *Provider) httpClient() *http.Client {
 	if p.SSH == "" {
 		return directClient
 	}
-	if c, ok := sshClients.Load(p.SSH); ok {
+	target, err := normalizeSSHTarget(p.SSH)
+	if err != nil {
+		return &http.Client{Transport: &http.Transport{
+			DialContext: sshDialer(p.SSH),
+		}}
+	}
+	if c, ok := sshClients.Load(target); ok {
 		return c.(*http.Client)
 	}
-	c, _ := sshClients.LoadOrStore(p.SSH, &http.Client{Transport: &http.Transport{
-		DialContext:         sshDialer(p.SSH),
+	c, _ := sshClients.LoadOrStore(target, &http.Client{Transport: &http.Transport{
+		DialContext:         sshDialer(target),
 		TLSHandshakeTimeout: 15 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 	}})
@@ -212,13 +221,115 @@ func moveFirst(addrs []string, a string) []string {
 	return append(out, addrs[i+1:]...)
 }
 
-// sshDialer opens a connection to addr from another machine: `ssh -W addr target`, its stdio as the connection.
+const sshForbiddenChars = "/`$;|&'\"\\()<>*?{}#~!^=,"
+
+func hasForbiddenSSHChar(s string) bool {
+	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf) || strings.ContainsRune(sshForbiddenChars, r)
+	})
+}
+
+func validIPv6Literal(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !addr.Is6() {
+		return false
+	}
+	z := addr.Zone()
+	return !strings.HasPrefix(z, "-") && !strings.ContainsFunc(z, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-')
+	})
+}
+
+// normalizeSSHTarget validates target and strips surrounding brackets from bracketed IPv6 hosts so
+// OpenSSH receives a resolvable positional destination (`::1` instead of `[::1]`). It rejects empty
+// targets, leading '-' options, whitespace/control/format/shell metacharacters (including
+// CVE-2023-51385 and ssh:// URIs), malformed user@host specs, unmatched brackets, and '%' outside
+// valid IPv6 zone IDs.
+func normalizeSSHTarget(target string) (string, error) {
+	if target == "" {
+		return "", errors.New("empty ssh target")
+	}
+	if hasForbiddenSSHChar(target) {
+		return "", fmt.Errorf("invalid ssh target %q: contains forbidden character", target)
+	}
+	prefix, host := "", target
+	if user, rest, hasAt := strings.Cut(target, "@"); hasAt {
+		if user == "" || rest == "" || strings.ContainsRune(rest, '@') ||
+			strings.HasPrefix(user, "-") || strings.ContainsAny(user, "%[]") {
+			return "", fmt.Errorf("invalid ssh target %q: malformed user@host", target)
+		}
+		prefix, host = user+"@", rest
+	}
+	if strings.HasPrefix(host, "-") {
+		return "", fmt.Errorf("invalid ssh target %q: must not start with '-'", target)
+	}
+	if strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]") {
+		if !strings.HasPrefix(host, "[") || !strings.HasSuffix(host, "]") {
+			return "", fmt.Errorf("invalid ssh target %q: unmatched bracket", target)
+		}
+		inner := host[1 : len(host)-1]
+		if !validIPv6Literal(inner) {
+			return "", fmt.Errorf("invalid ssh target %q: invalid bracketed IPv6 host", target)
+		}
+		return prefix + inner, nil
+	}
+	if strings.ContainsAny(host, "[]") || (strings.ContainsRune(host, '%') && !validIPv6Literal(host)) {
+		return "", fmt.Errorf("invalid ssh target %q: invalid host", target)
+	}
+	return target, nil
+}
+
+func validateSSHTarget(target string) error {
+	_, err := normalizeSSHTarget(target)
+	return err
+}
+
+// validateSSHForwardAddr validates the host:port passed to `ssh -W`.
+func validateSSHForwardAddr(addr string) error {
+	if addr == "" || strings.HasPrefix(addr, "-") || hasForbiddenSSHChar(addr) {
+		return fmt.Errorf("invalid ssh forward address %q", addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, "[]@") {
+		return fmt.Errorf("invalid ssh forward address %q", addr)
+	}
+	if (strings.HasPrefix(addr, "[") || strings.ContainsRune(host, '%')) && !validIPv6Literal(host) {
+		return fmt.Errorf("invalid ssh forward address %q", addr)
+	}
+	if p, err := strconv.ParseUint(port, 10, 16); err != nil || p == 0 || port[0] == '0' {
+		return fmt.Errorf("invalid ssh forward address %q", addr)
+	}
+	return nil
+}
+
+// sshArgs validates addr and target and returns the argument vector for `ssh -W addr -- target`.
+func sshArgs(addr, target string) ([]string, error) {
+	if err := validateSSHForwardAddr(addr); err != nil {
+		return nil, err
+	}
+	dest, err := normalizeSSHTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=15",
+		"-W", addr,
+		"--", dest,
+	}, nil
+}
+
+// sshDialer opens a connection to addr from another machine: `ssh -W addr -- target`, its stdio as the connection.
 func sshDialer(target string) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(_ context.Context, _, addr string) (net.Conn, error) {
+		args, err := sshArgs(addr, target)
+		if err != nil {
+			return nil, err
+		}
 		// Not tied to ctx: the connection outlives the dial. A failed ssh shows on the first read, with its stderr
 		// (for TLS the server only talks after the client, so the dial cannot wait for a first byte).
-		cmd := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-			"-W", addr, target)
+		cmd := exec.Command("ssh", args...)
 		cmd.SysProcAttr = osproc.SessionGroupAttr()
 		cmd.WaitDelay = time.Second
 		inR, inW, err := os.Pipe()

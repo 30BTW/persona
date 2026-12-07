@@ -476,6 +476,11 @@ func (p *Provider) validate() error {
 	} else if !strings.HasPrefix(p.URL, "wss://") && !strings.HasPrefix(p.URL, "ws://") {
 		return fmt.Errorf("config: provider %s: url must be ws:// or wss://", p.ID)
 	}
+	if p.SSH != "" {
+		if err := validateSSHTarget(p.SSH); err != nil {
+			return fmt.Errorf("config: provider %s: %w", p.ID, err)
+		}
+	}
 	if p.InputRate != 0 && p.InputRate != 16000 && p.InputRate != 24000 {
 		return fmt.Errorf("config: provider %s: input_rate is 16000 or 24000", p.ID)
 	}
