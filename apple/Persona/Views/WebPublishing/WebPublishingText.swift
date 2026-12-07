@@ -148,4 +148,37 @@ enum WebPublishingText {
     static var linkKeyUnavailableMessage: String {
         String(localized: "Cannot decrypt the saved link because the hub's local sealing key is unavailable or changed. The page is still live; republish it to mint a new copyable link. [Web Publishing]")
     }
+
+    static var permanentDeleteActionLabel: String {
+        String(localized: "Delete Permanently [Web Publishing]")
+    }
+
+    static var permanentDeleteDialogTitle: String {
+        String(localized: "Delete Published Page Permanently? [Web Publishing]")
+    }
+
+    static func permanentDeleteDialogMessage(title: String) -> String {
+        let displayTitle = title.isEmpty ? String(localized: "Untitled Page [Web Publishing]") : title
+        return String(localized: "Permanently delete \"\(displayTitle)\"? All versions and stored files will be removed. Deletion cannot be undone, and the link can never be published again. [Web Publishing]")
+    }
+
+    static var permanentDeletedToast: String {
+        String(localized: "Published page permanently deleted [Web Publishing]")
+    }
+
+    static var permanentDeleteRevisionConflictMessage: String {
+        String(localized: "This page changed or was republished elsewhere. The list has been refreshed. [Web Publishing]")
+    }
+
+    static var permanentDeleteNotRevokedMessage: String {
+        String(localized: "This page is still live or not taken down yet. Take it down before deleting permanently. The list has been refreshed. [Web Publishing]")
+    }
+
+    static var permanentDeleteNotFoundMessage: String {
+        String(localized: "This published page was already deleted or no longer exists. The list has been refreshed. [Web Publishing]")
+    }
+
+    static var permanentDeleteUnsupportedOnHubMessage: String {
+        String(localized: "This hub does not support permanent deletion yet. Update the hub and try again. [Web Publishing]")
+    }
 }

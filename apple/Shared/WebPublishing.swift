@@ -213,6 +213,12 @@ nonisolated enum WebPublishing {
             return .active
         }
 
+        /// Permanent deletion is allowed only after the page has already been taken down (`status == .revoked`).
+        /// Live pages and expired-but-unrevoked pages do not expose permanent deletion.
+        var canPermanentDelete: Bool {
+            status == .revoked
+        }
+
         func validatedURL(config: Config, appURL: URL) -> URL? {
             guard let url else { return nil }
             return WebPublishing.validatedPublishedURL(url, config: config, appURL: appURL)
@@ -251,6 +257,18 @@ nonisolated enum WebPublishing {
         enum CodingKeys: String, CodingKey {
             case artifacts
             case globallyPaused = "globally_paused"
+        }
+    }
+
+    struct PermanentDeleteResult: Decodable, Equatable, Sendable {
+        let artifactID: ArtifactID
+        let deleted: Bool
+        let auditID: String
+
+        enum CodingKeys: String, CodingKey {
+            case deleted
+            case artifactID = "artifact_id"
+            case auditID = "audit_id"
         }
     }
 

@@ -281,6 +281,208 @@ struct WebPublishingUITests {
         #expect(model.pendingDrafts.contains { $0.id == .init("draft_1") })
     }
 
+    @Test func permanentDeleteRemovesRevokedRowAndTargetingDrafts() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+        hub.on("GET", "/api/v1/artifacts", json: """
+        {"artifacts":[\(UIFixture.activeArtifactJSON),\(UIFixture.expiredArtifactJSON),\(UIFixture.revokedArtifactJSON)],"globally_paused":false}
+        """)
+        hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[\#(UIFixture.pendingDraftJSON),\#(UIFixture.targetingRevokedDraftJSON)]}"#)
+        hub.on("POST", "/api/v1/artifacts/art_2/permanent-delete") { req in
+            let body = try JSON.decoder.decode([String: JSONValue].self, from: try #require(req.body))
+            #expect(body == ["expected_revision": .number(3)])
+            return Data(#"{"artifact_id":"art_2","deleted":true,"audit_id":"77"}"#.utf8)
+        }
+
+        let model = PublishedPagesModel(deps: .init(
+            api: { hub.client },
+            appURL: { UIFixture.appURL },
+            group: { "" },
+            onConfigResolved: { _, _ in }
+        ))
+        await model.load()
+        #expect(model.artifacts.count == 3)
+        #expect(model.statusCounts == .init(all: 3, active: 1, expired: 1, revoked: 1))
+        #expect(model.pendingDrafts.count == 2)
+
+        // Visibility rule: only taken-down (revoked) pages expose permanent delete.
+        let active = try #require(model.artifacts.first { $0.id == .init("art_1") })
+        let expired = try #require(model.artifacts.first { $0.id == .init("art_3") })
+        let revoked = try #require(model.artifacts.first { $0.id == .init("art_2") })
+        #expect(!active.canPermanentDelete)
+        #expect(!expired.canPermanentDelete)
+        #expect(revoked.canPermanentDelete)
+
+        // Confirmation message includes page title (or untitled fallback) and irreversibility warning.
+        let confirmMessage = WebPublishingText.permanentDeleteDialogMessage(title: revoked.title)
+        #expect(confirmMessage.contains(revoked.title))
+        let untitledMessage = WebPublishingText.permanentDeleteDialogMessage(title: "")
+        #expect(untitledMessage.contains(String(localized: "Untitled Page [Web Publishing]")))
+
+        let outcome = await model.permanentDelete(revoked)
+        #expect(outcome == .deleted(.init(artifactID: .init("art_2"), deleted: true, auditID: "77")))
+        #expect(hub.sent("POST", "/api/v1/artifacts/art_2/permanent-delete").count == 1)
+        #expect(model.artifacts.map(\.id) == [.init("art_1"), .init("art_3")])
+        #expect(model.filteredArtifacts.map(\.id) == [.init("art_1"), .init("art_3")])
+        #expect(model.statusCounts == .init(all: 2, active: 1, expired: 1, revoked: 0))
+        // Pending draft targeting art_2 is removed; unrelated draft remains.
+        #expect(model.pendingDrafts.map(\.id) == [.init("draft_pending")])
+        #expect(model.bannerError == nil)
+        #expect(model.busyActionByArtifact[.init("art_2")] == nil)
+    }
+
+    @Test func permanentDeleteConflictAndNotFoundShowClearMessageAndRefresh() async throws {
+        // 1. 409 revision_conflict (page republished elsewhere) -> clear message + refresh shows republished live status.
+        do {
+            let hub = FakeHub()
+            var listCalls = 0
+            hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+            hub.on("GET", "/api/v1/artifacts") { _ in
+                listCalls += 1
+                if listCalls == 1 {
+                    return Data(#"{"artifacts":[\#(UIFixture.revokedArtifactJSON)],"globally_paused":false}"#.utf8)
+                }
+                return Data(#"{"artifacts":[\#(UIFixture.republishedArt2JSON)],"globally_paused":false}"#.utf8)
+            }
+            hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[]}"#)
+            hub.on("POST", "/api/v1/artifacts/art_2/permanent-delete") { req in
+                let body = try JSON.decoder.decode([String: JSONValue].self, from: try #require(req.body))
+                #expect(body == ["expected_revision": .number(3)])
+                throw APIError(status: 409, message: "Stale revision", fields: ["code": "revision_conflict"])
+            }
+
+            let model = PublishedPagesModel(deps: .init(
+                api: { hub.client },
+                appURL: { UIFixture.appURL },
+                group: { "" },
+                onConfigResolved: { _, _ in }
+            ))
+            await model.load()
+            let staleRevoked = try #require(model.artifacts.first)
+            let outcome = await model.permanentDelete(staleRevoked)
+            #expect(outcome == .conflictRefreshed(.revisionConflict, WebPublishingText.permanentDeleteRevisionConflictMessage))
+            #expect(listCalls == 2)
+            #expect(model.bannerError == WebPublishingText.permanentDeleteRevisionConflictMessage)
+            let refreshed = try #require(model.artifacts.first)
+            #expect(refreshed.revision == 4)
+            #expect(refreshed.effectiveStatus == .active)
+            #expect(!refreshed.canPermanentDelete)
+
+            model.dismissBannerError()
+            #expect(model.bannerError == nil)
+        }
+
+        // 2. 409 not_revoked (page is not taken down) -> clear message + refresh.
+        do {
+            let hub = FakeHub()
+            var listCalls = 0
+            hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+            hub.on("GET", "/api/v1/artifacts") { _ in
+                listCalls += 1
+                let json = listCalls == 1 ? UIFixture.revokedArtifactJSON : UIFixture.republishedArt2JSON
+                return Data(#"{"artifacts":[\#(json)],"globally_paused":false}"#.utf8)
+            }
+            hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[]}"#)
+            hub.on("POST", "/api/v1/artifacts/art_2/permanent-delete") { _ in
+                throw APIError(status: 409, message: "Not revoked", fields: ["code": "not_revoked"])
+            }
+
+            let model = PublishedPagesModel(deps: .init(
+                api: { hub.client },
+                appURL: { UIFixture.appURL },
+                group: { "" },
+                onConfigResolved: { _, _ in }
+            ))
+            await model.load()
+            let target = try #require(model.artifacts.first)
+            let outcome = await model.permanentDelete(target)
+            #expect(outcome == .conflictRefreshed(.notRevoked, WebPublishingText.permanentDeleteNotRevokedMessage))
+            #expect(listCalls == 2)
+            #expect(model.bannerError == WebPublishingText.permanentDeleteNotRevokedMessage)
+            #expect(model.artifacts.first?.effectiveStatus == .active)
+        }
+
+        // 3. 404 not_found (already deleted on another device) -> removes row, refreshes, shows clear 404 message.
+        do {
+            let hub = FakeHub()
+            var listCalls = 0
+            hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+            hub.on("GET", "/api/v1/artifacts") { _ in
+                listCalls += 1
+                if listCalls == 1 {
+                    return Data(#"{"artifacts":[\#(UIFixture.activeArtifactJSON),\#(UIFixture.revokedArtifactJSON)],"globally_paused":false}"#.utf8)
+                }
+                return Data(#"{"artifacts":[\#(UIFixture.activeArtifactJSON)],"globally_paused":false}"#.utf8)
+            }
+            hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[]}"#)
+            hub.on("POST", "/api/v1/artifacts/art_2/permanent-delete") { _ in
+                throw APIError(status: 404, message: "Not found", fields: ["code": "not_found"])
+            }
+
+            let model = PublishedPagesModel(deps: .init(
+                api: { hub.client },
+                appURL: { UIFixture.appURL },
+                group: { "" },
+                onConfigResolved: { _, _ in }
+            ))
+            await model.load()
+            let gone = try #require(model.artifacts.first { $0.id == .init("art_2") })
+            let outcome = await model.permanentDelete(gone)
+            #expect(outcome == .notFoundRefreshed(WebPublishingText.permanentDeleteNotFoundMessage))
+            #expect(listCalls == 2)
+            #expect(model.artifacts.map(\.id) == [.init("art_1")])
+            #expect(model.bannerError == WebPublishingText.permanentDeleteNotFoundMessage)
+        }
+
+        // 4. Plain 404 without code on an older Hub that still lists the artifact -> keeps row and explains hub needs update.
+        do {
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+            hub.on("GET", "/api/v1/artifacts", json: #"{"artifacts":[\#(UIFixture.revokedArtifactJSON)],"globally_paused":false}"#)
+            hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[]}"#)
+            hub.on("POST", "/api/v1/artifacts/art_2/permanent-delete") { _ in
+                throw APIError(status: 404, message: "404 page not found")
+            }
+
+            let model = PublishedPagesModel(deps: .init(
+                api: { hub.client },
+                appURL: { UIFixture.appURL },
+                group: { "" },
+                onConfigResolved: { _, _ in }
+            ))
+            await model.load()
+            let target = try #require(model.artifacts.first)
+            let outcome = await model.permanentDelete(target)
+            #expect(outcome == .notFoundRefreshed(WebPublishingText.permanentDeleteUnsupportedOnHubMessage))
+            #expect(model.artifacts.map(\.id) == [.init("art_2")])
+            #expect(model.bannerError == WebPublishingText.permanentDeleteUnsupportedOnHubMessage)
+        }
+
+        // 5. 403 human_owner_required -> does not remove row, surfaces row error.
+        do {
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/artifacts/config", json: UIFixture.configJSON(enabled: true, origin: "https://pages.example.com"))
+            hub.on("GET", "/api/v1/artifacts", json: #"{"artifacts":[\#(UIFixture.revokedArtifactJSON)],"globally_paused":false}"#)
+            hub.on("GET", "/api/v1/artifact-drafts", json: #"{"drafts":[]}"#)
+            hub.on("POST", "/api/v1/artifacts/art_2/permanent-delete") { _ in
+                throw APIError(status: 403, message: "Interactive owner credential required", fields: ["code": "human_owner_required"])
+            }
+
+            let model = PublishedPagesModel(deps: .init(
+                api: { hub.client },
+                appURL: { UIFixture.appURL },
+                group: { "" },
+                onConfigResolved: { _, _ in }
+            ))
+            await model.load()
+            let target = try #require(model.artifacts.first)
+            let outcome = await model.permanentDelete(target)
+            #expect(outcome == .failed("Interactive owner credential required"))
+            #expect(model.artifacts.map(\.id) == [.init("art_2")])
+            #expect(model.errorByArtifact[.init("art_2")] == "Interactive owner credential required")
+        }
+    }
+
     @Test func availabilityGatesSettingsEntriesAndDropsStaleResponses() async throws {
         defer { WebPublishingAvailability.shared.reset() }
 
@@ -392,6 +594,30 @@ private nonisolated enum UIFixture {
     "total_bytes":512,"file_count":1,"auto_update_enabled":false,"can_toggle_auto_update":false,"view_count":0,
     "revoked_by_kind":"owner","revoked_at":"2026-12-07T08:00:00Z",
     "created_at":"2026-12-05T08:00:00Z","updated_at":"2026-12-07T08:00:00Z"}
+    """
+
+    static let expiredArtifactJSON = """
+    {"artifact_id":"art_3","title":"Expired guide","status":"active","expired":true,"current_version":1,"revision":5,
+    "network_level":"standard","allow_downloads":false,"entry_path":"index.html","content_sha256":"sha-expired",
+    "total_bytes":768,"file_count":1,"auto_update_enabled":false,"can_toggle_auto_update":false,"view_count":4,
+    "expires_at":"2026-12-01T08:00:00Z",
+    "created_at":"2026-11-24T08:00:00Z","updated_at":"2026-12-01T08:00:00Z"}
+    """
+
+    static let republishedArt2JSON = """
+    {"artifact_id":"art_2","title":"Old report","status":"active","expired":false,"current_version":1,"revision":4,
+    "network_level":"offline","allow_downloads":false,"entry_path":"index.html","content_sha256":"sha-old",
+    "total_bytes":512,"file_count":1,"auto_update_enabled":false,"can_toggle_auto_update":false,"view_count":0,
+    "url":"https://pages.example.com/s/republished_token/","expires_at":"2026-12-14T08:00:00Z",
+    "created_at":"2026-12-05T08:00:00Z","updated_at":"2026-12-07T09:00:00Z"}
+    """
+
+    static let targetingRevokedDraftJSON = """
+    {"draft_id":"draft_for_art_2","source_kind":"assistant_tool","target_artifact_id":"art_2",
+    "allow_auto_update_opt_in":false,"status":"pending","title":"Old report v2","network_level":"offline",
+    "allow_downloads":false,"entry_path":"index.html","content_sha256":"sha-draft-art-2","total_bytes":512,
+    "file_count":1,"warnings":[],"suggested_expiry_days":7,"revision":1,
+    "expires_at":"2026-12-14T08:00:00Z","created_at":"2026-12-07T08:00:00Z","updated_at":"2026-12-07T08:00:00Z"}
     """
 
     static func artifactResponse(

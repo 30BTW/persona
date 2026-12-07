@@ -291469,6 +291469,190 @@
           }
         }
       }
+    },
+    "Delete Permanently [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Permanently"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全に削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除"
+          }
+        }
+      }
+    },
+    "Delete Published Page Permanently? [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Published Page Permanently?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開ページを完全に削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认永久删除该网页？"
+          }
+        }
+      }
+    },
+    "Permanently delete \"%@\"? All versions and stored files will be removed. Deletion cannot be undone, and the link can never be published again. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permanently delete \"%@\"? All versions and stored files will be removed. Deletion cannot be undone, and the link can never be published again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を完全に削除しますか？すべてのバージョンと保存済みファイルが削除されます。削除後は復元できず、リンクを再公開することもできません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定要永久删除「%@」吗？所有版本和文件都将移除。删除后不能恢复，链接也不能重新发布。"
+          }
+        }
+      }
+    },
+    "Published page permanently deleted [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Published page permanently deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開ページを完全に削除しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已永久删除该网页"
+          }
+        }
+      }
+    },
+    "This hub does not support permanent deletion yet. Update the hub and try again. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub does not support permanent deletion yet. Update the hub and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブはまだ完全削除に対応していません。ハブを更新してから再度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前中心暂不支持永久删除，请升级中心后再试。"
+          }
+        }
+      }
+    },
+    "This page changed or was republished elsewhere. The list has been refreshed. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page changed or was republished elsewhere. The list has been refreshed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページは他の場所で変更または再公開されました。一覧を更新しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此页面已在其他位置变更或重新发布，已为你刷新列表。"
+          }
+        }
+      }
+    },
+    "This page is still live or not taken down yet. Take it down before deleting permanently. The list has been refreshed. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page is still live or not taken down yet. Take it down before deleting permanently. The list has been refreshed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページはまだ取り消されていません。先に公開を取り消してから完全に削除してください。一覧を更新しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此页面尚未撤下，请先撤下后再永久删除。已为你刷新列表。"
+          }
+        }
+      }
+    },
+    "This published page was already deleted or no longer exists. The list has been refreshed. [Web Publishing]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This published page was already deleted or no longer exists. The list has been refreshed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この公開ページはすでに削除されているか、存在しません。一覧を更新しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该已发布网页已被删除或不存在，已为你刷新列表。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

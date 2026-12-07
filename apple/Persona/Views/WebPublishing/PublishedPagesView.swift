@@ -14,6 +14,7 @@ struct PublishedPagesView: View {
     @State private var showUpload = false
     @State private var versionsArtifact: WebPublishing.Artifact?
     @State private var revokeCandidate: WebPublishing.Artifact?
+    @State private var permanentDeleteCandidate: WebPublishing.Artifact?
 
     var body: some View {
         Group {
@@ -53,6 +54,12 @@ struct PublishedPagesView: View {
             instance.searchQuery = searchQuery
             model = instance
             await instance.load(isRefresh: false)
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "showPublishedPagesDeleteConfirm"),
+               let revoked = instance.artifacts.first(where: \.canPermanentDelete) {
+                permanentDeleteCandidate = revoked
+            }
+            #endif
         }
         .sheet(item: $previewTarget) { target in
             WebPublishingPreviewSheet(target: target)
@@ -114,6 +121,33 @@ struct PublishedPagesView: View {
             Button("Cancel", role: .cancel) { revokeCandidate = nil }
         } message: { artifact in
             Text("The public link for \(artifact.title) will stop working immediately and return 404. You can republish later with a new link. [Web Publishing]")
+        }
+        .background {
+            Color.clear
+                .accessibleConfirmationDialog(
+                    Text(WebPublishingText.permanentDeleteDialogTitle),
+                    isPresented: Binding(
+                        get: { permanentDeleteCandidate != nil },
+                        set: { if !$0 { permanentDeleteCandidate = nil } }
+                    ),
+                    titleVisibility: .visible,
+                    hasCancel: true,
+                    requiresVisibleCancel: true,
+                    presenting: permanentDeleteCandidate
+                ) { artifact in
+                    Button(WebPublishingText.permanentDeleteActionLabel, role: .destructive) {
+                        permanentDeleteCandidate = nil
+                        guard let model else { return }
+                        confirmPermanentDelete(artifact, model: model)
+                    }
+                    .accessibilityIdentifier("published-pages.permanent-delete.confirm")
+                    Button("Cancel", role: .cancel) {
+                        permanentDeleteCandidate = nil
+                    }
+                    .accessibilityIdentifier("published-pages.permanent-delete.cancel")
+                } message: { artifact in
+                    Text(WebPublishingText.permanentDeleteDialogMessage(title: artifact.title))
+                }
         }
         .accessibilityIdentifier("published-pages-view")
     }
@@ -194,9 +228,30 @@ struct PublishedPagesView: View {
 
             if let bannerError = model.bannerError, !bannerError.isEmpty {
                 Section {
-                    Text(bannerError)
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(Theme.danger)
+                    HStack(alignment: .top, spacing: Theme.Space.s) {
+                        ThemedIcon(Theme.Icon.errorFilled)
+                            .foregroundStyle(Theme.danger)
+                        Text(bannerError)
+                            .font(Theme.Font.secondary)
+                            .foregroundStyle(Theme.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: Theme.Space.xs)
+                        Button {
+                            model.dismissBannerError()
+                        } label: {
+                            ThemedIcon(Theme.Icon.close)
+                                .font(Theme.Font.captionStrong)
+                                .foregroundStyle(.secondary)
+                                .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Dismiss"))
+                        .accessibilityIdentifier("published-pages.banner-error.dismiss")
+                    }
+                    .padding(.vertical, Theme.Space.xs)
+                    .listRowBackground(Theme.softTint(Theme.danger))
+                    .accessibilityIdentifier("published-pages.banner-error")
                 }
             }
 
@@ -263,6 +318,7 @@ struct PublishedPagesView: View {
                             onDisableAutoUpdate: { disableAutoUpdate(artifact, model: model) },
                             onVersions: { versionsArtifact = artifact },
                             onRevoke: { revokeCandidate = artifact },
+                            onPermanentDelete: { permanentDeleteCandidate = artifact },
                             onRepublish: { lifetime in republish(artifact, lifetime: lifetime, model: model) },
                             onCopyRawURL: copyRawURL,
                             onShareRawURL: shareRawURL,
@@ -286,7 +342,7 @@ struct PublishedPagesView: View {
                         Haptics.tap()
                         model.statusFilter = filter
                     } label: {
-                        Text("\(filterTitle(filter)) (\(count))")
+                        Text(verbatim: "\(filterTitle(filter)) (\(count))")
                             .font(Theme.Font.captionMedium)
                             .buttonLabelLine()
                             .padding(.horizontal, Theme.Space.m)
@@ -397,6 +453,26 @@ struct PublishedPagesView: View {
             }
         }
     }
+
+    private func confirmPermanentDelete(_ artifact: WebPublishing.Artifact, model: PublishedPagesModel) {
+        Haptics.tap()
+        Task {
+            guard let outcome = await model.permanentDelete(artifact) else { return }
+            switch outcome {
+            case .deleted:
+                if versionsArtifact?.id == artifact.id {
+                    versionsArtifact = nil
+                }
+                Haptics.success()
+                appModel.toast = Toast(WebPublishingText.permanentDeletedToast, style: .success)
+            case .conflictRefreshed(_, let message), .notFoundRefreshed(let message):
+                Haptics.error()
+                appModel.toast = Toast(message, style: .error)
+            case .failed:
+                Haptics.error()
+            }
+        }
+    }
 }
 
 private struct PublishedLinkShareItem: Identifiable {
@@ -478,6 +554,7 @@ private struct PublishedArtifactRow: View {
     let onDisableAutoUpdate: () -> Void
     let onVersions: () -> Void
     let onRevoke: () -> Void
+    let onPermanentDelete: () -> Void
     let onRepublish: (WebPublishing.Lifetime) -> Void
     let onCopyRawURL: (String) -> Void
     let onShareRawURL: (String) -> Void
@@ -612,46 +689,61 @@ private struct PublishedArtifactRow: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: Theme.Space.s) {
-            if status == .active {
-                Button(action: onCopyLink) {
-                    HStack(spacing: Theme.Space.xs) {
-                        ThemedIcon(Theme.Icon.copy)
-                        Text("Copy Link [Web Publishing]").buttonLabelLine()
+        HStack(alignment: .top, spacing: Theme.Space.s) {
+            FlowLayoutRow(spacing: Theme.Space.s) {
+                if status == .active {
+                    Button(action: onCopyLink) {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(Theme.Icon.copy)
+                            Text("Copy Link [Web Publishing]").buttonLabelLine()
+                        }
                     }
-                }
-                .themedButton()
-                .disabled(isBusy)
-                .accessibilityIdentifier("published-pages.copy.\(artifact.id.rawValue)")
+                    .themedButton()
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("published-pages.copy.\(artifact.id.rawValue)")
 
-                Button(action: onPreview) {
-                    HStack(spacing: Theme.Space.xs) {
-                        ThemedIcon(Theme.Icon.view)
-                        Text("Preview [Web Publishing]").buttonLabelLine()
+                    Button(action: onPreview) {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(Theme.Icon.view)
+                            Text("Preview [Web Publishing]").buttonLabelLine()
+                        }
                     }
-                }
-                .themedButton()
-                .disabled(isBusy)
-                .accessibilityIdentifier("published-pages.preview.\(artifact.id.rawValue)")
-            } else {
-                Button { onRepublish(.sevenDays) } label: {
-                    HStack(spacing: Theme.Space.xs) {
-                        ThemedIcon(Theme.Icon.retry)
-                        Text("Republish [Web Publishing]").buttonLabelLine()
+                    .themedButton()
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("published-pages.preview.\(artifact.id.rawValue)")
+                } else {
+                    Button { onRepublish(.sevenDays) } label: {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(Theme.Icon.retry)
+                            Text("Republish [Web Publishing]").buttonLabelLine()
+                        }
                     }
-                }
-                .themedButton(prominent: true)
-                .disabled(isBusy)
-                .accessibilityIdentifier("published-pages.republish.\(artifact.id.rawValue)")
+                    .themedButton(prominent: true)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("published-pages.republish.\(artifact.id.rawValue)")
 
-                Button(action: onPreview) {
-                    HStack(spacing: Theme.Space.xs) {
-                        ThemedIcon(Theme.Icon.view)
-                        Text("Preview [Web Publishing]").buttonLabelLine()
+                    Button(action: onPreview) {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(Theme.Icon.view)
+                            Text("Preview [Web Publishing]").buttonLabelLine()
+                        }
+                    }
+                    .themedButton()
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("published-pages.preview.\(artifact.id.rawValue)")
+
+                    if artifact.canPermanentDelete {
+                        Button(role: .destructive, action: onPermanentDelete) {
+                            HStack(spacing: Theme.Space.xs) {
+                                ThemedIcon(Theme.Icon.delete)
+                                Text(WebPublishingText.permanentDeleteActionLabel).buttonLabelLine()
+                            }
+                        }
+                        .themedButton()
+                        .disabled(isBusy)
+                        .accessibilityIdentifier("published-pages.permanent-delete.\(artifact.id.rawValue)")
                     }
                 }
-                .themedButton()
-                .disabled(isBusy)
             }
 
             Spacer(minLength: Theme.Space.xs)
@@ -695,7 +787,13 @@ private struct PublishedArtifactRow: View {
                     Label(String(localized: "Version History [Web Publishing]"), systemImage: Theme.Icon.recent)
                 }
 
-                if status == .active {
+                if artifact.canPermanentDelete {
+                    Divider()
+                    Button(role: .destructive, action: onPermanentDelete) {
+                        Label(WebPublishingText.permanentDeleteActionLabel, systemImage: Theme.Icon.delete)
+                    }
+                    .accessibilityIdentifier("published-pages.menu.permanent-delete.\(artifact.id.rawValue)")
+                } else if artifact.status == .active {
                     Divider()
                     Button(role: .destructive, action: onRevoke) {
                         Label(String(localized: "Revoke Immediately [Web Publishing]"), systemImage: Theme.Icon.revoke)
