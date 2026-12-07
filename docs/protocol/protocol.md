@@ -4592,6 +4592,10 @@ Runtime summaries keep the existing snake_case names and decode as a `Session` w
 
 Titles and to-do titles are capped at 256 Unicode characters; previews, error lines, work/plan/goal text at 180 (a `start_error` with a `start_error_code` at 600: the hub's sentence, its remedy last); activity/loop reason at 120. Summaries omit `background`, `subagents`, `workflows`, `queued`, ports and chat-only configuration. Do **not** replace an open chat's complete detail state with an incomplete row summary; fetch its existing `info`/`items` routes. A new client needs a summary-aware decoder/waiting rule, not just a query change.
 
+Summaries omit `context_breakdown`, `context_sample_at`, and `output_tokens`. Complete runtime rows (`summary=0`),
+including exact session lookups, carry these fields when available. Summaries carry `prompt_cache` when available
+so list updates can refresh the cache warning for an open chat.
+
 Personal-agent rows are already compact: their summaries retain the existing entire row (`id`, `source`, `sessionKey`, `accountId`, `provider`, `title`, `kind`, `parentSessionKey`, `canSend`, `unreadCount`, `rankTimeMs`, avatar presence/version). Their bridge contract exposes only unread counts, not runtime execution state: unreadCount > 0 maps to `unread`, otherwise `idle`; no `working`/`needs_you` state is invented.
 
 #### Counts without downloading sessions
