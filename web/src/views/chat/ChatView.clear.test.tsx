@@ -4,7 +4,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComposerCommand } from "../../lib/extension-prompts";
-import type { Session } from "../../lib/types";
+import type { Machine, Session } from "../../lib/types";
 import type { Outgoing } from "./Composer";
 
 const captured = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ const captured = vi.hoisted(() => ({
   commands: undefined as ComposerCommand[] | undefined,
   session: { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle", assistant: true } as Session,
   state: { main: "c1", features: ["assistant_main_clear"] },
+  machines: [] as Machine[],
 }));
 
 vi.mock("./Composer", async (importOriginal) => ({
@@ -34,6 +35,7 @@ vi.mock("../../lib/store", async (importOriginal) => {
         ...store.getState(),
         sessions: { hub: [captured.session] },
         features: captured.state.features,
+        machines: captured.machines,
         assistant: { machine_id: "hub", main: captured.state.main, conversations: [] } as unknown as ReturnType<typeof store.getState>["assistant"],
       }),
   };
@@ -74,6 +76,7 @@ function render(sid = "c1", assistant = true) {
 let fetcher: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   captured.state = { main: "c1", features: ["assistant_main_clear"] };
+  captured.machines = [{ id: "hub", name: "Current computer", online: true, session_clear: "supported" }];
   captured.session = { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle", assistant: true } as Session;
   navigate.mockClear();
   toastMock.mockClear();
@@ -158,8 +161,60 @@ describe("/clear in terminal Agent sessions (#22891)", () => {
     },
   );
 
-  it("calls POST /api/v1/sessions/{mid}/{sid}/clear and navigates to the new session ID for Claude/Codex", async () => {
+  it("uses the current execution computer for the slash palette when a session moves", () => {
     captured.state = { main: "c1", features: ["session_clear"] };
+    captured.machines.push({ id: "old", name: "Older computer", online: true, session_clear: "unsupported" });
+    const listed = () => render("s1", false).commands.some((c) => c.word === "/clear");
+
+    captured.session = agentSession({ agent: "claude" });
+    expect(listed()).toBe(true);
+
+    captured.session = { ...captured.session, execution_machine_id: "old" };
+    expect(listed()).toBe(false);
+
+    captured.machines[1] = { ...captured.machines[1], session_clear: "supported", online: false };
+    expect(listed()).toBe(false);
+
+    captured.machines[1] = { ...captured.machines[1], online: true };
+    expect(listed()).toBe(true);
+  });
+
+  it("keeps a typed /clear on the structured server route when the node cannot clear", async () => {
+    captured.state = { main: "c1", features: ["session_clear"] };
+    captured.machines = [{ id: "hub", name: "Older computer", online: true, session_clear: "unsupported" }];
+    captured.session = agentSession({ agent: "claude" });
+    const message = "Update Persona on Older computer to clear this Agent's context.";
+    fetcher.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      headers: new Headers({ "Content-Type": "application/json" }),
+      text: async () => JSON.stringify({ code: "node_outdated", error: message }),
+    });
+    const { send, commands } = render("s1", false);
+    expect(commands.some((c) => c.word === "/clear")).toBe(false);
+    expect(await send({ text: "/clear", images: [] })).toBe(false);
+    expect(paths()).toEqual(["POST /api/v1/sessions/hub/s1/clear"]);
+    expect(toastMock).toHaveBeenCalledWith(message, "error");
+  });
+
+  it("sends a typed /clear on a busy terminal session to the endpoint instead of the message queue", async () => {
+    captured.state = { main: "c1", features: ["session_clear"] };
+    captured.session = agentSession({ agent: "claude", status: "working", state: "working" });
+    fetcher.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      headers: new Headers({ "Content-Type": "application/json" }),
+      text: async () => JSON.stringify({ code: "clear_busy", error: "The agent is currently busy." }),
+    });
+    const { send, commands } = render("s1", false);
+    expect(commands.some((c) => c.word === "/clear")).toBe(false);
+    expect(await send({ text: "/clear", images: [] })).toBe(false);
+    expect(paths()).toEqual(["POST /api/v1/sessions/hub/s1/clear"]);
+  });
+
+  it.each(["supported", undefined] as const)("uses the clear endpoint and follows the new session ID with reported support %s", async (support) => {
+    captured.state = { main: "c1", features: ["session_clear"] };
+    captured.machines[0] = { ...captured.machines[0], session_clear: support };
     captured.session = agentSession({ agent: "codex" });
     fetcher.mockImplementation(async (url: string) => {
       if (url === "/api/v1/sessions/hub/s1/clear") {

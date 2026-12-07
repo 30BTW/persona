@@ -35,6 +35,7 @@
   "workspace_start_in_flight": "这个工作区里已有另一个任务会话正在启动，这次没有重复启动。请等待当前启动完成。",
   "workspace_session_active": "这个工作区里已有正在运行的会话，Persona 不会在同一工作区再起第二个。请先继续或停止现有会话。",
   "node_outdated": "这台电脑上的 Persona 服务版本太旧，请先更新。",
+  "session_clear_node_outdated": "请更新 {machine} 上的 Persona 服务，再清除这个 Agent 的上下文。",
   "in_doubt": "无法确认是否送达，请检查结果后再发送。",
   "guide_retry_refused": "电脑上的 Claude Code 在收这条消息时弹出了引导对话框（「{dialog}」），已按 Esc 关掉，但还不能确认首次发送是否已经送达；重试被终端拒绝（{retry_code}）。请先在对话或终端里确认消息是否已送达，再决定要不要重发。",
   "offline": "这台电脑不在线。请确认它已开机、已联网，并且 Persona Link 正在运行，然后再试。",

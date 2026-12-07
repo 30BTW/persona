@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -1096,6 +1097,11 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 	}
 	key := rpcFailureKeys[code]
 	args := i18n.Args{"reason": original}
+	if code == proto.CodeNodeOutdated && body["reason"] == nodeproto.SessionClear {
+		if machine, _ := body["machine_name"].(string); machine != "" {
+			key, args["machine"] = "rpc-errors.session_clear_node_outdated", machine
+		}
+	}
 	for k, v := range reasonArgs(body) { // what a refusal's words name: the engine's words, the engine, a program (#17057)
 		args[k] = v
 	}

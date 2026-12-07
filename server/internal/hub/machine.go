@@ -250,6 +250,14 @@ func (m *Machine) snapshot() proto.Machine {
 		can, why := m.canDeployLocked()
 		s.CanDeploy, s.DeployReason = &can, why
 	}
+	if s.SessionClear == proto.SessionClearUnreported {
+		// An older manager still reports the handshake and its reconnect window.
+		s.SessionClear = proto.SessionClearSupportOf(m.online && (m.snap == nil || s.Online) && m.warmUntil.IsZero() && s.NodeIncompatible == "" &&
+			m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.SessionClear))
+	}
+	if !m.online {
+		s.SessionClear = proto.SessionClearSupportUnsupported
+	}
 	s.Online, s.Error = m.online || warm, m.err
 	s.SessionImagePreview = m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.SessionImagePreview)
 	if m.lastSeen.After(s.LastSeen) { // the session lists the hub got since the manager's last report

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -70,11 +71,73 @@ func TestSessionClearRoute(t *testing.T) {
 	}
 }
 
+func TestSessionClearOutdatedNamesExecutionComputer(t *testing.T) {
+	h := newTestHub(t)
+	modelsNode(t, h, MachineConfig{ID: "root", Name: "Original computer"}, func(string, map[string]any) (any, error) {
+		return nil, &rpc.Error{Code: proto.CodeNodeOutdated, Message: "The node is outdated.",
+			Data: json.RawMessage(`{"reason":"session_clear","machine_name":"Execution computer"}`)}
+	})
+	w := modelsRequest(h, http.MethodPost, "/api/v1/sessions/root/session/clear", "{}")
+	var got struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusConflict ||
+		got.Code != proto.CodeNodeOutdated || !strings.Contains(got.Error, "Execution computer") ||
+		strings.Contains(got.Error, "Original computer") {
+		t.Fatalf("clear refusal: %d %s (decode: %v)", w.Code, w.Body, err)
+	}
+}
+
 func TestSessionClearFeature(t *testing.T) {
 	h := newTestHub(t)
 	if !slices.Contains(h.features(), "session_clear") || !slices.Contains(nodeproto.Announced, nodeproto.SessionClear) {
 		t.Fatal("session_clear is missing from the Hub or Node capabilities")
 	}
+}
+
+func TestSessionClearCapabilityInMachineInventory(t *testing.T) {
+	h := newTestHub(t)
+	supported := proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: []string{nodeproto.SessionClear}}
+	report := devicewire.States{Machines: []devicewire.State{
+		{Machine: proto.Machine{ID: "current", Online: true}, Info: supported, Connected: true},
+		{Machine: proto.Machine{ID: "older", Online: true}, Info: proto.NodeInfo{Protocol: nodeproto.Version, Version: "0.9.1"}, Connected: true},
+		{Machine: proto.Machine{ID: "away"}, Info: supported},
+	}}
+	check := func(currentSupport string) {
+		t.Helper()
+		h.applyDeviceStatesFrom(devicesOwner, report)
+		w := modelsRequest(h, http.MethodGet, "/api/v1/machines", "")
+		var inventory struct {
+			Machines []struct {
+				ID    string `json:"id"`
+				Clear string `json:"session_clear"`
+			} `json:"machines"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &inventory); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("machines: %d %s (decode: %v)", w.Code, w.Body, err)
+		}
+		if len(inventory.Machines) != 3 {
+			t.Fatalf("expected three computers, got %s", w.Body)
+		}
+		for _, m := range inventory.Machines {
+			want := "unsupported"
+			if m.ID == "current" {
+				want = currentSupport
+			}
+			if m.Clear != want {
+				t.Errorf("%s: session_clear = %q, want %q", m.ID, m.Clear, want)
+			}
+		}
+	}
+	check("supported")
+	report.Machines[0].WarmUntil = time.Now().Add(time.Minute)
+	check("unsupported")
+	report.Machines[0].WarmUntil = time.Time{}
+	report.Machines[0].Machine.SessionClear = proto.SessionClearSupportUnsupported
+	check("unsupported")
+	report.Machines[0].Machine.SessionClear = proto.SessionClearSupportSupported
+	check("supported")
 }
 
 func TestSessionClearKeepsCodexTitleFromNamingLedger(t *testing.T) {

@@ -26,6 +26,8 @@ type sharingErrorMemStore struct {
 	unenrolledHsh string
 }
 
+var _ shareRoutingStore = (*sharingErrorMemStore)(nil)
+
 func (s *sharingErrorMemStore) TouchDeviceToken(context.Context, string) error { return nil }
 func (s *sharingErrorMemStore) DeviceTokenByHash(_ context.Context, hash string) (*db.DeviceToken, error) {
 	switch hash {
@@ -44,6 +46,14 @@ func (s *sharingErrorMemStore) ShareRouting(_ context.Context, issuer, machine, 
 		return db.ShareRoute{}, errors.New("no route")
 	}
 	return route, nil
+}
+func (s *sharingErrorMemStore) EnsureManagerShareHandle(_ context.Context, manager string) ([]byte, error) {
+	for _, route := range s.routes {
+		if route.Manager == manager {
+			return route.Handle, nil
+		}
+	}
+	return nil, errors.New("unknown manager")
 }
 func (s *sharingErrorMemStore) RetireShareMachine(context.Context, string, string) error { return nil }
 func (s *sharingErrorMemStore) ShareManagerByHandle(_ context.Context, handle []byte) (string, error) {

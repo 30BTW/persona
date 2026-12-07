@@ -2,6 +2,7 @@ import type { TodoReadMetadata } from "./todo-board-wire";
 import type { PendingCard } from "./card-actions-wire";
 import type { AgentPhase, AgentView } from "./agent-view-wire";
 import type { PromptCache } from "./prompt-cache-wire";
+import type { SessionClearSupport } from "./session-clear-support-wire";
 import type { UsageCard } from "./tokens";
 import type { RuleSuggestion } from "./rule-suggestion";
 // The hub's wire types (docs/protocol/protocol.md). Only the fields the web client reads.
@@ -35,6 +36,8 @@ export interface Machine {
   herdr_version?: string;
   node_version?: string;
   session_image_preview?: boolean;
+  /** Clear Context support on this computer. Older hubs omit the field. */
+  session_clear?: SessionClearSupport;
   node_mismatch?: boolean;
   deploying?: boolean;
   can_deploy?: boolean;

@@ -61,7 +61,10 @@ beforeEach(() => {
   toastMock.mockReset();
   transcript.reload.mockReset();
   history.replaceState(null, "", "/t/m1/w1/w1:t1/s1?view=chat&work=1");
-  Object.assign(getState(), { loaded: true, features: ["session_clear"] });
+  Object.assign(getState(), {
+    loaded: true, features: ["session_clear"],
+    machines: [{ id: "m1", name: "Current computer", online: true, session_clear: "supported" }, { id: "old", name: "Older computer", online: true, session_clear: "unsupported" }],
+  });
   upsertSession({
     machine_id: "m1",
     session_id: "s1",
@@ -146,6 +149,15 @@ describe("terminal Agent Clear context menu action (#22891)", () => {
     await act(async () => { item!.click(); await new Promise((r) => setTimeout(r, 10)); });
     expect(askConfirmMock).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls.some(([url]) => String(url) === "/api/v1/sessions/m1/s1/clear")).toBe(false);
+  });
+
+  it("hides Clear context when the session now runs on the older computer", async () => {
+    const row = getState().sessions.m1[0];
+    upsertSession({ ...row, execution_machine_id: "old" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+
+    act(() => root.render(<ChatView mid="m1" sid="s1" inPage onToggleSidebar={() => {}} />));
+    expect(await openClearMenuItem()).toBeUndefined();
   });
 
   it("hides Clear context in the menu when the hub does not advertise session_clear", async () => {

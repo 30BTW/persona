@@ -301,6 +301,11 @@ def speech_setups():
         yield "SpeechSetup", f"speech-setup/setup.json {c['name']}.expected.setup", c["expected"]["setup"]
 
 
+def session_clear_support():
+    for where, c in domain_cases("session-clear-support"):
+        yield "SessionClearSupport", f"{where}.expected", c["expected"]
+
+
 def hub_upgrade_statuses():
     for where, c in domain_cases("hub-upgrade"):
         if status := c["event"]["update"].get("upgrade"):
@@ -334,7 +339,8 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "inbox-offers.schema.json": inbox_offers, "inbox-sources.schema.json": inbox_sources,
            "integrations-projection.schema.json": integrations_projections, "live-calls.schema.json": live_calls_values,
            "machine-handoff.schema.json": machine_handoffs, "map-tiles.schema.json": map_tiles, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
-           "recents.schema.json": recent_setups, "speech-setup.schema.json": speech_setups,
+           "recents.schema.json": recent_setups, "session-clear-support.schema.json": session_clear_support,
+           "speech-setup.schema.json": speech_setups,
            "urgent-call.schema.json": urgent_call_values,
            "task-core.schema.json": functools.partial(task_contracts, "task-core"),
            "task-external-run.schema.json": functools.partial(task_contracts, "task-external-run"),

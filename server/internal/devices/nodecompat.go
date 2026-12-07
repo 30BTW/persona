@@ -1,11 +1,14 @@
 package devices
 
 import (
+	"context"
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Codes of proto.Machine.NodeIncompatible.
@@ -42,6 +45,14 @@ func compatOf(info proto.NodeInfo) nodeCompat {
 	return c
 }
 
+func nodeProtocolError(ctx context.Context, incompatible string) error {
+	key := "hub-machine.node_protocol_old"
+	if incompatible == incompatibleNodeNew {
+		key = "hub-machine.node_protocol_new"
+	}
+	return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), key)}
+}
+
 // nodeHas says whether the node can do capability cap: what it announced, or for a node from before the handshake,
 // the node.info flag that said so then (a capability without one is taken as there: those nodes all had it).
 func nodeHas(info proto.NodeInfo, cap string) bool {
@@ -49,7 +60,7 @@ func nodeHas(info proto.NodeInfo, cap string) bool {
 		return slices.Contains(info.Capabilities, cap)
 	}
 	switch cap {
-	case nodeproto.AssistantConfigDir, nodeproto.AssistantSupervisionInstructions, nodeproto.AssistantServiceTier, nodeproto.SessionStartSpeed, nodeproto.SessionStartServiceTier, nodeproto.SessionStartModelAliases, nodeproto.SessionSkills, nodeproto.TaskExecution, nodeproto.TaskInput, nodeproto.OwnerControls, nodeproto.NodeLanes, nodeproto.SessionEchoStatus, nodeproto.SourcePermissions, nodeproto.ResumeOutsideHealth, nodeproto.StartOpID, nodeproto.StartIdempotency, nodeproto.NodeUpdateDrain, nodeproto.MacBundleUpdate, nodeproto.NodeInstance, nodeproto.NodeRunner, nodeproto.NodeHotUpdate, nodeproto.PersonaStartedSessionsOnly, nodeproto.NetTunnel, nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.CodexReadOnlyNetwork, nodeproto.SessionHost, nodeproto.TodoCreationID:
+	case nodeproto.AssistantConfigDir, nodeproto.AssistantSupervisionInstructions, nodeproto.AssistantServiceTier, nodeproto.SessionStartSpeed, nodeproto.SessionStartServiceTier, nodeproto.SessionStartModelAliases, nodeproto.SessionSkills, nodeproto.TaskExecution, nodeproto.TaskInput, nodeproto.OwnerControls, nodeproto.NodeLanes, nodeproto.SessionEchoStatus, nodeproto.SessionClear, nodeproto.SourcePermissions, nodeproto.ResumeOutsideHealth, nodeproto.StartOpID, nodeproto.StartIdempotency, nodeproto.NodeUpdateDrain, nodeproto.MacBundleUpdate, nodeproto.NodeInstance, nodeproto.NodeRunner, nodeproto.NodeHotUpdate, nodeproto.PersonaStartedSessionsOnly, nodeproto.NetTunnel, nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.CodexReadOnlyNetwork, nodeproto.SessionHost, nodeproto.TodoCreationID:
 		return false // these contracts arrived after the handshake
 	case nodeproto.ModelConfiguration:
 		return info.Version == "" || info.ModelConfiguration // "": a test's or a dev node that said nothing

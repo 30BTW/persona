@@ -35,6 +35,7 @@
   "workspace_start_in_flight": "Another task session is already starting in this workspace, so nothing was started. Wait for that start to finish.",
   "workspace_session_active": "A live session is already running in this workspace, so Persona won’t start a second one there. Continue or stop the existing session first.",
   "node_outdated": "The computer’s Persona service is too old for this operation. Update it first.",
+  "session_clear_node_outdated": "Update the Persona service on {machine} to clear this Agent’s context.",
   "in_doubt": "Delivery cannot be confirmed. Check the result before sending again.",
   "guide_retry_refused": "Claude Code opened a guide dialog (“{dialog}”) while receiving this message. Persona dismissed it with Esc, but cannot confirm whether the first attempt arrived and the retry was refused ({retry_code}). Check the conversation or terminal before sending again.",
   "offline": "This computer is offline. Make sure it’s on and connected to the internet and that Persona Link is running, then try again.",

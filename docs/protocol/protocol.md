@@ -970,7 +970,11 @@ user messages — never when the command may still sit in the input box, and nev
 ## Clearing a terminal Agent's context
 
 `POST /api/v1/sessions/{mid}/{sid}/clear` takes no body or an empty JSON object. A full device can call it
-when the hub advertises `session_clear`. The hub forwards the session ID and any known user-set title to the computer's
+when the hub advertises `session_clear`. The machine inventory reports `session_clear: "supported"` while a node
+that advertised support is connected, and `"unsupported"` for unsupported or disconnected nodes. Web uses the
+session's current execution computer. Older hubs omit the machine field and retain the hub-wide behavior.
+An unrecognized machine value does not enable the Web action.
+The hub forwards the session ID and any known user-set title to the computer's
 `session.clear` RPC. If the hub's session list has no manual title, it asks the owning manager's naming ledger.
 The running Claude Code, Codex, or Antigravity Agent must be idle and have a known launcher in a terminal that
 Persona can restart. The restart reuses the pane, tab, workspace, working directory and launch settings.
@@ -986,7 +990,7 @@ HTTP 409 uses `clear_unsupported` for an ineligible session and `clear_busy` for
 `reason: "screen_unreadable"`), and existing `switch_launcher_missing`,
 `switch_other_agent`, `switch_model_locked`, and `switch_config_dir` refusals can also occur before the quit.
 `clear_not_stopped` means the quit failed. `clear_failed` means the fresh start failed and the previous conversation
-resumed. `clear_failed_stopped` means recovery did not bring it back. An older node returns `node_outdated`.
+resumed. `clear_failed_stopped` means recovery did not bring it back. An older node returns `node_outdated`; the refusal names the execution computer when the devices manager supplies it.
 Invalid request bodies return HTTP 400 `bad_request`. A device lacking full access receives HTTP 403 `forbidden`.
 
 ## Switching a running Agent to another provider (`launcher_switch`, #5035)
