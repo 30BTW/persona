@@ -876,26 +876,30 @@ function MarkdownView({ doc, file, mid, onOpenPath, comment, jump, keep }: {
     <>
       {lost && <MarkdownJumpNotice />}
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onClick={click} data-testid="file-markdown">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-5 py-5 sm:px-7">
-          <div ref={box} className="contents">
-            <MarkdownFileLinks.Provider value={openFile}>
-              {chunks.map((c, i) => (
-                <div key={i} data-markdown-chunk style={{ contentVisibility: "auto", containIntrinsicSize: "auto 480px" }}>
-                  <Markdown text={c} />
-                </div>
-              ))}
-            </MarkdownFileLinks.Provider>
-          </div>
-          {doc.next > 0 && (
-            <div className="flex items-center gap-3 pt-2">
-              <Button icon="arrowDown" onClick={() => void doc.more()} busy={doc.loadingMore}>
-                {t("session-files-fileview.load_more")}
-              </Button>
-              <span className="text-[11.5px] whitespace-nowrap text-ink-3">
-                {t("session-files-fileview.read_progress", { read: bytes(doc.next), size: bytes(file.size) })}
-              </span>
+        {/* the column is the container its narrow look asks about (#25415, styles.css "file-md"): not the scroller, whose
+            floating comment button would take it as its containing block */}
+        <div className="@container/file-md mx-auto max-w-[760px]">
+          <div className="flex flex-col gap-4 px-4 py-5 @min-[420px]/file-md:px-7">
+            <div ref={box} className="contents">
+              <MarkdownFileLinks.Provider value={openFile}>
+                {chunks.map((c, i) => (
+                  <div key={i} data-markdown-chunk style={{ contentVisibility: "auto", containIntrinsicSize: "auto 480px" }}>
+                    <Markdown text={c} />
+                  </div>
+                ))}
+              </MarkdownFileLinks.Provider>
             </div>
-          )}
+            {doc.next > 0 && (
+              <div className="flex items-center gap-3 pt-2">
+                <Button icon="arrowDown" onClick={() => void doc.more()} busy={doc.loadingMore}>
+                  {t("session-files-fileview.load_more")}
+                </Button>
+                <span className="text-[11.5px] whitespace-nowrap text-ink-3">
+                  {t("session-files-fileview.read_progress", { read: bytes(doc.next), size: bytes(file.size) })}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
         {comment && <FileSelection view={scroller} file={comment} markdown={selection} />}
       </div>

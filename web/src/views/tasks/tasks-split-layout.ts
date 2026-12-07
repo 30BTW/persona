@@ -193,6 +193,7 @@ export function useTasksSplitWidth({
 
   return {
     width: pane.width,
+    wanted: pane.wanted,
     min,
     max,
     setWidth: rawSetWidth,

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { t } from "../../i18n";
 import type { MarkdownAnchor } from "../../lib/comments";
-import { FILES_TREE_WIDTH_KEY, TREE_PANE_DEFAULT, TREE_PANE_MAX, TREE_PANE_MIN, TREE_PANE_VIEWER_MIN } from "../../lib/layout";
+import { FILE_VIEWER_MIN, FILES_TREE_WIDTH_KEY, TREE_PANE_DEFAULT, TREE_PANE_MAX, TREE_PANE_MIN } from "../../lib/layout";
 import { entryPayload, ENTRY_DRAG_TYPE } from "../../lib/entry-drag";
 import { aheadBehind, dirName, fileName, gitMark, isImagePath, joinPath, type FsEntry, type FsListing, type GitStatus } from "../../lib/files";
 import { revealDirs } from "../../lib/files-tree";
@@ -155,7 +155,17 @@ export function FilesPanel({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const compact = narrow || (panelWidth !== null && panelWidth < TREE_PANE_DEFAULT + TREE_PANE_VIEWER_MIN);
+  const treePane = useResizableTreeWidth({
+    storageKey: FILES_TREE_WIDTH_KEY,
+    defaultWidth: TREE_PANE_DEFAULT,
+    minWidth: TREE_PANE_MIN,
+    maxWidth: TREE_PANE_MAX,
+    minViewerWidth: FILE_VIEWER_MIN,
+    containerRef: splitContainerRef,
+  });
+  // The tree sits beside a file only with room for it at its chosen width and the viewer at FILE_VIEWER_MIN (#25415);
+  // without, the panel is a narrow one: the tree folds away while a file is open and lays over it when asked for.
+  const compact = narrow || (panelWidth !== null && panelWidth < treePane.wanted + FILE_VIEWER_MIN);
   // where it is, kept when the page leaves the session so coming back opens it here again (#5150)
   useEffect(() => notePlace({ mid, sid, cwd }, { path: dir === cwd ? undefined : dir, file: open.at(-1)?.path }), [mid, sid, cwd, dir, open]);
   const newMenu = useMenu();
@@ -324,15 +334,6 @@ export function FilesPanel({
   const overlayTree = Boolean(showWorkbenchTree && compact);
   const showBrowserPane = !viewing || showWorkbenchTree;
   const treePaneId = useId();
-  const treePane = useResizableTreeWidth({
-    storageKey: FILES_TREE_WIDTH_KEY,
-    defaultWidth: TREE_PANE_DEFAULT,
-    minWidth: TREE_PANE_MIN,
-    maxWidth: TREE_PANE_MAX,
-    minViewerWidth: TREE_PANE_VIEWER_MIN,
-    containerRef: splitContainerRef,
-    observeKey: splitWorkbench,
-  });
   // where an upload goes when no folder row is meant: the folder shown (the tree's root)
   const here_dir = writable ? dir : "";
   const finding = query.trim() !== "";

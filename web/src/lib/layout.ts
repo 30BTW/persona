@@ -188,5 +188,8 @@ export const TREE_PANE_DEFAULT = 240;
 export const TREE_PANE_MIN = 160;
 export const TREE_PANE_MAX = 420;
 export const TREE_PANE_VIEWER_MIN = 200;
+/** The narrowest the Files panel's file viewer is drawn beside its tree (#25415): with no room for the tree at its chosen
+ *  width and this, the tree folds away while a file is open and lays over it when asked for. */
+export const FILE_VIEWER_MIN = 360;
 export const FILES_TREE_WIDTH_KEY = "persona.filesTreeWidth";
 export const CHANGES_TREE_WIDTH_KEY = "persona.changesTreeWidth";
