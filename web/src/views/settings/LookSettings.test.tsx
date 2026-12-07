@@ -23,7 +23,6 @@ import { choosePersona, refreshPersonas } from "../assistant/Persona";
 import { AgentIconStyleRows, ConversationTopicsBarRow, FontRows, NavRailSideRow, SurfaceStyleRow, ThemeColorPicker, ToneRow, TurnLoadingStyleRows } from "./LookSettings";
 import { setAgentEngineBadgeShown, setAgentIconBackdrop } from "../../lib/agent-avatar-style";
 import { setTurnLoadingIcon, setTurnLoadingSurface } from "../../lib/turn-loading-style";
-import { conversationTopicsBarShown, setConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
 import { NAV_RAIL_SIDE_KEY, navRailSide, setNavRailSide } from "../../lib/nav-rail-side";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -417,10 +416,10 @@ describe("Turn loading indicator and capsule controls", () => {
 describe("Top conversation topics bar setting", () => {
   let host: HTMLDivElement;
   let root: Root;
+  const storageKey = "persona.conversation-topics-bar";
 
   beforeEach(async () => {
     localStorage.clear();
-    setConversationTopicsBarShown(true);
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -431,38 +430,33 @@ describe("Top conversation topics bar setting", () => {
     act(() => root.unmount());
     host.remove();
     localStorage.clear();
-    setConversationTopicsBarShown(true);
   });
 
-  it("defaults to on, persists browser-local toggle changes, and syncs across tabs", async () => {
+  it("defaults to off, persists an opt-in, and syncs across tabs", async () => {
     const sw = host.querySelector<HTMLButtonElement>('[data-settings-row="conversation-topics-bar"] [role="switch"]')!;
     expect(sw).not.toBeNull();
-    expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(conversationTopicsBarShown()).toBe(true);
-    expect(localStorage.getItem("persona.conversation-topics-bar")).toBeNull();
-
-    await act(async () => sw.click());
     expect(sw.getAttribute("aria-checked")).toBe("false");
-    expect(conversationTopicsBarShown()).toBe(false);
-    expect(localStorage.getItem("persona.conversation-topics-bar")).toBe("false");
+    expect(localStorage.getItem(storageKey)).toBeNull();
 
     await act(async () => sw.click());
     expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(conversationTopicsBarShown()).toBe(true);
-    expect(localStorage.getItem("persona.conversation-topics-bar")).toBeNull();
+    expect(localStorage.getItem(storageKey)).toBe("true");
 
-    // Cross-tab storage sync
-    localStorage.setItem("persona.conversation-topics-bar", "false");
-    await act(async () => {
-      dispatchEvent(new StorageEvent("storage", { key: "persona.conversation-topics-bar" }));
-    });
+    await act(async () => sw.click());
     expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(localStorage.getItem(storageKey)).toBeNull();
 
-    localStorage.setItem("persona.conversation-topics-bar", "true");
+    localStorage.setItem(storageKey, "true");
     await act(async () => {
-      dispatchEvent(new StorageEvent("storage", { key: "persona.conversation-topics-bar" }));
+      dispatchEvent(new StorageEvent("storage", { key: storageKey, newValue: "true" }));
     });
     expect(sw.getAttribute("aria-checked")).toBe("true");
+
+    localStorage.removeItem(storageKey);
+    await act(async () => {
+      dispatchEvent(new StorageEvent("storage", { key: storageKey, oldValue: "true" }));
+    });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
   });
 });
 
