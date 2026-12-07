@@ -398,9 +398,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		} else {
 			t.Resolved = preview.Resolved
 		}
-		if notice := models.FormatLaunchNotices(resolved, s.lang(ctx)); notice != "" {
+		t.noteWhy(models.FormatLaunchNotices(resolved, s.lang(ctx)))
+		if resolved.SwappedLauncher() {
 			t.Launcher, t.Model, t.Effort = cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.EffectiveModel(), resolved.Effort
-			t.noteWhy(notice)
 		}
 		resolvedLauncher, configuredMode := cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.ConfiguredLegacyMode()
 		// Evaluate continuation blockers and provider-switch handoff guards after healthyPlace and fitPlanTask have
