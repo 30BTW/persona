@@ -45,6 +45,7 @@ import (
 	"github.com/nwverse/persona/server/internal/managerupdate"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordinghost"
 	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -517,7 +518,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			return svc.models().WebBundleReviewCatalog(ctx, devs).Select(selection)
 		},
 		// A meeting's audio socket (assistantwire.SocketRoutes): svc is made below, before the extensions run.
-		AssistantSocket: func(w http.ResponseWriter, r *http.Request) { svc.ServeSocket(w, r) },
+		AssistantSocket:  func(w http.ResponseWriter, r *http.Request) { svc.ServeSocket(w, r) },
+		RecordingCapture: func() recordinghost.Capture { return svc.RecordingCapture() },
 		TranscriptionChanged: func() {
 			if svc != nil {
 				svc.transcriptionReadinessChanged()
