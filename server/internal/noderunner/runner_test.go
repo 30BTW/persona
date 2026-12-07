@@ -80,6 +80,12 @@ func startHost(t *testing.T, orphan time.Duration) (runnerproto.Metadata, <-chan
 // startHostCommand is startHost with command as the hosted child.
 func startHostCommand(t *testing.T, orphan time.Duration, command []string) (runnerproto.Metadata, <-chan error, context.CancelFunc) {
 	t.Helper()
+	return startHostOptions(t, Options{command: command, orphanTimeout: orphan})
+}
+
+// startHostOptions runs a host with o in a directory of its own, as conversation "test".
+func startHostOptions(t *testing.T, o Options) (runnerproto.Metadata, <-chan error, context.CancelFunc) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "nr-")
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +96,8 @@ func startHostCommand(t *testing.T, orphan time.Duration, command []string) (run
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, Options{dataDir: dir, conv: "test", command: command, orphanTimeout: orphan})
+		o.dataDir, o.conv = dir, "test"
+		done <- Run(ctx, o)
 	}()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()

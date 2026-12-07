@@ -2,6 +2,7 @@ package noderunner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,7 @@ type Options struct {
 	ready                        func(runnerproto.Metadata) error
 	cache                        cacheCapability // nil: the hosted runtime keeps no cache
 	cachePolicy                  *assistantwire.CacheKeepalive
+	inputGrace                   time.Duration // 0: inputLostGrace
 }
 
 // cacheCapability is a conversation's prompt-cache proxy, an optional capability of a hosted runtime: the host keeps
@@ -76,7 +78,11 @@ type host struct {
 	firstControl chan struct{}
 	attachOnce   sync.Once
 	childExited  bool
+	inputGrace   time.Duration
 }
+
+// inputLostGrace is how long an input the child could not take waits for the child's end before it is reported.
+const inputLostGrace = 5 * time.Second
 
 func (h *host) requestStop() { h.stopOnce.Do(func() { close(h.stop) }) }
 
@@ -154,7 +160,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer os.RemoveAll(j.dir)
-	h := &host{meta: runnerproto.Metadata{Conv: o.conv, PID: os.Getpid(), StartTime: id.Start, RunnerProtocol: runnerproto.Protocol, BinaryVersion: o.binaryVersion, Socket: socket, Runtime: o.runtime}, journal: j, cache: o.cache, cachePolicy: o.cachePolicy, cacheTripped: make(chan struct{}), stop: make(chan struct{}), firstControl: make(chan struct{}), detached: time.Now()}
+	h := &host{meta: runnerproto.Metadata{Conv: o.conv, PID: os.Getpid(), StartTime: id.Start, RunnerProtocol: runnerproto.Protocol, BinaryVersion: o.binaryVersion, Socket: socket, Runtime: o.runtime}, journal: j, cache: o.cache, cachePolicy: o.cachePolicy, cacheTripped: make(chan struct{}), stop: make(chan struct{}), firstControl: make(chan struct{}), detached: time.Now(), inputGrace: cmp.Or(o.inputGrace, inputLostGrace)}
 	if h.cache != nil {
 		h.cache.SetTripHandler(func() {
 			h.tripOnce.Do(func() { close(h.cacheTripped) })
@@ -470,6 +476,10 @@ func (h *host) serve(c net.Conn) {
 					}
 				}
 				h.inputMu.Unlock()
+				if err != nil {
+					go h.reportLostInput(err, send)
+					err = nil
+				}
 			case runnerproto.RequestHeartbeat:
 				err = send(runnerproto.Event{Type: runnerproto.EventHeartbeat})
 			case runnerproto.RequestIdle:
@@ -629,6 +639,18 @@ func (h *host) retireEmptyCache() {
 	if exited && h.cache != nil && h.cache.Discarded() {
 		h.requestStop()
 	}
+}
+
+// reportLostInput reports an input the child could not take (err), unless the child ends within the grace. A child
+// that exits closes its stdin first, so the input written right after fails; its exit event, sent after everything it
+// wrote, says more than this error. Sent at once, the error could overtake that output, and the node stops reading at
+// the first error: a CLI that exited at start lost the lines saying why (#25596). A child that closed its stdin and
+// lives on is still reported.
+func (h *host) reportLostInput(err error, send func(runnerproto.Event) error) {
+	if h.journal.waitEnded(h.inputGrace) {
+		return
+	}
+	_ = send(runnerproto.Event{Type: runnerproto.EventError, Message: err.Error()})
 }
 
 func (h *host) childComplete() bool {
