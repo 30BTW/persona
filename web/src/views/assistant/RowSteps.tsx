@@ -1,15 +1,17 @@
 // What an In progress row opens onto (#24551, replacing #18327's Overview / Details switch): its subtasks or its Agent's
 // checklist as steps, the Agent's own words the folded row leaves out (the original), and the link to the task.
 // ProgressTaskRow (TaskRows.tsx) draws it under an opened row, in the trays' lazy chunk.
-import { useId } from "react";
+import { useId, useState } from "react";
 import { t } from "../../i18n";
 import type { OverviewStep, RowSteps } from "../../lib/assistant-overview";
 import { openTask } from "../../lib/handoff";
 import { stateName } from "../../lib/state-labels";
 import type { PlanStep } from "../../lib/types";
 import { Button, cx, Pill } from "../../ui/atoms";
+import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
+import { useClamped } from "../../ui/use-clamped";
 
 function StepRow({ step }: { step: OverviewStep }) {
   const done = step.state === "done";
@@ -106,6 +108,40 @@ function PlanStepRow({ step, index }: { step: PlanStep; index: number }) {
   );
 }
 
+/** The Agent's own words the folded row leaves out (#24758, #25011): wrapped cleanly up to three lines, with the
+ *  shared Show full text / Show less disclosure under it whenever the clamp still cuts them. */
+function RowOriginal({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const textId = useId();
+  const clamp = useClamped<HTMLSpanElement>(expanded, "y", text);
+  return (
+    <div className="flex min-w-0 flex-col py-1">
+      <p data-row-original className="flex min-w-0 items-start gap-1.5 text-xs leading-snug">
+        <span className="shrink-0 text-ink-3">{t("ui-disclosure.raw")}</span>
+        <span
+          id={textId}
+          ref={clamp.ref}
+          data-row-original-text={expanded ? "open" : ""}
+          className={cx("min-w-0 flex-1 whitespace-pre-wrap select-text [overflow-wrap:anywhere] text-ink-2", !expanded && "line-clamp-3")}
+          title={expanded ? undefined : text}
+        >
+          {text}
+        </span>
+      </p>
+      {(clamp.cut || expanded) && (
+        <DisclosureButton
+          kind="full"
+          open={expanded}
+          onToggle={() => setExpanded((v) => !v)}
+          controls={textId}
+          data-row-original-toggle=""
+          className="mt-1 -ml-3 self-start"
+        />
+      )}
+    </div>
+  );
+}
+
 /** The opened row's body, under its title's column: the steps, then the Agent's own words the folded row leaves out
  *  (Q4: until the hub sends a line in the owner's language, they are shown only here, marked as the original), then
  *  Open task as a quiet button. */
@@ -117,12 +153,7 @@ export function RowStepsBody({ todoId, steps, original }: { todoId: string; step
     <div data-row-steps={todoId} data-row-steps-source={steps.steps.length ? "children" : planItems?.length ? "plan" : "none"} className="flex min-w-0 flex-col pb-2 pl-10 pr-3">
       {steps.steps.map((step) => <StepRow key={step.todoId} step={step} />)}
       {planItems?.map((step, index) => <PlanStepRow key={`${index}:${step.text}`} step={step} index={index} />)}
-      {shownOriginal && (
-        <p data-row-original className="flex min-w-0 items-baseline gap-1.5 py-1 text-xs">
-          <span className="shrink-0 text-ink-3">{t("ui-disclosure.raw")}</span>
-          <span className="min-w-0 truncate text-ink-2" title={shownOriginal}>{shownOriginal}</span>
-        </p>
-      )}
+      {shownOriginal && <RowOriginal key={`${todoId}\0${shownOriginal}`} text={shownOriginal} />}
       <div className="-ml-3 flex flex-wrap items-center gap-1 pt-1">
         <Button tone="quiet" size="sm" className="touch-hit" data-row-open-task={todoId} onClick={() => openTask(todoId)}>
           {t("assistant-tasks.open_task")}

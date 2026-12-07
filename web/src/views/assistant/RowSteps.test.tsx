@@ -404,6 +404,113 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     expect(host.querySelector("[data-row-steps=older-hub] [data-row-original]")?.textContent).toContain("Update the help docs");
   });
 
+  // #25011: the opened row lets the Agent's original words wrap (clamped to three lines with Show full text / Show less
+  // when still cut) instead of truncating to one line behind a hover tooltip.
+  it("wraps long original words in the opened row and unfolds them without hover (#25011)", async () => {
+    const at = new Date().toISOString();
+    const longOriginal = "Run the full verification pipeline across workspace packages, compare the generated snapshots against the release baseline, and collect the failing diff summaries for review without stopping on the first mismatch";
+    const shortOriginal = "Check final status";
+    const task = makeTodo({
+      id: "long-orig",
+      title: "Run release verification",
+      created_at: at,
+      updated_at: at,
+      agents: [{ machine_id: "m1", session_id: "s-long", linked_at: at }],
+    });
+    await serveTodos([task]);
+    upsertSession(makeSession({
+      machine_id: "m1",
+      session_id: "s-long",
+      updated_at: at,
+      activity_summary: "Running a command",
+      activity_original: longOriginal,
+      plan: { done: 2, total: 5, current: "Different checklist step" },
+    }));
+
+    // 1. Fits within the clamp: wraps (no single-line truncate), keeps line-clamp-3, and draws no Show full text button.
+    await renderRunningTray(trayEntries([taskRow(task)]));
+    const taskBtn = row("long-orig")!;
+    expect(taskBtn.textContent).not.toContain(longOriginal);
+    act(() => taskBtn.click());
+    const originalText = host.querySelector<HTMLElement>("[data-row-steps=long-orig] [data-row-original-text]")!;
+    expect(originalText).not.toBeNull();
+    expect(originalText.textContent).toBe(longOriginal);
+    expect(originalText.className).not.toContain("truncate");
+    expect(originalText.className).toContain("line-clamp-3");
+    expect(originalText.className).toContain("[overflow-wrap:anywhere]");
+    expect(host.querySelector("[data-row-steps=long-orig] [data-row-original-toggle]")).toBeNull();
+
+    // 2. Cut by the three-line clamp: Show full text unfolds all lines, Show less folds back, and a shorter update clears the toggle.
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    let cutOriginal = true;
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.hasAttribute("data-row-original-text") && cutOriginal ? 120 : 48;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return 48;
+      },
+    });
+    try {
+      // Remount the tray fresh under the clamped height measurements so RowOriginal measures on initial open.
+      await act(async () => { root.render(null); });
+      await renderRunningTray(trayEntries([taskRow(task)]));
+      act(() => row("long-orig")!.click());
+
+      const clampedText = host.querySelector<HTMLElement>("[data-row-steps=long-orig] [data-row-original-text]")!;
+      const toggle = host.querySelector<HTMLButtonElement>("[data-row-steps=long-orig] [data-row-original-toggle]")!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle.getAttribute("aria-controls")).toBe(clampedText.id);
+      expect(toggle.textContent).toBe(t("ui-disclosure.full_text"));
+      expect(clampedText.className).toContain("line-clamp-3");
+      expect(clampedText.getAttribute("title")).toBe(longOriginal);
+      expect(host.querySelector("[data-row-steps=long-orig] [data-row-original]")?.textContent)
+        .toBe(`${t("ui-disclosure.raw")}${longOriginal}`);
+
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.textContent).toBe(t("ui-disclosure.show_less"));
+      expect(clampedText.className).not.toContain("line-clamp-3");
+      expect(clampedText.getAttribute("data-row-original-text")).toBe("open");
+      expect(clampedText.getAttribute("title")).toBeNull();
+
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle.textContent).toBe(t("ui-disclosure.full_text"));
+      expect(clampedText.className).toContain("line-clamp-3");
+
+      // Expand again, then move the Agent onto a shorter activity: stale open state resets and the toggle disappears.
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      cutOriginal = false;
+      await act(async () => {
+        upsertSession(makeSession({
+          machine_id: "m1",
+          session_id: "s-long",
+          updated_at: at,
+          activity_summary: "Running a command",
+          activity_original: shortOriginal,
+          plan: { done: 3, total: 5, current: "Different checklist step" },
+        }));
+      });
+      const updatedText = host.querySelector<HTMLElement>("[data-row-steps=long-orig] [data-row-original-text]")!;
+      expect(updatedText.textContent).toBe(shortOriginal);
+      expect(updatedText.className).toContain("line-clamp-3");
+      expect(host.querySelector("[data-row-steps=long-orig] [data-row-original-toggle]")).toBeNull();
+    } finally {
+      if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+      else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
+  });
+
   it("keeps every word it uses in en, ja and zh-Hans", () => {
     const requiredKeys = [
       "all_tasks",
