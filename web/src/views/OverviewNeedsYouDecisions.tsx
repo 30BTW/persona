@@ -6,6 +6,7 @@ import { errorText } from "../lib/api";
 import { conversationTitle } from "../lib/conversations";
 import { useCachedDirectionNames } from "../lib/direction-names";
 import { acceptBrief } from "../lib/accept-brief";
+import { recordedRefusal } from "../lib/answer-taken";
 import { linkedDecisionEvidence } from "../lib/home-needs-you";
 import { defaultManager } from "../lib/manager-choice";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
@@ -78,7 +79,8 @@ function OverviewDecisionRow({ todo, interactions }: { todo: Todo; interactions:
       setAnswered(res === "handled" ? t("assistant-brief.handled") : res === "recorded" ? t("assistant-brief.recorded_not_delivered") : res === "pending" ? t("assistant-brief.recorded_pending_delivery") : t("assistant-decisionrow.chosen", { option }));
       if (res === "handled") void refreshTodos();
     } catch (e) {
-      toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
+      if (recordedRefusal(e)) toast(t("assistant-brief.recorded_refused")); // kept; choosing again sends it (#25289)
+      else toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
     } finally {
       setSending(null);
     }

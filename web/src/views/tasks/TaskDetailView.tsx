@@ -10,6 +10,7 @@ import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { TaskDetailSlot } from "../../core/TasksSlots";
 import { formatDate, t } from "../../i18n";
 import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
+import { answerTaken, recordedRefusal } from "../../lib/answer-taken";
 import { ago, safeWebURL } from "../../lib/format";
 import { openFromPage } from "../../lib/handoff";
 import { lazyPage } from "../../lib/lazy-page";
@@ -913,6 +914,9 @@ export function TaskDetailView({
           toast(t("tasks-core.ask_stale"), "ok");
           reload();
           onMutated?.();
+        } else if (recordedRefusal(err)) { // kept, refused before anything was typed: answering again sends it (#25289)
+          toast(t("assistant-brief.recorded_refused"));
+          reload();
         } else {
           toast(t("tasks-core.action_failed", { error: errorText(err) }), "error");
         }
@@ -994,15 +998,21 @@ export function TaskDetailView({
   const takeKind = visibleAsk ? askTake(visibleAsk) : undefined;
   const decisionAskId = visibleAsk?.asked_at ? `todo:decision@${visibleAsk.asked_at}` : undefined;
 
+  // What an answer the hub took says (#25289): on its way while recorded and not yet with the Agent, recorded for the
+  // supervisor when no Agent could take it, answered once the Agent has it.
+  const answeredToast = (delivered: string | undefined) => {
+    const taken = answerTaken(delivered);
+    if (taken === "pending") toast(t("assistant-brief.recorded_pending_delivery"));
+    else toast(t(taken === "recorded" ? "assistant-brief.recorded_not_delivered" : "tasks-core.ask_answered"), "ok");
+  };
+
   const answerAskOption = (option: string) => {
     if (!task || !ask || !canWrite) return;
     void runAction(`opt:${option}`, async () => {
-      if (decisionAskId && ask.outcome === "decide") {
-        await answerTaskAsk(task.id, decisionAskId, { option }, targetManager);
-      } else {
-        await acceptTask(task.id, { asked_at: ask.asked_at, option }, targetManager);
-      }
-      toast(t("tasks-core.ask_answered"), "ok");
+      const res = decisionAskId && ask.outcome === "decide"
+        ? await answerTaskAsk(task.id, decisionAskId, { option }, targetManager)
+        : await acceptTask(task.id, { asked_at: ask.asked_at, option }, targetManager);
+      answeredToast(res?.delivered);
       onMutated?.();
       reload();
     });
@@ -1011,12 +1021,10 @@ export function TaskDetailView({
   const answerAskResponse = (response: AskResponse) => {
     if (!task || !ask || !canWrite) return;
     void runAction(`resp:${response}`, async () => {
-      if (decisionAskId && ask.outcome === "decide") {
-        await answerTaskAsk(task.id, decisionAskId, { response }, targetManager);
-      } else {
-        await acceptTask(task.id, { asked_at: ask.asked_at, response }, targetManager);
-      }
-      toast(t("tasks-core.ask_answered"), "ok");
+      const res = decisionAskId && ask.outcome === "decide"
+        ? await answerTaskAsk(task.id, decisionAskId, { response }, targetManager)
+        : await acceptTask(task.id, { asked_at: ask.asked_at, response }, targetManager);
+      answeredToast(res?.delivered);
       onMutated?.();
       reload();
     });
@@ -1027,9 +1035,9 @@ export function TaskDetailView({
     const text = askReplyText.trim();
     if (!text) return;
     void runAction("ask-text", async () => {
-      await answerTaskAsk(task.id, decisionAskId, { text }, targetManager);
+      const res = await answerTaskAsk(task.id, decisionAskId, { text }, targetManager);
       setAskReplyText("");
-      toast(t("tasks-core.ask_answered"), "ok");
+      answeredToast(res?.delivered);
       onMutated?.();
       reload();
     });

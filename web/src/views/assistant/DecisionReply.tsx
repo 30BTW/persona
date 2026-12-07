@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, credentialOwner, enc, errorText, isTransient } from "../../lib/api";
 import { reconcileTodoAnswerRow } from "../../lib/accept-brief";
-import { sendRouted } from "../../lib/feed";
+import { answerTaken, recordedRefusal } from "../../lib/answer-taken";
+import { sendRoutedAnswer } from "../../lib/feed";
 import { useComposition } from "../../lib/ime";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { apiOp } from "../../lib/ops";
@@ -74,6 +75,13 @@ export function decisionReplyTarget(
   const askedAt = ask.asked_at?.trim();
   if (supportsTodoAsks && askedAt) return { askId: `todo:decision@${askedAt}` };
   return undefined;
+}
+
+/** What the reply says of an answer the hub took (#25289): on its way while recorded and not yet with the Agent, recorded
+ *  for the supervisor when no Agent could take it, else recorded as the Agent's. */
+function answerReceipt(taken: "accepted" | "recorded" | "pending"): string {
+  if (taken === "pending") return t("assistant-brief.recorded_pending_delivery");
+  return t(taken === "recorded" ? "assistant-brief.recorded_not_delivered" : "assistant-decisionrow.answer_recorded");
 }
 
 /** The inline custom-instruction composer shared by a decision row and the to-do's own card. */
@@ -235,20 +243,22 @@ export function DecisionReply({
         if (!isCurrent()) return;
         settled = true;
         if (ownedLock.current?.seq === runSeq) ownedLock.current.settled = true;
-        setReceipt(t(result.delivered === "none" ? "assistant-brief.recorded_not_delivered" : "assistant-decisionrow.answer_recorded"));
+        setReceipt(answerReceipt(answerTaken(result.delivered)));
         onAnsweredRef.current?.();
         void refreshTodos();
       } else {
-        await sendRouted(target.conversation, text, { todoId: todo.id, askedAt: ask.asked_at, manager: todo.manager });
+        const delivered = await sendRoutedAnswer(target.conversation, text, { todoId: todo.id, askedAt: ask.asked_at, manager: todo.manager });
         if (!isCurrent()) return;
         settled = true;
         if (ownedLock.current?.seq === runSeq) ownedLock.current.settled = true;
-        setReceipt(t("assistant-decisionrow.answer_recorded"));
+        setReceipt(answerReceipt(answerTaken(delivered)));
         onAnsweredRef.current?.();
       }
     } catch (e) {
       if (!isCurrent()) return;
-      if (e instanceof ApiError && (e.code === "ask_stale" || e.status === 409 && (!e.code || e.code === "conflict"))) {
+      if (recordedRefusal(e)) { // kept, refused before anything was typed: not a failed answer; sending again resends it
+        setError(t("assistant-brief.recorded_refused"));
+      } else if (e instanceof ApiError && (e.code === "ask_stale" || e.status === 409 && (!e.code || e.code === "conflict"))) {
         settled = true;
         if (ownedLock.current?.seq === runSeq) ownedLock.current.settled = true;
         const row = e.body?.todo as Todo | undefined;

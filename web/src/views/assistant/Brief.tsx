@@ -18,6 +18,7 @@ import { timeNs } from "../../lib/times";
 import { briefBody } from "../../lib/brief-rows";
 import { acceptBrief, failedLine, feedItemManager, type BriefBody, type BriefRow, type FeedItem } from "../../lib/feed";
 import { handledLater } from "../../lib/feed-actions";
+import { recordedRefusal } from "../../lib/answer-taken";
 import { safeWebURL, shortDuration } from "../../lib/format";
 import { t } from "../../i18n";
 import { CardBlock, CardHead, CardOption, CardQuestion } from "../../ui/CardHead";
@@ -135,7 +136,9 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
         admitted.current = false;
         onBusyChange?.(false);
         setState("idle");
-        toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
+        // kept, refused before anything was typed: not a failed answer; Accept again sends it (#25289)
+        if (recordedRefusal(e)) toast(t("assistant-brief.recorded_refused"));
+        else toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
       },
     );
   };

@@ -1,4 +1,5 @@
 import { api, ApiError, enc, isNetworkFailure } from "./api";
+import { answerTaken } from "./answer-taken";
 import { sameManager, stampedHeaders } from "./manager-choice";
 import { putTodo, refreshTodos } from "./store";
 import type { Todo } from "./todos";
@@ -69,8 +70,7 @@ export async function acceptBrief(todoId: string, askedAt: string, answer?: AskA
   try {
     const res = await postAccept(todoId, askedAt, answer, manager);
     void refreshTodos();
-    if (res.delivered === "pending") return "pending";
-    return res.delivered === "none" ? "recorded" : "accepted";
+    return answerTaken(res.delivered);
   } catch (e) {
     if (staleRound(e)) {
       reconcileTodoAnswerRow(e.body?.todo, todoId, manager);

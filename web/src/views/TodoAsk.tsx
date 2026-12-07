@@ -10,6 +10,7 @@ import { lazy, Suspense, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { errorText } from "../lib/api";
 import { acceptBrief } from "../lib/feed";
+import { recordedRefusal } from "../lib/answer-taken";
 import { stateName } from "../lib/state-labels";
 import { hubHas, refreshTodos, useStore } from "../lib/store";
 import { askOptions, askTake, askTone, openAsk, type AskTake, type Todo, type TodoAsk } from "../lib/todos";
@@ -29,7 +30,7 @@ export interface TodoAskControls {
   onOpenConversation?: (todo: Todo, ask: TodoAsk) => void;
   onRefresh?: () => void | Promise<void>;
   /** `resend`: on a failure, the action that answers the same round again (#17431). */
-  onNotice?: (message: string, tone: "ok" | "error", resend?: ToastAction) => void;
+  onNotice?: (message: string, tone: "ok" | "error" | "info", resend?: ToastAction) => void;
   /** Called once this round is answered or already handled so surrounding banners (e.g. HeldForBriefing) collapse immediately. */
   onAnswered?: (askedAt: string) => void;
 }
@@ -118,8 +119,10 @@ export function useTakeAsk(
       if (onRefresh !== refreshTodos || onAccept !== acceptBrief || res === "handled") void refresh();
     } catch (e) {
       setState({ round, taking: "idle" });
-      // the choice stays: the button works again, and the failure offers to send this round once more
-      failed(e, { label: t("todos.ask_resend"), run: () => void resend(round) });
+      // the choice stays: the button works again, and the failure offers to send this round once more; a refusal the
+      // hub kept the answer through is said as that, not as a failure (#25289)
+      if (recordedRefusal(e)) onNotice(t("assistant-brief.recorded_refused"), "info", { label: t("todos.ask_resend"), run: () => void resend(round) });
+      else failed(e, { label: t("todos.ask_resend"), run: () => void resend(round) });
     } finally {
       running.current = false;
     }

@@ -42,6 +42,7 @@
   "setup_open": "設定を開く",
   "supervision_deferred": "ブリーフィングに回した進捗確認",
   "recorded_pending_delivery": "選択を記録しました。Agent へ引き渡しています…",
+  "recorded_refused": "選択は記録しましたが、Agent に届きませんでした。もう一度選ぶと送り直します",
   "sec_accept": "確認待ち",
   "sec_later": "後でよいもの",
   "sec_progress": "進行中"}

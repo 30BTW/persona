@@ -42,6 +42,7 @@
   "setup_open": "Open settings",
   "supervision_deferred": "Follow-ups saved for briefing",
   "recorded_pending_delivery": "Choice recorded. Delivering it to the Agent…",
+  "recorded_refused": "Choice recorded, but it didn't reach the Agent. Choose again to send it",
   "sec_accept": "To verify",
   "sec_later": "Can wait",
   "sec_progress": "In progress"}

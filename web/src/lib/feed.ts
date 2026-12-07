@@ -1030,17 +1030,23 @@ export function setRoute(conversation: string, todoId: string | null, askedAt?: 
 
 /** Sends text straight to a task. A decision card supplies its own route and leaves the conversation's draft alone. */
 export async function sendRouted(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string; verification?: boolean }): Promise<boolean> {
+  return (await sendRoutedAnswer(conversation, text, decision)) !== undefined;
+}
+
+/** sendRouted, saying what came of it: undefined when nothing was sent, else the route's `delivered` ("" when it says
+ *  none: the Agent took it). An answer to a decision the hub recorded before its Agent has it says "pending" (#25289). */
+export async function sendRoutedAnswer(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string; verification?: boolean }): Promise<string | undefined> {
   const route = decision ?? st.routes[conversation];
   const todoId = routeTodoId(route);
-  if (!todoId) return false;
+  if (!todoId) return undefined;
   // A failed send keeps the route for the retry, so a task gone elsewhere (its chip no longer drawn) must not hold it.
   const { todos, todosLoaded } = getState();
   if (!decision && todosLoaded && !todos.some((t) => t.id === todoId)) {
     setRoute(conversation, null);
-    return false;
+    return undefined;
   }
   const askedAt = typeof route === "object" ? route.askedAt : undefined;
-  const res = await api<{ item: FeedItem }>(`/assistant/conversations/${enc(conversation)}/route`, {
+  const res = await api<{ item: FeedItem; delivered?: string }>(`/assistant/conversations/${enc(conversation)}/route`, {
     method: "POST",
     json: { todo_id: todoId, text, ...(askedAt ? { asked_at: askedAt } : {}), ...(decision?.verification ? { verification: true } : {}) },
     headers: stampedHeaders(decision?.manager),
@@ -1048,7 +1054,7 @@ export async function sendRouted(conversation: string, text: string, decision?: 
   if (!decision && st.routes[conversation] === route) setRoute(conversation, null);
   if (res.item?.id) received([res.item]);
   if (askedAt) void refreshTodos();
-  return true;
+  return res.delivered ?? "";
 }
 
 export function feedItemManager(card: FeedItem): string | undefined {
