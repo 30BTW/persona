@@ -11,11 +11,12 @@ import (
 type toolsListedKey struct{}
 
 type toolSnapshot struct {
-	Tools     []map[string]any
-	WorkGuide map[string]bool
-	Revision  string
-	Session   string
-	OpIDDedup bool
+	Tools        []map[string]any
+	WorkGuide    map[string]bool
+	Revision     string
+	Session      string
+	OpIDDedup    bool
+	ToolLanguage string
 	// Fold is the ST2 in-process discovery snapshot when the upstream reply engaged folding. Tools stays the
 	// advertised list (core + meta-tools); Fold.entries holds every permitted folded tool for persona_tools_search
 	// and the call validation. It is intentionally excluded from fingerprint: a change inside the folded set must not
@@ -23,14 +24,19 @@ type toolSnapshot struct {
 	Fold *foldState
 }
 
-// Ignore ordering, but not schema/description changes of the ADVERTISED list. In folding mode Tools is exactly the
-// stable core-plus-meta advertisement, so only a core/meta change (a real permission or role change) notifies
-// tools/list_changed; the folded search snapshot changing alone stays silent. A task update that did not change this
-// Agent's advertised tools must not refresh the client's model context.
-func (s toolSnapshot) fingerprint() string {
+// fingerprint compares advertised names, schemas, and loading marks independently of list order. Prose is compared
+// on an explicit locale change, or when a legacy peer leaves the locale unknown.
+func (s toolSnapshot) fingerprint(includeDescription bool) string {
 	items := make([]string, 0, len(s.Tools))
 	for _, tool := range s.Tools {
-		b, _ := json.Marshal(tool)
+		definition := map[string]any{"name": tool["name"], "inputSchema": tool["inputSchema"]}
+		if meta, ok := tool["_meta"].(map[string]any); ok && meta["anthropic/alwaysLoad"] == true {
+			definition["alwaysLoad"] = true
+		}
+		if includeDescription {
+			definition["description"] = tool["description"]
+		}
+		b, _ := json.Marshal(definition)
 		items = append(items, string(b))
 	}
 	slices.Sort(items)
@@ -65,7 +71,8 @@ func watchTools(ctx context.Context, snapshot toolSnapshot, send func(notificati
 		if onUpdate != nil {
 			onUpdate(next)
 		}
-		if next.fingerprint() != snapshot.fingerprint() {
+		includeDescription := next.ToolLanguage == "" || next.ToolLanguage != snapshot.ToolLanguage
+		if next.fingerprint(includeDescription) != snapshot.fingerprint(includeDescription) {
 			send(notification{JSONRPC: "2.0", Method: "notifications/tools/list_changed", Params: map[string]any{}})
 		}
 		snapshot, backoff = next, time.Second

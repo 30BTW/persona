@@ -68,14 +68,15 @@ func (s *Service) sessionMCPToolsSince(ctx context.Context, machine, session str
 	if decision.Mode == assistantwire.ToolVisibilityFailClosed {
 		return s.mcpVisibilityDiscoveryFailure(ctx, decision)
 	}
-	tools, err := s.sessionMCPToolsVisible(ctx, machine, session, assistant, guest, decision)
+	language := s.toolLanguage(ctx)
+	tools, err := s.sessionMCPToolsVisible(ctx, machine, session, assistant, guest, decision, language)
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
 	if tools == nil {
 		tools = []proto.Tool{}
 	}
-	out := map[string]any{"tools": tools, "revision": s.mcpVisibilityCursor(ctx, machine, session, assistant, base, decision)}
+	out := map[string]any{"tools": tools, "revision": s.mcpVisibilityCursor(ctx, machine, session, assistant, base, decision), "tool_language": language}
 	if session != "" || decision.Mode != assistantwire.ToolVisibilityOpen {
 		out["tool_visibility"] = decision
 	}

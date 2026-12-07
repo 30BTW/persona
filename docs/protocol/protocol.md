@@ -3197,6 +3197,9 @@ the pure decision library `server/internal/toolfold` and the manager-side decisi
 `tools/list` and `tools/call` output is unchanged in ST1 (the protocol meta-tools arrive in ST2).
 
 The `mcp.tools` reply (`assistantwire.MCPToolsReply`) gains an optional `folding` boolean (`json:"folding,omitempty"`).
+Full catalog replies may also carry `tool_language`, the owner locale used to localize the definitions. The node forwards
+it to `personad mcp` so the watcher can distinguish a language change from incidental changes to tool descriptions.
+With an older peer that omits it, the watcher still compares descriptions when deciding whether to announce an update.
 It is absent (false) when `assistant.tool_folding` is off (the default), when `assistant.load_all_tools` is on, when
 the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the ST1 scene
 policy engages, the manager marks the scene core set direct and every other permitted tool `defer_loading` (coding

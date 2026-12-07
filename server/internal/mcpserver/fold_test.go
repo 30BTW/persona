@@ -293,13 +293,13 @@ func TestFoldFingerprintIgnoresFoldSnapshot(t *testing.T) {
 	st2 := newFoldState([]toolfold.Entry{toolfold.NewEntry("b", "g", "d2", []byte(`{"x":1}`))}, map[string]bool{"ask_user": true})
 	s1 := toolSnapshot{Tools: adv, Fold: st1}
 	s2 := toolSnapshot{Tools: adv, Fold: st2}
-	if s1.fingerprint() != s2.fingerprint() {
+	if s1.fingerprint(false) != s2.fingerprint(false) {
 		t.Fatal("a folded-set-only change must not change the advertised fingerprint")
 	}
 	advCoreChange := slices.Clone(adv)
 	advCoreChange = append(advCoreChange, map[string]any{"name": "todo_list", "inputSchema": json.RawMessage(`{"type":"object"}`)})
 	s3 := toolSnapshot{Tools: advCoreChange, Fold: st1}
-	if s1.fingerprint() == s3.fingerprint() {
+	if s1.fingerprint(false) == s3.fingerprint(false) {
 		t.Fatal("an advertised core change must change the fingerprint")
 	}
 }

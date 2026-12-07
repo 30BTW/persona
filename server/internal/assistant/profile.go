@@ -472,11 +472,12 @@ type FormerMain struct {
 
 // settingsBook keeps the settings read last (with no database: the only copy).
 type settingsBook struct {
-	change sync.Mutex // one change at a time
-	mu     sync.Mutex
-	cached *Settings
-	at     time.Time
-	gen    uint64 // counts the changes saved: a read begun before one does not replace what it saved
+	change      sync.Mutex // one change at a time
+	mu          sync.Mutex
+	cached      *Settings
+	at          time.Time
+	gen         uint64 // counts the changes saved: a read begun before one does not replace what it saved
+	mcpLanguage string
 }
 
 // savedSettings are the settings as saved (zero when never written); false when they could not be read.
@@ -548,6 +549,13 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 			return Settings{}, err
 		}
 	}
+	mcpSettings := func(v Settings) settings.MCPToolSettings {
+		v = s.effective(ctx, v)
+		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.TodosV2, v.OwnerReplyApproval,
+			v.tasksKernelOn(), v.SettingsV2.enabled(), v.MachineID, v.Main, v.mainRouteMachine(),
+			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
+	}
+	before := mcpSettings(v)
 	if err := fn(&v); err != nil {
 		return Settings{}, err
 	}
@@ -573,6 +581,9 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	b.cached, b.at = &v, time.Now()
 	b.gen++
 	b.mu.Unlock()
+	if before.Changed(mcpSettings(v)) {
+		s.mcpChanges.Notify()
+	}
 	return v, nil
 }
 

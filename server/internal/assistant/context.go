@@ -532,15 +532,20 @@ func (s *Service) snapshotOld() {
 
 // ProfileChanged makes the next message take a new snapshot (the time zone changed), and the settings be read again
 // (the hub's defaults for them changed, or someone changed them behind the assistant's back).
-func (s *Service) ProfileChanged(context.Context) {
-	s.mcpChanges.Notify() // language/settings changes invalidate the model's tool descriptions too
+func (s *Service) ProfileChanged(ctx context.Context) {
 	cs := &s.live
 	cs.mu.Lock()
 	cs.snap, cs.at = nil, time.Time{}
 	cs.mu.Unlock()
 	s.prefs.mu.Lock()
 	s.prefs.at = time.Time{}
+	language := s.toolLanguage(ctx)
+	languageChanged := s.prefs.mcpLanguage != language
+	s.prefs.mcpLanguage = language
 	s.prefs.mu.Unlock()
+	if languageChanged {
+		s.mcpChanges.Notify()
+	}
 	s.models().InvalidateLauncherListCache("")
 	// A manager.json pin may have changed the supervision interval even though the saved settings did not.
 	s.rescheduleSupervision()

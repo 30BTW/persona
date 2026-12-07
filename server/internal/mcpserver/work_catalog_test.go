@@ -210,7 +210,7 @@ func TestWorkGuideCatalogStableAcrossSearchAndReconnect(t *testing.T) {
 		}
 	}
 	initial := list(exchange)
-	want := []map[string]any{baseline[2], baseline[0], baseline[1]}
+	want := baseline
 	if len(initial) != len(want)+1 || !reflect.DeepEqual(initial[:len(want)], want) || initial[len(want)]["name"] != workSearchName {
 		t.Fatalf("initial catalog should contain the original tools with their original schemas and loading metadata: %v", initial)
 	}

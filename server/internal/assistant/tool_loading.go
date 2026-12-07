@@ -72,8 +72,6 @@ func (s *Service) SaveToolFolding(ctx context.Context, on bool) error {
 func (s *Service) SaveToolFoldingSensitive(ctx context.Context, mode string) error {
 	return s.saveToolSetting(ctx, func(v *Settings) error { v.ToolFoldingSensitive = mode; return nil })
 }
-func (s *Service) NotifyMCPChanges() { s.mcpChanges.Notify() }
-
 func adaptSettingsChange(summary string, cardText func(i18n.Lang) string, apply func(context.Context) (string, error), err error) (*ownChange, error) {
 	if err != nil {
 		return nil, err
@@ -94,21 +92,9 @@ func (s *Service) loadAllTools(ctx context.Context) bool {
 	return v != nil && *v
 }
 func (s *Service) setLoadAllTools(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	change, err := s.setBoolSetting(ctx, v, s.loadAllTools, "assistant.load_all_tools is unchanged", func(l i18n.Lang, before, after string) string {
+	return s.setBoolSetting(ctx, v, s.loadAllTools, "assistant.load_all_tools is unchanged", func(l i18n.Lang, before, after string) string {
 		return i18n.T(l, "assistant-settings_tool.change_load_all_tools", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.LoadAllTools },
 		"assistant.load_all_tools is %v: running conversations are sent their new tool list now, and new ones start with it "+
 			"(a conversation on a computer whose Persona is older than tool refresh keeps its tools until its process restarts).")
-	if err != nil || change.apply == nil {
-		return change, err
-	}
-	apply := change.apply
-	change.apply = func(ctx context.Context) (string, error) {
-		out, err := apply(ctx)
-		if err == nil {
-			s.mcpChanges.Notify()
-		}
-		return out, err
-	}
-	return change, nil
 }
