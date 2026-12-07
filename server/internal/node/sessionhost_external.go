@@ -65,6 +65,9 @@ func externalRuntime(adapter string) string { return externalRuntimePrefix + ada
 // process the node does not read as a Claude conversation (no gate socket, no prompt cache). The runner keeps it alive
 // across node processes; the returned process reads its output until the child ends or the process is handed off.
 func launchHostedProcess(parent context.Context, dataDir, conv, runtime string, child runnerproto.Child) (*runnerProcess, error) {
+	if err := runnerPathsFit(dataDir, conv); err != nil {
+		return nil, err
+	}
 	if _, taken := ownedRunners.LoadOrStore(conv, struct{}{}); taken {
 		return nil, errors.New("runner still running")
 	}

@@ -146,3 +146,36 @@ func TestLongDataDirSocketFallbackBindsReconnectsAndReclaims(t *testing.T) {
 		t.Fatalf("short socket name still present after Reclaim: stat err=%v", err)
 	}
 }
+
+// CheckSocketPaths judges by the system's own limit in the root runnerRoot picks: a short data directory fits; a long
+// one fits through a short mirror base; a long one with only long bases (no XDG_RUNTIME_DIR, a long HOME and cache
+// directory) does not, and says so with ErrSocketPathTooLong instead of leaving it to the bind.
+func TestCheckSocketPathsByTheSystemLimit(t *testing.T) {
+	const conv = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	long := filepath.Join(string(filepath.Separator), "tmp", strings.Repeat("d", 90))
+	if err := CheckSocketPaths(filepath.Join(string(filepath.Separator), "p", "d"), conv); err != nil {
+		t.Fatalf("short data directory: %v", err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+	if err := CheckSocketPaths(long, conv); err != nil {
+		t.Fatalf("long data directory with a short runtime directory: %v", err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("HOME", long)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(long, ".cache"))
+	err := CheckSocketPaths(long, conv)
+	if !errors.Is(err, ErrSocketPathTooLong) {
+		t.Fatalf("long data directory and long bases: %v, want ErrSocketPathTooLong", err)
+	}
+	if err := CheckSocketPaths(long, "../x"); err == nil || errors.Is(err, ErrSocketPathTooLong) {
+		t.Fatalf("an invalid id: %v", err)
+	}
+	// A conventional root over the safe length but within the system's limit still binds, so it is not refused.
+	near := filepath.Join(string(filepath.Separator), "tmp", strings.Repeat("n", maxSocketPath()-len("/tmp//run/runners/"+conv+".sock.boot")))
+	if got := len(filepath.Join(conventionalRoot(near), conv+".sock.boot")); got != maxSocketPath() {
+		t.Fatalf("test arithmetic: %d bytes, want %d", got, maxSocketPath())
+	}
+	if err := CheckSocketPaths(near, conv); err != nil {
+		t.Fatalf("a path exactly at the system's limit: %v", err)
+	}
+}

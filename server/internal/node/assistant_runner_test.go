@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Every Claude conversation runs in a detached runner (E1 removed the local switch and the direct spawn path):
@@ -323,5 +325,29 @@ func leaveOwnerlessRunnerNames(t *testing.T, dir, id string) {
 		}
 		ln.(*net.UnixListener).SetUnlinkOnClose(false)
 		ln.Close()
+	}
+}
+
+// A data folder whose path leaves no directory for a conversation's runner socket names (a long custom data folder,
+// with no short runtime directory and a long home) refuses the start in words, data_dir_too_long with the folder and
+// nothing delivered, before anything is bound: not the bare "invalid argument" a bind would give.
+func TestRunnerStartRefusesADataFolderTooLongForItsSockets(t *testing.T) {
+	n, _ := testNode(t)
+	long := filepath.Join(shortTempDir(t), strings.Repeat("d", 90))
+	n.dir = long
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("HOME", long)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(long, ".cache"))
+	_, err := n.prepareRunnerProcess(context.Background(), newUUID(), runnerproto.Resources{}, true)
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != "data_dir_too_long" {
+		t.Fatalf("error = %v, want data_dir_too_long", err)
+	}
+	var data map[string]any
+	if json.Unmarshal(re.Data, &data) != nil || data["folder"] != long || data["delivered"] != "none" {
+		t.Fatalf("refusal data = %s", re.Data)
+	}
+	if _, err := os.Stat(filepath.Join(long, "run")); !os.IsNotExist(err) {
+		t.Fatalf("something was made for the runner before the refusal: %v", err)
 	}
 }

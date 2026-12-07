@@ -242,5 +242,6 @@
   "machine_unhealthy_disk": "这台电脑上 {mount} 所在的磁盘只剩 {free}，没有启动 Agent：它一开始写文件就会失败。先腾出这块磁盘的空间，再重试。",
   "machine_unhealthy_processes": "这台电脑的进程数到了上限（{limit} 个里已有 {used} 个），没有启动 Agent：它连程序都起不来。退出不用的程序或重启电脑，再重试。",
   "machine_unhealthy_processes_culprit": "这台电脑的进程数到了上限（{limit} 个里已有 {used} 个，其中 {culprit} 留着 {culprit_count} 个已结束却没回收的进程），没有启动 Agent。退出 {culprit} 或重启电脑，再重试。",
-  "machine_unhealthy_open_files": "这台电脑上的 Persona 打开了 {used} 个文件，到了上限 {limit}，没有启动 Agent。在这台电脑上重启 Persona，再重试。"
+  "machine_unhealthy_open_files": "这台电脑上的 Persona 打开了 {used} 个文件，到了上限 {limit}，没有启动 Agent。在这台电脑上重启 Persona，再重试。",
+  "data_dir_too_long": "这台电脑上的对话启动不了：Persona 数据文件夹（{folder}）的路径太长。请改用路径短一些的数据文件夹。"
 }

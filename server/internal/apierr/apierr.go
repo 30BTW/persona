@@ -734,6 +734,7 @@ var rpcFailureKeys = map[string]string{
 	"timeout":                      "rpc-errors.timeout",
 	"node_reconnecting":            "rpc-errors.reconnecting",
 	"node_unreachable":             "rpc-errors.unreachable",
+	"data_dir_too_long":            "rpc-errors.data_dir_too_long", // no directory holds the runner's socket names (node/assistant_runner.go)
 	"internal":                     "rpc-errors.failed",
 	"input_draft":                  "rpc-errors.input_draft",
 	proto.CodeTurnOverBackground:   "rpc-errors.turn_over_background", // a Stop that found the turn over (#10828)

@@ -3,8 +3,11 @@ package noderunner
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // unixSocketSafeLen is the conservative maximum length of an AF_UNIX socket path we bind. Linux's sun_path holds
@@ -73,4 +76,35 @@ func runnerRoots(dataDir string) []string {
 		roots = append(roots, filepath.Join(base, name))
 	}
 	return roots
+}
+
+// ErrSocketPathTooLong: no directory a data directory can use holds a conversation's runner socket names within the
+// system's limit: the conventional root is too long, and so is every short mirror (runnerRoot). Binding one would
+// only fail with a bare "invalid argument".
+var ErrSocketPathTooLong = errors.New("runner socket path too long")
+
+// maxSocketPath is the longest AF_UNIX path this system binds: sun_path less its terminating NUL, 108 bytes on Linux and
+// Windows, 104 on macOS and the BSDs.
+func maxSocketPath() int {
+	switch runtime.GOOS {
+	case "linux", "android", "windows":
+		return 107
+	default:
+		return 103
+	}
+}
+
+// CheckSocketPaths says whether conv's runner socket names under dataDir can be bound, before anything binds one: the
+// longest, the bootstrap rendezvous <conv>.sock.boot, in the root runnerRoot picks. It fails with ErrSocketPathTooLong
+// when even that root is too long. The limit is the system's own, not unixSocketSafeLen: a conventional root a little
+// over the safe length still binds, as it did before the mirror.
+func CheckSocketPaths(dataDir, conv string) error {
+	if !validID.MatchString(conv) {
+		return errors.New("invalid runner conversation id")
+	}
+	longest := filepath.Join(runnerRoot(dataDir, conv), conv+".sock.boot")
+	if len(longest) > maxSocketPath() {
+		return fmt.Errorf("%w: %s is %d bytes, at most %d", ErrSocketPathTooLong, longest, len(longest), maxSocketPath())
+	}
+	return nil
 }
