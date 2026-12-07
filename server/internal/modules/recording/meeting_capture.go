@@ -128,12 +128,136 @@ func (c capturePort) UpdateCapturePageToken(ctx context.Context, id, pageToken s
 	return writersOf(e).UpdateCapturePageToken(id, pageToken)
 }
 
+func (c capturePort) UpdateCaptureCard(ctx context.Context, id string, messageID recordingwire.CaptureCardID, chatID recordingwire.CaptureChatID) error {
+	e, err := c.s.kbGet(ctx)
+	if err != nil {
+		return err
+	}
+	if !c.s.meetingWritable(ctx, e) {
+		return kbwire.ErrReadOnly
+	}
+	return writersOf(e).UpdateCaptureCard(id, messageID, chatID)
+}
+
 func (c capturePort) ActiveCaptures(ctx context.Context, kind recordingwire.CaptureKind) ([]recordingwire.ActiveCapture, error) {
 	e, err := c.s.kbGet(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return writersOf(e).ActiveCaptures(kind), nil
+}
+
+func (c capturePort) AppendLive(ctx context.Context, id string, from int, segs []recordingwire.LiveSegment) (int, error) {
+	e, err := c.s.kbGet(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !c.s.meetingWritable(ctx, e) {
+		return 0, kbwire.ErrReadOnly
+	}
+	l, _, err := writersOf(e).LiveAppend(id, from, segs)
+	return len(l.Segments), err
+}
+
+func (c capturePort) LiveSnapshot(ctx context.Context, id string) (recordingwire.CaptureLiveSnapshot, error) {
+	e, err := c.s.kbGet(ctx)
+	if err != nil {
+		return recordingwire.CaptureLiveSnapshot{}, err
+	}
+	w := writersOf(e)
+	l, rec, err := w.LiveRead(id)
+	if err != nil {
+		return recordingwire.CaptureLiveSnapshot{}, err
+	}
+	arts, artsRev, _ := w.Artifacts(id)
+	title := strings.TrimSpace(rec.Renamed)
+	if title == "" {
+		title = strings.TrimSpace(rec.Title)
+	}
+	if title == "" && rec.Calendar != nil {
+		title = strings.TrimSpace(rec.Calendar.Title)
+	}
+	if title == "" {
+		title = strings.TrimSpace(rec.AITitle)
+	}
+	var attendees []string
+	if rec.Calendar != nil && len(rec.Calendar.Attendees) > 0 {
+		attendees = slices.Clone(rec.Calendar.Attendees)
+	}
+	var endedAt time.Time
+	if rec.EndedAt != nil {
+		endedAt = *rec.EndedAt
+	}
+	snap := recordingwire.CaptureLiveSnapshot{
+		Title:             title,
+		StartedAt:         rec.StartedAt,
+		EndedAt:           endedAt,
+		Duration:          rec.Duration,
+		Complete:          rec.Complete,
+		Stopped:           rec.Stopped(),
+		HubTranscribed:    rec.HubTranscribed(),
+		TranscriptionDone: recordingwire.TranscriptionDone(&rec),
+		MinutesState:      rec.MinutesState,
+		Attendees:         attendees,
+		Topics:            slices.Clone(l.Topics),
+		TopicsRev:         l.TopicsRev,
+		Highlights:        slices.Clone(l.Highlights),
+		HighlightsRev:     l.HighlightsRev,
+		LiveLinesCount:    len(l.Segments),
+		Artifacts:         arts,
+		ArtifactsRev:      artsRev,
+	}
+	if rec.Conv != nil && rec.Conv.Capture != nil {
+		snap.CardMessageID = rec.Conv.Capture.CardMessageID
+		snap.CardChatID = rec.Conv.Capture.CardChatID
+	}
+	if rec.MinutesState == recordingwire.MinutesReady {
+		if m, merr := e.Store.ReadMinutes(string(rec.ID)); merr == nil && m != nil {
+			cp := *m
+			snap.Minutes = &cp
+		}
+	}
+	return snap, nil
+}
+
+func (c capturePort) RegisterMinutesHandler(kind recordingwire.CaptureKind, fn func(context.Context, recordingwire.Recording, recordingwire.Minutes) bool) {
+	if c.s == nil || kind == "" {
+		return
+	}
+	c.s.minutesHandlersMu.Lock()
+	if c.s.minutesHandlers == nil {
+		c.s.minutesHandlers = map[recordingwire.CaptureKind]func(context.Context, recordingwire.Recording, recordingwire.Minutes) bool{}
+	}
+	if fn == nil {
+		delete(c.s.minutesHandlers, kind)
+	} else {
+		c.s.minutesHandlers[kind] = fn
+	}
+	c.s.minutesHandlersMu.Unlock()
+}
+
+func (s *Recordings) deliverCaptureMinutes(ctx context.Context, r recordingwire.Recording, m recordingwire.Minutes) bool {
+	kind := captureKindForRecording(r)
+	if kind == "" {
+		return false
+	}
+	s.minutesHandlersMu.RLock()
+	fn := s.minutesHandlers[kind]
+	s.minutesHandlersMu.RUnlock()
+	if fn == nil {
+		return false
+	}
+	return fn(ctx, r, m)
+}
+
+func captureKindForRecording(r recordingwire.Recording) recordingwire.CaptureKind {
+	if r.Conv != nil && r.Conv.Capture != nil && r.Conv.Capture.Kind != "" {
+		return r.Conv.Capture.Kind
+	}
+	if r.Device == recordingwire.DeviceLark {
+		return recordingwire.CaptureKindLark
+	}
+	return ""
 }
 
 func (c capturePort) UpsertArtifact(ctx context.Context, id string, in recordingwire.ArtifactUpsert) (recordingwire.Artifact, bool, error) {

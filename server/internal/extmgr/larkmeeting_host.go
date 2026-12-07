@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -124,6 +125,29 @@ func (a larkMeetingHost) RunContext() context.Context {
 func (a larkMeetingHost) Logf(format string, args ...any) { a.h.logf(format, args...) }
 
 func (a larkMeetingHost) UserLang() i18n.Lang { return a.h.userLang() }
+
+func (a larkMeetingHost) UserLocation() *time.Location { return a.h.userLocation() }
+
+func (a larkMeetingHost) WebBase() string {
+	if a.h == nil || a.h.cfg == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(a.h.cfg.PublicURL), "/")
+}
+
+func (a larkMeetingHost) DecorateOwnerCard(ctx context.Context, cardJSON string) string {
+	if a.h == nil || cardJSON == "" {
+		return cardJSON
+	}
+	b := &a.h.bots
+	b.mu.Lock()
+	set := b.set.copy()
+	b.mu.Unlock()
+	if set.Owner == nil || set.Owner.ChatID == "" {
+		return cardJSON
+	}
+	return a.h.decorateFeishuDMCard(ctx, set, set.Owner.ChatID, cardJSON)
+}
 
 func (a larkMeetingHost) Audit(ctx context.Context, action string, detail map[string]any) {
 	a.h.auditBot(ctx, botRecord{action: action, detail: detail})

@@ -176,6 +176,12 @@ func (e *engine) putMeetingFields(id string, u *RecordingUpload, now time.Time) 
 			if !u.Capture.JoinedAt.IsZero() {
 				c.JoinedAt = u.Capture.JoinedAt.UTC()
 			}
+			if u.Capture.CardMessageID != "" {
+				c.CardMessageID = u.Capture.CardMessageID
+			}
+			if u.Capture.CardChatID != "" {
+				c.CardChatID = u.Capture.CardChatID
+			}
 			m.Capture = &c
 		}
 	}
@@ -230,6 +236,25 @@ func (e *engine) UpdateCapturePageToken(rawID, pageToken string) error {
 			return recordingwire.ErrNoCapture
 		}
 		m.Capture.PageToken = strings.TrimSpace(pageToken)
+		return nil
+	})
+	return err
+}
+
+// UpdateCaptureCard persists capture.card_message_id and capture.card_chat_id in recording rawID's meeting.json.
+// Non-empty fields replace the stored value; empty fields leave the stored value untouched.
+// Errors: ErrRecordingDeleted, ErrNotFound, ErrReadOnly, recordingwire.ErrNoCapture.
+func (e *engine) UpdateCaptureCard(rawID string, messageID recordingwire.CaptureCardID, chatID recordingwire.CaptureChatID) error {
+	_, err := e.MeetingUpdate(rawID, func(m *Meeting, _ Recording) error {
+		if m.Capture == nil {
+			return recordingwire.ErrNoCapture
+		}
+		if mid := recordingwire.CaptureCardID(strings.TrimSpace(string(messageID))); mid != "" {
+			m.Capture.CardMessageID = mid
+		}
+		if cid := recordingwire.CaptureChatID(strings.TrimSpace(string(chatID))); cid != "" {
+			m.Capture.CardChatID = cid
+		}
 		return nil
 	})
 	return err

@@ -120,6 +120,8 @@ func cleanUpload(u *RecordingUpload) error {
 		c.MeetingNo = strings.TrimSpace(c.MeetingNo)
 		c.BotOpenID = recordingwire.CaptureBotID(strings.TrimSpace(string(c.BotOpenID)))
 		c.PageToken = strings.TrimSpace(c.PageToken)
+		c.CardMessageID = recordingwire.CaptureCardID(strings.TrimSpace(string(c.CardMessageID)))
+		c.CardChatID = recordingwire.CaptureChatID(strings.TrimSpace(string(c.CardChatID)))
 		if !c.JoinedAt.IsZero() {
 			c.JoinedAt = c.JoinedAt.UTC()
 		}

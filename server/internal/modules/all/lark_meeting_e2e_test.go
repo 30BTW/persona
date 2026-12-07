@@ -47,6 +47,8 @@ type larkMeetingE2EPlatform struct {
 	eventsHits       atomic.Int32
 	realtimeEndpoint string
 	endpointHits     atomic.Int32
+	sentCards        []string
+	updatedCards     []struct{ messageID, content string }
 }
 
 func newLarkMeetingE2EPlatform(t *testing.T, meetingID, topic string) *larkMeetingE2EPlatform {
@@ -141,6 +143,28 @@ func (p *larkMeetingE2EPlatform) handle(w http.ResponseWriter, r *http.Request) 
 			"code": 0,
 			"data": map[string]any{"websocket_url": ep},
 		})
+	case r.Method == http.MethodPost && r.URL.Path == "/open-apis/im/v1/messages":
+		var body struct {
+			Content string `json:"content"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		p.mu.Lock()
+		p.sentCards = append(p.sentCards, body.Content)
+		p.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 0,
+			"data": map[string]any{"message_id": "om_e2e_card", "chat_id": "oc_p2p"},
+		})
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/"):
+		msgID := strings.TrimPrefix(r.URL.Path, "/open-apis/im/v1/messages/")
+		var body struct {
+			Content string `json:"content"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		p.mu.Lock()
+		p.updatedCards = append(p.updatedCards, struct{ messageID, content string }{msgID, body.Content})
+		p.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})
 	default:
 		http.NotFound(w, r)
 	}
@@ -186,7 +210,12 @@ func (h *larkMeetingE2EHost) Logf(format string, args ...any) {
 	h.logMu.Unlock()
 	h.t.Log(msg)
 }
-func (h *larkMeetingE2EHost) UserLang() i18n.Lang                           { return i18n.En }
+func (h *larkMeetingE2EHost) UserLang() i18n.Lang          { return i18n.En }
+func (h *larkMeetingE2EHost) UserLocation() *time.Location { return time.UTC }
+func (h *larkMeetingE2EHost) WebBase() string              { return "https://hub.example.test" }
+func (h *larkMeetingE2EHost) DecorateOwnerCard(_ context.Context, c string) string {
+	return c
+}
 func (h *larkMeetingE2EHost) Audit(context.Context, string, map[string]any) {}
 func (h *larkMeetingE2EHost) IsMember() bool                                { return false }
 
@@ -763,5 +792,137 @@ func TestLarkMeetingEndToEndAudioExtensionAndCaptionsToFinalPassAndMinutes(t *te
 	host.logMu.Unlock()
 	if strings.Contains(allLogs, secretTicket) || strings.Contains(allLogs, "realtime.example.com") {
 		t.Fatalf("realtime endpoint URL leaked into logs:\n%s", allLogs)
+	}
+}
+
+// TestLarkMeetingLiveCardToFinalMinutesE2E verifies the complete end-to-end live-to-final card flow
+// over a real KB and recording module: live card sent on join -> persisted in meeting.json -> updated
+// in place with shared docs -> transcribing on end -> transformed in place into final minutes card
+// without triggering the legacy generic ChannelsPushed Feishu push.
+func TestLarkMeetingLiveCardToFinalMinutesE2E(t *testing.T) {
+	env := newCaptureE2EEnv(t,
+		voice.Config{Providers: []voice.Provider{{ID: "dev", Dialect: voice.DialectFake}}},
+		`{"title":"Architecture Sync","headline":"Aligned on live-to-final card delivery","conclusions":[{"text":"Ship the live card next week","line":1}],"topics":[{"title":"Live Card","group":"Delivery","icon":"progress","decisions":[{"text":"Use in-place PATCH card updates instead of streaming","line":1,"artifact":"A1"}]}],"actions":[{"who":"Alex","what":"Publish rollout checklist","by":"Friday","line":1}]}`)
+	startMinutesAndFinalWorkers(env)
+
+	plat := newLarkMeetingE2EPlatform(t, "7000888111222", "Architecture Sync")
+	plat.eventPages = []map[string]any{
+		{
+			"code": 0,
+			"data": map[string]any{
+				"has_more":   false,
+				"page_token": "tok_1",
+				"events": []any{
+					map[string]any{
+						"event_type": "transcript_received",
+						"transcript_received_items": []any{
+							map[string]any{
+								"sentence_id":   "s1",
+								"speaker":       map[string]any{"id": map[string]any{"open_id": "ou_owner"}, "user_name": "Alex"},
+								"text":          "We agreed to ship the new live card next week.",
+								"start_time_ms": 1000,
+								"end_time_ms":   5000,
+							},
+						},
+					},
+					map[string]any{
+						"event_type": "magic_share_started",
+						"magic_share_started_items": []any{
+							map[string]any{
+								"share_id":   "sh_e2e_1",
+								"start_time": 2000,
+								"sharer":     map[string]any{"id": map[string]any{"open_id": "ou_owner"}, "user_name": "Alex"},
+								"share_doc": map[string]any{
+									"title":      "Live Card Spec",
+									"url":        "https://docs.example.test/docx/design",
+									"obj_type":   "docx",
+									"file_token": "doxcnDesign",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	host := &larkMeetingE2EHost{
+		t:           t,
+		runCtx:      env.host.runCtx,
+		client:      feishubot.New("cli_e2e", "secret_e2e", plat.srv.URL),
+		ownerOpenID: "ou_owner",
+		botOpenID:   "ou_bot_e2e",
+		enabled:     true,
+		cap:         env.cap,
+		prefTr:      recordingwire.TranscriptionDevice,
+	}
+	svc := botport.NewMeetingService(host).(*meetingbot.Service)
+	svc.SetIntervals(15*time.Millisecond, 60*time.Millisecond)
+	svc.SetCardInterval(30 * time.Millisecond)
+
+	svc.Start(env.host.runCtx)
+	svc.OnInvite(env.host.runCtx, larkmeetingwire.Invite{
+		EventID:       "evt_card_e2e_1",
+		MeetingNo:     "888111222",
+		Topic:         "Architecture Sync",
+		InviterOpenID: "ou_owner",
+		InviterName:   "Alex",
+	})
+
+	recID := meetingbot.RecordingID("7000888111222")
+
+	// Live card sent once on join, then updated in place with shared document.
+	waitUntil(t, "live card sent and updated with shared spec", func() bool {
+		plat.mu.Lock()
+		defer plat.mu.Unlock()
+		if len(plat.sentCards) != 1 || len(plat.updatedCards) == 0 {
+			return false
+		}
+		last := plat.updatedCards[len(plat.updatedCards)-1]
+		return last.messageID == "om_e2e_card" && strings.Contains(last.content, "Live Card Spec")
+	})
+
+	// Verify persisted card ID in real KB meeting.json via ActiveCaptures.
+	actives, err := env.cap.ActiveCaptures(env.host.runCtx, recordingwire.CaptureKindLark)
+	if err != nil || len(actives) != 1 || actives[0].Capture.CardMessageID != "om_e2e_card" {
+		t.Fatalf("persisted active capture missing CardMessageID: %+v %v", actives, err)
+	}
+
+	// End meeting -> minutes written -> same card updated in place to Final Minutes.
+	svc.OnEnded(env.host.runCtx, larkmeetingwire.Ended{MeetingID: "7000888111222"})
+	if err := svc.Wait(env.host.runCtx); err != nil {
+		t.Fatalf("svc.Wait: %v", err)
+	}
+
+	waitUntil(t, "minutes ready and final card delivered in place", func() bool {
+		r, ok := env.host.eng.Store.Recording(recID)
+		if !ok || r.MinutesState != recordingwire.MinutesReady {
+			return false
+		}
+		plat.mu.Lock()
+		defer plat.mu.Unlock()
+		if len(plat.updatedCards) == 0 {
+			return false
+		}
+		last := plat.updatedCards[len(plat.updatedCards)-1]
+		return last.messageID == "om_e2e_card" &&
+			strings.Contains(last.content, "Aligned on live-to-final card delivery") &&
+			strings.Contains(last.content, "Ship the live card next week") &&
+			strings.Contains(last.content, "Publish rollout checklist") &&
+			strings.Contains(last.content, "Open full minutes") &&
+			strings.Contains(last.content, "Live Card Spec")
+	})
+
+	plat.mu.Lock()
+	sentCount := len(plat.sentCards)
+	plat.mu.Unlock()
+	if sentCount != 1 {
+		t.Fatalf("expected exactly 1 Feishu card sent (in-place updates only), got %d", sentCount)
+	}
+	env.host.mu.Lock()
+	legacyPushes := env.host.channelsPushedCnt
+	env.host.mu.Unlock()
+	if legacyPushes != 0 {
+		t.Fatalf("legacy ChannelsPushed called %d times, want 0 (replaced by live-to-final card)", legacyPushes)
 	}
 }

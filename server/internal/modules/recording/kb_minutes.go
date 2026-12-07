@@ -46,6 +46,15 @@ func (s *Recordings) minutesWritten(ctx context.Context, r recordingwire.Recordi
 	if link := recordingLink(s.webBase(ctx), string(r.ID)); link != "" {
 		body += "\n" + link
 	}
+	if s.deliverCaptureMinutes(ctx, r, m) {
+		// Meeting-bot recordings transform their live Feishu card in place; still notify non-Feishu plugin channels.
+		go func() {
+			pctx, cancel := context.WithTimeout(s.runCtx(), 30*time.Second)
+			defer cancel()
+			_, _ = s.channelPushTo(pctx, "", "", title, body, "", nil)
+		}()
+		return
+	}
 	// Not as the main conversation's: a channel holds back its mirror of a conversation it was just pushed for.
 	s.channelsPushed("", "", title, body)
 }

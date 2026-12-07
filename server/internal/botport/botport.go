@@ -158,6 +158,9 @@ type MeetingHost interface {
 	RunContext() context.Context
 	Logf(format string, args ...any)
 	UserLang() i18n.Lang
+	UserLocation() *time.Location
+	WebBase() string
+	DecorateOwnerCard(ctx context.Context, cardJSON string) string
 	Audit(ctx context.Context, action string, detail map[string]any)
 	IsMember() bool
 }

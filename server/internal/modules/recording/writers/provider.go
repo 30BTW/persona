@@ -245,6 +245,9 @@ func (w *Writers) RoomMeetings() []Recording { return w.engine().RoomMeetings() 
 func (w *Writers) UpdateCapturePageToken(rawID, pageToken string) error {
 	return w.engine().UpdateCapturePageToken(rawID, pageToken)
 }
+func (w *Writers) UpdateCaptureCard(rawID string, messageID recordingwire.CaptureCardID, chatID recordingwire.CaptureChatID) error {
+	return w.engine().UpdateCaptureCard(rawID, messageID, chatID)
+}
 func (w *Writers) ActiveCaptures(kind recordingwire.CaptureKind) []recordingwire.ActiveCapture {
 	return w.engine().ActiveCaptures(kind)
 }

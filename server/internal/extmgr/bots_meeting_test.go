@@ -19,10 +19,9 @@ import (
 )
 
 type fakeMeetingService struct {
-	mu      sync.Mutex
-	invites []larkmeetingwire.Invite
-	ended   []larkmeetingwire.Ended
-
+	mu       sync.Mutex
+	invites  []larkmeetingwire.Invite
+	ended    []larkmeetingwire.Ended
 	onInvite func(context.Context, larkmeetingwire.Invite)
 	onEnded  func(context.Context, larkmeetingwire.Ended)
 }
@@ -603,5 +602,30 @@ func TestLarkMeetingHostCaptureAndPreferences(t *testing.T) {
 	tr, att = host.MeetingPreferences(t.Context())
 	if tr != "device" || att != "participant" {
 		t.Fatalf("stored preferences = (%q, %q), want (device, participant)", tr, att)
+	}
+}
+
+func TestLarkMeetingHostWebBaseAndDecorateOwnerCard(t *testing.T) {
+	w := newBotWorld(t)
+	w.pair(t)
+	w.h.cfg.PublicURL = "https://hub.example.test/"
+
+	host := larkMeetingHost{h: w.h}
+	if got := host.WebBase(); got != "https://hub.example.test" {
+		t.Fatalf("WebBase = %q, want https://hub.example.test", got)
+	}
+	if host.UserLocation() == nil {
+		t.Fatal("UserLocation returned nil")
+	}
+
+	// DecorateOwnerCard leaves non-hub links untouched and does not panic without a hub view-link RPC.
+	rawCard := botcard.BuildMeetingCard(i18n.En, larkmeetingwire.MeetingCard{
+		State:       larkmeetingwire.MeetingCardFinal,
+		RecordingID: "11111111-1111-4111-8111-111111111111",
+		WebBase:     host.WebBase(),
+		Title:       "Sync",
+	}).JSON()
+	if got := host.DecorateOwnerCard(w.ctx, rawCard); !strings.Contains(got, "https://hub.example.test/kb/recordings/11111111-1111-4111-8111-111111111111") {
+		t.Fatalf("DecorateOwnerCard altered URL unexpectedly:\n%s", got)
 	}
 }

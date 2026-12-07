@@ -38,16 +38,55 @@ type CaptureBotID string
 // String returns the ID as stored on disk and on the wire.
 func (v CaptureBotID) String() string { return string(v) }
 
+// CaptureCardID is the external chat platform's message ID for a live meeting-minutes card.
+type CaptureCardID string
+
+// String returns the ID as stored on disk and on the wire.
+func (v CaptureCardID) String() string { return string(v) }
+
+// CaptureChatID is the external chat platform's chat ID where the live meeting-minutes card lives.
+type CaptureChatID string
+
+// String returns the ID as stored on disk and on the wire.
+func (v CaptureChatID) String() string { return string(v) }
+
 // MeetingCapture is the server-internal capture state persisted in meeting.json under "capture", used to
-// store pagination state and recover active captures across restarts. Apps do not read it, so its changes
-// raise no live-view revision.
+// store pagination state, live card message identity, and recover active captures across restarts.
+// Apps do not read it, so its changes raise no live-view revision.
 type MeetingCapture struct {
-	Kind      CaptureKind      `json:"kind"`
-	MeetingID CaptureMeetingID `json:"meeting_id,omitempty"`
-	MeetingNo string           `json:"meeting_no,omitempty"`
-	BotOpenID CaptureBotID     `json:"bot_open_id,omitempty"`
-	PageToken string           `json:"page_token,omitempty"`
-	JoinedAt  time.Time        `json:"joined_at,omitzero"`
+	Kind          CaptureKind      `json:"kind"`
+	MeetingID     CaptureMeetingID `json:"meeting_id,omitempty"`
+	MeetingNo     string           `json:"meeting_no,omitempty"`
+	BotOpenID     CaptureBotID     `json:"bot_open_id,omitempty"`
+	PageToken     string           `json:"page_token,omitempty"`
+	JoinedAt      time.Time        `json:"joined_at,omitzero"`
+	CardMessageID CaptureCardID    `json:"card_message_id,omitempty"`
+	CardChatID    CaptureChatID    `json:"card_chat_id,omitempty"`
+}
+
+// CaptureLiveSnapshot is a read-only snapshot of an online meeting's live notes, shared material,
+// persisted card identity, and final minutes state for updating the owner's live meeting card.
+type CaptureLiveSnapshot struct {
+	Title             string
+	StartedAt         time.Time
+	EndedAt           time.Time
+	Duration          float64
+	Complete          bool
+	Stopped           bool
+	HubTranscribed    bool
+	TranscriptionDone bool
+	MinutesState      MinutesState
+	Attendees         []string
+	Topics            []LiveTopic
+	TopicsRev         int64
+	Highlights        []LiveHighlight
+	HighlightsRev     int64
+	LiveLinesCount    int
+	Artifacts         []Artifact
+	ArtifactsRev      int64
+	CardMessageID     CaptureCardID
+	CardChatID        CaptureChatID
+	Minutes           *Minutes
 }
 
 // ActiveCapture is one in-progress server-captured meeting returned by Capture.ActiveCaptures for restart recovery.
@@ -180,9 +219,21 @@ type Capture interface {
 	Stop(ctx context.Context, id string) (CaptureStopState, error)
 	// UpdateCapturePageToken updates capture.page_token in recording id's meeting.json.
 	UpdateCapturePageToken(ctx context.Context, id, pageToken string) error
+	// UpdateCaptureCard persists the live meeting card's message and chat IDs in recording id's meeting.json.
+	UpdateCaptureCard(ctx context.Context, id string, messageID CaptureCardID, chatID CaptureChatID) error
 	// ActiveCaptures lists recordings whose capture.kind matches kind (or any capture kind when kind is "")
 	// and that have not yet completed, ended, stopped, or been trimmed.
 	ActiveCaptures(ctx context.Context, kind CaptureKind) ([]ActiveCapture, error)
+	// AppendLive appends device-mode caption lines to recording id's live log at position from, driving the
+	// existing live-notes room pipeline, and returns the live log's next position.
+	AppendLive(ctx context.Context, id string, from int, segs []LiveSegment) (int, error)
+	// LiveSnapshot returns recording id's current live notes (topics, highlights), shared artifacts,
+	// persisted card ID, and final minutes state when available.
+	LiveSnapshot(ctx context.Context, id string) (CaptureLiveSnapshot, error)
+	// RegisterMinutesHandler registers a callback invoked when minutes are written for a recording whose
+	// capture kind matches kind. Returning true indicates the capture provider delivered the minutes
+	// (for example, by updating its live card in place) and suppresses the legacy generic Feishu push.
+	RegisterMinutesHandler(kind CaptureKind, fn func(context.Context, Recording, Minutes) bool)
 	// UpsertArtifact persists or updates a shared meeting artifact (magic-share document or chat media/link)
 	// on recording id, deduplicated across retries and restart recovery.
 	UpsertArtifact(ctx context.Context, id string, in ArtifactUpsert) (Artifact, bool, error)

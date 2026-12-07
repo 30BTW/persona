@@ -1,8 +1,11 @@
 package recording
 
 import (
+	"context"
 	"net/http"
 	"sync"
+
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // Recordings is the recording module's state in one manager: what the assistant's Service held of it before.
@@ -21,9 +24,11 @@ type Recordings struct {
 	asks meetingAsks
 	// hubTr is the meetings transcribed on the hub (meeting_transcribe.go); sockets makes socketMux, ServeSocket's
 	// (meeting_audio.go).
-	hubTr     hubRuns
-	sockets   sync.Once
-	socketMux *http.ServeMux
+	hubTr             hubRuns
+	sockets           sync.Once
+	socketMux         *http.ServeMux
+	minutesHandlersMu sync.RWMutex
+	minutesHandlers   map[recordingwire.CaptureKind]func(context.Context, recordingwire.Recording, recordingwire.Minutes) bool
 }
 
 // New is the module's state, reaching the core through h.

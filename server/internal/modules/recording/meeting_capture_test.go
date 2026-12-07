@@ -482,3 +482,113 @@ func TestCapturePortStop(t *testing.T) {
 		t.Fatalf("expected no active captures left: %+v %v", active, err)
 	}
 }
+
+func TestCaptureCardPersistenceLiveSnapshotAndMinutesPushSuppression(t *testing.T) {
+	h := newHubFixture(t)
+	ctx := context.Background()
+	cap := h.s.Capture()
+
+	started := time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Second)
+	u := larkUpload(1, started, false)
+	u.Transcription = recordingwire.TranscriptionDevice
+	u.SetRoom(recordingwire.AttendanceListener)
+	if _, err := cap.Put(ctx, meetingRec, u); err != nil {
+		t.Fatalf("Put 1: %v", err)
+	}
+
+	// Persist card message and chat IDs, then verify subsequent uploads without them preserve them.
+	if err := cap.UpdateCaptureCard(ctx, meetingRec, "om_card_1", "oc_owner_1"); err != nil {
+		t.Fatalf("UpdateCaptureCard: %v", err)
+	}
+	u2 := larkUpload(2, started, false)
+	u2.Transcription = recordingwire.TranscriptionDevice
+	u2.SetRoom(recordingwire.AttendanceListener)
+	if _, err := cap.Put(ctx, meetingRec, u2); err != nil {
+		t.Fatalf("Put 2: %v", err)
+	}
+
+	actives, err := cap.ActiveCaptures(ctx, recordingwire.CaptureKindLark)
+	if err != nil || len(actives) != 1 || actives[0].Capture.CardMessageID != "om_card_1" || actives[0].Capture.CardChatID != "oc_owner_1" {
+		t.Fatalf("ActiveCaptures did not preserve card IDs: %+v %v", actives, err)
+	}
+
+	// AppendLive adds device-mode captions into live.json, and LiveSnapshot returns topics/highlights/artifacts/card ID.
+	nextPos, err := cap.AppendLive(ctx, meetingRec, 0, []recordingwire.LiveSegment{
+		{Start: 1, End: 4, Text: "Alice: We ship the beta on Friday."},
+	})
+	if err != nil || nextPos != 1 {
+		t.Fatalf("AppendLive = (%d, %v), want (1, nil)", nextPos, err)
+	}
+	if _, err := writersOf(h.engine()).TopicsSet(meetingRec, []recordingwire.LiveTopic{
+		{Title: "Beta launch", State: recordingwire.TopicCurrent, Note: "Friday target"},
+	}, started.Add(time.Minute)); err != nil {
+		t.Fatalf("TopicsSet: %v", err)
+	}
+	if _, _, err := cap.UpsertArtifact(ctx, meetingRec, recordingwire.ArtifactUpsert{
+		ID:     "share:sh1",
+		Kind:   recordingwire.ArtifactDoc,
+		Source: recordingwire.ArtifactSourceMagicShare,
+		Title:  "Launch Checklist",
+		URL:    "https://docs.example.test/docx/launch",
+		Sharer: "Alice",
+	}); err != nil {
+		t.Fatalf("UpsertArtifact: %v", err)
+	}
+
+	snap, err := cap.LiveSnapshot(ctx, meetingRec)
+	if err != nil {
+		t.Fatalf("LiveSnapshot: %v", err)
+	}
+	if snap.CardMessageID != "om_card_1" || snap.LiveLinesCount != 1 || len(snap.Topics) != 1 || len(snap.Artifacts) != 1 {
+		t.Fatalf("unexpected LiveSnapshot: %+v", snap)
+	}
+
+	// Verify minutesWritten routes Lark meeting-bot recordings through the registered Capture minutes handler,
+	// suppresses generic ChannelsPushed (Feishu push), and keeps Notify + non-Feishu ChannelPushTo.
+	var deliveredRec recordingwire.Recording
+	var deliveredMin recordingwire.Minutes
+	cap.RegisterMinutesHandler(recordingwire.CaptureKindLark, func(_ context.Context, r recordingwire.Recording, m recordingwire.Minutes) bool {
+		deliveredRec = r
+		deliveredMin = m
+		return true
+	})
+
+	larkRec := recordingwire.Recording{
+		ID:     recordingwire.ID(meetingRec),
+		Device: recordingwire.DeviceLark,
+		Title:  "Weekly Sync",
+		Conv: &recordingwire.Meeting{
+			Capture: &recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark, CardMessageID: "om_card_1"},
+		},
+	}
+	mins := recordingwire.Minutes{Version: 1, Title: "Weekly Sync"}
+	h.s.minutesWritten(ctx, larkRec, mins)
+
+	if deliveredRec.ID != larkRec.ID || deliveredMin.Version != 1 {
+		t.Fatalf("Capture minutes handler not invoked for Lark recording: rec=%+v min=%+v", deliveredRec, deliveredMin)
+	}
+	waitFor(t, "non-Feishu plugin channel push called", func() bool {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return h.s.channelPushToCnt == 1
+	})
+	h.s.mu.Lock()
+	gotChannelsPushed := h.s.channelsPushedCnt
+	h.s.mu.Unlock()
+	if gotChannelsPushed != 0 {
+		t.Fatalf("ChannelsPushed called %d times for Lark recording, want 0 (must not send legacy Feishu card)", gotChannelsPushed)
+	}
+
+	// Phone recordings must still use ChannelsPushed and never call the Lark capture minutes handler.
+	deliveredRec = recordingwire.Recording{}
+	h.s.minutesWritten(ctx, recordingwire.Recording{ID: recordingwire.ID(meetingOther), Device: "phone", Title: "In-person"}, mins)
+	if deliveredRec.ID != "" {
+		t.Fatalf("Capture minutes handler should not be called for phone recordings: %+v", deliveredRec)
+	}
+	h.s.mu.Lock()
+	gotChannelsPushed = h.s.channelsPushedCnt
+	h.s.mu.Unlock()
+	if gotChannelsPushed != 1 {
+		t.Fatalf("ChannelsPushed called %d times for phone recording, want 1", gotChannelsPushed)
+	}
+}
