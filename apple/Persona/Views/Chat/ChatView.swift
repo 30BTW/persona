@@ -1486,69 +1486,89 @@ struct ChatView: View {
     }
 
     /// What this render's actions do (`ChatActions`).
+    /// The chat's actions for its rows (`ChatActions`). Built in a few functions of their own (#24562): unoptimized,
+    /// making each closure holds a copy of this view on the stack, and all of them in one function reserved 250 KB on
+    /// entry, which took the session page's first render past its budget (`MainPagesStackTests`).
     private var handlers: ChatActions.Handlers {
-        ChatActions.Handlers(
-            openFile: { [key, session] path in file = FileRef(group: key.group, machineID: key.machineID, path: path, cwd: session?.cwd) },
-            openFileAt: { [key, session] path, line in
-                file = FileRef(group: key.group, machineID: key.machineID, path: path, cwd: session?.cwd, line: line)
-            },
-            // A link to this machine's localhost is one of its ports, opened through the hub (docs/operations/ports.md).
-            // The hub's own pages first: a hub on the agent's machine (or the phone's localhost, a mock) would read as a port.
-            openLink: { [model, key] url in
-                if openHubPage(url) { return }
-                if let l = PortLinks.link(url, hostnames: model.hostnames(of: key.machineRef)) { openPort(l) } else { link = LinkTarget(url: url, manager: linkManager) }
-            },
-            openPort: { openPort($0) },
-            viewImages: { viewingImages = $0 },
-            attachImage: { [model, key] img in model.composerInbox[key, default: []].append(img) },
-            loadImage: { [model, key] path in
-                guard let f = try? await model.api(key.group)?.file(machine: key.machineID, path: path, cwd: nil), let data = f.data else { return nil }
-                return ImagePayload(mime: f.mime ?? "image/jpeg", data: data)
-            },
-            // The session on screen: a subagent's items live in its own transcript.
-            loadFullText: { [model, shownKey] id in
-                guard let api = model.api(shownKey.group) else { throw CancellationError() }
-                return try await api.fullItem(shownKey, id: id).text ?? ""
-            },
-            openSubagent: { toolUseID in
-                if let a = session?.subagents?.first(where: { $0.toolUseID == toolUseID }) {
-                    if host == nil {
-                        overviewUI.openDetail(.embedded(parent: key, agent: a), fromOverview: false)
-                    } else {
-                        view(a)
-                    }
+        var h = ChatActions.Handlers()
+        fileAndLinkHandlers(&h)
+        imageHandlers(&h)
+        jumpHandlers(&h)
+        reviewHandlers(&h)
+        return h
+    }
+
+    @inline(never) private func fileAndLinkHandlers(_ h: inout ChatActions.Handlers) {
+        h.openFile = { [key, session] path in file = FileRef(group: key.group, machineID: key.machineID, path: path, cwd: session?.cwd) }
+        h.openFileAt = { [key, session] path, line in
+            file = FileRef(group: key.group, machineID: key.machineID, path: path, cwd: session?.cwd, line: line)
+        }
+        // A link to this machine's localhost is one of its ports, opened through the hub (docs/operations/ports.md).
+        // The hub's own pages first: a hub on the agent's machine (or the phone's localhost, a mock) would read as a port.
+        h.openLink = { [model, key] url in
+            if openHubPage(url) { return }
+            if let l = PortLinks.link(url, hostnames: model.hostnames(of: key.machineRef)) { openPort(l) } else { link = LinkTarget(url: url, manager: linkManager) }
+        }
+        h.openPort = { openPort($0) }
+        h.openAppLink = { openHubPage($0) }
+    }
+
+    @inline(never) private func imageHandlers(_ h: inout ChatActions.Handlers) {
+        h.viewImages = { viewingImages = $0 }
+        h.attachImage = { [model, key] img in model.composerInbox[key, default: []].append(img) }
+        h.loadImage = { [model, key] path in
+            guard let f = try? await model.api(key.group)?.file(machine: key.machineID, path: path, cwd: nil), let data = f.data else { return nil }
+            return ImagePayload(mime: f.mime ?? "image/jpeg", data: data)
+        }
+        // The session on screen: a subagent's items live in its own transcript.
+        h.loadFullText = { [model, shownKey] id in
+            guard let api = model.api(shownKey.group) else { throw CancellationError() }
+            return try await api.fullItem(shownKey, id: id).text ?? ""
+        }
+    }
+
+    @inline(never) private func jumpHandlers(_ h: inout ChatActions.Handlers) {
+        h.openSubagent = { toolUseID in
+            if let a = session?.subagents?.first(where: { $0.toolUseID == toolUseID }) {
+                if host == nil {
+                    overviewUI.openDetail(.embedded(parent: key, agent: a), fromOverview: false)
+                } else {
+                    view(a)
                 }
-            },
-            openWorkflowAgent: { openWorkflowAgent($0) },
-            openPlan: { planOpen = true },
-            openFold: openFold,
-            jumpToCall: { jumpToCall($0) },
-            jumpToCardLine: { jumpToLine($0) },
-            openQuote: { jumpToQuoted($0) },
-            openAppLink: { openHubPage($0) },
-            openTurnBranchReview: {
+            }
+        }
+        h.openWorkflowAgent = { openWorkflowAgent($0) }
+        h.openPlan = { planOpen = true }
+        h.openFold = openFold
+        h.jumpToCall = { jumpToCall($0) }
+        h.jumpToCardLine = { jumpToLine($0) }
+        h.openQuote = { jumpToQuoted($0) }
+    }
+
+    @inline(never) private func reviewHandlers(_ h: inout ChatActions.Handlers) {
+        h.openTurnBranchReview = {
+            #if os(iOS)
+            if TurnReviewRouting.route(targetFile: nil, canReview: canReviewTurnChanges, cwd: session?.cwd) == .review(targetFile: nil) {
+                actions.pendingReviewFallback = nil
+                reviewRequest = ReviewRequest(scope: .branch)
+            }
+            #endif
+        }
+        h.openTurnChangedFile = { [key, session] changed in
+            switch TurnReviewRouting.route(targetFile: changed.path, canReview: canReviewTurnChanges, cwd: session?.cwd) {
+            case .review(let target):
                 #if os(iOS)
-                if TurnReviewRouting.route(targetFile: nil, canReview: canReviewTurnChanges, cwd: session?.cwd) == .review(targetFile: nil) {
-                    actions.pendingReviewFallback = nil
-                    reviewRequest = ReviewRequest(scope: .branch)
-                }
+                actions.pendingReviewFallback = nil
+                reviewRequest = ReviewRequest(scope: .branch, targetFile: target)
+                #else
+                file = FileRef(group: key.group, machineID: key.machineID, path: target ?? changed.path, cwd: session?.cwd)
                 #endif
-            },
-            openTurnChangedFile: { [key, session] changed in
-                switch TurnReviewRouting.route(targetFile: changed.path, canReview: canReviewTurnChanges, cwd: session?.cwd) {
-                case .review(let target):
-                    #if os(iOS)
-                    actions.pendingReviewFallback = nil
-                    reviewRequest = ReviewRequest(scope: .branch, targetFile: target)
-                    #else
-                    file = FileRef(group: key.group, machineID: key.machineID, path: target ?? changed.path, cwd: session?.cwd)
-                    #endif
-                case .file(let path):
-                    file = FileRef(group: key.group, machineID: key.machineID, path: path, cwd: session?.cwd)
-                case .none:
-                    break
-                }
-            })
+            case .file(let path):
+                file = FileRef(group: key.group, machineID: key.machineID, path: path, cwd: session?.cwd)
+            case .none:
+                break
+            }
+        }
     }
 
     /// Folds or opens a work line without moving what you were reading. In the upside-down list the newest end holds
@@ -3619,24 +3639,13 @@ struct ChatView: View {
                     ModuleViews(place: .chatFooter, context: .init(from: key, activity: computerActivity))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if !cardsDocked, !pendingCards.isEmpty {
-                    PendingCards(cards: pendingCards, room: footerRoom)
-                        .stackSegment() // keep the deepest card subtree out of the page's opaque view chain (#15274)
-                        .environment(\.cardSources, cardSources)
-                        .task(id: CardSourceInputs(cards: pendingCards.map(\.id), count: store.items.count, last: store.items.last?.id)) {
-                            findCardSources()
-                        }
-                }
+                if !cardsDocked, !pendingCards.isEmpty { footerPendingCards() }
                 // The latest question the assistant answered here (#544), until put away; Session Info lists them all.
                 if let answered = model.delegated(for: key).last {
                     DelegatedCard(answer: answered)
                 }
                 // The last card was answered: one low-key entry to the next conversation that needs you (#4348).
-                if let next = nextNeedsYouSession {
-                    NextNeedsYouStrip(title: next.assistant ? (next.title.isEmpty ? model.assistantShownName : next.title) : next.displayTitle(preferTab: model.prefersHerdrTabName(for: next))) {
-                        openNext(next)
-                    }
-                }
+                if let next = nextNeedsYouSession { footerNextNeedsYou(next) }
                 let assistantTopSlot = style == .assistant && viewing == nil && usesShellComposer && session?.isStopped != true
                 if !assistantTopSlot {
                     let queued = session?.queued ?? []
@@ -3652,7 +3661,7 @@ struct ChatView: View {
                 // The newest plan while its line is out of view (#5602): which step of how many; tap, the whole plan.
                 // Folded while a card asks something (#2970): it sat over the card's buttons.
                 if viewing == nil, let plan = latestPlan, !planLineShown, pendingCards.isEmpty || !ScreenStepsLogic.enabled {
-                    PlanPill(plan: plan) { planOpen = true }
+                    footerPlanPill(plan)
                 }
                 // The assistant takes modes on Codex too (the node maps them to Codex's sandbox / approvals); a Codex thread
                 // on its app-server takes its effort alone (setsEffortOnly).
@@ -3663,44 +3672,14 @@ struct ChatView: View {
                 let canSwitchBar = false
                 #endif
                 let modes = viewing == nil && !usesShellComposer && session?.canSend == true && (session.map({ $0.canChangeModes || $0.setsEffortOnly || canSwitchBar }) ?? true)
-                if modes {
-                    SessionModeBar(key: key, session: session, pick: requestMode)
-                        .padding(.leading, Theme.Space.xs)
-                }
+                if modes { footerModeBar() }
                 if let s = session, s.isStopped {
-                    #if os(iOS)
-                    StoppedAgentBar(session: s, coordinator: takeoverCoordinator, openTerminal: openTerminal, resume: resumeHere) { adopted in
-                        model.adopt(adopted)
-                        switchTo(adopted.key)
-                    } // Resume here opens the terminal page and resumes there (#5521)
-                    #else
-                    StoppedAgentBar(openTerminal: openTerminal) // read-only: its terminal page has the shell and Resume (#4754)
-                    #endif
+                    footerStoppedBar(s)
                 } else if session?.isTerminalOnly == true {
                     // No reader for its conversation here: the terminal is the view, one tap instead of title › ⋯ › Terminal (#6170).
-                    TerminalOnlyBar(openTerminal: openTerminal)
+                    footerTerminalOnlyBar()
                 } else if let s = session, !s.canSend, let reason = s.sourceSubtitle {
-                    #if os(iOS)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: Theme.Space.s) {
-                            Text(reason).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                            CodexTakeoverControl(session: s, coordinator: takeoverCoordinator) { adopted in
-                                model.adopt(adopted)
-                                switchTo(adopted.key)
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                            Text(reason).foregroundStyle(.secondary)
-                            CodexTakeoverControl(session: s, coordinator: takeoverCoordinator) { adopted in
-                                model.adopt(adopted)
-                                switchTo(adopted.key)
-                            }
-                        }
-                    }
-                    .font(Theme.Font.caption).frame(maxWidth: .infinity, alignment: .leading)
-                    #else
-                    Text(reason).font(Theme.Font.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    #endif
+                    footerSourceReason(s, reason)
                 } else if session == nil, let reason = model.missingSessionReason(key) {
                     // Opened outside the current manager's filtered list and the hub could not supply the row (#8748).
                     Text(reason).font(Theme.Font.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -3710,13 +3689,7 @@ struct ChatView: View {
                         BackgroundStallLine(since: stalledSince)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    AnyView(Composer(key: key, status: status, placeholder: style == .assistant ? String(localized: "Ask \(model.assistantShownName)…") : String(localized: "Message \(session?.agentLabel ?? "Claude") [Chat View c6f021]"),
-                             covered: link != nil, assistantChrome: style == .assistant && viewing == nil,
-                             onCleared: { switchTo($0) }, onOpenSession: { switchTo($0) }, onFocus: { composerTyping = $0 }, pickMode: { requestMode($0) },
-                             openAssistantModel: openAssistantModel)
-                        // The shell's expanding field stays in the page's layout graph; so does BeautifulUI's prompt bar,
-                        // whose menus hang above it: an island's hosting view takes no touches outside its bounds.
-                        .layoutIsland(enabled: !usesShellComposer && !AppStyle.current.usesBeautifulUI))
+                    footerComposer()
                 }
             }
             return AnyView(column)
@@ -3743,6 +3716,92 @@ struct ChatView: View {
                     }
                 }
             }
+    }
+
+    // The footer's items that make closures, each in a function of its own (#24562): unoptimized, every closure made
+    // in `mainFooter`'s column held a copy of this view on the stack, and the column's builder reserved over 300 KB,
+    // which took the session page past its budget (`MainPagesStackTests`). What shows, and in which order, is unchanged.
+
+    @inline(never) private func footerPendingCards() -> AnyView {
+        PendingCards(cards: pendingCards, room: footerRoom)
+            .stackSegment() // keep the deepest card subtree out of the page's opaque view chain (#15274)
+            .environment(\.cardSources, cardSources)
+            .task(id: CardSourceInputs(cards: pendingCards.map(\.id), count: store.items.count, last: store.items.last?.id)) {
+                findCardSources()
+            }
+            .stackSegment()
+    }
+
+    @inline(never) private func footerNextNeedsYou(_ next: Session) -> AnyView {
+        NextNeedsYouStrip(title: next.assistant ? (next.title.isEmpty ? model.assistantShownName : next.title) : next.displayTitle(preferTab: model.prefersHerdrTabName(for: next))) {
+            openNext(next)
+        }
+        .stackSegment()
+    }
+
+    @inline(never) private func footerPlanPill(_ plan: ChatPlan) -> AnyView {
+        PlanPill(plan: plan) { planOpen = true }.stackSegment()
+    }
+
+    @inline(never) private func footerModeBar() -> AnyView {
+        SessionModeBar(key: key, session: session, pick: requestMode)
+            .padding(.leading, Theme.Space.xs)
+            .stackSegment()
+    }
+
+    @inline(never) private func footerStoppedBar(_ s: Session) -> AnyView {
+        Group {
+            #if os(iOS)
+            StoppedAgentBar(session: s, coordinator: takeoverCoordinator, openTerminal: openTerminal, resume: resumeHere) { adopted in
+                model.adopt(adopted)
+                switchTo(adopted.key)
+            } // Resume here opens the terminal page and resumes there (#5521)
+            #else
+            StoppedAgentBar(openTerminal: openTerminal) // read-only: its terminal page has the shell and Resume (#4754)
+            #endif
+        }
+        .stackSegment()
+    }
+
+    @inline(never) private func footerTerminalOnlyBar() -> AnyView {
+        TerminalOnlyBar(openTerminal: openTerminal).stackSegment()
+    }
+
+    @inline(never) private func footerSourceReason(_ s: Session, _ reason: String) -> AnyView {
+        Group {
+            #if os(iOS)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: Theme.Space.s) {
+                    Text(reason).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    CodexTakeoverControl(session: s, coordinator: takeoverCoordinator) { adopted in
+                        model.adopt(adopted)
+                        switchTo(adopted.key)
+                    }
+                }
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text(reason).foregroundStyle(.secondary)
+                    CodexTakeoverControl(session: s, coordinator: takeoverCoordinator) { adopted in
+                        model.adopt(adopted)
+                        switchTo(adopted.key)
+                    }
+                }
+            }
+            .font(Theme.Font.caption).frame(maxWidth: .infinity, alignment: .leading)
+            #else
+            Text(reason).font(Theme.Font.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            #endif
+        }
+        .stackSegment()
+    }
+
+    @inline(never) private func footerComposer() -> AnyView {
+        AnyView(Composer(key: key, status: status, placeholder: style == .assistant ? String(localized: "Ask \(model.assistantShownName)…") : String(localized: "Message \(session?.agentLabel ?? "Claude") [Chat View c6f021]"),
+                 covered: link != nil, assistantChrome: style == .assistant && viewing == nil,
+                 onCleared: { switchTo($0) }, onOpenSession: { switchTo($0) }, onFocus: { composerTyping = $0 }, pickMode: { requestMode($0) },
+                 openAssistantModel: openAssistantModel)
+            // The shell's expanding field stays in the page's layout graph; so does BeautifulUI's prompt bar,
+            // whose menus hang above it: an island's hosting view takes no touches outside its bounds.
+            .layoutIsland(enabled: !usesShellComposer && !AppStyle.current.usesBeautifulUI))
     }
 
     /// The agent's "while you were away" recap shown open, while it is the newest thing in the chat and has not been
@@ -5038,6 +5097,86 @@ struct ChatView: View {
         return s.state.label + " " + (m < 60 ? String(localized: "\(m) min [Chat View a38788]") : String(localized: "\(m / 60) hr \(m % 60) min"))
     }
 
+    // The header's rows, each made in a function of its own (#24562): unoptimized, the header's builders reserved the
+    // stack for every row at once (over 250 KB), the session page's deepest path (`MainPagesStackTests`). What shows,
+    // and in which order, is unchanged.
+
+    @inline(never) private func headerRowOne() -> AnyView {
+        // One container for the row's glass (back, the terminal, ⋯): drawn together instead of as separate glasses.
+        GlassGroup(spacing: 8) {
+            HStack(spacing: Theme.Space.s) {
+                headerBack
+                if pane == .chat, let expand = host?.expand { hostedExpandButton(expand) }
+                Spacer(minLength: 0)
+                titleButton
+                Spacer(minLength: 0)
+                // Hosted, the goal and a /loop or background work are small marks here, as in the folded bar:
+                // the header stays one row (#3255).
+                if host != nil { hostedMarks }
+                // Files (a swipe to the left now quotes a message, #1058), the terminal (it comes up from the
+                // bottom, TerminalCover) and Git are in ···: one button there (#1205).
+                moreMenu {
+                    ThemedIcon(Theme.Icon.more).font(Theme.Font.heading).dynamicTypeSize(...DynamicTypeSize.xxLarge).scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                        .contentShape(.circle)
+                }
+                .surface(interactive: true, in: .circle)
+            }
+        }
+        .padding(.horizontal, Theme.Space.l)
+        // A hosting sheet's grabber is over the row (#3255): it starts below it.
+        .padding(.top, host?.closes == true ? Theme.Space.m : Theme.Space.xxs)
+        .padding(.bottom, Theme.Space.sm)
+        .stackSegment()
+    }
+
+    @inline(never) private func headerContextRow(tabs: Bool, activity: Bool, mode: Session?, sides: SideSessions) -> AnyView {
+        contextRow(tabs: tabs, activity: activity, mode: mode, sides: sides)
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.bottom, Theme.Space.s)
+            .stackSegment()
+    }
+
+    @inline(never) private func headerGoal(_ goal: GoalInfo) -> AnyView {
+        GoalBar(goal: goal)
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.bottom, Theme.Space.s)
+            .stackSegment()
+    }
+
+    @inline(never) private func headerWorkflows() -> AnyView {
+        workflowBar
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.bottom, Theme.Space.s)
+            .stackSegment()
+    }
+
+    @inline(never) private func headerCloseout() -> AnyView {
+        closeoutCard
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.bottom, Theme.Space.s)
+            .stackSegment()
+    }
+
+    @inline(never) private func headerPorts(_ ports: [ListeningPort]) -> AnyView {
+        SessionPortChips(machine: key.machineRef, ports: ports)
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.bottom, Theme.Space.s)
+            .stackSegment()
+    }
+
+    @inline(never) private func headerStatus() -> AnyView {
+        Group {
+            if host == nil {
+                statusLine
+                    .padding(.horizontal, Theme.Space.page)
+                    .padding(.bottom, Theme.Space.sm)
+            } else {
+                hostedAgentStrip
+            }
+        }
+        .stackSegment()
+    }
+
     /// The Agents header: back, title (with the state), the terminal and ⋯; under them, when there are any, the other
     /// agents of the space (a menu) and a /loop or background work. It folds into a slim bar as the list scrolls (not on the Mac: `ChatChrome.folds`).
     private var devChrome: some View {
@@ -5046,30 +5185,7 @@ struct ChatView: View {
                 // The bar: its two rows. In a screenshot the banner stands there instead (`ChromeBar`, #9508); the rows
                 // under it stay in screenshots as on screen (#21246).
                 VStack(spacing: 0) {
-                    // One container for the row's glass (back, the terminal, ⋯): drawn together instead of as separate glasses.
-                    GlassGroup(spacing: 8) {
-                        HStack(spacing: Theme.Space.s) {
-                            headerBack
-                            if pane == .chat, let expand = host?.expand { hostedExpandButton(expand) }
-                            Spacer(minLength: 0)
-                            titleButton
-                            Spacer(minLength: 0)
-                            // Hosted, the goal and a /loop or background work are small marks here, as in the folded bar:
-                            // the header stays one row (#3255).
-                            if host != nil { hostedMarks }
-                            // Files (a swipe to the left now quotes a message, #1058), the terminal (it comes up from the
-                            // bottom, TerminalCover) and Git are in ···: one button there (#1205).
-                            moreMenu {
-                                ThemedIcon(Theme.Icon.more).font(Theme.Font.heading).dynamicTypeSize(...DynamicTypeSize.xxLarge).scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                                    .contentShape(.circle)
-                            }
-                            .surface(interactive: true, in: .circle)
-                        }
-                    }
-                    .padding(.horizontal, Theme.Space.l)
-                    // A hosting sheet's grabber is over the row (#3255): it starts below it.
-                    .padding(.top, host?.closes == true ? Theme.Space.m : Theme.Space.xxs)
-                    .padding(.bottom, Theme.Space.sm)
+                    headerRowOne()
                     // Row two, only when there is something for it. Hosted (a task's sheet, #3255) it is one agent's page:
                     // no strip of the space's tabs, and its activity is a mark in row one.
                     let hasActivity = host == nil && (session?.loop != nil || !(session?.background ?? []).isEmpty)
@@ -5077,44 +5193,18 @@ struct ChatView: View {
                     let mode = headerModeSession
                     let sides = self.sides
                     if tabs || hasActivity || mode != nil || !sides.isEmpty {
-                        contextRow(tabs: tabs, activity: hasActivity, mode: mode, sides: sides)
-                            .padding(.horizontal, Theme.Space.l)
-                            .padding(.bottom, Theme.Space.s)
+                        headerContextRow(tabs: tabs, activity: hasActivity, mode: mode, sides: sides)
                     }
                 }
                 .modifier(ChromeBar(chrome: chrome) { scratch.lastActivity = .now })
                 // The goal it works toward (docs/integrations/agent-goal.md): a tap shows all of it.
-                if host == nil, let goal = session?.goal {
-                    GoalBar(goal: goal)
-                        .padding(.horizontal, Theme.Space.l)
-                        .padding(.bottom, Theme.Space.s)
-                }
-                if hasWorkflows {
-                    workflowBar
-                        .padding(.horizontal, Theme.Space.l)
-                        .padding(.bottom, Theme.Space.s)
-                }
+                if host == nil, let goal = session?.goal { headerGoal(goal) }
+                if hasWorkflows { headerWorkflows() }
                 // What the agent said of its own work as it stopped (#3612): above the transcript, never inside it.
-                if shownCloseout != nil {
-                    closeoutCard
-                        .padding(.horizontal, Theme.Space.l)
-                        .padding(.bottom, Theme.Space.s)
-                }
+                if shownCloseout != nil { headerCloseout() }
                 // The ports it listens on (its dev servers, docs/operations/ports.md): a tap opens the page.
-                if let ports = session?.ports, !ports.isEmpty {
-                    SessionPortChips(machine: key.machineRef, ports: ports)
-                        .padding(.horizontal, Theme.Space.l)
-                        .padding(.bottom, Theme.Space.s)
-                }
-                if pane == .chat {
-                    if host == nil {
-                        statusLine
-                            .padding(.horizontal, Theme.Space.page)
-                            .padding(.bottom, Theme.Space.sm)
-                    } else {
-                        hostedAgentStrip
-                    }
-                }
+                if let ports = session?.ports, !ports.isEmpty { headerPorts(ports) }
+                if pane == .chat { headerStatus() }
             }
         } compact: {
             compactChrome.modifier(ChromeBar(chrome: chrome) { scratch.lastActivity = .now })

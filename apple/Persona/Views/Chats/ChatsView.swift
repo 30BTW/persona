@@ -1382,51 +1382,10 @@ private struct AgentsList: View {
             if grouping == .direction, let layout = directionLayout(unpinned.filter { $0.state.isLive }) { return layout.foldIDs }
             return projection.menuSections
         }()
-        let _ = menuActions.update(sections: sectionsForMenu,
-                                   foldAll: {
-                                       if showingHighlights {
-                                           var next = highlightsFolded
-                                           for group in highlights.displayedGroups where group.kind != .needsYou {
-                                               next[group.id] = true
-                                           }
-                                           highlightsFolded = next
-                                       } else {
-                                           setFolded(folding($0, true, in: folded)); expandedQuiet = []
-                                       }
-                                   },
-                                   unfoldAll: {
-                                       if showingHighlights {
-                                           var next = highlightsFolded
-                                           for group in highlights.displayedGroups where group.kind != .needsYou {
-                                               next[group.id] = false
-                                           }
-                                           highlightsFolded = next
-                                       } else {
-                                           setFolded(Set(Self.foldedByDefault.union(Self.foldedByChoice).map { "!" + $0 }))
-                                       }
-                                   },
-                                   onMachines: { openFromList(MachineListRoute(section: .computers)) },
-                                   onHomeTerminal: { openFromList(HomeTerminalRoute()) },
-                                   onTerminals: { openFromList(TerminalsRoute()) },
-                                   onArchived: { openFromList(ArchivedAgentsRoute()) },
-                                   showingHidden: showHiddenDirectories,
-                                   toggleHidden: { showHiddenDirectories.toggle() })
-        let _ = rowActions.update(rename: { renamingSession = $0 }, close: { closingSession = $0 }, linkTodo: { linkingSession = $0 },
-                                  delete: { deletingSession = $0 }, takeover: { session in
-                                      Task {
-                                          if let adopted = await takeoverCoordinator.takeOver(session, model: model) {
-                                              model.adopt(adopted)
-                                              openFromList(adopted.key)
-                                          }
-                                      }
-                                  }, continueInNewSession: { session in
-                                      Task {
-                                          if let adopted = await takeoverCoordinator.continueInNewSession(session, model: model) {
-                                              model.adopt(adopted)
-                                              openFromList(adopted.key)
-                                          }
-                                      }
-                                  })
+        // The ⋯ menu's and the rows' actions are made in functions of their own (#25592): unoptimized, each closure made
+        // here held a copy of this view on the stack, and the body's frame took the page past its budget.
+        let _ = updateMenuActions(sections: sectionsForMenu)
+        let _ = updateRowActions()
 
         #if os(iOS)
         let _ = bindAgentMenuActions()
@@ -1450,6 +1409,57 @@ private struct AgentsList: View {
                 model.adopt(adopted)
                 openFromList(adopted.key)
             }
+    }
+
+    @inline(never) private func updateMenuActions(sections: [String]) {
+        menuActions.update(sections: sections,
+                           foldAll: {
+                               if showingHighlights {
+                                   var next = highlightsFolded
+                                   for group in highlights.displayedGroups where group.kind != .needsYou {
+                                       next[group.id] = true
+                                           }
+                                   highlightsFolded = next
+                               } else {
+                                   setFolded(folding($0, true, in: folded)); expandedQuiet = []
+                                       }
+                           },
+                           unfoldAll: {
+                               if showingHighlights {
+                                   var next = highlightsFolded
+                                   for group in highlights.displayedGroups where group.kind != .needsYou {
+                                       next[group.id] = false
+                                           }
+                                   highlightsFolded = next
+                               } else {
+                                   setFolded(Set(Self.foldedByDefault.union(Self.foldedByChoice).map { "!" + $0 }))
+                                       }
+                           },
+                           onMachines: { openFromList(MachineListRoute(section: .computers)) },
+                           onHomeTerminal: { openFromList(HomeTerminalRoute()) },
+                           onTerminals: { openFromList(TerminalsRoute()) },
+                           onArchived: { openFromList(ArchivedAgentsRoute()) },
+                           showingHidden: showHiddenDirectories,
+                           toggleHidden: { showHiddenDirectories.toggle() })
+    }
+
+    @inline(never) private func updateRowActions() {
+        rowActions.update(rename: { renamingSession = $0 }, close: { closingSession = $0 }, linkTodo: { linkingSession = $0 },
+                          delete: { deletingSession = $0 }, takeover: { session in
+                              Task {
+                                  if let adopted = await takeoverCoordinator.takeOver(session, model: model) {
+                                      model.adopt(adopted)
+                                      openFromList(adopted.key)
+                                          }
+                                      }
+                          }, continueInNewSession: { session in
+                              Task {
+                                  if let adopted = await takeoverCoordinator.continueInNewSession(session, model: model) {
+                                      model.adopt(adopted)
+                                      openFromList(adopted.key)
+                                          }
+                                      }
+                          })
     }
 
     #if os(iOS)

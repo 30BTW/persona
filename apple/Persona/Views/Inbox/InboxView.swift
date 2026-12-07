@@ -250,6 +250,9 @@ struct InboxPage: View {
                 }
                 // selecting: the bar at the bottom is the selection's (as in Mail), not the tabs'
                 .toolbar(picked == nil ? .automatic : .hidden, for: .tabBar)
+                // The chain is cut where its stages end (#25593): unoptimized, each modifier's slot holds all before it,
+                // and the page's first render reached 523 KB of stack (512 KB budget, `MainPagesStackTests`).
+                .stackSegment()
                 .sheet(item: $composing) { d in ComposeView(draft: d, accounts: d.accounts ?? accounts) }
                 .sheet(item: $editingDraft) { InboxDraftSheet(item: $0, accounts: accounts) }
                 .sheet(item: $answering) { SessionlessCardSheet(interaction: $0) }
@@ -263,6 +266,7 @@ struct InboxPage: View {
                 }
                 .sheet(item: $ruling) { InboxPolicySheet(target: $0) }
                 .sheet(item: $todoRequest) { InboxDueSheet(request: $0) }
+                .stackSegment()
                 .accessibleConfirmationDialog(InboxBulk.confirmTitle, isPresented: $confirming, titleVisibility: .visible, hasCancel: true) {
                     Button(InboxBulk.confirmButton(count: cleanScope.count)) { clean(confirmed: true) }
                         .accessibilityIdentifier("inbox.cleanConfirm")
@@ -309,6 +313,7 @@ struct InboxPage: View {
                     bar.enter(query)
                     history = model.inboxHistory != nil
                 }
+                .stackSegment()
                 // History asked for (a link to the former Notifications page, #22964): shown, at the record named.
                 .task(id: model.inboxHistory) {
                     guard let request = model.inboxHistory else { return }
