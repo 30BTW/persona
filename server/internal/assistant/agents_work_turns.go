@@ -680,6 +680,7 @@ func turnErrorTransient(c proto.Session) bool {
 		return false
 	}
 	if code := sessionTurnErrorCode(c); code == proto.TurnErrorModelFallbackUnavailable || code == proto.TurnErrorImagesTooLarge ||
+		code == proto.TurnErrorContextTooLong ||
 		code == proto.TurnErrorModelRoute && !modelretry.GatewayOrUpstreamFailure(c.TurnError) {
 		return false
 	}

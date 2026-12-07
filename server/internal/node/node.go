@@ -215,6 +215,11 @@ type Node struct {
 	files   map[string]*transcript.File // session id -> parsed transcript
 	paths   map[string]string           // session id -> transcript path
 	pathsAt map[string]time.Time        // when a path was last reported or chosen (transcriptPath looks again after 30 s)
+	// compactDoneSnapshots keeps recent Compaction=Done rows for assistant conversations that have neither a live
+	// process nor a transcript file (the first-turn context-overflow heal removes the only JSONL, #24951). The
+	// ordinary row sources then have no row for the id, so without this snapshot the done state never reaches
+	// clients waiting on the compaction. Guarded by mu; entries expire and are skipped once a real row exists.
+	compactDoneSnapshots map[string]compactDoneSnapshot
 	// agyShown: agy pane row -> the conversation it showed when it was last listed (agyaliases.go).
 	agyShown map[string]agyShown
 	// agyStopped: agy conversation -> the pane the user closed or stopped it in, and when (agystopped.go).

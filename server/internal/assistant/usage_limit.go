@@ -112,7 +112,8 @@ func providerRecoveryEligible(sess proto.Session, text string) bool {
 		return false
 	}
 	if code := sessionTurnErrorCode(sess); code == proto.TurnErrorModelFallbackUnavailable ||
-		code == proto.TurnErrorImagesTooLarge || (userTurnError(code) && !transientError(text)) {
+		code == proto.TurnErrorImagesTooLarge || code == proto.TurnErrorContextTooLong ||
+		(userTurnError(code) && !transientError(text)) {
 		return false
 	}
 	if sess.TurnErrorKind == "" {
