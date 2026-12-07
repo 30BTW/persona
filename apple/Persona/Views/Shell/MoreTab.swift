@@ -155,6 +155,10 @@ struct MorePage: View {
         #if os(iOS)
         main.append(Card(id: "recordings", title: MeetingWords.place, symbol: Theme.Icon.meeting, color: Theme.Hue.slate, target: .route(.recordings)))
         #endif
+        if WebPublishingAvailability.shared.isEnabled {
+            main.append(Card(id: "published-pages", title: String(localized: "Published Pages [Web Publishing]"),
+                             symbol: Theme.Icon.web, color: Theme.Hue.blue, target: .route(.publishedPages)))
+        }
         var away: [Card] = []
         #if os(iOS) && canImport(PersonaNavigationSchedules)
         let nav = SidebarNavigationController.shared

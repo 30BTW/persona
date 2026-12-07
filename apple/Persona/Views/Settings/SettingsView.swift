@@ -438,7 +438,7 @@ enum SettingsPage: Hashable {
     case knowledgeSelection
     /// Settings › hub: the hubs paired, by group (docs/protocol/multi-hub.md).
     case hubs
-    case hub, skills
+    case hub, skills, publishedPages
     /// A connector of the hub's by its id (GET /api/v1/connectors): GitHub…; `manager`: another manager's copy
     /// (docs/assistant/managers.md "Grouping"), nil the default's.
     case connector(String, manager: String? = nil)
@@ -615,6 +615,7 @@ private struct SettingsDestinations: ViewModifier {
         case .connectors: ConnectorsView()
         case .sent: SentView()
         case .hub: HubSettingsPage()
+        case .publishedPages: PublishedPagesView()
         case .skills: SkillsPage()
         case .plugins: ExtensionsView()
         case .plugin(let id, let manager): ExtensionDetailView(id: id, manager: manager)

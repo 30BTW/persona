@@ -187,7 +187,8 @@ struct ShellView: View {
                          openSpace: { go(.space($0)) },
                          openNewSpace: { go(.newSpace) },
                          openRecordingsPage: openRecordingsPage,
-                         openStarred: openStarredPage)
+                         openStarred: openStarredPage,
+                         openPublishedPages: { go(.publishedPages) })
             // Keep the drawer's route closures out of the page strip's opaque type (#6735, #12249).
             .stackSegment()
     }

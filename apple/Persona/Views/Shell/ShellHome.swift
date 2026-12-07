@@ -582,6 +582,7 @@ struct ShellDestinations: ViewModifier {
             #else
             KnowledgeView() // the Mac records nothing: its Knowledge lists the hub's recordings
             #endif
+        case .publishedPages: PublishedPagesView()
         }
     }
 }

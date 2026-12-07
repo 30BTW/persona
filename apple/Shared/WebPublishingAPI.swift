@@ -51,13 +51,23 @@ nonisolated extension APIClient {
     /// Pass the draft whose preview the owner reviewed, so the ID, revision, and digest stay bound together.
     func publishArtifactDraft(_ reviewedDraft: WebPublishing.Draft, lifetime: WebPublishing.Lifetime? = nil,
                               autoUpdate: Bool) async throws -> WebPublishing.Artifact {
-        let payload = PublishArtifactRequest(expectedRevision: reviewedDraft.revision, contentSHA256: reviewedDraft.contentSHA256,
+        try await publishArtifactDraft(id: reviewedDraft.id, expectedRevision: reviewedDraft.revision,
+                                       contentSHA256: reviewedDraft.contentSHA256, lifetime: lifetime, autoUpdate: autoUpdate)
+    }
+
+    func publishArtifactDraft(id: WebPublishing.DraftID, expectedRevision: Int64, contentSHA256: String,
+                              lifetime: WebPublishing.Lifetime? = nil, autoUpdate: Bool) async throws -> WebPublishing.Artifact {
+        let payload = PublishArtifactRequest(expectedRevision: expectedRevision, contentSHA256: contentSHA256,
                                              expiresInDays: lifetime, autoUpdate: autoUpdate)
-        return try await post(Self.artifactDraftPath(reviewedDraft.id) + "/publish", body: payload, as: ArtifactResponse.self).artifact
+        return try await post(Self.artifactDraftPath(id) + "/publish", body: payload, as: ArtifactResponse.self).artifact
     }
 
     func declineArtifactDraft(_ draft: WebPublishing.Draft) async throws -> WebPublishing.Draft {
-        try await post(Self.artifactDraftPath(draft.id) + "/decline", body: ArtifactRevisionRequest(expectedRevision: draft.revision),
+        try await declineArtifactDraft(id: draft.id, expectedRevision: draft.revision)
+    }
+
+    func declineArtifactDraft(id: WebPublishing.DraftID, expectedRevision: Int64) async throws -> WebPublishing.Draft {
+        try await post(Self.artifactDraftPath(id) + "/decline", body: ArtifactRevisionRequest(expectedRevision: expectedRevision),
                        as: ArtifactDraftResponse.self).draft
     }
 
@@ -148,10 +158,11 @@ nonisolated extension WebPublishing {
         }
     }
 
-    enum Conflict: Sendable {
+    enum Conflict: Equatable, Sendable {
         case draftChanged
         case revisionConflict
         case disabled
+        case linkKeyUnavailable
     }
 }
 
@@ -163,6 +174,7 @@ nonisolated extension APIError {
         case "draft_changed": return .draftChanged
         case "revision_conflict": return .revisionConflict
         case "disabled": return .disabled
+        case "link_key_unavailable": return .linkKeyUnavailable
         default: return nil
         }
     }

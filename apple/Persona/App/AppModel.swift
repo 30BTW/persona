@@ -1713,6 +1713,7 @@ final class AppModel {
         TodoStore.shared.forget()
         TasksStore.shared.forget()
         ConversationTopicsStore.shared.forget()
+        WebPublishingAvailability.shared.reset()
         OutboundSendersCache.shared.reset()
         cancelAllItemsAutoRetries()
         forgetDemoChats()
@@ -1763,6 +1764,7 @@ final class AppModel {
         TodoStore.shared.forget()
         TasksStore.shared.forget()
         ConversationTopicsStore.shared.forget()
+        WebPublishingAvailability.shared.reset()
         OutboundSendersCache.shared.reset()
         cancelAllItemsAutoRetries()
         forgetDemoChats()
@@ -4515,6 +4517,13 @@ final class AppModel {
             if isHub { textLookup.refresh() }
             // The direction tree changes while the socket is down: read it again on every (re)connect (#4352).
             if isHub, let hubAPI = api { Task { await refreshDirectionTree(hubAPI) } }
+            if isHub, let link = link(group) {
+                if link.isDemo {
+                    WebPublishingAvailability.shared.reset()
+                } else {
+                    WebPublishingAvailability.shared.refresh(api: link.api, group: group)
+                }
+            }
             // Its features say again whether this hub's filing routes are there (#11516), whichever hub is picked now; a
             // page open on the current hub reads again (`hubHellos`).
             DirectionFilings.shared.hello(group)
@@ -6749,6 +6758,10 @@ final class AppModel {
         SavedPromptStore.shared.forget()
         SavedPromptStore.shared.reload()
         ConversationTopicsStore.shared.forget()
+        WebPublishingAvailability.shared.reset()
+        if let hub, !hub.isDemo {
+            WebPublishingAvailability.shared.refresh(api: hub.api, group: hub.group)
+        }
         #if os(iOS)
         refreshStarred(reset: true)
         refreshAssistantNotifications(reset: true)

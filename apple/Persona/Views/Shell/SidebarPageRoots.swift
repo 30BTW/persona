@@ -32,6 +32,7 @@ enum SidebarPageRoot: Hashable {
             case .starred: .starred
             #endif
             case .recordings: .recordings
+            case .publishedPages: .publishedPages
             case .extensionPage(let r): .extensionPage(r)
             }
         case let route as SidebarRoute:
@@ -144,6 +145,7 @@ extension SidebarPageRoot {
         case .starred: .page(ShellRoute.starred)
         #endif
         case .recordings: .page(ShellRoute.recordings)
+        case .publishedPages: .page(ShellRoute.publishedPages)
         case .extensionPage(let r): .page(ShellRoute.extensionPage(r))
         case .messages: .page(SidebarRoute.messages)
         case .newSpace: .page(SidebarRoute.newSpace)
