@@ -77,12 +77,12 @@ Progress lists and counts the conversation's open tasks by **the To-dos page's r
 `web/src/lib/todo-triage.ts`, the same `countsAsOpen` as the page's "Not done"): working, waiting for the user, finished but
 unseen and stopped between rounds count; a task shelved (no activity for 48 h, nothing running, not restored on this
 browser) folds under one **Shelved N** line and is not counted; accepted (task_review accepted), deployed, done, cancelled
-and old failed starts fold under **Closed N**. The main conversation watches every task, so its entries have a row for
-every to-do whatever its origin; counted task rows across Needs you, In progress, Parked and Persona reviewing sum to the To-dos page's "Not done". Other conversations count only the tasks
-they handed out. What needs the user sorts first (`todoRank`), each row leads with its status mark (`TaskMark`). A row
-stays visible whatever its bucket — a parked task past 48 h still reads its parked line, a shelved one unfolds from
-**Shelved N** — but the badge counts a to-do row only while `countsAsOpen` says the page counts it open; each task row
-carries `data-counts-open` so the trays' open markers and the To-dos header are one number. Rows that are no to-do
+and old failed starts fold under **Closed N**. The main conversation watches every task whatever its origin. Other
+conversations count only the tasks they handed out. What needs the user sorts first (`todoRank`), and each row leads
+with its status mark (`TaskMark`). In progress folds subtasks under their highest visible ancestor (#25122), with
+each descendant's status, progress and task link available when the row opens. A task whose ancestors are all outside
+the tray keeps its own row. The capsule and header count each group containing open work once. Untouched personal
+to-dos under Not started and inactive tasks under Shelved do not contribute to the count. Rows that are no to-do
 (a hand-opened Agent, a plan waiting for Start, a draft card, the chat's own ask card) remain one item each as before.
 Plan tasks waiting for Start are no to-dos yet: neither Progress nor the To-dos page lists or counts them. While a plan waits
 a fourth entry, **To start N**, sits after Pending: its tray is the plan cards themselves (Start, Edit, Don't start), so a
