@@ -864,8 +864,10 @@ struct AssistantActionBar: View {
             // One header for every tray (the web's since #24591): the title and its entry's count, the tray's own action
             // (Finished's link), All Tasks › (not Summary's: it is no list of tasks) and ×.
             HStack(spacing: Theme.Space.s) {
-                (Text(title).foregroundStyle(.secondary)
-                    + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(.tertiary))
+                // The title in the primary ink and its count in the quiet ink that still reads at 4.5:1 (the web's
+                // `font-semibold` ink and `text-ink-3`, #25573); `.secondary` / `.tertiary` measured about 3:1 and 2:1.
+                (Text(title).foregroundStyle(.primary)
+                    + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(Theme.Reply.secondaryInk))
                     .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
                     .accessibilityIdentifier("action-tray.title")
                 Spacer(minLength: Theme.Space.s)
