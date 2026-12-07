@@ -122,12 +122,13 @@ export function useNavPages() {
   // the counts on the pages are the current assistant's (docs/assistant/managers.md "Clients"); the other assistants' are in
   // the switcher at the sidebar's head. Numbers, not the computers: a push of a computer's load or memory leaves them
   // equal and doesn't draw the sidebar again.
-  const scope = useScope();
-  const online = useStore((s) => scoped(s.machines, scope).filter((m) => m.online).length);
-  const total = useStore((s) => scoped(s.machines, scope).length);
+  const machineScope = useScope();
+  const online = useStore((s) => scoped(s.machines, machineScope).filter((m) => m.online).length);
+  const total = useStore((s) => scoped(s.machines, machineScope).length);
   const assistant = useStore((s) => s.assistant);
   const todosSupported = useStore((s) => s.todosSupported);
-  const { layout, board: todoBoard } = useTodoRead(scope);
+  const todoScope = useScope("installed");
+  const { layout, board: todoBoard } = useTodoRead(todoScope);
   const legacyNeeds = useOwnerNeeds(layout !== null && !todoBoard);
   const todosBadge = todoBoard?.counts.needs_you ?? legacyNeeds.size;
   const todosBadgeLabel = todosBadge ? t("sidebar.todos_badge_title", { count: todosBadge }) : undefined;
