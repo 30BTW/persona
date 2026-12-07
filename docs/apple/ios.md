@@ -1168,6 +1168,13 @@ Merged as before, and the folded Duo keeps the side rail it was given (#4231).
   the web come last under **Put Away**, so none is lost on the phone. Search sits over the bar and Settings at the top
   right. It keeps a stack of its own: a page opened from the cards comes back with Back, and choosing More again while
   one is open goes back to the cards.
+- **The drawer** in this layout (the owner picked it on 2026-12-06 from two drafts): the bar's own places over the
+  chats, in the bar's order and from the bar's own list (`ShellTabBar.Item.places`), so the two never drift; the place
+  in front is shaded. No Main Chat row — Assistant is the way back to that conversation — and no pages, which are
+  More's cards; the drawer is the assistant's chats. **All** sits at the trailing end of their heading
+  (`sidebar-all-chats`, the same full list as the row it replaces) instead of in a row under them. The bar is not
+  drawn while the drawer is out, since the drawer is the navigation then, but the page keeps the bar's room
+  throughout, so nothing moves under the drawer as it slides (`ShellView.barRoom`).
 - **The first screen says where the navigation went** (`TabBarNotice`): one notice over the composer with **Switch
   Back**, for the phones that never picked a layout, since the places moved under them (`PRINCIPLES.md`, principle 3).
   Its ✕, and switching back, put it away on that device for good; a phone whose owner picked a layout keeps it and is
