@@ -674,9 +674,11 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 				list[i].Space = identity.SpaceOf(list[i].Cwd)
 			}
 		}
-		v, hasView := shown[list[i].SessionID]
-		sameHostView := hasView && (v.MachineID == "" || s.sameMachine(machine, v.MachineID))
-		if sameHostView && v.Title != "" && list[i].Assistant {
+		v := shown[list[i].SessionID] // none (the zero view) clears what an earlier decoration put on the row
+		if v.MachineID != "" && !s.sameMachine(machine, v.MachineID) {
+			v = SessionView{} // another computer's conversation with the same id: none of its view (#25360)
+		}
+		if v.Title != "" && list[i].Assistant {
 			list[i].Title = v.Title // "MMDD | type | topic", the user's own, "Persona" for the main one (titles.go)
 		}
 		s.nameAgentRow(machine, &list[i])
@@ -684,24 +686,22 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].Channels = ch // where its messages came from (docs/extensions/channels.md "Source markers")
 		}
 		if list[i].Assistant {
-			if sameHostView {
-				list[i].Archived, list[i].Tags = v.Archived, rowTagsOf(v.Tags)
-				list[i].Origin, list[i].OriginRef, list[i].OpenedBy = v.Origin, v.OriginRef, v.OpenedBy // origins.go
-				if v.Origin == OriginSubagent {
-					list[i].IsSubagent, list[i].Origin = true, ""
-					list[i].SetAgentIntroduced(true)
-				}
-				list[i].ModelPick = v.ModelPick // what its next messages run on (model_pick.go)
+			list[i].Archived, list[i].Tags = v.Archived, rowTagsOf(v.Tags)
+			list[i].Origin, list[i].OriginRef, list[i].OpenedBy = v.Origin, v.OriginRef, v.OpenedBy // origins.go
+			if v.Origin == OriginSubagent {
+				list[i].IsSubagent, list[i].Origin = true, ""
+				list[i].SetAgentIntroduced(true)
 			}
+			list[i].ModelPick = v.ModelPick // what its next messages run on (model_pick.go)
 			reconcileFoldedEffort(&list[i])
 			// Messages from other conversations wait in the assistant while it runs: shown like typed-ahead input, after
 			// the user's own (the node's), and counted so the apps leave them alone: the assistant delivers them when the
 			// turn ends, and the queue's actions are claude's (#4342).
-			if q := v.Queued; sameHostView && len(q) > 0 {
+			if q := v.Queued; len(q) > 0 {
 				list[i].Queued = append(slices.Clip(list[i].Queued), q...) // the node's slice is shared: never write into it
 				list[i].QueuedRelayed = uint16(min(len(q), math.MaxUint16))
 			}
-			if u := v.Undelivered; sameHostView && len(u) > 0 {
+			if u := v.Undelivered; len(u) > 0 {
 				kept := slices.Clone(u) // the owner's messages that could not go in (undelivered.go, #10194)
 				list[i].Undelivered = &kept
 			}
