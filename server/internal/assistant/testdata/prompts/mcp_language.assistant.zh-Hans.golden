@@ -2145,7 +2145,7 @@
   },
   {
     "name": "persona_settings",
-    "description": "Read and change Persona's settings: inbox sorting and task links, 关于我, default launcher, mail accounts, machine Claude Code exclusions and extensions. List keys and inputs; get reads one. set/add/remove show before → after on the phone and wait for approval; secrets are entered there, never requested in chat. Change only what was asked.\n\nModel groups `model_config.kb`, `model_config.inbox.triage`, `model_config.agent.delegate` and `model_config.translate`: `get` returns their effective binding, revision and compatible `purpose.provider_ids`. `set` and `test` take one listed provider ID as value. Changing provider clears the old model, effort and permission mode. `test` only checks the connection (no approval, not saved); an unverified or offline provider may still be saved.\n\n`assistant.standing_authorizations`: only the main conversation may replace the list at its current revision with the user’s phone approval. Each grant names `machine_id`, absolute `directory`, `actions` (merge, push, deploy-test, deploy-production, send, delete, spend), `conditions`, exact user `quote`, `source` and `reversible`. Keep unchanged grants by ID; replace one by removing it and adding it without an ID. Never invent a quote or expand scope. Only independently verifiable conditions may permit automatic answers. Revoke in Settings. Tool permissions are never auto-approved.",
+    "description": "Read/change Persona settings (inbox, 关于我, launcher, mail, exclusions, extensions). `list` shows keys; `get` reads one; `set`/`add`/`remove` ask phone approval (secrets entered there, never in chat). Batch multiple managed changes (including `tasks.trust` adds/removes) via `changes` (or `action: \"batch\"`) in one atomic card; omit single-item fields. Change only what was asked.\n\nModel groups (`model_config.{kb,inbox.triage,agent.delegate,translate}`): `get` returns binding, revision, `purpose.provider_ids`; `set`/`test` take a listed provider ID (provider change clears model/effort/permission mode; `test` checks connectivity only).\n\n`assistant.standing_authorizations`: main chat only, current revision, phone approval. Fields: `machine_id`, absolute `directory`, `actions` (merge, push, deploy-test, deploy-production, send, delete, spend), `conditions`, exact `quote`, `source`, `reversible`. Keep unchanged grants by ID; replace via remove+add without ID. Never invent quotes/expand scope; auto-answers need verifiable conditions. Revoke in Settings; never auto-approve tool permissions.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2157,13 +2157,14 @@
             "set",
             "test",
             "add",
-            "remove"
+            "remove",
+            "batch"
           ],
           "description": "default list"
         },
         "key": {
           "type": "string",
-          "description": "from list (inbox.rules, mail.accounts, extension.\u003cid\u003e…)"
+          "description": "key from list"
         },
         "value": {
           "type": [
@@ -2175,18 +2176,58 @@
             "array",
             "null"
           ],
-          "description": "set: new value; test: provider ID; add: item (see its list entry)"
+          "description": "new value, provider ID, or item"
         },
         "id": {
           "type": "string",
-          "description": "remove: item ID (from get)"
+          "description": "remove item ID"
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "action",
+              "key"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "set",
+                  "add",
+                  "remove"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "atomic batch changes in one card"
         },
         "reason": {
           "type": "string"
         },
         "user_quote": {
           "type": "string",
-          "description": "owner's exact words; never invent"
+          "description": "exact owner words; never invent"
         }
       },
       "additionalProperties": false

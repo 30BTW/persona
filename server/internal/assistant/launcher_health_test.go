@@ -517,7 +517,7 @@ func TestAgentStartRecordsRefusedHealthDetour(t *testing.T) {
 		t.Fatalf("expected admission refusal on the detour, got %v, starts %v", err, f.starts)
 	}
 	p := onlyStoredPlacement(t, s.store().(models.SettingsPrefixStore))
-	checkPlacementGolden(t, &p, "v1 enforce l4 ->  (assistant-tasks.admission_load) | l4 launcher_unhealthy no_resources | server launcher_unhealthy no_resources | box assistant-tasks.admission_load health=0")
+	checkPlacementGolden(t, &p, "v1 enforce l4 ->  (assistant-tasks.admission_load) | l4 launcher_unhealthy | server launcher_unhealthy | box assistant-tasks.admission_load health=0")
 	if p.Status != placementStatusFailed || p.Target != "box" || p.Choice != "" || p.SessionID != "" || p.Error == "" {
 		t.Fatalf("refused health detour placement = %+v, want failed targeting box with empty choice/session", p)
 	}
