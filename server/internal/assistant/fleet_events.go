@@ -27,6 +27,7 @@ const nodeEventCheckWait = 3 * time.Second
 func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool {
 	if event == "launchers.changed" {
 		s.models().LaunchersChanged(machine)
+		s.resumeSetupRelays(context.Background(), machine, "", false)
 		return false
 	}
 	check, cancel := context.WithTimeout(context.Background(), nodeEventCheckWait)
