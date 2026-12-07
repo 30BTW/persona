@@ -36,6 +36,14 @@ func shareProjectionCall(t *testing.T, n *Node, req devicewire.ShareProjectionRe
 	return got
 }
 
+// sharesTurn says whether p is complete and shares one turn: the typed prompt as a user message (#25543), then the
+// answer.
+func sharesTurn(p devicewire.ShareProjection, prompt, answer string) bool {
+	return p.Complete && p.Frontier.Adapter == "agy-jsonl.v1" && len(p.Messages) == 2 &&
+		p.Messages[0].Message.Role == devicewire.PublicShareRoleUser && p.Messages[0].Message.Text == prompt &&
+		p.Messages[1].Message.Role == devicewire.PublicShareRoleAssistant && p.Messages[1].Message.Text == answer
+}
+
 func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
@@ -71,7 +79,7 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 		SessionID:   wireids.SessionID(cliSessionID),
 		Incarnation: inc,
 	})
-	if !first.Complete || first.Frontier.Adapter != "agy-jsonl.v1" || len(first.Messages) != 1 || first.Messages[0].Message.Text != "Synthetic answer one" {
+	if !sharesTurn(first, "Synthetic prompt", "Synthetic answer one") {
 		t.Fatalf("companion CLI projection: %+v", first)
 	}
 
@@ -80,14 +88,14 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 		SessionID:   wireids.SessionID(desktopSID),
 		Incarnation: "desktop-inc",
 	})
-	if !dFirst.Complete || dFirst.Frontier.Adapter != "agy-jsonl.v1" || len(dFirst.Messages) != 1 || dFirst.Messages[0].Message.Text != "Synthetic desktop answer" {
+	if !sharesTurn(dFirst, "Synthetic desktop prompt", "Synthetic desktop answer") {
 		t.Fatalf("desktop primary root projection: %+v", dFirst)
 	}
 	ideProj := shareProjectionCall(t, n, devicewire.ShareProjectionRequest{
 		SessionID:   wireids.SessionID(ideSID),
 		Incarnation: "ide-inc",
 	})
-	if !ideProj.Complete || ideProj.Frontier.Adapter != "agy-jsonl.v1" || len(ideProj.Messages) != 1 || ideProj.Messages[0].Message.Text != "Synthetic desktop answer" {
+	if !sharesTurn(ideProj, "Synthetic desktop prompt", "Synthetic desktop answer") {
 		t.Fatalf("desktop antigravity-ide fallback projection: %+v", ideProj)
 	}
 
@@ -98,7 +106,7 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 		Incarnation: "desktop-inc",
 		Previous:    &dFirst.Frontier,
 	})
-	if !dSecond.Complete || len(dSecond.Messages) != 2 || dSecond.Messages[1].FirstSeen < dFirst.Frontier.EOF {
+	if !dSecond.Complete || len(dSecond.Messages) != 3 || dSecond.Messages[2].FirstSeen < dFirst.Frontier.EOF {
 		t.Fatalf("desktop appended projection: %+v", dSecond)
 	}
 	// Simulate pruneTranscriptFile truncation on desktop transcript_full.jsonl -> source_changed.
@@ -120,7 +128,7 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 		Incarnation: inc,
 		Previous:    &first.Frontier,
 	})
-	if !second.Complete || len(second.Messages) != 2 || second.Messages[1].FirstSeen < first.Frontier.EOF {
+	if !second.Complete || len(second.Messages) != 3 || second.Messages[2].FirstSeen < first.Frontier.EOF {
 		t.Fatalf("appended CLI projection: %+v", second)
 	}
 	agyTestAppend(t, cliPath, `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:02:00Z","content":"Rewound answer"}`+"\n")
@@ -193,7 +201,7 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 		SessionID:   wireids.SessionID(paneSessionID),
 		Incarnation: "pane-inc",
 	})
-	if !paneProj.Complete || paneProj.Frontier.Adapter != "agy-jsonl.v1" || len(paneProj.Messages) != 1 || paneProj.Messages[0].Message.Text != "Synthetic answer one" {
+	if !sharesTurn(paneProj, "Synthetic prompt", "Synthetic answer one") {
 		t.Fatalf("live agy pane projection: %+v", paneProj)
 	}
 

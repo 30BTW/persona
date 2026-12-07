@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,7 +67,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 			var oldRunner *runnerProcess
 			waitFor(t, "legacy companion supervised", func() bool {
 				liveCompanions.Range(func(k, v any) bool {
-					if c := v.(*hostedCompanion); c.runner.runtime == agyCompanionRuntime && c.runner.childPID > 0 {
+					if c := v.(*hostedCompanion); c.dataDir == data && c.runner.runtime == agyCompanionRuntime && c.runner.childPID > 0 {
 						oldConv = k.(string)
 						oldRunner = c.runner
 						return false
@@ -106,6 +107,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 				<-oldRunner.done
 				oldRunner.streams.halt()
 				oldHost.setAgyBridge(false)
+				liveCompanions.Delete(oldConv) // the predecessor process is gone, and what it supervised with it
 			}
 			handoverPlatformSupported = oldPlatform
 
@@ -150,21 +152,26 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 			// New RuntimeHost starts a fresh companion runner and writes its companion record so
 			// subsequent session_host_v1 updates preserve it.
 			nextHost := NewRuntimeHost("v2", socket)
+			nextLogs := &syncBuffer{}
+			nextHost.logger = log.New(nextLogs, "", 0)
 			nextHost.EnableAutoCompanions()
 			nextHost.setAgyBridge(true)
 			t.Cleanup(func() { nextHost.setAgyBridge(false) })
 
+			// The bridge says the companion runs once supervise has registered and recorded it (the companion is
+			// listed in liveCompanions a moment before its record is written).
+			waitFor(t, "fresh companion started by successor", func() bool { return strings.Contains(nextLogs.String(), "agy runtime: running") })
 			var newConv string
-			waitFor(t, "fresh companion started by successor", func() bool {
-				liveCompanions.Range(func(k, v any) bool {
-					if c := v.(*hostedCompanion); c.runner.runtime == agyCompanionRuntime && c.runner.childPID > 0 && k.(string) != oldConv {
-						newConv = k.(string)
-						return false
-					}
-					return true
-				})
-				return newConv != ""
+			liveCompanions.Range(func(k, v any) bool {
+				if c := v.(*hostedCompanion); c.dataDir == data && c.runner.runtime == agyCompanionRuntime && c.runner.childPID > 0 && k.(string) != oldConv {
+					newConv = k.(string)
+					return false
+				}
+				return true
 			})
+			if newConv == "" {
+				t.Fatalf("successor runs no fresh companion; its log:\n%s", nextLogs)
+			}
 			if _, err := os.Stat(companionRecordPath(data, newConv)); err != nil {
 				t.Fatalf("fresh companion record missing for future handovers: %v", err)
 			}
