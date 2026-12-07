@@ -39,6 +39,101 @@ func TestQueuedDigestDropsAcceptedTasks(t *testing.T) {
 	}
 }
 
+func TestReportWakeAfterReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, verdict, report string
+		fresh, mergeLateOld   bool
+		wantReport            bool
+	}{
+		{name: "accepted old report", verdict: reviewAccepted, report: upReportDone},
+		{name: "parked old report", verdict: reviewParked, report: upReportDone},
+		{name: "parked old blocked status", verdict: reviewParked, report: upReportBlocked},
+		{name: "parked blocking question", verdict: reviewParked, report: upReportQuestion, wantReport: true},
+		{name: "parked new report", verdict: reviewParked, report: upReportDone, fresh: true, wantReport: true},
+		{name: "parked new report followed by an older one", verdict: reviewParked, report: upReportDone, fresh: true, mergeLateOld: true, wantReport: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := newQuietService(t)
+			s.stopSuperviseTimers()
+			setSuperviseTimings(s, superviseTimings{gather: time.Nanosecond, every: time.Nanosecond, urgent: time.Nanosecond})
+			ctx := t.Context()
+			todo, err := s.createTodo(ctx, "Check the release", "", "conv1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC().Add(-time.Minute)
+			s.signal(superviseSignal{Todo: todo.ID, Kind: sigAgentSendReplies, Key: "reply", At: at, To: "conv1", Detail: "The Agent replied"})
+			s.sendDigest(ctx)
+			if got := f.noticesTo("conv1"); len(got) != 1 || !strings.Contains(got[0], "signal="+sigAgentSendReplies) {
+				t.Fatalf("expected the reply in the first batch: %q", got)
+			}
+			review := map[string]any{"todo_id": todo.ID, "verdict": tc.verdict}
+			if tc.verdict == reviewParked {
+				review = waitingPark()
+				review["todo_id"] = todo.ID
+			}
+			if _, err := runJSON(t, s, "conv1", "task_review", review); err != nil {
+				t.Fatal(err)
+			}
+			old := superviseSignal{Todo: todo.ID, Kind: sigReport, Report: tc.report, Key: at.Format(time.RFC3339Nano), At: at, Detail: "Earlier Agent report"}
+			wantDetail := old.Detail
+			if tc.fresh {
+				fresh := old
+				fresh.At = time.Now().UTC()
+				fresh.Key = fresh.At.Format(time.RFC3339Nano)
+				fresh.Detail = "New verification evidence from the Agent"
+				s.signal(fresh)
+				wantDetail = fresh.Detail
+			}
+			if !tc.fresh || tc.mergeLateOld {
+				s.signal(old)
+			}
+			s.sendDigest(ctx)
+			got := f.noticesTo("conv1")
+			if tc.wantReport {
+				if len(got) != 2 || !strings.Contains(got[1], "signal="+sigReport) || !strings.Contains(got[1], wantDetail) {
+					t.Fatalf("expected a second batch with the actionable report: %q", got)
+				}
+			} else if len(got) != 1 {
+				t.Fatalf("stale report woke the supervisor: %q", got)
+			}
+		})
+	}
+}
+
+func TestQueuedReportRecheckedAfterParking(t *testing.T) {
+	s, f := newQuietService(t)
+	s.stopSuperviseTimers()
+	ctx := t.Context()
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
+	todo, err := s.createTodo(ctx, "Check the release", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Minute)
+	g := superviseSignal{Todo: todo.ID, Kind: sigReport, Report: upReportDone, Key: at.Format(time.RFC3339Nano), At: at, Detail: "Earlier Agent report"}
+	s.signal(g)
+	s.sendDigest(ctx)
+	if s.queuedFor("conv1") != 1 {
+		t.Fatal("the busy supervisor did not queue the report")
+	}
+	review := waitingPark()
+	review["todo_id"] = todo.ID
+	if _, err := runJSON(t, s, "conv1", "task_review", review); err != nil {
+		t.Fatal(err)
+	}
+	drainQueuedDigest(t, s, f)
+	if got := f.noticesTo("conv1"); len(got) != 0 || s.queuedFor("conv1") != 0 {
+		t.Fatalf("old report remained actionable after parking: sends=%q queue=%d", got, s.queuedFor("conv1"))
+	}
+}
+
 func TestQueuedDigestOnlySendsActionableTasks(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Accepted example", "Actionable example")
 	closeTodo(t, s, tasks[0].ID)

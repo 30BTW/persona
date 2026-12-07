@@ -911,7 +911,7 @@ func (s *Service) queueDigest(to string, msg relayMsg, kept []superviseSignal, a
 
 // mergeTwoSignals merges a newer signal g over an older signal cur with the same id().
 func mergeTwoSignals(cur, g superviseSignal) superviseSignal {
-	if g.Kind == sigReport && cur.Key != g.Key {
+	if g.Kind == sigReport {
 		g = joinReports(cur, g)
 	}
 	if g.Kind == sigInbox && cur.Key != g.Key {
@@ -1171,6 +1171,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		return prompts.SuperviseEntry{}, false
 	}
 	st := v.state(t)
+	if park := v.parking(); g.Kind == sigReport && park != nil && supervisequeue.StaleParkedReport(
+		g.Key, g.LatestReportAt, park.At, g.Report == upReportQuestion || g.DeliveryAssociationPR != "",
+		v.Progress != nil && v.Progress.At.After(park.At)) {
+		return prompts.SuperviseEntry{}, false
+	}
 	var replyAsk acceptAsk
 	var draft *TodoPRStatus
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "promise:") && !s.outboundSignalHolds(ctx, g) {

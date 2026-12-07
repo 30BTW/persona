@@ -395,7 +395,7 @@ func (s *Service) agentDecisionTool(ctx context.Context, machine, session, name 
 			return "", errors.New("that decision is the user's: ask them instead of replacing it")
 		}
 	}
-	if !s.noteRate.allow(machine, session, now) {
+	if !s.noteRate.Allow(machine, session, now, reportLimit, reportWindow) {
 		return "", fmt.Errorf("too many decisions: at most %d in %d minutes; note only the calls that change the work",
 			reportLimit, int(reportWindow.Minutes()))
 	}

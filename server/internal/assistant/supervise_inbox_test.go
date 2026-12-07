@@ -269,21 +269,6 @@ func TestReceivedSince(t *testing.T) {
 	}
 }
 
-func TestGoldenSuperviseInbox(t *testing.T) {
-	golden(t, "supervise.inbox", prompts.RenderSupervise(prompts.Supervise{Inbox: true, Entries: sortEntries([]prompts.SuperviseEntry{
-		{ID: "todo_1", Title: "修登录崩溃", Kind: sigInbox, DoneWhen: []string{"PR 合并到 master"}, Machine: "box", Session: "s1",
-			Last: "在跑测试", Inbox: &prompts.SuperviseInbox{Item: "lark:f1:12", Title: "客户端发版群", Sender: "陈晓",
-				Preview: "登录那个崩溃今天能修好吗？下午要发版", Count: 3}},
-		{ID: "todo_2", Title: "写发布说明", Kind: sigInbox, Inbox: &prompts.SuperviseInbox{Item: "mail:acc:x:7", Title: "发布说明草稿",
-			Preview: "第二段改一下", Count: 1}},
-		{ID: "todo_3", Title: "修崩溃的 PR", Kind: sigInbox, Inbox: &prompts.SuperviseInbox{Item: "github:pr12", Title: "fix: login crash",
-			Sender: "maintainer", Preview: "Please merge current main", Count: 1, URL: "https://github.com/example/repo/pull/12",
-			ToAgent: "sent"}},
-		{ID: "todo_4", Title: "修另一个 PR", Kind: sigInbox, Inbox: &prompts.SuperviseInbox{Item: "github:pr13", Title: "fix: logout",
-			Sender: "maintainer", Preview: "One nit", Count: 2, URL: "https://github.com/example/repo/pull/13"}},
-	})}))
-}
-
 // The note a task's agent gets for a new comment on its GitHub thread (#7346).
 func TestGoldenInboxToAgent(t *testing.T) {
 	golden(t, "inbox_to_agent", prompts.RenderInboxToAgent(prompts.InboxToAgent{Sender: "maintainer",

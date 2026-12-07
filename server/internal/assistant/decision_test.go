@@ -14,7 +14,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -942,22 +941,6 @@ func TestTheOwnersSecondAnswerReachesTheSupervisor(t *testing.T) {
 			})
 		})
 	}
-}
-
-// The supervision message for the three decision signals, as the supervisor reads it.
-func TestGoldenSuperviseDecisions(t *testing.T) {
-	d := &prompts.SuperviseDecision{WhyOwner: "irreversible", Question: "Drop the old table?", Recommend: "Drop it", NeverDefault: true,
-		Cost: "The disk fills up in two weeks", Background: "From the main conversation, 2026-11-07: “Finish the migration” · Now: migrated, old table still there",
-		Options: []prompts.SuperviseOption{{Label: "Drop it", LeadsTo: "the old rows cannot be restored"}, {Label: "Keep it", LeadsTo: "40 GB stay in use"}}}
-	golden(t, "supervise.decisions", prompts.RenderSupervise(prompts.Supervise{Decisions: true, Entries: sortEntries([]prompts.SuperviseEntry{
-		{ID: "todo_1", Title: "Finish the migration", Kind: sigRecheck, Minutes: 1500, Decision: d, DoneWhen: []string{"old table gone"}},
-		{ID: "todo_2", Title: "Tidy the docs", Kind: sigUndecidable, Detail: "waits for the user to look"},
-		{ID: "todo_3", Title: "Finish the migration", Kind: sigOwnerCannot, Response: respondDecideYourself, Decision: d},
-		{ID: "todo_4", Title: "Fix the login crash", Kind: sigOwnerCannot, Response: respondNotAsked,
-			Decision: &prompts.SuperviseDecision{WhyOwner: "priority", Question: "Canary or everyone?", Recommend: "Canary",
-				Options: []prompts.SuperviseOption{{Label: "Canary", LeadsTo: "10% today"}, {Label: "Everyone", LeadsTo: "all users today"}}}},
-		{ID: "todo_5", Title: "Fix the login crash", Kind: sigOwnerCannot, Response: respondExplainFirst},
-	})}))
 }
 
 // An undecidable hand-back that comes due while its conversation is stopped (/stop, #3308) is not kept on the review

@@ -176,8 +176,10 @@ type superviseSignal struct {
 	DeliveryAssociationPR string // exact PR whose association failure is rechecked before delivery
 	SourcePermission      proto.SourcePermission
 	Report                string
-	Evidence              []string
-	Step, Steps           int
+	// LatestReportAt preserves the newest Agent report time when At keeps a merged report's place in the queue.
+	LatestReportAt time.Time `json:"latest_report_at,omitzero"`
+	Evidence       []string
+	Step, Steps    int
 	// no_progress: the tool calls the hub saw in the stretch, and how many were waits or repeats (supervise_progress.go).
 	Calls, Waits int
 	// Orphan: why nobody works on it (sigOrphaned): orphanError, orphanClosed or orphanOffline.
@@ -1323,6 +1325,10 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 					g.NotBefore = cur.NotBefore
 				}
 			}
+		} else if g.Kind == sigReport {
+			// Keep the queue position and the newer report's own timestamp.
+			g = joinReports(cur, g)
+			g.At = cur.At
 		} else if g.Key == cur.Key || (g.Kind != sigParkedSummary && g.Kind != sigAgentSendReplies) {
 			g.At = cur.At // still waiting: it keeps its place; a new summary day or batch keeps its own date
 		}
@@ -1342,9 +1348,6 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			g.Recipient = cur.Recipient
 		}
 		g = preserveIdleHandoff(cur, g)
-		if g.Kind == sigReport && cur.Key != g.Key {
-			g = joinReports(cur, g) // two questions before the message went: both are asked
-		}
 		if g.Kind == sigInbox {
 			if cur.Key != g.Key {
 				g = joinInbox(cur, g) // more messages before the message went: the newest, with how many came

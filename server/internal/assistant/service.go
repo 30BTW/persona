@@ -41,6 +41,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/turnchanges"
 	"github.com/nwverse/persona/server/internal/assistant/views"
@@ -426,8 +427,6 @@ type Service struct {
 	autoRuns       autoReviewBook         // supervise_autoreview.go
 	sessionReviews sessionReviewBook      // agents_session_review.go
 	reports        reportBook             // reports.go
-	upReports      reportRate             // agent_control.go: report_to_supervisor
-	noteRate       reportRate             // todo_decisions.go: todo_decision_add
 	dispatch       dispatchBook           // dispatch.go: dispatch_start, dispatch_read
 	admission      admissionBook          // admission.go: execution-agent resource and direction gate
 	placementSched placementSchedulerBook // placement_queue.go: pending_placement scheduler leases and fallback loop
@@ -441,6 +440,9 @@ type Service struct {
 	prStatusClaims cardLocks              // serializes the application of a to-do's committed PR observations
 	prFeedback     prFeedbackBook         // pr_feedback.go: per-PR feedback cursors and routing serialization
 	parkReplies    parkReplyBook          // park_reply.go: bounded source reads for explicitly bound person replies
+
+	upReports supervisequeue.ReportRate // agent_control.go: report_to_supervisor
+	noteRate  supervisequeue.ReportRate // todo_decisions.go: todo_decision_add
 
 	topicFollowups topicFollowupBook // topic_followup.go: activity in already linked task topics
 

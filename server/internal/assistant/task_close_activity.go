@@ -6,6 +6,8 @@ import (
 	"maps"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Owner input protects the follow-up for ten minutes.
@@ -178,6 +180,8 @@ type taskCloseExempt struct {
 	// The page still protects the Agent from retirement. Unfinished work and messages in the last ten minutes
 	// still hold the task open.
 	viewers bool
+	// protectInteractions holds a background acceptance while a worker needs an owner's answer.
+	protectInteractions bool
 }
 
 func (s *Service) taskCloseActivityErrorExcept(ctx context.Context, t Todo, now time.Time, exempt taskCloseExempt) error {
@@ -220,8 +224,26 @@ func (s *Service) taskCloseActivitySnapshotErrorExcept(t Todo, now time.Time, ex
 		if why := s.sessionActivitySnapshotReasonExcept(a.MachineID, a.SessionID, now, untouched.SessionID == a.SessionID && untouched.MachineID == a.MachineID, exempt.viewers); why != "" {
 			return &taskCloseHoldError{todo: t.ID, why: why}
 		}
+		if exempt.protectInteractions && s.taskCloseInteractionPending(a.MachineID, a.SessionID) {
+			return &taskCloseHoldError{todo: t.ID, why: fmt.Sprintf("Agent %s has an unanswered user interaction", short(a.SessionID))}
+		}
 	}
 	return nil
+}
+
+// taskCloseInteractionPending checks the cached node state and the hub's interaction registry at the close boundary.
+func (s *Service) taskCloseInteractionPending(machine, session string) bool {
+	if c, ok := s.nodeSessionNoDB(machine, session); ok && (c.PendingInteractions > 0 || c.State == proto.StateNeedsYou) {
+		return true
+	}
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	for _, p := range s.fleet.interactions {
+		if p.ix.SessionID == session && s.physicalSameMachine(p.ix.MachineID, machine) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) sessionActivityReason(ctx context.Context, machine, session string, now time.Time) string {

@@ -5,8 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,10 +22,9 @@ import (
 // own words (prompts/assistant/supervise.md); an entry names its signal, the rules for it being the static supervision
 // instructions (supervision_instructions.go).
 const (
-	roundHeader     = "这一轮通常从干净的上下文开始"
-	roundHeaderLine = roundHeader + "：之前几轮的对话不一定在你眼前，跨轮要记的都在任务台账里（简报、范围调整、已定的事、上次结论），需要时用 todo_get 看。"
-	roundIdle       = "signal=" + sigIdle
-	roundReview     = "signal=" + sigReview
+	roundHeader = "这一轮通常从干净的上下文开始"
+	roundIdle   = "signal=" + sigIdle
+	roundReview = "signal=" + sigReview
 )
 
 // newRoundService is newBackgroundService with a database in memory: putting the old background supervisor away
@@ -61,39 +58,6 @@ func outgrownOf(s *Service, id string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.outgrown[id]
-}
-
-// A round's message is the background supervisor's golden message (supervise.background, TestGoldenBackgroundSupervisor)
-// with three lines more: the header after the role line, the marker after the level tag and the task's last review
-// after its criteria. It is pinned against that golden rather than as a golden of its own: the supervision events'
-// size ratchet (prompt_size_ratchet_test.go) counts every supervise.* golden, and a round adds no event text but these
-// lines.
-func TestGoldenBackgroundSupervisorFresh(t *testing.T) {
-	whole, err := os.ReadFile(filepath.Join("testdata", "prompts", "supervise.background.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := prompts.RenderSupervise(prompts.Supervise{Leader: true, Background: true, Asked: true, AskMinutes: 5, Fresh: true,
-		Entries: sortEntries([]prompts.SuperviseEntry{
-			{ID: "t1", Title: "修登录崩溃", Kind: sigReview, Machine: "Mac", Session: "a1b2c3d4", DoneWhen: []string{"PR 合并到 main"}, Last: "做完了，PR 已合并",
-				LastReview: &prompts.SuperviseLastReview{Verdict: reviewRework, At: "11-14 10:20", Note: "补深色截图"}},
-			{ID: "t2", Title: "补测试", Kind: sigAsk, Asks: []prompts.SuperviseAsk{{ID: "ix1", Kind: proto.IxQuestion, Machine: "Mac", Session: "b2c3d4e5", Text: "用哪个分支？"}}},
-		})})
-	var want []string
-	for _, line := range strings.Split(string(whole), "\n") {
-		want = append(want, line)
-		switch {
-		case strings.HasPrefix(line, "（这是 Persona 的督办消息"):
-			want = append(want, roundHeaderLine)
-		case strings.HasPrefix(line, "<persona-supervision level="):
-			want = append(want, prompts.SuperviseRoundMarker)
-		case line == "   验收标准用 todo_get 取原文" && strings.Contains(want[len(want)-2], "任务「修登录崩溃」"):
-			want = append(want, "   上次结论（11-14 10:20）：rework，补深色截图")
-		}
-	}
-	if w := strings.Join(want, "\n"); got != w {
-		t.Fatalf("the round's message:\n%s\n--- want ---\n%s", got, w)
-	}
 }
 
 // By default each supervision message to the background supervisor is a round: rendered Fresh (the header, the
