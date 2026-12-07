@@ -37,6 +37,10 @@ describe("the 今天 card's rows for what did not go through", () => {
     expect(failedRows(html)).toBe(1);
     expect(html).toContain("设置页按钮对齐");
     expect(html).toContain("未能启动 — rpc: connection closed");
+    // a failure's color: red (#25455), not the attention amber
+    const row = html.slice(html.indexOf('data-digest-row="failed"'));
+    expect(row.slice(0, row.indexOf("</button>"))).toContain("text-red");
+    expect(row.slice(0, row.indexOf("</button>"))).not.toContain("text-attention");
     // when, by the one time rule, in the row's time column
     expect(html).toContain(time);
     // the whole row opens it: no resident 查看 button (S16)

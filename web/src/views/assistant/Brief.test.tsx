@@ -224,6 +224,19 @@ describe("a brief item", () => {
       expect(handoffFrom()).toEqual({ path: "/persona/c1" });
     });
 
+    it("opens a done row's task, as the Today card's done rows do (#25455)", () => {
+      draw(item(body({ done: [{ id: "todo_done_1", title: "整理周报", at: new Date().toISOString() }], done_total: 1 })));
+      act(() => open("整理周报").click());
+      expect(getPanel()).toEqual({ kind: "task", todo: "todo_done_1" });
+    });
+
+    it("marks a row that did not go through in red, a failure's color (#25455)", () => {
+      draw(item(body({ failed: [{ kind: "task", id: "todo_f", title: "数据备份检查", at: new Date().toISOString(), why: "连接超时" }], failed_total: 1 })));
+      const row = host.querySelector<HTMLElement>('[data-digest-row="failed"]')!;
+      expect(row.innerHTML).toContain("text-red");
+      expect(row.innerHTML).not.toContain("text-attention");
+    });
+
     it("opens a card waiting in a Persona conversation as that conversation's page", () => {
       Object.assign(getState(), { assistant: { ...getState().assistant!, machine_id: "box", main: "main-1", conversations: [{ machine_id: "box", session_id: "c9", title: "Trip", cwd: "", status: "idle" }] } });
       history.replaceState(null, "", "/persona/c1");

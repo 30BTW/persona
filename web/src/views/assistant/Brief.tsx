@@ -317,11 +317,11 @@ export function BriefCard({ item }: { item: FeedItem }) {
 
       <Section title={t("assistant-brief.past_head", { hours: body.hours, done: body.done_total, failed: body.failed_total })} empty={past === 0}>
         {body.failed.map((x) => (
-          <DigestRow key={`${x.kind}-${x.id}-${x.at}`} testId="failed" mark={{ icon: "stop", tone: "text-attention" }} title={x.title}
+          <DigestRow key={`${x.kind}-${x.id}-${x.at}`} testId="failed" mark={{ icon: "warning", tone: "text-red" }} title={x.title}
             detail={failedLine(x)} at={x.at} />
         ))}
         {body.done.map((x) => (
-          <DigestRow key={x.id} testId="done" mark={{ icon: "check", tone: "text-green" }} title={x.title} at={x.at} />
+          <DigestRow key={x.id} testId="done" mark={{ icon: "check", tone: "text-green" }} title={x.title} at={x.at} open={() => openTask(x.id)} />
         ))}
         <More n={body.done_total + body.failed_total - past} />
       </Section>

@@ -45,7 +45,7 @@ export function TodayCardView({ body, conversation, at, waitingAsks }: TodayCard
   ];
   const pastRows = [
     ...failed.map((x) => (
-      <DigestRow key={`f:${x.kind}:${x.id}:${x.at}`} testId="failed" mark={{ icon: "stop", tone: "text-attention" }} title={x.title}
+      <DigestRow key={`f:${x.kind}:${x.id}:${x.at}`} testId="failed" mark={{ icon: "warning", tone: "text-red" }} title={x.title}
         detail={failedLine(x)} at={x.at}
         open={x.kind === "task" ? open(x.id) : () => navigate({ name: "routines" })} />
     )),
