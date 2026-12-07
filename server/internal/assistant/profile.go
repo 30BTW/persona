@@ -1455,7 +1455,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 			out.Conversations = make([]proto.Session, 0, len(list))
 		}
 		for _, c := range list {
-			if !c.Assistant || c.IsDeleted() || !(withArchived || !c.Archived) {
+			if !c.Assistant || c.IsDeleted() || c.IsAgentIntroduced() || !(withArchived || !c.Archived) {
 				continue
 			}
 			rowSpace, known := s.conversationRowSpace(ctx, c)
@@ -1497,7 +1497,7 @@ func (s *Service) viewMachineConversations(ctx context.Context, d Device) []prot
 
 func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, withArchived bool, convs []proto.Session) []proto.Session {
 	appendConv := func(machine string, c proto.Session) {
-		if !c.Assistant || c.IsDeleted() || !(withArchived || !c.Archived) {
+		if !c.Assistant || c.IsDeleted() || c.IsAgentIntroduced() || !(withArchived || !c.Archived) {
 			return
 		}
 		rowSpace, known := s.conversationRowSpace(ctx, c)
