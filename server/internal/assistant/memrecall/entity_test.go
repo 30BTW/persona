@@ -76,8 +76,8 @@ func TestMatchEntityInQuery(t *testing.T) {
 		{"ascii substring rejected", "the acme-gatewayx cluster", "acme-gateway", false, 0},
 		{"ascii prefix boundary rejected", "xacme-gateway is up", "acme-gateway", false, 0},
 		{"short ascii never matches", "see st here", "ST", false, 0},
-		{"repo segment matches", "look at acme-gateway repo", "nwverse/acme-gateway", true, len("acme-gateway")},
-		{"repo full path also matches", "see nwverse/acme-gateway", "nwverse/acme-gateway", true, len("nwverse/acme-gateway")},
+		{"repo segment matches", "look at acme-gateway repo", "example-org/acme-gateway", true, len("acme-gateway")},
+		{"repo full path also matches", "see example-org/acme-gateway", "example-org/acme-gateway", true, len("example-org/acme-gateway")},
 		{"generic stopword never matches", "review the persona workflow", "persona", false, 0},
 		{"chinese substring hit", "帮我看一下张伟的安排", "张伟", true, 2},            // i18n-ignore: test fixture
 		{"chinese generic stopword rejected", "检查任务和测试", "任务", false, 0},  // i18n-ignore: test fixture
