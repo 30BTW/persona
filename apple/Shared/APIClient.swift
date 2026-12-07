@@ -149,6 +149,7 @@ nonisolated struct APIError: LocalizedError, Sendable {
         case "kb_unavailable": String(localized: "The knowledge base isn't ready yet. Try again shortly.")
         case "kb_read_only": String(localized: "The knowledge base is read-only. Change the assistant's configuration before editing or syncing recordings.")
         case "assistant_offline": String(localized: "The assistant is offline or restarting. Try again shortly.")
+        case "link_switch_in_progress": String(localized: "This computer is already switching to Persona Link.")
         case "node_reconnecting": String(localized: "The connection to this computer just dropped and is reconnecting, so this request wasn't sent. Wait a few seconds and try again.")
         case "node_unreachable":
             fields["delivered"] == "none"
@@ -896,6 +897,20 @@ nonisolated struct APIClient: Sendable {
 
     func machines() async throws -> [Machine] {
         stamp(try await get("/api/v1/machines", as: MachinesResponse.self).machines)
+    }
+
+    func removeMachine(_ id: String) async throws -> MachineRemoveResult {
+        let path = "/api/v1/machines/\(TodosLogic.pathComponent(id))"
+        let answer = try await request("DELETE", path)
+        struct Response: Decodable {
+            struct Restart: Decodable { let required: Bool }
+            let ok: Bool
+            let restart: Restart?
+        }
+        guard let reply = try? JSON.decoder.decode(Response.self, from: answer), reply.ok else {
+            throw RemovalError.unconfirmed
+        }
+        return MachineRemoveResult(restartRequired: reply.restart?.required == true)
     }
     func setEngine(machine: String, engine: MachineEngine) async throws -> Machine {
         struct Body: Encodable { var engine: String }
@@ -2077,7 +2092,11 @@ nonisolated struct APIClient: Sendable {
     }
     /// Decoded off the main actor: it holds every conversation, and the app reads it again each time it comes back to
     /// the front (#8324).
-    func assistant() async throws -> AssistantState { owned(try await getDecodedOffMain("/api/v1/assistant")) }
+    func assistant(includingDeleted: Bool = false) async throws -> AssistantState {
+        var state = owned(try await getDecodedOffMain("/api/v1/assistant", as: AssistantState.self))
+        if !includingDeleted { state.conversations.removeAll { $0.deleted == true } }
+        return state
+    }
     /// A direction as `GET /api/v1/assistant/leaders` lists it (#3519, #3695, #8236): its opaque direction id and
     /// display name. Conversation-backed directions use their leader conversation's id; outside ones have no Persona
     /// conversation and may carry a complete coding-Agent target used only for navigation.
@@ -2174,7 +2193,7 @@ nonisolated struct APIClient: Sendable {
     /// health directory as `cwd`. The plain list never holds them.
     func healthConversations() async throws -> [Session] {
         let st = try await get("/api/v1/assistant", query: ["space": Session.healthSpace], as: AssistantState.self)
-        return st.conversations.map { s in
+        return st.conversations.filter { $0.deleted != true }.map { s in
             var s = s
             if s.machineID.isEmpty { s.machineID = st.machineID }
             if s.assistantSpace == nil { s.assistantSpace = Session.healthSpace }
@@ -3126,6 +3145,22 @@ extension APIClient {
     /// Archives an assistant conversation (out of the sidebar, under Archived) or brings it back.
     func archiveConversation(_ id: String, archived: Bool) async throws {
         try await post("/api/v1/assistant/conversations/\(id)/" + (archived ? "archive" : "unarchive"), body: [String: String]())
+    }
+
+    func deleteAssistantConversation(_ key: SessionKey) async throws {
+        let path = "/api/v1/assistant/conversations/\(TodosLogic.pathComponent(key.sessionID))"
+        let target = ["machine_id": key.machineID]
+        let data: Data
+        do {
+            // The shipped hub reads the JSON body, including when mirroring the manager's acknowledgement.
+            data = try await request("DELETE", path, query: target, body: target)
+        } catch let error as APIError where error.code == "conversation_deleted" {
+            return
+        }
+        struct Response: Decodable { let ok: Bool; let deleted: Bool }
+        guard let reply = try? JSON.decoder.decode(Response.self, from: data), reply.ok, reply.deleted else {
+            throw RemovalError.unconfirmed
+        }
     }
 
     /// Hub-wide Agents display settings (`GET`/`PUT /api/v1/agents/display-settings`,

@@ -4594,6 +4594,28 @@
       },
       "extractionState": "manual"
     },
+    "The hub didn't confirm the removal.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hub didn't confirm the removal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブから削除の確認が得られませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中心未确认移除操作。"
+          }
+        }
+      }
+    },
     "The hub hasn't been updated yet, so it can't end this from here. End it on the device that's recording.": {
       "localizations": {
         "en": {
@@ -9387,6 +9409,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "音声接続が切れたため、メッセージを送信できませんでした。"
+          }
+        }
+      }
+    },
+    "This computer can't be removed right now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer can't be removed right now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在このコンピュータを削除できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在无法移除此电脑。"
           }
         }
       }
@@ -214591,6 +214635,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "This conversation can't be deleted right now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation can't be deleted right now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在この会話を削除できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在无法删除此对话。"
+          }
+        }
+      }
     },
     "This conversation has its own model. Following the default makes its next messages use Model configuration › Background supervisor again.": {
       "localizations": {

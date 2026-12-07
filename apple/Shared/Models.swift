@@ -1452,6 +1452,8 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var assistant: Bool
     /// An assistant conversation moved out of the sidebar (listed under Archived; nothing is deleted).
     var archived: Bool? = nil
+    /// A permanent assistant conversation tombstone. Older hubs omit it.
+    var deleted: Bool? = nil
     /// Guest conversation flag (`guest`, #18238); guest sessions do not support rewind or in-place editing.
     var guest: Bool? = nil
     /// Runtime/model switch currently in flight (`switching`, #18238); transiently blocks rewind/edit.
@@ -1930,7 +1932,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         case repoRoot = "repo_root", worktree, branch
         case backgroundStalledSince = "background_stalled_since"
         case machineID = "machine_id", sessionID = "session_id", paneID = "pane_id", tabID = "tab_id",
-             workspaceID = "workspace_id", agentName = "agent_name", startedByPersona = "started_by_persona", assistant, archived, guest, switching, pendingInput = "pending_input", state, view,
+             workspaceID = "workspace_id", agentName = "agent_name", startedByPersona = "started_by_persona", assistant, archived, deleted, guest, switching, pendingInput = "pending_input", state, view,
              assistantSpace = "space",
              spaceKind = "space_kind", host, alsoOpenIn = "also_open_in", spaceID = "space_id", spaceName = "space_name", spaceIndex = "space_index", parentSpaceID = "parent_space_id",
              slotID = "slot_id", slotName = "slot_name", slotIndex = "slot_index", paneIndex = "pane_index", seenAt = "seen_at", stateSince = "state_since", queued, background, loop, goal, subagents, workflows, ports,
@@ -2018,6 +2020,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
             ?? legacy.decodeIfPresent(Bool.self, forKey: HubNaming.Field(LegacyNames.startedByField)) ?? false
         assistant = try c.decodeIfPresent(Bool.self, forKey: .assistant) ?? false
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
+        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted)
         guest = try? c.decodeIfPresent(Bool.self, forKey: .guest)
         switching = try? c.decodeIfPresent(Bool.self, forKey: .switching)
         pendingInput = try? c.decodeIfPresent(Bool.self, forKey: .pendingInput)
