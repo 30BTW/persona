@@ -165,6 +165,7 @@
   "prompt_placeholder": "例：ネットワーク層のテストを補い、リトライとタイムアウトをカバーしてください…",
   "preview": "送信内容のプレビュー",
   "preview_todo": "ToDo · {title}",
+  "preview_task": "タスク · {title}",
   "launch_and_hand": "起動して任せる",
   "send_and_hand": "送信して任せる",
   "empty_title": "ToDoはありません",

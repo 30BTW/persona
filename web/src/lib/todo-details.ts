@@ -57,11 +57,15 @@ export function supersededSummary(
  * The format when handing it to an agent (the same as the inbox's)
  * `<persona-context kind="context" title="To-do · <title>" url="">notes</persona-context>`
  */
-export function formatTodoContext(title: string, notes?: string): string {
+/** What a to-do is called where it was handed over (#24893): a task on the Tasks page, a to-do on the To-dos page. */
+export type TodoContextKind = "todo" | "task";
+
+export function formatTodoContext(title: string, notes?: string, kind: TodoContextKind = "todo"): string {
   const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   // a closing tag in the notes would end the block early (either name, #3182)
   const body = contextBody(notes ?? "").trim();
-  return `<persona-context kind="context" title="${escape(t("lib-todos.context_title", { title }))}" url="">${body}</persona-context>`;
+  const label = kind === "task" ? t("lib-todos.context_title_task", { title }) : t("lib-todos.context_title", { title });
+  return `<persona-context kind="context" title="${escape(label)}" url="">${body}</persona-context>`;
 }
 
 /**

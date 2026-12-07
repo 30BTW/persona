@@ -571,6 +571,12 @@ describe("Agents 侧边栏「按待办」分组 (buildTodoAgentGroups)", () => {
 });
 
 describe("格式化上下文标签 (formatTodoContext)", () => {
+  // #24893: handed over from the Tasks page, a task says so; elsewhere it stays a to-do
+  it("names a task 任务 when it is handed over from the Tasks page", () => {
+    expect(formatTodoContext("发布周报", "")).toContain('title="待办 · 发布周报"');
+    expect(formatTodoContext("发布周报", "", "task")).toContain('title="任务 · 发布周报"');
+  });
+
   it("转义 HTML 特殊字符并拼装标准 persona-context", () => {
     const xml = formatTodoContext('天气 "App" <1.3>', "测试重试 & 超时\n周五前完成");
     expect(xml).toBe(

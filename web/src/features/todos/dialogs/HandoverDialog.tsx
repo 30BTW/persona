@@ -17,7 +17,7 @@ import { composing } from "../../../lib/send-history";
 import { useFullAgentSessions } from "../../../lib/sessions";
 import { refresh, refreshAssistant, refreshTodos, useStore } from "../../../lib/store";
 import { byTime } from "../../../lib/times";
-import { formatTodoContext } from "../../../lib/todo-details";
+import { formatTodoContext, type TodoContextKind } from "../../../lib/todo-details";
 import { updateTodo, type Todo, type TodoDecision } from "../../../lib/todos";
 import { fetchTodoDecisions } from "../detail/todo-history";
 import type { Launcher, Machine, Session } from "../../../lib/types";
@@ -58,8 +58,8 @@ function buildPersonaTodoContext(todo: Todo, decisions: readonly TodoDecision[])
   return parts.join("\n\n");
 }
 
-function formatPersonaTodoHandoff(todo: Todo, decisions: readonly TodoDecision[], prompt: string): string {
-  const context = formatTodoContext(todo.title, buildPersonaTodoContext(todo, decisions));
+function formatPersonaTodoHandoff(todo: Todo, decisions: readonly TodoDecision[], prompt: string, kind: TodoContextKind): string {
+  const context = formatTodoContext(todo.title, buildPersonaTodoContext(todo, decisions), kind);
   return [context, prompt.trim()].filter(Boolean).join("\n\n");
 }
 
@@ -68,6 +68,8 @@ export type HandoverDialogProps = {
   todo: Todo;
   machines: Machine[];
   onClose: () => void;
+  /** What the item is called where it is handed over (#24893): "task" from the Tasks page; a to-do otherwise. */
+  kind?: TodoContextKind;
 };
 
 export function HandoverDialog({
@@ -76,6 +78,7 @@ export function HandoverDialog({
   machines,
   onClose,
   initialMachine,
+  kind = "todo",
 }: HandoverDialogProps & { initialMachine: string }) {
   const detail = useTodoDetail(open ? todo.id : undefined, todo.manager);
   const assistant = useStore((s) => s.assistant);
@@ -245,7 +248,7 @@ export function HandoverDialog({
     try {
       await reopenFailed();
       if (!mountedRef.current || sessionGenRef.current !== gen || owner !== credentialOwner()) return;
-      const fullText = [formatTodoContext(readyTodo.title, readyTodo.notes), prompt.trim()].filter(Boolean).join("\n\n");
+      const fullText = [formatTodoContext(readyTodo.title, readyTodo.notes, kind), prompt.trim()].filter(Boolean).join("\n\n");
       // It only queues the start and opens the new agent's page, which says how it went: no success toast before the hub
       // has answered (#1856).
       const inline = launchersOf === JSON.stringify([mid, credentialOwner()])
@@ -283,7 +286,7 @@ export function HandoverDialog({
     try {
       await reopenFailed();
       if (!mountedRef.current || sessionGenRef.current !== gen || owner !== credentialOwner()) return;
-      const fullText = [formatTodoContext(readyTodo.title, readyTodo.notes), prompt.trim()].filter(Boolean).join("\n\n");
+      const fullText = [formatTodoContext(readyTodo.title, readyTodo.notes, kind), prompt.trim()].filter(Boolean).join("\n\n");
       const clientMsgId = uuid();
       await api(`/sessions/${enc(s.machine_id)}/${enc(s.session_id)}/messages`, {
         method: "POST",
@@ -322,7 +325,7 @@ export function HandoverDialog({
       if (!mountedRef.current || sessionGenRef.current !== gen) return;
       const decisions = await fetchTodoDecisions(todo.id).catch(() => [] as TodoDecision[]);
       if (!mountedRef.current || sessionGenRef.current !== gen) return;
-      const fullText = formatPersonaTodoHandoff(readyTodo, decisions, prompt);
+      const fullText = formatPersonaTodoHandoff(readyTodo, decisions, prompt, kind);
       if (target.kind === "main") {
         if (assistant?.main && target.machineId) {
           adoptConversation(todo.manager, assistant.main, target.machineId);
@@ -669,7 +672,7 @@ export function HandoverDialog({
           <label className="mb-1 block text-[11px] font-medium text-ink-3">{t("todos.preview")}</label>
           <div className="flex flex-col gap-1 rounded-control bg-field p-2.5 shadow-hairline" aria-busy={!readyTodo && detail.loading}>
             <div className="rounded border-l-2 border-accent bg-surface px-2.5 py-1.5 text-left shadow-hairline">
-              <div className="text-[11.5px] font-medium text-ink-2">{t("todos.preview_todo", { title: previewTodo.title })}</div>
+              <div className="text-[11.5px] font-medium text-ink-2">{kind === "task" ? t("todos.preview_task", { title: previewTodo.title }) : t("todos.preview_todo", { title: previewTodo.title })}</div>
               {previewNotes && <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-3">{previewNotes}</div>}
             </div>
             {prompt.trim() && (

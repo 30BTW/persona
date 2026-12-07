@@ -165,6 +165,7 @@
   "prompt_placeholder": "例如：请把网络层的测试补齐，覆盖请求重试和超时…",
   "preview": "发送内容预览",
   "preview_todo": "待办 · {title}",
+  "preview_task": "任务 · {title}",
   "launch_and_hand": "启动并交给 Agent",
   "send_and_hand": "发送并交给 Agent",
   "empty_title": "暂无待办",

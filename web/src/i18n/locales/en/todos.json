@@ -165,6 +165,7 @@
   "prompt_placeholder": "For example: fill in the network layer tests, covering retries and timeouts…",
   "preview": "Preview",
   "preview_todo": "To-do · {title}",
+  "preview_task": "Task · {title}",
   "launch_and_hand": "Start and hand over",
   "send_and_hand": "Send and hand over",
   "empty_title": "No to-dos",
