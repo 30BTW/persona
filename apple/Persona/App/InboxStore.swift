@@ -1020,14 +1020,15 @@ final class InboxStore {
         taskLinkBusy.insert(lockKey)
         defer { if visit == hubVisit { taskLinkBusy.remove(lockKey) } }
 
-        let resolvedManager: String? = if let explicitManager {
+        let resolvedManager: String?
+        if let explicitManager {
             let trimmed = explicitManager.trimmingCharacters(in: .whitespacesAndNewlines)
-            trimmed.isEmpty ? nil : trimmed
+            resolvedManager = trimmed.isEmpty ? nil : trimmed
         } else if injected != nil {
             let trimmed = item.manager?.trimmingCharacters(in: .whitespacesAndNewlines)
-            trimmed?.isEmpty == false ? trimmed : nil
+            resolvedManager = trimmed?.isEmpty == false ? trimmed : nil
         } else {
-            AppModel.shared.itemManager(item.manager)
+            resolvedManager = AppModel.shared.itemManager(item.manager)
         }
 
         var errorMessage: String?
