@@ -628,6 +628,45 @@ describe("Composer files", () => {
     expect(strip()).toBeNull();
   });
 
+  it("stages comments with pictures and files and gives a message quote its own row", async () => {
+    const draftKey = "a";
+    const strip = () => host.querySelector("[data-composer-attachments]")!;
+    const comments = () => host.querySelector<HTMLButtonElement>("[data-comment-chip]")!;
+    const comment = { id: "note", text: "Selected words", comment: { body: "Add this detail" } };
+    renderOn(draftKey);
+    try {
+      act(() => setQuotes(draftKey, [comment]));
+      putImage(draftKey);
+      await pickNotes();
+      await until(() => expect(tiles()).toHaveLength(1));
+      await until(() => expect(comments()).not.toBeNull());
+
+      const quoteSlot = comments().closest("[data-quotes]")?.parentElement;
+      expect(quoteSlot?.parentElement).toBe(strip());
+      expect(quoteSlot?.classList.contains("w-full")).toBe(false);
+      expect(strip().classList.contains("flex-wrap")).toBe(true);
+      expect(strip().querySelector('img[alt="a.png"]')).not.toBeNull();
+      expect(tiles()[0].parentElement).toBe(strip());
+
+      act(() => comments().click());
+      expect(comments().getAttribute("aria-expanded")).toBe("true");
+      act(() => void addQuote(draftKey, { text: "A message quote that needs its own row" }));
+      expect(quoteSlot?.classList.contains("w-full")).toBe(true);
+      expect(comments().getAttribute("aria-expanded")).toBe("true");
+      act(() => strip().querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-quote.remove")}"]`)!.click());
+      expect(quoteSlot?.classList.contains("w-full")).toBe(false);
+      expect(document.activeElement).toBe(box());
+      expect(strip().querySelector('img[alt="a.png"]')).not.toBeNull();
+
+      act(() => strip().querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-attachmenttray.remove", { name: "a.png" })}"]`)!.click());
+      forget();
+      expect(host.querySelector("[data-composer-attachments]")).toBeNull();
+      expect(comments().closest("[data-quotes]")).not.toBeNull();
+    } finally {
+      act(() => setQuotes(draftKey, []));
+    }
+  });
+
   it("puts nothing in the words and sends the file as a tag after them", async () => {
     const send = vi.fn(async () => true);
     renderOn("a", send);
