@@ -58,8 +58,15 @@ const (
 	wakeOnSeenMost   = 50
 )
 
-// wakeOnSources are the connectors whose chats a follow-up can wait on, by the name the tool takes (the connector's id).
-var wakeOnSources = []string{"larkx", cliwire.ConnectorID}
+// wakeOnSources are the connectors whose chats a follow-up or parked task can wait on, by the name the tool takes (the connector's id).
+var wakeOnSources = []string{connector.Lark, "larkx", cliwire.ConnectorID}
+
+func formatWakeOnSources() string {
+	if len(wakeOnSources) <= 2 {
+		return strings.Join(wakeOnSources, " or ")
+	}
+	return strings.Join(wakeOnSources[:len(wakeOnSources)-1], ", ") + " or " + wakeOnSources[len(wakeOnSources)-1]
+}
 
 var (
 	ErrWakeOnRepeats = errors.New("wake_on is for a one-off follow-up (at), not for every / cron: for a standing watch on a chat, " +
@@ -125,9 +132,12 @@ func NormalizeWakeOn(in *TaskWakeOn) (*TaskWakeOn, error) {
 		Chat:   strings.TrimSpace(in.Chat),
 		Thread: strings.TrimSpace(in.Thread),
 	}
+	if w.Source == connector.Lark {
+		w.Chat = strings.TrimPrefix(w.Chat, "chat:")
+	}
 	switch {
 	case !slices.Contains(wakeOnSources, w.Source):
-		return nil, fmt.Errorf("wake_on source %q: use %s", in.Source, strings.Join(wakeOnSources, " or "))
+		return nil, fmt.Errorf("wake_on source %q: use %s", in.Source, formatWakeOnSources())
 	case w.Chat == "" || strings.ContainsAny(w.Chat, ":\r\n\t "):
 		return nil, errors.New("wake_on chat is required: the id of the chat you wrote to")
 	case w.Thread != "" && w.Source != cliwire.ConnectorID:
@@ -215,7 +225,7 @@ func (w *TaskWakeOn) After(prev *TaskWakeOn) *TaskWakeOn {
 	if w == nil {
 		return nil
 	}
-	if prev != nil && prev.Source == w.Source && prev.Chat == w.Chat {
+	if prev != nil && prev.Source == w.Source && prev.chatID() == w.chatID() {
 		seen := slices.Clone(prev.Seen)
 		if prev.Woke != nil {
 			for _, id := range prev.Woke.IDs {
@@ -250,16 +260,27 @@ func (w *TaskWakeOn) RecordWoke(r *TaskWakeReplies) {
 	w.Seen = seen
 }
 
+func (w *TaskWakeOn) chatID() string {
+	if w.Source == connector.Lark {
+		return strings.TrimPrefix(w.Chat, "chat:")
+	}
+	return w.Chat
+}
+
 // thread is the chat as w's connector keys its threads.
 func (w *TaskWakeOn) thread() string {
-	if w.Source != cliwire.ConnectorID {
+	switch w.Source {
+	case cliwire.ConnectorID:
+		key := "larkcli:chat:" + w.Chat // the lark-cli connector's thread (its threads.go conversationIDs)
+		if w.Thread != "" {
+			key += ":thread:" + w.Thread
+		}
+		return key
+	case connector.Lark:
+		return "chat:" + w.chatID() // the lark connector's Inbox thread format ("chat:<chat_id>")
+	default:
 		return w.Chat
 	}
-	key := "larkcli:chat:" + w.Chat // the lark-cli connector's thread (its threads.go conversationIDs)
-	if w.Thread != "" {
-		key += ":thread:" + w.Thread
-	}
-	return key
 }
 
 // key identifies w's chat across sources, for reading it once a sweep.
@@ -493,7 +514,31 @@ func (b *wakeOnBook) noteFailed(key string, err error) bool {
 	return news && err != nil
 }
 
-// NoteWakeOnThings kicks a sweep when an Inbox round of src brought something new in a chat a follow-up waits on.
+// wakeOnThreadMatches reports whether an Inbox thing's thread belongs to a watched wake_on thread.
+func wakeOnThreadMatches(source, thread, thingThread string) bool {
+	if thingThread == thread || strings.HasPrefix(thingThread, thread+":") {
+		return true
+	}
+	if source != connector.Lark {
+		return false
+	}
+	chat, ok := strings.CutPrefix(thread, "chat:")
+	if !ok || chat == "" {
+		return false
+	}
+	if thingThread == chat || strings.HasPrefix(thingThread, chat+":") {
+		return true
+	}
+	// Multi-account Lark threads carry an account segment: "chat:<account>:<chat_id>".
+	if rest, ok := strings.CutPrefix(thingThread, "chat:"); ok {
+		if _, afterAccount, hasAccount := strings.Cut(rest, ":"); hasAccount {
+			return afterAccount == chat || strings.HasPrefix(afterAccount, chat+":")
+		}
+	}
+	return false
+}
+
+// NoteWakeOnThings kicks a sweep when an Inbox round of src brought something new in a chat a follow-up or parked task waits on.
 func (c *Component) NoteWakeOnThings(src assistantwire.InboxSource) {
 	b := &c.wakeOns
 	b.mu.Lock()
@@ -503,10 +548,32 @@ func (c *Component) NoteWakeOnThings(src assistantwire.InboxSource) {
 		if source != src.ID {
 			continue
 		}
+		var marks []string
 		for _, t := range src.Things {
-			if (t.Thread == thread || strings.HasPrefix(t.Thread, thread+":")) && t.Last != last {
-				b.watched[key], last, kicked = t.Last, t.Last, true
+			if !wakeOnThreadMatches(source, thread, t.Thread) {
+				continue
 			}
+			// Skip pure group-event state reports (no new messages) so they never flap against active batches.
+			if t.Group != nil && t.Group.Batch == "" && len(t.Group.New) == 0 {
+				continue
+			}
+			mark := t.Last
+			if mark == "" && t.Group != nil {
+				mark = t.Group.Batch
+			}
+			if mark == "" {
+				continue
+			}
+			marks = append(marks, t.Thread+"\x00"+mark)
+		}
+		if len(marks) == 0 {
+			continue
+		}
+		slices.Sort(marks)
+		marks = slices.Compact(marks)
+		sig := strings.Join(marks, "\n")
+		if sig != last {
+			b.watched[key], kicked = sig, true
 		}
 	}
 	b.mu.Unlock()

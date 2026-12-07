@@ -254,12 +254,12 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
           "type": "object",
           "required": ["source", "chat"],
           "properties": {
-            "source": {"type": "string", "enum": ["larkx", "larkcli"]},
+            "source": {"type": "string", "enum": ["lark", "larkx", "larkcli"]},
             "chat": {"type": "string"},
             "thread": {"type": "string"},
             "from": {"type": "array", "items": {"type": "string"}}
           },
-          "description": "someone_else: auto-wake on chat reply (from req in groups)"
+          "description": "someone_else: wake on reply (from req in groups)"
         },
         "reply": {
           "type": "object",

@@ -43,10 +43,10 @@ For recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keep
     "new_conversation": { "type": "boolean" },
     "wake_on": {
       "type": "object",
-      "description": "one-off only: wake on reply in chat, else at `at`",
+      "description": "one-off: wake on chat reply, else at `at`",
       "required": ["source", "chat"],
       "properties": {
-        "source": { "type": "string", "enum": ["larkx", "larkcli"] },
+        "source": { "type": "string", "enum": ["lark", "larkx", "larkcli"] },
         "chat": { "type": "string" },
         "thread": { "type": "string", "description": "larkcli topic id" },
         "from": {

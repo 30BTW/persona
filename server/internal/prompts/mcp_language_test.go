@@ -313,8 +313,29 @@ func TestMCPTaskReviewSchemaGuidesWakeOn(t *testing.T) {
 				t.Errorf("task_review/%s wake_on missing property %s", lang, field)
 			}
 		}
+		if got, want := wakeOn.Properties["source"]["enum"], []any{"lark", "larkx", "larkcli"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("task_review/%s wake_on.source enum = %v, want %v", lang, got, want)
+		}
 		if !strings.Contains(ev.Description, "wake_on") || !strings.Contains(schema.Properties["waiting_on"].Description, "wake_on") {
 			t.Errorf("task_review/%s waiting_on/evidence descriptions lack wake_on guidance", lang)
+		}
+
+		fu := Tool("schedule_followup", lang)
+		var fuSchema struct {
+			Properties map[string]struct {
+				Required   []string                  `json:"required"`
+				Properties map[string]map[string]any `json:"properties"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(fu.InputSchema, &fuSchema); err != nil {
+			t.Fatalf("schedule_followup/%s schema: %v", lang, err)
+		}
+		fuWake := fuSchema.Properties["wake_on"]
+		if !reflect.DeepEqual(fuWake.Required, []string{"source", "chat"}) {
+			t.Errorf("schedule_followup/%s wake_on required = %v, want [source chat]", lang, fuWake.Required)
+		}
+		if got, want := fuWake.Properties["source"]["enum"], []any{"lark", "larkx", "larkcli"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("schedule_followup/%s wake_on.source enum = %v, want %v", lang, got, want)
 		}
 	}
 }

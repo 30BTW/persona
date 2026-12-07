@@ -538,6 +538,7 @@
               "source": {
                 "type": "string",
                 "enum": [
+                  "lark",
                   "larkx",
                   "larkcli"
                 ]
@@ -555,7 +556,7 @@
                 }
               }
             },
-            "description": "someone_else: auto-wake on chat reply (from req in groups)"
+            "description": "someone_else: wake on reply (from req in groups)"
           },
           "reply": {
             "type": "object",

@@ -634,3 +634,275 @@ func TestLarkReplyMatchHelpersPreserveExactTopicBinding(t *testing.T) {
 		t.Fatal("already-replied park matched again")
 	}
 }
+
+func TestWakeOnLarkSourceNormalizationThreadAndMatching(t *testing.T) {
+	bare, err := NormalizeWakeOn(&TaskWakeOn{Source: " lark ", Chat: " oc_open_1 ", From: []string{"Sam"}})
+	if err != nil {
+		t.Fatalf("NormalizeWakeOn bare lark chat: %v", err)
+	}
+	prefixed, err := NormalizeWakeOn(&TaskWakeOn{Source: "lark", Chat: " chat:oc_open_1 ", From: []string{"Sam"}})
+	if err != nil {
+		t.Fatalf("NormalizeWakeOn chat:-prefixed lark chat: %v", err)
+	}
+	if bare.Source != connector.Lark || bare.Chat != "oc_open_1" || prefixed.Chat != "oc_open_1" {
+		t.Fatalf("unexpected normalized lark targets: bare=%+v prefixed=%+v", bare, prefixed)
+	}
+	if bare.thread() != "chat:oc_open_1" || prefixed.thread() != "chat:oc_open_1" {
+		t.Fatalf("unexpected lark thread(): bare=%q prefixed=%q", bare.thread(), prefixed.thread())
+	}
+	if bare.key() != prefixed.key() || bare.key() != "lark\x00chat:oc_open_1" {
+		t.Fatalf("expected identical key for bare and chat:-prefixed lark chat: bare=%q prefixed=%q", bare.key(), prefixed.key())
+	}
+	// Defensive check: unnormalized persisted struct with chat: prefix does not double-prefix.
+	rawPrefixed := &TaskWakeOn{Source: connector.Lark, Chat: "chat:oc_open_1"}
+	if got := rawPrefixed.thread(); got != "chat:oc_open_1" {
+		t.Fatalf("unnormalized chat: thread() = %q, want chat:oc_open_1", got)
+	}
+
+	// Unknown source error lists lark, larkx, and larkcli.
+	if _, err := NormalizeWakeOn(&TaskWakeOn{Source: "mail", Chat: "c1"}); err == nil ||
+		!strings.Contains(err.Error(), "lark") || !strings.Contains(err.Error(), "larkx") || !strings.Contains(err.Error(), "larkcli") {
+		t.Fatalf("unknown source error = %v, want lark/larkx/larkcli", err)
+	}
+
+	for name, bad := range map[string]*TaskWakeOn{
+		"empty chat prefix": {Source: "lark", Chat: "chat:"},
+		"extra colon":       {Source: "lark", Chat: "chat:oc_1:extra"},
+		"other prefix":      {Source: "lark", Chat: "doc:123"},
+		"lark thread arg":   {Source: "lark", Chat: "oc_open_1", Thread: "omt_1"},
+		"larkx chat prefix": {Source: "larkx", Chat: "chat:c1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NormalizeWakeOn(bad); err == nil {
+				t.Fatalf("expected error for %s", name)
+			}
+		})
+	}
+
+	// Thread matching matrix for source="lark" Inbox events.
+	for _, tc := range []struct {
+		thing string
+		want  bool
+	}{
+		{"chat:oc_open_1", true},
+		{"chat:oc_open_1:thread:omt_1", true},
+		{"oc_open_1", true},
+		{"oc_open_1:thread:omt_1", true},
+		{"chat:2:oc_open_1", true},
+		{"chat:2:oc_open_1:thread:omt_1", true},
+		{"chat:oc_open_12", false},
+		{"oc_open_12", false},
+		{"doc:oc_open_1", false},
+		{"chat:other", false},
+	} {
+		if got := wakeOnThreadMatches(connector.Lark, "chat:oc_open_1", tc.thing); got != tc.want {
+			t.Errorf("wakeOnThreadMatches(lark, chat:oc_open_1, %q) = %v, want %v", tc.thing, got, tc.want)
+		}
+	}
+}
+
+func TestWakeOnLarkFollowupParkSweepAndLiveKick(t *testing.T) {
+	host := newWakeOnFakeHost()
+	host.loc = mustZone(t, "Asia/Shanghai")
+	c := New(host)
+	c.sched.Loaded = true
+	now := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC) // 10:00 Asia/Shanghai
+
+	// 1. DM allows empty from; group requires from; both read Thread="chat:<chat_id>".
+	host.setPage(connector.Lark, "chat:oc_dm_lark", connector.ThreadPage{
+		Chat: connector.ThreadChat{ID: "oc_dm_lark", Name: "Sam DM", Kind: "dm"},
+	})
+	host.setPage(connector.Lark, "chat:oc_grp_lark", connector.ThreadPage{
+		Chat: connector.ThreadChat{ID: "oc_grp_lark", Name: "Ops Group", Kind: "group"},
+	})
+
+	dmPark, err := NormalizeWakeOn(&TaskWakeOn{Source: "lark", Chat: "oc_dm_lark"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PrepareParkWakeOn(t.Context(), dmPark, time.Time{}, now); err != nil {
+		t.Fatalf("lark DM PrepareParkWakeOn without from failed: %v", err)
+	}
+	if !dmPark.Direct || dmPark.Name != "Sam DM" {
+		t.Fatalf("unexpected lark DM wake_on: %+v", dmPark)
+	}
+
+	grpNoFrom, err := NormalizeWakeOn(&TaskWakeOn{Source: "lark", Chat: "chat:oc_grp_lark"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PrepareParkWakeOn(t.Context(), grpNoFrom, time.Time{}, now); err == nil || !strings.Contains(err.Error(), "from is required") {
+		t.Fatalf("lark group without from should be rejected, got %v", err)
+	}
+
+	// Prepare both a schedule_followup (bare chat id) and a parked task (chat:-prefixed) on the same lark group.
+	fuWake, err := NormalizeWakeOn(&TaskWakeOn{Source: "lark", Chat: "oc_grp_lark", From: []string{"Sam"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.prepareWakeOn(t.Context(), fuWake, now); err != nil {
+		t.Fatalf("lark group schedule_followup prepareWakeOn: %v", err)
+	}
+	parkGrp, err := NormalizeWakeOn(&TaskWakeOn{Source: "lark", Chat: "chat:oc_grp_lark", From: []string{"Sam"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PrepareParkWakeOn(t.Context(), parkGrp, time.Time{}, now); err != nil {
+		t.Fatalf("lark group PrepareParkWakeOn: %v", err)
+	}
+
+	c.sched.Tasks = []Task{{
+		ID:      "fu_lark_1",
+		Prompt:  "follow up with Sam",
+		Repeat:  RepeatOnce,
+		At:      now.Add(2 * time.Hour),
+		Enabled: true,
+		WakeOn:  fuWake,
+	}}
+
+	var mu sync.Mutex
+	parks := []*struct {
+		todo string
+		w    *TaskWakeOn
+	}{
+		{todo: "todo_lark_dm", w: dmPark},
+		{todo: "todo_lark_grp", w: parkGrp},
+	}
+	wokenDetails := map[string]string{}
+	dmWokeCh := make(chan string, 1)
+	c.SetParkWake(
+		func(_ context.Context, emit func(string, time.Time, *TaskWakeOn)) {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, p := range parks {
+				if p.w.Woke == nil {
+					emit(p.todo, now, p.w)
+				}
+			}
+		},
+		func(_ context.Context, todo string, _ time.Time, read *TaskWakeOn, woke *TaskWakeReplies, _ time.Time) {
+			mu.Lock()
+			for _, p := range parks {
+				if p.todo == todo && p.w.SameWait(read) {
+					p.w.RecordWoke(woke)
+					detail := ParkWakeDetail(p.w)
+					wokenDetails[todo] = detail
+					if todo == "todo_lark_dm" {
+						select {
+						case dmWokeCh <- detail:
+						default:
+						}
+					}
+				}
+			}
+			mu.Unlock()
+		},
+	)
+
+	// 2. First sweep deduplicates fuWake (bare) + parkGrp (chat:-prefixed) into one read for chat:oc_grp_lark.
+	beforeReads := host.readCount()
+	c.CheckWakeOns(t.Context(), now.Add(time.Second))
+	reads := host.readParams()[beforeReads:]
+	if len(reads) != 2 {
+		t.Fatalf("deduplicated read count = %d (%+v), want 2", len(reads), reads)
+	}
+	for _, r := range reads {
+		if r.Source != connector.Lark || !strings.HasPrefix(r.Thread, "chat:oc_") {
+			t.Fatalf("unexpected inbox.thread_page params for lark: %+v", r)
+		}
+	}
+
+	// 3. NoteWakeOnThings kicks on "chat:<chat_id>" and ignores pure group-event state reports (no flapping).
+	kicks := c.WakeOnState().Kicks()
+	drainKicks := func() {
+		for {
+			select {
+			case <-kicks:
+			default:
+				return
+			}
+		}
+	}
+	drainKicks()
+	groupThings := []connector.InboxThing{
+		{Thread: "chat:oc_grp_lark", Group: &connector.ThingGroup{Batch: "chat:oc_grp_lark@7", New: []string{"m7"}}, Last: "7"},
+		{Thread: "chat:oc_grp_lark", ID: "lark:1:oc_grp_lark:e1", Group: &connector.ThingGroup{}, Read: true, Last: "5"},
+		{Thread: "chat:oc_grp_lark", ID: "lark:1:oc_grp_lark:e2", Group: &connector.ThingGroup{}, Done: connector.DoneReplied, Last: "4"},
+	}
+	c.NoteWakeOnThings(assistantwire.InboxSource{ID: connector.Lark, Things: groupThings})
+	select {
+	case <-kicks:
+	default:
+		t.Fatal("NoteWakeOnThings did not kick on lark group chat:<chat_id> batch")
+	}
+	// Repeating the same batch + old state reports must not spuriously kick.
+	c.NoteWakeOnThings(assistantwire.InboxSource{ID: connector.Lark, Things: groupThings})
+	select {
+	case <-kicks:
+		t.Fatal("NoteWakeOnThings spuriously kicked on unchanged batch + state reports")
+	default:
+	}
+	// State reports alone without a new batch must not kick or overwrite the remembered batch marker.
+	c.NoteWakeOnThings(assistantwire.InboxSource{ID: connector.Lark, Things: groupThings[1:]})
+	select {
+	case <-kicks:
+		t.Fatal("NoteWakeOnThings kicked on state-only group reports")
+	default:
+	}
+
+	// 4. Live WakeOnLoop goroutine wakes lark DM parked task immediately on Inbox "chat:<chat_id>" kick.
+	ctx, cancel := context.WithCancel(t.Context())
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		c.WakeOnLoop(ctx)
+	}()
+
+	host.setPage(connector.Lark, "chat:oc_dm_lark", connector.ThreadPage{
+		Chat:     connector.ThreadChat{ID: "oc_dm_lark", Name: "Sam DM", Kind: "dm"},
+		Messages: []connector.ThreadMessage{chatMsg("om_dm_1", "ou_sam", "Sam", "go ahead", now.Add(5*time.Second))},
+	})
+	c.NoteWakeOnThings(assistantwire.InboxSource{
+		ID:     connector.Lark,
+		Things: []connector.InboxThing{{Thread: "chat:oc_dm_lark", Last: "om_dm_1"}},
+	})
+	select {
+	case detail := <-dmWokeCh:
+		if !strings.Contains(detail, "10:00 Sam: go ahead") || !strings.Contains(detail, "(lark)") {
+			t.Fatalf("unexpected lark DM wake detail: %q", detail)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("WakeOnLoop did not wake lark DM parked task promptly on Inbox kick")
+	}
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("WakeOnLoop did not stop on context cancellation")
+	}
+
+	// 5. 45s fallback sweep wakes both the lark group schedule_followup and parked task (muted/no-kick group).
+	host.setPage(connector.Lark, "chat:oc_grp_lark", connector.ThreadPage{
+		Chat: connector.ThreadChat{ID: "oc_grp_lark", Name: "Ops Group", Kind: "group"},
+		Messages: []connector.ThreadMessage{
+			chatMsg("om_grp_1", "ou_sam", "Sam", "approved in ops group", now.Add(20*time.Second)),
+			chatMsg("om_grp_other", "ou_lee", "Lee", "chatter", now.Add(22*time.Second)),
+		},
+	})
+	c.CheckWakeOns(t.Context(), now.Add(wakeOnSweep))
+	if c.sched.Tasks[0].WakeOn.Woke == nil || !strings.Contains(c.sched.Tasks[0].WakeOn.Woke.Text, "Sam: approved in ops group") {
+		t.Fatalf("lark group follow-up did not wake on 45s sweep: %+v", c.sched.Tasks[0].WakeOn)
+	}
+	mu.Lock()
+	grpDetail := wokenDetails["todo_lark_grp"]
+	mu.Unlock()
+	if !strings.Contains(grpDetail, "10:00 Sam: approved in ops group") || strings.Contains(grpDetail, "chatter") {
+		t.Fatalf("lark group parked task detail = %q", grpDetail)
+	}
+
+	// 6. Re-parking across bare vs chat:-prefixed carries Seen forward.
+	repark := (&TaskWakeOn{Source: connector.Lark, Chat: "oc_grp_lark", From: []string{"Sam"}, Since: now}).After(parkGrp)
+	if !slices.Contains(repark.Seen, "om_grp_1") {
+		t.Fatalf("After did not preserve lark Seen id: %+v", repark.Seen)
+	}
+}
