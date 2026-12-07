@@ -571,12 +571,12 @@ func TestOwnerResultSiblingSupervisionRoundReasonClosure(t *testing.T) {
 		assertOwnerResultNotice(t, s, second, afterBoth.Add(-time.Second))
 	})
 
-	t.Run("non-supervision open round refuses even with reason/note", func(t *testing.T) {
+	t.Run("ordinary round from another conversation refuses even with reason/note", func(t *testing.T) {
 		s, f, todo, at := ownerDeliveryTask(t, nil)
 		nonSupervision := proto.Item{
 			ID: "user-open", Seq: 1, TS: at.Add(time.Second), Role: "user", Kind: proto.KindText,
 			Text:   "ordinary user turn",
-			Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: todo.Origin},
+			Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "other"},
 		}
 		ownerDeliveryHistory(f, todo.Origin, nonSupervision)
 

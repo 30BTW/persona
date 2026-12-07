@@ -118,7 +118,7 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	}
 	delivery := s.ownerResultDelivery(ctx, self, t, in)
 	if delivery == nil {
-		return nil, fmt.Errorf("%w. A read-only result can also close after a visible reply to this task's latest result wake in the original conversation, or with the result in reason or note during supervision there", errOwnerResultNeedsReview)
+		return nil, fmt.Errorf("%w. A read-only result can also close after a visible reply following the latest result in the original conversation, or with the result in reason or note in an open owner or supervision turn there", errOwnerResultNeedsReview)
 	}
 	return delivery, nil
 }

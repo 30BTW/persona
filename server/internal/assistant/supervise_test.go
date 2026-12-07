@@ -1150,11 +1150,11 @@ func TestOwnerResultDoesNotCrossInvestigationsInOneConversation(t *testing.T) {
 	assertOwnerResultClosed(t, s, first.ID, assistantwire.TodoPhaseDone)
 }
 
-func TestOwnerResultIgnoresUnrelatedReplyAfterInvestigation(t *testing.T) {
+func TestOwnerResultIgnoresStaleOrdinaryReply(t *testing.T) {
 	s, f, todo, at := ownerDeliveryTask(t, nil)
-	input := ownerDeliveryInput(at.Add(time.Second), false)
+	input := ownerDeliveryInput(at.Add(-2*time.Second), false)
 	input.Text = "What is the capital of Portugal?"
-	items := ownerDeliveryReply(input, input.TS.Add(time.Second))
+	items := ownerDeliveryReply(input, at.Add(-time.Second))
 	items[1].Text = "Lisbon."
 	ownerDeliveryHistory(f, todo.Origin, items...)
 
@@ -1170,7 +1170,7 @@ func TestOwnerResultIgnoresUnrelatedReplyAfterInvestigation(t *testing.T) {
 	_, pending := s.reports.pending[todo.ID]
 	s.reports.mu.Unlock()
 	if !pending {
-		t.Fatal("the unrelated reply withdrew the pending report")
+		t.Fatal("the stale reply withdrew the pending report")
 	}
 }
 
