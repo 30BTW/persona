@@ -64,11 +64,11 @@ func (f *orcaCodexPreferenceFixture) capture(text string) error {
 	if !ok {
 		return fmt.Errorf("typed command %q has no start file", text)
 	}
-	match := startFileRE.FindStringSubmatch(cmd)
-	if match == nil {
+	path := codexStartFilePath(cmd)
+	if path == "" {
 		return fmt.Errorf("start command %q is not codex-start", cmd)
 	}
-	b, err := os.ReadFile(match[1])
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read Codex start file: %w", err)
 	}

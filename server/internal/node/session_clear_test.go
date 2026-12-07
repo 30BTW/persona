@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,9 @@ func clearCodexNode(t *testing.T) (*Node, *fakeHerdr, string, string) {
 	withShortCodexWaits(t, time.Second, time.Second)
 	withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
 	n, f, home, cwd, _ := codexSwitchNode(t)
+	if runtime.GOOS == "windows" {
+		f.reply("pane.process_info", foreground([2]string{"pwsh.exe", "pwsh.exe"}))
+	}
 	withShellLaunchers(t, "codex")
 	n.state.update(sidB, func(st *sessionState) bool {
 		st.Pane, st.Model, st.ModelEffort, st.AppMode = clearPaneID, "gpt-6", "high", proto.ModeBypass

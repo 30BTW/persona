@@ -71,11 +71,11 @@ func orcaStartFiles(t *testing.T, o *orcarttest.Fake, procs *fakeProcs) func() [
 		if !ok {
 			return reply
 		}
-		m := startFileRE.FindStringSubmatch(cmd)
-		if m == nil {
+		path := codexStartFilePath(cmd)
+		if path == "" {
 			return reply
 		}
-		b, err := os.ReadFile(m[1])
+		b, err := os.ReadFile(path)
 		if err != nil {
 			return reply
 		}

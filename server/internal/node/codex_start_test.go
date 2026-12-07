@@ -29,7 +29,19 @@ var specialPrompt = "fix \"the\" 'build' $HOME `whoami` \\n;\n第二行：中文
 
 const startThread = "01a19a00-0000-7000-8000-00000000c0de"
 
-var startFileRE = regexp.MustCompile(` codex-start '?([^' ]+?)'?$`)
+var posixCodexStartPathRE = regexp.MustCompile(` codex-start '?([^' ]+?)'?$`)
+var powerShellCodexStartPathRE = regexp.MustCompile(`(?:^|\n|; )& ` + powerShellLiteralPattern + ` codex-start (` + powerShellLiteralPattern + `)$`)
+
+// codexStartFilePath finds the JSON argument in a command captured by a fake terminal.
+func codexStartFilePath(cmd string) string {
+	if match := powerShellCodexStartPathRE.FindStringSubmatch(cmd); match != nil {
+		return unquotePowerShellLiteral(match[1])
+	}
+	if match := posixCodexStartPathRE.FindStringSubmatch(cmd); match != nil {
+		return match[1]
+	}
+	return ""
+}
 
 // startRolloutVersion is the Codex version codexStartHerdr's rollouts name.
 var startRolloutVersion = "0.169.0"
@@ -61,12 +73,12 @@ func codexStartHerdr(t *testing.T, delay time.Duration) (*Node, *fakeHerdr, stri
 		mu.Lock()
 		cmds = append(cmds, cmd)
 		mu.Unlock()
-		m := startFileRE.FindStringSubmatch(cmd)
-		if m == nil {
+		path := codexStartFilePath(cmd)
+		if path == "" {
 			return
 		}
 		var file codexStartFile
-		if b, err := os.ReadFile(m[1]); err != nil || json.Unmarshal(b, &file) != nil {
+		if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &file) != nil {
 			return
 		}
 		mu.Lock()
@@ -122,12 +134,17 @@ func TestCodexStartAnswersWithTheThread(t *testing.T) {
 	if len(*cmds) != 1 {
 		t.Fatalf("commands %q", *cmds)
 	}
-	// On the screen (and in the shell's history) only codex-start and its file: not the message, not the launcher's
-	// words (an alias can carry a key).
+	// The start command invokes codex-start with only the file, which holds the message and launcher words.
 	cmd := (*cmds)[0]
-	if m := startFileRE.FindStringSubmatch(cmd); m == nil || cmd != inAgentEnv(n.dir, shellQuote(n.bin)+" codex-start "+shellQuote(m[1]), shellQuote) {
+	path := codexStartFilePath(cmd)
+	invoke := localInvocation(n.bin, shellQuote) + " codex-start " + localShellQuote(path)
+	want := inAgentEnv(n.dir, invoke, shellQuote)
+	if runtime.GOOS == "windows" {
+		want = n.agentStartCommand(invoke, shellQuote, windowsPowerShellPane)
+	}
+	if path == "" || cmd != want {
 		t.Errorf("command %q", cmd)
-	} else if _, err := os.Stat(filepath.Dir(m[1])); !os.IsNotExist(err) {
+	} else if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Error("the file's directory outlived the start")
 	}
 	if want := []string{"OPENAI_BASE_URL=http://127.0.0.1:9", "codex", "-m", "gpt-6", "-c", "model_reasoning_effort=low"}; strings.Join(ran, "\x00") != strings.Join(want, "\x00") {
