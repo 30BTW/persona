@@ -296,10 +296,10 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, w
 	cursors := make(map[string]messageCursorUpdate, len(pending))
 	for thread, thing := range pending {
 		if strings.HasPrefix(thing.Last, messageLastPrefix) {
-			cursors[messageRecordKey(thread, me)] = messageCursorUpdate{last: thing.Last, notifiedAt: thing.At}
+			cursors[thread] = messageCursorUpdate{last: thing.Last, notifiedAt: thing.At}
 		}
 	}
-	if err := c.saveMessageCursors(ctx, cursors, now.UTC(), gen); err != nil {
+	if err := c.saveMessageCursors(ctx, me, cursors, now.UTC(), gen); err != nil {
 		return false, true, false
 	}
 

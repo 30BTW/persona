@@ -29,7 +29,7 @@ type inboxCICheck struct {
 	Checked time.Time `json:"checked"`
 }
 
-// WithDataDir enables inbox persistence. Set it before starting the connector.
+// WithDataDir enables persistence for the inbox and message cursors. Set it before starting the connector.
 func (c *Connector) WithDataDir(dir string) *Connector {
 	c.dataDir = dir
 	return c
@@ -40,12 +40,9 @@ func (c *Connector) inboxScope() (account, scope string) {
 	c.mu.Lock()
 	login, id, opts, filter := c.status.Account, c.accountID, c.opts, c.filter
 	c.mu.Unlock()
-	if login == "" {
+	account = c.accountScope(login, id)
+	if account == "" {
 		return "", ""
-	}
-	account = c.cfg.host() + "/" + strings.ToLower(login)
-	if id > 0 {
-		account = c.cfg.host() + "/id:" + strconv.FormatInt(id, 10)
 	}
 	raw, _ := json.Marshal(struct {
 		Account string
@@ -54,6 +51,16 @@ func (c *Connector) inboxScope() (account, scope string) {
 	}{account, opts.withDefaults(), filter})
 	sum := sha256.Sum256(raw)
 	return account, hex.EncodeToString(sum[:])
+}
+
+func (c *Connector) accountScope(login string, id int64) string {
+	if login == "" {
+		return ""
+	}
+	if id > 0 {
+		return c.cfg.host() + "/id:" + strconv.FormatInt(id, 10)
+	}
+	return c.cfg.host() + "/" + strings.ToLower(login)
 }
 
 // restoreInboxLocked runs after the account has been verified. An empty inbox

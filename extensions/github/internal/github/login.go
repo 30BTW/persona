@@ -29,8 +29,8 @@ const ghCLIClientID = "178c6fc778ccc68e1d6a"
 // PRs, issues, comments, checks and CI logs, searching code and issues, commenting and reviewing, and notifications.
 const deviceScopes = "repo"
 
-// deviceLogin is what is kept in the hub's secrets for GitHub. Hubs before #1089 also kept the user's own OAuth
-// App's client_id: it is no longer read and is dropped at the next save; a token granted to it still works.
+// deviceLogin is what is kept in the hub's secrets for GitHub. InboxMessages is
+// used on hosts without a data directory and read during migration.
 type deviceLogin struct {
 	Token         string                        `json:"token,omitempty"`
 	InboxMessages map[string]inboxMessageRecord `json:"inbox_messages,omitempty"`
@@ -52,6 +52,7 @@ func (c *Connector) UseSecrets(s connector.Secrets) {
 	c.dev, c.devLoaded = deviceLogin{}, false
 	c.mu.Unlock()
 	c.savedDev = nil
+	c.cursors = messageCursorSnapshot{}
 	c.inbox.mu.Lock()
 	c.inbox.messages = nil
 	c.inbox.mu.Unlock()
@@ -259,15 +260,18 @@ func (c *Connector) restartDevice(ctx context.Context, why string) (connector.Pr
 // Logout forgets the device flow's token. A computer's gh login is not
 // the hub's to end: choosing another source leaves it (source.go).
 func (c *Connector) Logout(ctx context.Context) error {
-	if err := c.forgetDevice(ctx); err != nil {
+	if err := c.forgetDevice(ctx, c.dataDir != ""); err != nil {
 		return err
 	}
+	c.saving.Lock()
 	c.resetAuthState()
+	err := c.removeDataMessageCursors()
+	c.saving.Unlock()
 	c.check(ctx)
-	return nil
+	return err
 }
 
-func (c *Connector) forgetDevice(ctx context.Context) error {
+func (c *Connector) forgetDevice(ctx context.Context, forgetMessages bool) error {
 	c.mu.Lock()
 	if c.source == SourceDevice {
 		c.token = ""
@@ -275,10 +279,15 @@ func (c *Connector) forgetDevice(ctx context.Context) error {
 	c.pending = nil
 	c.mu.Unlock()
 	d := c.deviceState(ctx)
-	if d.Token == "" {
+	if d.Token == "" && (!forgetMessages || len(d.InboxMessages) == 0) {
 		return nil
 	}
-	return c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "" })
+	return c.saveDevice(ctx, func(d *deviceLogin) {
+		d.Token = ""
+		if forgetMessages {
+			d.InboxMessages = nil
+		}
+	})
 }
 
 // postForm posts to GitHub's web host (the device flow is not the API's), answers as JSON.

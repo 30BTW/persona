@@ -63,6 +63,22 @@ func messageRecordKey(thread, account string) string {
 
 func (c *Connector) previousMessageLast(ctx context.Context, thread, account string) string {
 	key := messageRecordKey(thread, account)
+	if c.dataDir != "" {
+		c.saving.Lock()
+		defer c.saving.Unlock()
+		c.mu.Lock()
+		login, id, legacy := c.status.Account, c.accountID, c.dev.InboxMessages
+		c.mu.Unlock()
+		scope := c.accountScope(login, id)
+		if scope == "" || !strings.EqualFold(account, login) {
+			return ""
+		}
+		if records := c.loadDataMessageCursors(scope); records != nil {
+			return records[thread].Last
+		}
+		// A failed migration write leaves the legacy cursors available for the next attempt.
+		return legacy[key].Last
+	}
 	c.inbox.mu.Lock()
 	record, ok := c.inbox.messages[key]
 	c.inbox.mu.Unlock()
@@ -78,12 +94,15 @@ type messageCursorUpdate struct {
 }
 
 // Save the round's cursors before publishing their items or consuming their notifications.
-func (c *Connector) saveMessageCursors(ctx context.Context, updates map[string]messageCursorUpdate, now time.Time, gen uint64) error {
+func (c *Connector) saveMessageCursors(ctx context.Context, account string, updates map[string]messageCursorUpdate, now time.Time, gen uint64) error {
 	if len(updates) == 0 {
 		return nil
 	}
 	c.saving.Lock()
 	defer c.saving.Unlock()
+	if c.dataDir != "" {
+		return c.saveDataMessageCursors(updates, now, gen)
+	}
 	d := c.loadDevice(ctx)
 	c.mu.Lock()
 	current, configured, loaded := c.authGen == gen, c.secrets != nil, c.devLoaded
@@ -91,16 +110,20 @@ func (c *Connector) saveMessageCursors(ctx context.Context, updates map[string]m
 	if !current {
 		return nil
 	}
+	legacyUpdates := make(map[string]messageCursorUpdate, len(updates))
+	for thread, update := range updates {
+		legacyUpdates[messageRecordKey(thread, account)] = update
+	}
 	if !configured {
 		c.inbox.mu.Lock()
-		c.inbox.messages = updateMessageCursors(c.inbox.messages, updates, now)
+		c.inbox.messages = updateMessageCursors(c.inbox.messages, legacyUpdates, now)
 		c.inbox.mu.Unlock()
 		return nil
 	}
 	if !loaded {
 		return errors.New("the GitHub message cursor store could not be read")
 	}
-	d.InboxMessages = updateMessageCursors(maps.Clone(d.InboxMessages), updates, now)
+	d.InboxMessages = updateMessageCursors(maps.Clone(d.InboxMessages), legacyUpdates, now)
 	return c.saveDeviceState(ctx, d)
 }
 

@@ -12,8 +12,8 @@ import (
 // Exercise a single cursor through the same batch save as a poll.
 func (c *Connector) rememberMessageLast(ctx context.Context, thread, account, last string) error {
 	now := time.Now().UTC()
-	return c.saveMessageCursors(ctx, map[string]messageCursorUpdate{
-		messageRecordKey(thread, account): {last: last, notifiedAt: now},
+	return c.saveMessageCursors(ctx, account, map[string]messageCursorUpdate{
+		thread: {last: last, notifiedAt: now},
 	}, now, c.authGeneration())
 }
 

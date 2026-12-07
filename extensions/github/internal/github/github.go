@@ -97,7 +97,7 @@ type Connector struct {
 	status    connector.Status
 	accountID int64
 	poke      chan struct{}
-	// authGen increments on logout and auth-source switches so in-flight polls/fetches from a previous account
+	// authGen increments when the sign-in changes so in-flight polls/fetches from a previous account
 	// cannot resurrect tokens or repopulate caches.
 	authGen uint64
 	// rateLow: under a tenth of the hour's requests are left (X-RateLimit-Remaining); only notifications are polled
@@ -124,7 +124,8 @@ type Connector struct {
 	devLoaded bool
 	pending   *devicePending
 	saving    sync.Mutex
-	savedDev  []byte // bytes last loaded or successfully saved, guarded by saving
+	savedDev  []byte                // bytes last loaded or successfully saved, guarded by saving
+	cursors   messageCursorSnapshot // data-directory cursors, guarded by saving
 
 	lists listCache // pagedata.go: the page's lists
 
@@ -296,12 +297,22 @@ func (c *Connector) check(ctx context.Context) {
 		ID    int64  `json:"id"`
 	}
 	h, err := c.Get(ctx, "/user", &user)
+	if err == nil && c.dataDir != "" {
+		c.saving.Lock()
+		defer c.saving.Unlock()
+		c.migrateMessageCursors(ctx, user.Login, user.ID, gen)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.authGen != gen {
 		return
 	}
 	if err == nil {
+		if c.dataDir != "" && c.status.Account != "" &&
+			(!strings.EqualFold(c.status.Account, user.Login) ||
+				c.accountScope(c.status.Account, c.accountID) != c.accountScope(user.Login, user.ID)) {
+			c.authGen++
+		}
 		c.scopes, c.scopesKnown = scopesOf(h)
 		c.status = connector.Status{State: connector.StateOK, Account: user.Login, LastSync: time.Now().UTC(), LastEvent: c.status.LastEvent}
 		c.accountID = user.ID
