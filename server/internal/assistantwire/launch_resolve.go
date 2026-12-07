@@ -349,10 +349,11 @@ type LaunchSwapNoteInput struct {
 
 // LaunchFailureContext provides caller context for formatting a launch.Fail into a wire/RPC error.
 type LaunchFailureContext struct {
-	Lang       string `json:"lang,omitempty"`
-	Asked      string `json:"asked,omitempty"`
-	RawModel   string `json:"raw_model,omitempty"`
-	AgentLabel string `json:"agent_label,omitempty"`
+	Lang              string   `json:"lang,omitempty"`
+	Asked             string   `json:"asked,omitempty"`
+	RawModel          string   `json:"raw_model,omitempty"`
+	AgentLabel        string   `json:"agent_label,omitempty"`
+	ReadonlyLaunchers []string `json:"readonly_launchers,omitempty"`
 }
 
 // LaunchPairCatalogInput carries one machine's hydrated (runtime, channel) supply into launchadapt.
@@ -379,6 +380,7 @@ type LaunchFactsSnapshot struct {
 	Machines                  []proto.MachineReadiness  `json:"machines,omitempty"`
 	NotLoggedIn               []LaunchMachineFlagInput  `json:"not_logged_in,omitempty"`
 	Unhealthy                 []LaunchMachineFlagInput  `json:"unhealthy,omitempty"`
+	ReadonlyUnsupported       map[string][]string       `json:"readonly_unsupported,omitempty"`
 	PairCatalogs              []LaunchPairCatalogInput  `json:"pair_catalogs,omitempty"`
 	Preset                    *LaunchPresetInput        `json:"preset,omitempty"`
 	SpaceDefaults             LaunchDefaultsInput       `json:"space_defaults"`

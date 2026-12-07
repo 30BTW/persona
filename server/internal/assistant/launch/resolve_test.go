@@ -47,7 +47,7 @@ func mustWorkdir(t *testing.T, raw string) launch.WorkdirPath {
 	return domaintest.Ok(t, launch.ParseWorkdirPath(raw))
 }
 
-func syntheticFacts(t *testing.T, callerCeiling launch.Capability, promptRO launch.PromptReadonly) launch.LaunchFacts {
+func syntheticFacts(t *testing.T, callerCeiling launch.Capability, promptRO launch.PromptReadonly, blockedOnAlpha ...launch.LauncherAlias) launch.LaunchFacts {
 	t.Helper()
 
 	pAnthropic := mustProtocol(t, "anthropic_messages")
@@ -149,6 +149,7 @@ func syntheticFacts(t *testing.T, callerCeiling launch.Capability, promptRO laun
 		launch.ReadinessKnown(),
 	).
 		WithDisplayName(mustLabel(t, "Machine Alpha")).
+		WithReadonlyUnsupported(launch.NewLauncherAliasList(blockedOnAlpha)).
 		WithInventory(
 			launch.NewRuntimeNameList([]launch.RuntimeName{
 				mustRuntime(t, "claude"), mustRuntime(t, "codex"), mustRuntime(t, "agy"),
@@ -603,6 +604,29 @@ func TestResolveCapabilityCeilingInheritanceAndReadonlyEnforcement(t *testing.T)
 			t.Fatalf("prompt-only allowed got %+v", got)
 		}
 	})
+}
+
+func TestResolveReadonlyCodexLauncherConflicts(t *testing.T) {
+	alias := mustAlias(t, "gw-codex")
+	facts := syntheticFacts(t, launch.CapabilityFull(), launch.PromptReadonlyDenied(), alias)
+	readonly := launch.NewCapabilityDraft(opt.Some(launch.CapabilityReadonly()), opt.None[launch.Outbound](), opt.None[launch.Capability]())
+	explicit := domaintest.Ok(t, launch.NewExecutionDraftBuilder().WithLauncher(alias).Build())
+	draft := launch.NewLaunchDraftBuilder().WithExecution(explicit).WithCapability(readonly)
+	alpha := launch.NewPlacementMachine(mustMachine(t, "alpha"))
+	blocked := domaintest.Ok(t, draft.WithPlacement(alpha).Build())
+	if got := domaintest.Fails(t, launch.Resolve(blocked, facts)); got != "refused launch.runtime.readonly_unsupported" {
+		t.Fatalf("explicit conflicting launcher = %s", got)
+	}
+	beta := launch.NewPlacementMachine(mustMachine(t, "beta"))
+	usable := domaintest.Ok(t, draft.WithPlacement(beta).Build())
+	if got := launchtest.ReadResolved(domaintest.Ok(t, launch.Resolve(usable, facts))); got.LegacyLauncher != "gw-codex" {
+		t.Fatalf("the same launcher on another machine resolved to %+v", got)
+	}
+	preset := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(alpha).
+		WithPreset(mustPresetName(t, "fast")).WithCapability(readonly).Build())
+	if got := launchtest.ReadResolved(domaintest.Ok(t, launch.Resolve(preset, facts))); got.LegacyLauncher != "codex" {
+		t.Fatalf("read-only preset selected %+v", got)
+	}
 }
 
 func TestResolveLegacyLauncherAliasAndSameExplicitChoices(t *testing.T) {

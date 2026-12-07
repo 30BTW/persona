@@ -175,6 +175,7 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 		modelAliases:         map[execModelScope]execModelAliases{},
 		noAliasContextMarker: map[string]bool{},
 		machineChannels:      map[string]map[string]proto.ChannelSupply{},
+		readonlyUnsupported:  map[string][]string{},
 		unhydratedChannels:   map[string]proto.ChannelSupply{},
 		skippedOwnService:    map[execModelScope]bool{},
 	}
@@ -305,6 +306,9 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 			mr.Known = len(z.Launchers) > 0 || z.Sync.SyncedAt != nil
 			devSeen = append(devSeen, z.Launchers...)
 			for _, l := range z.Launchers {
+				if l.ReadonlyUnsupported && snapshotRuntime(l) == "codex" {
+					d.readonlyUnsupported[dev.ID] = execAdd(d.readonlyUnsupported[dev.ID], l.Name)
+				}
 				if l.Source == "persona" || proto.IsExternalLauncher(l.Name) {
 					continue // a managed one is listed above; an external adapter is not a runtime
 				}

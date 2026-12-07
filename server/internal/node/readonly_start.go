@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func readonlyStartUnsupported() error {
@@ -24,6 +25,9 @@ func (n *Node) codexReadonlyArgs(launcher string, argv []string, mode string) ([
 		}
 	}
 	if codexReadonlyConflict(argv) {
+		return nil, n.codexReadonlyRefusal(launcher)
+	}
+	if path := n.cachedScriptLauncher(launcher); len(argv) > 0 && path != "" && argv[0] == path && codexPathReadonlyUnsupported(path) {
 		return nil, n.codexReadonlyRefusal(launcher)
 	}
 	// Codex 0.167 no longer accepts the thread API's legacy "untrusted" CLI policy.
@@ -45,6 +49,9 @@ func (n *Node) codexReadonlyRefusal(launcher string) error {
 		if l, ok := n.managedLauncher(name); ok && (l.Withheld || l.AgentType() != "codex" || codexReadonlyConflict(l.Args)) {
 			continue
 		}
+		if path := n.cachedScriptLauncher(name); path != "" && argv[0] == path && codexPathReadonlyUnsupported(path) {
+			continue
+		}
 		if name == "codex" {
 			plain = true
 		} else {
@@ -60,6 +67,31 @@ func (n *Node) codexReadonlyRefusal(launcher string) error {
 	}
 	return refusal("readonly_unsupported", i18n.T(i18n.Default, "rpc-errors.readonly_unsupported"),
 		map[string]any{"launchers": strings.Join(names, ",")})
+}
+
+// withManagedCodexReadonly reports managed conflicts from the node's catalog without pulling credentials.
+func (n *Node) withManagedCodexReadonly(list []proto.Launcher) []proto.Launcher {
+	n.managed.mu.Lock()
+	defer n.managed.mu.Unlock()
+	var blocked []string
+	for name, l := range n.managed.byID {
+		if l.AgentType() == "codex" && codexReadonlyConflict(l.Args) {
+			blocked = append(blocked, name)
+		}
+	}
+	if len(blocked) == 0 {
+		return list
+	}
+	list = slices.Clone(list)
+	slices.Sort(blocked)
+	for _, name := range blocked {
+		if i := slices.IndexFunc(list, func(l proto.Launcher) bool { return l.Name == name }); i >= 0 {
+			list[i].ReadonlyUnsupported = true
+		} else {
+			list = append(list, proto.Launcher{Name: name, Source: "persona", Agent: "codex", ReadonlyUnsupported: true})
+		}
+	}
+	return list
 }
 
 func codexReadonlyConflict(argv []string) bool {

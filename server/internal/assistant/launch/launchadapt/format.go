@@ -241,7 +241,7 @@ func FormatFailureWithContext(f launch.Fail, c assistantwire.LaunchFailureContex
 	err, d := FormatFailureForModel(f, c.Lang, c.RawModel), InspectFailure(f)
 	switch {
 	case d.Code == assistantwire.LaunchFailRuntimeUnavailable && d.BlockReason == "readonly_unsupported":
-		ro := FormatReadonlyFailure(f, c.Lang, c.Asked, c.AgentLabel)
+		ro := formatReadonlyFailure(d, c)
 		data, _ := json.Marshal(map[string]string{"launcher": ro.Launcher, "launchers": ro.Launchers, "delivered": ro.Delivered})
 		return &rpc.Error{Code: "readonly_unsupported", Data: data, Message: ro.Message}
 	case d.Code == assistantwire.LaunchFailEffortUnsupported && len(d.SupportedEfforts) == 0 && proto.IsNoModeAgentType(d.Runtime):
@@ -281,20 +281,20 @@ func FormatSwapNote(in assistantwire.LaunchSwapNoteInput) assistantwire.LaunchFo
 	return assistantwire.LaunchFormattedText{}
 }
 
-// FormatReadonlyFailure builds the structured readonly_unsupported payload from a launch failure.
-func FormatReadonlyFailure(f launch.Fail, lang, requestedLauncher, agentLabel string) assistantwire.LaunchReadonlyErrorWire {
-	d := InspectFailure(f)
-	alts := make([]string, 0, len(d.Alternatives))
-	for _, a := range d.Alternatives {
-		if a.Runtime != "" && !slices.Contains(alts, a.Runtime) {
-			alts = append(alts, a.Runtime)
+func formatReadonlyFailure(d assistantwire.LaunchFailureDetail, c assistantwire.LaunchFailureContext) assistantwire.LaunchReadonlyErrorWire {
+	alts := c.ReadonlyLaunchers
+	if alts == nil {
+		for _, a := range d.Alternatives {
+			if a.Runtime != "" && !slices.Contains(alts, a.Runtime) {
+				alts = append(alts, a.Runtime)
+			}
 		}
 	}
 	launchers := strings.Join(alts, ", ")
-	launcher := cmp.Or(strings.TrimSpace(requestedLauncher), d.Runtime)
-	msg := i18n.T(i18n.Lang(lang), "assistant-tasks.readonly_launcher_unsupported", i18n.Args{
+	launcher := cmp.Or(strings.TrimSpace(c.Asked), d.Runtime)
+	msg := i18n.T(i18n.Lang(c.Lang), "assistant-tasks.readonly_launcher_unsupported", i18n.Args{
 		"machine": cmp.Or(string(d.Machine), "—"), "launcher": launcher,
-		"agent": cmp.Or(agentLabel, d.Runtime), "launchers": cmp.Or(launchers, "—"),
+		"agent": cmp.Or(c.AgentLabel, d.Runtime), "launchers": cmp.Or(launchers, "—"),
 	})
 	return assistantwire.LaunchReadonlyErrorWire{
 		Launcher: launcher, Launchers: launchers, Delivered: "none", Message: msg,

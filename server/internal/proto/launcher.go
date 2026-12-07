@@ -34,6 +34,8 @@ type Launcher struct {
 	// PromptOptional: a Codex launcher this node starts with no first message too (docs/integrations/codex.md
 	// "Starting without a first message"). Older nodes leave it out: their Codex starts need the first message.
 	PromptOptional bool `json:"prompt_optional,omitempty"`
+	// ReadonlyUnsupported reports a Codex launcher whose arguments conflict with a read-only start.
+	ReadonlyUnsupported bool `json:"readonly_unsupported,omitempty"`
 	// RunHere: a Codex launcher this node starts in a shell pane the user picked (Run Agent Here) and never closes or
 	// queues that pane for cleanup when the start fails (#5504; docs/integrations/terminal.md, section 21). Older
 	// nodes leave it out: Run Agent Here offers them Claude Code only.

@@ -1,6 +1,8 @@
 package launch
 
 import (
+	"slices"
+
 	"github.com/nwverse/persona/server/internal/agentref"
 	"github.com/nwverse/persona/server/internal/domainkit/fail"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
@@ -268,6 +270,14 @@ func (u UnhealthyPair) matches(r RuntimeName, c ChannelName) bool {
 	return unwrapRuntimeName(u.runtime) == r
 }
 
+// LauncherAliasList holds launcher aliases. The zero LauncherAliasList is empty.
+type LauncherAliasList struct{ launcherAliasList []LauncherAlias }
+
+// NewLauncherAliasList makes an independent copy of the launcher aliases.
+func NewLauncherAliasList(items []LauncherAlias) LauncherAliasList {
+	return LauncherAliasList{launcherAliasList: slices.Clone(items)}
+}
+
 // MachineFact captures one computer's live readiness, installed runtimes, ready/not-logged-in channels, pools, catalogs, and unhealthy pairs.
 // The zero MachineFact is unset; only MachineFactBuilder.Build makes one.
 type MachineFact struct {
@@ -281,6 +291,7 @@ type MachineFact struct {
 	pools               PoolNameList
 	pairOffers          MachinePairOfferList
 	unhealthyPairs      UnhealthyPairList
+	readonlyUnsupported LauncherAliasList
 }
 
 // MachineFactBuilder builds a MachineFact. The zero MachineFactBuilder is an incomplete builder that Build refuses.
@@ -339,6 +350,13 @@ func (b MachineFactBuilder) WithPairOffers(offers MachinePairOfferList) MachineF
 func (b MachineFactBuilder) WithUnhealthyPairs(unhealthy UnhealthyPairList) MachineFactBuilder {
 	m := b.machineFactBuilder
 	m.unhealthyPairs = unhealthy
+	return MachineFactBuilder{machineFactBuilder: m}
+}
+
+// WithReadonlyUnsupported sets the launchers that cannot enforce read-only on this computer.
+func (b MachineFactBuilder) WithReadonlyUnsupported(aliases LauncherAliasList) MachineFactBuilder {
+	m := b.machineFactBuilder
+	m.readonlyUnsupported = aliases
 	return MachineFactBuilder{machineFactBuilder: m}
 }
 
@@ -686,15 +704,6 @@ func (f LaunchFacts) findLauncher(alias LauncherAlias) (LauncherBinding, bool) {
 		}
 	}
 	return LauncherBinding{}, false
-}
-
-func (f LaunchFacts) launcherAliasFor(runtime RuntimeName, channel ChannelName) opt.Option[LauncherAlias] {
-	for _, b := range f.launchers.launcherBindingList {
-		if b.runtime == runtime && b.channel == channel {
-			return opt.Some(b.alias)
-		}
-	}
-	return opt.None[LauncherAlias]()
 }
 
 func (f LaunchFacts) findMachine(id agentref.MachineID) (MachineFact, bool) {

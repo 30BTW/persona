@@ -88,6 +88,7 @@ type ExecDecl struct {
 	channelNotLoggedIn map[string]map[string]bool
 	// unhealthyPairs tracks (machine -> [][2]{runtime, channel}) from the same failing health source as machines_list.
 	unhealthyPairs       map[string][][2]string
+	readonlyUnsupported  map[string][]string
 	modelAliases         map[execModelScope]execModelAliases
 	noAliasContextMarker map[string]bool
 	machineChannels      map[string]map[string]proto.ChannelSupply

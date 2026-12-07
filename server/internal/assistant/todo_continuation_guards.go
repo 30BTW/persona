@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,29 +31,6 @@ func (s *Service) sessionUnresolvedApproval(c proto.Session) bool {
 		}
 	}
 	return false
-}
-
-// permissionRank orders permission modes from most restrictive to most permissive so a provider or
-// launcher switch never silently or explicitly raises permissions.
-func permissionRank(mode string, readonly bool) int {
-	m := strings.TrimSpace(mode)
-	if readonly && (m == "" || m == "plan") {
-		return 0
-	}
-	switch m {
-	case "plan":
-		return 0
-	case "", "default":
-		return 1
-	case "auto":
-		return 2
-	case "acceptEdits":
-		return 2
-	case "dontAsk", "bypassPermissions":
-		return 3
-	default:
-		return 1
-	}
 }
 
 type todoPredecessorInfo struct {
@@ -285,7 +263,7 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 func checkContinuationPermission(todoID string, pred todoPredecessorInfo, permission string, readonly bool) error {
 	source := cmp.Or(pred.permission(), "default")
 	target := strings.TrimSpace(permission)
-	if (target != "" || readonly) && permissionRank(target, readonly) > permissionRank(source, pred.planReadonly) {
+	if (target != "" || readonly) && taskapp.PermissionRank(target, readonly) > taskapp.PermissionRank(source, pred.planReadonly) {
 		return handoffBlockerError{
 			code: "permission_escalation",
 			msg: fmt.Sprintf("provider switch cannot raise permissions on to-do %s from %q to %q",

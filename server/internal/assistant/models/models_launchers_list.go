@@ -375,7 +375,7 @@ func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, re
 		if (proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource) && !d.ExternalInventory {
 			continue // a historical snapshot never replaces the current node's enabled-source handshake
 		}
-		if slices.Contains(hidden, l.Name) || slices.ContainsFunc(managed, func(m StoredLauncher) bool { return m.Name == l.Name }) {
+		if l.Source == "persona" || slices.Contains(hidden, l.Name) || slices.ContainsFunc(managed, func(m StoredLauncher) bool { return m.Name == l.Name }) {
 			continue
 		}
 		l.Source = compat.Source(l.Source)
@@ -412,6 +412,9 @@ func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, re
 			continue
 		}
 		out = append(out, proto.Launcher{Name: m.Name, BaseURL: m.BaseURL, Model: m.Model, Source: "persona", Agent: m.Agent,
+			ReadonlyUnsupported: m.Agent == "codex" && slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool {
+				return l.Name == m.Name && l.ReadonlyUnsupported
+			}),
 			Assistant: m.Agent == "agy" && agyAssistant, SupervisionPolicy: m.Agent == "agy" && agyPolicy,
 			BuiltinCompanion: m.Agent == "agy" && agyBuiltin, InboxPolicy: m.Agent == "agy" && agyInboxPolicy,
 			GuestIsolation: m.Agent == "agy" && agyGuestIsolation,

@@ -331,12 +331,17 @@ func Resolve(draft LaunchDraft, facts LaunchFacts) (out outcome.Of[ResolvedLaunc
 	if !pairNotice.IsNone() {
 		notices = append(notices, unwrapNotice(pairNotice))
 	}
+	legacyLauncher := launcherForPair(machine, rtDecl, chDecl, merged.launcher, finalCap, facts).alias
 
 	// Step 5: Match model via MatchModel.
 	// If a non-explicit default pair was swapped to a fallback pair, discard non-explicit model/effort from the old default.
 	pairSwapped := rtSrc == SourceLauncherDefault() && chSrc == SourceLauncherDefault() &&
 		((!merged.channel.val.IsNone() && unwrapChannelName(merged.channel.val) != chDecl.name) ||
 			(!merged.runtime.val.IsNone() && unwrapRuntimeName(merged.runtime.val) != rtDecl.name))
+	if finalCap == CapabilityReadonly() && !merged.launcher.val.IsNone() && legacyLauncher != merged.launcher.val &&
+		slices.Contains(machine.readonlyUnsupported.launcherAliasList, unwrapLauncherAlias(merged.launcher.val)) {
+		pairSwapped = true
+	}
 	if pairSwapped {
 		if !isExplicitSource(merged.model.src) {
 			merged.model = sourcedModel{}
@@ -533,18 +538,6 @@ func Resolve(draft LaunchDraft, facts LaunchFacts) (out outcome.Of[ResolvedLaunc
 		speed:      speedSrc,
 		capability: capSrc,
 	}
-	legacyLauncher := facts.launcherAliasFor(rtDecl.name, chDecl.name)
-	if !merged.launcher.val.IsNone() {
-		alias := unwrapLauncherAlias(merged.launcher.val)
-		if b, ok := facts.findLauncher(alias); ok && b.runtime == rtDecl.name && b.channel == chDecl.name {
-			legacyLauncher = opt.Some(alias)
-		}
-	}
-	if legacyLauncher.IsNone() && chDecl.kind == ChannelKindNative() {
-		if la, lf := outcome.Unpack(ParseLauncherAlias(rtDecl.name.runtimeName)); lf == nil {
-			legacyLauncher = opt.Some(la)
-		}
-	}
 	return out.Ok(ResolvedLaunch{
 		machine:        machine.id,
 		spec:           spec,
@@ -703,6 +696,66 @@ func runtimeSupportsCapability(rt RuntimeDecl, cap Capability, promptRO PromptRe
 	return true
 }
 
+type launcherChoice struct {
+	alias    opt.Option[LauncherAlias]
+	readonly Readonly
+}
+
+func (c launcherChoice) blocksReadonly() bool { return c.readonly == ReadonlyUnsupported() }
+
+// launcherForPair selects the legacy launcher that will actually run and records whether its arguments block read-only.
+func launcherForPair(machine MachineFact, rt RuntimeDecl, ch ChannelDecl, asked sourcedLauncher, cap Capability, facts LaunchFacts) launcherChoice {
+	readonly := func(alias LauncherAlias) Readonly {
+		if cap == CapabilityReadonly() && slices.Contains(machine.readonlyUnsupported.launcherAliasList, alias) {
+			return ReadonlyUnsupported()
+		}
+		return ReadonlyEnforced()
+	}
+	if !asked.val.IsNone() {
+		alias := unwrapLauncherAlias(asked.val)
+		if b, ok := facts.findLauncher(alias); ok && b.runtime == rt.name && b.channel == ch.name {
+			choice := launcherChoice{alias: asked.val, readonly: readonly(alias)}
+			if !choice.blocksReadonly() || isExplicitSource(asked.src) {
+				return choice
+			}
+		}
+	}
+	var rejected opt.Option[LauncherAlias]
+	for _, b := range facts.launchers.launcherBindingList {
+		if b.runtime == rt.name && b.channel == ch.name {
+			if readonly(b.alias) != ReadonlyUnsupported() {
+				return launcherChoice{alias: opt.Some(b.alias), readonly: ReadonlyEnforced()}
+			}
+			rejected = opt.Some(b.alias)
+		}
+	}
+	if ch.kind == ChannelKindNative() {
+		if alias, err := outcome.Unpack(ParseLauncherAlias(rt.name.runtimeName)); err == nil {
+			return launcherChoice{alias: opt.Some(alias), readonly: readonly(alias)}
+		}
+	}
+	if !rejected.IsNone() {
+		return launcherChoice{alias: rejected, readonly: ReadonlyUnsupported()}
+	}
+	return launcherChoice{}
+}
+
+func readonlyLauncherFailure(machine MachineFact, rt RuntimeDecl, facts LaunchFacts) Fail {
+	var alts []ExecAlternative
+	for _, ch := range facts.channels.channelDeclList {
+		if !machine.hasChannel(ch.name) || !channelReadyOnMachine(machine, ch) || !pairCompatible(rt, ch) || machine.isPairUnhealthy(rt.name, ch.name) {
+			continue
+		}
+		if choice := launcherForPair(machine, rt, ch, sourcedLauncher{}, CapabilityReadonly(), facts); !choice.alias.IsNone() && !choice.blocksReadonly() {
+			alts = append(alts, NewExecAlternative(rt.name, ch.name, EdgeTierNative()))
+		}
+	}
+	return runtimeUnavailableFailure{
+		Refusal: fail.NewRefusal(fail.NewCode("launch.runtime.readonly_unsupported")), machine: machine.id,
+		runtime: rt.name, reason: RuntimeBlockReadonlyUnsupported(), alternatives: NewExecAlternativeList(alts),
+	}
+}
+
 func resolvePlacement(merged mergedDraft, finalCap Capability, facts LaunchFacts) (MachineFact, Fail) {
 	switch merged.placement.kind {
 	case PlacementKindMachine():
@@ -818,6 +871,16 @@ func resolveRuntimeChannel(
 		chName := unwrapChannelName(merged.channel.val)
 		rtDecl, chDecl, blockFail := validatePairOnMachine(machine, rtName, chName, merged.model.val, finalCap, facts)
 		if blockFail == nil {
+			if launcherForPair(machine, rtDecl, chDecl, merged.launcher, finalCap, facts).blocksReadonly() {
+				if !isExplicitSource(merged.launcher.src) && !isExplicitSource(merged.channel.src) {
+					req := pairRequest{runtime: opt.Some(rtName), model: merged.model.val, capability: finalCap}
+					if fbRT, fbCH, fbNotice, ok := selectBestPair(machine, req, facts); ok {
+						n := ResolutionNotice{kind: NoticeKindPairSwitchedReadonly(), skippedRuntime: opt.Some(rtName), skippedChannel: opt.Some(chName)}
+						return fbRT, fbCH, SourceLauncherDefault(), SourceLauncherDefault(), preferSwitchNotice(n, fbNotice), nil
+					}
+				}
+				return RuntimeDecl{}, ChannelDecl{}, Source{}, Source{}, noNotice, readonlyLauncherFailure(machine, rtDecl, facts)
+			}
 			// Skip non-explicit runtime that cannot enforce the required capability (e.g. readonly).
 			if !runtimeSupportsCapability(rtDecl, finalCap, facts.caller.promptReadonly) && !isExplicitSource(merged.runtime.src) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}
@@ -1200,6 +1263,10 @@ func selectBestPair(
 				skippedReadonly = append(skippedReadonly, cand)
 				continue
 			}
+			if launcherForPair(machine, rt, ch, sourcedLauncher{}, req.capability, facts).blocksReadonly() {
+				skippedReadonly = append(skippedReadonly, cand)
+				continue
+			}
 			if machine.isPairUnhealthy(rt.name, ch.name) {
 				skippedUnhealthy = append(skippedUnhealthy, cand)
 				continue
@@ -1267,6 +1334,9 @@ func runnableAlternatives(
 			if !runtimeSupportsCapability(rt, finalCap, facts.caller.promptReadonly) {
 				continue
 			}
+			if launcherForPair(machine, rt, ch, sourcedLauncher{}, finalCap, facts).blocksReadonly() {
+				continue
+			}
 			if machine.isPairUnhealthy(rt.name, ch.name) {
 				continue
 			}
@@ -1321,6 +1391,9 @@ func readonlyAlternatives(
 				continue
 			}
 			if rt.enforcesReadonly != ReadonlyEnforced() {
+				continue
+			}
+			if launcherForPair(machine, rt, ch, sourcedLauncher{}, CapabilityReadonly(), facts).blocksReadonly() {
 				continue
 			}
 			if machine.readiness == ReadinessKnown() && !machine.hasRuntime(rt.name) {

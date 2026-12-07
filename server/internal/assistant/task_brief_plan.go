@@ -1,12 +1,15 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // ---- the brief of a task_plan task (#3822) ----
@@ -21,45 +24,7 @@ func briefRequired(t *PlanTask) error {
 }
 
 func briefRequiredForPolicy(t *PlanTask, modelLed bool) (string, error) {
-	if t.Continues != "" {
-		if t.ContinuesWhy == "" {
-			if modelLed {
-				t.ContinuesWhy = "continuation"
-				return "", nil
-			}
-			return "", errors.New("continues needs continues_why: one line on why the earlier task stopped and this one takes over")
-		}
-		return "", nil
-	}
-	if modelLed {
-		if t.Readonly {
-			if t.Goal == "" {
-				t.Goal = clip(oneLine(t.Title), 200)
-			}
-			return "", nil
-		}
-		if len(t.DoneWhen) == 0 {
-			return fmt.Sprintf("Task %q was planned without done_when criteria (open acceptance); verify results against the prompt before accepting.", t.Title), nil
-		}
-		return "", nil
-	}
-	var missing []string
-	if t.Readonly {
-		if t.Goal == "" {
-			missing = append(missing, "goal (what the owner gets from it, in one sentence)")
-		}
-	} else if len(t.DoneWhen) == 0 {
-		missing = append(missing, "done_when (at least one result that can be checked)")
-	}
-	if len(missing) == 0 {
-		return "", nil
-	}
-	kind := "a writable task"
-	if t.Readonly {
-		kind = "a read-only task"
-	}
-	return "", fmt.Errorf("%s needs %s; nothing was planned. Add them and call task_plan again (a task that takes over from another "+
-		"gives continues and continues_why instead and keeps that task's brief)", kind, strings.Join(missing, " and "))
+	return taskapp.CheckPlanBrief(t.Title, &t.Goal, &t.ContinuesWhy, t.Continues != "", t.DoneWhen, t.Readonly, modelLed)
 }
 
 // openSuccessor is an open to-do that already carries on to-do id (continues, directly or down a chain of to-dos that
@@ -100,21 +65,53 @@ func errContinued(prev string, succ Todo) error {
 
 // takeOver binds a continuation to its original to-do, without stopping Agents or reopening it before Start.
 // An unsafe or unauthorized handoff is refused, never replaced with a second to-do.
-func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask) error {
-	if t.Continues == "" {
+func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask, planning bool) error {
+	t.ReadonlyScopeChange = false
+	id := cmp.Or(t.Continues, t.ReuseTodo)
+	if id == "" {
 		return nil
 	}
-	if t.ReuseTodo != "" && t.ReuseTodo != t.Continues {
+	if t.Continues != "" && t.ReuseTodo != "" && t.ReuseTodo != t.Continues {
 		return fmt.Errorf("continues and todo_id must name the same to-do")
 	}
 	if succ, ok := s.openSuccessor(t.Continues); ok {
 		return errContinued(t.Continues, succ)
 	}
-	if _, err := s.taskTodoForConversation(conversation, t.Continues); err != nil {
+	todo, err := s.taskTodoForConversation(conversation, id)
+	if err != nil && t.Continues == "" && ownerStarts(ctx) && ctx.Value(ownerBackendTodoKey{}) == id {
+		if manual, ok := s.todoNow(id); ok && manual.Origin == "" && supervisorOf(manual) == "" {
+			todo, err = manual, nil
+		}
+	}
+	if err != nil {
 		return err
 	}
-	t.ReuseTodo = t.Continues
-	return nil
+	t.ReuseTodo = id
+	if t.Readonly = taskapp.IsReadonlyTask(t.Readonly, t.Permission, t.Capability); t.Readonly {
+		t.Capability = "readonly"
+		return nil
+	}
+	readonly := s.todoStages(ctx)[id].Readonly
+	if !readonly && (todo.PlanID != "" || todo.Origin != "") {
+		if plan, at, err := s.currentPlanAssignment(ctx, todo); err == nil {
+			prior := plan.Tasks[at]
+			readonly = taskapp.IsReadonlyTask(prior.Readonly, cmp.Or(prior.StartPermission, prior.Permission), prior.Capability)
+		} else if !errors.Is(err, errTaskNotInPlan) {
+			return err
+		}
+	}
+	why := ""
+	if t.Continues != "" {
+		why = t.ContinuesWhy
+	}
+	if !readonly {
+		return nil
+	}
+	if t.ReadonlyScopeChange, err = taskapp.CheckReadonlyReuse(id, why, t.CallerPermission, t.Capability); err == nil &&
+		t.ReadonlyScopeChange && !planning && !ownerStarts(ctx) {
+		return i18n.Err("assistant-tasks.readonly_scope_owner", i18n.Args{"todo": id})
+	}
+	return err
 }
 
 // planBriefs gives each task of a plan from conversation (on machine) its brief as it will be kept, for the card to

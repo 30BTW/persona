@@ -71,6 +71,8 @@
   "start_answer_need_choice": "Choose one of the answers.",
   "start_answer_node_outdated": "Update Persona on {machine} to answer its terminal’s question from here. Nothing was typed.",
   "launcher_kind_missing": "{engine} on {machine} has no {launcher} and no other {kind} provider, so nothing was started and no other kind of agent runs in its place. Its providers there: {launchers}",
+  "readonly_reuse": "To-do {todo} is read-only. Keep it read-only, or propose a continuation that explains the scope change and asks the owner to approve it.",
+  "readonly_scope_owner": "Only the owner can approve writable work on read-only to-do {todo}. Ask them to start this plan.",
   "readonly_launcher_unsupported": "{launcher} on {machine} starts {agent}, which has no read-only mode, so this read-only task was refused: nothing was started, and no other launcher runs in its place. Plan it writable (readonly false), or read-only on one of that computer’s Claude Code or Codex launchers: {launchers}",
   "start_identity_conflict": "The start response did not identify a session on the requested computer.",
   "start_interrupted": "The hub restarted while this task’s agent was starting. The earlier request may still finish. Check the computer’s sessions after it reconnects before retrying to avoid starting a second agent.",

@@ -442,7 +442,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 	} else if !taken["codex"] && !helperCodex {
 		codexWord = bundledCodexCLI() // the ChatGPT app's own, by its path: the shell would not find it
 	}
-	if codexWord != "" && words["codex"] == nil {
+	if codexWord != "" && words["codex"] == nil && !slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == "codex" }) {
 		list = append(list, proto.Launcher{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true})
 		codex["codex"] = []string{codexWord}
 	}
@@ -450,6 +450,11 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		if _, listed := helperRows[l.Name]; !listed {
 			list = append(list, l)
 			codex[l.Name] = words[l.Name]
+		}
+	}
+	for _, l := range pathList {
+		if _, listed := helperRows[l.Name]; l.Agent == "codex" && !listed {
+			codex[l.Name] = []string{scripts[l.Name]}
 		}
 	}
 	if _, listed := helperRows[traexAgent]; strings.TrimSpace(traexPath) != "" && !listed && codex[traexAgent] == nil {
@@ -796,7 +801,8 @@ func parseCodexAliases(out string) ([]proto.Launcher, map[string][]string) {
 			continue
 		}
 		scope := quotaProfileScope("codex", literalConfigDir(envValue(argv, "CODEX_HOME"), userHome()))
-		list = append(list, proto.Launcher{Name: w[0], Model: model, Agent: "codex", Source: "zshrc", PromptOptional: true, RunHere: true, QuotaScope: scope})
+		list = append(list, proto.Launcher{Name: w[0], Model: model, Agent: "codex", Source: "zshrc", PromptOptional: true, RunHere: true,
+			QuotaScope: scope, ReadonlyUnsupported: codexReadonlyConflict(argv)})
 		words[w[0]] = argv
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })

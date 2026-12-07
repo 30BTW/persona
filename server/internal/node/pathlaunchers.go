@@ -42,7 +42,7 @@ const scriptHeadSize = 16 << 10
 var pathScanTimeout = 3 * time.Second
 
 // notScriptLaunchers are names that stand for an agent itself, never a wrapper's.
-var notScriptLaunchers = []string{"claude", "codex", traexAgent, "omp", agyAgent, "dsh"}
+var notScriptLaunchers = []string{"claude", traexAgent, "omp", agyAgent, "dsh"}
 
 type pathScan struct {
 	list     []proto.Launcher
@@ -156,11 +156,15 @@ func scanPath(pathVar string, taken map[string]bool) *pathScan {
 			if !ok {
 				w, ok = forwardedClaudeWrapper(path, head, userHome())
 			}
-			if !ok {
+			if !ok || name == "codex" && w.agent != "codex" {
 				continue
 			}
 			l := proto.Launcher{Name: name, Model: w.model(), Source: "path"}
-			if w.agent == agyAgent {
+			if w.agent == "codex" {
+				l.Agent, l.PromptOptional, l.RunHere = "codex", true, true
+				l.ReadonlyUnsupported = w.codexReadonlyUnsupported()
+				l.QuotaScope = quotaProfileScope("codex", literalConfigDir(w.env["CODEX_HOME"], userHome()))
+			} else if w.agent == agyAgent {
 				l.Agent = agyAgent
 				l.RemoteAgent = slices.Contains(w.args, agyRemoteAgentFlag)
 				if env, ok := agyWrapperChannelEnv(w); ok {
@@ -264,7 +268,7 @@ func (w wrapper) model() string {
 			return m
 		}
 	}
-	if w.agent == agyAgent {
+	if w.agent != "claude" && w.agent != "" {
 		return ""
 	}
 	return w.shown("ANTHROPIC_MODEL")
@@ -320,9 +324,9 @@ func fixedAgyArgs(args []string, script bool) bool {
 	return remote || !project
 }
 
-// finalAgyCall verifies that the candidate is a standalone final command and forwards each argument intact.
+// finalForwardedCall verifies that the candidate is a standalone final command and forwards each argument intact.
 // The line scanner alone cannot distinguish a quoted literal from an expansion or see a pipeline across lines.
-func finalAgyCall(text string, line int, segment string) bool {
+func finalForwardedCall(text string, line int, segment string) bool {
 	tree, err := syntax.NewParser().Parse(strings.NewReader(text), "")
 	if err != nil || len(tree.Stmts) == 0 {
 		return false
@@ -492,7 +496,7 @@ func wrapperScript(text string) (wrapper, bool) {
 					continue
 				}
 				agent := filepath.Base(words[i])
-				if agent != "claude" && agent != agyAgent {
+				if agent != "claude" && agent != agyAgent && agent != "codex" {
 					otherSetup = true
 					if slices.Contains(words[:i], "exec") {
 						return wrapper{}, false // the script becomes something else here
@@ -500,8 +504,8 @@ func wrapperScript(text string) (wrapper, bool) {
 					continue
 				}
 				args := words[i+1:]
-				if agent == agyAgent {
-					if si != len(segs)-1 || !fixedAgyArgs(args, true) || !finalAgyCall(strings.Join(lines, "\n"), li+1, seg.Text) {
+				if agent == agyAgent || agent == "codex" {
+					if si != len(segs)-1 || agent == agyAgent && !fixedAgyArgs(args, true) || !finalForwardedCall(strings.Join(lines, "\n"), li+1, seg.Text) {
 						if slices.Contains(words[:i], "exec") {
 							return wrapper{}, false
 						}
@@ -511,7 +515,7 @@ func wrapperScript(text string) (wrapper, bool) {
 					return wrapper{}, false
 				}
 				w := wrapper{agent: agent, env: map[string]string{}, branch: guarded,
-					envUnknown: envUnknown || varsUnknown || (agent == agyAgent && otherSetup) || reset || envOptions(words[:i])}
+					envUnknown: envUnknown || varsUnknown || (agent != "claude" && otherSetup) || reset || envOptions(words[:i])}
 				if !reset {
 					for k := range exported {
 						if v, ok := vars[k]; ok {
@@ -613,9 +617,28 @@ func (n *Node) scriptLauncher(ctx context.Context, name string) string {
 	if !loaded {
 		_, _ = n.launchers(ctx)
 	}
+	return n.cachedScriptLauncher(name)
+}
+
+func (n *Node) cachedScriptLauncher(name string) string {
 	launcherCache.Lock()
 	defer launcherCache.Unlock()
 	return launcherCache.scripts[name]
+}
+
+func (w wrapper) codexReadonlyUnsupported() bool {
+	return w.branch || w.envUnknown || codexReadonlyConflict(w.args) || slices.ContainsFunc(w.args, func(arg string) bool {
+		return !isScriptArgs(arg) && strings.ContainsAny(arg, "$`*?[")
+	})
+}
+
+func codexPathReadonlyUnsupported(path string) bool {
+	head, err := scriptHead(path)
+	if err != nil {
+		return true
+	}
+	w, ok := wrapperScript(head)
+	return !ok || w.agent != "codex" || w.codexReadonlyUnsupported()
 }
 
 // scriptProbe is the probe of a wrapper script, read from its text: the agent, its arguments with args in

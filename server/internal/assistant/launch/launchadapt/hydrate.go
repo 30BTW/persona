@@ -40,6 +40,11 @@ func BuildLaunchFacts(snap assistantwire.LaunchFactsSnapshot) outcome.Of[launch.
 	for _, up := range snap.Unhealthy {
 		f.MarkUnhealthyPair(up.Machine, up.Runtime, up.Channel)
 	}
+	for machine, names := range snap.ReadonlyUnsupported {
+		for _, name := range names {
+			f.MarkReadonlyUnsupported(machine, name)
+		}
+	}
 	for _, pc := range snap.PairCatalogs {
 		f.AddPairCatalog(pc.Machine, pc.Runtime, pc.Channel, pc.Known, pc.Supply)
 	}

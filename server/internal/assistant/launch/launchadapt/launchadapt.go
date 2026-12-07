@@ -17,19 +17,20 @@ import (
 // live model catalogs from application state into a launch.LaunchFacts snapshot. Entries that do not parse are skipped.
 // The zero Facts holds nothing.
 type Facts struct {
-	runtimes      []launch.RuntimeDecl
-	channels      []launch.ChannelDecl
-	launchers     []launch.LauncherBinding
-	machines      []proto.MachineReadiness
-	notLoggedIn   map[string][]launch.ChannelName
-	pools         map[string][]launch.PoolName
-	pairOffers    map[string][]launch.MachinePairOffer
-	unhealthy     map[string][]launch.UnhealthyPair
-	presets       []launch.PresetDecl
-	spaceDefaults launch.DefaultsLayer
-	modelDefaults launch.DefaultsLayer
-	caller        launch.CallerAuthority
-	hasCaller     bool
+	runtimes            []launch.RuntimeDecl
+	channels            []launch.ChannelDecl
+	launchers           []launch.LauncherBinding
+	machines            []proto.MachineReadiness
+	notLoggedIn         map[string][]launch.ChannelName
+	pools               map[string][]launch.PoolName
+	pairOffers          map[string][]launch.MachinePairOffer
+	unhealthy           map[string][]launch.UnhealthyPair
+	readonlyUnsupported map[string][]launch.LauncherAlias
+	presets             []launch.PresetDecl
+	spaceDefaults       launch.DefaultsLayer
+	modelDefaults       launch.DefaultsLayer
+	caller              launch.CallerAuthority
+	hasCaller           bool
 }
 
 // AddRuntime adds one runtime capability declaration with default host/policy context.
@@ -303,6 +304,18 @@ func (f *Facts) AddPairCatalog(machine, runtime, channel string, known bool, sup
 	f.pairOffers[machine] = append(f.pairOffers[machine], po)
 }
 
+// MarkReadonlyUnsupported records a launcher whose node cannot enforce read-only.
+func (f *Facts) MarkReadonlyUnsupported(machine, name string) {
+	alias, err := outcome.Unpack(launch.ParseLauncherAlias(name))
+	if err != nil {
+		return
+	}
+	if f.readonlyUnsupported == nil {
+		f.readonlyUnsupported = make(map[string][]launch.LauncherAlias)
+	}
+	f.readonlyUnsupported[machine] = append(f.readonlyUnsupported[machine], alias)
+}
+
 // Build validates and returns the assembled launch.LaunchFacts.
 func (f *Facts) Build() outcome.Of[launch.LaunchFacts, launch.Fail] {
 	var machines []launch.MachineFact
@@ -332,6 +345,7 @@ func (f *Facts) Build() outcome.Of[launch.LaunchFacts, launch.Fail] {
 			}
 		}
 		b := launch.NewMachineFactBuilder(id, online, readiness).
+			WithReadonlyUnsupported(launch.NewLauncherAliasList(f.readonlyUnsupported[mr.Machine])).
 			WithInventory(
 				launch.NewRuntimeNameList(rts),
 				launch.NewChannelNameList(chs),

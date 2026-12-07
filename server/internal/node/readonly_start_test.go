@@ -3,12 +3,54 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestReadOnlyCodexLauncherDiscovery(t *testing.T) {
+	t.Run("zshrc", func(t *testing.T) {
+		list := byName(listFrom(t, "alias codex-unsafe='codex --yolo'\nalias codex-safe='codex --model example'\n"))
+		if !list["codex-unsafe"].ReadonlyUnsupported || list["codex-safe"].Agent != "codex" || list["codex-safe"].ReadonlyUnsupported {
+			t.Fatalf("shell launchers: %+v", list)
+		}
+	})
+	t.Run("path", func(t *testing.T) {
+		dir := t.TempDir()
+		bad := filepath.Join(dir, "codex-unsafe")
+		writeScript(t, bad, "#!/bin/sh\nexec codex -c sandbox_mode=workspace-write \"$@\"\n", 0o755)
+		writeScript(t, filepath.Join(dir, "codex-safe"), "#!/bin/sh\nexec codex --model example \"$@\"\n", 0o755)
+		list, _, _ := pathLaunchers(dir, nil)
+		byName := byName(list)
+		if !byName["codex-unsafe"].ReadonlyUnsupported || byName["codex-safe"].Source != "path" || byName["codex-safe"].ReadonlyUnsupported {
+			t.Fatalf("PATH launchers: %+v", list)
+		}
+		if !codexPathReadonlyUnsupported(bad) || codexPathReadonlyUnsupported(filepath.Join(dir, "codex-safe")) {
+			t.Fatal("read-only start disagrees with PATH discovery")
+		}
+	})
+	t.Run("persona", func(t *testing.T) {
+		n, _, _ := startNode(t)
+		n.setCatalog([]proto.ManagedLauncher{
+			{Name: "managed-conflict", Agent: "codex", Args: []string{"--ask-for-approval=never"}, Withheld: true},
+			{Name: "managed-safe", Agent: "codex", Args: []string{"--model", "example"}, Withheld: true},
+		})
+		res, err := request(t, n, "launchers.list", map[string]any{"cache_only": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range res["launchers"].([]any) {
+			l := row.(map[string]any)
+			if l["name"] == "managed-conflict" && l["agent_type"] == "codex" && l["readonly_unsupported"] == true {
+				return
+			}
+		}
+		t.Fatalf("no managed conflict advertised: %+v", res)
+	})
+}
 
 func TestReadOnlyCodexTerminalStart(t *testing.T) {
 	for _, tc := range []struct {
