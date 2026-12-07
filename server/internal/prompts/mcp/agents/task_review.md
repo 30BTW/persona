@@ -1,4 +1,4 @@
-Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.watch or evidence.wake_on; else timer. Non-main: accept/cancel. Internal date delay needs owner consent before parking.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
+Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -110,7 +110,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
     "waiting_on": {
       "type": "string",
       "enum": ["someone_else", "external_event", "date"],
-      "description": "parked (req); someone_else: prefer wake_on for chat reply"
+      "description": "parked (req); someone_else: prefer wake_on"
     },
     "until": {
       "type": "string",
@@ -224,7 +224,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
             "exit_code": {"type": "integer", "enum": [0, 1]},
             "match": {"type": "string", "maxLength": 2048}
           },
-          "description": "read-only check: {machine,command,trigger}"
+          "description": "read-only check"
         },
         "deploy_contains": {
           "type": "object",
@@ -277,7 +277,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
           "description": "exact lark-cli ids"
         }
       },
-      "description": "parked: watch for queryable state; wake_on for replies"
+      "description": "parked: watch polls; wake_on for replies"
     }
   }
 }

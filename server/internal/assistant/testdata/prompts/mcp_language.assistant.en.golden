@@ -3599,7 +3599,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.watch or evidence.wake_on; else timer. Non-main: accept/cancel. Internal date delay needs owner consent before parking. If the deliverable is a proposal or recommendation, create an implementation child to-do under this task, or ask the owner with a decision card whether to implement it.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first. For a proposal or recommendation, add an implementation child to-do or ask the owner on a decision card.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3829,7 +3829,7 @@
             "external_event",
             "date"
           ],
-          "description": "parked (req); someone_else: prefer wake_on for chat reply"
+          "description": "parked (req); someone_else: prefer wake_on"
         },
         "until": {
           "type": "string",
@@ -4050,7 +4050,7 @@
                   "maxLength": 2048
                 }
               },
-              "description": "read-only check: {machine,command,trigger}"
+              "description": "read-only check"
             },
             "deploy_contains": {
               "type": "object",
@@ -4208,7 +4208,7 @@
               "description": "exact lark-cli ids"
             }
           },
-          "description": "parked: watch for queryable state; wake_on for replies"
+          "description": "parked: watch polls; wake_on for replies"
         }
       }
     },
