@@ -469,7 +469,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		if mcpWaitFrom(ctx) != nil {
 			call["wait_updates"] = true // an older node ignores this and returns only its final line
 		}
-		line, err := callNode(ctx, call)
+		line, err := nodeclient.DurableReportCall(ctx, call, callNode)
 		if err != nil {
 			return toolResult(proto.TextResult(callFailure(ctx, err), true)), nil
 		}

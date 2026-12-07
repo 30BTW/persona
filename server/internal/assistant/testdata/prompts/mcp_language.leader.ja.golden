@@ -167,7 +167,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review only your direct task_plan workers. accepted closes after evidence checks: exactly one check per done_when, all met=true with nonblank evidence; missing/duplicate/unknown/unmet criteria are refused before writes. cancelled closes task and Agent; no checks required. rework states gaps in note/checks: repeated_error/low_roi_edge/omitted kind cap at 2 stalled rounds; external_input/substantive_new cap at 10 total. Prefer accepting met criteria over low-value churn. needs_user supplies reason/recommend to your supervisor, never directly to the owner. Confirm findings before closing.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Review only your direct task_plan workers. accepted closes after evidence checks: exactly one check per done_when, all met=true with nonblank evidence; missing/duplicate/unknown/unmet criteria are refused before writes. cancelled closes task and Agent; no checks required. rework states gaps in note/checks: repeated_error/low_roi_edge/omitted kind cap at 2 stalled rounds; external_input/substantive_new cap at 10 total. Prefer accepting met criteria over low-value churn. needs_user supplies reason/recommend to your supervisor, never directly to the owner. Confirm findings before closing. 成果物が計画や提案なら、元のタスクの下に実装用の子タスクを作るか、実装するかをオーナーに判断カードで確認してください。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [

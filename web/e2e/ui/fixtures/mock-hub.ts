@@ -97,12 +97,16 @@ export interface OpenAppOptions {
 export type OpenAppFn = (options?: OpenAppOptions) => Promise<Page>;
 
 export const test = base.extend<{ openApp: OpenAppFn }>({
-  openApp: async ({ page }, use) => {
+  openApp: async ({ page }, use, testInfo) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     page.on("console", (msg) => {
-      if (msg.type() === "error") consoleErrors.push(msg.text());
+      if (msg.type() !== "error") return;
+      // Negative API tests may expect one mocked 502. Keep all other console failures actionable.
+      const expected502 = msg.text() === "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+        && testInfo.annotations.some((a) => a.type === "expected-http-502" && a.description === msg.location().url);
+      if (!expected502) consoleErrors.push(msg.text());
     });
 
     const openApp: OpenAppFn = async (options = {}) => {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -76,11 +77,28 @@ func (s *Service) writeInboxSendError(w http.ResponseWriter, r *http.Request, wh
 	body := map[string]any{"code": code, "error": i18n.T(l, f.key), "retryable": f.retryable, "delivered": "none"}
 	if re != nil && len(re.Data) > 0 {
 		var data struct {
-			RetryAfter int `json:"retry_after"`
+			RetryAfter  int             `json:"retry_after"`
+			SourceError json.RawMessage `json:"source_error"`
 		}
-		if json.Unmarshal(re.Data, &data) == nil && data.RetryAfter > 0 {
-			body["retry_after"] = data.RetryAfter
-			w.Header().Set("Retry-After", strconv.Itoa(data.RetryAfter))
+		if json.Unmarshal(re.Data, &data) == nil {
+			if data.RetryAfter > 0 {
+				body["retry_after"] = data.RetryAfter
+				w.Header().Set("Retry-After", strconv.Itoa(data.RetryAfter))
+			}
+			// Never trust a connector's reason or free-form message, even inside Data.
+			envelope, _ := json.Marshal(map[string]json.RawMessage{"error": data.SourceError})
+			if diagnostic := cliwire.ParseDiagnostic(envelope); diagnostic != nil {
+				reason := i18n.T(l, f.key)
+				if code == assistantwire.CodeInboxSendFailed {
+					reason = i18n.T(l, diagnostic.ReasonKey())
+				}
+				diagnostic.Reason = reason
+				body["source_error"] = diagnostic
+				body["error"] = reason
+				if diagnostic.Code != "" {
+					body["error"] = i18n.T(l, "inbox-errors.source_error_code", i18n.Args{"reason": reason, "code": diagnostic.Code})
+				}
+			}
 		}
 	}
 	apierr.WriteBody(w, f.status, withItem(body))

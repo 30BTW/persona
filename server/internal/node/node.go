@@ -881,6 +881,7 @@ func (n *Node) startState(ctx context.Context, adopted []*assistantProc) {
 			close(n.stateReady)
 		}
 	}()
+	go n.retryWorkerReports(ctx)
 	if n.spool != nil {
 		n.replayed = make(chan struct{})
 		go func() {

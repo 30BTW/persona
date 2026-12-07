@@ -118,8 +118,8 @@ var dial nodeclient.Dialer = nodeclient.DialInterruptible
 
 // call asks the node to authorize and run a tool (replaced by tests).
 var call = func(ctx context.Context, name string, args any) (proto.ToolResult, error) {
-	line, err := dial(ctx, map[string]any{"kind": "cli.call", "name": name, "args": args, "pane": nodeclient.HookPane(os.Getenv),
-		"codex_thread_id": os.Getenv("CODEX_THREAD_ID")})
+	line, err := nodeclient.DurableReportCall(ctx, map[string]any{"kind": "cli.call", "name": name, "args": args, "pane": nodeclient.HookPane(os.Getenv),
+		"codex_thread_id": os.Getenv("CODEX_THREAD_ID")}, dial)
 	if err != nil {
 		return proto.ToolResult{}, err
 	}

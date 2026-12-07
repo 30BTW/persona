@@ -253,5 +253,3 @@ test("parseConnectInput and parsePairCodeReply parse pair-code JSON replies incl
   const compParsed = parseConnectInput(computerReply);
   assert.equal(compParsed.kind, "link-pair");
 });
-
-

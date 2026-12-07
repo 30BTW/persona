@@ -66,4 +66,3 @@ export function AgentFilterMenuHost({ menu, filters, onChange, facets, chatList,
     />
   );
 }
-

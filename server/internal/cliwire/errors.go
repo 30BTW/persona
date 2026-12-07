@@ -40,6 +40,7 @@ const (
 // Error is a safe lark-cli error. Raw stdout and stderr are deliberately kept out
 // of this value: CLI output can contain message bodies, account data, or tokens.
 type Error struct {
+	Diagnostic    *Diagnostic
 	Kind          ErrorKind
 	MissingScopes []string
 	RetryAfter    time.Duration

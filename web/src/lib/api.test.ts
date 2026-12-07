@@ -7,6 +7,20 @@ import { sessionLoadError } from "./session-link";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("readable hub errors", () => {
+  it("keeps the original CLI failure identifier visible with its readable reason", () => {
+    const message = "The source application rejected the reply text before sending.";
+    const error = new ApiError(502, message, { code: "inbox_send_failed", error: message, delivered: "none", retryable: true,
+      source_error: { type: "validation", subtype: "invalid_argument", param: "--text", reason: message, stderr: "private diagnostic" } });
+    expect(errorText(error)).toBe(`${message} [invalid_argument]`);
+    expect(errorText(error)).not.toContain("private diagnostic");
+  });
+
+  it("does not duplicate a CLI failure identifier already present in the hub sentence", () => {
+    const message = "The source application rejected the reply text. [invalid_argument]";
+    expect(errorText(new ApiError(502, message, { code: "inbox_send_failed", error: message, delivered: "none",
+      source_error: { subtype: "invalid_argument" } }))).toBe(message);
+  });
+
   it.each([
     [503, "kb_disabled", "lib-api.knowledge_disabled"],
     [503, "kb_unavailable", "lib-api.knowledge_unavailable"],

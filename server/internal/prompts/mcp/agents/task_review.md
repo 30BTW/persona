@@ -1,4 +1,4 @@
-Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope. Waits: evidence.watch or evidence.wake_on; else timer. Non-main: accept/cancel. Internal date delay needs owner consent before parking.{{template "shared/mcp_language" .}}
+Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.watch or evidence.wake_on; else timer. Non-main: accept/cancel. Internal date delay needs owner consent before parking.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {

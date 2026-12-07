@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
@@ -1140,27 +1141,46 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 	return proto.TextResult("unknown tool "+name, true)
 }
 
+type queuedReportDeliveryKey struct{}
+
+// Report receipts are immutable once committed. A small lock set serializes the initial read/write race without
+// retaining one mutex for every report UUID over the manager's lifetime.
+var reportReceiptLocks [64]sync.Mutex
+
+func lockReportReceipt(key string) func() {
+	var hash uint64 = 1469598103934665603
+	for i := 0; i < len(key); i++ {
+		hash ^= uint64(key[i])
+		hash *= 1099511628211
+	}
+	lock := &reportReceiptLocks[hash%uint64(len(reportReceiptLocks))]
+	lock.Lock()
+	return lock.Unlock
+}
+
 // reportToSupervisor turns agent machine/session's report into a signal for the supervisor of the task it works
 // for: in the next Supervision message (a question, a block or a finish soon: they are urgent). A question with urgent
 // false is no signal: it goes into the queue of questions that can wait (later.go) when a briefing will list it.
-func (s *Service) reportToSupervisor(ctx context.Context, machine, session string, args json.RawMessage, now time.Time) (string, error) {
+func (s *Service) reportToSupervisor(ctx context.Context, machine, session string, args json.RawMessage, now time.Time) (answer string, reportErr error) {
 	if err := codereview.RejectWorkerReviewSkip(args); err != nil {
 		return "", err
 	}
 	var a struct {
-		Kind     string                       `json:"kind"`
-		Text     string                       `json:"text"`
-		Evidence []string                     `json:"evidence"`
-		Step     int                          `json:"step"`
-		Steps    int                          `json:"steps"`
-		Urgent   *bool                        `json:"urgent"`
-		Criteria []criterionReport            `json:"criteria"`
-		Handoff  *taskHandoffReceipt          `json:"handoff_receipt"`
-		Findings *[]investigationFinding      `json:"findings"`
-		Phase    *assistantwire.TaskPhase     `json:"phase"`
-		Wait     *assistantwire.TaskWaitState `json:"wait_state"`
-		PR       string                       `json:"delivery_pr"`
-		Watch    *agentParkWatchRequest       `json:"watch"`
+		ReportID   string                       `json:"report_id"`
+		ReportedAt time.Time                    `json:"reported_at"`
+		Kind       string                       `json:"kind"`
+		Text       string                       `json:"text"`
+		Evidence   []string                     `json:"evidence"`
+		Step       int                          `json:"step"`
+		Steps      int                          `json:"steps"`
+		Urgent     *bool                        `json:"urgent"`
+		Criteria   []criterionReport            `json:"criteria"`
+		Handoff    *taskHandoffReceipt          `json:"handoff_receipt"`
+		Findings   *[]investigationFinding      `json:"findings"`
+		Phase      *assistantwire.TaskPhase     `json:"phase"`
+		Wait       *assistantwire.TaskWaitState `json:"wait_state"`
+		PR         string                       `json:"delivery_pr"`
+		Watch      *agentParkWatchRequest       `json:"watch"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
@@ -1244,6 +1264,32 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	if !ok {
 		return "Nobody receives this: your work is not a task Persona supervises. Ask the user what you need the usual way.", errNoSupervisor
+	}
+
+	if a.ReportID != "" {
+		if len(a.ReportID) != 36 || strings.ContainsAny(a.ReportID, "/\\") || a.ReportedAt.IsZero() {
+			return "", errors.New("invalid report receipt identity")
+		}
+		receiptKey := "assistant.worker_report." + t.ID + "." + machine + "." + session + "." + a.ReportID
+		unlock := lockReportReceipt(receiptKey)
+		defer unlock()
+		if st := s.store(); st != nil {
+			var previous string
+			found, err := st.Setting(ctx, receiptKey, &previous)
+			if err != nil {
+				return "", err
+			}
+			if found {
+				return previous, nil
+			}
+			defer func() {
+				if reportErr == nil {
+					reportErr = st.PutSetting(ctx, receiptKey, answer)
+				}
+			}()
+		}
+		now = a.ReportedAt.UTC()
+		ctx = context.WithValue(ctx, queuedReportDeliveryKey{}, true)
 	}
 	if s.agentSupervised(t) {
 		// A leader whose task closed leaves the worker to the conversation above it: rehome it now, so this report is
@@ -1522,8 +1568,20 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 			autoReviewSuffix = codereview.FormatReportDoneSuffix(a.viewInput(t.ID, now.UTC()), fallback)
 		}
 	}
-	if !s.deliverReportingReport(ctx, t, g) {
-		s.signal(g)
+	// Suppressing a wake must still allow the report to update the ledger and feed.
+	if !s.deliverReportingReport(ctx, t, g) && s.supervisionAllowed(ctx, g) && !s.reporterStopped(ctx, t.Origin) {
+		if queued, _ := ctx.Value(queuedReportDeliveryKey{}).(bool); queued && g.level() != supervisionInfo {
+			if !s.signalReplacing(nil, g) && !s.supervisePendingDurably([]superviseSignal{g}) {
+				s.supervise.mu.Lock()
+				told := s.supervise.sent[g.id()] == g.Key
+				s.supervise.mu.Unlock()
+				if !told {
+					return "", errors.New("worker report delivery is not durable yet; retry after reconnecting")
+				}
+			}
+		} else {
+			s.signal(g)
+		}
 	}
 	progress := TaskProgress{Evidence: append([]string(nil), evidence...), Kind: effectiveKind, Step: step, Steps: steps, Text: clip(oneLine(text), 200), At: now.UTC(),
 		machine: s.canonical(machine), session: session}

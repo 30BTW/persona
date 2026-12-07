@@ -1,0 +1,1 @@
+{{if eq .Lang "en"}} If the deliverable is a proposal or recommendation, create an implementation child to-do under this task, or ask the owner with a decision card whether to implement it.{{else if eq .Lang "ja"}} 成果物が計画や提案なら、元のタスクの下に実装用の子タスクを作るか、実装するかをオーナーに判断カードで確認してください。{{else}} 交付物是方案或建议时，在原任务下开落地子待办，或者发卡问用户是否落地。{{end}}

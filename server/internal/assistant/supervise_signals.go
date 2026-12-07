@@ -1540,6 +1540,9 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 	if v.AutoReview != nil && v.AutoReview.State == autoRunning {
 		return nil
 	}
+	if signals := supervisorFollowUpSignals(t, agents, now); len(signals) > 0 {
+		return signals
+	}
 	switch v.state(t) {
 	case reviewClosing, reviewUserCheck:
 		return nil

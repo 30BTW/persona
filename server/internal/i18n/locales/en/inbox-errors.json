@@ -68,5 +68,9 @@
   "send_failed": "The app this came from couldn’t send the reply, so nothing was sent. Try again, or reply in that app.",
   "send_unrecorded": "The reply couldn’t be recorded before sending, so nothing was sent. Try again in a moment.",
   "bot_not_in_chat": "The bot is not in this chat. Add it to the group, then try again. Your account was not used.",
-  "reply_policy_blocked": "Reply policy blocked this owner draft, so nothing was sent."
+  "reply_policy_blocked": "Reply policy blocked this owner draft, so nothing was sent.",
+  "source_refused": "The source application refused the request.",
+  "source_validation": "The source application rejected the request before sending.",
+  "source_text_invalid": "The source application rejected the reply text before sending.",
+  "source_error_code": "{reason} (Source error code: {code})"
 }

@@ -337,6 +337,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", fmt.Errorf("task %s is done already (%s): hand out a new task for what is left", t.ID, cmp.Or(t.DoneReason, "closed"))
 	}
 	deferredScopeAdvisory := ""
+	if a.Verdict == reviewAccepted {
+		deferredScopeAdvisory = prompts.RenderProposalAcceptance(string(s.botLang(ctx)))
+	}
 	if a.DeferredScope != "" && a.FollowUpTodoID == "" {
 		if ask, ok := s.askCopy(t.ID); !a.UserCheck && ok && t.Supervision.state(t) == reviewNeedsUser && decisionOpen(&ask, t) {
 			// Closing this to-do would retire its decide card. Keep the original decision answerable.
@@ -345,7 +348,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if !modelLed {
 			return "", deferredScopeError("")
 		}
-		deferredScopeAdvisory = " Note: deferred_scope was recorded without a linked follow_up_todo_id."
+		deferredScopeAdvisory += " Note: deferred_scope was recorded without a linked follow_up_todo_id."
 	}
 	if t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewAccepted && !a.UserCheck {
 		plan, _, _ := s.taskTerminalPlan(ctx, t)

@@ -736,7 +736,12 @@ export function errorText(e: unknown): string {
     // "the service couldn't complete this request". The generic line is for what stands in front of the hub (an empty
     // or non-JSON gateway page) and for an internal error, whose words are not for the reader.
     if (e.status === 502 || e.status === 503 || e.status === 504) {
-      return hubWorded(e) ? e.message : t("lib-api.hub_unavailable", { detail });
+      if (hubWorded(e)) {
+        const source = e.code?.startsWith("inbox_") ? e.body.source_error : undefined;
+        const subtype = source && typeof source === "object" && "subtype" in source && typeof source.subtype === "string" ? source.subtype : "";
+        return subtype && !e.message.includes(subtype) ? `${e.message} [${subtype}]` : e.message;
+      }
+      return t("lib-api.hub_unavailable", { detail });
     }
     if (e.status >= 500 && e.status < 600) return t("lib-api.server_error", { detail });
     return e.message;

@@ -68,5 +68,9 @@
   "send_failed": "来源应用没能发出这条回复，没有发送任何内容。请重试，或到该应用里回复。",
   "send_unrecorded": "发送前无法记录这条回复，没有发送任何内容。请稍后再试。",
   "bot_not_in_chat": "机器人不在这个会话内。请先把机器人加入群聊，再重试；没有改用本人身份发送。",
-  "reply_policy_blocked": "回复策略拦截了这条代拟回复，没有发送任何内容。"
+  "reply_policy_blocked": "回复策略拦截了这条代拟回复，没有发送任何内容。",
+  "source_refused": "来源应用拒绝了这次请求。",
+  "source_validation": "来源应用在发送前拒绝了这次请求，尚未发送。",
+  "source_text_invalid": "来源应用在发送前拒绝了回复文字，尚未发送。",
+  "source_error_code": "{reason}（来源错误码：{code}）"
 }

@@ -163,7 +163,7 @@ func (s *Service) mechanicalCheckAt(ctx context.Context, g superviseSignal, now 
 	default:
 		return false, time.Time{}
 	}
-	if g.Kind == sigIdle && g.Handoff || g.reportedBlock() {
+	if g.Kind == sigIdle && (g.Handoff || g.supervisorFollowUp()) || g.reportedBlock() {
 		return false, time.Time{}
 	}
 	t, ok := s.todoNow(g.Todo)

@@ -42,7 +42,7 @@ type supervisionDecisionStore interface {
 func supervisionTriageEligible(g superviseSignal) bool {
 	switch g.Kind {
 	case sigIdle:
-		return !g.Handoff
+		return !g.Handoff && !g.supervisorFollowUp()
 	case sigStalled, sigNoProgress, sigEstimateDue, sigOverdue, sigOrphaned, sigUnjudged, sigDraftPR:
 		return true
 	case sigPREvent:

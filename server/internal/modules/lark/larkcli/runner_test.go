@@ -221,6 +221,7 @@ func TestClassifyFailurePageTokenAndLoginExpiry(t *testing.T) {
 		want ErrorKind
 	}{
 		{"nested API code", `{"ok":false,"error":{"type":"api","code":1020,"message":"search failed"}}`, KindStalePageToken},
+		{"validation stale code", `{"error":{"type":"validation","code":1020,"message":"page_token rejected"}}`, KindStalePageToken},
 		{"top-level API code", `{"code":"1020","msg":"search failed"}`, KindStalePageToken},
 		{"API message only", `{"error":{"type":"api","message":"page_token is invalid or expired, please start a new search"}}`, KindStalePageToken},
 		{"API expired subtype", `{"error":{"type":"api","subtype":"expired","message":"page token expired"}}`, KindStalePageToken},

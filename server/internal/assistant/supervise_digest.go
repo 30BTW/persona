@@ -1369,6 +1369,13 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false // the quiet stretch ended while the alert waited for delivery
 		}
 	case sigIdle, sigUnjudged, sigStalled:
+		if g.supervisorFollowUp() {
+			for _, review := range v.Reviews {
+				if !review.At.Before(g.At) {
+					return prompts.SuperviseEntry{}, false
+				}
+			}
+		}
 		if g.reportedBlock() {
 			if b := t.currentRuntimeBlock(); b == nil || b.key() != g.Key {
 				return prompts.SuperviseEntry{}, false

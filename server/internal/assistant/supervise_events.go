@@ -151,7 +151,18 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	}
 	st := t.Supervision.state(t)
 	if st == reviewUserCheck {
-		return // the supervisor finished its review; only the owner's Pass or feedback settles this check
+		// Fresh work still belongs to the supervisor; keep the owner's previous verification open.
+		reviewedAt := t.Supervision.UpdatedAt
+		for _, r := range t.Supervision.Reviews {
+			if r.UserCheck {
+				reviewedAt = r.At
+			}
+		}
+		if reviewedAt.IsZero() || !work.After(reviewedAt) {
+			return
+		}
+		s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Key: "supervisor-follow-up:" + work.UTC().Format(time.RFC3339Nano), Detail: c.Reason})
+		return
 	}
 	key := work.UTC().Format(time.RFC3339Nano)
 	// #18675: a deterministic whole-reply "No response requested." sentinel owns its own bounded recovery episode.

@@ -812,7 +812,7 @@ func (s *Service) discardTurnJudgment(ctx context.Context, todo string, work tim
 
 // turnSignalKind: a signal that says how a turn ended, kept on its turn.
 func turnSignalKind(g superviseSignal) bool {
-	return !g.externalPRReview() && (g.Kind == sigReview || g.Kind == sigIdle || g.Kind == sigUnjudged || g.Kind == sigInterrupted)
+	return !g.supervisorFollowUp() && !g.externalPRReview() && (g.Kind == sigReview || g.Kind == sigIdle || g.Kind == sigUnjudged || g.Kind == sigInterrupted)
 }
 
 // turnSignalled keeps on the ledger that todo's turn raised g, before it is told. told: a supervision message

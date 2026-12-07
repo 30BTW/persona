@@ -32,6 +32,12 @@ type superviseFingerprint struct {
 }
 
 func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, string) {
+	if g.supervisorFollowUp() {
+		// Each worker's assignment is new custody, even when its question has exactly the same wording.
+		key, _ := json.Marshal([]string{g.Todo, g.Machine, g.Session, g.Kind, "supervisor-follow-up"})
+		sum := sha256.Sum256([]byte(g.Key))
+		return string(key), hex.EncodeToString(sum[:])
+	}
 	if g.Kind == sigReport && (g.DeliveryAssociationPR != "" || strings.HasPrefix(g.Key, "missing-delivery-pr:")) {
 		// A retractable source must not share an acknowledgment slot with an unrelated report or Agent wording.
 		key, _ := json.Marshal([]string{g.id()})

@@ -1,0 +1,126 @@
+package nodeclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func TestDurableReportRecoversAcrossRestart(t *testing.T) {
+	t.Setenv("PERSONA_HOME", t.TempDir())
+	req := Request{Kind: "cli.call", Name: "report_to_supervisor", CodexThreadID: "thread", Args: json.RawMessage(`{"kind":"done","text":"Investigation ready; awaiting supervisor."}`)}
+	var original Request
+	line, err := DurableReportCall(t.Context(), req, func(_ context.Context, r any) ([]byte, error) { original = r.(Request); return nil, ErrNoNode })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queued proto.ToolResult
+	if json.Unmarshal(line, &queued) != nil || queued.IsError {
+		t.Fatalf("not queued: %s", line)
+	}
+	entries, err := os.ReadDir(ReportQueuePath())
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("queue: %v %v", entries, err)
+	}
+	st, _ := os.Stat(ReportQueuePath() + "/" + entries[0].Name())
+	if st.Mode().Perm() != 0600 {
+		t.Fatal("report is not private")
+	}
+	// Transient failures leave the on-disk record intact, without an attempt limit.
+	for range 6 {
+		if err := ReplayReports(t.Context(), func(context.Context, any) ([]byte, error) { return nil, errors.New("hub unavailable") }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	deliver := func(_ context.Context, raw any) ([]byte, error) {
+		r := raw.(Request)
+		calls++
+		if string(r.Args) != string(original.Args) || r.CodexThreadID != "thread" || r.SessionID != "" {
+			t.Fatalf("binding or receipt changed: %+v", r)
+		}
+		return json.Marshal(proto.TextResult("Delivered", false))
+	}
+	if err := ReplayReports(t.Context(), deliver); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayReports(t.Context(), deliver); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("replayed %d times", calls)
+	}
+	entries, _ = os.ReadDir(ReportQueuePath())
+	if len(entries) != 0 {
+		t.Fatal("acknowledged report retained")
+	}
+}
+
+func TestReplayReportsUsesReportedAtOrder(t *testing.T) {
+	t.Setenv("PERSONA_HOME", t.TempDir())
+	dir := ReportQueuePath()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Reverse lexical order: random UUID filenames must not determine hub admission order.
+	for _, item := range []struct {
+		file, text, at string
+	}{
+		{"001-newest.json", "newest", "2026-12-07T12:03:00Z"},
+		{"002-middle.json", "middle", "2026-12-07T12:02:00Z"},
+		{"003-oldest.json", "oldest", "2026-12-07T12:01:00Z"},
+	} {
+		args, _ := json.Marshal(map[string]string{"kind": "progress", "text": item.text, "reported_at": item.at})
+		raw, _ := json.Marshal(Request{Kind: "cli.call", Name: "report_to_supervisor", Args: args})
+		if err := os.WriteFile(filepath.Join(dir, item.file), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	err := ReplayReports(t.Context(), func(_ context.Context, raw any) ([]byte, error) {
+		req := raw.(Request)
+		var args struct{ Text string }
+		if err := json.Unmarshal(req.Args, &args); err != nil {
+			return nil, err
+		}
+		got = append(got, args.Text)
+		return json.Marshal(proto.TextResult("Delivered", false))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"oldest", "middle", "newest"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("replay order = %v, want %v", got, want)
+	}
+}
+
+func TestDurableReportDoesNotQueueOtherToolsOrClaimedSessions(t *testing.T) {
+	t.Setenv("PERSONA_HOME", t.TempDir())
+	for _, req := range []Request{
+		{Name: "agent_send", CodexThreadID: "thread"},
+		{Name: "report_to_supervisor", SessionID: "claimed"},
+		{Name: "report_to_supervisor", Assistant: true, CodexThreadID: "thread"},
+	} {
+		_, err := DurableReportCall(t.Context(), req, func(context.Context, any) ([]byte, error) { return nil, ErrNoNode })
+		if !errors.Is(err, ErrNoNode) {
+			t.Fatal("unscoped call queued")
+		}
+	}
+	if _, err := os.Stat(ReportQueuePath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected queue: %v", err)
+	}
+}
+
+func TestReportCallerLineageRejectsRecycledProcess(t *testing.T) {
+	req := Request{Input: json.RawMessage(`[{"pid":2,"start":"linux:0"}]`)}
+	if got := ReportCallerLineage(req); len(got) != 0 {
+		t.Fatalf("recycled process accepted: %v", got)
+	}
+}

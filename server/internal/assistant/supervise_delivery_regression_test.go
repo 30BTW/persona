@@ -16,6 +16,44 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestWorkerReportBookkeepsWhenAutomaticSupervisionIsOff(t *testing.T) {
+	s, _, task := newSupervisedServiceOn(t, newContainerWorkspaceMemStore())
+	setSettings(t, s, func(v *Settings) { v.AutoSupervisionMode = supervisionModeOff })
+	now := time.Now()
+	ctx := context.WithValue(t.Context(), queuedReportDeliveryKey{}, true)
+	a := task.Agents[0]
+	s.taskSpaces.mu.Lock()
+	locksBefore := len(s.taskSpaces.locks)
+	s.taskSpaces.mu.Unlock()
+	args, _ := json.Marshal(map[string]any{"kind": upReportBlocked, "text": "blocked", "report_id": "11111111-1111-4111-8111-111111111111", "reported_at": now})
+	if _, err := s.reportToSupervisor(ctx, a.MachineID, a.SessionID, args, now); err != nil {
+		t.Fatalf("worker report rejected with supervision off: %v", err)
+	}
+	s.taskSpaces.mu.Lock()
+	locksAfter := len(s.taskSpaces.locks)
+	s.taskSpaces.mu.Unlock()
+	if locksAfter != locksBefore {
+		t.Fatalf("report UUID retained a task-space lock: before=%d after=%d", locksBefore, locksAfter)
+	}
+	if pending := storedSupervisePending(t, s); len(pending) != 0 {
+		t.Fatalf("supervision-off report was spooled as a wake: %+v", pending)
+	}
+	current, _ := s.todoNow(task.ID)
+	if progress := current.Supervision.Progress; progress == nil || progress.Kind != upReportBlocked {
+		t.Fatalf("missing report progress: %+v", progress)
+	}
+	items, err := s.feedItems(ctx, task.Supervision.Supervisor, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Kind == feedReport && item.Ref == task.ID && strings.Contains(string(item.Body), "blocked") {
+			return
+		}
+	}
+	t.Fatal("report is missing from the supervisor's feed")
+}
+
 func TestRuntimeRejectionKeepsActualErrorAfterPRBinding(t *testing.T) {
 	for _, reason := range []string{"time", "permission", "CI"} {
 		t.Run(reason, func(t *testing.T) {
