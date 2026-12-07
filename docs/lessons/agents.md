@@ -399,6 +399,13 @@ workspace preparation on the Node as well, so waiting for a network Git slot
 and running the command share a finite budget. Start the command timeout
 after admission to keep queue time out of that smaller budget.
 
+## A feature branch in a task worktree is not drift (#25383)
+
+Agents follow repository rules and switch to their own branch inside the task worktree before opening a PR. Checking
+`HEAD == task branch` made every such checkout `workspace_drift`, so resume refused intact work. Drift is about the
+checkout no longer holding the task: missing, detached, unborn, or back on the base / default branch. Inspection
+records the branch instead; cleanup still deletes only the task branch, so the Agent's branch keeps its commits.
+
 ## Task branch reuse is not forced worktree creation (#8357)
 
 An explicitly named task branch may already have a checkout outside the engine's usual directory. Discover it from Git,

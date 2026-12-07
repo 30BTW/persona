@@ -2897,10 +2897,18 @@ to recover after a crash. The sweep is best effort and defers while a command or
 user is active. It checks the directory identity and confines deletion to temporary receive paths
 without following symlinks.
 
+Inspection, launch, resume and cleanup accept a checkout that an Agent switched to a branch of its own
+(for example `git switch -c feat/...` under the repository's branch rules, #25383); the result records that branch as
+`current_branch` next to `current_head` and `dirty`. They report `workspace_drift` when the checkout is
+missing, its HEAD is detached or has no commit, or it is on the base branch it was prepared from, on `main` /
+`master`, or on the repository's default branch (the private store's `HEAD` or `origin/HEAD`). Ownership,
+registration and layout problems keep their own codes.
+
 Cleanup uses the existing worktree rules. Running Agents and use claims prevent removal, uncommitted
 changes require force, and deleting an unmerged task branch requires force. Default cleanup retains
 the branch and its Git objects. A branch that already existed when a local worktree was prepared is
-retained even when deleting the task branch is requested. The ancestry
+retained even when deleting the task branch is requested. Cleanup only ever deletes the task branch:
+a feature branch the Agent created in the checkout keeps its commits, even with force. The ancestry
 check for non-force branch deletion uses the frozen source, the equivalent of the source checkout's
 branch. It also protects branches whose worktrees were removed by an earlier partial cleanup or
 reconciled after a lost receipt. A completed branch deletion can resume without recreating the branch.
