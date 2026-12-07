@@ -55,6 +55,7 @@ func TestShouldRenderOutboundCard(t *testing.T) {
 		{"plain text with bare url", "See https://example.com/status for details", false},
 		{"shell globs with single star", "Check foo*.go and bar*.go", false},
 		{"plain mention text", `<at user_id="ou_synthetic_1">Alice</at> please check`, false},
+		{"leading mentions with h1 and plain paragraph", `<at user_id="ou_synthetic_1">Alice</at> <at user_id="ou_synthetic_2">Bob</at> # AI News v2` + "\n\nSummary paragraph without other markdown.", true},
 		{"atx heading", "# Daily Summary\nAll green.", true},
 		{"fenced code block", "```go\nfmt.Println(1)\n```", true},
 		{"bullet list", "- Item A\n- Item B", true},
@@ -325,6 +326,133 @@ func TestRenderOutboundCardMentionsAndFooter(t *testing.T) {
 		strings.Contains(footerEl["content"].(string), "ou_synthetic_inline") {
 		t.Fatalf("code-block mention leaked into footer: %#v", footerEl)
 	}
+}
+
+func TestRenderOutboundCardLeadingInlineMentionsBeforeHeadingAndProse(t *testing.T) {
+	t.Run("leading mentions followed by h1 and inline prose mention", func(t *testing.T) {
+		md := strings.Join([]string{
+			`<at user_id="ou_1">Alice</at> <at user_id="ou_2">Bob</at> # Weekly Digest`,
+			"",
+			`Please ask <at user_id="ou_1">Alice</at> to review the release notes.`,
+		}, "\n")
+
+		msgType, content, err := marshalOutboundMessage("bot", md)
+		if err != nil {
+			t.Fatalf("marshalOutboundMessage(bot) err = %v", err)
+		}
+		if msgType != "interactive" {
+			t.Fatalf("msgType = %q, want interactive", msgType)
+		}
+
+		els := cardElements(t, decodeTestCard(t, content))
+		if len(els) != 4 {
+			t.Fatalf("len(elements) = %d, want 4: %#v", len(els), els)
+		}
+		if els[0]["tag"] != "markdown" || els[0]["text_size"] != "heading-2" || els[0]["content"] != "Weekly Digest" {
+			t.Fatalf("element[0] = %#v, want heading-2 Weekly Digest", els[0])
+		}
+		bodyText, _ := els[1]["content"].(string)
+		if bodyText != "Please ask @Alice to review the release notes." {
+			t.Fatalf("element[1] content = %q", bodyText)
+		}
+		if strings.Contains(bodyText, "#") || strings.Contains(bodyText, "@Bob") {
+			t.Fatalf("leading mention or raw # leaked into body: %q", bodyText)
+		}
+		if els[2]["tag"] != "hr" {
+			t.Fatalf("element[2] = %#v, want hr", els[2])
+		}
+		wantFooter := "<font color='grey'><at id=ou_1></at> <at id=ou_2></at></font>"
+		if els[3]["tag"] != "markdown" || els[3]["text_size"] != "notation" || els[3]["content"] != wantFooter {
+			t.Fatalf("footer = %#v, want content %q", els[3], wantFooter)
+		}
+
+		// --as user remains plain text with the original text untouched.
+		userType, userContent, err := marshalOutboundMessage("user", md)
+		if err != nil {
+			t.Fatalf("marshalOutboundMessage(user) err = %v", err)
+		}
+		var userPayload struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(userContent), &userPayload); err != nil {
+			t.Fatalf("invalid user text JSON: %v", err)
+		}
+		if userType != "text" || userPayload.Text != md {
+			t.Fatalf("user identity send changed: (%q, %q)", userType, userPayload.Text)
+		}
+	})
+
+	t.Run("leading mentions with punctuation and plain prose or list", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			in       string
+			wantHead string
+			wantBody string
+			wantFoot string
+		}{
+			{
+				name:     "leading mentions with colon before h2 and plain paragraph",
+				in:       `<at user_id="ou_1">Alice</at>, <at user_id="ou_2">Bob</at>: ## Daily Update` + "\n\nAll checks passed.",
+				wantHead: "Daily Update",
+				wantBody: "All checks passed.",
+				wantFoot: "<font color='grey'><at id=ou_1></at> <at id=ou_2></at></font>",
+			},
+			{
+				name:     "leading mention with cjk colon before h1",
+				in:       "\n\n  <at user_id=\"ou_1\">Alice</at>：# Release Notes\n\nPlain summary.", // i18n-ignore: CJK punctuation fixture
+				wantHead: "Release Notes",
+				wantBody: "Plain summary.",
+				wantFoot: "<font color='grey'><at id=ou_1></at></font>",
+			},
+			{
+				name:     "leading mention before prose with inline mention and list",
+				in:       `<at user_id="ou_1">Alice</at> Please ask <at user_id="ou_2">Bob</at> to check:` + "\n- **Item:** ready",
+				wantBody: "Please ask @Bob to check:\n- **Item:** ready",
+				wantFoot: "<font color='grey'><at id=ou_1></at> <at id=ou_2></at></font>",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				msgType, raw, err := marshalOutboundMessage("bot", tc.in)
+				if err != nil {
+					t.Fatalf("marshalOutboundMessage err = %v", err)
+				}
+				if msgType != "interactive" {
+					t.Fatalf("msgType = %q, want interactive (%s)", msgType, raw)
+				}
+				els := cardElements(t, decodeTestCard(t, raw))
+				idx := 0
+				if tc.wantHead != "" {
+					if els[0]["text_size"] != "heading-2" || els[0]["content"] != tc.wantHead {
+						t.Fatalf("element[0] = %#v, want heading-2 %q", els[0], tc.wantHead)
+					}
+					idx = 1
+				}
+				if els[idx]["content"] != tc.wantBody {
+					t.Fatalf("body element = %#v, want %q", els[idx], tc.wantBody)
+				}
+				if els[idx+1]["tag"] != "hr" || els[idx+2]["content"] != tc.wantFoot {
+					t.Fatalf("footer elements = %#v, want %q", els[idx+1:], tc.wantFoot)
+				}
+			})
+		}
+	})
+
+	t.Run("non-leading second line at tag stays inline", func(t *testing.T) {
+		md := "# Status\n\n<at user_id=\"ou_1\">Alice</at> is reviewing."
+		msgType, raw, err := marshalOutboundMessage("bot", md)
+		if err != nil {
+			t.Fatalf("marshalOutboundMessage err = %v", err)
+		}
+		if msgType != "interactive" {
+			t.Fatalf("msgType = %q, want interactive", msgType)
+		}
+		els := cardElements(t, decodeTestCard(t, raw))
+		if els[1]["content"] != "@Alice is reviewing." {
+			t.Fatalf("second-line mention was unexpectedly stripped: %#v", els[1])
+		}
+	})
 }
 
 func TestRenderOutboundCardTableAndCodeBlocks(t *testing.T) {

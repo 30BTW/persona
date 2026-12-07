@@ -1205,6 +1205,21 @@ func TestLarkCLIOutboundAndInboxReplyCard2Rendering(t *testing.T) {
 		t.Fatalf("SendOutbound(bot oversized) = (%+v, %v)", res, err)
 	}
 
+	// 6. Leading space-joined mentions before an H1 heading strip cleanly into the footer
+	//    so H1 promotes to heading-2 even when followed only by plain prose.
+	leadingSpaceH1 := "@Alice Chen @Bob # Weekly Digest\n\nPlease ask @Alice Chen to confirm."
+	res, err = c.SendOutbound(context.Background(), connectorwire.OutboundSend{
+		Channel:    "larkcli",
+		OptionKey:  "bot",
+		Target:     "oc_example_group",
+		Text:       leadingSpaceH1,
+		Mentions:   []connectorwire.OutboundMention{{Ref: "ou_synthetic_alice", Name: "Alice Chen"}, {Ref: "ou_synthetic_bob", Name: "Bob"}},
+		RequestKey: "req_card_leading_space_h1",
+	})
+	if err != nil || res.Outcome != connectorwire.OutboundOutcomeSent {
+		t.Fatalf("SendOutbound(bot leading space h1) = (%+v, %v)", res, err)
+	}
+
 	rawLog, err := os.ReadFile(logPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1241,6 +1256,14 @@ func TestLarkCLIOutboundAndInboxReplyCard2Rendering(t *testing.T) {
 		}
 		if strings.Contains(line, "cid_inbox_card_1") && !strings.Contains(line, "--msg-type interactive") {
 			t.Fatalf("inbox structured reply did not use interactive: %s", line)
+		}
+		if strings.Contains(line, "req_card_leading_space_h1") {
+			if !strings.Contains(line, "--msg-type interactive") ||
+				!strings.Contains(line, `"content":"Weekly Digest","tag":"markdown","text_size":"heading-2"`) ||
+				!strings.Contains(line, `"content":"Please ask @Alice Chen to confirm."`) ||
+				!strings.Contains(line, `<font color='grey'><at id=ou_synthetic_alice></at> <at id=ou_synthetic_bob></at></font>`) {
+				t.Fatalf("leading space H1 card rendering unexpected: %s", line)
+			}
 		}
 	}
 }

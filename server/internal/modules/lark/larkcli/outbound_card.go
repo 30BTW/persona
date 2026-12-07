@@ -467,11 +467,120 @@ func isMentionOnlyRemainder(rem string, tagCount int) bool {
 	return true
 }
 
+func isLeadingMentionGap(gap string) bool {
+	punctCount := 0
+	for _, r := range gap {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		if r == ',' || r == '，' || r == '、' || r == ';' || r == '；' || r == ':' || r == '：' {
+			punctCount++
+			if punctCount > 1 {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isBlankSpaceOnly(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isLeadingMentionTrailPunct(r rune) bool {
+	return r == ':' || r == '：' || r == ',' || r == '，'
+}
+
+// leadingCardMentionPrefix identifies a contiguous block of <at> tags at the
+// start of the first non-empty line, returning how many tags were consumed and
+// the byte offset where the remaining line content begins (after trailing
+// whitespace and an optional isolated colon or comma immediately following the
+// block).
+func leadingCardMentionPrefix(line string, tags []parsedAtTag) (consumed int, cutPos int) {
+	if len(tags) == 0 || !isBlankSpaceOnly(line[:tags[0].start]) {
+		return 0, 0
+	}
+	lastIdx := 0
+	for k := 1; k < len(tags); k++ {
+		if !isLeadingMentionGap(line[tags[k-1].end:tags[k].start]) {
+			break
+		}
+		lastIdx = k
+	}
+	endPos := tags[lastIdx].end
+	after := line[endPos:]
+	if after == "" {
+		return lastIdx + 1, len(line)
+	}
+
+	r, size := utf8.DecodeRuneInString(after)
+	if unicode.IsSpace(r) {
+		i := size
+		for i < len(after) {
+			nr, nsize := utf8.DecodeRuneInString(after[i:])
+			if !unicode.IsSpace(nr) {
+				break
+			}
+			i += nsize
+		}
+		if i < len(after) {
+			nr, nsize := utf8.DecodeRuneInString(after[i:])
+			if isLeadingMentionTrailPunct(nr) {
+				rest := after[i+nsize:]
+				if rest == "" {
+					return lastIdx + 1, len(line)
+				}
+				rr, _ := utf8.DecodeRuneInString(rest)
+				if unicode.IsSpace(rr) {
+					j := i + nsize
+					for j < len(after) {
+						sr, ssize := utf8.DecodeRuneInString(after[j:])
+						if !unicode.IsSpace(sr) {
+							break
+						}
+						j += ssize
+					}
+					return lastIdx + 1, endPos + j
+				}
+			}
+		}
+		return lastIdx + 1, endPos + i
+	}
+
+	if isLeadingMentionTrailPunct(r) {
+		rest := after[size:]
+		if rest != "" {
+			r2, _ := utf8.DecodeRuneInString(rest)
+			if isLeadingMentionTrailPunct(r2) {
+				return 0, 0
+			}
+		}
+		i := size
+		for i < len(after) {
+			nr, nsize := utf8.DecodeRuneInString(after[i:])
+			if !unicode.IsSpace(nr) {
+				break
+			}
+			i += nsize
+		}
+		return lastIdx + 1, endPos + i
+	}
+
+	return 0, 0
+}
+
 // extractCardMentions collects valid Feishu <at> tags outside code blocks and
-// inline code spans for the bottom card footer. Mention-only lines are removed
-// so leading/trailing recipient lines do not crowd headings; inline mentions in
-// prose become readable @Name text while their real <at id=...> bindings move
-// into the footer.
+// inline code spans for the bottom card footer. Mention-only lines and leading
+// contiguous <at> blocks on the first non-empty line are stripped so headings,
+// lists, and prose begin at column 0; inline mentions later in prose become
+// readable @Name text while their real <at id=...> bindings move into the footer.
 func extractCardMentions(input string) (body string, mentions []string) {
 	if !strings.Contains(input, "<") {
 		return input, nil
@@ -490,9 +599,15 @@ func extractCardMentions(input string) (body string, mentions []string) {
 	}
 
 	outLines := make([]string, 0, len(lines))
+	seenFirstNonEmpty := false
 	for li, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			outLines = append(outLines, line)
+			continue
+		}
 		lineStart := starts[li]
 		if !strings.ContainsRune(line, '<') {
+			seenFirstNonEmpty = true
 			outLines = append(outLines, line)
 			continue
 		}
@@ -512,6 +627,7 @@ func extractCardMentions(input string) (body string, mentions []string) {
 			pos++
 		}
 		if len(tags) == 0 {
+			seenFirstNonEmpty = true
 			outLines = append(outLines, line)
 			continue
 		}
@@ -531,8 +647,19 @@ func extractCardMentions(input string) (body string, mentions []string) {
 			continue
 		}
 
-		var rewritten strings.Builder
 		cur = 0
+		if !seenFirstNonEmpty {
+			if consumed, cutPos := leadingCardMentionPrefix(line, tags); consumed > 0 {
+				tags = tags[consumed:]
+				cur = cutPos
+				if cur >= len(line) {
+					continue
+				}
+			}
+		}
+		seenFirstNonEmpty = true
+
+		var rewritten strings.Builder
 		for _, tag := range tags {
 			rewritten.WriteString(line[cur:tag.start])
 			label := escapeCardMentionLabel(tag.label)
