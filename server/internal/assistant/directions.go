@@ -633,6 +633,16 @@ func (s *Service) directionRoutes() {
 func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 	titles, ok := s.conversationTitles()
 	pnames, pok := s.projectNames(ctx, s.directionProjects(ctx)...)
+	cfg := s.settings(ctx)
+	rank := make(map[string]int, len(cfg.Leaders))
+	for _, id := range cfg.Leaders {
+		if id == "" || id == cfg.Main {
+			continue
+		}
+		if _, exists := rank[id]; !exists {
+			rank[id] = len(rank)
+		}
+	}
 	b := &s.directions
 	b.mu.Lock()
 	if !ok || !s.directionsLocked(ctx) {
@@ -647,6 +657,16 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 	slices.SortFunc(list, func(a, b leaderView) int {
 		if a.Ended != b.Ended {
 			return cond(a.Ended, 1, -1)
+		}
+		if !a.Ended {
+			ra, oka := rank[a.ID]
+			rb, okb := rank[b.ID]
+			if oka != okb {
+				return cond(oka, -1, 1)
+			}
+			if oka && ra != rb {
+				return cmp.Compare(ra, rb)
+			}
 		}
 		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID))
 	})
