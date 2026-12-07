@@ -913,6 +913,37 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entry("finished").textContent).toBe(label.finished);
   });
 
+  it.each([
+    { name: "the same PR number", detail: "Accepted · PR #42", expected: "Accepted · PR #42" },
+    { name: "a different PR number", detail: "Follow-up to PR #41", expected: "Follow-up to PR #41 · PR #42" },
+    { name: "a longer PR number", detail: "Follow-up to PR #420", expected: "Follow-up to PR #420 · PR #42" },
+    { name: "the full PR URL", detail: "Accepted (https://github.com/example/demo/pull/42)", expected: "Accepted (https://github.com/example/demo/pull/42)" },
+    { name: "a PR URL in Japanese quotation marks", detail: "Accepted 「https://github.com/example/demo/pull/42」", expected: "Accepted 「https://github.com/example/demo/pull/42」" },
+    { name: "a longer PR number in a URL", detail: "See https://github.com/example/demo/pull/420", expected: "See https://github.com/example/demo/pull/420 · PR #42" },
+    { name: "a PR URL in another repository", detail: "See https://github.com/example/other/pull/42", expected: "See https://github.com/example/other/pull/42 · PR #42" },
+    { name: "a similar URL path", detail: "See https://github.com/example/demo/pull/42-backup", expected: "See https://github.com/example/demo/pull/42-backup · PR #42" },
+    { name: "a link to the PR files", detail: "See https://github.com/example/demo/pull/42/files#diff-abc.", expected: "See https://github.com/example/demo/pull/42/files#diff-abc." },
+    { name: "a GitHub URL with mixed repository case", detail: "Accepted https://github.com/Example/Demo/pull/42", expected: "Accepted https://github.com/Example/Demo/pull/42" },
+    { name: "an HTTP GitHub URL", detail: "Accepted http://github.com/example/demo/pull/42", expected: "Accepted http://github.com/example/demo/pull/42" },
+    { name: "a GitHub URL with the www alias and default port", detail: "Accepted https://www.github.com:443/example/demo/pull/42", expected: "Accepted https://www.github.com:443/example/demo/pull/42" },
+    { name: "the full merge request URL", prURL: "https://gitlab.com/example/demo/-/merge_requests/42", detail: "Accepted https://gitlab.com/example/demo/-/merge_requests/42.", expected: "Accepted https://gitlab.com/example/demo/-/merge_requests/42." },
+    { name: "a legacy GitLab merge request URL", prURL: "https://gitlab.com/example/demo/-/merge_requests/42", detail: "Accepted https://gitlab.com/example/demo/merge_requests/42", expected: "Accepted https://gitlab.com/example/demo/merge_requests/42" },
+    { name: "a mixed-case self-hosted merge request URL", prURL: "https://git.example.com/team/demo/-/merge_requests/42", detail: "Accepted https://git.example.com/Team/Demo/-/merge_requests/42", expected: "Accepted https://git.example.com/Team/Demo/-/merge_requests/42" },
+    { name: "a case-sensitive URL from a custom provider", prURL: "https://code.example.com/Team/demo/reviews/42", detail: "See https://code.example.com/team/demo/reviews/42", expected: "See https://code.example.com/team/demo/reviews/42 · PR #42" },
+    { name: "an issue with the same number", detail: "Fixes issue #42", expected: "Fixes issue #42 · PR #42" },
+    { name: "no PR field", detail: "Accepted · PR #42", noPR: true, expected: "Accepted · PR #42" },
+    { name: "empty detail", detail: "", expected: "PR #42" },
+  ])("shows the expected Finished row detail with $name (#24680)", async ({ detail, prURL, noPR, expected }) => {
+    moreTodos = [{
+      id: "finished-pr", title: "Fix the export button", origin: conversation, created_at: at, updated_at: at, done_at: at,
+      done_reason: detail, ...(noPR ? {} : { pr_url: prURL ?? todo.pr_url }),
+    }];
+    await act(async () => refreshTodos());
+    await act(async () => entry("finished").click());
+    const row = host.querySelector('[data-tray-finished] [data-task-slot="task:finished-pr"]');
+    expect(row?.querySelector("div.truncate")?.textContent).toBe(expected);
+  });
+
   it("takes a Finished row off the list with its ×, without touching the to-do, and Undo brings it back (#20873)", async () => {
     const done = (id: string, title: string, doneAt: string): Todo => ({ id, title, origin: conversation, created_at: "2026-11-09T07:00:00Z", updated_at: doneAt, done_at: doneAt, agents: [] });
     moreTodos = [done("f-a", "Fix the export button", "2026-11-10T08:10:00Z"), done("f-b", "Rename the settings tab", "2026-11-10T08:30:00Z")];
