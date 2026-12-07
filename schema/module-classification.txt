@@ -174,6 +174,7 @@ go server/internal/assistant/memrecall core
 go server/internal/assistant/modeleval core
 go server/internal/assistant/models core
 go server/internal/assistant/navprefs core
+go server/internal/assistant/nodeupdate core
 go server/internal/assistant/overviewdigest core
 go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
@@ -245,6 +246,7 @@ go server/internal/assistant/todohandoff core
 go server/internal/assistant/todolist core
 go server/internal/assistant/topicsnapshot core
 go server/internal/assistant/turnchanges core
+go server/internal/assistant/undeliveredbg core
 go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
 go server/internal/assistant/visualanswers core
@@ -642,6 +644,7 @@ web web/src/views/settings/configuration core
 web web/src/views/settings/integrations core
 web web/src/views/settings/integrations/compat core
 web web/src/views/spaces core
+web web/src/views/spaces/entries core
 web web/src/views/subscriptions core
 web web/src/views/terminal core
 web web/src/views/tasks core
