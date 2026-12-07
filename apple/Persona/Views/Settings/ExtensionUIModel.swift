@@ -985,10 +985,11 @@ extension APIClient {
 
     static func isUnsupported(_ e: APIError) -> Bool { e.status == 404 && e.code == "unsupported" }
 
-    /// What a control's `open_url` may open: an https page; the settings of the extension it is from (`owner`,
+    /// What a control's `open_url` may open: an https page; this device's connector settings; the extension's own settings (`owner`,
     /// `ExtensionSettingsLink`), never another's; on an inbox item's page (`item`), also that item's own source
     /// (`InboxSourceLink`), never another item's.
     static func opens(_ url: URL, item: String?, owner: String? = nil, raw: String? = nil) -> Bool {
+        if PhoneConnectorSettingsLink.matches(raw ?? url.absoluteString) { return true }
         if url.scheme?.lowercased() == "https" { return url.host()?.isEmpty == false && url.user == nil && url.password == nil }
         // The hub has already matched both fields to this extension's enabled quick prompt.
         if owner?.isEmpty == false, url.host()?.lowercased() == "compose",

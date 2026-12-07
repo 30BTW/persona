@@ -38,6 +38,17 @@ public enum LegacyIntegrationDomain: CaseIterable, Hashable, Sendable {
 public struct LegacyIntegrationRow: Equatable, Sendable {
     public let id: IntegrationResourceID
     public let fields: [String: JSONValue]
+
+    /// Present on connector rows when the hub knows the hosting extension.
+    public var extensionID: String? { fields["extension_id"]?.string }
+}
+
+public enum ConnectorOwnership {
+    /// Older hubs omit the hosting extension, so try the connector's own ID.
+    public static func hostingExtensionID(_ extensionID: String?, connectorID: String) -> String {
+        guard let extensionID, !extensionID.isEmpty else { return connectorID }
+        return extensionID
+    }
 }
 
 public enum IntegrationLoad<Value: Equatable & Sendable>: Equatable, Sendable {

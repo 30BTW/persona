@@ -57,7 +57,11 @@ import PersonaWire
         return button.action
     }
 
-    @Test func composeReceiptCarriesTheStreamOwnersScope() async throws {
+    @Test(arguments: [
+        "persona://compose?prompt=plan&text=Draft+from+the+page",
+        "persona://settings/connectors/phone",
+    ])
+    func actionReceiptCarriesTheLinkAndStreamOwnersScope(_ link: String) async throws {
         let socket = Socket()
         let connection = LiveConnection()
         connection.makeLocalForTests = { socket }
@@ -80,7 +84,6 @@ import PersonaWire
         for _ in 0..<10 where socket.request?["request"]?.string != "event" { await Task.yield() }
         try #require(socket.request?["request"]?.string == "event")
         let request = try #require(socket.request?["request_id"]?.string)
-        let link = "persona://compose?prompt=plan&text=Draft+from+the+page"
         socket.delta()
         socket.receipt(frozen.interaction.eventId, request: request, result: #"{"open_url":"\#(link)"}"#)
 

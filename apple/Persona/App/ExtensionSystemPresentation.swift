@@ -59,6 +59,12 @@ extension AppModel {
         return true
     }
 
+    func openPhoneConnectorSettings() {
+        extensionOpen = nil
+        settingsPath = NavigationPath([SettingsPage.phoneData])
+        showSettings()
+    }
+
     /// The subscription pages' Set Up with … (`persona://ask`, #5278; `ExtensionViewModel.opens` lets only them answer
     /// it): Settings' sheet closes and the text goes to the assistant's main conversation, which opens (`askPersona`; a
     /// sheet of the pages closes on its reveal).
@@ -160,6 +166,11 @@ extension AppModel {
         pendingLinkSheet = nil
         linkSheet = sheet
     }
+}
+
+/// The hub allows this action link exactly as written. Check the wire string before URL parsing can normalize it.
+nonisolated enum PhoneConnectorSettingsLink {
+    static func matches(_ raw: String) -> Bool { raw == "persona://settings/connectors/phone" }
 }
 
 /// Whose extension settings an extension's settings link opens (`AppModel.openIfExtensionSettings`).

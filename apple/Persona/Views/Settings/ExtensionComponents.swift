@@ -643,7 +643,7 @@ enum ExtensionOutcome {
             app.openExtensionTarget(target, group: o.openGroup)
             return
         }
-        if openCompose(o, app: app) {
+        if openHandoff(o, app: app) {
             link.wrappedValue = nil
             return
         }
@@ -658,8 +658,12 @@ enum ExtensionOutcome {
         }
     }
 
-    @MainActor static func openCompose(_ outcome: ExtensionViewModel.Outcome, app: AppModel) -> Bool {
+    @MainActor static func openHandoff(_ outcome: ExtensionViewModel.Outcome, app: AppModel) -> Bool {
         guard let url = outcome.url, case .page(let manager) = outcome.settingsOwner else { return false }
+        if PhoneConnectorSettingsLink.matches(url.absoluteString) {
+            app.openPhoneConnectorSettings()
+            return true
+        }
         return app.openIfCompose(url, manager: manager, group: outcome.openGroup)
     }
 }

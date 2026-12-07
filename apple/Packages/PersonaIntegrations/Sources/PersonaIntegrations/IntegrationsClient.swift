@@ -96,6 +96,13 @@ public actor IntegrationsClient {
             }
             var collections: [LegacyIntegrationDomain: IntegrationLoad<[LegacyIntegrationRow]>] = [:]
             for await (domain, value) in group { collections[domain] = value }
+        if case .loaded(let extensions) = collections[.extensions],
+           case .loaded(let connectors) = collections[.connectors] {
+            let installed = Set(extensions.map(\.id.rawValue))
+            collections[.connectors] = .loaded(connectors.filter { row in
+                !installed.contains(ConnectorOwnership.hostingExtensionID(row.extensionID, connectorID: row.id.rawValue))
+            })
+        }
             return LegacyIntegrationsCatalog(manager: manager, collections: collections)
         }
     }

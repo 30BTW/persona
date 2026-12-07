@@ -167,6 +167,37 @@ struct IntegrationsClientTests {
         await hub.assertConsumed()
     }
 
+    @Test func legacyCatalogKeepsOnlyConnectorsWithoutAnInstalledOwner() async throws {
+        let manager = IntegrationManagerID("m-work")
+        let hub = ScriptedHub([
+            .init("GET", "/api/v1/managers", nil, body: Fixtures.roster),
+            .init("GET", "/api/v1/extensions", "m-work", body: #"""
+            {"extensions":[{"id":"example-phone"},{"id":"old"},{"id":"empty"},{"id":"moved"}]}
+            """#),
+            .init("GET", "/api/v1/channels", "m-work", body: #"{"channels":[]}"#),
+            .init("GET", "/api/v1/connectors", "m-work", body: #"""
+            {"connectors":[
+                {"id":"examplephone","extension_id":"example-phone"},
+                {"id":"old"},
+                {"id":"empty","extension_id":""},
+                {"id":"github"},
+                {"id":"moved","extension_id":"missing"}
+            ]}
+            """#),
+            .init("GET", "/api/v1/subscriptions", "m-work", body: #"{"subscriptions":[]}"#),
+        ])
+        guard case .legacy(let catalog) = try await hub.client.catalog(for: manager),
+              case .loaded(let extensions) = catalog.collections[.extensions],
+              case .loaded(let connectors) = catalog.collections[.connectors] else {
+            Issue.record("Expected the scoped legacy collections")
+            return
+        }
+        #expect(extensions.map(\.id.rawValue) == ["example-phone", "old", "empty", "moved"])
+        #expect(connectors.map(\.id.rawValue) == ["github", "moved"])
+        #expect(connectors.map(\.extensionID) == [nil, "missing"])
+        await hub.assertConsumed()
+    }
+
     @Test func preRosterHubAllowsOnlyTheBuiltInAssistant() async throws {
         let rosterMissing = ScriptedHub.Exchange("GET", "/api/v1/managers", nil, status: 404, body: "404 page not found")
         let hub = ScriptedHub([rosterMissing, rosterMissing] + Fixtures.legacyCollections(manager: "assistant", extensionRoot: "plugins"))
