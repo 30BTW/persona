@@ -23,8 +23,14 @@ struct HubUpdateDeps {
     /// The hub predates updates in the app (no /api/v1/hub/update).
     private(set) var unsupported = false
     private(set) var checking = false
+    private(set) var savingSource = false
+    var cancelling: Bool { cancelInFlight || status?.cancelling == true }
     private(set) var error: String?
+    private var cancelInFlight = false
     @ObservationIgnored private let deps: HubUpdateDeps
+    @ObservationIgnored private var checkSeq = 0
+    /// A status applied while a request is in flight takes precedence over its reply.
+    @ObservationIgnored private var statusRevision = 0
     /// Monotonic tag for history writes: a slower, earlier GET must not overwrite a newer reload's snapshot.
     @ObservationIgnored private var historyGeneration = 0
 
@@ -45,20 +51,22 @@ struct HubUpdateDeps {
         // claim a newer one, so a delayed inline snapshot is dropped instead of covering the fresher reload.
         let gen = historyGeneration + 1
         historyGeneration = gen
+        let revision = statusRevision
         // Status and history are independent GETs: issue both at once instead of making history wait for status.
         async let respStatus = api.hubUpdate()
         // try? here (not on respStatus): only the status request's 404 may mark the hub unsupported, never history's.
         async let respHistory = (try? api.hubUpdateHistory()) ?? []
         do {
             // apply before assigning history, as before: it may spawn reloadHistory, which claims the last word.
-            apply(try await respStatus)
+            let fetched = try await respStatus
+            if revision == statusRevision { apply(fetched) }
             let h = await respHistory
             if gen == historyGeneration { history = h }
             error = nil
         } catch let e as APIError where e.status == 404 {
-            unsupported = true
+            if revision == statusRevision { unsupported = true }
         } catch {
-            if !error.isCancellation {
+            if revision == statusRevision && !error.isCancellation {
                 self.error = error.shown ?? (status == nil ? Self.unreachable : self.error)
             }
         }
@@ -67,7 +75,9 @@ struct HubUpdateDeps {
 
     /// A newer status (from a request here, or the `hub_update` event).
     func apply(_ s: HubUpdateStatus) {
-        let finished = status?.state != s.state && ["updated", "rolled_back", "failed"].contains(s.state)
+        let finished = status?.state != s.state && (["updated", "rolled_back", "failed"].contains(s.state) ||
+            (s.state == "idle" && status?.working == true))
+        statusRevision += 1
         status = s
         deps.publish(s)
         if finished { Task { await reloadHistory() } }
@@ -80,17 +90,53 @@ struct HubUpdateDeps {
         if let h = try? await api.hubUpdateHistory(), gen == historyGeneration { history = h }
     }
 
-    func check() async {
-        guard let api = deps.api() else { return }
+    func check(preview: Bool = false, expectedSource: String? = nil) async {
+        guard !savingSource, let api = deps.api() else { return }
+        let expectedSource = expectedSource ?? status.map { $0.source ?? "release" }
+        checkSeq += 1
+        let seq = checkSeq
         checking = true
-        defer { checking = false }
-        do { apply(try await api.checkHubUpdate()) } catch { deps.report(error) }
+        defer { if checkSeq == seq { checking = false } }
+        do {
+            let next = try await api.checkHubUpdate(preview: preview)
+            guard checkSeq == seq else { return }
+            if let expectedSource, (status?.source ?? "release") != expectedSource || (next.source ?? "release") != expectedSource { return }
+            if status?.working == true && !next.working { return }
+            apply(next)
+        } catch {
+            if checkSeq == seq && (expectedSource == nil || expectedSource == (status?.source ?? "release")) { deps.report(error) }
+        }
+    }
+
+    private func supersedeCheck() {
+        checkSeq += 1
+        checking = false
     }
 
     /// Starts the update; `now` is the second confirmation's Update Now (it does not wait for idle).
     func update(now: Bool) async {
-        guard let api = deps.api() else { return }
-        do { apply(try await api.startHubUpdate(now: now)) } catch { deps.report(error) }
+        guard !savingSource, let api = deps.api() else { return }
+        supersedeCheck()
+        let revision = statusRevision
+        let target = !now && status?.isWebDevSource == true && status?.supportsPreview == true ? "latest" : nil
+        do {
+            let next = try await api.startHubUpdate(now: now, target: target)
+            if revision == statusRevision { apply(next) }
+        } catch { deps.report(error) }
+    }
+
+    func cancel() async {
+        guard !cancelling, let api = deps.api() else { return }
+        cancelInFlight = true
+        defer { cancelInFlight = false }
+        let revision = statusRevision
+        do {
+            let next = try await api.cancelHubUpdate()
+            if revision == statusRevision { apply(next) }
+        } catch {
+            deps.report(error)
+            await load()
+        }
     }
 
     func setAuto(_ on: Bool) async {
@@ -98,9 +144,26 @@ struct HubUpdateDeps {
         do { apply(try await api.setHubUpdate(auto: on)) } catch { deps.report(error) }
     }
 
+    func setSource(_ next: HubUpdateSource) async {
+        guard !savingSource, let api = deps.api() else { return }
+        supersedeCheck()
+        savingSource = true
+        let updated: HubUpdateStatus
+        do {
+            defer { savingSource = false }
+            updated = try await api.setHubUpdate(source: next)
+            apply(updated)
+        } catch {
+            deps.report(error)
+            return
+        }
+        if updated.shouldAutoCheckAfterSourceSwitch {
+            await check(preview: true, expectedSource: updated.source ?? "release")
+        }
+    }
+
     func setBeta(_ on: Bool) async {
-        guard let api = deps.api() else { return }
-        do { apply(try await api.setHubUpdate(beta: on)) } catch { deps.report(error) }
+        await setSource(on ? .beta : .release)
     }
 
     /// 「自动更新已开启」 seen: not shown again.

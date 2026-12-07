@@ -1,15 +1,21 @@
 import Foundation
 import PersonaWire
 
+nonisolated enum HubUpdateSource: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case release = "release"
+    case beta = "beta"
+    case webDev = "web-dev"
+}
+
 /// The hub's version and its updating itself (docs/operations/hub-update.md, GET /api/v1/hub/update and the `hub_update` event).
 nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     var version: String
     var build: Int64
-    var channel: String // release | docker | dev
+    var channel: String // release | beta | docker | dev
     var canUpdate: Bool
     var whyNot: String?
     var latest: Latest?
-    var state: String // idle | checking | available | downloading | waiting_idle | restarting | confirming | updated | rolled_back | failed
+    var state: String
     var progress: String?
     var busy: [Busy]
     var error: String?
@@ -19,7 +25,18 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     var confirmed: Bool
     var image: Image? // a Docker hub's image
     var source: String?
-    var betaUpdates: Bool { source == "beta" }
+    var supportsPreview: Bool?
+    var canCancel: Bool
+    var cancelling: Bool
+    var development: Development?
+    var developmentProgress: DevelopmentProgress?
+
+    var updateSource: HubUpdateSource { source.flatMap(HubUpdateSource.init(rawValue:)) ?? .release }
+    var betaUpdates: Bool { updateSource == .beta }
+    var isWebDevSource: Bool { updateSource == .webDev }
+
+    /// Web development builds report `release` as their channel on the wire.
+    var runningChannel: String { version.hasPrefix("web-dev-") ? "web-dev" : channel }
 
     /// The image a Docker hub runs: a pinned tag (a version) has to be changed in .env to get a newer one.
     nonisolated struct Image: Codable, Equatable, Sendable {
@@ -38,6 +55,51 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
         /// Why auto-update does not install this newer one by itself: its code may not contain the hub's commit (a release
         /// published from older code than the hub was deployed from). The user can still install it.
         var held: String?
+        var commit: String?
+        var updatedAt: Date?
+        var branch: String?
+        var backupID: String?
+
+        enum CodingKeys: String, CodingKey {
+            case version, build, released, notes, newer, bad, held, commit, updatedAt = "updated_at", branch, backupID = "backup_id"
+        }
+    }
+
+    nonisolated struct Development: Codable, Equatable, Sendable {
+        var configured: Bool
+        var why: String?
+        var branch: String
+        var currentCommit: String?
+        var currentUpdatedAt: Date?
+        var backupDirectory: String?
+        var backupRetain: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case configured, why, branch, currentCommit = "current_commit", currentUpdatedAt = "current_updated_at"
+            case backupDirectory = "backup_directory", backupRetain = "backup_retain"
+        }
+    }
+
+    nonisolated struct DevelopmentProgress: Codable, Equatable, Sendable {
+        var phase: String
+        var step: String
+        var stepIndex: Int
+        var stepTotal: Int
+        var steps: [String]?
+        var elapsedSeconds: Int
+        var itemLabel: String?
+        var itemDone: Int?
+        var itemTotal: Int?
+        var bytesDone: Int64?
+        var bytesTotal: Int64?
+        var bytesPerSecond: Int64?
+        var percent: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case phase, step, stepIndex = "step_index", stepTotal = "step_total", steps, elapsedSeconds = "elapsed_seconds"
+            case itemLabel = "item_label", itemDone = "item_done", itemTotal = "item_total"
+            case bytesDone = "bytes_done", bytesTotal = "bytes_total", bytesPerSecond = "bytes_per_second", percent
+        }
     }
 
     /// Something the restart would interrupt.
@@ -56,6 +118,8 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case version, build, channel, canUpdate = "can_update", whyNot = "why_not", latest, state, progress, busy, error, auto
         case autoNotice = "auto_notice", lastCheck = "last_check", confirmed, image, source
+        case supportsPreview = "supports_preview", canCancel = "can_cancel", cancelling
+        case development, developmentProgress = "development_progress"
     }
 
     init(from decoder: Decoder) throws {
@@ -76,19 +140,32 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
         confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed) ?? true
         image = try c.decodeIfPresent(Image.self, forKey: .image)
         source = try c.decodeIfPresent(String.self, forKey: .source)
+        supportsPreview = try c.decodeIfPresent(Bool.self, forKey: .supportsPreview)
+        canCancel = try c.decodeIfPresent(Bool.self, forKey: .canCancel) ?? false
+        cancelling = try c.decodeIfPresent(Bool.self, forKey: .cancelling) ?? false
+        development = try c.decodeIfPresent(Development.self, forKey: .development)
+        developmentProgress = try c.decodeIfPresent(DevelopmentProgress.self, forKey: .developmentProgress)
     }
 
     /// Between swapping the binary and the new version confirming: the socket going away is expected.
     var restarting: Bool { state == "restarting" || state == "confirming" }
     /// Doing something the app shows progress for.
-    var working: Bool { ["downloading", "waiting_idle", "restarting", "confirming"].contains(state) }
+    var working: Bool {
+        ["resolving", "building", "applying_backup", "backing_up", "downloading", "waiting_idle", "installing", "restarting", "confirming"].contains(state)
+    }
     /// A newer release the user could install now.
     var installable: Bool { canUpdate && latest?.newer == true }
 
+    var shouldAutoCheckAfterSourceSwitch: Bool {
+        canUpdate && latest == nil && state != "checking" && !working && !(isWebDevSource && supportsPreview == false)
+    }
+
     /// The channel, for people.
     var channelTitle: String {
-        switch channel {
+        switch runningChannel {
         case "release": String(localized: "Release")
+        case "beta": String(localized: "Beta (prereleases)")
+        case "web-dev": String(localized: "Web development")
         case "docker": "Docker"
         default: String(localized: "Development")
         }
@@ -97,10 +174,13 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     /// What the progress row says.
     var stateTitle: String {
         switch state {
-        case "checking": String(localized: "Checking")
+        case "checking", "resolving": String(localized: "Checking")
+        case "building": String(localized: "Building…")
+        case "backing_up": String(localized: "Backing up…")
+        case "applying_backup": String(localized: "Preparing backup programs…")
         case "downloading": String(localized: "Downloading")
         case "waiting_idle": busy.isEmpty ? String(localized: "Waiting for the assistant and agents to go idle") : String(localized: "Waiting for \(busy.count) busy sessions to finish")
-        case "restarting": String(localized: "Restarting; you'll be disconnected briefly")
+        case "installing", "restarting": String(localized: "Restarting; you'll be disconnected briefly")
         case "confirming": String(localized: "Confirming the new version")
         case "updated": String(localized: "Updated [Hub Update 434203]")
         case "rolled_back": String(localized: "Rolled back")
@@ -118,9 +198,11 @@ nonisolated struct HubUpdateRecord: Codable, Equatable, Sendable, Identifiable {
     var toBuild: Int64
     var started: Date?
     var ended: Date?
-    var result: String // updated | rolled_back | failed | held
+    var result: String // updated | rolled_back | failed | cancelled | held
     var reason: String?
     var auto: Bool
+    var source: String?
+    var commit: String?
     var id: String { "\(toBuild)/\(started?.timeIntervalSince1970 ?? 0)" }
 
     var resultTitle: String {
@@ -128,12 +210,13 @@ nonisolated struct HubUpdateRecord: Codable, Equatable, Sendable, Identifiable {
         case "updated": String(localized: "Updated [Hub Update 434203]")
         case "rolled_back": String(localized: "Rolled back")
         case "held": String(localized: "Not installed automatically")
+        case "cancelled": String(localized: "Cancelled [History]")
         default: String(localized: "Update failed")
         }
     }
 
     enum CodingKeys: String, CodingKey {
-        case fromVersion = "from_version", toVersion = "to_version", toBuild = "to_build", started, ended, result, reason, auto
+        case fromVersion = "from_version", toVersion = "to_version", toBuild = "to_build", started, ended, result, reason, auto, source, commit
     }
 }
 
@@ -222,22 +305,35 @@ nonisolated enum HubNotice: Equatable, Sendable {
 extension APIClient {
     func hubUpdate() async throws -> HubUpdateStatus { try await get("/api/v1/hub/update") }
 
-    func checkHubUpdate() async throws -> HubUpdateStatus { try await post("/api/v1/hub/update/check") }
-
-    /// Starts the update; `now` skips waiting for idle (the second confirmation's Update Now).
-    func startHubUpdate(now: Bool) async throws -> HubUpdateStatus {
-        try await post("/api/v1/hub/update", body: ["now": now])
+    func checkHubUpdate(preview: Bool = false) async throws -> HubUpdateStatus {
+        let data = try await request("POST", "/api/v1/hub/update/check", body: preview ? ["preview": true] : nil)
+        return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
     }
 
-    func setHubUpdate(auto: Bool? = nil, noticeSeen: Bool? = nil, beta: Bool? = nil) async throws -> HubUpdateStatus {
+    /// Starts the update; `now` skips waiting for idle (the second confirmation's Update Now).
+    func startHubUpdate(now: Bool, target: String? = nil) async throws -> HubUpdateStatus {
+        if !now, let target { return try await post("/api/v1/hub/update", body: ["target": target]) }
+        return try await post("/api/v1/hub/update", body: ["now": now])
+    }
+
+    func cancelHubUpdate() async throws -> HubUpdateStatus {
+        let data = try await request("POST", "/api/v1/hub/update/cancel")
+        return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
+    }
+
+    func setHubUpdate(auto: Bool? = nil, noticeSeen: Bool? = nil, source: HubUpdateSource? = nil) async throws -> HubUpdateStatus {
         struct Body: Encodable {
             var auto: Bool?
             var autoNoticeSeen: Bool?
-            var source: String?
+            var source: HubUpdateSource?
             enum CodingKeys: String, CodingKey { case auto, autoNoticeSeen = "auto_notice_seen", source }
         }
-        return try JSON.decoder.decode(HubUpdateStatus.self, from: try await request("PUT", "/api/v1/hub/update/settings",
-                                                                                     body: Body(auto: auto, autoNoticeSeen: noticeSeen, source: beta.map { $0 ? "beta" : "release" })))
+        let data = try await request("PUT", "/api/v1/hub/update/settings", body: Body(auto: auto, autoNoticeSeen: noticeSeen, source: source))
+        return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
+    }
+
+    func setHubUpdate(auto: Bool? = nil, noticeSeen: Bool? = nil, beta: Bool?) async throws -> HubUpdateStatus {
+        try await setHubUpdate(auto: auto, noticeSeen: noticeSeen, source: beta.map { $0 ? .beta : .release })
     }
 
     func hubUpdateHistory() async throws -> [HubUpdateRecord] {

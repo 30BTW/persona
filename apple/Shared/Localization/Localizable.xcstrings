@@ -39352,6 +39352,29 @@
       },
       "extractionState": "manual"
     },
+    "Backing up…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backing up…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップ中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在备份…"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Balanced": {
       "localizations": {
         "en": {
@@ -39766,6 +39789,29 @@
           }
         }
       }
+    },
+    "Beta (prereleases)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beta (prereleases)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beta（プレリリース）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beta（预发布）"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Beta Updates": {
       "localizations": {
@@ -41601,6 +41647,29 @@
           }
         }
       }
+    },
+    "Building…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルド中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在编译…"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Built At [Debug Info]": {
       "extractionState": "manual",
@@ -172427,6 +172496,29 @@
       },
       "extractionState": "manual"
     },
+    "Preparing backup programs…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing backup programs…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップのプログラムを準備中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备备份程序…"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Preparing your review…": {
       "comment": "Weekly review (docs/assistant/weekly-review.md)",
       "localizations": {
@@ -267924,6 +268016,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "网页搜索"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Web development": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web development"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web開発版"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web 开发版"
           }
         }
       },
