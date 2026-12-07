@@ -591,7 +591,7 @@ func TestTodoExternalRunFollowUpSurvivesRelayFailure(t *testing.T) {
 }
 
 func TestTodoExternalRunFollowUpWaitsThroughPause(t *testing.T) {
-	for _, pause := range []string{"reporter stopped", "todos v2 disabled"} {
+	for _, pause := range []string{"reporter stopped", "todos v2 and Task Kernel off"} {
 		t.Run(pause, func(t *testing.T) {
 			ctx := t.Context()
 			store := &externalRunRelayFault{DB: todoTestDB(t)}
@@ -618,15 +618,15 @@ func TestTodoExternalRunFollowUpWaitsThroughPause(t *testing.T) {
 				if w := serve(s, http.MethodPost, "/api/v1/assistant/conversations/"+todo.Origin+"/stop", ""); w.Code != http.StatusOK {
 					t.Fatalf("stop: %d %s", w.Code, w.Body.String())
 				}
-			} else {
-				setTodosV2Enabled(t, s, false)
+			} else { // either one keeps external runs supervised; Task Kernel is on by default (#25291)
+				setSettings(t, s, func(v *Settings) { v.TodosV2 = new(false); v.TasksKernel.state = labsOff })
 			}
 			simulateSupervisionRestart(t, s)
 			store.blocked.Store(false)
 			restarted, _, _ := briefServiceOn(t, store, "Resume the release")
 			quietDigest(restarted)
-			// The fake hub seeds fresh settings on construction; restore the flag for this pause.
-			setTodosV2Enabled(t, restarted, pause == "reporter stopped")
+			// The fake hub seeds fresh settings on construction; restore the flags for this pause.
+			setSettings(t, restarted, func(v *Settings) { v.TodosV2 = new(pause == "reporter stopped"); v.TasksKernel.state = labsOff })
 			if pause == "reporter stopped" && !restarted.reporterStopped(ctx, todo.Origin) {
 				t.Fatal("the reporting conversation did not stay stopped across restart")
 			}
