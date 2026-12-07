@@ -491,7 +491,7 @@ describe("QueuePanel (#5327, cindy's pending queue)", () => {
 
   it("lists the messages in send order without numbers, one line each, in the composer's tab (no hairline of its own)", () => {
     const html = panel({ session: queued });
-    // the tab on the composer's top edge draws the frame (Composer.tsx data-composer-top, 2026-12-02)
+    // The wrapper above the editor (CollapsibleComposer's data-composer-top) draws the frame.
     expect(html).toMatch(/^<div role="region" aria-label="排队中的消息" data-queue-panel="true" class="w-full"/);
     expect(rows(html)).toHaveLength(2);
     expect(html.indexOf("顺便把截图换掉")).toBeLessThan(html.indexOf("跑一遍 UI 测试"));

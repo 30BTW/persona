@@ -28,6 +28,7 @@ import { t } from "../../i18n";
 import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector } from "./QueueBackgroundWait";
 import { useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "./queue-entries";
 import { restoreQueued, type QueuedImage } from "./queue-restore";
+import "./QueuePanel.css";
 
 export interface QueueEditResult {
   queue?: string[];

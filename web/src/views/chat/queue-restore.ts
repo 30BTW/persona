@@ -42,6 +42,7 @@ export async function restoreQueued(draftKey: string, session: Session, p: Queue
   const paths = queuedDraft({ text: "", files: overflow });
   const text = inline ? writeInlineDraft(joinInline(inline.document, [paths ? ` ${paths}` : ""])) : queuedDraft({ text: p.text, files: overflow });
   if (text) sendDraft(draftKey, { type: "append", text });
+  else if (!images.length && !p.photos.length) sendDraft(draftKey, { type: "focus" });
   // a kind this composer has no chip of its own for is shown as a quote and sent back as it came
   for (const c of p.contexts) if (!inline || !inline.used.has(c)) {
     addContext(draftKey, { ...newContext(c.kind as ContextRef["kind"], c.title, c.url, c.text), ...(c.attrs ? { attrs: c.attrs } : {}) });

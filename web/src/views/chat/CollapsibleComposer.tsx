@@ -33,7 +33,9 @@ export interface CollapsibleComposerProps {
   loadingDraft?: boolean;
   disabled?: boolean;
   idleTimeoutMs?: number;
-  children: (ctx: { collapsed: boolean; autoFocus: boolean }) => ReactNode;
+  top?: ReactNode;
+  hideTopWhenCollapsed?: boolean;
+  children: (ctx: { collapsed: boolean; autoFocus: boolean; top: ReactNode }) => ReactNode;
 }
 
 export function CollapsibleComposer({
@@ -44,6 +46,8 @@ export function CollapsibleComposer({
   loadingDraft = false,
   disabled = false,
   idleTimeoutMs = COMPOSER_IDLE_AUTO_COLLAPSE_MS,
+  top,
+  hideTopWhenCollapsed,
   children,
 }: CollapsibleComposerProps) {
   const surfaceMode = useComposerSurfaceMode();
@@ -77,7 +81,7 @@ export function CollapsibleComposer({
 
   const [collapsed, setCollapsed] = useState<boolean>(() => computeDefaultCollapsed());
   const effectiveCollapsed = collapsible && collapsed;
-  const shellRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
   const idleTimerRef = useRef<number | null>(null);
   const prevKeyRef = useRef(draftKey);
@@ -87,7 +91,7 @@ export function CollapsibleComposer({
 
   const focusInnerInput = useCallback(() => {
     const focusNow = () => {
-      const box = shellRef.current;
+      const box = editorRef.current;
       if (!box) return;
       const target =
         box.querySelector<HTMLElement>(COMPOSER_INPUT) ??
@@ -133,7 +137,7 @@ export function CollapsibleComposer({
       userInteractedRef.current = false;
       setCollapsed(computeDefaultCollapsed());
     } else if (enteredCompact || (transcriptLoaded && compactNow && !userInteractedRef.current)) {
-      const dom = probeComposerDomGuard(shellRef.current);
+      const dom = probeComposerDomGuard(editorRef.current);
       const allowed = canAutoCollapseComposer({
         hasDraftText: hasDraftContent,
         hasAttachmentsOrQuotes: hasQuotes || dom.hasStagedContent,
@@ -162,20 +166,15 @@ export function CollapsibleComposer({
   // Background send-failure recovery ("unsent") expands so recovered text stays visible without stealing focus from another pane.
   useEffect(() => {
     return onDraftEvent(draftKey, (ev) => {
-      if (!collapsible) return;
-      userInteractedRef.current = true;
-      setCollapsed(false);
-      if (ev.type !== "unsent") {
-        focusInnerInput();
-      }
+      if (collapsible) expand(ev.type !== "unsent");
     });
-  }, [collapsible, draftKey, focusInnerInput]);
+  }, [collapsible, draftKey, expand]);
 
   // Keyboard focus shortcut (⌘I) expands ONLY the targeted composer (never fan-out across all split panes).
   useEffect(() => {
     const onExpand = (ev: Event) => {
       if (!effectiveCollapsed) return;
-      const el = shellRef.current;
+      const el = editorRef.current;
       if (!el || el.closest("[hidden],[inert]")) return;
       const detail = ev instanceof CustomEvent ? (ev.detail as ExpandComposerEventDetail | undefined) : undefined;
       if (detail && "targetContainer" in detail) {
@@ -228,7 +227,7 @@ export function CollapsibleComposer({
           schedule();
           return;
         }
-        const dom = probeComposerDomGuard(shellRef.current);
+        const dom = probeComposerDomGuard(editorRef.current);
         const allowed = canAutoCollapseComposer({
           hasDraftText: g.hasDraftText,
           hasAttachmentsOrQuotes: g.hasQuotes || dom.hasStagedContent,
@@ -245,14 +244,14 @@ export function CollapsibleComposer({
           return;
         }
         const active = document.activeElement;
-        if (active instanceof HTMLElement && shellRef.current?.contains(active)) {
+        if (active instanceof HTMLElement && editorRef.current?.contains(active)) {
           active.blur();
         }
         setCollapsed(true);
       }, idleTimeoutMs);
     };
 
-    const el = shellRef.current;
+    const el = editorRef.current;
     const resetActivity = () => schedule();
     const onCompStart = () => {
       isComposingRef.current = true;
@@ -288,16 +287,44 @@ export function CollapsibleComposer({
     };
   }, [collapsible, effectiveCollapsed, idleTimeoutMs]);
 
-  const barLabel = placeholder?.trim() || t("chat-composer.expand_composer");
+  const hideTop = effectiveCollapsed && hideTopWhenCollapsed;
+  const topSlot = useMemo(() => top && (
+    <div
+      data-composer-top={collapsible ? "collapsible" : true}
+      hidden={hideTop}
+      inert={collapsible && loadingDraft || undefined}
+      className="mb-2 overflow-hidden rounded-card bg-surface/95 shadow-card backdrop-blur-md empty:hidden"
+    >
+      {top}
+    </div>
+  ), [collapsible, hideTop, loadingDraft, top]);
 
   return (
     <div
-      ref={shellRef}
       data-collapsible-composer
       data-composer-collapsed={effectiveCollapsed ? "true" : "false"}
       data-composer-surface={surfaceMode}
       className="w-full"
     >
+      {collapsible && !collapsed && !isEmptyWelcome && !needsImmediateInput && (
+        <div className="mx-auto mb-1 flex w-full max-w-3xl justify-end">
+          <button
+            type="button"
+            data-composer-collapse-btn
+            onClick={() => {
+              userInteractedRef.current = true;
+              setCollapsed(true);
+            }}
+            aria-label={t("chat-composer.collapse_composer")}
+            title={t("chat-composer.collapse_composer")}
+            className="flex items-center gap-1 rounded-control px-1.5 py-0.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+          >
+            <Icon name="chevron" size={11} />
+            <span>{t("chat-composer.collapse_composer")}</span>
+          </button>
+        </div>
+      )}
+      {collapsible && topSlot}
       {effectiveCollapsed && (
         <div className="mx-auto w-full max-w-3xl py-1">
           <button
@@ -308,33 +335,15 @@ export function CollapsibleComposer({
             className="flex h-9 w-full items-center gap-2 rounded-card border border-line bg-surface px-3 text-left text-xs text-ink-3 shadow-hairline transition-colors hover:border-line-2 hover:bg-hover hover:text-ink disabled:opacity-60"
           >
             <Icon name="edit" size={13} className="shrink-0 text-ink-3" />
-            <span className="min-w-0 flex-1 truncate">{barLabel}</span>
+            <span className="min-w-0 flex-1 truncate">{placeholder?.trim() || t("chat-composer.expand_composer")}</span>
             <Icon name="chevronUp" size={13} className="shrink-0 text-ink-3" />
           </button>
         </div>
       )}
 
       {/* Keep Composer mounted while collapsed so unsent drafts, attachments, and uploads are never lost. */}
-      <div className={effectiveCollapsed ? "hidden" : "w-full"} aria-hidden={effectiveCollapsed || undefined}>
-        {collapsible && !isEmptyWelcome && !needsImmediateInput && (
-          <div className="mx-auto mb-1 flex w-full max-w-3xl justify-end">
-            <button
-              type="button"
-              data-composer-collapse-btn
-              onClick={() => {
-                userInteractedRef.current = true;
-                setCollapsed(true);
-              }}
-              aria-label={t("chat-composer.collapse_composer")}
-              title={t("chat-composer.collapse_composer")}
-              className="flex items-center gap-1 rounded-control px-1.5 py-0.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-            >
-              <Icon name="chevron" size={11} />
-              <span>{t("chat-composer.collapse_composer")}</span>
-            </button>
-          </div>
-        )}
-        {children({ collapsed: effectiveCollapsed, autoFocus: stableAutoFocus })}
+      <div ref={editorRef} className={effectiveCollapsed ? "hidden" : "w-full"} aria-hidden={effectiveCollapsed || undefined}>
+        {children({ collapsed: effectiveCollapsed, autoFocus: stableAutoFocus, top: collapsible ? undefined : topSlot })}
       </div>
     </div>
   );

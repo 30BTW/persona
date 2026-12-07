@@ -3690,8 +3690,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       <RunningStatusBar mid={mid} sid={sid} working={runningWorking} done={done} withdrawn={withdrawnTail} startedAt={runStart} clock={barClock.current} plain={assistant} step={step} background={!backgroundState || backgroundState.kind === "workflow" ? background : null} wait={wait} subtasks={subtasks} command={command} hideForegroundVerb={Boolean(dockTurnClock && clocks > 0)} onStop={canStopForeground ? interrupt : undefined} onShown={setBarShown} />
     </Suspense>
   ) : null;
-  // at the top of the composer's card, as cindy's pending queue (#5327); a phone on its side keeps it to one line beside
-  // the run's status. The same element while nothing in it changes: the composer is memoized.
+  // Above either shape of the composer, as iOS keeps its queue above the input. A phone on its side keeps it to one
+  // line beside the run's status.
   const queue = useMemo(
     () => (session && (hasQueue || showAmbientWait) ? (
       <QueueStrip
@@ -4577,8 +4577,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           needsImmediateInput={Boolean(waitsFirst || editingLast)}
           loadingDraft={editingLast}
           disabled={composerDisabled}
+          top={short ? undefined : queue}
+          hideTopWhenCollapsed={!hasQueue}
         >
-          {({ autoFocus }) => (
+          {({ autoFocus, top }) => (
             <Composer
               draftKey={draftKey}
               commentImagesRef={commentImagesRef}
@@ -4613,7 +4615,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               trailing={trailing}
               planMode={planMode}
               action={composerAction.action}
-              top={short ? undefined : queue}
+              top={top}
             />
           )}
         </CollapsibleComposer>

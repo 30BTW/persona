@@ -8,12 +8,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantInfo, Item, Session } from "../../lib/types";
 import { initI18n, t } from "../../i18n";
+import { ComposerSurfaceContext } from "../../lib/composer-collapse";
+import { restoreFiles, takeReadyFiles } from "../../lib/composer-files";
+import { resetMessageFeedback } from "../../lib/message-send";
+import { NARROW, SHORT } from "../../lib/viewport";
 
 await initI18n("zh-Hans");
 
+const media = vi.hoisted(() => new Set<string>());
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
-  g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  g.matchMedia = (query: string) => ({ get matches() { return media.has(query); }, addEventListener() {}, removeEventListener() {} });
   g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   g.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
 });
@@ -55,6 +60,7 @@ const sendFeedback = () => host.querySelector("[data-message-feedback]");
 const inStreamIndicator = () => liveWorkLine() ?? sendFeedback() ?? host.querySelector('[data-answer="streaming"]');
 
 beforeEach(async () => {
+  media.clear();
   localStorage.clear();
   const { setOutbox } = await import("../../lib/store");
   for (const key of Object.keys((await import("../../lib/store")).getState().outbox)) setOutbox(key, []);
@@ -73,6 +79,161 @@ afterEach(() => {
   captured.assistant = undefined;
   host.remove();
   vi.unstubAllGlobals();
+});
+
+describe("queued messages around a collapsible composer", () => {
+  const working: Session = {
+    machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", agent: "claude",
+    status: "working", state: "working", capabilities: { send: true, queue_edit: true },
+  };
+  const panel = () => host.querySelector<HTMLElement>("[data-queue-panel]");
+  const collapsed = () => host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]");
+  const collapse = () => host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]");
+  const input = () => host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!;
+  const visible = (el: Element | null) => el !== null && !el.closest('[hidden], [aria-hidden="true"]');
+  const draw = async (surface: "normal" | "split" | "side-panel" = "normal") => {
+    await act(async () => root.render(
+      <ComposerSurfaceContext.Provider value={surface}>
+        <ChatView mid="hub" sid="c1" assistant={captured.session.assistant} />
+      </ComposerSurfaceContext.Provider>,
+    ));
+    await flush();
+  };
+  const viewport = (narrow: boolean, short = false) => {
+    media.clear();
+    if (narrow) media.add(NARROW);
+    if (short) media.add(SHORT);
+  };
+  afterEach(() => {
+    act(() => {
+      takeReadyFiles("hub/c1");
+      resetMessageFeedback();
+    });
+  });
+
+  it.each(["normal", "split", "side-panel"] as const)("keeps one mounted queue while the %s editor folds and unfolds", async (surface) => {
+    viewport(surface === "normal");
+    captured.session = { ...working, queued: ["Queued follow-up"] };
+    await draw(surface);
+    const queue = panel();
+    const editor = input();
+    expect(collapsed()).not.toBeNull();
+    expect(visible(queue)).toBe(true);
+    expect(visible(editor)).toBe(false);
+    expect(queue?.textContent).toContain("Queued follow-up");
+
+    act(() => collapsed()!.click());
+    expect(visible(editor)).toBe(true);
+    expect(panel()).toBe(queue);
+    act(() => collapse()!.click());
+    expect(visible(editor)).toBe(false);
+    expect(visible(queue)).toBe(true);
+    expect(panel()).toBe(queue);
+    expect(input()).toBe(editor);
+    expect(host.querySelectorAll("[data-queue-panel]")).toHaveLength(1);
+  });
+
+  it("shows relayed messages in the folded Assistant chat", async () => {
+    viewport(true);
+    captured.session = { ...working, assistant: true, queued: ["Relayed follow-up"], queued_relayed: 1 };
+    await draw();
+    expect(collapsed()).not.toBeNull();
+    const summary = panel()?.querySelector<HTMLButtonElement>("[data-queue-relayed-summary]") ?? null;
+    expect(visible(summary)).toBe(true);
+    act(() => summary!.click());
+    expect(panel()?.querySelector("[data-queue-relayed]")?.textContent).toContain("Relayed follow-up");
+    expect(collapsed()).not.toBeNull();
+  });
+
+  it("keeps a local follow-up visible when folded before the hub confirms the queue", async () => {
+    viewport(true);
+    let acknowledge!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((url: string) => url.endsWith("/messages")
+      ? new Promise<Response>((resolve) => { acknowledge = resolve; })
+      : Promise.resolve(new Response("{}"))));
+    captured.session = { ...working, assistant: true };
+    await draw();
+    act(() => collapsed()!.click());
+    const editor = input();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(editor, "Still sending");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!.click());
+    await flush();
+    try {
+      expect(acknowledge).toBeTypeOf("function");
+      act(() => collapse()!.click());
+      expect(visible(panel())).toBe(true);
+      expect(panel()?.querySelector("[data-queue-row]")?.textContent).toContain("Still sending");
+      expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(1);
+    } finally {
+      acknowledge?.(new Response(JSON.stringify({ ok: true, queued: true })));
+      await flush();
+    }
+  });
+
+  it("opens and focuses a folded editor when pulling back a file-only message, keeping its existing draft and files", async () => {
+    viewport(true);
+    const queued = '<persona-file kind="file" path="/demo/queued.txt" name="queued.txt" />';
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/queue") ? { queue: [queued] } : {})));
+    vi.stubGlobal("fetch", fetchMock);
+    captured.session = { ...working, queued: [queued] };
+    await draw();
+    act(() => collapsed()!.click());
+    const editor = input();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(editor, "Keep these words");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      restoreFiles("hub/c1", [{ kind: "file", path: "/demo/draft.txt", name: "draft.txt" }]);
+    });
+    act(() => collapse()!.click());
+    const edit = panel()?.querySelector<HTMLButtonElement>("[data-queue-edit]") ?? null;
+    expect(visible(edit)).toBe(true);
+    await act(async () => edit!.click());
+    await flush();
+    await act(async () => { await new Promise<void>((done) => requestAnimationFrame(() => done())); });
+
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/queue$/), expect.objectContaining({ body: JSON.stringify({ keep: [] }) }));
+    expect(collapsed()).toBeNull();
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("Keep these words");
+    expect(host.querySelector("[data-composer-attachments]")?.textContent).toContain("draft.txt");
+    expect(host.querySelector("[data-composer-attachments]")?.textContent).toContain("queued.txt");
+  });
+
+  it("uses just the status-row queue in a short viewport", async () => {
+    viewport(true, true);
+    captured.session = { ...working, queued: ["Queued follow-up"] };
+    await draw();
+    expect(collapsed()).not.toBeNull();
+    expect(visible(panel())).toBe(true);
+    expect(panel()?.matches("[data-queue-strip]")).toBe(true);
+    expect(panel()?.closest("[data-chat-dock-above]")).not.toBeNull();
+    act(() => collapsed()!.click());
+    expect(host.querySelectorAll("[data-queue-panel]")).toHaveLength(1);
+    expect(host.querySelector("[data-composer-top]")).toBeNull();
+  });
+
+  it("leaves the empty folded bar without a queue surface", async () => {
+    viewport(true);
+    captured.session = { ...working };
+    await draw();
+    expect(collapsed()).not.toBeNull();
+    expect(host.querySelector("[data-composer-top]")).toBeNull();
+  });
+
+  it("keeps the wide chat queue above the editor without collapse controls", async () => {
+    captured.session = { ...working, queued: ["Queued follow-up"] };
+    await draw();
+    expect(visible(input())).toBe(true);
+    expect(visible(panel())).toBe(true);
+    expect(panel()?.closest("[data-composer-top]")).not.toBeNull();
+    expect(collapsed()).toBeNull();
+    expect(collapse()).toBeNull();
+  });
 });
 
 describe("follow-up delivery while a reply is running", () => {

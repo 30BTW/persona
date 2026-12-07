@@ -69,6 +69,8 @@ export type DraftEvent =
   /** `edit`: it starts editing the last message (#4503); any other replace ends an edit. */
   | { type: "replace"; text: string; edit?: boolean }
   | { type: "append"; text: string }
+  /** Reveal and focus a folded composer when an edit restores attachments without text. */
+  | { type: "focus" }
   /** The words of a send that failed after its box moved on (another conversation, or closed): back in front. */
   | { type: "unsent"; text: string }
   /** A link's prefilled text (lib/link-text.ts): it fills an empty box and goes under a draft, never over it. */
@@ -537,7 +539,7 @@ export function useLeftDraft(key: string | null): { text: string; quoted: boolea
   return { text, quoted };
 }
 
-/** Sends an event to the composer of `key`. False when none is mounted and it could not be kept (an image). */
+/** Sends an event to the composer of `key`. Images and focus requests need a mounted listener. */
 export function sendDraft(key: string, e: DraftEvent): boolean {
   if (conversationKeyDeleted(key)) return false;
   const ls = listeners.get(key);
@@ -545,7 +547,7 @@ export function sendDraft(key: string, e: DraftEvent): boolean {
     ls.forEach((l) => l(e));
     return true;
   }
-  if (e.type === "image") return false;
+  if (e.type === "image" || e.type === "focus") return false;
   if (e.type === "quote") {
     addQuote(key, { text: e.text, from: e.from, ts: e.ts, task: e.task }, false);
     return true;

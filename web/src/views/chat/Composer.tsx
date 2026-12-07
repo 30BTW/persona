@@ -227,7 +227,7 @@ export const Composer = memo(function Composer({
   /** The running status bar above shows its own Interrupt (Esc), on a screen wide enough for it (`sm`, 640 px): the box
    *  then draws no stop of its own (the owner, 2026-12-02), and a narrow screen keeps it, its only stop. */
   stopInBar?: boolean;
-  /** The chat's queued messages. Keep it the same object while nothing in it changes, as `footer`. */
+  /** The framed queue in a wide chat, between suggestions and the editor. */
   top?: React.ReactNode;
 }) {
   // Deferred saves and failed sends still belong to this account and conversation after unmount.
@@ -455,7 +455,7 @@ export const Composer = memo(function Composer({
     if (editingPrompt) return;
     let lastReplace = 0;
     function applyEvent(e: DraftEvent) {
-      if (!canWriteDraft()) return;
+      if (e.type === "focus" || !canWriteDraft()) return;
       // a send from an earlier box of this conversation failed: its words come back even while sending is off
       if (e.type === "unsent") {
         const split = splitSkillDraft(e.text);
@@ -1136,11 +1136,7 @@ export const Composer = memo(function Composer({
 
       {pill && <Suspense fallback={null}><ComposerOverlay text={pill} onFill={() => fillSuggestion(pill)} onSend={suggestionRisky ? undefined : () => { setSentPill(pill); void submit([pill]); }} /></Suspense>}
 
-      {top && (
-        <div data-composer-top className="mb-2 overflow-hidden rounded-card bg-surface/95 shadow-card backdrop-blur-md empty:hidden">
-          {top}
-        </div>
-      )}
+      {top}
       <div
         data-composer-surface
         className={cx(

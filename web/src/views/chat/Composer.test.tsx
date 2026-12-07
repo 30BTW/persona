@@ -10,6 +10,7 @@ import { loadPages } from "../../lib/lazy-page";
 import { addQuote, getQuotes, parseQuotes, sendDraft, setQuotes, splitQuotes, storedQuotes } from "../../lib/drafts";
 import { toast } from "../../ui/atoms";
 import { Composer, type Outgoing } from "./Composer";
+import { CollapsibleComposer } from "./CollapsibleComposer";
 import { onPermissionPicker } from "../../lib/permissions-command";
 import { t } from "../../i18n";
 import { setPublishedImageLimits } from "../../lib/image-limits";
@@ -98,14 +99,18 @@ const pickFile = (file: File) =>
 const trayImages = () => host.querySelectorAll("img").length;
 
 it("puts the queue on a matching surface above the input without an inset or overlap", () => {
-  act(() => root.render(<Composer draftKey="queue-frame" placeholder="" onSend={async () => true} top={<span>Queued messages</span>} />));
+  act(() => root.render(
+    <CollapsibleComposer draftKey="queue-frame" isEmptyWelcome={false} top={<span>Queued messages</span>}>
+      {({ top }) => <Composer draftKey="queue-frame" placeholder="" top={top} />}
+    </CollapsibleComposer>,
+  ));
   const queue = host.querySelector<HTMLElement>("[data-composer-top]")!;
-  const surface = host.querySelector("[data-composer-surface]")!;
+  const surface = host.querySelector('[data-composer-surface="true"]');
   expect(queue.nextElementSibling).toBe(surface);
   expect(queue.style.marginInline).toBe("");
   expect(queue.classList.contains("mb-2")).toBe(true);
   expect(queue.classList.contains("rounded-card")).toBe(true);
-  expect(surface.classList.contains("rounded-card")).toBe(true);
+  expect(surface?.classList.contains("rounded-card")).toBe(true);
 });
 
 describe("inline selection comment images", () => {
