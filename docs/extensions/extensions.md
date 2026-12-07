@@ -3042,6 +3042,10 @@ manifest can ask for four things. A hub from before them refuses the manifest, s
   extension's id, an extra path/query/fragment, malformed JSON or more than 2 KiB decoded are refused. This is only a
   prefill: the saved configuration stays the base and nothing is written until the owner presses Save. Apple and Android
   do not apply this prefill in this slice; the host-drawn confirmation sheet remains the broader follow-up.
+- **`open_url: "persona://settings/connectors/phone"`** from an action of any extension (`extension.PhoneSettingsURL`):
+  the phone's own settings, where the user manages what Persona may do on that phone. Matched exactly: a trailing slash,
+  query, fragment, extra path or other case is refused like any non-https link. The web has no such page, so it shows a
+  localized note to open it on the Android phone instead of opening anything.
 - **`open_url: "persona://compose?prompt=<quick prompt id>&text=<url-encoded prompt text>"`** from an action: Web,
   iOS, Android and HarmonyOS put the prompt in the owning assistant's main composer as an editable draft. When the
   assistant has no main conversation, the client opens its new-chat composer with the draft. The id and text must

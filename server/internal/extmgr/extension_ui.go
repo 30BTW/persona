@@ -552,11 +552,11 @@ func checkPushes(m *extension.Manifest, from extension.UIItem, v *extension.View
 
 // checkOpenURL holds what extension id's action opens to https; an inbox_item may also open its item's own source page
 // (extension.InboxSourceURL), that item's only, any of its pages its own settings (extension.SettingsURL), its own
-// only, and any page one of its own declared quick prompts in the assistant's composer
-// (persona://compose?prompt=<id>&text=<text>).
+// only, the phone's own settings (extension.PhoneSettingsURL, exactly), and any page one of its own declared quick
+// prompts in the assistant's composer (persona://compose?prompt=<id>&text=<text>).
 // space-conversations may also open one assistant conversation (spaceConversationLink).
 func checkOpenURL(id string, m *extension.Manifest, ui extension.UIItem, itemID, raw string) error {
-	if raw == "" || raw == extension.SettingsURL(id) {
+	if raw == "" || raw == extension.SettingsURL(id) || raw == extension.PhoneSettingsURL {
 		return nil
 	}
 	if strings.HasPrefix(raw, extension.SettingsURL(id)+"?") {

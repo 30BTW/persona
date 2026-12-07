@@ -364,6 +364,11 @@ func SettingsURL(id string) string {
 	return "persona://settings/extensions/" + url.PathEscape(id)
 }
 
+// PhoneSettingsURL is the one link besides an extension's own settings that an action may open in another app page:
+// the phone's own settings (Settings › Connectors › This phone on Android), where the user manages what Persona may do
+// on that phone. It is matched exactly; clients without that page say where to open it instead.
+const PhoneSettingsURL = "persona://settings/connectors/phone"
+
 // Limits of a View.
 const (
 	ItemsMost  = wire.ItemsMost

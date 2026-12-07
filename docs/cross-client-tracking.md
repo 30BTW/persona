@@ -47,6 +47,7 @@
 | [sent-quote-bar](#sent-quote-bar) | `P2` | `feature` | `n/a` | `shipped` | `shipped` | `shipped` | `gap` |
 | [machine-remove](#machine-remove) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [assistant-conversation-delete](#assistant-conversation-delete) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [extension-hosted-connectors](#extension-hosted-connectors) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -622,3 +623,23 @@
 6. **Evidence**:
    - Issues: [#6172](https://github.com/nwverse/persona/issues/6172), [#15257](https://github.com/nwverse/persona/issues/15257)
    - Paths: `server/internal/assistant/conversation_delete.go`, `web/src/lib/conversation-delete.ts`, `android/feature/assistant/src/main/kotlin/persona/feature/assistant/ConversationDelete.kt`, `docs/protocol/protocol.md`
+
+### extension-hosted-connectors
+
+**Title:** Extension-hosted connectors listed once, and the phone settings link from extension actions · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Read the optional `extension_id` on `GET /api/v1/connectors` and list a connector it names under that extension instead of as a row of its own.
+   - Accept exactly `persona://settings/connectors/phone` as an extension action's `open_url` and open the phone's own settings there, or say where it is on a client without that page.
+2. **Impact**: An extension whose connector has a different id appears once in the integrations list, and an extension page can send the user straight to the phone's own settings.
+3. **Rollout**: Additive optional field omitted for built-in connectors and by older hubs; the link is matched exactly by the hub and clients without support ignore it as an unknown URL.
+4. **Client status**:
+   - **Server** (`shipped`): `extmgr/connectors_list.go` reports `extension_id` (runtime owner, else installation identity); `extmgr/extension_ui.go` allows exactly `extension.PhoneSettingsURL`.
+   - **Web** (`shipped`): The integrations list already groups connectors by the hub projection's owner; `NativeExtensionUI.tsx`, `extension-ui.ts` and `extension-ui-app-stream.ts` accept the exact phone settings link and show a localized note to open it on the Android phone.
+   - **iOS** (`gap`): Does not read `extension_id` or route the phone settings link yet; the link is ignored as an unknown URL.
+   - **Android** (`gap`): `IntegrationsState.kt` still matches connectors to extensions by id and `contributes`; routing the link to the phone settings page is not done yet.
+   - **Harmony** (`gap`): Does not read `extension_id` or route the phone settings link yet; the link is ignored as an unknown URL.
+5. **Exit bar**: Every client that lists connectors from `GET /api/v1/connectors` groups them by `extension_id`, and the Android app opens its phone settings page for the exact link.
+6. **Evidence**:
+   - Issues: [#24928](https://github.com/nwverse/persona/issues/24928)
+   - Paths: `server/internal/extmgr/connectors_list.go`, `server/internal/extmgr/extension_ui.go`, `server/internal/extension/ui.go`, `web/src/lib/extension-ui.ts`, `web/src/views/settings/NativeExtensionUI.tsx`, `docs/extensions/extensions.md`
