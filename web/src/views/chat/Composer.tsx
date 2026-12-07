@@ -27,13 +27,13 @@ import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, spli
 import { fromDraftImage, getComposerImages, moveComposerImages, setComposerImages, takeComposerImages, useComposerImages, type Attachment } from "../../lib/composer-images";
 import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../lib/composer-pasted";
 import { activateComposer, addContext, getContexts, newContext, registerComposer, removeContext, useContexts, withContexts, type ContextRef, type ComposerHandle } from "../../lib/links";
-import { addQuote, getQuotes, onDraftEvent, parseQuotes, removeQuote, replaceNeedsConfirm, restoreQuotes, sendDraft, setQuotes, splitQuotes, storeDraft, useQuotes, withQuoteBlock, type CommentImagePicker, type DraftEvent, type DraftImage } from "../../lib/drafts";
+import { addQuote, getQuotes, linkTextKeepsDraft, onDraftEvent, parseQuotes, removeQuote, replaceNeedsConfirm, restoreQuotes, sendDraft, setQuotes, splitQuotes, storeDraft, useQuotes, withQuoteBlock, type CommentImagePicker, type DraftEvent, type DraftImage } from "../../lib/drafts";
 import type { EditState } from "../../lib/image-edit";
 import { mentionAt, type MentionToken } from "../../lib/mentions";
 import { skillContext, skillDraft, splitSkillDraft } from "../../lib/skill-mentions";
 import { contextXML } from "../../lib/context-xml";
 import {
-  editorText, inlineMessage, INLINE_TRAILER_START, joinInline, loadInlineMessage, readInlineDraft, sliceInline,
+  draftText, editorText, inlineMessage, INLINE_TRAILER_START, joinInline, loadInlineMessage, readInlineDraft, sliceInline,
   writeInlineDraft, type InlineDocument, type InlineSelection,
 } from "../../lib/inline-mentions";
 import { parseUserText } from "../../lib/turns";
@@ -461,6 +461,25 @@ export const Composer = memo(function Composer({
         const split = splitSkillDraft(e.text);
         recoverUnsent(readInlineDraft(split.text));
         split.skills.forEach((r) => addContext(draftKey, r));
+        return;
+      }
+      // a link's prefilled text (lib/link-text.ts) is only words in the box, so it lands while sending is off too: an
+      // empty box takes it, a draft keeps its words with the text under them (and says so), the same words stay as typed
+      if (e.type === "link") {
+        const typed = writeInlineDraft(draftNow.current);
+        const keeps = linkTextKeepsDraft(typed, e.text);
+        if (keeps) toast(t("chat-composer.link_text_added"), "ok");
+        const next = !draftText(typed).trim() ? readInlineDraft(e.text) : keeps ? joinDrafts(draftNow.current, readInlineDraft(e.text)) : draftNow.current;
+        setDraft(next);
+        setDismissed(false);
+        requestAnimationFrame(() => {
+          const el = input.current;
+          if (!el) return;
+          el.focus({ preventScroll: true });
+          const end = editorText(next).length;
+          el.setSelectionRange(end, end);
+          setCaret(end);
+        });
         return;
       }
       if (!canTake.current) return;

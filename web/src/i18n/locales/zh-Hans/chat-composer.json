@@ -42,5 +42,7 @@
   "files_uploading": "文件正在上传，请等待上传完成后再发送。",
   "see_files": "请查看附件",
   "collapse_composer": "收起输入框",
-  "expand_composer": "发消息…"
+  "expand_composer": "发消息…",
+  "link_text_added": "链接带来的文字已加在你正在输入的内容下方",
+  "link_text_too_long": "链接里的文字超过 {max} 个字符，未填入输入框"
 }
