@@ -1014,3 +1014,37 @@ items:
         - server/internal/transcript/withdrawn.go
         - web/src/lib/own-sends.ts
         - apple/Persona/App/WithdrawnMessages.swift
+
+  - id: card-reply-plan-b
+    title: A card's answer drawn as a quiet line under its card
+    priority: P2
+    kind: feature
+    client_changes:
+      - Draw a message ending in the hub's strict `<persona-action>` tag as one quiet line right under the card it answers, or as a one-line receipt elsewhere, instead of a full user bubble.
+      - Open either on tap to the whole reply text and the form's values; scroll back to the card when it is loaded; keep the bubble for outbox states.
+    impact: A card's answer repeats what the card already shows as a tall user bubble, so short card exchanges fill the screen.
+    rollout: Presentation only; the hub, the message text, the model's context and chat search are unchanged. Clients without it keep the bubble with "From a card".
+    clients:
+      server:
+        status: n/a
+        note: No change; the hub keeps writing the card's answer with its trailing `<persona-action>` tag.
+      web:
+        status: shipped
+        note: "`lib/card-reply-place.ts` places each answer against its card; `views/chat/CardReplyNote.tsx` draws the line or the receipt."
+      ios:
+        status: gap
+        note: Draws a card's answer as a user bubble with "From a card".
+      android:
+        status: shipped
+        note: "`CardReplyNote.kt` places and draws the answer the same way on Glass, Brief and Board."
+      harmony:
+        status: gap
+        note: Draws a card's answer as an ordinary user bubble.
+    exit_bar: Every client draws a card's answer as one line under its card or a one-line receipt, keeps outbox states and attachments, and leaves ordinary messages unchanged.
+    evidence:
+      issues: [24844]
+      paths:
+        - web/src/lib/card-reply-place.ts
+        - web/src/views/chat/CardReplyNote.tsx
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/CardReplyNote.kt
+        - docs/assistant/assistant-views.md

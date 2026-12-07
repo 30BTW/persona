@@ -192,7 +192,7 @@ describe("startupMatcher", () => {
   it("defers assistant-view and body-only assistantcard strings while keeping shell and bubble keys eager", () => {
     const configured = startupMatcher(startup);
     for (const key of Object.keys(assistantViewMessages)) expect(configured(`lib-assistant-view.${key}`), key).toBe(false);
-    const eagerCardKeys = new Set(["cannot_open", "from_card"]);
+    const eagerCardKeys = new Set(["cannot_open", "from_card", "reply_chosen", "reply_receipt", "reply_go_to_card"]);
     for (const key of Object.keys(assistantCardMessages)) {
       expect(configured(`ui-assistantcard.${key}`), key).toBe(eagerCardKeys.has(key));
     }

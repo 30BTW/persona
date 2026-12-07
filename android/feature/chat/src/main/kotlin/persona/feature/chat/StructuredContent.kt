@@ -256,6 +256,11 @@ internal fun MergedUserBubble(items: List<Item>, updates: Map<String, ChatTextUp
         }
         return
     }
+    // Plan B: a card's answer the hub has is one quiet line under its card, else a one-line receipt (CardReplyNote); one
+    // still in the outbox (sending, failed) or forwarding keeps its bubble with its state and actions.
+    val cardTag = models.singleOrNull()?.cardTag
+    if (cardTag != null && pending == null && !faded && forwards.isEmpty())
+        return CardReplyMessage(primaryId, models.single().plain, cardTag, contexts, attached, photos, files, images)
     val hasAnyImages = images != null || photos.isNotEmpty()
     val isImageOnly = hasAnyImages && parts.isEmpty()
     val target = remember(models, items, texts, pending, hasAnyImages, isImageOnly) {

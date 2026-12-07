@@ -41,4 +41,10 @@
     <string name="chat_card_review_live">Reviewing background card (%1$s)…</string>
     <!-- Needs you grouped by supervising conversation: a conversation without a title. -->
     <string name="chat_tray_other_conversation">Another conversation</string>
+    <string name="chat_card_reply_chosen_show">Chosen · Show full text</string>
+    <string name="chat_card_reply_chosen_hide">Chosen · Hide</string>
+    <string name="chat_card_reply_show">Show full text</string>
+    <string name="chat_card_reply_hide">Hide</string>
+    <string name="chat_card_reply_receipt">Answered on a card</string>
+    <string name="chat_card_reply_go_to_card">Go to the card</string>
 </resources>

@@ -111,6 +111,23 @@ API: `POST /api/v1/assistant/conversations/{conversation}/views/{key}/actions`, 
 
 The initial draft's repeat is not added to the protocol for now: it conflicts with this task's "no duplicate submissions" requirement. For "another batch," the assistant updates or creates a card rather than adding multi-submit semantics from the start.
 
+### Card replies in the chat
+
+A message sent from a card is drawn without a large user bubble (web `views/chat/CardReplyNote.tsx` and
+`lib/card-reply-place.ts`, Android `CardReplyNote.kt`). This is presentation only: the stored message, what the model
+reads and what chat search matches stay the hub's text.
+
+- **Right under its card**: when the line before the reply is the assistant reply whose `<item id>/<n>` key the tag
+  names, with no other visible message in between, the reply is one quiet line under the card ("Chosen · Show full
+  text"). The card already shows the selection and submitted values.
+- **Anywhere else** (an older card answered later, the card on a page not loaded): a right-aligned one-line receipt
+  ("Answered on a card · <reply and values>"), truncated to one line. When the card is in the loaded chat, an arrow
+  scrolls back to it.
+- Either opens on tap to the whole reply text and the form's `values`, and closes on a second tap.
+- A reply still in the outbox (sending, failed, waiting to retry), one being edited, and one that quotes or forwards
+  keeps its normal bubble with its state and retry actions. A reply that carries photos, files or context blocks is
+  drawn as a receipt with those attachments above it. Ordinary messages are never affected.
+
 ## UI v15 visibility, graphs, and tables
 
 UI v15 adds optional fields to the shared View contract (`extension.UIVersion`, `x-since: 15`). The generated client

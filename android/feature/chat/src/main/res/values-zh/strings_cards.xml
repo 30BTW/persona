@@ -38,4 +38,10 @@
     <string name="chat_card_review_live">正在后台审核卡片（%1$s）…</string>
     <!-- Needs you grouped by supervising conversation: a conversation without a title. -->
     <string name="chat_tray_other_conversation">其他对话</string>
+    <string name="chat_card_reply_chosen_show">已点选 · 展开全文</string>
+    <string name="chat_card_reply_chosen_hide">已点选 · 收起</string>
+    <string name="chat_card_reply_show">展开全文</string>
+    <string name="chat_card_reply_hide">收起</string>
+    <string name="chat_card_reply_receipt">卡片已选</string>
+    <string name="chat_card_reply_go_to_card">回到原卡片</string>
 </resources>

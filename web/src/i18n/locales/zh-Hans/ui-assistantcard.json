@@ -20,5 +20,8 @@
   "unsupported": "当前 hub 暂不支持在卡片上直接回复",
   "check_number": "请检查输入的数字",
   "cannot_open": "网页端无法打开此目标",
-  "from_card": "来自卡片"
+  "from_card": "来自卡片",
+  "reply_chosen": "已点选",
+  "reply_receipt": "卡片已选",
+  "reply_go_to_card": "回到原卡片"
 }

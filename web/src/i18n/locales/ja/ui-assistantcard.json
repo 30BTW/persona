@@ -20,5 +20,8 @@
   "unsupported": "このハブはまだカードからの回答に対応していません",
   "check_number": "数値を確認してください",
   "cannot_open": "Web ではこのリンク先を開けません",
-  "from_card": "カードから"
+  "from_card": "カードから",
+  "reply_chosen": "選択済み",
+  "reply_receipt": "カードで回答",
+  "reply_go_to_card": "元のカードへ"
 }

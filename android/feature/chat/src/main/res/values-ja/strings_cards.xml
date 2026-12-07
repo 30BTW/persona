@@ -38,4 +38,10 @@
     <string name="chat_card_review_live">バックグラウンドのカードを確認中（%1$s）…</string>
     <!-- Needs you grouped by supervising conversation: a conversation without a title. -->
     <string name="chat_tray_other_conversation">別の会話</string>
+    <string name="chat_card_reply_chosen_show">選択済み · 全文を表示</string>
+    <string name="chat_card_reply_chosen_hide">選択済み · 閉じる</string>
+    <string name="chat_card_reply_show">全文を表示</string>
+    <string name="chat_card_reply_hide">閉じる</string>
+    <string name="chat_card_reply_receipt">カードで回答</string>
+    <string name="chat_card_reply_go_to_card">元のカードへ</string>
 </resources>

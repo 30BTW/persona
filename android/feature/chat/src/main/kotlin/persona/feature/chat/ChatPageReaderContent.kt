@@ -122,6 +122,11 @@ internal fun ChatPageReaderContent(
 ) {
     val horizontalPadding = pagePadding
     val res = LocalResources.current
+    // Plan B (CardReplyNote): each card answer's place against its card, and the way back to a loaded card.
+    val canonicalIds = LocalCanonicalItemIds.current
+    val cardPlaces = remember(lines, canonicalIds) { cardReplyPlaces(lines.asReversed()) { canonicalIds.canonicalItemId(it) } }
+    val cardScope = rememberCoroutineScope()
+    val cardJump: (String) -> Unit = remember(chatList, cardScope) { { line -> cardScope.launch { chatList.scrollToRecord(line) } } }
     val branchView = LocalBranchView.current
     val branchHistory = LocalBranchHistory.current
     val inPlaceEdit = LocalInPlaceEdit.current
@@ -333,7 +338,7 @@ internal fun ChatPageReaderContent(
                     ChatSearchHighlight(search, line.contentKey) {
                         androidx.compose.runtime.CompositionLocalProvider(LocalAssistantTaskHost provides taskHost,
                             LocalTurnErrorFixAction provides fixModel, LocalTurnErrorModelActions provides turnModelActions,
-                            LocalOpenRecap provides openRecap) {
+                            LocalOpenRecap provides openRecap, LocalCardReplyPlaces provides cardPlaces, LocalCardReplyJump provides cardJump) {
                             val pictures = contentUserImages[line.id].orEmpty()
                             val isOpening = opening != null && when (line) {
                                 is ChatLine.Row -> line.row.item?.id == opening.id || pictures.any { it.id == opening.id }

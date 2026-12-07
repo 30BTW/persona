@@ -26,6 +26,8 @@ import { openerFrom, type ExternalOrigin } from "../../lib/conversation-origins"
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { CardConversation, CardItem } from "../../ui/AssistantCard";
 import { cardReply } from "../../lib/assistant-blocks";
+import { CardReplyPlaces } from "../../lib/card-reply-place";
+import { CardReplyNote } from "./CardReplyNote";
 import { InjectedHint, LoopTick, MergedBubble, PeerMessage } from "./Messages";
 import { ModelChangeDivider } from "./ModelChangeDivider";
 import { EngineSwitchDivider } from "./EngineSwitchDivider";
@@ -221,6 +223,25 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
   const whole = fromCard?.text ?? displayText;
   const split = useMemo(() => splitQuotes(whole), [whole]);
   const text = split ? split.rest : whole;
+  const cardPlace = useContext(CardReplyPlaces).get(msg.id);
+  // plan B: a card's answer that the hub has is one quiet line (CardReplyNote); one still sending, failed, being edited,
+  // quoting or forwarding keeps its bubble with its state and actions
+  if (fromCard && !pending && !starting && !sendState && !onDelete && !editNode && !split && forwards.length === 0 && !displayTrailer) {
+    const attachments = msg.images.length > 0 || Boolean(msg.photos?.length) || Boolean(msg.files?.length) || contexts.length > 0;
+    const attached = Boolean(cardPlace?.attached) && !attachments;
+    return (
+      <div className={attached ? "flex w-full min-w-0 flex-col items-start gap-1.5" : "ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5"}
+        data-user-bubble data-from-card={fromCard.view} data-items={[msg.id, ...msg.images.map((i) => i.id)].join(" ")}>
+        {msg.images.length > 0 && <MessagePictures items={msg.images} mid={mid} sid={sid} />}
+        {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
+        {contexts.length > 0 && <ContextGroup contexts={contexts} />}
+        {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
+        <CardReplyNote reply={{ ...fromCard, text: whole }} attached={attached} loaded={Boolean(cardPlace?.loaded)} mid={mid} sid={sid} />
+        {full.more}
+        {msg.queued && feedback !== "" && <span className="text-[11px] text-ink-3 whitespace-nowrap">{t("chat-segmentview.queued")}</span>}
+      </div>
+    );
+  }
   const render = (inline?: InlineBubbleContent) => {
     const remaining = inline?.remaining ?? contexts;
     const bubble = <BubbleText text={text} quotes={split?.quotes} forwards={forwards} blocks={displayContexts} fromCard={fromCard?.view} side={side}
