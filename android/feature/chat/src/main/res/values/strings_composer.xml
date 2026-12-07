@@ -37,6 +37,7 @@
     <string name="chat_quote_from">Quoting %1$s</string>
     <string name="chat_quote_selection">Quoting selected text · %1$s</string>
     <string name="chat_quote_session">Quoting session %1$s</string>
+    <string name="chat_sent_quote_task">Task “%1$s”</string>
     <string name="chat_failure_retry">Retry</string>
     <string name="chat_host_open_feishu">Open in Lark</string>
     <string name="chat_suggestion_send">Send now</string>

@@ -33,6 +33,7 @@
     <string name="chat_quote_from">%1$s を引用</string>
     <string name="chat_quote_selection">選択したテキストを引用 · %1$s</string>
     <string name="chat_quote_session">セッション %1$s を引用</string>
+    <string name="chat_sent_quote_task">タスク「%1$s」</string>
     <string name="chat_failure_retry">再試行</string>
     <string name="chat_host_open_feishu">Larkで開く</string>
     <string name="chat_suggestion_send">すぐに送信</string>

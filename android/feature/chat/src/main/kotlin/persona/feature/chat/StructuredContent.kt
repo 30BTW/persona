@@ -228,7 +228,15 @@ internal fun MergedUserBubble(items: List<Item>, updates: Map<String, ChatTextUp
     // Keyed on this bubble's own texts: [updates] is the whole chat's, and changes with every streamed chunk of a reply.
     val texts = bubbleTexts(items, updates)
     val models = remember(items, texts) { items.mapIndexed { index, item -> messageModel(texts[index], item.from, user = true) } }
-    val parts = remember(models) { models.flatMap { it.parts } }
+    val allParts = remember(models) { models.flatMap { it.parts } }
+    // A leading `> ` quote is a compact bar at the top of the bubble (web QuoteBlock); [parts] are the words typed under
+    // it, so a long quote never pushes them behind the bubble's fold.
+    val quoted = remember(allParts) { (allParts.firstOrNull() as? MessagePart.Text)?.let { splitSentQuotes(it.text) } }
+    val quotes = quoted?.quotes.orEmpty()
+    val parts = remember(allParts, quoted) {
+        if (quoted == null) allParts
+        else listOfNotNull(quoted.rest.takeIf(String::isNotBlank)?.let(MessagePart::Text)) + allParts.drop(1)
+    }
     // A forward (#3901) is a card at the top of the bubble; the other blocks fold into one row above it, as before.
     val forwards = remember(models) { models.flatMap { bubbleForwardGroups(it.contexts) } }
     val contexts = remember(models) { models.flatMap { it.contexts }.filter { it.kind != ForwardMessage.KIND } }
@@ -257,12 +265,12 @@ internal fun MergedUserBubble(items: List<Item>, updates: Map<String, ChatTextUp
         return
     }
     // Plan B: a card's answer the hub has is one quiet line under its card, else a one-line receipt (CardReplyNote); one
-    // still in the outbox (sending, failed) or forwarding keeps its bubble with its state and actions.
+    // still in the outbox (sending, failed), quoting or forwarding keeps its bubble with its state and actions.
     val cardTag = models.singleOrNull()?.cardTag
-    if (cardTag != null && pending == null && !faded && forwards.isEmpty())
+    if (cardTag != null && pending == null && !faded && forwards.isEmpty() && quotes.isEmpty())
         return CardReplyMessage(primaryId, models.single().plain, cardTag, contexts, attached, photos, files, images)
     val hasAnyImages = images != null || photos.isNotEmpty()
-    val isImageOnly = hasAnyImages && parts.isEmpty()
+    val isImageOnly = hasAnyImages && allParts.isEmpty()
     val target = remember(models, items, texts, pending, hasAnyImages, isImageOnly) {
         MessageTarget(primaryId, models.joinToString("\n\n") { it.plain }.trim(), true,
             models.joinToString("\n\n") { it.editText() }.trim(), pending, items.lastOrNull()?.ts,
@@ -323,7 +331,7 @@ internal fun MergedUserBubble(items: List<Item>, updates: Map<String, ChatTextUp
     val own = remember(items) { items.all(::isOwnMessage) }
     // Only blocks, no words, photos or cursor: the folded row alone, no empty bubble.
     val bubble = (contexts.isEmpty() && attached.isEmpty()) || parts.isNotEmpty() || photos.isNotEmpty() || images != null || streaming ||
-        forwards.isNotEmpty()
+        forwards.isNotEmpty() || quotes.isNotEmpty()
     val fromCard = models.any { it.fromCard }
     PickableMessageColumn(target.takeIf { menu }, Modifier.fillMaxWidth()) {
         if (bubble) {
@@ -341,13 +349,17 @@ internal fun MergedUserBubble(items: List<Item>, updates: Map<String, ChatTextUp
             ) {
                 forwards.forEachIndexed { index, forward ->
                     ForwardBubbleGroup(forward, "${items.firstOrNull()?.id.orEmpty()}/forward/$index")
-                    if (index < forwards.lastIndex || parts.isNotEmpty() || photos.isNotEmpty() || images != null || streaming)
+                    if (index < forwards.lastIndex || quotes.isNotEmpty() || parts.isNotEmpty() || photos.isNotEmpty() || images != null || streaming)
                         Spacer(Modifier.height(Tokens.Space.s))
                 }
                 images?.invoke()
                 if (photos.isNotEmpty()) {
                     AttachedPhotoRow(photos)
-                    if (parts.isNotEmpty()) Spacer(Modifier.height(Tokens.Space.s))
+                    if (quotes.isNotEmpty() || parts.isNotEmpty()) Spacer(Modifier.height(Tokens.Space.s))
+                }
+                quotes.forEachIndexed { index, quote ->
+                    SentQuoteBar(quote, "${items.firstOrNull()?.id.orEmpty()}/quote/$index")
+                    if (index < quotes.lastIndex || parts.isNotEmpty() || streaming) Spacer(Modifier.height(Tokens.Space.s))
                 }
                 val foldText = remember(parts, streaming) {
                     if (streaming || parts.isEmpty() || parts.any { it !is MessagePart.Text }) ""

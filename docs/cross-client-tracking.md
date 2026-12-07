@@ -44,6 +44,7 @@
 | [home-terminal-space](#home-terminal-space) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [withdrawn-messages](#withdrawn-messages) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 | [card-reply-plan-b](#card-reply-plan-b) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `gap` |
+| [sent-quote-bar](#sent-quote-bar) | `P2` | `feature` | `n/a` | `shipped` | `shipped` | `shipped` | `gap` |
 
 ## Item profiles
 
@@ -559,3 +560,23 @@
 6. **Evidence**:
    - Issues: [#24844](https://github.com/nwverse/persona/issues/24844)
    - Paths: `web/src/lib/card-reply-place.ts`, `web/src/views/chat/CardReplyNote.tsx`, `android/feature/chat/src/main/kotlin/persona/feature/chat/CardReplyNote.kt`, `docs/assistant/assistant-views.md`
+
+### sent-quote-bar
+
+**Title:** A sent message's leading quote drawn as a compact bar over the typed words · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Split a sent message's leading `> ` blocks from the words typed under them and draw each as a compact bar at the top of the bubble that opens to the whole passage on tap.
+   - Show the typed words in full under the bar; the bubble's fold counts only them. A message of only a quote shows the bar alone; ordinary messages are unchanged.
+2. **Impact**: A long quote drawn as raw `> ` lines folds the whole bubble and pushes the short reply the user typed behind "Show more".
+3. **Rollout**: Presentation only; the hub, the message text and the model's context are unchanged. Copy, Quote and Edit keep the whole message.
+4. **Client status**:
+   - **Server** (`n/a`): No change; the message keeps its leading `> ` blocks as sent.
+   - **Web** (`shipped`): `lib/drafts.ts` `splitQuotes` splits the blocks; `views/chat/Quote.tsx` `QuoteBlock` draws the card.
+   - **iOS** (`shipped`): `MessageComments.split` splits the blocks; `QuoteViews.swift` draws them at the top of the bubble.
+   - **Android** (`shipped`): `SentQuotes.kt` splits the blocks and draws the bar in `MergedUserBubble` on Glass, Brief and Board.
+   - **Harmony** (`gap`): Draws the leading quote as Markdown inside the bubble, counted with the typed words.
+5. **Exit bar**: Every client draws a sent message's leading quote as a compact bar that opens in place and shows the typed words in full under it.
+6. **Evidence**:
+   - Issues: [#24874](https://github.com/nwverse/persona/issues/24874)
+   - Paths: `web/src/lib/drafts.ts`, `web/src/views/chat/Quote.tsx`, `apple/Persona/Views/Chat/MessageComments.swift`, `android/feature/chat/src/main/kotlin/persona/feature/chat/SentQuotes.kt`

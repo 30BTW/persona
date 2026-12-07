@@ -33,6 +33,7 @@
     <string name="chat_quote_from">引用 %1$s</string>
     <string name="chat_quote_selection">引用选中的文字 · %1$s</string>
     <string name="chat_quote_session">引用会话 %1$s</string>
+    <string name="chat_sent_quote_task">任务「%1$s」</string>
     <string name="chat_failure_retry">重试</string>
     <string name="chat_host_open_feishu">在飞书打开</string>
     <string name="chat_suggestion_send">直接发送</string>

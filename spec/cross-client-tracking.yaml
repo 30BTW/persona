@@ -1048,3 +1048,37 @@ items:
         - web/src/views/chat/CardReplyNote.tsx
         - android/feature/chat/src/main/kotlin/persona/feature/chat/CardReplyNote.kt
         - docs/assistant/assistant-views.md
+
+  - id: sent-quote-bar
+    title: A sent message's leading quote drawn as a compact bar over the typed words
+    priority: P2
+    kind: feature
+    client_changes:
+      - Split a sent message's leading `> ` blocks from the words typed under them and draw each as a compact bar at the top of the bubble that opens to the whole passage on tap.
+      - Show the typed words in full under the bar; the bubble's fold counts only them. A message of only a quote shows the bar alone; ordinary messages are unchanged.
+    impact: A long quote drawn as raw `> ` lines folds the whole bubble and pushes the short reply the user typed behind "Show more".
+    rollout: Presentation only; the hub, the message text and the model's context are unchanged. Copy, Quote and Edit keep the whole message.
+    clients:
+      server:
+        status: n/a
+        note: No change; the message keeps its leading `> ` blocks as sent.
+      web:
+        status: shipped
+        note: "`lib/drafts.ts` `splitQuotes` splits the blocks; `views/chat/Quote.tsx` `QuoteBlock` draws the card."
+      ios:
+        status: shipped
+        note: "`MessageComments.split` splits the blocks; `QuoteViews.swift` draws them at the top of the bubble."
+      android:
+        status: shipped
+        note: "`SentQuotes.kt` splits the blocks and draws the bar in `MergedUserBubble` on Glass, Brief and Board."
+      harmony:
+        status: gap
+        note: Draws the leading quote as Markdown inside the bubble, counted with the typed words.
+    exit_bar: Every client draws a sent message's leading quote as a compact bar that opens in place and shows the typed words in full under it.
+    evidence:
+      issues: [24874]
+      paths:
+        - web/src/lib/drafts.ts
+        - web/src/views/chat/Quote.tsx
+        - apple/Persona/Views/Chat/MessageComments.swift
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/SentQuotes.kt
