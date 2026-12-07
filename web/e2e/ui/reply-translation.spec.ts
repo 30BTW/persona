@@ -110,7 +110,8 @@ async function openWithReply(openApp: (o?: object) => Promise<Page>, reply: Retu
   return page;
 }
 
-const translateButton = (page: Page) => page.locator('[data-reply-bar] button[aria-pressed]').last();
+// The reply bar's own translate button, by its id: the bar also has other pressable buttons (the pin, #25432).
+const translateButton = (page: Page) => page.locator("[data-reply-bar]").getByTestId("reply-translate");
 
 async function shot(page: Page, name: string) {
   const dir = process.env.REPLY_TRANSLATION_SHOTS;

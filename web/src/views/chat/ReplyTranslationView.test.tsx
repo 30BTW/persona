@@ -100,7 +100,7 @@ async function draw(text = reply) {
   await settle(async () => { await vi.dynamicImportSettled(); });
 }
 
-const button = () => host.querySelector<HTMLButtonElement>("[data-reply-bar] button[aria-pressed]")!;
+const button = () => host.querySelector<HTMLButtonElement>('[data-reply-bar] [data-testid="reply-translate"]')!;
 const slots = () => [...host.querySelectorAll<HTMLElement>("[data-reply-translation-slot]")];
 const slotText = (id: string) => host.querySelector(`[data-reply-translation-slot="${id}"]`)?.textContent;
 

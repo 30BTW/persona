@@ -60,7 +60,7 @@ async function draw({ assistant = true, text = "Original reply", isUser = false,
 
 function translationButton(): HTMLButtonElement {
   const area = host.querySelector(media.touch ? "[data-reply-touch-bar]" : "[data-reply-bar]");
-  const button = area?.querySelector<HTMLButtonElement>("button[aria-pressed]");
+  const button = area?.querySelector<HTMLButtonElement>('[data-testid="reply-translate"]');
   expect(button).toBeTruthy();
   return button!;
 }

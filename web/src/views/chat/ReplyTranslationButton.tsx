@@ -14,6 +14,7 @@ export function ReplyTranslationButton({ translation, touch }: { translation: Re
     <>
       <button
         type="button"
+        data-testid="reply-translate"
         aria-label={translation.label}
         title={translation.label}
         aria-pressed={on}

@@ -179,7 +179,7 @@ describe("Assistant background supervision composer (#21177)", () => {
     // that work belongs to the folded background supervision round, not to this reply's exchange.
     const bar = host.querySelector("[data-reply-bar]");
     expect(bar, "previous reply action bar").not.toBeNull();
-    expect(bar?.querySelector("button[aria-pressed]"), "translate button").not.toBeNull();
+    expect(bar?.querySelector('[data-testid="reply-translate"]'), "translate button").not.toBeNull();
   });
 
 });

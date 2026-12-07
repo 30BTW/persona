@@ -954,7 +954,7 @@ describe("previous reply translation while another turn starts (#19309)", () => 
       await act(async () => { await vi.dynamicImportSettled(); });
     };
     const previous = () => host.querySelector('[data-items="a1#0"]')?.closest("[data-segment]");
-    const toggle = () => previous()?.querySelector<HTMLButtonElement>('[data-reply-bar] button[aria-pressed]');
+    const toggle = () => previous()?.querySelector<HTMLButtonElement>('[data-reply-bar] [data-testid="reply-translate"]');
     await draw();
     expect(toggle()).toBeTruthy();
     await act(async () => { toggle()!.click(); await vi.dynamicImportSettled(); });

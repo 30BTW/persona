@@ -69,7 +69,7 @@ async function draw({ assistant = true, reply = item, sid = "s" } = {}) {
 }
 
 function translate(): HTMLButtonElement {
-  const button = host.querySelector<HTMLButtonElement>("[data-reply-bar] button[aria-pressed]");
+  const button = host.querySelector<HTMLButtonElement>('[data-reply-bar] [data-testid="reply-translate"]');
   expect(button).toBeTruthy();
   return button!;
 }
