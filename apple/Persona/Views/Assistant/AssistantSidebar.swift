@@ -2258,7 +2258,7 @@ extension AssistantSidebar {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 Text(title).font(Theme.Font.heading).lineLimit(2)
                 if !preview.isEmpty { Text(preview).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(6) }
-                Text(Fmt.relative(s.updatedAt)).font(Theme.Font.label).foregroundStyle(.tertiary)
+                Text(WhenText.text(of: s.updatedAt)).font(Theme.Font.label).foregroundStyle(.tertiary)
             }
             .padding(Theme.Space.l)
             .frame(width: Theme.Size.box280, alignment: .leading)
@@ -2324,7 +2324,7 @@ extension AssistantSidebar {
     private func stateWord(_ s: Session, under: Bool = false) -> String? {
         switch s.state {
         case .working, .needsYou, .unread: s.state.label
-        default: under ? AgentState.working.label : s.updatedAt.map { Fmt.relative($0) }
+        default: under ? AgentState.working.label : s.updatedAt.map { WhenText.text(of: $0) }
         }
     }
 

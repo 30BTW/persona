@@ -42,7 +42,7 @@ struct ArchivedConversationsView: View {
                     Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
                 }
                 if let at = s.updatedAt {
-                    Text(Fmt.relative(at)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+                    Text(WhenText.text(of: at)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .padding(.vertical, Theme.Space.xs)

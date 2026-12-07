@@ -280,7 +280,7 @@ struct SpaceHomeView: View {
                 }
                 Spacer(minLength: Theme.Space.s)
                 if let at = s.updatedAt {
-                    Text(Fmt.relative(at)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+                    Text(WhenText.text(of: at)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .contentShape(.rect)

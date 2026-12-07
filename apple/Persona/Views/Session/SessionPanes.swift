@@ -1556,7 +1556,7 @@ struct SubagentTreeSheet: View {
                 Spacer(minLength: Theme.Space.xs)
                 if let start = a.startedAt ?? a.updatedAt {
                     TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                        Text(Fmt.relative(start, now: ctx.date))
+                        Text(WhenText.text(of: start, now: ctx.date))
                             .font(Theme.Font.label.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

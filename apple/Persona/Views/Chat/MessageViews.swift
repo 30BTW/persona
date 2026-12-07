@@ -1355,7 +1355,7 @@ struct RecapCard: View {
                 ThemedIcon("arrow.uturn.backward.circle.fill").foregroundStyle(Theme.accent)
                 Text("While You Were Away").lineLimit(1)
                 if items.count > 1 { Text("· \(items.count)×").lineLimit(1) }
-                if let ts = newest.ts, ts.isMeaningful { Text("· " + Fmt.relative(ts)).lineLimit(1) }
+                if let ts = newest.ts, ts.isMeaningful { Text("· " + WhenText.text(of: ts)).lineLimit(1) }
                 ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong)
             }
             .font(Theme.Font.caption)
@@ -1395,7 +1395,7 @@ struct RecapStrip: View {
                         ThemedIcon("arrow.uturn.backward.circle.fill").foregroundStyle(Theme.accent)
                         Text("While You Were Away").font(Theme.Font.captionStrong).lineLimit(1)
                         if let ts = item.ts, ts.isMeaningful {
-                            Text("· " + Fmt.relative(ts)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text("· " + WhenText.text(of: ts)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 4)
                         ThemedIcon(Theme.Icon.close).font(Theme.Font.labelHeavy).foregroundStyle(.tertiary)
@@ -1429,7 +1429,7 @@ struct RecapDrawer: View {
 
     /// When a recap was written; the newest of several says so.
     private static func written(_ ts: Date, latest: Bool) -> String {
-        let when = Fmt.relative(ts)
+        let when = WhenText.text(of: ts)
         return latest ? String(localized: "Latest · Written \(when)") : String(localized: "Written \(when)")
     }
 
