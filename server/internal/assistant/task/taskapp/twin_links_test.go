@@ -346,11 +346,16 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 
 	// 1. Trigger AI twin startup via /retry and verify the initial prompt shows suggested tasks and hides rejected tombstones.
 	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/lark:chat_twin:100/retry", "full", map[string]any{}, 200)
+	// The second item is an open Needs-you event too, so it gets its own processing conversation, started in either
+	// order: take the retried item's first prompt, not whichever reached the hub first.
 	var firstPrompt string
-	select {
-	case firstPrompt = <-hub.sentCh:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for AI twin startInboxAgents prompt")
+	deadline := time.After(10 * time.Second)
+	for !strings.Contains(firstPrompt, "lark:chat_twin:100") {
+		select {
+		case firstPrompt = <-hub.sentCh:
+		case <-deadline:
+			t.Fatal("timed out waiting for AI twin startInboxAgents prompt")
+		}
 	}
 	for _, wantSub := range []string{"Unconfirmed candidate tasks", "Suggested Rollout Task", "task_sugg", "confidence: high", "task_link"} {
 		if !strings.Contains(firstPrompt, wantSub) {
