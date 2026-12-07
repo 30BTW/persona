@@ -859,6 +859,7 @@ struct ChatView: View {
         .environment(\.attachImage, actions.attachImage)
         .environment(\.loadImage, actions.loadImage)
         .environment(\.loadFullText, actions.loadFullText)
+        .environment(\.jumpToCardLine, actions.jumpToCardLine)
         #if os(iOS)
         .environment(\.starredChat, starredChatContext)
         #endif
@@ -1187,6 +1188,7 @@ struct ChatView: View {
         // The card in the header says the closeout (#3612): the reply that carried the raw block shows without it.
         if key.closeout { lines = ChatLines.hidingCloseout(lines) }
         scratch.lines = lines
+        scratch.cardReplyPlaces = CardReplyPlacement.places(in: lines)
         scratch.linesKey = key
         ChatTrace.shared.note(shownKey, ChatTrace.screen(lines, live: store.liveText.count, streaming: key.streaming, running: key.live != nil,
                                                          frozen: frozen != nil, withheld: items.count - cut))
@@ -1514,6 +1516,7 @@ struct ChatView: View {
             openPlan: { planOpen = true },
             openFold: openFold,
             jumpToCall: { jumpToCall($0) },
+            jumpToCardLine: { jumpToLine($0) },
             openQuote: { jumpToQuoted($0) },
             openAppLink: { openHubPage($0) },
             openTurnBranchReview: {
@@ -3084,7 +3087,7 @@ struct ChatView: View {
         entry = nil
         setFollow { $0.read() }
         Task { @MainActor in
-            withAnimation(Theme.Motion.standard) { position.scrollTo(id: id, anchor: .center) }
+            withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.standard) { position.scrollTo(id: id, anchor: .center) }
             try? await Task.sleep(for: .milliseconds(250))
             quoteFlash = QuoteFlashMark(line: id)
         }
@@ -6451,7 +6454,8 @@ struct ChatView: View {
                 },
                 onBranchNext: group.map { g in
                     { editBranches.navigateVersion(group: g, delta: 1, key: shownKey, model: model) }
-                }
+                },
+                cardReplyPlace: scratch.cardReplyPlaces[i.id]
             ).equatable()
         }
     }
@@ -8670,6 +8674,7 @@ struct WorkStepView: View, Equatable {
         var openPlan: () -> Void = {}
         var openFold: (Item) async throws -> Void = { _ in }
         var jumpToCall: (String) -> Void = { _ in }
+        var jumpToCardLine: (String) -> Void = { _ in }
         var openQuote: (ContextRef) -> Bool = { _ in false }
         /// An app link to one of Persona's pages (`persona://open<path>`, an older `persona://` form, #9926): true when it
         /// opened.
@@ -8710,6 +8715,7 @@ struct WorkStepView: View, Equatable {
         try await open(item)
     }
     private(set) lazy var jumpToCall: (String) -> Void = { [weak self] in self?.handlers.jumpToCall($0) }
+    private(set) lazy var jumpToCardLine = CardReplyJumper { [weak self] in self?.handlers.jumpToCardLine($0) }
     private(set) lazy var openQuote: (ContextRef) -> Bool = { [weak self] in self?.handlers.openQuote($0) ?? false }
     /// Web links open in the in-app sheet (Feishu docs in the native reader); anything else as before.
     private(set) lazy var openURL = OpenURLAction { [weak self] url in
@@ -9607,6 +9613,8 @@ final class ChatScratch {
     var lastActivity = Date.now
     var linesKey: LinesKey?
     var lines: [ChatLine] = []
+    /// Card reply adjacency and jump targets computed once per `lines` rebuild (`CardReplyPlacement`, #24998).
+    var cardReplyPlaces: [String: CardReplyPlace] = [:]
     /// Stable coalescing loader for `GET /items?user_inputs=1&meta_only=1` (lazily created on first use; P3).
     var userInputIndexLoader: ChatUserInputIndexLoader?
     @MainActor func inputIndexLoader() -> ChatUserInputIndexLoader {

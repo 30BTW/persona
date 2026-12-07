@@ -43,7 +43,7 @@
 | [file-archive-preview](#file-archive-preview) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [home-terminal-space](#home-terminal-space) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [withdrawn-messages](#withdrawn-messages) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
-| [card-reply-plan-b](#card-reply-plan-b) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `gap` |
+| [card-reply-plan-b](#card-reply-plan-b) | `P2` | `feature` | `n/a` | `shipped` | `shipped` | `shipped` | `gap` |
 | [sent-quote-bar](#sent-quote-bar) | `P2` | `feature` | `n/a` | `shipped` | `shipped` | `shipped` | `gap` |
 | [machine-remove](#machine-remove) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [assistant-conversation-delete](#assistant-conversation-delete) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
@@ -556,13 +556,13 @@
 4. **Client status**:
    - **Server** (`n/a`): No change; the hub keeps writing the card's answer with its trailing `<persona-action>` tag.
    - **Web** (`shipped`): `lib/card-reply-place.ts` places each answer against its card; `views/chat/CardReplyNote.tsx` draws the line or the receipt.
-   - **iOS** (`gap`): Draws a card's answer as a user bubble with "From a card".
+   - **iOS** (`shipped`): `CardReplyPlace.swift` places each answer against its card; `CardReplyNote.swift` and `UserBubble` draw the quiet line or one-line receipt.
    - **Android** (`shipped`): `CardReplyNote.kt` places and draws the answer the same way on Glass, Brief and Board.
    - **Harmony** (`gap`): Draws a card's answer as an ordinary user bubble.
 5. **Exit bar**: Every client draws a card's answer as one line under its card or a one-line receipt, keeps outbox states and attachments, and leaves ordinary messages unchanged.
 6. **Evidence**:
-   - Issues: [#24844](https://github.com/nwverse/persona/issues/24844)
-   - Paths: `web/src/lib/card-reply-place.ts`, `web/src/views/chat/CardReplyNote.tsx`, `android/feature/chat/src/main/kotlin/persona/feature/chat/CardReplyNote.kt`, `docs/assistant/assistant-views.md`
+   - Issues: [#24844](https://github.com/nwverse/persona/issues/24844), [#24998](https://github.com/nwverse/persona/issues/24998)
+   - Paths: `web/src/lib/card-reply-place.ts`, `web/src/views/chat/CardReplyNote.tsx`, `apple/Persona/Views/Chat/CardReplyPlace.swift`, `apple/Persona/Views/Chat/CardReplyNote.swift`, `android/feature/chat/src/main/kotlin/persona/feature/chat/CardReplyNote.kt`, `docs/assistant/assistant-views.md`
 
 ### sent-quote-bar
 

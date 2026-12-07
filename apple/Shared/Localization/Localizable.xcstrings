@@ -823,6 +823,28 @@
       },
       "extractionState": "manual"
     },
+    "Answered on a card [Card Reply]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answered on a card"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードで回答"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片已选"
+          }
+        }
+      }
+    },
     "Answering Now [Model Fallback Card]": {
       "extractionState": "manual",
       "localizations": {
@@ -1170,6 +1192,50 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Chosen · Show full text [Card Reply]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chosen · Show full text"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択済み · 全文を表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已点选 · 展开全文"
+          }
+        }
+      }
+    },
+    "Chosen · Hide [Card Reply]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chosen · Hide"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択済み · 閉じる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已点选 · 收起"
+          }
+        }
+      }
     },
     "Closed [To Verify]": {
       "extractionState": "manual",
@@ -2504,6 +2570,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在准备个人待办…"
+          }
+        }
+      }
+    },
+    "Go to the card [Card Reply]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to the card"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のカードへ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回到原卡片"
           }
         }
       }
