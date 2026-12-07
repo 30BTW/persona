@@ -1041,6 +1041,12 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 			r := &v.Reviews[n-1]
 			r.OwnerResponse, r.OwnerResponseAt = response, now
 			r.RestateAt = now // told with this signal: not also as undecidable
+			if r.ParkDelay != nil && r.ParkDelay.ConsumedAt == nil && response != respondExplainFirst {
+				// explain_first keeps this round open for a later option; the other fixed answers end it.
+				r.ParkDelay.Choice = response
+				r.ParkDelay.ConsumedAt = &now
+				r.ParkDelay.DidPark = false // a fixed answer is not explicit consent to postpone
+			}
 		}
 		if !stays && v.State == reviewNeedsUser {
 			v.State = ""
@@ -1135,7 +1141,8 @@ func ownerDecisionReturned(v *Supervision) bool {
 // decisionRecheckDue says a complete decision is old enough that it must not be pushed again before its supervisor
 // confirms the facts. The sweep persists the hand-back; owner projections also honor an already-persisted marker.
 func decisionRecheckDue(a *acceptAsk, now time.Time) bool {
-	return a != nil && a.OutsideID == "" && decideAsk(a) && a.AgentReply == nil && a.Recommend != "" && now.Sub(a.AskedAt) >= decisionRecheckAfter
+	return a != nil && a.OutsideID == "" && decideAsk(a) && a.AgentReply == nil && a.Recommend != "" &&
+		a.Check != parkDelayCheck && now.Sub(a.AskedAt) >= decisionRecheckAfter
 }
 
 // ---- old and unanswerable decisions ----
