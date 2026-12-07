@@ -26,6 +26,18 @@ func writeDeltaFixture(t *testing.T, path string, gen uint64, entries any) {
 	}
 }
 
+// appendDeltaFixture appends one record to an archive log, as a commit does.
+func appendDeltaFixture(t *testing.T, path string, gen uint64, entries any) {
+	t.Helper()
+	raw, err := json.Marshal(archiveDelta[any]{Gen: gen, Entries: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appendArchiveDelta(path, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // moveReceiptToDelta leaves the day file alone and makes ref available only through the receipt log.
 func moveReceiptToDelta(t *testing.T, s *Store, id, ref string) uint64 {
 	t.Helper()
@@ -278,9 +290,11 @@ func TestGatewayAlignerReadsReceiptDeltaAfterCachingDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A later commit appends to the log the ingest above started. Rewriting that log in place with a record of the
+	// same length, as no commit does, keeps its size and inode, and on Linux its mtime within one clock tick.
 	updated := msg.At.Add(8 * time.Second)
-	writeDeltaFixture(t, s.path(KindChat, "lark-gateway", ingestReceiptLog), r.Gen, messageReceiptEntries{
-		IDs: map[string]time.Time{msg.ID: updated}, Lines: r.Lines,
+	appendDeltaFixture(t, s.path(KindChat, "lark-gateway", ingestReceiptLog), r.Gen, messageReceiptEntries{
+		IDs: map[string]time.Time{msg.ID: updated},
 	})
 	e.Align = a.align
 	duplicate := msg
