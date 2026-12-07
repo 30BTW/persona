@@ -35,7 +35,7 @@ const projected: Todo = {
 };
 const fullNotes = "Review the build output\n\nInclude the packaging regression.";
 const detailURL = "/api/v1/todos/task-1";
-const listURL = "/api/v1/todos?closed_limit=50&fields=list";
+const listURL = "/api/v1/todos?closed_limit=20&fields=list";
 const searchURL = "/api/v1/todos?closed_limit=50";
 const machine = { id: "release-computer", name: "Release computer", online: true };
 let row: Todo;
