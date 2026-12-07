@@ -120,9 +120,7 @@ func TestManualTaskRetryAdoptsLateSessionInsteadOfSpawningDuplicateInWorkspace(t
 	s.startAutoRetry = []time.Duration{}
 	s.taskRetry = time.Millisecond
 
-	f.mu.Lock()
-	f.failStart = context.DeadlineExceeded
-	f.mu.Unlock()
+	f.setFailStart(context.DeadlineExceeded)
 
 	todo := planDedicatedWorkspaceTask(t, s, map[string]any{"title": "manual retry workspace guard"})
 	if todo.DoneAt == nil || todo.StartError == "" {
@@ -184,9 +182,7 @@ func TestSupervisorCanInterruptOrphanRuntimeSessionInOwnedTaskWorkspace(t *testi
 	s.startAutoRetry = []time.Duration{}
 	s.taskRetry = time.Millisecond
 
-	f.mu.Lock()
-	f.failStart = context.DeadlineExceeded
-	f.mu.Unlock()
+	f.setFailStart(context.DeadlineExceeded)
 
 	todo := planDedicatedWorkspaceTask(t, s, map[string]any{"title": "interrupt orphan in workspace"})
 	p, idx, err := s.currentPlanAssignment(context.Background(), todo)

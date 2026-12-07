@@ -1374,7 +1374,8 @@ func (s *Service) publish(ctx context.Context) {
 		s.logf("assistant: snapshot: %v", err)
 	}
 	if finishFleet != nil {
-		go finishFleet()
+		s.fleet.followUps.Add(1)
+		go func() { defer s.fleet.followUps.Add(-1); finishFleet() }()
 	}
 	s.directionsSoon() // a leader, its title or its tasks may have changed (directions.go)
 }

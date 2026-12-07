@@ -244,9 +244,7 @@ func TestSupersededWorkspaceOrphanSuppressesTriageCardAndAllowsPostCloseControl(
 		v.Leaders = []string{"conv1"}
 	})
 
-	f.mu.Lock()
-	f.failStart = context.DeadlineExceeded
-	f.mu.Unlock()
+	f.setFailStart(context.DeadlineExceeded)
 
 	todo := planDedicatedWorkspaceTask(t, s, map[string]any{"title": "superseded orphan guard"})
 	p, idx, err := s.currentPlanAssignment(context.Background(), todo)
@@ -388,9 +386,7 @@ func TestManualRetryLauncherSwitchAndSharedWorkspaceCreationIDReconcile(t *testi
 	firstOp := ops[0]
 
 	// Switch launcher from agy -> claude on manual retry; must generate a fresh op_id.
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	f.setFailStart(nil)
 	if _, err := s.retryTaskWith(context.Background(), todo.ID, retryWith{launcher: "claude", by: "conv1"}); err != nil {
 		t.Fatalf("retryTaskWith(claude): %v", err)
 	}

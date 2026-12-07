@@ -91,10 +91,10 @@ func selfPermission(id, session string) proto.Interaction {
 // Match the reported command's executable expansion without private paths or run IDs.
 const unattendedCommand = `timeout 30 journalctl --list-boots; timeout 30 journalctl --user -b -1; O=/opt/tools/orca; [ -x "$O" ] && timeout 30 "$O" automations runs --id example --json | grep status`
 
-// settleOriginsBackfill waits for what the session lists so far started: their SessionsChanged on the fleet's queue and
-// the conversation origins backfill that runs in the background from there. The backfill publishes when it ends, and
-// that publish drops any screen card whose session the list shows as not blocked (syncScreenInteractions). A card
-// raised before it ends, as on one busy CPU, was gone before it could be routed.
+// settleOriginsBackfill waits for what the session lists so far started: their SessionsChanged on the fleet's queue,
+// the conversation origins backfill that runs in the background from there, and every publication's follow-up, which
+// runs in the background too (#25290). A follow-up drops any screen card whose session the list shows as not blocked
+// (syncScreenInteractions); the backfill's, after a card raised on one busy CPU, dropped it before it was routed.
 func settleOriginsBackfill(t *testing.T, s *Service) {
 	t.Helper()
 	waitFleetOrder(t, s)
@@ -103,6 +103,7 @@ func settleOriginsBackfill(t *testing.T, s *Service) {
 		defer s.origins.mu.Unlock()
 		return !s.origins.running
 	})
+	waitFor(t, "the publications' follow-ups", func() bool { return s.fleet.followUps.Load() == 0 })
 }
 
 func unattendedPermissionEnv(t *testing.T, origin string) (*routeEnv, proto.Interaction) {

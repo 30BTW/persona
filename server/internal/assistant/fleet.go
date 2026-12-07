@@ -67,11 +67,9 @@ type fleetBook struct {
 	cardTell sync.Mutex
 	// A card can be withdrawn while it is being told. Reconnect takes both locks to order its
 	// complete inventory with new cards and withdrawals on the same connection.
-	cardEnd sync.Mutex
-	// codexAnnounced: Codex card id -> when it was announced (fleet_ix_codex.go)
-	codexAnnounced map[string]time.Time
-	// codexEnded: Codex card id -> when the node stopped listing it (fleet_ix_codex.go)
-	codexEnded map[string]time.Time
+	cardEnd        sync.Mutex
+	codexAnnounced map[string]time.Time // Codex card id -> when it was announced (fleet_ix_codex.go)
+	codexEnded     map[string]time.Time // Codex card id -> when the node stopped listing it (fleet_ix_codex.go)
 	// An exact occurrence can still be in an in-flight node inventory after its receipt.
 	codexAnswered map[string]time.Time
 	// screenAnswered: screen card id -> when it was answered (fleet_ix_screen.go screenJustAnsweredLocked)
@@ -95,6 +93,7 @@ type fleetBook struct {
 	upgrades                 sync.WaitGroup // active screen-upgrade loops; database-backed fixtures wait during teardown
 	completionRuns           sync.WaitGroup // delayed turn completions already running when a fixture tears down
 	resolvedRuns             sync.WaitGroup // answered cards' hooks still running (interactionResolvedSoon)
+	followUps                atomic.Int32   // publish's fleet follow-ups still running: tests wait for none, nothing else reads it
 	completionTimers         map[*time.Timer]struct{}
 	completionStopped        bool // test teardown only: no new delayed completion after the drain starts
 	// hooked: Persona's hooks run in the session (a hook event came since the manager started).

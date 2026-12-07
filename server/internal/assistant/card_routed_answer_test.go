@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -556,8 +557,13 @@ func TestRoutedRoutineNonPermissionCardOwnerFlipRefused(t *testing.T) {
 				"Daily report", assistantHome, "claude"); err != nil {
 				t.Fatal(err)
 			}
+			settleOriginsBackfill(t, e.s) // the link's publication follows up before the agent blocks on its card
 			// The env's current turn is the patrol round (unattended) at routing time.
 			ix := tc.ix()
+			// Its agent waits on the card, so its row says blocked; a screen card of a working agent is dropped.
+			list, _ := e.d.Sessions("server")
+			list[slices.IndexFunc(list, func(s proto.Session) bool { return s.SessionID == ix.SessionID })].Status = proto.StatusBlocked
+			e.d.setSessions("server", list)
 			done := e.raise(ix)
 			e.noticeWith("lead1", "interaction_id="+ix.ID)
 			if route := routedRoute(t, e, ix.ID); len(route.ladder) == 0 || route.ladder[0] != "lead1" {
