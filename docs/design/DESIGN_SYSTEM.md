@@ -2938,6 +2938,17 @@ background model calls immediately.
 
 Question evidence uses the same Android visual answer preference in chat and Needs You. Text Only shows the plain-text summary. Compact makes the evidence expandable from its summary. Auto draws it inline. Graph steps and table sort order are local display controls. Evidence does not open links, send actions, change the view model, or push pages.
 
+For people answering Assistant questions, the headline should summarize the decision in one or two sentences.
+Use an optional body for drafts or rationale, between the headline and its choices. Keep it secondary to the title
+and make long previews expandable in clients that support the body. The Markdown preview is read-only and can
+show paragraphs, compact headings, emphasis, lists, code, quotes and links with safe destinations. It cannot
+execute embedded cards, HTML or interactive diagrams. Structured evidence uses `context_view`.
+
+The server keeps question bodies out of lock-screen and watch notifications and makes a body-bearing question
+open for an answer. Lark and other text channels can show a bounded plain-text excerpt. An expired question keeps
+its headline as the to-do title and carries an excerpt in its notes. Older clients still show the original headline
+and options. Native and web body rendering follows separately from the server contract.
+
 Manager-created Agent question cards keep their identity and the current form when answer delivery fails. A
 selected or typed answer is resolved only after delivery and its outcome are confirmed; a held or uncertain send
 returns the existing delivery error and informs the supervising conversation. It must not silently replace the card

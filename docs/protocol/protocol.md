@@ -1660,7 +1660,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "kind":"question|plan|permission|screen|elicitation",
  "format":"markdown",       // optional script-ask opt-in: iOS and web draw summary / question text with the reply Markdown renderer; absent keeps literal text
  "created_at":"…","expires_at":"…","tool_name":"AskUserQuestion","tool_use_id":"…",
- "questions":[{"question":"…","header":"…","multi_select":false,
+ "questions":[{"question":"…","body":"…","body_format":"markdown","header":"…","multi_select":false,
                "options":[{"label":"…","description":"…"}]}],   // question
  "plan":"markdown",                                              // plan
  "review_report":"prioritized findings with file/line evidence", // question with tool_name "persona_session_review" (#1808), omitted otherwise
@@ -1703,6 +1703,19 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
 {"cancel":true}                                                             // question with can_cancel:true: discard without an answer
 {"answers":{"…":"…"},"answered_by":"assistant"}                               // answered by the assistant (#1602): question only; App replies don't carry answered_by
 ```
+
+### Question body previews
+
+An Assistant `ask_user` question keeps a short `question` headline and may carry a `body` with supporting text,
+a draft, or a rationale. The decoded body is limited to 16 KiB of valid UTF-8 without NUL characters.
+`body_format` opts that body into Markdown when its trimmed value is `markdown`. Every other string value is
+treated as plain text. The optional fields are independent of the interaction's `format` and `context_view`.
+
+Show the body between the headline and the options. `Resolution.Answers` uses the original `question` text as
+its key, and notifications and expired to-dos use the headline for their question summary. The full body and
+format travel with the saved interaction. Channels and expired to-do notes can show a bounded plain-text excerpt.
+The manager accepts these fields through its own `ask_user` admission path and strips both fields from
+runtime, node, and hub or extension bridge cards.
 
 ### Reviewing a session's work (#1808)
 
@@ -1874,7 +1887,7 @@ A question notification may carry an optional top-level `ask` alongside `interac
 }
 ```
 
-The usual `aps` alert is omitted from this example. `ask` is present only for a `question` card with exactly one question, at least one option, no fields to fill in, not from a Just me turn, whose asker did not say going ahead cannot be undone (an `ask_user` card's `reversible: false`, which a to-do's view marks `open_only`, #10465), and a non-health conversation. The question and ordered option labels are complete; the shortened display text in `aps.alert.body` is never an answer source. `rev` is an opaque 12-character hexadecimal SHA-256 prefix covering the question, option labels and their order, and `multi_select`. Clients echo the received value; they do not calculate it.
+The usual `aps` alert is omitted from this example. `ask` is present only for a `question` card with exactly one question, at least one option, no fields to fill in, no visual evidence or non-blank question body, not from a Just me turn, whose asker did not say going ahead cannot be undone (an `ask_user` card's `reversible: false`, which a to-do's view marks `open_only`, #10465), and a non-health conversation. The question and ordered option labels are complete; the shortened display text in `aps.alert.body` is never an answer source. `rev` is an opaque 12-character hexadecimal SHA-256 prefix covering the question, option labels and their order, and `multi_select`. Clients echo the received value; they do not calculate it.
 
 The hub first shortens the alert text to fit the push limit. If it still cannot fit, it drops the entire `ask`, restores the original alert text and fits that text again. It never truncates `ask.question`, truncates an option label, or removes individual options. Relay pushes seal `ask` with the rest of the payload; the relay receives no plaintext question or labels. The smaller encrypted-payload budget can omit `ask` even when the corresponding direct push would retain it.
 
@@ -1900,7 +1913,7 @@ Errors have `{code,error}`, with human-readable `error` localized in English, Si
 | 400 | `bad_request` | Malformed JSON, a missing revision or missing / conflicting selection fields. Open the card in the App. |
 | 400 | `invalid_choice` | An index is negative, beyond the options, or repeated, or an `options` entry is null. Open the card in the App. |
 | 400 | `single_select` | More than one option was supplied for a single-select card. Ask for one selection. |
-| 400 | `not_choosable` | The current card cannot be answered by notification choices (multiple questions, no options, fields, a Just me turn, an asker who said it cannot be undone, health conversation or another card kind). Open it in the App. |
+| 400 | `not_choosable` | The current card cannot be answered by notification choices (multiple questions, no options, fields, visual evidence, a non-blank question body, a Just me turn, an asker who said it cannot be undone, health conversation or another card kind). Open it in the App. |
 | 403 | `owner_only_card` | An extension's token or a scoped device credential picked an option on a money or in-person question (`reason` `decision_class`); the other owner-only cards are not choosable (`not_choosable` above). The card stays pending; leave it to the owner (`docs/extensions/extensions.md`, "Owner-only cards"). |
 | 409 | `ask_changed` | The revision no longer matches. Open and refresh the card; never apply the old index to new options. |
 | 409 | `not_pending` | The card is absent from the hub's pending cards, or the manager reports it already ended. This includes unknown, answered, withdrawn and expired cards; do not submit another choice. Open the App to inspect the current state. |
@@ -6478,7 +6491,7 @@ Native Linux and macOS independent managers follow the confirmed build when `aut
 A machine's optional `deploy_source` records `hub_package` or `local_build` once the manager has verified
 the binary used for that deployment. See [Node packages](../operations/node-update.md#node-packages).
 
-The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,assistant:{machine_id,machines,standby?},done_delay_ms,persona_view?,html_views?,models?,notify?,locale?,mutes?,legacy_config?,secret_handoff_gate?,archived_apart?,approval_mirrors?,context_view_push?}`:
+The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,assistant:{machine_id,machines,standby?},done_delay_ms,persona_view?,html_views?,models?,notify?,locale?,mutes?,legacy_config?,secret_handoff_gate?,archived_apart?,approval_mirrors?,context_view_push?,question_body_push?}`:
 
 - `name`, `role`: the name and role the hub records for this identity (the hub's record wins; the role reported in hello doesn't count);
 - `legacy_config` (in the handshake's answer to a built-in manager whose hello's `deploy` is not `child`, not in `manager.updated`): the hub's `hub.json` sections the answer carried before `config.own`, raw (`assistant.owner` / `notes` / `machine` / `launcher`, `agents`, `kb`, `ai`, `hook_timeout_minutes`, `inbox.triage_ai` / `judge_ai` / `agent.machine`). The manager takes each over into its `manager.json` once, unless it has it already (`docs/assistant/managers.md` ("Configuration")).
@@ -6486,6 +6499,7 @@ The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,ass
 - `archived_apart: true`: the hub takes a machine's archived rows apart from its list (`fleet.archived`, "Computer events" below). An older hub never sends it, and a manager then tells them inside `fleet.sessions` as before;
 - `approval_mirrors: true`: the hub validates deterministic Assistant approval display copies, normalizes their actions and withdraws them with the authoritative card ("Approval display copies"). An older hub omits it, and the manager sends only authoritative cards;
 - `context_view_push: true` indicates that input notifications with visual evidence open the question for an answer. If absent, the manager uses a reply reminder pointing to the conversation.
+- `question_body_push: true` indicates the same protection for a question with a non-blank body. An older hub may support visual evidence only, so each protection is negotiated separately.
 - The rest is what the hub knows that the manager needs (`assistantwire.Hello`): `machines` are the machines this manager owns (`docs/assistant/managers.md` ("Ownership")), `assistant.machine_id` the hub's default machine (its own machine; failing that, the first one) when this manager owns it, else this manager's first own machine (a local one first; empty with none); a machine the manager stored or its `manager.json` names that isn't among them isn't used; `models.launchers` are its own machines' configured launchers. A machine moved between managers sends both a new answer (`manager.updated`);
   `standby`: this hub is a member of a linked group (scheduled tasks run on the center); `done_delay_ms` is hub.json notify's completion push delay (how long a task's Agent must be stopped to count as stopped), and `notify` `{done_delay_ms?,long_turn_ms?,background_hold_ms?}` are hub.json notify's push timings;
   `persona_view` / `html_views` are always `true` from a current hub, for a manager from before #5509 that still reads them (the card switches it no longer has); a current manager reads neither; `models.launchers` are the launchers hub.json's `machines[].launchers` add for this manager's machines; `locale` is the user's language.

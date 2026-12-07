@@ -617,6 +617,19 @@ column or capability.
 
 See [Decision questions and their evidence](../assistant/assistant-views.md#decision-questions-and-their-evidence) for the display subset and the boundary between `ask_user` and chat cards.
 
+### `ask_user` question bodies
+
+`questions[].body` and `questions[].body_format` are optional fields on the tool input and interaction. They use
+the existing saved interaction payload. The original `question` remains the answer-map key and the short
+headline on notifications and expired to-dos.
+
+| Pair | What happens |
+| --- | --- |
+| Older client, new manager | The client ignores the additive fields and keeps the ordinary headline and options. A new hub removes one-tap options from the notification. Channel cards and expired to-do notes can show a bounded plain-text excerpt. |
+| Older hub, new manager | A hub that decodes and re-encodes question cards may omit the new fields. Without `question_body_push`, a push for the same still-pending, unexpired question becomes the existing conversation reply reminder with no quick-answer options. This also applies after reconnect and when the hub advertises only `context_view_push`. |
+| New client, older manager or legacy question | With the fields absent, the existing question display and answer flow apply. Callers use the new fields when advertised by the current tool catalog. |
+| Older and newer nodes or runtimes, new manager | Only the manager's `ask_user` accepts previews. New nodes and the manager discard them at runtime and node ingress. |
+
 ### UI v15 negotiation
 
 The View schema adds `visible` on sections and components, `label` and `tone` on graph edges, graph `steps`, and
