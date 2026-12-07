@@ -335,7 +335,7 @@ test('CoreContinuityDriver typed helpers, wire_payload path, rejection reporting
     assert.equal(olderAction('c', [], true).event.kind, 'older');
     assert.equal(rangeAction('c', 'f1', [], false).event.kind, 'range');
     assert.deepEqual(toWireBatch({ items: [], history: 'h', fromSeq: 1, toSeq: 2, backlog: true, hasMore: false, moreAfter: true }),
-      { items_json: '[]', history: 'h', from_seq: 1, to_seq: 2, backlog: true, has_more: false, more_after: true });
+      { items_json: '[]', history: 'h', from_seq: 1, to_seq: 2, committed_to_seq: null, backlog: true, has_more: false, more_after: true });
     assert.deepEqual(effectToTranscriptAction({ kind: 'fetch_after', after_seq: 9 }), { kind: 'fetch_after', afterSeq: 9 });
 
     const opsApplied = applyChatPatchOps(

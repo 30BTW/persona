@@ -95,11 +95,14 @@ internal fun rememberChatRowActionPreparation(
         ended = snapshotEnded,
         replaced = snapshotReplaced,
     )
+    val emptyRetryLineId = remember(projection.lines, canRetryEmpty) {
+        emptyRetryLine(projection.lines, canRetryEmpty)
+    }
     val currentSend by rememberUpdatedState(onRetry)
     val actions = rememberChatRowActions(key, repository, replyImages, localImages, photos, retryId, exhausted,
         chrome.onOpenPath, pathPresence, chrome.files, session?.cwd, chrome.onOpenPath,
         { images, index -> currentViewer.value = ViewerRequest(images, index) }, currentItems, menu,
         { currentSend(continueText) }, imageDescription,
-        canRetryEmpty = canRetryEmpty, onRetryEmpty = { currentSend(it) })
+        emptyRetryLineId = emptyRetryLineId, onRetryEmpty = { currentSend(it) })
     return ChatRowActionPreparation(menu, viewer, actions, retryId, exhausted, turnFix)
 }

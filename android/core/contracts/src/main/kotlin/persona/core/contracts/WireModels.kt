@@ -133,6 +133,8 @@ data class ItemsResponse(
     @SerialName("tail_branches") val tailBranches: List<TailBranch> = emptyList(),
     /** True when the hub returned a degraded fallback page instead of an authoritative tail. */
     val fallback: Boolean = false,
+    /** Stable persisted watermark when a live synthetic projection inflated [toSeq] past durable history. */
+    @SerialName("committed_to_seq") val committedToSeq: Int? = null,
 )
 
 /** Response of `GET /api/v1/inbox/{id}/senders` and `GET /api/v1/messaging/{source}/conversations/{id}/senders`. */

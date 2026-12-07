@@ -32,6 +32,14 @@ class ContinuityReducer {
         private set
     var covered: Int = 0
         private set
+    /**
+     * Stable persisted watermark when a live synthetic projection inflated [covered] (`to_seq`) past durable history.
+     * Always strictly less than [covered] when present; null means [covered] itself is committed.
+     */
+    var committedToSeq: Int? = null
+        private set
+    /** Cursor safe for incremental catch-up (`after_seq`) and reconnect (`since_seq`). */
+    val stableCovered: Int get() = committedToSeq?.coerceAtMost(covered) ?: covered
     /** Null means no accepted pagination information, including after a history reset. */
     var hasMore: Boolean? = null
         private set
@@ -53,16 +61,46 @@ class ContinuityReducer {
         }
         this.history = history
         this.covered = covered.coerceAtLeast(0)
+        this.committedToSeq = null
         this.hasMore = hasMore
         this.loadedOnce = loadedOnce
+    }
+
+    private fun updateCommitted(committed: Int?, authoritativeTail: Boolean) {
+        committedToSeq = when {
+            committed != null && committed >= 0 && committed < covered -> committed
+            committed != null -> null
+            authoritativeTail -> null
+            else -> committedToSeq?.takeIf { it < covered }
+        }
+    }
+
+    private fun dropUncommittedTail(committedFloor: Int, upperInclusive: Int?) {
+        val it = byId.entries.iterator()
+        while (it.hasNext()) {
+            val item = it.next().value
+            if (item.seq > committedFloor && (upperInclusive == null || item.seq <= upperInclusive)) {
+                it.remove()
+                ordered = null
+            }
+        }
+        val openedIt = opened.entries.iterator()
+        while (openedIt.hasNext()) {
+            val fold = openedIt.next().value
+            val foldEnd = fold.fold?.throughSeq ?: fold.seq
+            if (foldEnd > committedFloor && (upperInclusive == null || fold.seq <= upperInclusive)) {
+                openedIt.remove()
+            }
+        }
     }
 
     /**
      * Initial backlog: merges adjacent/overlapping pages, replaces distant cache, marks loaded.
      * Reload callers must use [replace] to discard a hole while retaining overtaking pushes.
      */
-    fun latest(items: List<Item>, history: String?, toSeq: Int?, hasMore: Boolean? = null) {
-        apply(items, history, toSeq = toSeq, backlog = true, hasMore = hasMore)
+    fun latest(items: List<Item>, history: String?, toSeq: Int?, hasMore: Boolean? = null, committedToSeq: Int? = null) {
+        applyInner(items, history, toSeq = toSeq, backlog = true, hasMore = hasMore,
+            committedToSeq = committedToSeq, authoritativeTail = true)
     }
 
     /**
@@ -71,8 +109,8 @@ class ContinuityReducer {
      * it cannot bypass the baseline gate, and a legacy capped batch requests reload instead.
      */
     fun push(items: List<Item>, history: String?, fromSeq: Int?, toSeq: Int?, moreAfter: Boolean,
-             backlog: Boolean = false, hasMore: Boolean? = null): PushResult {
-        val gap = apply(items, history, fromSeq, toSeq, backlog, hasMore, moreAfter)
+             backlog: Boolean = false, hasMore: Boolean? = null, committedToSeq: Int? = null): PushResult {
+        val gap = apply(items, history, fromSeq, toSeq, backlog, hasMore, moreAfter, committedToSeq)
         return PushResult(gap == Gap.Reload, gap == Gap.Fill, moreAfter && gap == Gap.Fill)
     }
 
@@ -81,12 +119,26 @@ class ContinuityReducer {
      * False means reload. New callers should use [apply] to retain the full gap decision and
      * pass the response's actual fromSeq, including null for legacy hubs.
      */
-    fun newer(items: List<Item>, history: String?, toSeq: Int?, fromSeq: Int? = covered,
-              moreAfter: Boolean = false): Boolean =
-        apply(items, history, fromSeq, toSeq, moreAfter = moreAfter) != Gap.Reload
+    fun newer(items: List<Item>, history: String?, toSeq: Int?, fromSeq: Int? = stableCovered,
+              moreAfter: Boolean = false, committedToSeq: Int? = null): Boolean =
+        apply(items, history, fromSeq, toSeq, moreAfter = moreAfter, committedToSeq = committedToSeq) != Gap.Reload
 
     fun apply(items: List<Item>, history: String? = null, fromSeq: Int? = null, toSeq: Int? = null,
-              backlog: Boolean = false, hasMore: Boolean? = null, moreAfter: Boolean = false): Gap {
+              backlog: Boolean = false, hasMore: Boolean? = null, moreAfter: Boolean = false,
+              committedToSeq: Int? = null): Gap =
+        applyInner(items, history, fromSeq, toSeq, backlog, hasMore, moreAfter, committedToSeq, authoritativeTail = false)
+
+    private fun applyInner(
+        items: List<Item>,
+        history: String? = null,
+        fromSeq: Int? = null,
+        toSeq: Int? = null,
+        backlog: Boolean = false,
+        hasMore: Boolean? = null,
+        moreAfter: Boolean = false,
+        committedToSeq: Int? = null,
+        authoritativeTail: Boolean = false,
+    ): Gap {
         if (history != null && this.history != null && history != this.history) {
             restore(emptyList(), history, 0)
             if (fromSeq != null && fromSeq > 0) return Gap.Reload
@@ -95,22 +147,48 @@ class ContinuityReducer {
         if (toSeq == null) {
             merge(items, backlog, hasMore)
             covered = maxOf(covered, byId.values.maxOfOrNull { it.seq } ?: 0)
+            updateCommitted(committedToSeq, authoritativeTail)
             return if (moreAfter) Gap.Reload else Gap.None
         }
         if (fromSeq != null) {
+            // Incremental read anchored at or before an uncommitted synthetic watermark whose complete answer
+            // ends below the inflated covered means the live tail shrank on persistence: reload cleanly.
+            val prevCommitted = this.committedToSeq
+            if (prevCommitted != null && fromSeq <= prevCommitted && !moreAfter && toSeq < covered) {
+                return Gap.Reload
+            }
             merge(items, backlog, hasMore)
             if (covered == 0 && fromSeq > 0) return if (loadedOnce) Gap.Reload else Gap.None
             if (fromSeq > covered) return Gap.Fill
             covered = maxOf(covered, toSeq)
+            updateCommitted(committedToSeq, authoritativeTail)
             return if (moreAfter) Gap.Fill else Gap.None
         }
         if (covered > 0 && items.firstOrNull()?.seq?.let { it.toLong() > covered.toLong() + 1 } == true) {
-            replace(items, history, toSeq, hasMore ?: true)
+            replace(items, history, toSeq, hasMore ?: true, committedToSeq)
             if (backlog) loadedOnce = true
+            return Gap.None
+        }
+        val prevCommitted = this.committedToSeq
+        if (authoritativeTail && prevCommitted != null) {
+            val disjoint = toSeq < prevCommitted || items.firstOrNull()?.seq?.let { it.toLong() > prevCommitted.toLong() + 1 } == true
+            if (disjoint) {
+                replace(items, history, toSeq, hasMore ?: true, committedToSeq)
+                if (backlog) loadedOnce = true
+                return Gap.None
+            }
+            val shrank = toSeq < covered
+            if (items.isNotEmpty() || toSeq <= prevCommitted) {
+                dropUncommittedTail(prevCommitted, if (shrank) null else toSeq)
+            }
+            merge(items, backlog, hasMore)
+            covered = if (shrank) toSeq else maxOf(covered, toSeq)
+            updateCommitted(committedToSeq, authoritativeTail = true)
             return Gap.None
         }
         merge(items, backlog, hasMore)
         covered = maxOf(covered, toSeq)
+        updateCommitted(committedToSeq, authoritativeTail)
         return Gap.None
     }
 
@@ -118,8 +196,10 @@ class ContinuityReducer {
      * Reload completion keeps same-history pushes strictly past toSeq, but does not claim
      * coverage through them. Unlike [latest], this does not change [loadedOnce].
      */
-    fun replace(items: List<Item>, history: String?, toSeq: Int?, hasMore: Boolean) {
-        val keep = if (history == null || history == this.history)
+    fun replace(items: List<Item>, history: String?, toSeq: Int?, hasMore: Boolean, committedToSeq: Int? = null) {
+        val sameHistory = history == null || history == this.history
+        val syntheticShrank = this.committedToSeq != null && toSeq != null && toSeq < covered
+        val keep = if (sameHistory && !syntheticShrank)
             byId.values.filter { toSeq != null && it.seq > toSeq } else emptyList()
         byId.clear()
         opened.clear()
@@ -129,6 +209,7 @@ class ContinuityReducer {
         merge(items)
         merge(keep)
         covered = toSeq ?: (byId.values.maxOfOrNull { it.seq } ?: 0)
+        updateCommitted(committedToSeq, authoritativeTail = true)
     }
 
     /** Older pages set pagination directly without changing history, coverage or loadedOnce. */

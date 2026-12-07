@@ -207,6 +207,7 @@ internal fun mergedChats(stacks: GroupStacks, storage: ChatLocalStorage): ChatRe
             }
         override suspend fun loadOlder(session: SessionKey) = stacks.use(session) { it.repositories.chats.loadOlder(it.names.raw(session)) }
         override suspend fun retryLatest(session: SessionKey) = stacks.use(session) { it.repositories.chats.retryLatest(it.names.raw(session)) }
+        override suspend fun confirmLatest(session: SessionKey) = stacks.use(session) { it.repositories.chats.confirmLatest(it.names.raw(session)) }
         override suspend fun earlierEnginePage(session: SessionKey, beforeSeq: Int?) =
             stacks.use(session) { it.repositories.chats.earlierEnginePage(it.names.raw(session), beforeSeq) }
         override suspend fun modeChanges(session: SessionKey): List<ModeChange> =

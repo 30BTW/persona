@@ -96,6 +96,7 @@ export function toWireBatch(batch: TranscriptBatch, backlogOverride?: boolean): 
     history: batch.history ?? null,
     from_seq: batch.fromSeq !== undefined ? batch.fromSeq : null,
     to_seq: batch.toSeq !== undefined ? batch.toSeq : null,
+    committed_to_seq: null,
     backlog: backlogOverride !== undefined ? backlogOverride : batch.backlog === true,
     has_more: batch.hasMore !== undefined ? batch.hasMore : null,
     more_after: batch.moreAfter === true
@@ -155,13 +156,15 @@ export function reloadedAction(
   items: readonly TranscriptItem[],
   history: string | null,
   toSeq: number | null,
-  hasMore: boolean
+  hasMore: boolean,
+  committedToSeq: number | null = null
 ): Action {
   return chatEventAction(chat, {
     kind: 'reloaded',
     items_json: JSON.stringify(items || []),
     history,
     to_seq: toSeq,
+    committed_to_seq: committedToSeq,
     has_more: hasMore
   });
 }

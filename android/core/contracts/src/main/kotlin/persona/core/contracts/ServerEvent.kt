@@ -109,6 +109,8 @@ data class ItemsEvent(
     @SerialName("tail_branches") val tailBranches: List<TailBranch>? = null,
     /** True when the hub pushed a degraded fallback snapshot rather than an authoritative page. */
     val fallback: Boolean = false,
+    /** Stable persisted watermark when a live synthetic projection inflated [toSeq] past durable history. */
+    @SerialName("committed_to_seq") val committedToSeq: Int? = null,
 ) : ServerEvent
 
 @KeepGeneratedSerializer

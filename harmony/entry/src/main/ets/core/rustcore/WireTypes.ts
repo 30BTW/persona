@@ -13,7 +13,7 @@ export type ChatEvent =
   | { readonly kind: "latest"; readonly batch: WireBatch }
   | { readonly kind: "pushed"; readonly batch: WireBatch }
   | { readonly kind: "after"; readonly batch: WireBatch }
-  | { readonly kind: "reloaded"; readonly items_json: string; readonly history: string | null; readonly to_seq: number | null; readonly has_more: boolean }
+  | { readonly kind: "reloaded"; readonly items_json: string; readonly history: string | null; readonly to_seq: number | null; readonly committed_to_seq: number | null; readonly has_more: boolean }
   | { readonly kind: "older"; readonly items_json: string; readonly has_more: boolean }
   | { readonly kind: "range"; readonly fold_id: string | null; readonly items_json: string; readonly more: boolean }
   | { readonly kind: "reconnected" }
@@ -74,6 +74,7 @@ export interface WireBatch {
   readonly history: string | null;
   readonly from_seq: number | null;
   readonly to_seq: number | null;
+  readonly committed_to_seq: number | null;
   readonly backlog: boolean;
   readonly has_more: boolean | null;
   readonly more_after: boolean;

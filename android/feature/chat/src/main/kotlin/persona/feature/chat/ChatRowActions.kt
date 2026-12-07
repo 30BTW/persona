@@ -49,6 +49,8 @@ internal class ChatRowActions(
     val localImages: LocalMarkdownImages? = null,
     /** Resends an unanswered user turn from [ChatLine.EmptyResponse]; null while retrying is suppressed. */
     val onRetryEmpty: ((String) -> Unit)? = null,
+    /** The one trailing [ChatLine.EmptyResponse] allowed to offer Retry (see [emptyRetryLine]); null: none does. */
+    val emptyRetryLineId: String? = null,
 ) {
     /** Opens the viewer on the conversation's pictures at [item]; a picture not among them opens alone. */
     fun openPicture(item: Item) {

@@ -21,7 +21,7 @@ interface ContinuityAdapter {
     data class Batch(
         val items: List<Item>, val history: String? = null, val fromSeq: Int? = null,
         val toSeq: Int? = null, val backlog: Boolean = false, val hasMore: Boolean? = null,
-        val moreAfter: Boolean = false,
+        val moreAfter: Boolean = false, val committedToSeq: Int? = null,
     )
 
     sealed interface Input {
@@ -29,7 +29,13 @@ interface ContinuityAdapter {
         data class Push(val batch: Batch) : Input
         data class Latest(val batch: Batch) : Input
         data class After(val batch: Batch) : Input
-        data class Reload(val items: List<Item>, val history: String?, val toSeq: Int?, val hasMore: Boolean) : Input
+        data class Reload(
+            val items: List<Item>,
+            val history: String?,
+            val toSeq: Int?,
+            val hasMore: Boolean,
+            val committedToSeq: Int? = null,
+        ) : Input
         data class Older(val items: List<Item>, val hasMore: Boolean) : Input
         data class OpenFold(val id: String) : Input
         data class Range(val items: List<Item>, val more: Boolean = false, val foldId: String? = null) : Input
@@ -99,22 +105,22 @@ class KotlinContinuityAdapter(private val chat: String) : ContinuityAdapter {
             }
             is ContinuityAdapter.Input.Push -> {
                 val b = input.batch
-                gap = reducer.apply(b.items, b.history, b.fromSeq, b.toSeq, b.backlog, b.hasMore, b.moreAfter)
+                gap = reducer.apply(b.items, b.history, b.fromSeq, b.toSeq, b.backlog, b.hasMore, b.moreAfter, b.committedToSeq)
                 sync.settle(gap)
             }
             is ContinuityAdapter.Input.Latest -> {
                 val b = input.batch
-                reducer.latest(b.items, b.history, b.toSeq, b.hasMore)
+                reducer.latest(b.items, b.history, b.toSeq, b.hasMore, b.committedToSeq)
                 emptyList()
             }
             is ContinuityAdapter.Input.After -> {
                 val b = input.batch
-                val result = sync.after(b.items, b.history, b.fromSeq, b.toSeq, b.moreAfter)
+                val result = sync.after(b.items, b.history, b.fromSeq, b.toSeq, b.moreAfter, b.committedToSeq)
                 gap = result.gap
                 result.actions
             }
             is ContinuityAdapter.Input.Reload -> {
-                sync.reload(input.items, input.history, input.toSeq, input.hasMore)
+                sync.reload(input.items, input.history, input.toSeq, input.hasMore, input.committedToSeq)
                 emptyList()
             }
             is ContinuityAdapter.Input.Older -> { sync.older(input.items, input.hasMore); emptyList() }
