@@ -34,7 +34,8 @@ func (s *downTokenStore) PairTokenByHash(context.Context, string) (*db.PairToken
 }
 
 // A database outage is not a revoked credential (#3217): the app gets a retryable 503, nothing is counted against its
-// address, and the same token works once the database answers again. A token the database does not know is still 401.
+// address, and the same token works once the database answers again. A token the database does not know is still 401
+// and counted.
 func TestTokenStoreOutageIsNotRevocation(t *testing.T) {
 	h := newTestHub(t)
 	s := &downTokenStore{tokenStore: &tokenStore{rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}}
@@ -80,8 +81,11 @@ func TestTokenStoreOutageIsNotRevocation(t *testing.T) {
 	s.down.Store(true)
 	request("jd_phone", 503, codeTokenStoreUnavailable)
 
-	// A token the database answers for as unknown is refused and counted as before.
+	// A token the database answers for as unknown is refused and counted as before: with the one failure counted, the
+	// next failing credential from that address is refused 429. Failure blocks apply only once credentials fail
+	// (#25557), so the device's valid token from the same address still works.
 	s.down.Store(false)
 	request("jd_unknown", 401, "")
-	request("jd_phone", 429, "rate_limited")
+	request("jd_unknown", 429, "rate_limited")
+	request("jd_phone", 200, "")
 }

@@ -198,11 +198,23 @@ func (h *Hub) authFailed(r *http.Request, extension bool) int {
 	return count
 }
 
+// authFailure is what every failed credential from the internet goes through, once the credential has been checked
+// (#25557): a blocked source or proxy is refused 429 (refused true, the response written); otherwise the failure is
+// counted and failures is the source's count for the caller's refusal. Requests that are not public, and those a mesh
+// member forwarded (it counts them itself, peer_http.go memberForward), are neither refused nor counted here.
+func (h *Hub) authFailure(w http.ResponseWriter, r *http.Request, extension bool) (failures int, refused bool) {
+	if _, forwarded := forwardedOf(r); forwarded || h.sourceOf(r) != sourcePublic {
+		return 0, false
+	}
+	if h.authRateLimited(w, r, extension) {
+		return 0, true
+	}
+	return h.authFailed(r, extension), false
+}
+
 func (h *Hub) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		public := h.sourceOf(r) == sourcePublic
-		_, forwarded := forwardedOf(r)
-		limited := public && !forwarded
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if tok == "" {
 			tok = r.URL.Query().Get("token")
@@ -259,12 +271,9 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 			return
 		}
 		if !ok {
-			failures := 0
-			if limited {
-				if h.authRateLimited(w, r, ext) {
-					return
-				}
-				failures = h.authFailed(r, ext)
+			failures, refused := h.authFailure(w, r, ext)
+			if refused {
+				return
 			}
 			if ext && sure { // nobody's: a manager's relay holds its extensions' requests till its next bus connection
 				if h.proofNamesAnAwayManager(r.Context(), proof) {
@@ -302,12 +311,9 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 					h.securityError(w, r, http.StatusTooManyRequests, codeProofBusy, 0)
 					return
 				default:
-					failures := 0
-					if limited {
-						if h.authRateLimited(w, r, ext) {
-							return
-						}
-						failures = h.authFailed(r, ext)
+					failures, refused := h.authFailure(w, r, ext)
+					if refused {
+						return
 					}
 					h.securityError(w, r, http.StatusForbidden, "extension_token_local_only", failures)
 					return

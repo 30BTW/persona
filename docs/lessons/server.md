@@ -3593,3 +3593,14 @@ the resident node would not have helped: it can start hours later. And a Redeplo
 That record of a success then kept automatic updates away from the machine: `updateOnConnect` skipped any record
 for the hub's build, a succeeded one too, so the machine waited for a person. A record says what an update did,
 not what the machine runs now; since #24544 a succeeded build the machine no longer answers on is sent once more.
+
+## A block checked after authentication must reach every failed credential (#25632)
+
+#25557 moved the source's failure block from before authentication into the auth middleware's failure branches, so a
+valid credential works from a blocked source. A pairing code already traded is still a valid credential for its
+two-minute grace, so it passes the middleware; trading it again fails only in `POST /api/v1/auth/tokens`, which counted
+the failure but never checked the block. A blocked source then got 401 forever, never 429, and ran a redemption
+transaction per attempt. Every failed credential now goes through one function (`authFailure`, `server/internal/hub/http.go`):
+the block once the credential has failed, then the source's count and the proxy's total. A code the lookup saw as
+traded fails without the transaction. When a limiter check moves, search for every caller of the limiter
+(`failures.fail(`), not only the middleware, and test a credential the middleware accepts but the handler refuses.

@@ -585,15 +585,92 @@ func TestPairGraceDoesNotExtendExpiry(t *testing.T) {
 	}
 }
 
+// redeemCountingStore counts the redemption transactions the hub starts.
+type redeemCountingStore struct {
+	*pairStore
+	redeems int
+}
+
+func (s *redeemCountingStore) RedeemPairToken(ctx context.Context, hash string, device db.DeviceToken, tokenHash string) (bool, error) {
+	s.mu.Lock()
+	s.redeems++
+	s.mu.Unlock()
+	return s.pairStore.RedeemPairToken(ctx, hash, device, tokenHash)
+}
+
+func (s *redeemCountingStore) redeemed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.redeems
+}
+
+// A pairing code traded again is a failed credential: counted against the source, refused 429 once the source is
+// blocked (failure blocks apply after the credential is checked, #25557), and never another redemption transaction.
 func TestPairRepeatedRedemptionIsRateLimited(t *testing.T) {
 	h := newTestHub(t)
-	h.store = newPairStore()
+	s := &redeemCountingStore{pairStore: newPairStore()}
+	h.store = s
 	h.cfg.Security.AuthFailures = 1
 	p := newPairCode(t, h)
 	mux := h.routes()
 	requireCode(t, securityRequest(mux, "POST", "/api/v1/auth/tokens", p.Token, `{}`, "198.51.100.1:1", true), 200, "")
 	requireCode(t, securityRequest(mux, "POST", "/api/v1/auth/tokens", p.Token, `{}`, "198.51.100.1:1", true), 401, "")
-	requireCode(t, securityRequest(mux, "POST", "/api/v1/auth/tokens", p.Token, `{}`, "198.51.100.1:1", true), 429, "rate_limited")
+	for range 3 {
+		requireCode(t, securityRequest(mux, "POST", "/api/v1/auth/tokens", p.Token, `{}`, "198.51.100.1:1", true), 429, "rate_limited")
+	}
+	if n := s.redeemed(); n != 1 {
+		t.Fatalf("redemption transactions: %d, want only the one that traded the code", n)
+	}
+	// Another address is not blocked: its replay is an ordinary 401, still without a transaction.
+	requireCode(t, securityRequest(mux, "POST", "/api/v1/auth/tokens", p.Token, `{}`, "198.51.100.2:1", true), 401, "")
+	if n := s.redeemed(); n != 1 {
+		t.Fatalf("redemption transactions after another address's replay: %d", n)
+	}
+}
+
+// Through an HTTP proxy on this machine (loopback with X-Forwarded-For) a replayed pairing code counts against the
+// source #25557 keys on (the proxy and the rightmost address), and against the proxy's total; a forged address to
+// its left does not reset the block, and a blocked source starts no redemption transaction.
+func TestPairRedemptionThroughAProxyIsRateLimited(t *testing.T) {
+	h := newTestHub(t)
+	s := &redeemCountingStore{pairStore: newPairStore()}
+	h.store = s
+	h.cfg.Security.AuthFailures = 1
+	p := newPairCode(t, h)
+	mux := h.routes()
+	viaProxy := func(xff string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/v1/auth/tokens", strings.NewReader(`{}`))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("Authorization", "Bearer "+p.Token)
+		r.Header.Set("X-Forwarded-For", xff)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	failures := func(l *authLimiter, key string) int {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.buckets[key].failures
+	}
+	requireCode(t, viaProxy("198.51.100.24, 203.0.113.9"), 200, "")
+	requireCode(t, viaProxy("203.0.113.9"), 401, "")
+	if n := failures(&h.devtok.failures, "127.0.0.1|203.0.113.9"); n != 1 {
+		t.Fatalf("the proxied source's failures: %d, want 1", n)
+	}
+	w := viaProxy("198.51.100.25, 203.0.113.9")
+	requireCode(t, w, 429, "rate_limited")
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+	// Another client behind the same proxy has its own budget; the proxy's total counts both clients' failures.
+	requireCode(t, viaProxy("203.0.113.10"), 401, "")
+	if n := failures(&h.devtok.proxyFailures, "127.0.0.1"); n != 2 {
+		t.Fatalf("the proxy's total: %d failures, want 2", n)
+	}
+	if n := s.redeemed(); n != 1 {
+		t.Fatalf("redemption transactions: %d, want only the one that traded the code", n)
+	}
 }
 
 // Exercise the real migration and transaction through the HTTP flow, using only the lane's test database.
