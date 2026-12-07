@@ -14,7 +14,7 @@ and nothing else (`server/internal/assistant/ownerwords`, wired in `server/inter
 
 | Writer | When | The rule it reuses | Channel, source |
 | --- | --- | --- | --- |
-| A user line of a Persona conversation | when the chat search index reads it (`searchRead`, within seconds of the line for a working conversation), right after the index stores the page and under the same write fence | `chatsearch.IndexText`: not another session's (`From`), not a message Persona wrote for the model (`prompts.ParseInjected`), not one it delivered for someone else (`prompts.ItemSource`, `prompts.DeliveredSource`; #22046, #22100); then `source.NotOwnerWords` (`ownerwords/source`), which the weekly review's `OwnerWords` and `owner_messages` use too: no command, nothing injected | `persona`, `owner_app` |
+| A user line of a Persona conversation | when the chat search index reads it (`searchRead`, within seconds of the line for a working conversation), right after the index stores the page and under the same write fence | `chatsearch.IndexText`: not another session's (`From`), not a message Persona wrote for the model (`prompts.ParseInjected`), not one it delivered for someone else (`prompts.ItemSource`, `prompts.DeliveredSource`; #22046, #22100); then `source.NotOwnerWords` (`ownerwords/source`), which the weekly review's `OwnerWords` and `owner_messages` use too: no command, nothing injected; and nothing from a conversation an extension opened (`source.ExtensionOpened`: origin `extension` or `lark_agent`, or any `opened_by`, read from the origins book, `db.ConversationOrigins`, once a page has a line to keep, #24949), whose user lines are the extension's prompt and relays, not the owner's | `persona`, `owner_app` |
 | A message the owner's app sent an Agent | when the hub reports it (`session.user_spoke`), before it is delivered | `noteOwnerAgentInput` with `source.OwnerInput` (#22076): the app's own message route from one of the owner's paired devices (`OwnerInputApp`), no command, nothing carrying someone else's provenance | `persona`, `owner_app` |
 
 Lines left out:
@@ -209,7 +209,8 @@ personad assistant owner-utterances backfill --since 2026-11-20T00:00:00Z --unti
 
 (`persona-manager assistant owner-utterances …` runs the same code.) It reads the built-in manager's database as the
 other `assistant` commands do and fills the queue for the window from what the manager already stores: the chat search
-index's user lines (`assistant_search_items`, through `source.NotOwnerWords`) and the owner-input record
+index's user lines (`assistant_search_items`, through `source.NotOwnerWords`, none from a conversation an extension
+opened: `db.ConversationOrigins`, #24949) and the owner-input record
 (`session_work_events` of kind `owner_input`, `source.OwnerInputEvent`). Every line goes through the same masking and core checks as at arrival,
 and its evidence says `backfill`. Lines the stores never had are not found: a conversation the index has not read, an
 app send from before #22076. The index keeps no client message id or conversation title, so a backfilled
