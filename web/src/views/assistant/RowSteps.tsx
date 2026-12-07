@@ -6,7 +6,7 @@ import type { OverviewStep, RowSteps } from "../../lib/assistant-overview";
 import { openTask } from "../../lib/handoff";
 import { stateName } from "../../lib/state-labels";
 import type { PlanStep } from "../../lib/types";
-import { Button, cx } from "../../ui/atoms";
+import { Button, cx, Pill } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 
@@ -40,9 +40,7 @@ function StepRow({ step }: { step: OverviewStep }) {
         )}
       </button>
       {step.state === "queued" && (
-        <span data-overview-step-queued className="shrink-0 rounded-full bg-field px-1.5 py-0.5 text-submeta font-medium text-ink-2">
-          {stateName("queued")}
-        </span>
+        <Pill data-overview-step-queued="">{stateName("queued")}</Pill>
       )}
     </div>
   );
@@ -99,12 +97,7 @@ function PlanStepRow({ step, index }: { step: PlanStep; index: number }) {
         {step.text}
       </span>
       {(step.status === "skipped" || step.status === "failed") && (
-        <span
-          data-overview-plan-step-badge={step.status}
-          className={cx("shrink-0 rounded-full bg-field px-1.5 py-0.5 text-submeta font-medium", step.status === "failed" ? "text-red" : "text-ink-3")}
-        >
-          {statusLabel}
-        </span>
+        <Pill data-overview-plan-step-badge={step.status} tone={step.status === "failed" ? "red" : undefined}>{statusLabel}</Pill>
       )}
     </div>
   );

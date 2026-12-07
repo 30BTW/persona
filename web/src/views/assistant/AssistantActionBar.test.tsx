@@ -888,7 +888,7 @@ describe("Assistant Needs you / In progress trays", () => {
       expect(remove.tagName).toBe("BUTTON");
       expect(remove.getAttribute("aria-label")).toBe(t("assistant-finishedtaskrows.remove", { title: "Rename the settings tab" }));
       // revealed on hover or keyboard focus, always where there is no hover
-      expect(remove.className).toContain("group-hover/finished:opacity-100");
+      expect(remove.className).toContain("group-hover/row-end:opacity-100");
       expect(remove.className).toContain("focus-visible:opacity-100");
       expect(remove.className).toContain("[@media(hover:none)]:opacity-100");
       remove.focus();
