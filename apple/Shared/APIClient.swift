@@ -1957,6 +1957,11 @@ nonisolated struct APIClient: Sendable {
         /// value in effect. Off (the default) means the built-in background supervisor follows up the tasks no leader
         /// supervises; nil from a hub without the background supervisor, which hides the switch.
         var mainSupervisesOwnTasks: Bool?
+        /// Opt-in routine supervision digest and its minute windows (#24025); nil from an older hub.
+        var supervisionDigestEnabled: Bool?
+        var supervisionBatchMinutes: Int?
+        var supervisionTodoIntervalMinutes: Int?
+        var supervisionDedupWindowMinutes: Int?
         /// Suggest the next message after replies in open chats (#4696). Off by default; nil from a hub without the
         /// setting, which hides the switch.
         var nextSuggestions: Bool?
@@ -2032,6 +2037,8 @@ nonisolated struct APIClient: Sendable {
             case conversationOrder = "conversation_order"
             case meetingAttendanceDefault = "meeting_attendance_default", timezonePicked = "timezone_picked"
             case mainSupervisesOwnTasks = "main_supervises_own_tasks", backgroundSupervisor = "background_supervisor"
+            case supervisionDigestEnabled = "supervision_digest_enabled", supervisionBatchMinutes = "supervision_batch_minutes"
+            case supervisionTodoIntervalMinutes = "supervision_todo_interval_minutes", supervisionDedupWindowMinutes = "supervision_dedup_window_minutes"
             case meetingTranscriptionDefault = "meeting_transcription_default", meetingGlossary = "meeting_glossary"
             case meetingTranscriptionExtension = "meeting_transcription_extension"
             case meetingTranscriptionReady = "meeting_transcription_ready"
@@ -2187,6 +2194,11 @@ nonisolated struct APIClient: Sendable {
         var conversationOrder: [String]?
         var meetingAttendanceDefault: String?
         var mainSupervisesOwnTasks: Bool?
+        /// Routine supervision digest switch and minute windows (#24025); nil leaves each unchanged.
+        var supervisionDigestEnabled: Bool?
+        var supervisionBatchMinutes: Int?
+        var supervisionTodoIntervalMinutes: Int?
+        var supervisionDedupWindowMinutes: Int?
         /// Hub transcription's settings (phase 5); `[]` clears the glossary. `meeting_transcription_ready` is read-only.
         var meetingTranscriptionDefault: String?
         var meetingGlossary: [String]?
@@ -2227,6 +2239,8 @@ nonisolated struct APIClient: Sendable {
             case machineID = "machine_id", mainTasksQuiet = "main_tasks_quiet", meetingAttendanceDefault = "meeting_attendance_default"
             case foldRoutineRelayReplies = "fold_routine_relay_replies"
             case mainBackgroundFolded = "main_background_folded", mainSupervisesOwnTasks = "main_supervises_own_tasks"
+            case supervisionDigestEnabled = "supervision_digest_enabled", supervisionBatchMinutes = "supervision_batch_minutes"
+            case supervisionTodoIntervalMinutes = "supervision_todo_interval_minutes", supervisionDedupWindowMinutes = "supervision_dedup_window_minutes"
             case recentTaskChats = "recent_task_chats", conversationOrder = "conversation_order"
             case meetingTranscriptionDefault = "meeting_transcription_default", meetingGlossary = "meeting_glossary"
             case meetingTranscriptionExtension = "meeting_transcription_extension"

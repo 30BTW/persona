@@ -424,6 +424,13 @@ type Settings struct {
 	// SupervisionBatchMinutes independently batches routine supervision per final recipient, anchored at its first
 	// routine signal. Nil or 0 preserves the legacy shared gather and spacing. Immediate signals bypass the batch.
 	SupervisionBatchMinutes *int `json:"supervision_batch_minutes,omitempty"`
+	// SupervisionDigestEnabled opts into the unified routine digest: configurable per-to-do spacing and semantic
+	// dedup, with fail-open model urgency screening. Nil preserves the older manager-configured batch behavior.
+	SupervisionDigestEnabled *bool `json:"supervision_digest_enabled,omitempty"`
+	// SupervisionTodoIntervalMinutes is the least time between routine wakes for one to-do while the digest is on.
+	SupervisionTodoIntervalMinutes *int `json:"supervision_todo_interval_minutes,omitempty"`
+	// SupervisionDedupWindowMinutes bounds elapsed-time semantic fingerprint suppression while the digest is on.
+	SupervisionDedupWindowMinutes *int `json:"supervision_dedup_window_minutes,omitempty"`
 	// QuestionTimeoutMinutes: an Agent's question that is none of the owner's six decisions and stays unanswered this
 	// long is answered with "go on with your best judgment and state your assumption" (ask_timeout.go). Nil or 0 is
 	// off (the default): such a question waits as before.
@@ -1312,6 +1319,10 @@ type assistantView struct {
 	// the tasks no leader supervises.
 	MainSupervisesOwnTasks  bool `json:"main_supervises_own_tasks"`
 	SupervisionBatchMinutes int  `json:"supervision_batch_minutes"`
+	// SupervisionDigestEnabled is the new routine-digest switch; false also covers a hub that has not opted in.
+	SupervisionDigestEnabled       bool `json:"supervision_digest_enabled"`
+	SupervisionTodoIntervalMinutes int  `json:"supervision_todo_interval_minutes"`
+	SupervisionDedupWindowMinutes  int  `json:"supervision_dedup_window_minutes"`
 	// QuestionTimeoutMinutes is in effect: 0 when off.
 	QuestionTimeoutMinutes int `json:"question_timeout_minutes"`
 	// AutoSupervisionMessages is in effect (true unless the mode is off), for clients that know only the switch.
@@ -1356,6 +1367,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	effectiveRules, _ := workspacenaming.Effective(v.WorkspaceRules, workspacenaming.Rules{})
 	_, machineHandoffs := s.store().(machineHandoffStore)
 	rotation := idleAutoRotateOf(v)
+	policy := supervisionDigestPolicyOf(v)
 	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), Settings: v, Manager: s.managerIdentity(), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(),
 		TodoReadMetadata:     todoReadMetadataOf(v),
 		ApprovalPlainExplain: v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
@@ -1406,33 +1418,36 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,
 		DeliveryGate:                    deliveryGateOf(v),
 		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(s.idleCloseAfter(ctx) / time.Hour),
-		ArchiveClosedDays:            int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
-		ReviewSamplePercent:          s.reviewSamplePercent(ctx),
-		InterjectBackground:          v.InterjectBackground != nil && *v.InterjectBackground,
-		ClaudeInteractive:            v.ClaudeInteractive != nil && *v.ClaudeInteractive,
-		OwnerReplyApproval:           ownerReplyApprovalOn(v),
-		PersistentOwnerActionCards:   persistentOwnerActionCardsOn(v),
-		OwnerApprovalPhrases:         ownerApprovalPhrasesForView(v),
-		AgentTasks:                   v.AgentTasks != nil && *v.AgentTasks,
-		TaskLessons:                  v.TaskLessons != nil && *v.TaskLessons,
-		MemoryDreaming:               s.memoryDreamingOn(ctx, v),
-		CloseEndedTerminals:          v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,
-		AgentCardsToOwner:            agentCardsToOwnerOf(v),
-		AgentCardSupervision:         agentCardSupervisionOf(v),
-		AgentAutoNaming:              quietOn(v.AgentAutoNaming),
-		AgentAutoNamingMax:           agentNamingLimit(v),
-		AgentAutoNamingIntervalHours: agentNamingInterval(v),
-		InboxSignals:                 v.InboxSignals != nil && *v.InboxSignals,
-		InboxTodoForward:             v.InboxTodoForward != nil && *v.InboxTodoForward,
-		PREventsRouteToAgent:         v.PREventsRouteToAgent != nil && *v.PREventsRouteToAgent,
-		MainSupervisesOwnTasks:       !s.backgroundOn(v),
-		SupervisionBatchMinutes:      supervisionBatchMinutesOf(v),
-		QuestionTimeoutMinutes:       questionTimeoutMinutesOf(v),
-		AutoSupervisionMessages:      autoSupervisionOf(v),
-		AutoSupervisionMode:          supervisionModeOf(v),
-		SupervisionTriage:            v.supervisionTriageOn(),
-		PromptContextDedup:           v.promptContextDedupOn(),
-		NextSuggestions:              v.NextSuggestions != nil && *v.NextSuggestions}
+		ArchiveClosedDays:              int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
+		ReviewSamplePercent:            s.reviewSamplePercent(ctx),
+		InterjectBackground:            v.InterjectBackground != nil && *v.InterjectBackground,
+		ClaudeInteractive:              v.ClaudeInteractive != nil && *v.ClaudeInteractive,
+		OwnerReplyApproval:             ownerReplyApprovalOn(v),
+		PersistentOwnerActionCards:     persistentOwnerActionCardsOn(v),
+		OwnerApprovalPhrases:           ownerApprovalPhrasesForView(v),
+		AgentTasks:                     v.AgentTasks != nil && *v.AgentTasks,
+		TaskLessons:                    v.TaskLessons != nil && *v.TaskLessons,
+		MemoryDreaming:                 s.memoryDreamingOn(ctx, v),
+		CloseEndedTerminals:            v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,
+		AgentCardsToOwner:              agentCardsToOwnerOf(v),
+		AgentCardSupervision:           agentCardSupervisionOf(v),
+		AgentAutoNaming:                quietOn(v.AgentAutoNaming),
+		AgentAutoNamingMax:             agentNamingLimit(v),
+		AgentAutoNamingIntervalHours:   agentNamingInterval(v),
+		InboxSignals:                   v.InboxSignals != nil && *v.InboxSignals,
+		InboxTodoForward:               v.InboxTodoForward != nil && *v.InboxTodoForward,
+		PREventsRouteToAgent:           v.PREventsRouteToAgent != nil && *v.PREventsRouteToAgent,
+		MainSupervisesOwnTasks:         !s.backgroundOn(v),
+		SupervisionBatchMinutes:        supervisionBatchViewMinutes(v, policy),
+		SupervisionDigestEnabled:       supervisionDigestSwitchOn(v),
+		SupervisionTodoIntervalMinutes: supervisionTodoIntervalMinutesOf(v),
+		SupervisionDedupWindowMinutes:  supervisionDedupWindowMinutesOf(v),
+		QuestionTimeoutMinutes:         questionTimeoutMinutesOf(v),
+		AutoSupervisionMessages:        autoSupervisionOf(v),
+		AutoSupervisionMode:            supervisionModeOf(v),
+		SupervisionTriage:              v.supervisionTriageOn(),
+		PromptContextDedup:             v.promptContextDedupOn(),
+		NextSuggestions:                v.NextSuggestions != nil && *v.NextSuggestions}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)
 		list := s.viewMachineConversations(ctx, d)
