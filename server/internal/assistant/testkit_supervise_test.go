@@ -2235,3 +2235,10 @@ func ownerAppHeaders(r *http.Request) {
 	r.Header.Set(RoleHeader, roleFull)
 	r.Header.Set(assistantwire.PersonHeader, "1")
 }
+
+func pendingSuperviseSignal(s *Service, todoID, kind string) (superviseSignal, bool) {
+	s.supervise.mu.Lock()
+	defer s.supervise.mu.Unlock()
+	g, ok := s.supervise.pending[todoID+"|"+kind]
+	return g, ok
+}
