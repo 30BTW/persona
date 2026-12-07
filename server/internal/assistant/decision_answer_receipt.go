@@ -14,31 +14,30 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// decisionAnswerDelivery is the owner-visible transport state of an answer already recorded for one ask round.
-type decisionAnswerDelivery string
-
+// The owner-visible transport states of an answer already recorded for one ask round (decisionAnswerReceipt.Delivery).
+// They are plain strings: application code adds no named primitive types (TestDomainLayers, app-named-primitive).
 const (
-	decisionAnswerPending decisionAnswerDelivery = "pending"
-	decisionAnswerSent    decisionAnswerDelivery = "sent"
-	decisionAnswerNone    decisionAnswerDelivery = "none"
-	decisionAnswerBlocked decisionAnswerDelivery = "blocked"
+	decisionAnswerPending = "pending"
+	decisionAnswerSent    = "sent"
+	decisionAnswerNone    = "none"
+	decisionAnswerBlocked = "blocked"
 )
 
 // decisionAnswerReceipt is the durable outbox entry embedded in the answered ask. The ask round is its idempotency
 // key. RelayText and Answer are kept so a manager restart retries exactly the words the owner approved, not a newly
 // localized rendering of them.
 type decisionAnswerReceipt struct {
-	Choice        string                 `json:"choice"`
-	Response      string                 `json:"response,omitempty"`
-	RelayText     string                 `json:"relay_text"`
-	Answer        string                 `json:"answer"`
-	SourceReason  string                 `json:"source_reason,omitempty"`
-	SourceMessage string                 `json:"source_message,omitempty"`
-	SourceMachine string                 `json:"source_machine,omitempty"`
-	SourceSession string                 `json:"source_session,omitempty"`
-	FeedItemID    string                 `json:"feed_item_id,omitempty"`
-	Delivery      decisionAnswerDelivery `json:"delivery"`
-	LastError     string                 `json:"last_error,omitempty"`
+	Choice        string `json:"choice"`
+	Response      string `json:"response,omitempty"`
+	RelayText     string `json:"relay_text"`
+	Answer        string `json:"answer"`
+	SourceReason  string `json:"source_reason,omitempty"`
+	SourceMessage string `json:"source_message,omitempty"`
+	SourceMachine string `json:"source_machine,omitempty"`
+	SourceSession string `json:"source_session,omitempty"`
+	FeedItemID    string `json:"feed_item_id,omitempty"`
+	Delivery      string `json:"delivery"`
+	LastError     string `json:"last_error,omitempty"`
 	// NeedsReconcile means the previous transport outcome may have reached the Agent. Replays must ask echo_status
 	// before sending again; an unknown echo result leaves the answer pending rather than risking duplicate input.
 	NeedsReconcile bool      `json:"needs_reconcile,omitempty"`
