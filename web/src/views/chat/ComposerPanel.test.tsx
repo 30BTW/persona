@@ -384,19 +384,20 @@ describe("the round button (#5324)", () => {
     expect(stops()).toHaveLength(0);
   });
 
-  it("is Stop while the agent works and nothing is typed: the same round shell, not red", () => {
+  it("shows the quiet red Stop button when the working draft is empty", () => {
     const onStop = vi.fn();
     render({ working: true, onStop });
     expect(send()).toBeNull();
     expect(stops()).toHaveLength(1);
-    expect(stops()[0].getAttribute("aria-label")).toBe(t("chat-composer.interrupt"));
-    expect(stops()[0].className).toContain("bg-ink");
-    expect(stops()[0].className).not.toContain("danger");
-    click(stops()[0]);
+    const stop = stops()[0];
+    expect(stop.getAttribute("aria-label")).toBe(t("chat-composer.interrupt"));
+    expect(stop.classList.contains("bg-hover")).toBe(true);
+    expect(stop.classList.contains("text-red")).toBe(true);
+    click(stop);
     expect(onStop).toHaveBeenCalledOnce();
   });
 
-  it("queues what is typed while the agent works, a second Stop left of voice", () => {
+  it("places Voice before Stop and Queue when the agent is working", () => {
     localStorage.setItem(`draft:${KEY}`, "and also this");
     render({ working: true, deliveryMode: "queue", onStop: () => {}, action: { icon: "voice", name: "Voice", label: "voice", primary: true, onClick: () => {}, attributes: { "data-testid": "composer-voice" } } });
     expect(send()!.getAttribute("aria-label")).toBe(t("chat-composer.queue"));
@@ -404,7 +405,7 @@ describe("the round button (#5324)", () => {
     expect(stops()).toHaveLength(1);
     const row = send()!.parentElement!;
     const order = [...row.children].map((c) => c.getAttribute("data-testid")).filter(Boolean);
-    expect(order).toEqual(["composer-stop", "composer-voice", "composer-send"]);
+    expect(order).toEqual(["composer-voice", "composer-stop", "composer-send"]);
   });
 
   it("names immediate delivery while keeping the working agent's Stop button", () => {
