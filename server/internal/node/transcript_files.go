@@ -221,6 +221,9 @@ func (n *Node) findOwnTranscriptPath(id string, pass *codexListPass) string {
 		return ""
 	}
 	if src, ok := n.codexSource(id); ok && !n.ownedAssistantSource(id) {
+		if src.path != "" && !pass.rolloutReadReady(src.home) {
+			return ""
+		}
 		if p := n.codexAppHistoryPath(src, pass); p != "" {
 			return p
 		}

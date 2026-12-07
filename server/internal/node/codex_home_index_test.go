@@ -820,6 +820,8 @@ func blockCodexIndexScanFor(t *testing.T, n *Node, home string) func() {
 		return 0, false
 	})
 	<-entered
+	// These ownership tests exercise a home that stays unavailable past the list grace period.
+	synctest.Sleep(rolloutRefreshGrace)
 	return unblock
 }
 

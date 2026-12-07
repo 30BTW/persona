@@ -745,9 +745,10 @@ func (n *Node) codexSharedReadOnlyReason(home, endpoint string) string {
 // row's decoration (ultracodeRow) also resolved the data directory and rebuilt that name. It lives for one pass of one
 // caller, so nothing in it is shared or needs invalidating. A nil pass looks everything up each time.
 type codexListPass struct {
-	unavailable      map[string]bool // previously observed rows whose filesystem is unavailable on this pass
-	unavailableHomes map[string]bool // Codex homes whose index or filesystem reads were unavailable on this pass
-	refreshingHomes  map[string]bool // homes where a rollout lookup may have used a completed snapshot
+	unavailable      map[string]bool             // previously observed rows whose filesystem is unavailable on this pass
+	unavailableHomes map[string]bool             // Codex homes whose index or filesystem reads were unavailable on this pass
+	refreshingHomes  map[string]bool             // homes where a rollout lookup may have used a completed snapshot
+	rolloutSnapshots map[string]*rolloutSnapshot // completed rollouts pinned while a home index scan is still running
 	index            *codexHomeIndex
 	liveRows         map[string]proto.Session // healthy live Codex pane rows observed on this pass, for stall fallback
 	real             map[string]string        // directory → realPath
@@ -767,8 +768,10 @@ type codexListPass struct {
 	apps map[string]*codexAppState
 	// looks is the missLook by Codex home that rolloutPathIn checks each thread with no rollout against.
 	looks map[string]*missLook
-	// titles is session_index.jsonl titles by Codex home, loaded once per pass instead of stat'ing per row.
-	titles map[string]map[string]string
+	// titles pins the published title snapshot for each Codex home used by this pass.
+	titles map[string]*threadTitleSnapshot
+	// checkedRolloutPaths records the homes checked before following an already known rollout path.
+	checkedRolloutPaths map[string]bool
 	// agentKinds maps a session id listed in this pass to its row's agent kind. Transcript lookup uses it to skip a TRAE
 	// probe for a row sessionListIn already knows belongs to another agent. Nil/untagged ids keep the probe.
 	agentKinds map[string]string
@@ -804,15 +807,46 @@ func (p *codexListPass) useRolloutRefresh(home string, refresh *rolloutRefresh) 
 	if failure := p.index.rolloutSnapshotFailure(home, refresh); failure.reason != "" {
 		return failure
 	}
+	p.markRefreshingRollouts(home, refresh.titles)
+	return codexHomeFailure{}
+}
+
+func (p *codexListPass) markRefreshingRollouts(home string, titles *threadTitleSnapshot) {
 	if p.refreshingHomes == nil {
 		p.refreshingHomes = make(map[string]bool)
 	}
 	p.refreshingHomes[home] = true
-	return codexHomeFailure{}
+	if _, ok := p.titles[home]; !ok {
+		p.titles[home] = titles
+	}
 }
 
 func (p *codexListPass) refreshingRollouts(home string) bool {
 	return p != nil && p.refreshingHomes[home]
+}
+
+// rolloutReadReady checks list readers that already have a rollout path and can skip the index lookup.
+func (p *codexListPass) rolloutReadReady(home string) bool {
+	if p == nil {
+		return true
+	}
+	if p.homeUnavailable(home) {
+		return false
+	}
+	if p.checkedRolloutPaths[home] {
+		return true
+	}
+	locked, snapshot := rolloutCacheFor(home).tryLockRolloutCache(home, p)
+	if locked != nil {
+		locked.mu.Unlock()
+	} else if snapshot == nil {
+		return false
+	}
+	if p.checkedRolloutPaths == nil {
+		p.checkedRolloutPaths = make(map[string]bool)
+	}
+	p.checkedRolloutPaths[home] = true
+	return true
 }
 
 // runtimeOf is the runtime session that names Codex thread as its conversation; the zero claim when none does.
@@ -831,7 +865,7 @@ type codexStat struct {
 func newCodexListPass() *codexListPass {
 	return &codexListPass{real: map[string]string{}, stats: map[string]codexStat{}, desktop: map[string]bool{},
 		desktopRun: map[string]bool{}, paginated: map[string]map[string]codexAppThread{}, apps: map[string]*codexAppState{},
-		looks: map[string]*missLook{}, desktopQueue: map[string]string{}}
+		looks: map[string]*missLook{}, desktopQueue: map[string]string{}, titles: map[string]*threadTitleSnapshot{}}
 }
 
 func (p *codexListPass) realPath(dir string) string {

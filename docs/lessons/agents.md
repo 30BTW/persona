@@ -2458,6 +2458,14 @@ Always check `codexHomeStatus` / `codexHomeReadable` (or a bounded `probe` when 
 the thread registry) and read cached App thread rows (`cachedCodexAppThreads`) inside list passes instead of
 re-opening discovered homes on the caller goroutine.
 
+Read published `session_index.jsonl` title snapshots during list decoration. Give title reloads their own lock and
+bounded warm-up slots so a slow title index cannot hold the rollout lock or prevent home verification.
+
+When the bounded wait ends while a home index scan is still running, a list pass can reuse a completed rollout
+snapshot if the previous scan verified the home and the current scan is within the rollout grace period. Pin the
+snapshot for the pass so an expired rollout cache cannot trigger another scan. First scans, failed or absent home
+results, and probes still follow the bounded availability check.
+
 When a list pass marks a home unavailable, the node logs
 `codex home unavailable home="…" reason=… snapshot_rows=… scan_ms=… probe_ms=… refresh_ms=… suppressed=…`
 at most once per minute per home, with the last completed rollout count, elapsed milliseconds for active work, and the

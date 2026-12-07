@@ -36,6 +36,9 @@ func resolveCodexRolloutPath(path string, pass *codexListPass) (string, error) {
 func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass) (codexSource, bool) {
 	origPath := src.path
 	if src.path != "" {
+		if !pass.rolloutReadReady(src.home) {
+			return src, false
+		}
 		resolved, err := resolveCodexRolloutPath(src.path, pass)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
