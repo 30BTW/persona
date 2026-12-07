@@ -67,11 +67,15 @@ final class AgentSharingModel {
     ) {
         self.transport = transport
         self.isAssistant = isAssistant
+        if isAssistant { self.showTools = false }
         self.mainActorScopeCheck = mainActorScopeCheck
         self.onInvalidateAuthority = onInvalidateAuthority
         self.nowProvider = now
         self.disposed = false
     }
+
+    var hasTransport: Bool { transport != nil }
+    var targetKind: AgentShareTargetKind { isAssistant ? .assistant : .agent }
 
     func setConfigurationError(_ code: String) {
         errorCode = code
@@ -168,7 +172,7 @@ final class AgentSharingModel {
                     snapshotVersion: snapshotVersion,
                     selection: selection,
                     includeFuture: includeFuture,
-                    showTools: showTools,
+                    showTools: isAssistant ? false : showTools,
                     expiresInDays: lifetime
                 ))
             }
@@ -190,7 +194,7 @@ final class AgentSharingModel {
             update.includeFuture = includeFuture
             hasChange = true
         }
-        if showTools != target.showTools {
+        if !isAssistant, showTools != target.showTools {
             update.showTools = showTools
             hasChange = true
         }
@@ -248,9 +252,22 @@ final class AgentSharingModel {
         return true
     }
 
+    var isCatalogEmptyAfterFilter: Bool {
+        guard let catalog else { return false }
+        return !catalog.canShare && catalog.reason == "empty_after_filter"
+    }
+
+    var isPreviewEmptyAfterFilter: Bool {
+        guard let preview else { return false }
+        return !preview.canCreate || preview.reason == "empty_after_filter"
+    }
+
     var previewValid: Bool {
         _ = expiryTick
         guard let preview,
+              !preview.previewID.isEmpty,
+              preview.canCreate,
+              preview.reason != "empty_after_filter",
               preview.nextCursor == nil,
               let expires = AgentShareDates.parseISO(preview.expiresAt),
               expires > nowProvider(),
@@ -507,7 +524,7 @@ final class AgentSharingModel {
 
     func setShowTools(_ value: Bool) {
         guard !busy, !disposed else { return }
-        showTools = value
+        showTools = isAssistant ? false : value
         invalidatePreview()
     }
 
@@ -668,6 +685,9 @@ final class AgentSharingModel {
             }
             var merged = page
             merged.messages = base.messages + page.messages
+            if merged.omissions.isEmpty { merged.omissions = base.omissions }
+            if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
+            merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
             if merged.messages.count > 10_000 { throw AgentShareError(code: "source_limit") }
             catalog = merged
         }
@@ -683,7 +703,7 @@ final class AgentSharingModel {
             canWiden = detail.canWiden
             widenReason = detail.reason
             includeFuture = detail.share.includeFuture
-            showTools = detail.share.showTools
+            showTools = isAssistant ? false : detail.share.showTools
             expiresAt = detail.share.expiresAt
             replacing = false
             removedIDs = []
@@ -782,6 +802,9 @@ final class AgentSharingModel {
             }
             var merged = page
             merged.messages = base.messages + page.messages
+            if merged.omissions.isEmpty { merged.omissions = base.omissions }
+            if merged.omissionCounts.isEmpty { merged.omissionCounts = base.omissionCounts }
+            merged.automatedSummaryWarning = merged.automatedSummaryWarning || base.automatedSummaryWarning
             if merged.messages.count > 10_000 {
                 invalidatePreview()
                 throw AgentShareError(code: "source_limit")
@@ -827,8 +850,9 @@ final class AgentSharingModel {
                     invalidatePreview()
                     let preserve: Set<String> = [
                         "public_origin_unavailable", "revision_conflict",
-                        "owner_enrollment_required", "ownership_unbound",
-                        "not_owner", "scope_changed",
+                        "owner_enrollment_required", "ownership_unbound", "manager_owner_unbound",
+                        "empty_after_filter", "conversation_cleared", "conversation_archived",
+                        "hub_outdated", "not_owner", "scope_changed",
                         "source_unsupported", "source_incomplete", "source_limit",
                         "node_outdated", "machine_offline", "mesh_machine_unsupported",
                         "manager_unsupported",
@@ -854,7 +878,7 @@ final class AgentSharingModel {
                 removedIDs = []
                 replacing = false
                 includeFuture = result.share.includeFuture
-                showTools = result.share.showTools
+                showTools = isAssistant ? false : result.share.showTools
                 expiresAt = result.share.expiresAt
                 seenSealedCursors.removeAll()
                 let page = try await api.messages(shareID: result.share.shareID, cursor: nil)

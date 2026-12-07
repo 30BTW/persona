@@ -55,6 +55,7 @@ struct AssistantTopBar: View {
     @State private var typingFor: String?
     @State private var showModelSheet = false
     @State private var assistantModelPanel: AssistantModelPanelModel?
+    @State private var showShare = false
 
     /// The bar's height below the status bar: what the conversation leaves free at its top so nothing hides under it.
     static let height: CGFloat = 70
@@ -85,7 +86,7 @@ struct AssistantTopBar: View {
         #endif
         bar
             #if os(iOS)
-            .onChange(of: showInfo || showDefaultPermissions || showBackgroundActivity || showLink || typingFor != nil || showModelSheet,
+            .onChange(of: showInfo || showDefaultPermissions || showBackgroundActivity || showLink || typingFor != nil || showModelSheet || showShare,
                       initial: true) { _, open in replySpeechContext?.titleSheetOpen = open }
             #endif
             // Session Info is a sheet, like the Agents chat's (SessionInfoSheet).
@@ -102,6 +103,7 @@ struct AssistantTopBar: View {
                 showBackgroundActivity = false
                 showModelSheet = false
                 assistantModelPanel = nil
+                showShare = false
             }
             .onChange(of: showModelSheet) { _, on in
                 if on, let key, assistantModelPanel == nil {
@@ -139,9 +141,25 @@ struct AssistantTopBar: View {
                                     note: String(localized: "This chat uses it from the next message.")) { id in pick(l, model: id) }
                 }
             }
+            .sheet(isPresented: Binding(get: { showShare && key != nil }, set: { showShare = $0 })) {
+                if let key {
+                    AgentSharingSheet(
+                        assistantKey: key,
+                        session: session,
+                        itemManager: model.assistantItemManagers[key]
+                    )
+                    .presentationDetents([.large])
+                    .stackSegment()
+                }
+            }
             #if DEBUG
             .task { // `-showInfo YES`: Session Info open, for screenshots (the Agents chat reads the same flag)
                 if UserDefaults.standard.bool(forKey: "showInfo") { try? await Task.sleep(for: .seconds(2)); showInfo = true }
+            }
+            .task(id: key) { // `-openAssistantSharing YES`: open the assistant share sheet for screenshots
+                guard UserDefaults.standard.bool(forKey: "openAssistantSharing"), key != nil, !model.isDemo else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if key != nil, !Task.isCancelled { showShare = true }
             }
             #endif
         .task(id: "\(model.hubRef(machineID).path)|\(model.assistantLauncherRequestRevision)") {
@@ -562,6 +580,12 @@ struct AssistantTopBar: View {
             }
             Button(action: openKnowledge) { Label("Knowledge", systemImage: Theme.Icon.knowledge) }
             Button(action: openProfile) { Label("Details [Assistant Top Bar 1932da]", systemImage: Theme.Icon.person) }
+            if key != nil, !model.isDemo {
+                Button { showShare = true } label: {
+                    Label("Share conversation [Assistant Sharing]", systemImage: Theme.Icon.share)
+                }
+                .accessibilityIdentifier("assistant-share")
+            }
             if key != nil, key == model.assistantMain {
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone { ReplySpeechMenuToggle() }

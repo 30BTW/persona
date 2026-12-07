@@ -1,11 +1,15 @@
 import SwiftUI
 
-/// Native Agent conversation sharing sheet aligned with `web/src/sharing/SharingDialog.tsx`.
+/// Native conversation sharing sheet aligned with `web/src/sharing/SharingDialog.tsx`,
+/// shared across Agent sessions (`/api/v1/agent-shares`) and Persona assistant conversations (`/api/v1/assistant-shares`).
 struct AgentSharingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var appModel
 
-    let session: Session
+    let session: Session?
+    let sessionKey: SessionKey
+    let targetKind: AgentShareTargetKind
+    let itemManager: String?
 
     @State private var model = AgentSharingModel()
     @State private var scopeSnapshot: AgentSharingScopeSnapshot?
@@ -13,47 +17,74 @@ struct AgentSharingSheet: View {
     @State private var confirmSave = false
     @State private var confirmRevoke = false
 
+    init(session: Session, targetKind: AgentShareTargetKind = .agent) {
+        self.session = session
+        self.sessionKey = session.key
+        self.targetKind = targetKind
+        self.itemManager = nil
+    }
+
+    init(assistantKey: SessionKey, session: Session?, itemManager: String? = nil) {
+        self.session = session
+        self.sessionKey = assistantKey
+        self.targetKind = .assistant
+        self.itemManager = itemManager
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.block) {
-                    Text("Anyone with the link can read the messages you choose. This doesn't give access to your account. [Agent Sharing]")
-                        .font(Theme.Font.secondary)
-                        .foregroundStyle(.secondary)
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Theme.Space.block) {
+                        Text("Anyone with the link can read the messages you choose. This doesn't give access to your account. [Agent Sharing]")
+                            .font(Theme.Font.secondary)
+                            .foregroundStyle(.secondary)
 
-                    if let errorCode = model.errorCode {
-                        errorSection(errorCode)
-                    }
-
-                    if model.busy {
-                        HStack(spacing: Theme.Space.s) {
-                            ProgressView()
-                            Text("Loading… [Agent Sharing]")
-                                .font(Theme.Font.secondary)
-                                .foregroundStyle(.secondary)
+                        if let errorCode = model.errorCode {
+                            errorSection(errorCode)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("agentSharing.busy")
-                    }
 
-                    switch model.stage {
-                    case .list:
-                        AgentSharingListView(model: model)
-                    case .create, .edit:
-                        AgentSharingFormView(
-                            model: model,
-                            onRequestSaveConfirmation: { confirmSave = true },
-                            onRequestRevokeConfirmation: { confirmRevoke = true }
-                        )
-                    case .created:
-                        AgentSharingCreatedView(model: model)
+                        if model.busy {
+                            HStack(spacing: Theme.Space.s) {
+                                ProgressView()
+                                Text("Loading… [Agent Sharing]")
+                                    .font(Theme.Font.secondary)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("agentSharing.busy")
+                        }
+
+                        switch model.stage {
+                        case .list:
+                            AgentSharingListView(model: model)
+                        case .create, .edit:
+                            AgentSharingFormView(
+                                model: model,
+                                onRequestSaveConfirmation: { confirmSave = true },
+                                onRequestRevokeConfirmation: { confirmRevoke = true }
+                            )
+                        case .created:
+                            AgentSharingCreatedView(model: model)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Space.page)
+                    .padding(.vertical, Theme.Space.l)
+                }
+                .onChange(of: model.preview != nil) { _, hasPreview in
+                    if hasPreview {
+                        withAnimation(Theme.Motion.standard) {
+                            scrollProxy.scrollTo("agentSharing.previewAnchor", anchor: .top)
+                        }
                     }
                 }
-                .padding(.horizontal, Theme.Space.page)
-                .padding(.vertical, Theme.Space.l)
             }
             .themedGroupedPage()
-            .navigationTitle(Text("Share conversation [Agent Sharing]"))
+            .navigationTitle(
+                targetKind == .assistant
+                    ? Text("Share conversation [Assistant Sharing]")
+                    : Text("Share conversation [Agent Sharing]")
+            )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SheetClose(id: "agentSharing.close", disabled: model.busy) {
@@ -91,13 +122,13 @@ struct AgentSharingSheet: View {
         }
         .interactiveDismissDisabled(model.busy)
         .background {
-            AgentSharingScopeWatcher(sessionKey: session.key, snapshot: scopeSnapshot) {
+            AgentSharingScopeWatcher(sessionKey: sessionKey, itemManager: itemManager, snapshot: scopeSnapshot) {
                 authorityGate?.invalidate()
                 model.dispose()
                 dismiss()
             }
         }
-        .task(id: session.key) {
+        .task(id: sessionKey) {
             await startSession()
         }
         .task(id: model.nextExpiryDeadline) {
@@ -152,35 +183,80 @@ struct AgentSharingSheet: View {
     }
 
     private func startSession() async {
-        guard !session.assistant else {
-            model.setConfigurationError("source_unsupported")
-            return
-        }
-        guard let captured = AgentSharingScopeSnapshot.capture(session: session, model: appModel) else {
-            model.setConfigurationError("authority_unavailable")
-            return
-        }
         let gate = AgentSharingAuthorityGate()
-        authorityGate = gate
-        scopeSnapshot = captured.snapshot
-        let sessionKey = session.key
-        let snapshot = captured.snapshot
-        let client = HTTPAgentSharingClient(
-            api: captured.api,
-            manager: captured.manager,
-            machineID: session.machineID,
-            sessionID: session.sessionID,
-            isAssistant: session.assistant,
-            scopeValid: { gate.isValid }
-        )
-        model.configure(
-            transport: client,
-            isAssistant: session.assistant,
-            mainActorScopeCheck: { [appModel] in
-                AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: sessionKey, model: appModel)
-            },
-            onInvalidateAuthority: { gate.invalidate() }
-        )
+        let key = sessionKey
+        let itemMgr = itemManager
+
+        switch targetKind {
+        case .agent:
+            guard let session, !session.assistant else {
+                model.setConfigurationError("source_unsupported")
+                return
+            }
+            guard let captured = AgentSharingScopeSnapshot.capture(session: session, model: appModel) else {
+                model.setConfigurationError("authority_unavailable")
+                return
+            }
+            authorityGate = gate
+            scopeSnapshot = captured.snapshot
+            let snapshot = captured.snapshot
+            let client = HTTPAgentSharingClient(
+                api: captured.api,
+                manager: captured.manager,
+                machineID: session.machineID,
+                sessionID: session.sessionID,
+                isAssistant: session.assistant,
+                scopeValid: { gate.isValid }
+            )
+            model.configure(
+                transport: client,
+                isAssistant: false,
+                mainActorScopeCheck: { [appModel] in
+                    AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: key, model: appModel)
+                },
+                onInvalidateAuthority: { gate.invalidate() }
+            )
+
+        case .assistant:
+            if appModel.managerRosterUnsupported.contains(key.group) {
+                model.setConfigurationError(AgentSharingGuidance.Code.hubOutdated.rawValue)
+                return
+            }
+            if let hello = appModel.link(key.group)?.hello,
+               hello != HubHello(),
+               HubCompat.of(hello, appBuild: AppModel.appBuild) == .hubTooOld {
+                model.setConfigurationError(AgentSharingGuidance.Code.hubOutdated.rawValue)
+                return
+            }
+            guard let captured = AgentSharingScopeSnapshot.captureAssistant(
+                key: key,
+                session: session,
+                itemManager: itemMgr,
+                model: appModel
+            ) else {
+                model.setConfigurationError("authority_unavailable")
+                return
+            }
+            authorityGate = gate
+            scopeSnapshot = captured.snapshot
+            let snapshot = captured.snapshot
+            let client = HTTPAssistantSharingClient(
+                api: captured.api,
+                manager: captured.manager,
+                machineID: key.machineID,
+                sessionID: key.sessionID,
+                scopeValid: { gate.isValid }
+            )
+            model.configure(
+                transport: client,
+                isAssistant: true,
+                mainActorScopeCheck: { [appModel] in
+                    AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: key, itemManager: itemMgr, model: appModel)
+                },
+                onInvalidateAuthority: { gate.invalidate() }
+            )
+        }
+
         #if DEBUG
         switch UserDefaults.standard.string(forKey: "agentSharingDebugStep") {
         case "create":
@@ -223,6 +299,10 @@ struct AgentSharingSheet: View {
 
     private func retryCurrentStage() {
         Task {
+            guard model.hasTransport else {
+                await startSession()
+                return
+            }
             switch model.stage {
             case .edit:
                 if let shareID = model.target?.shareID {
@@ -249,6 +329,7 @@ struct AgentSharingSheet: View {
 private struct AgentSharingScopeWatcher: View {
     @Environment(AppModel.self) private var appModel
     let sessionKey: SessionKey
+    let itemManager: String?
     let snapshot: AgentSharingScopeSnapshot?
     let onRetire: () -> Void
 
@@ -257,7 +338,7 @@ private struct AgentSharingScopeWatcher: View {
         Color.clear
             .onChange(of: token) { _, _ in
                 guard let snapshot else { return }
-                if !AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: sessionKey, model: appModel) {
+                if !AgentSharingScopeSnapshot.isCurrent(snapshot, sessionKey: sessionKey, itemManager: itemManager, model: appModel) {
                     onRetire()
                 }
             }
@@ -269,6 +350,7 @@ private struct AgentSharingScopeWatcher: View {
         let kept = appModel.rostersKept.contains(group)
         let hubURL = appModel.link(group)?.config.url.absoluteString ?? ""
         let sessionMgr = appModel.session(sessionKey)?.manager ?? ""
-        return "\(hubURL)|\(rosterDefault)|\(kept)|\(sessionMgr)"
+        let assistantPick = snapshot?.targetKind == .assistant ? (appModel.assistantPicks[group] ?? "") : ""
+        return "\(hubURL)|\(rosterDefault)|\(kept)|\(sessionMgr)|\(assistantPick)"
     }
 }

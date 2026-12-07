@@ -5,6 +5,8 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
     enum Code: String, Equatable, Sendable {
         case ownershipUnbound = "ownership_unbound"
         case ownerEnrollmentRequired = "owner_enrollment_required"
+        case managerOwnerUnbound = "manager_owner_unbound"
+        case hubOutdated = "hub_outdated"
     }
 
     var code: Code
@@ -28,6 +30,20 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
                 why: "Why: Sharing requires this device's login to be enrolled under a verified sharing owner so only the right owner can create and manage links. [Agent Sharing]",
                 nextStep: "Next step: Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices, then refresh. [Agent Sharing]"
             )
+        case Code.managerOwnerUnbound.rawValue:
+            return AgentSharingGuidance(
+                code: .managerOwnerUnbound,
+                title: "This assistant isn't bound to a sharing owner yet [Agent Sharing]",
+                why: "Why: Assistant conversations can only be shared after an administrator binds this assistant to its verified sharing owner once. [Agent Sharing]",
+                nextStep: "Next step: Ask an administrator to bind this assistant on the primary hub under Hub Admin › Sharing › Sharing owners, then try sharing again. [Agent Sharing]"
+            )
+        case Code.hubOutdated.rawValue:
+            return AgentSharingGuidance(
+                code: .hubOutdated,
+                title: "Your hub needs an update to share assistant conversations [Agent Sharing]",
+                why: "Why: This hub is running an older version that doesn't support assistant conversation sharing yet. [Agent Sharing]",
+                nextStep: "Next step: Update Persona on the hub to the latest version, then try sharing again. [Agent Sharing]"
+            )
         default:
             return nil
         }
@@ -43,6 +59,16 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
             return "This conversation can't be shared yet because it has no verified owner. This usually happens if it was started before your device was enrolled for sharing, or started on your behalf by an assistant or Agent. Ask an administrator to claim it on the primary hub under Hub Admin › Sharing › Claim sessions. [Agent Sharing]"
         case "owner_enrollment_required":
             return "This device isn't enrolled for sharing yet. Ask an administrator to enroll this device on the primary hub under Hub Admin › Devices. [Agent Sharing]"
+        case "manager_owner_unbound":
+            return "This assistant isn't bound to a sharing owner yet. Ask an administrator to bind it once on the primary hub under Hub Admin › Sharing › Sharing owners. [Agent Sharing]"
+        case "empty_after_filter":
+            return "Nothing publishable remains after filtering hidden categories. [Agent Sharing]"
+        case "conversation_cleared":
+            return "Future sharing paused because the conversation was cleared with /clear. [Agent Sharing]"
+        case "conversation_archived":
+            return "Future sharing paused because the conversation was archived. [Agent Sharing]"
+        case "hub_outdated":
+            return "This hub needs an update before assistant conversations can be shared. Update Persona on the hub, then try again. [Agent Sharing]"
         case "not_owner":
             return "Only the verified owner can share this conversation. [Agent Sharing]"
         case "source_unsupported", "source_incomplete":
@@ -99,6 +125,24 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
             return "Part of the record was incomplete [Agent Sharing]"
         case "component_limit":
             return "Part of the record was too large [Agent Sharing]"
+        case "context_snapshot":
+            return "Context snapshots and injected system context [Agent Sharing]"
+        case "forwarded_content":
+            return "Forwarded originals and attached context [Agent Sharing]"
+        case "relayed_turn":
+            return "Relayed messages and their replies [Agent Sharing]"
+        case "tool_output":
+            return "Tool calls, results, and intermediate work [Agent Sharing]"
+        case "unattended_turn":
+            return "Unattended or background turns [Agent Sharing]"
+        case "compaction_summary":
+            return "Context compaction summaries [Agent Sharing]"
+        case "card_or_approval":
+            return "Approval and interactive cards [Agent Sharing]"
+        case "delegation_brief":
+            return "Internal delegation brief [Agent Sharing]"
+        case "incomplete_or_unclosed":
+            return "Truncated or unclosed content [Agent Sharing]"
         default:
             return "Other content that can't be shared [Agent Sharing]"
         }
@@ -106,6 +150,27 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
 
     static func omissionText(for code: String) -> String {
         String(localized: omissionResource(for: code))
+    }
+
+    static func omissionLine(for code: String, count: Int?) -> String {
+        let label = omissionText(for: code)
+        if let count, count > 0 {
+            return String(localized: "\(label) (\(count)) [Agent Sharing]")
+        }
+        return label
+    }
+
+    static func pauseReasonResource(for reason: String?) -> LocalizedStringResource {
+        switch reason {
+        case "conversation_cleared":
+            return "Future sharing paused because the conversation was cleared with /clear. Sealed history is kept; review a fresh preview to enable future sharing again. [Agent Sharing]"
+        case "conversation_archived":
+            return "Future sharing paused because the conversation was archived. Sealed history is kept. [Agent Sharing]"
+        case "source_changed":
+            return "Future sharing paused because the conversation was edited, rewound, or changed. Sealed history is kept; review a fresh preview to enable future sharing again. [Agent Sharing]"
+        default:
+            return "The source changed or its limits were reached. Sealed history is kept; review a fresh preview to enable future sharing again. [Agent Sharing]"
+        }
     }
 
     /// Uses the hub's bounded localized HTTP warning when valid, falling back to local copy.

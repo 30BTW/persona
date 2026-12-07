@@ -62,6 +62,7 @@ struct AgentSharingOwnershipGuidanceCard: View {
                 ThemedIcon(isAlert ? Theme.Icon.errorFilled : Theme.Icon.info)
                     .font(Theme.Font.bodyStrong)
                     .foregroundStyle(isAlert ? Theme.danger : Theme.caution)
+                    .accessibilityHidden(true)
                 Text(guidance.title)
                     .font(Theme.Font.heading)
                     .foregroundStyle(isAlert ? Theme.danger : .primary)
@@ -97,6 +98,75 @@ struct AgentSharingOwnershipGuidanceCard: View {
         case .none, .candidateClaim:
             EmptyView()
         }
+    }
+}
+
+/// Itemized list of structurally hidden categories and per-category counts, aligned with Web's `OmissionBreakdown`.
+struct AgentSharingOmissionsBreakdownView: View {
+    let omissions: [String]
+    let counts: [String: Int]
+
+    private var uniqueOmissions: [String] {
+        var seen: Set<String> = []
+        return omissions.filter { seen.insert($0).inserted }
+    }
+
+    var body: some View {
+        let items = uniqueOmissions
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Text("Some content is omitted because its format or authorship can't be verified. Only verified messages can be selected. [Agent Sharing]")
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(items, id: \.self) { code in
+                    Text(verbatim: "• \(AgentSharingGuidance.omissionLine(for: code, count: counts[code]))")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.Space.m)
+            .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("agentSharing.omissions")
+        }
+    }
+}
+
+/// Plain-language refusal card when filtering leaves no publishable messages (`empty_after_filter`),
+/// aligned with Web's `EmptyAfterFilterNotice`. Creation is never offered when this card is shown.
+struct AgentSharingEmptyAfterFilterCard: View {
+    let omittedCount: Int
+    let omissions: [String]
+    let omissionCounts: [String: Int]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                ThemedIcon(Theme.Icon.info)
+                    .font(Theme.Font.bodyStrong)
+                    .foregroundStyle(Theme.caution)
+                    .accessibilityHidden(true)
+                Text("Nothing left to share [Agent Sharing]")
+                    .font(Theme.Font.heading)
+                    .foregroundStyle(.primary)
+            }
+
+            Text("Every message in this conversation was hidden by the privacy filter (such as forwarded content, relayed turns, or tool output). No empty link can be created. [Agent Sharing]")
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+
+            Text(verbatim: "\(String(localized: "\(0) messages selected [Agent Sharing]")) · \(String(localized: "\(omittedCount) messages omitted [Agent Sharing]"))")
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+
+            AgentSharingOmissionsBreakdownView(omissions: omissions, counts: omissionCounts)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Space.l)
+        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agentSharing.emptyAfterFilter")
     }
 }
 

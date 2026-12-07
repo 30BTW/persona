@@ -978,6 +978,658 @@ struct AgentSharingTests {
         }
     }
 
+    // MARK: - Assistant Conversation Sharing (#24835)
+
+    @Test func assistantModeSuppressesShowToolsAcrossCreatePreviewAndEdit() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        transport.catalogResponse = makeCatalog(canIncludeFuture: true)
+        transport.previewResponse = makePreview(requiresInsecureTransport: false)
+        transport.detailResponse = AgentShareDetailResponse(
+            share: makeShare(includeFuture: false, showTools: true),
+            canWiden: true,
+            reason: nil
+        )
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 1,
+            contentVersion: 1,
+            messages: [AgentSharePublicMessage(messageID: "s-1", role: "user", text: "Hello", execution: nil)],
+            nextCursor: nil
+        )
+
+        let model = AgentSharingModel()
+        model.configure(transport: transport, isAssistant: true, now: { clock.now })
+        await model.beginCreate()
+
+        model.setShowTools(true)
+        #expect(!model.showTools, "assistant sharing must keep showTools false")
+        if case .create(let createPolicy)? = model.currentPolicy {
+            #expect(!createPolicy.showTools)
+        } else {
+            Issue.record("Expected create policy")
+        }
+
+        await model.edit(shareID: "share-1")
+        #expect(!model.showTools, "assistant edit must coerce showTools to false even if metadata reports true")
+        model.setShowTools(true)
+        #expect(!model.showTools)
+        model.setIncludeFuture(true)
+        if case .update(let updatePolicy)? = model.currentPolicy {
+            #expect(updatePolicy.showTools == nil, "assistant edit must never send show_tools")
+        } else {
+            Issue.record("Expected update policy")
+        }
+    }
+
+    @Test func assistantCreatePreservesAssistantFailureCodes() async {
+        let codes = [
+            "manager_owner_unbound", "empty_after_filter",
+            "conversation_cleared", "conversation_archived", "hub_outdated",
+        ]
+        for code in codes {
+            let clock = FixedClock("2026-12-06T12:00:00Z")
+            let transport = MockSharingTransport()
+            transport.catalogResponse = makeCatalog(canIncludeFuture: false)
+            transport.previewResponse = makePreview(requiresInsecureTransport: false)
+            transport.createError = AgentShareError(code: code, status: code == "hub_outdated" ? 404 : 409)
+
+            let model = AgentSharingModel()
+            model.configure(transport: transport, isAssistant: true, now: { clock.now })
+            await model.beginCreate()
+            await model.loadPreview()
+            model.setAcknowledged(true)
+            await model.save()
+
+            #expect(model.errorCode == code, "create() should preserve \(code) instead of turning it into lost")
+            #expect(model.stage == .create)
+            #expect(model.publicURL == nil)
+        }
+    }
+
+    @Test(arguments: ["en", "zh-Hans", "ja"])
+    func mapsAssistantFailureCodesGuidanceAndOmissionsInAllLocales(_ localeID: String) throws {
+        func localized(_ resource: LocalizedStringResource) -> String {
+            var copy = resource
+            copy.locale = Locale(identifier: localeID)
+            return String(localized: copy)
+        }
+        func errorText(_ code: String) -> String {
+            localized(AgentSharingGuidance.errorResource(for: code))
+        }
+        func omissionText(_ code: String) -> String {
+            localized(AgentSharingGuidance.omissionResource(for: code))
+        }
+
+        // Structured guidance cards exist for manager_owner_unbound and hub_outdated.
+        let unbound = try #require(AgentSharingGuidance.forCode("manager_owner_unbound"))
+        let outdated = try #require(AgentSharingGuidance.forCode("hub_outdated"))
+        #expect(localized(unbound.title) != localized(outdated.title))
+        #expect(!localized(unbound.why).isEmpty && !localized(unbound.nextStep).isEmpty)
+        #expect(!localized(outdated.why).isEmpty && !localized(outdated.nextStep).isEmpty)
+
+        // Flat error mappings match Web across en, zh-Hans, ja.
+        let emptyErr = errorText("empty_after_filter")
+        let managerUnboundErr = errorText("manager_owner_unbound")
+        let clearedErr = errorText("conversation_cleared")
+        let archivedErr = errorText("conversation_archived")
+        let hubOutdatedErr = errorText("hub_outdated")
+        let unsupportedErr = errorText("source_unsupported")
+        let genericFailure = errorText("failure")
+        #expect(Set([emptyErr, managerUnboundErr, clearedErr, archivedErr, hubOutdatedErr, unsupportedErr, genericFailure]).count == 7)
+
+        switch localeID {
+        case "en":
+            #expect(emptyErr == "Nothing publishable remains after filtering hidden categories.")
+            #expect(managerUnboundErr.contains("Sharing owners"))
+            #expect(clearedErr.contains("/clear"))
+            #expect(archivedErr.contains("archived"))
+            #expect(unsupportedErr == "This kind of conversation can't be shared.")
+            #expect(hubOutdatedErr.localizedCaseInsensitiveContains("hub") && hubOutdatedErr.localizedCaseInsensitiveContains("update"))
+        case "zh-Hans":
+            #expect(emptyErr == "过滤隐藏类别后没有可公开的内容，无法生成空链接。")
+            #expect(managerUnboundErr.contains("分享所有者"))
+            #expect(clearedErr.contains("/clear"))
+            #expect(archivedErr.contains("归档"))
+            #expect(unsupportedErr == "这类会话不支持分享。")
+            #expect(hubOutdatedErr.contains("hub") && hubOutdatedErr.contains("更新"))
+        case "ja":
+            #expect(emptyErr == "非表示カテゴリを除外した結果、公開できる内容が残りませんでした。")
+            #expect(managerUnboundErr.contains("共有所有者"))
+            #expect(clearedErr.contains("/clear"))
+            #expect(archivedErr.contains("アーカイブ"))
+            #expect(unsupportedErr == "この種類の会話は共有できません。")
+            #expect(hubOutdatedErr.contains("ハブ") && hubOutdatedErr.contains("更新"))
+        default:
+            Issue.record("Unexpected locale \(localeID)")
+        }
+
+        // All 10 assistant omission categories map to distinct non-fallback localized text.
+        let otherText = omissionText("some_unknown_future_category")
+        let assistantOmissions = [
+            "context_snapshot", "forwarded_content", "relayed_turn", "tool_output",
+            "unattended_turn", "compaction_summary", "card_or_approval",
+            "delegation_brief", "incomplete_or_unclosed", "unfinished_turn",
+        ]
+        var seen: Set<String> = []
+        for code in assistantOmissions {
+            let value = omissionText(code)
+            #expect(value != otherText, "omission \(code) should have dedicated copy in \(localeID)")
+            #expect(!value.contains(code), "omission \(code) must not leak raw code")
+            seen.insert(value)
+        }
+        #expect(seen.count == assistantOmissions.count)
+    }
+
+    @Test func assistantTopBarExposesShareConversationEntryAndChatViewKeepsAgentGuard() throws {
+        let topBarSource = try String(
+            contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Assistant/AssistantTopBar.swift"),
+            encoding: .utf8
+        )
+        #expect(topBarSource.contains("assistant-share"))
+        #expect(topBarSource.contains("AgentSharingSheet("))
+        #expect(topBarSource.contains("assistantKey:"))
+
+        let chatViewSource = try String(
+            contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Chat/ChatView.swift"),
+            encoding: .utf8
+        )
+        #expect(chatViewSource.contains("if let s = session, !s.assistant"))
+        #expect(chatViewSource.contains("AgentSharingSheet(session: s)"))
+    }
+
+    @Test func decodesAssistantCatalogAndPreviewOmissionCountsAndWarnings() throws {
+        let catalogJSON = """
+        {
+          "can_share": true,
+          "reason": null,
+          "can_include_future": true,
+          "snapshot_id": "asst-snap-1",
+          "snapshot_version": "asst-ver-1",
+          "expires_at": "2026-12-06T12:15:00Z",
+          "complete": true,
+          "total_messages": 2,
+          "omitted_messages": 5,
+          "omissions": ["tool_output", "delegation_brief", "relayed_turn"],
+          "omission_counts": {"tool_output": 3, "delegation_brief": 1, "relayed_turn": 1},
+          "automated_summary_warning": true,
+          "messages": [
+            {"message_id": "m1", "role": "user", "text": "Owner typed message", "selectable": true},
+            {"message_id": "m2", "role": "assistant", "text": "Final reply", "selectable": true}
+          ],
+          "next_cursor": null
+        }
+        """
+        let catalog = try JSON.decoder.decode(AgentShareCatalog.self, from: Data(catalogJSON.utf8))
+        #expect(catalog.canShare)
+        #expect(catalog.omissions == ["tool_output", "delegation_brief", "relayed_turn"])
+        #expect(catalog.omissionCounts == ["tool_output": 3, "delegation_brief": 1, "relayed_turn": 1])
+        #expect(catalog.automatedSummaryWarning)
+
+        let emptyPreviewJSON = """
+        {
+          "preview_id": "",
+          "can_create": false,
+          "reason": "empty_after_filter",
+          "expires_at": "2026-12-06T12:15:00Z",
+          "policy_version": 1,
+          "selected_count": 0,
+          "omitted_count": 3,
+          "omissions": ["forwarded_content", "relayed_turn"],
+          "omission_counts": {"forwarded_content": 2, "relayed_turn": 1},
+          "automated_summary_warning": false,
+          "messages": [],
+          "next_cursor": null
+        }
+        """
+        let emptyPreview = try JSON.decoder.decode(AgentSharePreview.self, from: Data(emptyPreviewJSON.utf8))
+        #expect(emptyPreview.previewID.isEmpty)
+        #expect(!emptyPreview.canCreate)
+        #expect(emptyPreview.reason == "empty_after_filter")
+        #expect(emptyPreview.selectedCount == 0)
+        #expect(emptyPreview.omittedCount == 3)
+        #expect(emptyPreview.omissions == ["forwarded_content", "relayed_turn"])
+        #expect(emptyPreview.omissionCounts == ["forwarded_content": 2, "relayed_turn": 1])
+        #expect(!emptyPreview.automatedSummaryWarning)
+
+        let legacyAgentPreviewJSON = """
+        {
+          "preview_id": "pv-legacy",
+          "expires_at": "2026-12-06T12:15:00Z",
+          "policy_version": 1,
+          "selected_count": 1,
+          "omitted_count": 0,
+          "messages": [{"message_id": "p1", "role": "assistant", "text": "Reply"}],
+          "next_cursor": null
+        }
+        """
+        let legacyPreview = try JSON.decoder.decode(AgentSharePreview.self, from: Data(legacyAgentPreviewJSON.utf8))
+        #expect(legacyPreview.canCreate)
+        #expect(legacyPreview.reason == nil)
+        #expect(legacyPreview.omissions.isEmpty)
+        #expect(legacyPreview.omissionCounts.isEmpty)
+        #expect(!legacyPreview.automatedSummaryWarning)
+    }
+
+    @Test func httpAssistantClientRoutesToAssistantEndpointsNeverSendsShowToolsTrueAndMapsMissingRouteToHubOutdated() async throws {
+        let hub = FakeHub(url: "https://hub.example.test")
+        let client = HTTPAssistantSharingClient(
+            api: hub.client,
+            manager: "assistant-mgr",
+            machineID: "hub/1",
+            sessionID: "conv 1",
+            scopeValid: { true }
+        )
+
+        let convPath = "/api/v1/assistant-shares/conversations/hub%2F1/conv%201"
+        let seenPaths = LockedList<String>()
+
+        hub.on("GET", "/api/v1/assistant-shares") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            #expect(req.headers["X-Persona-Manager"] == "assistant-mgr")
+            #expect(req.headers["Cache-Control"] == "no-store")
+            #expect(req.query["machine"] == "hub/1")
+            #expect(req.query["session_id"] == "conv 1")
+            return Data(#"{"shares":[]}"#.utf8)
+        }
+        hub.on("GET", "\(convPath)/share-catalog") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            #expect(req.query["limit"] == "100")
+            return Data(#"{"can_share":true,"reason":null,"can_include_future":true,"snapshot_id":"s1","snapshot_version":"v1","expires_at":"2099-01-01T00:00:00Z","complete":true,"total_messages":2,"omitted_messages":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"m1","role":"user","text":"Hi","selectable":true}],"next_cursor":null}"#.utf8)
+        }
+        hub.on("POST", "\(convPath)/share-preview") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            #expect(body["show_tools"] as? Bool != true, "assistant share-preview must never send show_tools: true")
+            if body["operation"] as? String == "create" {
+                #expect(body["show_tools"] as? Bool == false)
+            }
+            return Data(#"{"preview_id":"pv-1","can_create":true,"reason":null,"expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"p1","role":"user","text":"Hi"}],"next_cursor":"cur-2"}"#.utf8)
+        }
+        hub.on("GET", "\(convPath)/share-preview/pv-1") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            #expect(req.query["cursor"] == "cur-2")
+            #expect(req.query["limit"] == "100")
+            return Data(#"{"preview_id":"pv-1","can_create":true,"reason":null,"expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"p2","role":"assistant","text":"Hello"}],"next_cursor":null}"#.utf8)
+        }
+        hub.on("POST", "/api/v1/assistant-shares") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            #expect(body["show_tools"] as? Bool == false, "assistant create must force show_tools: false")
+            #expect(body["machine"] as? String == "hub/1")
+            #expect(body["session_id"] as? String == "conv 1")
+            return Data("""
+            {"share":{"share_id":"asst-sh-1","revision":1,"content_version":1,"selection":{"mode":"all","count":2},"include_future":false,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:00:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"frozen","pause_reason":null},"public_url":"\(Self.validHTTPSURL)"}
+            """.utf8)
+        }
+        hub.on("GET", "/api/v1/assistant-shares/asst-sh-1") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            return Data(#"{"share":{"share_id":"asst-sh-1","revision":1,"content_version":1,"selection":{"mode":"all","count":2},"include_future":false,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:00:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"frozen","pause_reason":null},"can_widen":true,"reason":null}"#.utf8)
+        }
+        hub.on("GET", "/api/v1/assistant-shares/asst-sh-1/messages") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            return Data(#"{"revision":1,"content_version":1,"messages":[{"message_id":"p1","role":"user","text":"Hi"}],"next_cursor":null}"#.utf8)
+        }
+        hub.on("PATCH", "/api/v1/assistant-shares/asst-sh-1") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            #expect(body["show_tools"] as? Bool != true, "assistant PATCH must never send show_tools: true")
+            return Data(#"{"share":{"share_id":"asst-sh-1","revision":2,"content_version":2,"selection":{"mode":"all","count":1},"include_future":true,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:01:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"live","pause_reason":null}}"#.utf8)
+        }
+        hub.on("DELETE", "/api/v1/assistant-shares/asst-sh-1") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            #expect(body["expected_revision"] as? Int == 2)
+            return Data(#"{"share_id":"asst-sh-1","revision":3,"status":"revoked"}"#.utf8)
+        }
+
+        _ = try await client.list()
+        let cat = try await client.catalog(snapshotID: nil, cursor: nil)
+        #expect(cat.omissionCounts["tool_output"] == 2)
+        #expect(cat.automatedSummaryWarning)
+
+        // Even if a caller passes showTools: true in policy DTOs, HTTPAssistantSharingClient never emits show_tools: true.
+        let forcedCreate = AgentShareCreatePolicy(
+            snapshotID: "s1", snapshotVersion: "v1", selection: .all,
+            includeFuture: false, showTools: true, expiresInDays: .threeDays
+        )
+        let pv1 = try await client.previewCreate(forcedCreate)
+        #expect(pv1.nextCursor == "cur-2")
+        let pv2 = try await client.previewPage(previewID: "pv-1", cursor: "cur-2")
+        #expect(pv2.nextCursor == nil)
+
+        let created = try await client.create(
+            forcedCreate,
+            acknowledgement: AgentShareAcknowledgement(policyVersion: 1, previewID: "pv-1"),
+            clientRequestID: "req-1"
+        )
+        #expect(created.share.shareID == "asst-sh-1")
+
+        _ = try await client.get(shareID: "asst-sh-1")
+        _ = try await client.messages(shareID: "asst-sh-1", cursor: nil)
+
+        var forcedUpdate = AgentShareUpdatePolicy(expectedRevision: 1)
+        forcedUpdate.includeFuture = true
+        forcedUpdate.showTools = true
+        _ = try await client.previewUpdate(forcedUpdate, shareID: "asst-sh-1")
+        _ = try await client.update(shareID: "asst-sh-1", policy: forcedUpdate, acknowledgement: nil)
+        let revoked = try await client.revoke(shareID: "asst-sh-1", expectedRevision: 2)
+        #expect(revoked.status == .revoked)
+
+        // Claim routes always fail closed without touching the network.
+        await #expect(throws: AgentShareError(code: "source_unsupported", status: nil)) {
+            _ = try await client.claimPreview(verificationID: nil, cursor: nil)
+        }
+        await #expect(throws: AgentShareError(code: "source_unsupported", status: nil)) {
+            _ = try await client.claimConfirm(verificationID: "v", verificationVersion: "vv")
+        }
+
+        let paths = seenPaths.values
+        #expect(paths.count == 10)
+        #expect(paths.allSatisfy { !$0.contains("/agent-shares") && !$0.contains("/sessions/") })
+
+        // Older hub returning 404/405/501 without a sharing code maps to hub_outdated.
+        for status in [404, 405, 501] {
+            let oldHub = FakeHub(url: "https://hub.example.test")
+            oldHub.on("GET", "/api/v1/assistant-shares") { _ in
+                throw APIError(status: status, message: "Not Found")
+            }
+            let oldClient = HTTPAssistantSharingClient(
+                api: oldHub.client, manager: "assistant-mgr", machineID: "hub", sessionID: "c1", scopeValid: { true }
+            )
+            await #expect(throws: AgentShareError(code: "hub_outdated", status: status)) {
+                _ = try await oldClient.list()
+            }
+        }
+
+        // Uniform 404 with code "not_found" (and no retryable flag, matching shareTransportError) stays "not_found".
+        let otherOwnerHub = FakeHub(url: "https://hub.example.test")
+        otherOwnerHub.on("GET", "/api/v1/assistant-shares") { _ in
+            throw APIError(status: 404, message: "Not found", fields: ["code": "not_found"])
+        }
+        let otherOwnerClient = HTTPAssistantSharingClient(
+            api: otherOwnerHub.client, manager: "assistant-mgr", machineID: "hub", sessionID: "c1", scopeValid: { true }
+        )
+        await #expect(throws: AgentShareError(code: "not_found", status: 404)) {
+            _ = try await otherOwnerClient.list()
+        }
+
+        // Older hub jsonRouteErrors 404 (`{"code":"not_found","error":"Not Found","retryable":false}`) and 405 method_not_allowed map to hub_outdated.
+        let jsonRoute404Hub = FakeHub(url: "https://hub.example.test")
+        jsonRoute404Hub.on("GET", "/api/v1/assistant-shares") { _ in
+            throw APIError(
+                status: 404,
+                message: "Not Found",
+                fields: ["code": "not_found"],
+                rawBody: Data(#"{"code":"not_found","error":"Not Found","retryable":false}"#.utf8)
+            )
+        }
+        jsonRoute404Hub.on("POST", "/api/v1/assistant-shares") { _ in
+            throw APIError(status: 405, message: "Method Not Allowed", fields: ["code": "method_not_allowed"])
+        }
+        let jsonRoute404Client = HTTPAssistantSharingClient(
+            api: jsonRoute404Hub.client, manager: "assistant-mgr", machineID: "hub", sessionID: "c1", scopeValid: { true }
+        )
+        await #expect(throws: AgentShareError(code: "hub_outdated", status: 404)) {
+            _ = try await jsonRoute404Client.list()
+        }
+        await #expect(throws: AgentShareError(code: "hub_outdated", status: 405)) {
+            _ = try await jsonRoute404Client.create(
+                forcedCreate,
+                acknowledgement: AgentShareAcknowledgement(sensitiveContent: true, policyVersion: 1, previewID: "pv-1"),
+                clientRequestID: "req-405"
+            )
+        }
+
+        // Health-space 409 source_unsupported stays source_unsupported.
+        let healthHub = FakeHub(url: "https://hub.example.test")
+        healthHub.on("POST", "/api/v1/assistant-shares/conversations/hub/health-1/share-preview") { _ in
+            throw APIError(status: 409, message: "Unsupported", fields: ["code": "source_unsupported"])
+        }
+        let healthClient = HTTPAssistantSharingClient(
+            api: healthHub.client, manager: "assistant-mgr", machineID: "hub", sessionID: "health-1", scopeValid: { true }
+        )
+        await #expect(throws: AgentShareError(code: "source_unsupported", status: 409)) {
+            _ = try await healthClient.previewCreate(forcedCreate)
+        }
+    }
+
+    @Test func assistantModelHandlesEmptyAfterFilterHealthRefusalEditNarrowAndRevoke() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+
+        // 1. Catalog empty_after_filter refuses creation and reports hidden categories.
+        transport.catalogResponse = AgentShareCatalog(
+            canShare: false,
+            reason: "empty_after_filter",
+            canIncludeFuture: false,
+            snapshotID: "empty-snap",
+            snapshotVersion: "empty-ver",
+            expiresAt: "2026-12-06T12:15:00Z",
+            complete: true,
+            totalMessages: 0,
+            omittedMessages: 3,
+            omissions: ["forwarded_content", "relayed_turn"],
+            omissionCounts: ["forwarded_content": 2, "relayed_turn": 1],
+            messages: []
+        )
+        let model = AgentSharingModel()
+        model.configure(transport: transport, isAssistant: true, now: { clock.now })
+        await model.beginCreate()
+        #expect(model.isCatalogEmptyAfterFilter)
+        #expect(model.currentPolicy == nil)
+        #expect(!model.canSave)
+
+        // 2. Preview empty_after_filter (can_create: false, preview_id: "") refuses creation.
+        transport.catalogResponse = makeCatalog(canIncludeFuture: true)
+        transport.previewResponse = AgentSharePreview(
+            previewID: "",
+            expiresAt: "2026-12-06T12:15:00Z",
+            policyVersion: 1,
+            canCreate: false,
+            reason: "empty_after_filter",
+            selectedCount: 0,
+            omittedCount: 4,
+            omissions: ["forwarded_content", "tool_output"],
+            omissionCounts: ["forwarded_content": 2, "tool_output": 2],
+            messages: []
+        )
+        await model.refreshCatalog()
+        await model.loadPreview()
+        #expect(model.isPreviewEmptyAfterFilter)
+        #expect(!model.previewValid)
+        model.setAcknowledged(true)
+        #expect(!model.acknowledged)
+        #expect(!model.canSave)
+        await model.save()
+        #expect(transport.createCalls.isEmpty)
+
+        // 3. Health-space source_unsupported catalog cannot create.
+        transport.catalogResponse = AgentShareCatalog(
+            canShare: false, reason: "source_unsupported", canIncludeFuture: false, messages: []
+        )
+        await model.refreshCatalog()
+        #expect(!model.isCatalogEmptyAfterFilter)
+        #expect(model.catalog?.reason == "source_unsupported")
+        #expect(model.currentPolicy == nil)
+        #expect(!model.canSave)
+
+        // 4. Full assistant create (with paginated preview preserving omissions & warning), narrow edit, extend + include_future, revoke.
+        transport.catalogResponse = makeCatalog(canIncludeFuture: true)
+        transport.previewResponse = AgentSharePreview(
+            previewID: "asst-pv-1",
+            expiresAt: "2026-12-06T12:15:00Z",
+            policyVersion: 1,
+            canCreate: true,
+            reason: nil,
+            selectedCount: 2,
+            omittedCount: 3,
+            omissions: ["tool_output", "delegation_brief"],
+            omissionCounts: ["tool_output": 2, "delegation_brief": 1],
+            automatedSummaryWarning: true,
+            messages: [AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Owner note", execution: nil)],
+            nextCursor: "cur-2"
+        )
+        transport.previewPageResponse = AgentSharePreview(
+            previewID: "asst-pv-1",
+            expiresAt: "2026-12-06T12:15:00Z",
+            policyVersion: 1,
+            canCreate: true,
+            reason: nil,
+            selectedCount: 2,
+            omittedCount: 3,
+            omissions: [],
+            omissionCounts: [:],
+            automatedSummaryWarning: false,
+            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)],
+            nextCursor: nil
+        )
+        let createdShare = makeShare(revision: 1, contentVersion: 1, includeFuture: false, showTools: false)
+        transport.createResponse = AgentShareCreateResponse(share: createdShare, publicURL: Self.validHTTPSURL)
+
+        await model.refreshCatalog()
+        await model.loadPreview()
+        await model.morePreview()
+        #expect(model.preview?.messages.count == 2)
+        #expect(model.preview?.omissions == ["tool_output", "delegation_brief"])
+        #expect(model.preview?.omissionCounts == ["tool_output": 2, "delegation_brief": 1])
+        #expect(model.preview?.automatedSummaryWarning == true)
+        #expect(model.previewValid)
+
+        model.setAcknowledged(true)
+        await model.save()
+        #expect(model.stage == .created)
+        #expect(transport.createCalls.count == 1)
+        #expect(transport.createCalls.first?.policy.showTools == false)
+
+        // Edit: narrow by removing one sealed message (no preview needed).
+        transport.detailResponse = AgentShareDetailResponse(share: createdShare, canWiden: true, reason: nil)
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 1,
+            contentVersion: 1,
+            messages: [
+                AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Owner note", execution: nil),
+                AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil),
+            ],
+            nextCursor: nil
+        )
+        await model.edit(shareID: "share-1")
+        model.toggleRemovedMessage("p-1")
+        #expect(!model.needsPreview)
+        let narrowedShare = makeShare(revision: 2, contentVersion: 2, includeFuture: false, showTools: false)
+        transport.updateResponse = AgentShareUpdateResponse(share: narrowedShare)
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 2,
+            contentVersion: 2,
+            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)],
+            nextCursor: nil
+        )
+        await model.save()
+        #expect(transport.updateCalls.last?.policy.removeMessageIDs == ["p-1"])
+        #expect(transport.updateCalls.last?.policy.showTools == nil)
+
+        // Edit: enable include_future and extend expiry (requires fresh preview).
+        model.setIncludeFuture(true)
+        model.setExpiresAt("2026-12-12T12:00:00Z")
+        #expect(model.needsPreview)
+        transport.previewResponse = AgentSharePreview(
+            previewID: "asst-pv-2",
+            expiresAt: "2026-12-06T12:15:00Z",
+            policyVersion: 1,
+            canCreate: true,
+            selectedCount: 1,
+            omittedCount: 0,
+            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)]
+        )
+        await model.loadPreview()
+        model.setAcknowledged(true)
+        let widenedShare = makeShare(revision: 3, contentVersion: 3, includeFuture: true, showTools: false, expiresAt: "2026-12-12T12:00:00Z")
+        transport.updateResponse = AgentShareUpdateResponse(share: widenedShare)
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 3,
+            contentVersion: 3,
+            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)],
+            nextCursor: nil
+        )
+        await model.save()
+        #expect(transport.updateCalls.last?.policy.includeFuture == true)
+        #expect(transport.updateCalls.last?.policy.showTools == nil)
+        #expect(model.target?.publicationStatus == .live)
+
+        // Revoke.
+        transport.revokeResponse = AgentShareRevokeResponse(shareID: "share-1", revision: 4, status: .revoked)
+        await model.revoke()
+        #expect(model.target?.status == .revoked)
+    }
+
+    @Test func resolvesAssistantManagerAndMatchesZeroMachineScope() {
+        #expect(AgentSharingScope.resolveAssistantManager(
+            sessionManager: "m-sess", itemManager: "m-item", shownManager: "m-shown", rosterDefaultID: "assistant", rosterConfirmed: true
+        ) == "m-sess")
+        #expect(AgentSharingScope.resolveAssistantManager(
+            sessionManager: nil, itemManager: "m-item", shownManager: "m-shown", rosterDefaultID: "assistant", rosterConfirmed: true
+        ) == "m-item")
+        #expect(AgentSharingScope.resolveAssistantManager(
+            sessionManager: nil, itemManager: nil, shownManager: "m-shown", rosterDefaultID: "assistant", rosterConfirmed: true
+        ) == "m-shown")
+        #expect(AgentSharingScope.resolveAssistantManager(
+            sessionManager: nil, itemManager: nil, shownManager: nil, rosterDefaultID: "assistant", rosterConfirmed: true
+        ) == "assistant")
+        #expect(AgentSharingScope.resolveAssistantManager(
+            sessionManager: nil, itemManager: nil, shownManager: nil, rosterDefaultID: "assistant", rosterConfirmed: false
+        ) == nil)
+
+        let hubURL = URL(string: "https://hub.example.test")!
+        let digest = AgentSharingScope.tokenHash("tok-1")
+        let snapshot = AgentSharingScopeSnapshot(
+            targetKind: .assistant, hubURL: hubURL, tokenDigest: digest, group: "g1",
+            manager: "assistant", machineID: "hub", machineUID: nil, machineHubID: nil,
+            sessionID: "conv-1", sourceInstanceID: nil
+        )
+        #expect(AgentSharingScopeSnapshot.matchesAssistant(
+            snapshot: snapshot, hubURL: hubURL, tokenDigest: digest,
+            sessionManager: nil, itemManager: nil, shownManager: "assistant",
+            rosterDefaultID: "assistant", rosterConfirmed: true
+        ))
+        #expect(!AgentSharingScopeSnapshot.matchesAssistant(
+            snapshot: snapshot, hubURL: hubURL, tokenDigest: AgentSharingScope.tokenHash("tok-2"),
+            sessionManager: nil, itemManager: nil, shownManager: "assistant",
+            rosterDefaultID: "assistant", rosterConfirmed: true
+        ))
+        #expect(!AgentSharingScopeSnapshot.matchesAssistant(
+            snapshot: snapshot, hubURL: hubURL, tokenDigest: digest,
+            sessionManager: nil, itemManager: nil, shownManager: "other-assistant",
+            rosterDefaultID: "assistant", rosterConfirmed: true
+        ))
+    }
+
+    @Test(arguments: ["en", "zh-Hans", "ja"])
+    func mapsAssistantPauseReasonsInAllLocales(_ localeID: String) {
+        func localized(_ resource: LocalizedStringResource) -> String {
+            var copy = resource
+            copy.locale = Locale(identifier: localeID)
+            return String(localized: copy)
+        }
+        let cleared = localized(AgentSharingGuidance.pauseReasonResource(for: "conversation_cleared"))
+        let archived = localized(AgentSharingGuidance.pauseReasonResource(for: "conversation_archived"))
+        let changed = localized(AgentSharingGuidance.pauseReasonResource(for: "source_changed"))
+        let fallback = localized(AgentSharingGuidance.pauseReasonResource(for: nil))
+        #expect(Set([cleared, archived, changed, fallback]).count == 4)
+        #expect(cleared.contains("/clear"))
+        switch localeID {
+        case "en":
+            #expect(archived.localizedCaseInsensitiveContains("archived"))
+            #expect(changed.localizedCaseInsensitiveContains("edited"))
+        case "zh-Hans":
+            #expect(archived.contains("归档"))
+            #expect(changed.contains("编辑"))
+        case "ja":
+            #expect(archived.contains("アーカイブ"))
+            #expect(changed.contains("編集"))
+        default:
+            Issue.record("Unexpected locale \(localeID)")
+        }
+    }
+
     // MARK: - Helpers
 
     private func encodeObject<T: Encodable>(_ value: T) throws -> [String: Any] {
@@ -1059,6 +1711,13 @@ private final class LockedFlag: @unchecked Sendable {
         get { lock.withLock { raw } }
         set { lock.withLock { raw = newValue } }
     }
+}
+
+private final class LockedList<Element: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raw: [Element] = []
+    func append(_ element: Element) { lock.withLock { raw.append(element) } }
+    var values: [Element] { lock.withLock { raw } }
 }
 
 private final class FixedClock: @unchecked Sendable {
