@@ -15,7 +15,8 @@ import { isResumed } from "./reconnect";
 import type { TaskBrief } from "./brief";
 import type { RuleSuggestion } from "./rule-suggestion";
 import type { PlanStartView, PlanTaskCoveredBy } from "./plan-start-wire";
-import type { Todo, TodoAsk } from "./todos";
+import type { PlanTaskPrerequisite, Todo, TodoAsk } from "./todos";
+export type { PlanTaskPrerequisite };
 import { BUILTIN_MANAGER, conversationManager, defaultManager, itemHeaders, MANAGER_HEADER, managerHeaderFor, noteConversation, routedConversationManager, stampedHeaders } from "./manager-choice";
 import { currentRoster, initialRosterRead, managerOf } from "./managers";
 import { canonicalMcpToolName, stripToolResultTimestampHeaders, type ChatLine } from "./turns";
@@ -73,8 +74,11 @@ export interface PlanTask {
    *  `reuse_todo`): both stay when `todo_id` is cleared. */
   continues?: string;
   reuse_todo?: string;
+  after?: string[];
+  /** Server-resolved `after` prerequisite to-dos with current titles and completion status; omitted when none. */
+  prerequisites?: PlanTaskPrerequisite[];
   error?: string;
-  queue?: { key?: string; reason: string; claimed?: boolean };
+  queue?: { key?: string; reason: string; claimed?: boolean; blockers?: string[] };
   /** The failed start's coded refusal and its details (as a session's start_error_code / start_error_args). */
   error_code?: string;
   error_args?: Record<string, string>;
