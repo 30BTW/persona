@@ -58,7 +58,20 @@ import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Motion } from '../design/Motion';
 import { MotionTokens } from '../core/MotionTokens';
-import { projectCarryoverTask } from '../core/PinnedProgressModel';
+import {
+  generateClientUuidV4,
+  PinnedProgressView,
+  projectCarryoverTask,
+  resolveTranscriptSummaryView,
+  selectPinnedTopView,
+  shouldSendSummaryOpened,
+  SUMMARY_BORDER_MEDIUM,
+  summaryEntryCount,
+  summaryEnvelopeItem,
+  summaryTrayHeaderText,
+  summaryTrayTitle
+} from '../core/PinnedProgressModel';
+import { SummaryLine } from './PinnedProgressCard';
 import {
   AcceptVerificationItem,
   acceptAllItems,
@@ -141,6 +154,7 @@ export struct AssistantCards {
   private trayOwner: string = '';
   private readonly trayScroller: Scroller = new Scroller();
   private planScrollKey: string = '';
+  private lastHandledSummaryRequestSeq: number = 0;
   @Local private planActionsHeight: number = 0;
   @Local private markDoneArmedId: string = '';
   @Local private cardDetailsOpen: boolean = false;
@@ -276,11 +290,40 @@ export struct AssistantCards {
     }
     this.syncRequests();
   }
+  private summaryProgressView(): PinnedProgressView | null {
+    return selectPinnedTopView(this.feed.views, this.feed.conversationId, this.feed.viewBlocks);
+  }
+  private hasSummaryEntry(): boolean {
+    return this.summaryProgressView() !== null;
+  }
+  private notifySummaryOpened(bucket: string): void {
+    if (bucket !== 'summary') return;
+    const view = this.summaryProgressView();
+    if (!shouldSendSummaryOpened(view)) return;
+    void this.feed.markPinnedCardOpened(view!.id, generateClientUuidV4());
+  }
+  @Monitor('feed.summaryTrayRequestSeq')
+  summaryTrayRequested(): void {
+    if (!this.dockOnly || !this.active || !this.decisionPager) return;
+    const seq = this.feed.summaryTrayRequestSeq;
+    if (seq <= 0 || seq === this.lastHandledSummaryRequestSeq) return;
+    if (this.feed.summaryTrayRequestConversation && this.feed.summaryTrayRequestConversation !== this.feed.conversationId) return;
+    if (!this.hasSummaryEntry()) return;
+    this.lastHandledSummaryRequestSeq = seq;
+    this.planScrollKey = '';
+    this.trayContentHeight = 0;
+    this.trayBucket = 'summary';
+    this.trayOwner = this.trayScope();
+    this.expandedEntry = '';
+    this.trayOpen = true;
+    this.notifySummaryOpened('summary');
+  }
   private openTray(bucket: string): void {
     if (!this.active) return;
     this.planScrollKey='';
     if (this.trayOpen && this.trayBucket===bucket) { this.trayOpen=false; return; }
     this.trayContentHeight=0; this.trayBucket=bucket; this.trayOwner=this.trayScope(); this.expandedEntry=''; this.trayOpen=true;
+    this.notifySummaryOpened(bucket);
   }
   private trayRequests(manager:string):TrayRequest[] {
     return this.requests.cards.filter((c:AgentDecisionCard) => c.owner===this.model && c.manager===manager)
@@ -641,7 +684,7 @@ export struct AssistantCards {
     return state+(entry.agentCount>1 ? ' · '+tr('project_agent_count').replace('{count}',String(entry.agentCount)) : '');
   }
   private trayHeight(): number {
-    const cap = this.expandedEntry ? 380 : 280;
+    const cap = this.expandedEntry || this.trayBucket === 'summary' ? 380 : 280;
     const actions = this.pinnedTrayPlan ? this.planActionsHeight || 56 : 0;
     const available = Math.max(actions ? 0 : 48,this.dockRoom-this.composerHeight-this.actionBarHeight-70-actions);
     return Math.min(cap,available,this.trayContentHeight || 54);
@@ -2142,9 +2185,14 @@ export struct AssistantCards {
         space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) }
       }) {
         Text(
-          tr('card_action_section_count')
-            .replace('{title}', this.trayLabel(this.trayBucket))
-            .replace('{count}', String(this.trayCount(this.trayBucket)))
+          this.trayBucket === 'summary'
+            ? summaryTrayHeaderText(
+                summaryTrayTitle(this.summaryProgressView(), tr('summary_entry_title')),
+                summaryEntryCount(this.summaryProgressView())
+              )
+            : tr('card_action_section_count')
+                .replace('{title}', this.trayLabel(this.trayBucket))
+                .replace('{count}', String(this.trayCount(this.trayBucket)))
         )
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
@@ -2178,48 +2226,90 @@ export struct AssistantCards {
             .onClick(() => { this.promptAcceptAll(this.acceptAllCandidates()); })
             .id('tray-accept-all')
         }
-        Button({type:ButtonType.Normal}) {
-          Row({ space: Tokens.spaceXxs }) {
-            Text(tr('card_action_all_tasks'))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.secondary)
-              .maxLines(1)
-            SymbolGlyph(Symbols.expand)
-              .fontSize('11vp')
-              .fontColor([Colors.tertiary])
-              .accessibilityLevel('no')
-          }
-          .padding({ left: Tokens.spaceS, right: Tokens.spaceXs })
-        }.constraintSize({ minWidth: Tokens.touch, minHeight: Tokens.touch }).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText(tr('card_action_all_tasks'))
-          .onClick(() => { this.trayOpen=false; this.boardOpen=true; }).id('action-tray.board')
+        if (this.trayBucket !== 'summary') {
+          Button({type:ButtonType.Normal}) {
+            Row({ space: Tokens.spaceXxs }) {
+              Text(tr('card_action_all_tasks'))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.secondary)
+                .maxLines(1)
+              SymbolGlyph(Symbols.expand)
+                .fontSize('11vp')
+                .fontColor([Colors.tertiary])
+                .accessibilityLevel('no')
+            }
+            .padding({ left: Tokens.spaceS, right: Tokens.spaceXs })
+          }.constraintSize({ minWidth: Tokens.touch, minHeight: Tokens.touch }).padding(0).backgroundColor(Color.Transparent)
+            .accessibilityText(tr('card_action_all_tasks'))
+            .onClick(() => { this.trayOpen=false; this.boardOpen=true; }).id('action-tray.board')
+        }
         Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('15vp').fontColor([Colors.secondary]) }
           .width(44).height(44).padding(0).backgroundColor(Color.Transparent).accessibilityText(tr('close')).onClick(() => this.trayOpen=false).id('action-tray.close')
       }.width('100%').padding({left:12}).constraintSize({minHeight:44})
       Scroll(this.trayScroller) {
         Column() {
-          ForEach(this.trayRows.filter((row:TaskTrayRow) => row.bucket===this.trayBucket),(row:TaskTrayRow) => {
-            if (row.groupHeading) Text(this.trayGroupTitle(row.groupHeading))
+          if (this.trayBucket === 'summary') {
+            if (this.summaryProgressView()) {
+              Column({ space: Tokens.spaceS }) {
+                if (this.summaryProgressView()!.status) {
+                  Text(this.summaryProgressView()!.status)
+                    .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontColor(Colors.secondary)
+                    .width('100%')
+                    .padding({ left: 12, right: 12, top: 2 })
+                    .id('action-tray.summary-status')
+                }
+                AssistantViewCard({
+                  model: this.model,
+                  feed: this.feed,
+                  item: summaryEnvelopeItem(this.summaryProgressView()!),
+                  cardKey: this.summaryProgressView()!.id,
+                  active: this.active && this.trayOpen && this.trayBucket === 'summary',
+                  showTitle: false,
+                  stripLeadingStatus: true,
+                  onLink: (address: string): void => this.onLink(address),
+                  onOpenResource: (address: string): void => this.openCardResource(address)
+                })
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, bottom: 8 })
+              .alignItems(HorizontalAlign.Start)
+              .id('action-tray.summary-card')
+            } else {
+              Text(tr('summary_empty'))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+                .padding(16)
+                .id('action-tray.empty')
+            }
+          } else {
+            ForEach(this.trayRows.filter((row:TaskTrayRow) => row.bucket===this.trayBucket),(row:TaskTrayRow) => {
+              if (row.groupHeading) Text(this.trayGroupTitle(row.groupHeading))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontWeight(FontWeight.Medium).fontColor(Colors.secondary).textAlign(TextAlign.Start)
+                .padding({left:12,top:6,bottom:2}).width('100%').constraintSize({minHeight:24}).id('chat.tasks.group.'+row.groupHeading)
+              this.taskRow(row)
+            },(row:TaskTrayRow) => row.key() + ':' + row.title + ':' + row.status + ':' + row.note + ':' + row.groupHeading + ':' + String(row.agentCount) + ':' + String(row.waitingForOwner))
+            if (!this.trayRows.some((row:TaskTrayRow) => row.bucket===this.trayBucket)) Text(tr('empty'))
               .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontWeight(FontWeight.Medium).fontColor(Colors.secondary).textAlign(TextAlign.Start)
-              .padding({left:12,top:6,bottom:2}).width('100%').constraintSize({minHeight:24}).id('chat.tasks.group.'+row.groupHeading)
-            this.taskRow(row)
-          },(row:TaskTrayRow) => row.key() + ':' + row.title + ':' + row.status + ':' + row.note + ':' + row.groupHeading + ':' + String(row.agentCount) + ':' + String(row.waitingForOwner))
-          if (!this.trayRows.some((row:TaskTrayRow) => row.bucket===this.trayBucket)) Text(tr('empty'))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.secondary).padding(16)
-          if (this.feed.todoError) Text(tr(this.feed.todoError))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.danger)
+              .fontColor(Colors.secondary).padding(16)
+            if (this.feed.todoError) Text(tr(this.feed.todoError))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.danger)
+          }
         }.width('100%').onAreaChange((_old:Area,area:Area) => {this.trayContentHeight=Number(area.height);})
       }.width('100%').height(this.trayHeight()).align(Alignment.TopStart).scrollBar(BarState.Auto).id('action-tray.rows')
       if (this.pinnedTrayPlan) this.pinnedPlanActions(this.pinnedTrayPlan!,this.trayOwner)
@@ -2407,6 +2497,87 @@ export struct AssistantCards {
       .accessibilityText(tr('decision_to_decide')+' '+String(this.decisionIds.length))
       .onClick(() => { Haptics.tap(); this.toggleDecisions(); }).id('chat.decisions.toggle')
   }
+  private summaryEntryIsSelected(): boolean {
+    return this.trayOpen && this.trayBucket === 'summary';
+  }
+  private summaryEntryCountValue(): number | null {
+    return summaryEntryCount(this.summaryProgressView());
+  }
+  private summaryEntryNeedsLook(): boolean {
+    return !!(this.summaryProgressView()?.needsLook);
+  }
+  private summaryEntryAccessibility(): string {
+    const count = this.summaryEntryCountValue();
+    const isNew = this.summaryEntryNeedsLook();
+    return [tr('summary_entry_title'), count !== null ? String(count) : '', isNew ? tr('summary_entry_new') : '']
+      .filter((part: string) => !!part)
+      .join(' · ');
+  }
+  @Builder summaryEntry() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 6 }) {
+        Circle()
+          .width(7.5)
+          .height(7.5)
+          .fill(this.summaryEntryIsSelected() ? Colors.onAction : (this.summaryEntryCountValue() !== null ? Colors.ai : Colors.secondary))
+          .opacity(this.summaryEntryIsSelected() || this.summaryEntryCountValue() !== null ? 1 : 0.45)
+          .accessibilityLevel('no')
+        Text(tr('summary_entry_title'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.summaryEntryIsSelected()
+            ? Colors.onAction
+            : (this.summaryEntryCountValue() !== null || this.summaryEntryNeedsLook() ? Colors.ink : Colors.secondary))
+        if (this.summaryEntryCountValue() !== null) {
+          Text(String(this.summaryEntryCountValue()!))
+            .fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('badge'))
+            .maxFontScale(Tokens.typeMaxScale('badge'))
+            .fontFeature(Tokens.tabularNumerals)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.summaryEntryIsSelected() ? Colors.onAction : Colors.ai)
+            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+            .borderRadius(Tokens.radiusCapsule)
+            .backgroundColor(this.summaryEntryIsSelected() ? Colors.onActionWash : Colors.pressOverlay)
+        }
+        if (this.summaryEntryNeedsLook()) {
+          Circle()
+            .width(6)
+            .height(6)
+            .fill(this.summaryEntryIsSelected() ? Colors.onAction : Colors.link)
+            .accessibilityLevel('no')
+            .id('chat.tasks.summary.new')
+        }
+      }
+    }
+      .constraintSize({ minHeight: 32 })
+      .padding({ left: 11, right: 9, top: 5, bottom: 5 })
+      .backgroundColor(this.summaryEntryIsSelected() ? Colors.action : (Colors.styleCard || Colors.sheetBackground))
+      .border({
+        width: this.summaryEntryNeedsLook() ? SUMMARY_BORDER_MEDIUM : PhoneStyle.surfaceEdgeWidth(0.5),
+        color: this.summaryEntryNeedsLook() ? Colors.ai : PhoneStyle.cardBorder(this.environment.dark),
+        radius: Tokens.radiusCapsule
+      })
+      .shadow(PhoneStyle.cardElevation(this.environment.dark))
+      .scale({
+        x: this.pressedTrayChip === 'summary' ? MotionTokens.pressScale : 1,
+        y: this.pressedTrayChip === 'summary' ? MotionTokens.pressScale : 1
+      })
+      .animation(Motion.release(this.environment.reduceMotion))
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) this.pressedTrayChip = 'summary';
+        else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          if (this.pressedTrayChip === 'summary') this.pressedTrayChip = '';
+        }
+      })
+      .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+      .accessibilitySelected(this.summaryEntryIsSelected())
+      .accessibilityText(this.summaryEntryAccessibility())
+      .onClick(() => { Haptics.tap(); this.openTray('summary'); })
+      .id('chat.tasks.summary')
+  }
   @Builder taskDock() {
     Column({space:Tokens.fine}) {
       if (this.trayOpen) this.trayList()
@@ -2470,6 +2641,7 @@ export struct AssistantCards {
                 .accessibilityText(this.trayLabel(bucket)+'、'+String(this.trayCount(bucket)))
                 .onClick(() => { Haptics.tap(); this.openTray(bucket); }).id('chat.tasks.'+bucket)
             },(bucket:string) => bucket)
+            if (this.hasSummaryEntry()) this.summaryEntry()
           }.padding({ top: 2, bottom: 3, right: 20 })
         }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
           .padding({left:4,right:4})
@@ -3213,8 +3385,22 @@ export struct AssistantCards {
     .id('assistant.carryover.task.' + Wire.text(item, 'id'))
   }
 
+  private transcriptSummaryView(item: Record<string, Object>): PinnedProgressView | null {
+    if (this.detailOnly) return null;
+    return resolveTranscriptSummaryView(item, this.feed.views, this.feed.conversationId, this.feed.viewBlocks);
+  }
+
   @Builder activity(item: Record<string, Object>) {
-    if (Wire.text(item, 'kind') === 'view') AssistantViewCard({ model: this.model, feed: this.feed, item: item, cardKey: this.cardKey(item), active: this.active, onLink: (address: string) => this.onLink(address), onOpenResource: (address: string) => this.openCardResource(address) })
+    if (Wire.text(item, 'kind') === 'view') {
+      if (this.transcriptSummaryView(item) !== null) {
+        SummaryLine({
+          view: this.transcriptSummaryView(item)!,
+          onOpenSummary: (): void => { this.feed.requestSummaryTray(this.feed.conversationId); }
+        })
+      } else {
+        AssistantViewCard({ model: this.model, feed: this.feed, item: item, cardKey: this.cardKey(item), active: this.active, onLink: (address: string) => this.onLink(address), onOpenResource: (address: string) => this.openCardResource(address) })
+      }
+    }
     else if (Wire.text(item, 'kind') === 'task') this.taskCarryover(item)
     else if (Wire.text(item, 'kind') === 'plan') { if (this.detailOnly) this.planCard(item); else this.planSummary(item) }
     else if (Wire.text(item, 'kind') === 'receipt') { if (this.detailOnly) this.receipt(item); else this.receiptSummary(item) }

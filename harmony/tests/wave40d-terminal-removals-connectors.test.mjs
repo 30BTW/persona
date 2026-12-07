@@ -404,13 +404,9 @@ test('AgentSharing routes agent vs assistant, enforces manager fencing, HTTP ris
   const meta = agentSharing.parseShareMetadata({ share_id: 'sh-1', content_version: 5, public_url: 'https://hub.example/s/pub' });
   assert.equal(meta.public_url, 'https://hub.example/s/pub');
   assert.equal(meta.content_version, 5);
-  const claimPreview = agentSharing.parseOwnershipClaimPreview({
-    verification_id: 'ver-1',
-    verification_version: '1',
-    preview: [{ message_id: 'm-1', role: 'user', text: 'hello' }]
-  });
-  assert.equal(claimPreview.messages.length, 1);
-  assert.equal(claimPreview.messages[0].text, 'hello');
+  assert.equal(agentSharing.parseOwnershipClaimPreview, undefined);
+  assert.equal(agentSharing.ownershipClaimPath('m1', 's1'), '/api/v1/sessions/m1/s1/ownership-claim');
+  assert.deepEqual(agentSharing.buildOwnershipClaimConfirmPayload(), { confirmed: true });
   const patchBody = agentSharing.buildSharePatchPayload({
     expectedRevision: 3,
     expectedContentVersion: 5,
@@ -420,8 +416,9 @@ test('AgentSharing routes agent vs assistant, enforces manager fencing, HTTP ris
     insecureTransportAck: true
   });
   assert.equal(patchBody.expected_content_version, 5);
-  assert.equal(patchBody.acknowledgement.sensitive_content, true);
+  assert.equal(patchBody.acknowledgement.sensitive_content, undefined);
   assert.equal(patchBody.acknowledgement.insecure_transport, true);
+  assert.equal(payload.acknowledgement, undefined);
 });
 
 // ============================================================================

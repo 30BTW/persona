@@ -166,7 +166,7 @@ export struct AssistantViewCard {
   private usesBareSurface(): boolean {
     const p = this.presentation;
     if (!p) return false;
-    const hasTitleChrome = this.showTitle && !!p.pageTitle;
+    const hasTitleChrome = (this.showTitle || p.pageStack.length > 0) && (!!p.pageTitle || p.pageStack.length > 0);
     const hasRecord = !!(p.actionRecordText || p.actionRecordEntries.length > 0 || p.selectedSummaryKey);
     const hasAttempt = !!(p.canRetryOriginal || p.actionError || p.error || p.acknowledged);
     return !hasTitleChrome && !this.densityCollapsed() && usesBareHTMLSurface({
@@ -189,9 +189,9 @@ export struct AssistantViewCard {
         .maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .fontColor(Colors.v35InkSecondary)
     } else {
-      if (this.showTitle && this.presentation.pageTitle) Row({ space: Tokens.gap }) {
+      if ((this.showTitle || this.presentation.pageStack.length > 0) && (this.presentation.pageTitle || this.presentation.pageStack.length > 0)) Row({ space: Tokens.gap }) {
         if (this.presentation.pageStack.length > 0) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('back')).fontSize(Tokens.symbolFont).fontColor([Colors.v35Ink]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('back')).bindTips(tr('back')).onClick(() => this.presentation?.back())
-        Text(this.presentation.pageTitle)
+        if (this.presentation.pageTitle) Text(this.presentation.pageTitle)
           .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('cardTitle'))
           .maxFontScale(Tokens.typeMaxScale('cardTitle'))

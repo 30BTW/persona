@@ -130,12 +130,13 @@ test('1. Pinned Progress Card & Carryover: pin uniqueness, counts, needs_look, t
 
   const convSrc = readEts('components/Conversation.ets');
   assert.match(convSrc, /isHandoverTaskFeedItem\(item\)/);
-  assert.match(convSrc, /PinnedProgressCard\(/);
+  assert.doesNotMatch(convSrc, /PinnedProgressCard\(/);
   const feedSrc = readEts('models/AssistantFeed.ets');
   assert.match(feedSrc, /markPinnedCardOpened\(/);
   assert.match(feedSrc, /pinnedTopView\(/);
   const cardsSrc = readEts('components/AssistantCards.ets');
   assert.match(cardsSrc, /taskCarryover\(/);
+  assert.match(cardsSrc, /SummaryLine\(/);
 });
 
 test('2. One Reply Cost Card: multi-model shares, catalog list pricing, cache hit ring metrics, low-cache tip, Persona vs Agent', () => {
@@ -745,17 +746,26 @@ test('9. Bug 1-3: markPinnedCardOpened route + client_msg_id, version tick reten
   assert.equal(actionCall.body.action, 'opened');
   assert.equal(typeof actionCall.body.client_msg_id, 'string');
   assert.ok(actionCall.body.client_msg_id.length >= 8 && actionCall.body.client_msg_id.length <= 128);
-  assert.equal(feed.views['progress/1'].needs_look, false);
+  assert.equal(feed.views['progress/1'].needs_look, true);
 
-  // Bug 2: PinnedProgressCard retains expanded across version bumps on the same card ID
+  // Hub clears needs_look -> subsequent open sends no duplicate opened action
+  feed.mergeViews({
+    'progress/1': { ...pinnedView, needs_look: false }
+  });
+  await feed.markPinnedCardOpened('progress/1');
+  assert.equal(h.repository.calls.filter((c) => c.path.includes('/actions')).length, 1);
+
+  // Bug 2: Summary tray & transcript SummaryLine render without sticky top card
   assert.equal(pinnedModel.shouldResetPinnedExpanded('pin-1', 'pin-1'), false);
   assert.equal(pinnedModel.shouldResetPinnedExpanded('', 'pin-1'), true);
   assert.equal(pinnedModel.shouldResetPinnedExpanded('pin-1', 'pin-2'), true);
   const pinnedCardSrc = readEts('components/PinnedProgressCard.ets');
-  assert.match(pinnedCardSrc, /lastPinnedId/);
-  assert.doesNotMatch(pinnedCardSrc, /current\.id\s*\+\s*':'\s*\+\s*String\(current\.version\)/);
-  assert.match(pinnedCardSrc, /withoutLeadingStatusView\(pinned\.view\)/);
-  assert.match(pinnedCardSrc, /stripLeadingStatus:\s*true/);
+  assert.match(pinnedCardSrc, /export struct SummaryLine/);
+  const cardsTraySrc = readEts('components/AssistantCards.ets');
+  assert.match(cardsTraySrc, /summaryEnvelopeItem\(this\.summaryProgressView\(\)!\)/);
+  assert.match(cardsTraySrc, /stripLeadingStatus:\s*true/);
+  const modelSrc = readEts('core/PinnedProgressModel.ts');
+  assert.match(modelSrc, /withoutLeadingStatusView\(view\.view\)/);
 
   // Bug 3: selectPinnedTopView extracts sections[0] key==='status' text before flat fallbacks,
   // orderTaskViewSections keeps leading status at index 0, and withoutLeadingStatus strips ONLY leading status.

@@ -69,6 +69,46 @@ function makeMessageClientId(counter: number): string {
   return 'msg-' + Date.now().toString(36) + '-' + String(counter) + '-' + Math.random().toString(36).slice(2, 10);
 }
 
+function parseSummaryEntryCount(raw: Object | undefined | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  const n = Math.floor(raw);
+  return n > 0 ? n : 0;
+}
+
+function parseCreatedAtStamp(raw: Object | undefined | null): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw > 0 && raw < 1e12 ? raw * 1000 : raw;
+  }
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return 0;
+    if (/^\d+(?:\.\d+)?$/.test(s)) {
+      const n = Number(s);
+      if (Number.isFinite(n)) return n > 0 && n < 1e12 ? n * 1000 : n;
+    }
+    const parsed = Date.parse(s);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function generateClientUuidV4(): string {
+  const hex = '0123456789abcdef';
+  let out = '';
+  for (let i = 0; i < 36; i++) {
+    if (i === 8 || i === 13 || i === 18 || i === 23) {
+      out += '-';
+    } else if (i === 14) {
+      out += '4';
+    } else if (i === 19) {
+      out += hex.charAt((Math.floor(Math.random() * 16) & 0x3) | 0x8);
+    } else {
+      out += hex.charAt(Math.floor(Math.random() * 16));
+    }
+  }
+  return out;
+}
+
 export interface FeedAcceptVerificationItem {
   readonly todo_id: string;
   readonly asked_at?: string;
@@ -254,11 +294,12 @@ export class AssistantFeedModel {
   @Trace verifyReturnCriterion: Record<string, string> = {};
   @Trace verifyReturnStates: Record<string, string> = {};
   @Trace verifyReturnErrors: Record<string, string> = {};
+  @Trace summaryTrayRequestSeq: number = 0;
+  @Trace summaryTrayRequestConversation: string = '';
   private generation: number = 0;
   private sendersCache: OutboundSendersCache;
   private uncertainMessageClientIds: Map<string, string> = new Map();
   private messageClientIdSeq: number = 0;
-  private pinnedOpenedSeq: number = 0;
 
   constructor(now: () => number = (): number => Date.now()) {
     this.sendersCache = new OutboundSendersCache(now);
@@ -313,6 +354,7 @@ export class AssistantFeedModel {
     this.tailState = createInitialTailReadState(false); this.tailPendingPlanIds = []; this.tailHasPendingPlanIds = false;
     this.conversationId = ''; this.owner = ''; this.items = []; this.plans = {}; this.freshPlanIds = []; this.loadingPlanIds = []; this.planActionErrors = {}; this.planActionMessages = {}; this.planActionTodoIds = {}; this.taskCards = []; this.todos = []; this.directoryTodos = [];
     this.views = {}; this.viewActions = {}; this.viewBlocks = []; this.surfaceStore.clear(); this.surfaceRevision++; this.nextCursor = ''; this.hasLoaded = false; this.feedUnavailable = false;
+    this.summaryTrayRequestConversation = '';
     this.editing = false; this.editingPlanId = ''; this.editingPlanVersion = ''; this.editTasks = []; this.rememberPlans = [];
     this.busyKeys = []; this.uncertainKeys = []; this.pendingMessageIds = []; this.messageDrafts = {};
     this.messageSenders = {}; this.messageSendersLoading = []; this.messageSendersFailed = []; this.messageSendersRevision = 0;
@@ -415,8 +457,16 @@ export class AssistantFeedModel {
         typeof version !== 'number' || !Number.isSafeInteger(version) || version <= 0) continue;
       const previous = Wire.record(next[key]);
       const prevVersion = Wire.number(previous, 'version');
+      const prevBody = Wire.object(previous, 'view');
+      const nextBody = Wire.object(incoming, 'view');
+      const prevNeedsLook = Wire.bool(previous, 'needs_look') || Wire.bool(prevBody, 'needs_look');
+      const nextNeedsLook = Wire.bool(incoming, 'needs_look') || Wire.bool(nextBody, 'needs_look');
+      const prevEntryCount = parseSummaryEntryCount(prevBody['entry_count'] ?? previous['entry_count']);
+      const nextEntryCount = parseSummaryEntryCount(nextBody['entry_count'] ?? incoming['entry_count']);
       const pinOrLookChanged = Object.keys(previous).length > 0 && prevVersion === version &&
-        (Wire.text(previous, 'pin') !== Wire.text(incoming, 'pin') || Wire.bool(previous, 'needs_look') !== Wire.bool(incoming, 'needs_look'));
+        (Wire.text(previous, 'pin') !== Wire.text(incoming, 'pin') ||
+          prevNeedsLook !== nextNeedsLook ||
+          prevEntryCount !== nextEntryCount);
       if (!Object.keys(previous).length || prevVersion < version || pinOrLookChanged) {
         if (Wire.text(incoming, 'pin') === 'top') {
           for (const otherKey of Object.keys(next)) {
@@ -2086,6 +2136,8 @@ export class AssistantFeedModel {
   pinnedTopView(): Record<string, Object> | undefined {
     let picked: Record<string, Object> | undefined = undefined;
     let pickedVersion = -1;
+    let pickedCreated = -1;
+    let pickedId = '';
     for (const key of Object.keys(this.views)) {
       if (this.viewBlocks.includes(key)) continue;
       const rec = Wire.record(this.views[key]);
@@ -2093,34 +2145,42 @@ export class AssistantFeedModel {
       const conv = Wire.text(rec, 'conversation');
       if (conv && this.conversationId && conv !== this.conversationId) continue;
       const version = Wire.number(rec, 'version');
-      if (!picked || version >= pickedVersion) {
+      const created = parseCreatedAtStamp(rec['created_at'] ?? Wire.object(rec, 'view')['created_at']);
+      const id = Wire.text(rec, 'id', key);
+      if (!picked ||
+        version > pickedVersion ||
+        (version === pickedVersion && (created > pickedCreated || (created === pickedCreated && id >= pickedId)))) {
         picked = rec;
         pickedVersion = version;
+        pickedCreated = created;
+        pickedId = id;
       }
     }
     return picked;
   }
 
-  async markPinnedCardOpened(viewKey: string): Promise<void> {
+  requestSummaryTray(conversationId: string = this.conversationId): void {
+    const conv = (conversationId || this.conversationId || '').trim();
+    if (!conv) return;
+    this.summaryTrayRequestConversation = conv;
+    this.summaryTrayRequestSeq += 1;
+  }
+
+  async markPinnedCardOpened(viewKey: string, clientMsgId: string = ''): Promise<void> {
     const run = this.generation;
     const key = (viewKey || '').trim();
     if (!key || !this.conversationId || !this.current(run) || !this.repository) return;
     const existing = Wire.record(this.views[key]);
-    if (Wire.bool(existing, 'needs_look')) {
-      const updated: Record<string, Object> = {};
-      for (const f of Object.keys(existing)) updated[f] = existing[f];
-      updated['needs_look'] = false as Object;
-      const nextViews: Record<string, Object> = {};
-      for (const k of Object.keys(this.views)) nextViews[k] = k === key ? updated : this.views[k];
-      this.views = nextViews;
-    }
+    const body = Wire.object(existing, 'view');
+    const needsLook = Wire.bool(existing, 'needs_look') || Wire.bool(body, 'needs_look');
+    if (!needsLook) return;
     const repository = this.repository, route = this.routeSnapshot();
     const path = '/api/v1/assistant/conversations/' + segment(this.conversationId) + '/views/' + segment(key) +
       '/actions' + (this.owner ? '?manager=' + segment(this.owner) : '');
-    const clientMsgId = ('pin-open-' + String(Date.now()) + '-' + String(++this.pinnedOpenedSeq) + '-' + key).slice(0, 128);
+    const msgId = (clientMsgId || '').trim() || generateClientUuidV4();
     const admit = (): boolean => this.current(run) && this.repository === repository && this.routeIsCurrent(route);
     try {
-      await repository.call(path, 'POST', Wire.payload(['action', 'client_msg_id'], ['opened', clientMsgId]), '', admit);
+      await repository.call(path, 'POST', Wire.payload(['action', 'client_msg_id'], ['opened', msgId]), '', admit);
     } catch (_) {}
   }
 

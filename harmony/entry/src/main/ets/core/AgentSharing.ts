@@ -1,6 +1,7 @@
 /**
- * Pure protocol types, authority scope resolution, path helpers, and plain-language guidance
- * for Native Agent & Assistant Sharing (#24445 / #24831 / #24858 / #25543).
+ * Pure protocol types, authority scope resolution, path helpers, safe Markdown sanitization,
+ * opening-position (`open_at`) defaults, and plain-language guidance for Native Agent & Assistant
+ * Sharing (#24445 / #24831 / #24858 / #25543 / #25558 / #25560 / #25568 / #25614).
  *
  * Zero ArkUI / @kit dependencies so full client contracts run directly in host Node tests.
  */
@@ -10,6 +11,10 @@ export type ShareSelectionMode = 'all' | 'from' | 'individual';
 export type ShareStatus = 'active' | 'revoked' | 'expired';
 export type SharePublicationStatus = 'frozen' | 'live' | 'paused';
 export type ShareLifetimeDays = 1 | 3 | 7 | 30;
+export type ShareOpenAt = 'start' | 'latest';
+
+export const SHARE_OPEN_AT_STORAGE: string = 'persona_share_open_at';
+export const SHARE_PAGE_LIMIT: number = 25;
 
 export interface ShareSelection {
   readonly mode: ShareSelectionMode;
@@ -28,8 +33,9 @@ export interface PublicShareExecution {
 
 export interface PublicShareMessage {
   readonly message_id: string;
-  readonly role: 'user' | 'assistant';
+  readonly role: 'user' | 'assistant' | 'system';
   readonly text: string;
+  readonly created_at?: string;
   readonly selectable?: boolean;
   readonly execution?: readonly PublicShareExecution[];
 }
@@ -41,6 +47,7 @@ export interface ShareMetadata {
   readonly selection: { readonly mode: ShareSelectionMode; readonly count: number };
   readonly include_future: boolean;
   readonly show_tools: boolean;
+  readonly open_at?: ShareOpenAt;
   readonly public_url?: string;
   readonly created_at: string;
   readonly updated_at: string;
@@ -67,6 +74,9 @@ export interface ShareCatalog {
   readonly automated_summary_warning: boolean;
   readonly requires_insecure_transport_ack: boolean;
   readonly transport_warning: string | null;
+  readonly first_message_at: string | null;
+  readonly last_message_at: string | null;
+  readonly recent_messages: readonly PublicShareMessage[];
   readonly messages: readonly PublicShareMessage[];
   readonly next_cursor: string | null;
 }
@@ -88,14 +98,25 @@ export interface SharePreview {
   readonly transport_warning: string | null;
 }
 
-export interface OwnershipClaimPreview {
-  readonly verification_id: string;
-  readonly verification_version: string;
-  readonly expires_at: string;
-  readonly complete: boolean;
-  readonly message_count: number;
+export interface ShareDetailResponse {
+  readonly share: ShareMetadata;
+  readonly can_widen: boolean;
+  readonly reason: string | null;
+  readonly requires_insecure_transport_ack: boolean;
+  readonly transport_warning: string | null;
+}
+
+export interface ShareMessagePage {
+  readonly revision: number;
+  readonly content_version: number;
   readonly messages: readonly PublicShareMessage[];
   readonly next_cursor: string | null;
+}
+
+export interface ShareIssueLinkResponse {
+  readonly share: ShareMetadata;
+  readonly public_url: string;
+  readonly preserved_previous: boolean;
 }
 
 export interface OwnershipClaimResult {
@@ -108,6 +129,11 @@ export interface OwnershipClaimResult {
 export interface ShareCreateResponse {
   readonly share: ShareMetadata;
   readonly url: string;
+}
+
+export interface ShareOmissionDisplayItem {
+  readonly category: string;
+  readonly count: number;
 }
 
 export interface ShareGuidance {
@@ -186,6 +212,34 @@ export function isInsecureShareOrigin(hubUrl: string, apiFlag: boolean = false):
   return trimmed.startsWith('http://');
 }
 
+export function normalizeShareOpenAt(raw: Object | undefined | null): ShareOpenAt {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'latest' ? 'latest' : 'start';
+}
+
+export function effectiveShareOpenAt(share: ShareMetadata | undefined | null): ShareOpenAt {
+  return normalizeShareOpenAt(share?.open_at);
+}
+
+export function requiresShareTransportAck(opts: {
+  readonly catalogRequiresAck?: boolean;
+  readonly detailRequiresAck?: boolean;
+  readonly previewRequiresAck?: boolean;
+  readonly isCreate: boolean;
+  readonly isWidening?: boolean;
+}): boolean {
+  const insecure = !!(opts.catalogRequiresAck || opts.detailRequiresAck || opts.previewRequiresAck);
+  if (!insecure) return false;
+  return opts.isCreate || !!opts.isWidening;
+}
+
+export function effectiveShareTransportWarning(opts: {
+  readonly previewWarning?: string | null;
+  readonly detailWarning?: string | null;
+  readonly catalogWarning?: string | null;
+}): string | null {
+  return (opts.previewWarning || opts.detailWarning || opts.catalogWarning || '').trim() || null;
+}
+
 export function shareCatalogPath(targetKind: ShareTargetKind, machineId: string, sessionId: string, snapshotId: string = '', cursor: string = ''): string {
   const base = targetKind === 'assistant'
     ? `/api/v1/assistant-shares/conversations/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/share-catalog`
@@ -196,13 +250,24 @@ export function shareCatalogPath(targetKind: ShareTargetKind, machineId: string,
   return `${base}?${params.join('&')}`;
 }
 
-export function sharePreviewPath(targetKind: ShareTargetKind, machineId: string, sessionId: string, previewId: string = '', cursor: string = ''): string {
+export function sharePreviewPath(
+  targetKind: ShareTargetKind,
+  machineId: string,
+  sessionId: string,
+  previewId: string = '',
+  cursor: string = '',
+  limit: number = SHARE_PAGE_LIMIT,
+  order: 'asc' | 'desc' = 'desc'
+): string {
   const base = targetKind === 'assistant'
     ? `/api/v1/assistant-shares/conversations/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/share-preview`
     : `/api/v1/sessions/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/share-preview`;
-  if (!previewId) return base;
-  const q = cursor ? `?cursor=${encodeURIComponent(cursor)}&limit=100` : '?limit=100';
-  return `${base}/${encodeURIComponent(previewId)}${q}`;
+  const params: string[] = [`limit=${String(limit > 0 ? limit : SHARE_PAGE_LIMIT)}`, `order=${order}`];
+  if (!previewId) {
+    return `${base}?${params.join('&')}`;
+  }
+  if (cursor) params.unshift('cursor=' + encodeURIComponent(cursor));
+  return `${base}/${encodeURIComponent(previewId)}?${params.join('&')}`;
 }
 
 export function shareBasePath(targetKind: ShareTargetKind, shareId: string = ''): string {
@@ -215,12 +280,32 @@ export function shareListPath(targetKind: ShareTargetKind, machineId: string, se
   return `${root}?machine=${encodeURIComponent(machineId)}&session_id=${encodeURIComponent(sessionId)}`;
 }
 
-export function ownershipClaimPath(machineId: string, sessionId: string, verificationId: string = '', cursor: string = ''): string {
-  const base = `/api/v1/sessions/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/ownership-claim`;
-  const params: string[] = ['limit=100'];
-  if (verificationId) params.push('verification_id=' + encodeURIComponent(verificationId));
+export function shareDetailPath(targetKind: ShareTargetKind, shareId: string): string {
+  return shareBasePath(targetKind, shareId);
+}
+
+export function shareMessagesPath(
+  targetKind: ShareTargetKind,
+  shareId: string,
+  cursor: string = '',
+  limit: number = SHARE_PAGE_LIMIT
+): string {
+  const base = `${shareBasePath(targetKind, shareId)}/messages`;
+  const params: string[] = [`limit=${String(limit > 0 ? limit : SHARE_PAGE_LIMIT)}`];
   if (cursor) params.push('cursor=' + encodeURIComponent(cursor));
   return `${base}?${params.join('&')}`;
+}
+
+export function shareIssueLinkPath(targetKind: ShareTargetKind, shareId: string): string {
+  return `${shareBasePath(targetKind, shareId)}/link`;
+}
+
+export function ownershipClaimPath(machineId: string, sessionId: string): string {
+  return `/api/v1/sessions/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/ownership-claim`;
+}
+
+export function buildOwnershipClaimConfirmPayload(): Record<string, Object> {
+  return { confirmed: true as Object };
 }
 
 function parsePublicMessages(rawList: Object | undefined): PublicShareMessage[] {
@@ -249,10 +334,12 @@ function parsePublicMessages(rawList: Object | undefined): PublicShareMessage[] 
         results: results.length ? results : undefined
       });
     }
+    const roleRaw = readText(rec, 'role');
     out.push({
       message_id: id,
-      role: readText(rec, 'role') === 'user' ? 'user' : 'assistant',
+      role: roleRaw === 'user' || roleRaw === 'system' ? roleRaw : 'assistant',
       text: readText(rec, 'text'),
+      created_at: readText(rec, 'created_at') || undefined,
       selectable: rec['selectable'] === undefined ? true : readBool(rec, 'selectable', true),
       execution: execs.length ? execs : undefined
     });
@@ -296,6 +383,9 @@ export function parseShareCatalog(raw: Object | undefined | null): ShareCatalog 
     automated_summary_warning: readBool(rec, 'automated_summary_warning'),
     requires_insecure_transport_ack: readBool(rec, 'requires_insecure_transport_ack'),
     transport_warning: readText(rec, 'transport_warning') || null,
+    first_message_at: readText(rec, 'first_message_at') || null,
+    last_message_at: readText(rec, 'last_message_at') || null,
+    recent_messages: parsePublicMessages(rec['recent_messages']),
     messages: parsePublicMessages(rec['messages']),
     next_cursor: readText(rec, 'next_cursor') || null
   };
@@ -331,6 +421,7 @@ export function parseShareMetadata(raw: Object | undefined | null): ShareMetadat
   const modeRaw = readText(selRec, 'mode', 'all');
   const statusRaw = readText(rec, 'status', 'active');
   const pubRaw = readText(rec, 'publication_status', 'frozen');
+  const openAtRaw = readText(rec, 'open_at').toLowerCase();
   return {
     share_id: readText(rec, 'share_id') || readText(rec, 'id'),
     revision: readNumber(rec, 'revision', 1),
@@ -341,6 +432,7 @@ export function parseShareMetadata(raw: Object | undefined | null): ShareMetadat
     },
     include_future: readBool(rec, 'include_future'),
     show_tools: readBool(rec, 'show_tools'),
+    open_at: openAtRaw === 'start' || openAtRaw === 'latest' ? openAtRaw : undefined,
     public_url: readText(rec, 'public_url') || undefined,
     created_at: readText(rec, 'created_at'),
     updated_at: readText(rec, 'updated_at'),
@@ -357,18 +449,92 @@ export function parseShareListResponse(raw: Object | undefined | null): ShareMet
   return list.map((item: Object) => parseShareMetadata(item)).filter((item: ShareMetadata) => !!item.share_id);
 }
 
-export function parseOwnershipClaimPreview(raw: Object | undefined | null): OwnershipClaimPreview {
+export function parseShareDetailResponse(raw: Object | undefined | null): ShareDetailResponse {
   const rec = asRecord(raw);
-  const rawList = rec['preview'] !== undefined ? rec['preview'] : rec['messages'];
+  const shareRaw = rec['share'] !== undefined ? rec['share'] : rec;
   return {
-    verification_id: readText(rec, 'verification_id'),
-    verification_version: readText(rec, 'verification_version'),
-    expires_at: readText(rec, 'expires_at'),
-    complete: readBool(rec, 'complete', true),
-    message_count: readNumber(rec, 'message_count', 0),
-    messages: parsePublicMessages(rawList),
+    share: parseShareMetadata(shareRaw),
+    can_widen: rec['can_widen'] === undefined ? true : readBool(rec, 'can_widen', true),
+    reason: readText(rec, 'reason') || null,
+    requires_insecure_transport_ack: readBool(rec, 'requires_insecure_transport_ack'),
+    transport_warning: readText(rec, 'transport_warning') || null
+  };
+}
+
+export function parseShareMessagePage(raw: Object | undefined | null): ShareMessagePage {
+  const rec = asRecord(raw);
+  return {
+    revision: readNumber(rec, 'revision', 1),
+    content_version: readNumber(rec, 'content_version', 1),
+    messages: parsePublicMessages(rec['messages']),
     next_cursor: readText(rec, 'next_cursor') || null
   };
+}
+
+export function parseShareIssueLinkResponse(raw: Object | undefined | null): ShareIssueLinkResponse {
+  const rec = asRecord(raw);
+  const share = parseShareMetadata(rec['share']);
+  const publicUrl = readText(rec, 'public_url') || readText(rec, 'url') || share.public_url || '';
+  return {
+    share: withSharePublicUrl(share, publicUrl),
+    public_url: publicUrl,
+    preserved_previous: readBool(rec, 'preserved_previous', true)
+  };
+}
+
+export function buildSharePreviewPayload(opts: {
+  readonly operation: 'create' | 'update';
+  readonly snapshotId?: string;
+  readonly snapshotVersion?: string;
+  readonly selection?: ShareSelection;
+  readonly includeFuture: boolean;
+  readonly showTools: boolean;
+  readonly targetKind: ShareTargetKind;
+  readonly expiresInDays?: ShareLifetimeDays;
+  readonly expiresAt?: string;
+}): Record<string, Object> {
+  const payload: Record<string, Object> = {
+    operation: opts.operation,
+    include_future: opts.includeFuture,
+    show_tools: opts.targetKind === 'assistant' ? false : opts.showTools
+  };
+  if (opts.snapshotId) payload['snapshot_id'] = opts.snapshotId;
+  if (opts.snapshotVersion) payload['snapshot_version'] = opts.snapshotVersion;
+  if (opts.selection) {
+    const sel: Record<string, Object> = { mode: opts.selection.mode };
+    if (opts.selection.mode === 'from' && opts.selection.from_message_id) {
+      sel['from_message_id'] = opts.selection.from_message_id;
+    } else if (opts.selection.mode === 'individual' && opts.selection.message_ids) {
+      sel['message_ids'] = opts.selection.message_ids.slice();
+    }
+    payload['selection'] = sel as Object;
+  }
+  if (opts.operation === 'create' && opts.expiresInDays !== undefined) {
+    payload['expires_in_days'] = opts.expiresInDays;
+  }
+  if (opts.operation === 'update' && opts.expiresAt) {
+    payload['expires_at'] = opts.expiresAt;
+  }
+  return payload;
+}
+
+export function isWideningShareEdit(opts: {
+  readonly target: ShareMetadata;
+  readonly replacingSelection: boolean;
+  readonly includeFuture: boolean;
+  readonly showTools: boolean;
+  readonly targetKind: ShareTargetKind;
+  readonly expiresAt?: string;
+}): boolean {
+  if (opts.replacingSelection) return true;
+  if (opts.targetKind !== 'assistant' && opts.showTools && !opts.target.show_tools) return true;
+  if (opts.includeFuture && (!opts.target.include_future || opts.target.publication_status === 'paused')) return true;
+  if (opts.expiresAt && opts.target.expires_at) {
+    const nextMs = Date.parse(opts.expiresAt);
+    const prevMs = Date.parse(opts.target.expires_at);
+    if (Number.isFinite(nextMs) && Number.isFinite(prevMs) && nextMs > prevMs + 1000) return true;
+  }
+  return false;
 }
 
 export function buildSharePatchPayload(opts: {
@@ -376,23 +542,50 @@ export function buildSharePatchPayload(opts: {
   readonly expectedContentVersion?: number;
   readonly includeFuture: boolean;
   readonly showTools: boolean;
+  readonly openAt?: ShareOpenAt;
   readonly targetKind: ShareTargetKind;
+  readonly removeMessageIds?: readonly string[];
+  readonly snapshotId?: string;
+  readonly snapshotVersion?: string;
+  readonly selection?: ShareSelection;
+  readonly expiresAt?: string;
   readonly insecureTransportAck?: boolean;
   readonly previewId?: string;
   readonly policyVersion?: number;
 }): Record<string, Object> {
-  const acknowledgement: Record<string, Object> = { sensitive_content: true };
-  if (opts.insecureTransportAck) acknowledgement['insecure_transport'] = true;
-  if (opts.previewId) acknowledgement['preview_id'] = opts.previewId;
-  if (opts.policyVersion !== undefined) acknowledgement['policy_version'] = opts.policyVersion;
   const payload: Record<string, Object> = {
     expected_revision: opts.expectedRevision,
     include_future: opts.includeFuture,
-    show_tools: opts.targetKind === 'assistant' ? false : opts.showTools,
-    acknowledgement: acknowledgement as Object
+    show_tools: opts.targetKind === 'assistant' ? false : opts.showTools
   };
+  if (opts.openAt) {
+    payload['open_at'] = normalizeShareOpenAt(opts.openAt);
+  }
+  if (opts.removeMessageIds && opts.removeMessageIds.length > 0) {
+    payload['remove_message_ids'] = opts.removeMessageIds.slice();
+  }
+  if (opts.snapshotId && opts.snapshotVersion && opts.selection) {
+    payload['snapshot_id'] = opts.snapshotId;
+    payload['snapshot_version'] = opts.snapshotVersion;
+    const sel: Record<string, Object> = { mode: opts.selection.mode };
+    if (opts.selection.mode === 'from' && opts.selection.from_message_id) {
+      sel['from_message_id'] = opts.selection.from_message_id;
+    } else if (opts.selection.mode === 'individual' && opts.selection.message_ids) {
+      sel['message_ids'] = opts.selection.message_ids.slice();
+    }
+    payload['selection'] = sel as Object;
+  }
+  if (opts.expiresAt) {
+    payload['expires_at'] = opts.expiresAt;
+  }
   if (opts.expectedContentVersion !== undefined && opts.expectedContentVersion > 0) {
     payload['expected_content_version'] = opts.expectedContentVersion;
+  }
+  if (opts.insecureTransportAck) {
+    const acknowledgement: Record<string, Object> = { insecure_transport: true };
+    if (opts.previewId) acknowledgement['preview_id'] = opts.previewId;
+    if (opts.policyVersion !== undefined) acknowledgement['policy_version'] = opts.policyVersion;
+    payload['acknowledgement'] = acknowledgement as Object;
   }
   return payload;
 }
@@ -406,17 +599,13 @@ export function buildShareCreatePayload(opts: {
   readonly selection: ShareSelection;
   readonly includeFuture: boolean;
   readonly showTools: boolean;
+  readonly openAt?: ShareOpenAt;
   readonly targetKind: ShareTargetKind;
   readonly expiresInDays: ShareLifetimeDays;
   readonly insecureTransportAck: boolean;
   readonly previewId?: string;
   readonly policyVersion?: number;
 }): Record<string, Object> {
-  const acknowledgement: Record<string, Object> = { sensitive_content: true };
-  if (opts.insecureTransportAck) acknowledgement['insecure_transport'] = true;
-  if (opts.previewId) acknowledgement['preview_id'] = opts.previewId;
-  if (opts.policyVersion !== undefined) acknowledgement['policy_version'] = opts.policyVersion;
-
   const selectionPayload: Record<string, Object> = { mode: opts.selection.mode };
   if (opts.selection.mode === 'from' && opts.selection.from_message_id) {
     selectionPayload['from_message_id'] = opts.selection.from_message_id;
@@ -424,7 +613,7 @@ export function buildShareCreatePayload(opts: {
     selectionPayload['message_ids'] = opts.selection.message_ids.slice();
   }
 
-  return {
+  const payload: Record<string, Object> = {
     client_request_id: opts.clientRequestId,
     machine: opts.machineId,
     session_id: opts.sessionId,
@@ -433,18 +622,533 @@ export function buildShareCreatePayload(opts: {
     selection: selectionPayload as Object,
     include_future: opts.includeFuture,
     show_tools: opts.targetKind === 'assistant' ? false : opts.showTools,
-    expires_in_days: opts.expiresInDays,
-    acknowledgement: acknowledgement as Object
+    open_at: normalizeShareOpenAt(opts.openAt),
+    expires_in_days: opts.expiresInDays
   };
+
+  if (opts.insecureTransportAck) {
+    const acknowledgement: Record<string, Object> = { insecure_transport: true };
+    if (opts.previewId) acknowledgement['preview_id'] = opts.previewId;
+    if (opts.policyVersion !== undefined) acknowledgement['policy_version'] = opts.policyVersion;
+    payload['acknowledgement'] = acknowledgement as Object;
+  }
+
+  return payload;
+}
+
+export function dedupeShareMessages(list: readonly PublicShareMessage[]): PublicShareMessage[] {
+  const seen = new Set<string>();
+  const out: PublicShareMessage[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item.message_id || seen.has(item.message_id)) continue;
+    seen.add(item.message_id);
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Merges a paginated `order=desc` preview response into an existing preview by prepending older
+ * batches above newer ones while preserving omit metadata and preventing duplicate messages.
+ */
+export function mergePreviewPage(base: SharePreview, nextPage: SharePreview): SharePreview {
+  const mergedMessages = dedupeShareMessages(nextPage.messages.concat(base.messages));
+  return {
+    preview_id: nextPage.preview_id || base.preview_id,
+    expires_at: nextPage.expires_at || base.expires_at,
+    policy_version: nextPage.policy_version || base.policy_version,
+    can_create: nextPage.can_create,
+    reason: nextPage.reason ?? base.reason,
+    selected_count: nextPage.selected_count > 0 ? nextPage.selected_count : base.selected_count,
+    omitted_count: nextPage.omitted_count > 0 ? nextPage.omitted_count : base.omitted_count,
+    omissions: nextPage.omissions.length > 0 ? nextPage.omissions : base.omissions,
+    omission_counts: Object.keys(nextPage.omission_counts).length > 0 ? nextPage.omission_counts : base.omission_counts,
+    automated_summary_warning: nextPage.automated_summary_warning || base.automated_summary_warning,
+    messages: mergedMessages,
+    next_cursor: nextPage.next_cursor,
+    requires_insecure_transport_ack: nextPage.requires_insecure_transport_ack || base.requires_insecure_transport_ack,
+    transport_warning: nextPage.transport_warning ?? base.transport_warning
+  };
+}
+
+export function withSharePublicUrl(share: ShareMetadata, fallbackUrl: string | undefined): ShareMetadata {
+  const url = (share.public_url || fallbackUrl || '').trim();
+  if (!url || share.public_url === url) return share;
+  return {
+    share_id: share.share_id,
+    revision: share.revision,
+    content_version: share.content_version,
+    selection: share.selection,
+    include_future: share.include_future,
+    show_tools: share.show_tools,
+    open_at: share.open_at,
+    public_url: url,
+    created_at: share.created_at,
+    updated_at: share.updated_at,
+    expires_at: share.expires_at,
+    status: share.status,
+    publication_status: share.publication_status,
+    pause_reason: share.pause_reason
+  };
+}
+
+export function appendShareCatalogPage(prev: ShareCatalog, next: ShareCatalog): ShareCatalog {
+  const existingIds = new Set<string>(prev.messages.map((m: PublicShareMessage) => m.message_id));
+  const appended = next.messages.filter((m: PublicShareMessage) => !existingIds.has(m.message_id));
+  return {
+    can_share: next.can_share,
+    reason: next.reason,
+    can_include_future: next.can_include_future,
+    can_claim: next.can_claim,
+    claim_kind: next.claim_kind,
+    snapshot_id: next.snapshot_id,
+    snapshot_version: next.snapshot_version,
+    expires_at: next.expires_at,
+    complete: next.complete,
+    total_messages: next.total_messages,
+    omitted_messages: next.omitted_messages,
+    omissions: next.omissions,
+    omission_counts: next.omission_counts,
+    automated_summary_warning: next.automated_summary_warning,
+    requires_insecure_transport_ack: next.requires_insecure_transport_ack,
+    transport_warning: next.transport_warning,
+    first_message_at: next.first_message_at ?? prev.first_message_at,
+    last_message_at: next.last_message_at ?? prev.last_message_at,
+    recent_messages: next.recent_messages.length > 0 ? next.recent_messages : prev.recent_messages,
+    messages: prev.messages.concat(appended),
+    next_cursor: next.next_cursor
+  };
+}
+
+export function mergeExistingShareLink(
+  shares: readonly ShareMetadata[],
+  shareId: string,
+  issued: ShareIssueLinkResponse
+): ShareMetadata[] {
+  const nextUrl = (issued.public_url || issued.share.public_url || '').trim();
+  const targetShareId = issued.share.share_id || shareId;
+  let matched = false;
+  const out = shares.map((item: ShareMetadata): ShareMetadata => {
+    if (item.share_id !== targetShareId && item.share_id !== shareId) return item;
+    matched = true;
+    return withSharePublicUrl(issued.share, nextUrl || item.public_url);
+  });
+  if (!matched && targetShareId) {
+    out.unshift(withSharePublicUrl(issued.share, nextUrl));
+  }
+  return out;
+}
+
+export function compactSummaryRecentMessages(catalog: ShareCatalog | undefined | null): PublicShareMessage[] {
+  if (!catalog) return [];
+  if (catalog.recent_messages.length > 0) {
+    return catalog.recent_messages.slice(-3);
+  }
+  return catalog.messages.slice(-3);
+}
+
+function formatCompactTimestamp(iso: string | null | undefined): string {
+  const trimmed = (iso || '').trim();
+  if (!trimmed) return '';
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return trimmed;
+  const d = new Date(ms);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${mm}-${dd} ${hh}:${min}`;
+}
+
+export function formatShareTimeRange(firstAt: string | null | undefined, lastAt: string | null | undefined): string {
+  const a = formatCompactTimestamp(firstAt);
+  const b = formatCompactTimestamp(lastAt);
+  if (a && b && a !== b) return `${a} – ${b}`;
+  return a || b;
+}
+
+export function mergeShareOmissionItems(
+  omissions: readonly string[],
+  omissionCounts: Readonly<Record<string, number>>
+): ShareOmissionDisplayItem[] {
+  const seen = new Set<string>();
+  const out: ShareOmissionDisplayItem[] = [];
+  for (const key of Object.keys(omissionCounts)) {
+    const count = omissionCounts[key];
+    if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
+      seen.add(key);
+      out.push({ category: key, count: Math.floor(count) });
+    }
+  }
+  for (let i = 0; i < omissions.length; i++) {
+    const cat = omissions[i].trim();
+    if (!cat || seen.has(cat)) continue;
+    seen.add(cat);
+    out.push({ category: cat, count: 0 });
+  }
+  out.sort((a, b) => (b.count !== a.count ? b.count - a.count : a.category.localeCompare(b.category)));
+  return out;
+}
+
+// ============================================================================
+// Safe Read-Only Markdown Sanitization (`AgentSharingMarkdown.swift` parity)
+// ============================================================================
+
+const PROMOTED_SHARE_FENCES: readonly string[] = [
+  'mermaid',
+  'math',
+  'persona-view',
+  'persona-pictures'
+];
+
+export function isSafeShareLink(rawUrl: string): boolean {
+  let trimmed = (rawUrl || '').trim();
+  if (trimmed.startsWith('<') && trimmed.endsWith('>') && trimmed.length >= 2) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed || /[\u0000-\u0020\u007f<>"'\\]/.test(trimmed)) return false;
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  const withoutScheme = trimmed.replace(/^https?:\/\//i, '');
+  const slashIdx = withoutScheme.search(/[/?#]/);
+  const authority = slashIdx >= 0 ? withoutScheme.slice(0, slashIdx) : withoutScheme;
+  if (!authority || authority.includes('@')) return false;
+  const host = authority.startsWith('[')
+    ? authority
+    : authority.split(':', 1)[0];
+  return host.length > 0 && !host.startsWith('.') && !host.endsWith('.');
+}
+
+interface InlineLinkMatch {
+  readonly label: string;
+  readonly rawTarget: string;
+  readonly endIndex: number;
+}
+
+function extractShareLinkDestination(rawTarget: string): string {
+  const trimmed = (rawTarget || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('<')) {
+    const endAngle = trimmed.indexOf('>');
+    if (endAngle > 1) return trimmed.slice(1, endAngle).trim();
+  }
+  const spaceIdx = trimmed.search(/\s/);
+  return (spaceIdx >= 0 ? trimmed.slice(0, spaceIdx) : trimmed).trim();
+}
+
+function parseInlineShareLink(text: string, bracketIndex: number): InlineLinkMatch | null {
+  let j = bracketIndex + 1;
+  let bracketDepth = 1;
+  while (j < text.length) {
+    if (text[j] === '\\' && j + 1 < text.length) { j += 2; continue; }
+    if (text[j] === '[') bracketDepth++;
+    else if (text[j] === ']') {
+      bracketDepth--;
+      if (bracketDepth === 0) break;
+    }
+    j++;
+  }
+  if (bracketDepth !== 0 || j + 1 >= text.length || text[j + 1] !== '(') return null;
+  const label = text.slice(bracketIndex + 1, j);
+  let k = j + 2;
+  let parenDepth = 1;
+  while (k < text.length) {
+    if (text[k] === '\\' && k + 1 < text.length) { k += 2; continue; }
+    if (text[k] === '(') parenDepth++;
+    else if (text[k] === ')') {
+      parenDepth--;
+      if (parenDepth === 0) break;
+    }
+    k++;
+  }
+  if (parenDepth !== 0) return null;
+  return {
+    label,
+    rawTarget: text.slice(j + 2, k),
+    endIndex: k + 1
+  };
+}
+
+function isPotentialAutolink(inner: string): boolean {
+  if (inner.includes(':')) {
+    const colon = inner.indexOf(':');
+    const scheme = inner.slice(0, colon);
+    return /^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme);
+  }
+  return inner.includes('@') && !inner.startsWith('@') && !inner.endsWith('@');
+}
+
+function sanitizeShareReferenceDefinition(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('[')) return null;
+  const closeBracket = trimmed.indexOf(']');
+  if (closeBracket <= 1 || closeBracket + 1 >= trimmed.length || trimmed[closeBracket + 1] !== ':') return null;
+  const rest = trimmed.slice(closeBracket + 2).trim();
+  if (!rest) return null;
+  const dest = extractShareLinkDestination(rest);
+  if (isSafeShareLink(dest)) return null;
+  return '';
+}
+
+function sanitizeShareLine(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === '`') {
+      let ticks = 0;
+      while (i + ticks < line.length && line[i + ticks] === '`') ticks++;
+      let j = i + ticks;
+      let closed = false;
+      while (j < line.length) {
+        if (line[j] === '`') {
+          let closeTicks = 0;
+          while (j + closeTicks < line.length && line[j + closeTicks] === '`') closeTicks++;
+          if (closeTicks === ticks) {
+            out += line.slice(i, j + closeTicks);
+            i = j + closeTicks;
+            closed = true;
+            break;
+          }
+          j += closeTicks;
+        } else {
+          j++;
+        }
+      }
+      if (!closed) {
+        out += line.slice(i, i + ticks);
+        i += ticks;
+      }
+      continue;
+    }
+    if (line[i] === '!' && i + 1 < line.length && line[i + 1] === '[') {
+      const match = parseInlineShareLink(line, i + 1);
+      if (match) {
+        const alt = match.label.trim();
+        if (alt) out += `[${alt}]`;
+        i = match.endIndex;
+        continue;
+      }
+    }
+    if (line[i] === '[') {
+      const match = parseInlineShareLink(line, i);
+      if (match) {
+        const dest = extractShareLinkDestination(match.rawTarget);
+        if (isSafeShareLink(dest)) {
+          out += line.slice(i, match.endIndex);
+        } else {
+          out += sanitizeShareLine(match.label);
+        }
+        i = match.endIndex;
+        continue;
+      }
+    }
+    if (line[i] === '<') {
+      let close = -1;
+      let quote = '';
+      for (let j = i + 1; j < line.length; j++) {
+        const ch = line[j];
+        if (quote) {
+          if (ch === quote) quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+          continue;
+        }
+        if (ch === '>') { close = j; break; }
+        if (ch === '<') break;
+      }
+      if (close > i) {
+        const inner = line.slice(i + 1, close);
+        const hasWs = /\s/.test(inner);
+        if (!hasWs && isSafeShareLink(inner)) {
+          out += line.slice(i, close + 1);
+        } else if (!hasWs && isPotentialAutolink(inner)) {
+          out += inner;
+        } else if (/^(?:\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/]|$)|!--)/.test(inner)) {
+          // Neutralize inline HTML tags (with or without attributes) and comments.
+          out += `&lt;${inner}&gt;`;
+        } else {
+          out += line.slice(i, close + 1);
+        }
+        i = close + 1;
+        continue;
+      }
+    }
+    out += line[i];
+    i++;
+  }
+  return out;
+}
+
+function parseFenceOpening(trimmed: string): { marker: string; info: string } | null {
+  const m = trimmed.match(/^(```+|~~~+)(.*)$/);
+  if (!m) return null;
+  return { marker: m[1], info: (m[2] || '').trim() };
+}
+
+function isFenceClosing(marker: string, trimmed: string): boolean {
+  const ch = marker[0];
+  const minLen = marker.length;
+  const re = ch === '`' ? /^(`+)\s*$/ : /^(~+)\s*$/;
+  const m = trimmed.match(re);
+  return !!m && m[1].length >= minLen;
+}
+
+/**
+ * Sanitizes Markdown outside code spans/fences:
+ * - keeps only `http:` / `https:` links without embedded credentials,
+ * - strips images (`![alt](url)` -> `[alt]`),
+ * - removes unsafe reference definitions (`[x]: javascript:...`),
+ * - neutralizes inline HTML tags,
+ * - downgrades live-view fences (`mermaid`, `math`, `persona-view`, `persona-pictures`) to plain code blocks.
+ */
+export function sanitizeShareMarkdown(markdown: string): string {
+  const text = (markdown || '').replace(/\r\n?/g, '\n');
+  if (!text) return '';
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let activeFence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (activeFence !== null) {
+      if (isFenceClosing(activeFence, trimmed)) activeFence = null;
+      out.push(line);
+      continue;
+    }
+    const opened = parseFenceOpening(trimmed);
+    if (opened) {
+      activeFence = opened.marker;
+      const lang = opened.info.split(/\s+/, 1)[0].toLowerCase();
+      if (PROMOTED_SHARE_FENCES.includes(lang)) {
+        out.push(line.replace(opened.marker + opened.info, opened.marker + 'text'));
+      } else {
+        out.push(line);
+      }
+      continue;
+    }
+    if (line.startsWith('    ') || line.startsWith('\t')) {
+      out.push(line);
+      continue;
+    }
+    const refNeutralized = sanitizeShareReferenceDefinition(line);
+    if (refNeutralized !== null) {
+      out.push(refNeutralized);
+      continue;
+    }
+    out.push(sanitizeShareLine(line));
+  }
+  return out.join('\n');
+}
+
+function stripFencedCodeBlocks(text: string): string {
+  const lines = (text || '').replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  let activeFence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (activeFence !== null) {
+      if (isFenceClosing(activeFence, trimmed)) activeFence = null;
+      continue;
+    }
+    const opened = parseFenceOpening(trimmed);
+    if (opened) {
+      activeFence = opened.marker;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function stripShareBlockPrefix(line: string): string {
+  return line
+    .trim()
+    .replace(/^>+\s*/, '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    .trim();
+}
+
+export function compactShareSnippet(text: string): string {
+  let working = stripFencedCodeBlocks(text);
+  working = sanitizeShareMarkdown(working)
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/[*_~]+/g, '')
+    .replace(/^>+\s*/gm, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^(?:[-*+]|\d+[.)])\s+/gm, '');
+  return working.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Shortens long multi-block messages for compact selectable rows while preserving safe inline
+ * Markdown and stripping leading block markers (`#`, `>`, list markers) before joining lines.
+ */
+export function compactShareExcerpt(text: string, maxChars: number = 240): string {
+  const withoutFences = stripFencedCodeBlocks(text);
+  const lines = withoutFences
+    .split('\n')
+    .map((line: string) => stripShareBlockPrefix(line))
+    .filter((line: string) => !!line);
+  const joined = sanitizeShareMarkdown(lines.slice(0, 2).join(' '));
+  if (joined.length <= maxChars) return joined;
+  return joined.slice(0, maxChars).trim() + '…';
+}
+
+function parseErrorBodyRecord(rawBody: string): Record<string, Object> {
+  if (!rawBody) return {};
+  try {
+    const parsed: Object = JSON.parse(rawBody) as Object;
+    return asRecord(parsed);
+  } catch (_) {
+    return {};
+  }
+}
+
+function hasRetryableFieldOnError(rec: Record<string, Object>, bodyObj: Record<string, Object>): boolean {
+  if (typeof rec['retryable'] === 'boolean') return true;
+  const fields = asRecord(rec['fields']);
+  if (typeof fields['retryable'] === 'boolean') return true;
+  if (typeof bodyObj['retryable'] === 'boolean') return true;
+  return false;
+}
+
+export function isMissingShareEndpointError(rawError: Object | undefined | null): boolean {
+  const rec = asRecord(rawError);
+  const status = readNumber(rec, 'status', 0);
+  const bodyObj = parseErrorBodyRecord(readText(rec, 'rawBody'));
+  const code = (readText(rec, 'code', readText(bodyObj, 'code', readText(rec, 'message')))).toLowerCase();
+  if (status === 405 || status === 501) return true;
+  if (code === 'route_not_found' || code === 'method_not_allowed' || code === 'not_implemented' || code === 'hub_outdated') {
+    return true;
+  }
+  if (status === 404) {
+    if (code !== 'not_found' && code !== 'share_not_found') return true;
+    // Older Hubs fall through apierr.Body(404) emitting {"code":"not_found","retryable":false};
+    // newer share routes use shareTransportError which omits "retryable".
+    if (code === 'not_found' && hasRetryableFieldOnError(rec, bodyObj)) return true;
+  }
+  return false;
 }
 
 export function mapShareHttpCode(rawError: Object | undefined | null, isAssistant: boolean): string {
   const rec = asRecord(rawError);
   const status = readNumber(rec, 'status', 0);
-  const rawCode = readText(rec, 'code', readText(rec, 'message')).toLowerCase();
+  const bodyObj = parseErrorBodyRecord(readText(rec, 'rawBody'));
+  const rawCode = readText(rec, 'code', readText(bodyObj, 'code', readText(rec, 'message'))).toLowerCase();
   const cleanCode = /^[a-z][a-z0-9_]{0,63}$/.test(rawCode) ? rawCode : '';
-  if (isAssistant && (cleanCode === 'not_implemented' || cleanCode === 'route_not_found' || cleanCode === 'method_not_allowed' || status === 405 || status === 501 || (status === 404 && cleanCode !== 'not_found'))) {
-    return 'hub_outdated';
+  if (isAssistant) {
+    if (cleanCode === 'not_implemented' || cleanCode === 'route_not_found' || cleanCode === 'method_not_allowed' || cleanCode === 'hub_outdated') {
+      return 'hub_outdated';
+    }
+    if (status === 405 || status === 501) return 'hub_outdated';
+    if (status === 404 && (cleanCode !== 'not_found' || hasRetryableFieldOnError(rec, bodyObj))) {
+      return 'hub_outdated';
+    }
   }
   return cleanCode || 'unavailable';
 }
@@ -459,9 +1163,9 @@ export function resolveShareGuidance(
     if (canClaim && !isAssistant) {
       return {
         kind: 'candidate_claim',
-        titleKey: 'share_claim_title',
-        bodyKey: 'share_claim_body',
-        actionHintKey: 'share_claim_action',
+        titleKey: 'share_claim_candidate_title',
+        bodyKey: 'share_claim_candidate_body',
+        actionHintKey: 'share_claim_candidate_action',
         blocking: true
       };
     }
@@ -470,9 +1174,9 @@ export function resolveShareGuidance(
   if (canClaim && !isAssistant && c === 'ownership_unbound') {
     return {
       kind: 'candidate_claim',
-      titleKey: 'share_claim_title',
-      bodyKey: 'share_claim_body',
-      actionHintKey: 'share_claim_action',
+      titleKey: 'share_claim_candidate_title',
+      bodyKey: 'share_claim_candidate_body',
+      actionHintKey: 'share_claim_candidate_action',
       blocking: true
     };
   }
@@ -562,6 +1266,7 @@ export function omissionLabelKey(category: string): string {
     case 'card_or_approval': return 'share_omit_card_or_approval';
     case 'delegation_brief': return 'share_omit_delegation_brief';
     case 'incomplete_or_unclosed': return 'share_omit_incomplete_or_unclosed';
+    case 'unsupported_content': return 'share_omit_unsupported_content';
     default: return 'share_omit_filtered';
   }
 }
