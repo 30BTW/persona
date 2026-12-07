@@ -398,12 +398,13 @@ type ShareProjectionMessage struct {
 	Message   PublicShareMessage `json:"message"`
 }
 type ShareProjection struct {
-	Complete  bool                     `json:"complete"`
-	Reason    string                   `json:"reason,omitempty"`
-	Frontier  ShareFrontier            `json:"frontier"`
-	Messages  []ShareProjectionMessage `json:"messages"`
-	Omitted   int                      `json:"omitted_messages"`
-	Omissions []string                 `json:"omissions"`
+	Complete       bool                     `json:"complete"`
+	Reason         string                   `json:"reason,omitempty"`
+	Frontier       ShareFrontier            `json:"frontier"`
+	Messages       []ShareProjectionMessage `json:"messages"`
+	Omitted        int                      `json:"omitted_messages"`
+	Omissions      []string                 `json:"omissions"`
+	OmissionCounts map[string]int           `json:"omission_counts,omitempty"`
 }
 
 type modeActorKey struct{}

@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import { setToken } from "../lib/api";
 import type { Session } from "../lib/types";
+import { loadMarkdown } from "../ui/MarkdownOnDemand";
 import { SharesClient } from "./client";
 import { SharingModel } from "./model";
-import SharingDialog, { displayTime, isoTime, localTime, selectedCount, sharingError } from "./SharingDialog";
+import SharingDialog, { displayTime, isoTime, localTime, PlainMessage, selectedCount, sharingError } from "./SharingDialog";
 import type { Catalog, ShareMetadata } from "./types";
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const now = () => new Date(Date.now() + 600000).toISOString();
-const catalog: Catalog = { can_share: true, reason: null, can_include_future: true, snapshot_id: "snapshot-1", snapshot_version: "version-1", expires_at: now(), complete: true, total_messages: 101, omitted_messages: 1, omissions: ["source_unsupported"], messages: [{ message_id: "catalog-1", role: "user", text: "Synthetic first input", selectable: true }], next_cursor: "catalog-next" };
+const catalog: Catalog = { can_share: true, reason: null, can_include_future: true, snapshot_id: "snapshot-1", snapshot_version: "version-1", expires_at: now(), complete: true, total_messages: 101, omitted_messages: 1, omissions: ["unsupported_content"], omission_counts: { unsupported_content: 1 }, requires_insecure_transport_ack: false, transport_warning: null, messages: [{ message_id: "catalog-1", role: "user", text: "Synthetic first input", selectable: true }], next_cursor: "catalog-next" };
 const share = (patch: Partial<ShareMetadata> = {}): ShareMetadata => ({ share_id: "share-1", revision: 1, content_version: 1, selection: { mode: "all", count: 101 }, include_future: false, show_tools: false, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), expires_at: now(), status: "active", publication_status: "frozen", pause_reason: null, ...patch });
 function setup(fetch: typeof globalThis.fetch) { vi.stubGlobal("fetch", fetch); const client = new SharesClient("assistant-synthetic", "computer-synthetic", "session-synthetic", () => true); return new SharingModel(client, () => {}); }
+beforeAll(() => loadMarkdown());
 beforeEach(() => setToken("synthetic-credential-a"));
 afterEach(() => { vi.unstubAllGlobals(); setToken(""); });
 describe("sharing uses the frozen HTTP contract", () => {
@@ -34,33 +36,40 @@ describe("sharing uses the frozen HTTP contract", () => {
     await client.create({ snapshot_id: "snapshot-1", snapshot_version: "version-1", selection: { mode: "all" }, include_future: false, show_tools: false, expires_in_days: 3 }, { sensitive_content: true, policy_version: 1, preview_id: "preview" });
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).client_request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/); client.dispose();
   });
-  it("all means the complete server catalog, not the loaded tail; exact preview acknowledgement binds create", async () => {
+  it("all means the complete server catalog; HTTPS create is enabled immediately without preview or acknowledgement", async () => {
     const calls: { path: string; body: Record<string, unknown> }[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
       const path = String(url); const body = init?.body ? JSON.parse(String(init.body)) : {}; calls.push({ path, body });
       if (path.includes("share-catalog")) return response(catalog);
-      if (path.includes("share-preview")) return response({ preview_id: "preview-1", policy_version: 1, expires_at: now(), selected_count: 101, omitted_count: 1, messages: [], next_cursor: null });
       return response({ share: share(), public_url: `https://share.example.test/share/${"A".repeat(64)}` });
     }); const model = setup(fetch);
     await model.beginCreate(); expect(model.state).toMatchObject({ days: 3, includeFuture: false, showTools: false });
-    expect(model.state.catalog?.messages).toHaveLength(1); await model.preview(); model.acknowledge(true); await model.save();
-    expect(calls.at(-1)?.body).toMatchObject({ machine: "computer-synthetic", session_id: "session-synthetic", selection: { mode: "all" }, expires_in_days: 3, include_future: false, show_tools: false, acknowledgement: { sensitive_content: true, preview_id: "preview-1", policy_version: 1 } });
+    expect(model.state.catalog?.messages).toHaveLength(1);
+    expect(model.canSave()).toBe(true);
+    await model.save();
+    expect(calls.some((c) => c.path.includes("share-preview"))).toBe(false);
+    expect(calls.at(-1)?.body).toMatchObject({ machine: "computer-synthetic", session_id: "session-synthetic", selection: { mode: "all" }, expires_in_days: 3, include_future: false, show_tools: false });
+    expect(calls.at(-1)?.body.acknowledgement).toBeUndefined();
     expect(model.state.stage).toBe("created"); await model.list(); expect(model.state.publicURL).toBeNull(); model.dispose();
   });
-  it("pagination retains snapshot identity and policy changes invalidate consent, including away/back", async () => {
+  it("pagination retains snapshot identity and policy changes clear optional preview while keeping create enabled", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (url) => String(url).includes("cursor=") ? response({ ...catalog, messages: [{ message_id: "catalog-older", role: "assistant", text: "Synthetic older result", selectable: true }], next_cursor: null }) : String(url).includes("share-catalog") ? response(catalog) : response({ preview_id: "preview-1", policy_version: 1, expires_at: now(), selected_count: 101, omitted_count: 0, messages: [], next_cursor: null }));
     const model = setup(fetch); await model.beginCreate(); await model.moreCatalog(); expect(model.state.catalog?.messages).toHaveLength(2);
     expect(String(fetch.mock.calls[1][0])).toContain("snapshot_id=snapshot-1");
-    model.change({ selection: { mode: "from", from_message_id: "catalog-older" } }); await model.preview(); model.acknowledge(true); expect(model.canSave()).toBe(true);
-    model.change({ days: 7 }); model.change({ days: 3 }); expect(model.canSave()).toBe(false); expect(model.state.preview).toBeNull(); model.dispose();
+    model.change({ selection: { mode: "from", from_message_id: "catalog-older" } });
+    expect(model.canSave()).toBe(true);
+    await model.preview(); expect(model.state.preview?.preview_id).toBe("preview-1");
+    model.change({ days: 7 }); expect(model.state.preview).toBeNull(); expect(model.canSave()).toBe(true); model.dispose();
   });
-  it("requires complete preview pagination and recovers a lost creation without replay", async () => {
+  it("optional preview can remain partially paginated and recovers a lost creation without replay", async () => {
     let pages = 0; const expiry = now(); const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
       if (String(url).includes("share-catalog")) return response(catalog);
       if (String(url).includes("share-preview")) return response({ preview_id: "preview-1", policy_version: 1, expires_at: expiry, selected_count: 101, omitted_count: 0, messages: [], next_cursor: pages++ === 0 ? "preview-next" : null });
       if (init?.method === "POST") throw new TypeError("synthetic connection interruption");
       return response({ shares: [share()] });
-    }); const model = setup(fetch); await model.beginCreate(); await model.preview(); model.acknowledge(true); expect(model.canSave()).toBe(false); await model.morePreview(); model.acknowledge(true);
+    }); const model = setup(fetch); await model.beginCreate(); await model.preview();
+    expect(model.state.preview?.next_cursor).toBe("preview-next");
+    expect(model.canSave()).toBe(true);
     const saving = model.save(); void model.save(); await saving; expect(model.state.error).toBe("lost"); expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST" && !String(init.body).includes("operation"))).toHaveLength(1);
     await model.list(); expect(model.state.shares).toHaveLength(1); expect(model.state.publicURL).toBeNull(); model.dispose();
   });
@@ -74,29 +83,46 @@ describe("sharing uses the frozen HTTP contract", () => {
     }); const model = setup(fetch); await model.edit("share-1"); model.change({ removed: ["editor-1"] }); expect(model.canSave()).toBe(true); await model.save(); await model.revoke(); expect(model.policy()).toBeNull(); expect(model.state.target?.status).toBe("revoked");
     expect(fetch.mock.calls.some(([url]) => /share-catalog|share-preview/.test(String(url)))).toBe(false); model.dispose();
   });
-  it("expiry extension/tools/future/replacement all require a new exact policy preview", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async (url) => String(url).includes("/messages") ? response({ revision: 1, content_version: 1, messages: [], next_cursor: null }) : String(url).includes("share-preview") ? response({ preview_id: "update-preview", policy_version: 1, expires_at: now(), selected_count: 1, omitted_count: 0, messages: [], next_cursor: null }) : response({ share: share(), can_widen: true, reason: null }));
-    const model = setup(fetch); await model.edit("share-1"); model.change({ showTools: true, includeFuture: true, expiresAt: new Date(Date.now() + 86400000).toISOString() });
-    expect(model.canSave()).toBe(false); await model.preview(); expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toMatchObject({ operation: "update", share_id: "share-1", expected_revision: 1, expected_content_version: 1, include_future: true, show_tools: true });
-    model.acknowledge(true); expect(model.canSave()).toBe(true); model.change({ expiresAt: new Date(Date.now() + 31 * 86400000).toISOString() }); expect(model.policy()).toBeNull(); model.dispose();
+  it("expiry extension, tools toggle, and resuming paused future sharing save without re-previewing on HTTPS", async () => {
+    const patchBodies: Record<string, unknown>[] = [];
+    const paused = share({ include_future: true, publication_status: "paused", pause_reason: "source_changed" });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url).includes("/messages")) return response({ revision: 2, content_version: 1, messages: [], next_cursor: null });
+      if (init?.method === "PATCH") {
+        patchBodies.push(JSON.parse(String(init.body)));
+        return response({ share: share({ revision: 2, content_version: 1, include_future: true, show_tools: true, publication_status: "live", pause_reason: null }) });
+      }
+      return response({ share: paused, can_widen: true, reason: null, requires_insecure_transport_ack: false, transport_warning: null });
+    });
+    const model = setup(fetch);
+    await model.edit("share-1");
+    model.change({ showTools: true, includeFuture: true, expiresAt: new Date(Date.now() + 86400000).toISOString() });
+    expect(model.canSave()).toBe(true);
+    await model.save();
+    expect(patchBodies).toHaveLength(1);
+    expect(patchBodies[0]).toMatchObject({ expected_revision: 1, expected_content_version: 1, include_future: true, show_tools: true });
+    expect(patchBodies[0].acknowledgement).toBeUndefined();
+    model.change({ expiresAt: new Date(Date.now() + 31 * 86400000).toISOString() }); expect(model.policy()).toBeNull(); model.dispose();
   });
-  it("accepts an independent HTTP origin only after a separately bound transport acknowledgement", async () => {
+  it("requires transport acknowledgement on plain HTTP without forcing a preview", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (url) => {
-      if (String(url).includes("share-catalog")) return response(catalog);
-      if (String(url).includes("share-preview")) return response({ preview_id: "http-preview", policy_version: 1, expires_at: now(), selected_count: 1, omitted_count: 0, messages: [], next_cursor: null, requires_insecure_transport_ack: true });
+      if (String(url).includes("share-catalog")) return response({ ...catalog, requires_insecure_transport_ack: true, transport_warning: "Plain HTTP warning" });
       return response({ share: share(), public_url: `http://localhost:10306/share/${"A".repeat(64)}` });
     });
-    const model = setup(fetch); await model.beginCreate(); await model.preview(); model.acknowledge(true);
-    expect(model.canSave()).toBe(false); model.acknowledgeTransport(true); expect(model.canSave()).toBe(true);
-    model.change({ days: 7 }); expect(model.state.transportAcknowledged).toBe(false);
-    await model.preview(); model.acknowledge(true); model.acknowledgeTransport(true); await model.save();
-    expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)).acknowledgement).toEqual({ sensitive_content: true, policy_version: 1, preview_id: "http-preview", insecure_transport: true });
+    const model = setup(fetch); await model.beginCreate();
+    expect(model.requiresTransportAck()).toBe(true);
+    expect(model.canSave()).toBe(false);
+    model.acknowledgeTransport(true); expect(model.canSave()).toBe(true);
+    model.change({ days: 7 }); expect(model.state.transportAcknowledged).toBe(false); expect(model.canSave()).toBe(false);
+    model.acknowledgeTransport(true); await model.save();
+    expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)).acknowledgement).toEqual({ insecure_transport: true });
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("share-preview"))).toBe(false);
     expect(model.state.stage).toBe("created"); model.dispose();
   });
   it.each(["http://localhost:10306", "https://share.example.test"])("rejects an unacknowledged HTTP or same-origin capability response: %s", async (origin) => {
     const url = origin.startsWith("https") ? location.origin : origin;
-    const model = setup(vi.fn<typeof globalThis.fetch>(async (path) => String(path).includes("share-catalog") ? response(catalog) : String(path).includes("share-preview") ? response({ preview_id: "preview", policy_version: 1, expires_at: now(), selected_count: 1, omitted_count: 0, messages: [], next_cursor: null }) : response({ share: share(), public_url: `${url}/share/${"A".repeat(64)}` })));
-    await model.beginCreate(); await model.preview(); model.acknowledge(true); await model.save(); expect(model.state.publicURL).toBeNull(); expect(model.state.error).toBe("lost"); model.dispose();
+    const model = setup(vi.fn<typeof globalThis.fetch>(async (path) => String(path).includes("share-catalog") ? response(catalog) : response({ share: share(), public_url: `${url}/share/${"A".repeat(64)}` })));
+    await model.beginCreate(); await model.save(); expect(model.state.publicURL).toBeNull(); expect(model.state.error).toBe("lost"); model.dispose();
   });
   it("denied catalogs never permit preview/create", async () => {
     const model = setup(vi.fn<typeof globalThis.fetch>(async () => response({ can_share: false, reason: "ownership_unbound", can_include_future: false, messages: [] })));
@@ -339,7 +365,7 @@ describe("sharing uses the frozen HTTP contract", () => {
     }
   });
 
-  it("supports candidate ownership preview, explicit confirmation, and error recovery", async () => {
+  it("supports one-click multi-member candidate claim with no preview or checkbox and handles errors", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     await initI18n("en");
     const sess = { machine_id: "computer-synthetic", session_id: "session-delegated", manager: "assistant-synthetic" } as Session;
@@ -354,33 +380,18 @@ describe("sharing uses the frozen HTTP contract", () => {
       calls.push({ method, url, body });
       if (url.includes("/share-catalog")) {
         if (!claimed) {
-          return response({ can_share: false, reason: "ownership_unbound", can_claim: true, can_include_future: false, messages: [] });
+          return response({ can_share: false, reason: "ownership_unbound", can_claim: true, claim_kind: "candidate", can_include_future: false, messages: [] });
         }
         return response({
           can_share: true, reason: null, can_include_future: true,
           snapshot_id: "snap-claimed", snapshot_version: "sv-1", expires_at: now(), complete: true,
-          total_messages: 2, omitted_messages: 0, omissions: [],
+          total_messages: 2, omitted_messages: 0, omissions: [], omission_counts: {},
+          requires_insecure_transport_ack: false, transport_warning: null,
           messages: [
             { message_id: "m1", role: "user", text: "Fix login bug", selectable: true },
             { message_id: "m2", role: "assistant", text: "Patched login handler.", selectable: true },
           ],
           next_cursor: null,
-        });
-      }
-      if (url.includes("/ownership-claim") && method === "GET") {
-        return response({
-          verification_id: "ver-claim-1",
-          verification_version: "vv-claim-1",
-          incarnation: "inc-1",
-          source_kind: "claude",
-          complete: true,
-          message_count: 2,
-          preview: [
-            { message_id: "p1", role: "user", text: "Fix login bug" },
-            { message_id: "p2", role: "assistant", text: "Patched login handler." },
-          ],
-          next_cursor: null,
-          expires_at: now(),
         });
       }
       if (url.includes("/ownership-claim") && method === "POST") {
@@ -404,60 +415,36 @@ describe("sharing uses the frozen HTTP contract", () => {
       await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
       await flush();
 
-      // Open New link -> share-catalog returns ownership_unbound + can_claim: true.
       await act(async () => findBtn("New link")!.click());
       await flush();
 
       const claimPanel = document.querySelector("[data-sharing-claim]");
       expect(claimPanel).toBeTruthy();
-      expect(document.querySelector('[data-sharing-guidance="ownership_unbound"]')).toBeNull();
+      expect(claimPanel!.querySelectorAll('input[type="checkbox"]').length).toBe(0);
       expect(findBtn("Create link")).toBeUndefined();
-      expect(document.querySelectorAll('[role="switch"]').length).toBe(0);
 
-      // Step 1: Load sealed preview via GET /ownership-claim.
-      const reviewBtn = findBtn("Review & confirm ownership")!;
-      expect(reviewBtn).toBeTruthy();
-      await act(async () => reviewBtn.click());
-      await flush();
-
-      expect(claimPanel?.textContent).toContain("Fix login bug");
-      expect(claimPanel?.textContent).toContain("Patched login handler.");
-      const confirmBtn = findBtn("Confirm ownership")!;
-      expect(confirmBtn).toBeTruthy();
-      expect(confirmBtn.disabled).toBe(true);
-
-      // Tick explicit confirmation checkbox -> enables Confirm ownership.
-      const checkbox = claimPanel!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      expect(checkbox).toBeTruthy();
-      await act(async () => { checkbox.click(); });
-      await flush();
-      expect(confirmBtn.disabled).toBe(false);
-
-      // Verify conflict recovery (source_changed clears stale preview and surfaces localized error).
+      // Conflict recovery shows localized alert.
       postError = "source_changed";
-      await act(async () => confirmBtn.click());
+      const claimBtn = findBtn("Claim conversation")!;
+      expect(claimBtn).toBeTruthy();
+      expect(claimBtn.disabled).toBe(false);
+      await act(async () => claimBtn.click());
       await flush();
       expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/changed/i);
 
-      // Reload preview and confirm successfully -> transitions into shareable catalog!
+      // One click succeeds without any GET /ownership-claim preview step.
       postError = null;
-      await act(async () => findBtn("Review & confirm ownership")!.click());
-      await flush();
-      const checkbox2 = document.querySelector<HTMLInputElement>('[data-sharing-claim] input[type="checkbox"]')!;
-      await act(async () => { checkbox2.click(); });
-      await flush();
-      await act(async () => findBtn("Confirm ownership")!.click());
+      await act(async () => findBtn("Claim conversation")!.click());
       await flush();
 
+      expect(calls.some((c) => c.method === "GET" && c.url.includes("/ownership-claim"))).toBe(false);
       const postCall = calls.find((c) => c.method === "POST" && c.url.includes("/ownership-claim"));
-      expect(postCall?.body).toEqual({
-        verification_id: "ver-claim-1",
-        verification_version: "vv-claim-1",
-        confirmed: true,
-      });
-      // Now share catalog is loaded and ready to share!
+      expect(postCall?.body).toEqual({ confirmed: true });
       expect(document.querySelector("[data-sharing-claim]")).toBeNull();
       expect(document.querySelector("[data-sharing-selected]")?.textContent).toContain("2");
+      // Create link is immediately enabled with zero checkboxes on HTTPS.
+      expect(findBtn("Create link")?.disabled).toBe(false);
+      expect(document.querySelectorAll('input[type="checkbox"]').length).toBe(0);
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -465,91 +452,157 @@ describe("sharing uses the frozen HTTP contract", () => {
     }
   });
 
-  it("supports single-owner self-claim for unattributed local CLI / Antigravity Desktop sessions", async () => {
+  it("shows no extra confirmation on HTTPS, keeps HTTP-only transport warning, and saves updates directly", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     await initI18n("en");
-    const sess = { machine_id: "computer-synthetic", session_id: "desktop-agy-c0000000-0000-4000-8000-000000000099", manager: "assistant-synthetic" } as Session;
-    let claimed = false;
+    const sess = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+    const findBtn = (labelText: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === labelText);
+    const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
 
-    const mockFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url.includes("/share-catalog")) {
-        if (!claimed) {
-          return response({
-            can_share: false,
-            reason: "ownership_unbound",
-            can_claim: true,
-            claim_kind: "single_owner",
-            can_include_future: false,
-            messages: [],
-          });
-        }
+    // 1. HTTPS: Create link enabled right away, zero checkboxes, omission counts visible before creating, edit saves directly without confirmation dialog.
+    let patched = false;
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      const s = String(url);
+      if (s.includes("share-catalog")) {
         return response({
-          can_share: true,
-          reason: null,
-          can_include_future: true,
-          snapshot_id: "snap-self-claimed",
-          snapshot_version: "sv-self-1",
-          expires_at: now(),
-          complete: true,
-          total_messages: 1,
-          omitted_messages: 1,
-          omissions: ["unknown_provenance"],
-          messages: [{ message_id: "m1", role: "assistant", text: "Desktop verified summary.", selectable: true }],
-          next_cursor: null,
+          ...catalog,
+          omitted_messages: 3,
+          omissions: ["unfinished_turn", "unsupported_content"],
+          omission_counts: { unfinished_turn: 1, unsupported_content: 2 },
+          requires_insecure_transport_ack: false,
+          transport_warning: null,
         });
       }
-      if (url.includes("/ownership-claim") && method === "GET") {
-        return response({
-          verification_id: "ver-self-1",
-          verification_version: "vv-self-1",
-          incarnation: "inc-self-1",
-          source_kind: "agy",
-          complete: true,
-          message_count: 1,
-          preview: [{ message_id: "p1", role: "assistant", text: "Desktop verified summary." }],
-          next_cursor: null,
-          expires_at: now(),
-        });
+      if (s.includes("/messages")) return response({ revision: 1, content_version: 1, messages: [], next_cursor: null });
+      if (init?.method === "PATCH") {
+        patched = true;
+        return response({ share: share({ revision: 2, show_tools: true }) });
       }
-      if (url.includes("/ownership-claim") && method === "POST") {
-        claimed = true;
-        return response({ owner_subject: "sub-sole", owner_revision: 1, incarnation: "inc-self-1", audit_id: "aud-self-1" });
-      }
-      return response({ shares: [] });
-    });
-    vi.stubGlobal("fetch", mockFetch);
+      if (s.includes("/agent-shares/share-1")) return response({ share: share(), can_widen: true, reason: null, requires_insecure_transport_ack: false, transport_warning: null });
+      return response({ shares: [share()] });
+    }));
 
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
-    const findBtn = (labelText: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === labelText);
-
     try {
       await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
       await flush();
-
       await act(async () => findBtn("New link")!.click());
       await flush();
 
-      const claimPanel = document.querySelector<HTMLElement>('[data-sharing-claim-kind="single_owner"]');
-      expect(claimPanel).toBeTruthy();
-      expect(claimPanel!.textContent).toContain("Antigravity Desktop");
+      expect(document.querySelector("[data-sharing-http-warning]")).toBeNull();
+      expect(document.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+      expect(document.querySelector("[data-sharing-omissions]")?.textContent).toContain("(2)");
+      expect(findBtn("Create link")?.disabled).toBe(false);
+      expect(findBtn("Preview")?.disabled).toBe(false);
 
-      await act(async () => findBtn("Review & confirm ownership")!.click());
+      // Edit link and save directly without any confirmation dialog.
+      await act(async () => findBtn("Back")!.click());
       await flush();
-      expect(claimPanel!.textContent).toContain("Desktop verified summary.");
+      await act(async () => findBtn("Edit")!.click());
+      await flush();
+      const switches = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+      await act(async () => switches[1].click()); // toggle show_tools
+      await flush();
+      expect(findBtn("Save changes")?.disabled).toBe(false);
+      await act(async () => findBtn("Save changes")!.click());
+      await flush();
+      expect(patched).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
 
-      const checkbox = claimPanel!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      await act(async () => { checkbox.click(); });
+    // 2. Plain HTTP: transport warning & checkbox appear immediately and gate Create link until ticked.
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (url) => {
+      if (String(url).includes("share-catalog")) {
+        return response({ ...catalog, requires_insecure_transport_ack: true, transport_warning: "Plain HTTP site warning" });
+      }
+      return response({ shares: [] });
+    }));
+    const host2 = document.createElement("div");
+    document.body.append(host2);
+    const root2 = createRoot(host2);
+    try {
+      await act(async () => root2.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
       await flush();
-      await act(async () => findBtn("Confirm ownership")!.click());
+      await act(async () => findBtn("New link")!.click());
       await flush();
 
-      expect(document.querySelector("[data-sharing-claim]")).toBeNull();
-      expect(document.querySelector("[data-sharing-selected]")?.textContent).toContain("1");
+      const httpWarn = document.querySelector("[data-sharing-http-warning]");
+      expect(httpWarn?.textContent).toContain("Plain HTTP site warning");
+      expect(findBtn("Create link")?.disabled).toBe(true);
+      const cb = httpWarn!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      await act(async () => cb.click());
+      await flush();
+      expect(findBtn("Create link")?.disabled).toBe(false);
+    } finally {
+      await act(async () => root2.unmount());
+      host2.remove();
+      await initI18n("zh-Hans");
+    }
+  });
+
+  it("renders safe Markdown in share previews: GFM features work, raw HTML stays text, only http/https links, no remote images", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n("en");
+    const sampleMarkdown = [
+      "## Heading",
+      "",
+      "Some **bold**, *italic*, and `inlineCode`.",
+      "",
+      "- list item one",
+      "- list item two",
+      "",
+      "> quoted line",
+      "",
+      "| Col A | Col B |",
+      "| --- | --- |",
+      "| val1 | val2 |",
+      "",
+      "```ts",
+      "const x = 1;",
+      "```",
+      "",
+      "[Safe HTTPS](https://example.test/docs) [Safe HTTP](http://example.test/info)",
+      "[Bad JS](javascript:alert(1)) [Bad Mail](mailto:user@example.test) [Bad App](persona://session/m/s) [Bad Rel](/etc/passwd)",
+      "![Remote tracker](https://tracker.example.test/pixel.png)",
+      "<script>window.__xss=1</script><img src=x onerror=alert(1)><b>rawHtml</b>",
+    ].join("\n");
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(PlainMessage, { message: { message_id: "md-1", role: "assistant", text: sampleMarkdown } })));
+      for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
+
+      expect(host.querySelector("h2")?.textContent).toBe("Heading");
+      expect(host.querySelector("strong")?.textContent).toBe("bold");
+      expect(host.querySelector("em")?.textContent).toBe("italic");
+      expect([...host.querySelectorAll("code")].some((el) => el.textContent === "inlineCode")).toBe(true);
+      expect(host.querySelector("pre code")?.textContent).toContain("const x = 1;");
+      expect(host.querySelectorAll("ul li").length).toBe(2);
+      expect(host.querySelector("blockquote")?.textContent).toContain("quoted line");
+      expect(host.querySelectorAll("table td").length).toBe(2);
+
+      // Only http/https links render as <a>.
+      const links = [...host.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+      expect(links).toEqual(["https://example.test/docs", "http://example.test/info"]);
+      for (const a of host.querySelectorAll("a")) {
+        expect(a.getAttribute("rel")).toContain("noopener");
+      }
+
+      // No remote images or raw HTML elements rendered.
+      expect(host.querySelectorAll("img").length).toBe(0);
+      expect(host.querySelectorAll("script").length).toBe(0);
+      expect(host.querySelectorAll("b").length).toBe(0);
+      expect(host.textContent).toContain("[Remote tracker]");
+      expect(host.textContent).toContain("Bad JS");
+      expect(host.textContent).toContain("Bad Mail");
+      expect(host.textContent).toContain("Bad App");
+      expect(host.textContent).toContain("<script>");
     } finally {
       await act(async () => root.unmount());
       host.remove();

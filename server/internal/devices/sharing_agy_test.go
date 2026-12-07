@@ -87,13 +87,13 @@ func TestShareAgyCatalogPreviewFutureAndEmptyRefusal(t *testing.T) {
 	var mu sync.Mutex
 	transcripts := map[string][]byte{
 		sessionID: []byte(strings.Join([]string{
-			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\nSynthetic Persona submission with extra context\n</USER_REQUEST>"}`,
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\n<persona-context>\nPrivate workspace snapshot\n</persona-context>\nSynthetic Persona submission\n</USER_REQUEST>"}`,
 			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Checking file","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/a.txt"}}]}`,
 			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:02Z","content":"Synthetic tool output"}`,
 			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:03Z","content":"Synthetic agy answer one"}`,
 		}, "\n") + "\n"),
-		// Direct CLI session with only USER_INPUT and no completed assistant turn (selectable content is empty).
-		emptySID: []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\nOnly typed input\n</USER_REQUEST>"}` + "\n"),
+		// Session with only a still-running turn (selectable content is empty).
+		emptySID: []byte(`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-02-01T00:00:00Z","content":"Still running"}` + "\n"),
 		// Antigravity Desktop session with inline tool + spilled external output.txt tool (spilled entry omitted).
 		desktopSID: []byte(strings.Join([]string{
 			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\nDesktop direct typed prompt\n</USER_REQUEST>"}`,
@@ -179,14 +179,14 @@ func TestShareAgyCatalogPreviewFutureAndEmptyRefusal(t *testing.T) {
 		t.Fatal("all selection on empty catalog was accepted")
 	}
 
-	// 3. Normal agy session catalog returns receipt user message + assistant turn, omits native USER_INPUT as unknown_provenance.
+	// 3. Normal agy session catalog deduplicates matching native USER_INPUT against the verified receipt and strips context snapshot.
 	code, cat, _ := call(caller, "GET", "/api/v1/sessions/"+machine+"/"+sessionID+"/share-catalog", nil)
 	if code != 200 || cat["can_share"] != true || cat["total_messages"].(float64) != 2 || cat["omitted_messages"].(float64) != 1 {
 		t.Fatalf("agy catalog: code=%d body=%+v", code, cat)
 	}
 	msgs := cat["messages"].([]any)
 	if msgs[0].(map[string]any)["role"] != "user" || msgs[0].(map[string]any)["text"] != "Synthetic Persona submission" {
-		t.Fatalf("first message not interleaved submission receipt: %+v", msgs[0])
+		t.Fatalf("first message not deduplicated submission receipt: %+v", msgs[0])
 	}
 	if msgs[1].(map[string]any)["role"] != "assistant" || msgs[1].(map[string]any)["text"] != "Synthetic agy answer one" {
 		t.Fatalf("second message not agy assistant answer: %+v", msgs[1])
@@ -251,10 +251,10 @@ func TestShareAgyCatalogPreviewFutureAndEmptyRefusal(t *testing.T) {
 		t.Fatalf("rewind did not pause while retaining sealed history: code=%d body=%+v", code, pub)
 	}
 
-	// 8. Desktop session: spilled output omitted under show_tools=true, and whole-file rewrite pauses with source_changed.
+	// 8. Desktop session: native typed prompt is kept as an ordinary user message, spilled output is omitted under show_tools=true, and whole-file rewrite pauses with source_changed.
 	code, dCat, rawDCat := call(caller, "GET", "/api/v1/sessions/"+machine+"/"+desktopSID+"/share-catalog", nil)
-	if code != 200 || dCat["can_share"] != true || dCat["total_messages"].(float64) != 1 || dCat["omitted_messages"].(float64) != 2 ||
-		!strings.Contains(rawDCat, "unknown_provenance") || !strings.Contains(rawDCat, "component_incomplete") {
+	if code != 200 || dCat["can_share"] != true || dCat["total_messages"].(float64) != 2 || dCat["omitted_messages"].(float64) != 1 ||
+		!strings.Contains(rawDCat, "component_incomplete") || strings.Contains(rawDCat, `"provenance"`) || strings.Contains(rawDCat, `"interrupted"`) {
 		t.Fatalf("desktop catalog: code=%d body=%s", code, rawDCat)
 	}
 	dPolicy := sharePolicy{
@@ -262,8 +262,8 @@ func TestShareAgyCatalogPreviewFutureAndEmptyRefusal(t *testing.T) {
 		Selection: &devicewire.ShareSelection{Mode: "all"}, Future: &yes, Tools: &yes, Days: 3,
 	}
 	code, dPrev, rawDPrev := call(caller, "POST", "/api/v1/sessions/"+machine+"/"+desktopSID+"/share-preview", dPolicy)
-	if code != 200 || !strings.Contains(rawDPrev, "Inline desktop output") || strings.Contains(rawDPrev, "output.txt") || strings.Contains(rawDPrev, "dump-huge") || strings.Contains(rawDPrev, "Desktop direct typed prompt") {
-		t.Fatalf("desktop preview exposed spilled or typed content: code=%d body=%s", code, rawDPrev)
+	if code != 200 || !strings.Contains(rawDPrev, "Inline desktop output") || !strings.Contains(rawDPrev, "Desktop direct typed prompt") || strings.Contains(rawDPrev, "output.txt") || strings.Contains(rawDPrev, "dump-huge") {
+		t.Fatalf("desktop preview mismatch: code=%d body=%s", code, rawDPrev)
 	}
 	dCreate := shareCreateRequest{
 		RequestID: "30000000-0000-4000-8000-000000000002", Machine: machine, Session: desktopSID,
@@ -288,7 +288,7 @@ func TestShareAgyCatalogPreviewFutureAndEmptyRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, dPub, rawDPub := call(anon, "GET", "/api/public/agent-shares/"+dToken, nil)
-	if code != 200 || dPub["publication_status"] != "paused" || len(dPub["messages"].([]any)) != 1 || !strings.Contains(rawDPub, "Synthetic desktop answer one") {
+	if code != 200 || dPub["publication_status"] != "paused" || len(dPub["messages"].([]any)) != 2 || !strings.Contains(rawDPub, "Synthetic desktop answer one") {
 		t.Fatalf("desktop rewrite pause: code=%d body=%s", code, rawDPub)
 	}
 }

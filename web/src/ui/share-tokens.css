@@ -42,6 +42,7 @@
 .share-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--share-space-m); min-width: 0; }
 .share-label { font-size: var(--share-caption); color: var(--ink-2); }
 .share-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--share-leading); }
+.share-markdown { min-width: 0; overflow-wrap: anywhere; }
 .share-box { padding: var(--share-space-l); border-radius: var(--share-radius); background: var(--inset); box-shadow: var(--shadow-hairline); }
 .share-buttons { display: flex; flex-wrap: wrap; gap: var(--share-space-s); }
 .share-buttons > button { min-height: var(--share-tap); }

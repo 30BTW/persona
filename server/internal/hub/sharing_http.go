@@ -266,7 +266,10 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 		err       error
 		soleOwner bool
 	)
-	if !h.isMember() && r.Method == http.MethodPost && isShareClaimRoute(r) {
+	needsSingleOwnerFence := !h.isMember() && !isAssistantShareRoute(r) && ((r.Method == http.MethodPost && isShareClaimRoute(r)) ||
+		(r.Method == http.MethodGet && isShareCatalogRoute(r)) ||
+		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/agent-shares" || strings.HasSuffix(r.URL.Path, "/share-preview"))))
+	if needsSingleOwnerFence {
 		if fence := h.singleOwnerClaimStore(); fence != nil {
 			binding, soleOwner, release, err = fence.AdmitOwnerWithSingleOwnerFence(ctx, h.hubID(), tokenHash)
 		} else {
@@ -280,7 +283,7 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if !h.isMember() && r.Method == http.MethodGet && (isShareCatalogRoute(r) || isShareClaimRoute(r)) {
+	if !h.isMember() && !isAssistantShareRoute(r) && r.Method == http.MethodGet && isShareClaimRoute(r) {
 		if fence := h.singleOwnerClaimStore(); fence != nil && binding.Subject != nil {
 			if ok, checkErr := fence.IsSoleOwnerSubject(ctx, h.hubID(), *binding.Subject); checkErr == nil {
 				soleOwner = ok

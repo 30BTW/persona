@@ -141,8 +141,8 @@ describe("assistant conversation sharing client and model", () => {
     // Attempting to flip showTools in assistant mode must stay false.
     model.change({ showTools: true });
     expect(model.state.showTools).toBe(false);
+    expect(model.canSave()).toBe(true);
     await model.preview();
-    model.acknowledge(true);
     await model.save();
     expect(model.state.stage).toBe("created");
 
@@ -192,7 +192,6 @@ describe("assistant conversation sharing client and model", () => {
     await model.beginCreate();
     await model.preview();
     expect(model.previewValid()).toBe(false);
-    model.acknowledge(true);
     expect(model.canSave()).toBe(false);
     model.dispose();
   });

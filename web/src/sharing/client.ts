@@ -3,7 +3,7 @@ import { BASE } from "../lib/base";
 import { credentialOwner, getToken } from "../lib/api";
 import { currentLanguage } from "../i18n";
 import { uuid } from "../lib/format";
-import type { Acknowledgement, Catalog, CreatePolicy, MessagePage, OwnershipClaimPreview, OwnershipClaimResult, Preview, ShareMetadata, ShareTargetKind, UpdatePolicy } from "./types";
+import type { Acknowledgement, Catalog, CreatePolicy, MessagePage, OwnershipClaimResult, Preview, ShareMetadata, ShareTargetKind, UpdatePolicy } from "./types";
 
 export class ShareError extends Error {
   constructor(readonly code: string, readonly status = 0) { super(code); }
@@ -63,17 +63,9 @@ export class SharesClient {
     if (snapshot) q.set("snapshot_id", snapshot); if (cursor) q.set("cursor", cursor);
     return this.request<Catalog>(`${this.sessionPath}/share-catalog?${q}`);
   }
-  claimPreview(verificationID?: string, cursor?: string) {
+  claimConfirm() {
     if (this.targetKind !== "agent") throw new ShareError("source_unsupported");
-    const q = new URLSearchParams({ limit: "100" });
-    if (verificationID) q.set("verification_id", verificationID); if (cursor) q.set("cursor", cursor);
-    return this.request<OwnershipClaimPreview>(`${this.sessionPath}/ownership-claim?${q}`);
-  }
-  claimConfirm(verificationID: string, verificationVersion: string) {
-    if (this.targetKind !== "agent") throw new ShareError("source_unsupported");
-    return this.request<OwnershipClaimResult>(`${this.sessionPath}/ownership-claim`, "POST", {
-      verification_id: verificationID, verification_version: verificationVersion, confirmed: true,
-    });
+    return this.request<OwnershipClaimResult>(`${this.sessionPath}/ownership-claim`, "POST", { confirmed: true });
   }
   preview(policy: CreatePolicy | UpdatePolicy, share?: string) {
     const { remove_message_ids: _remove, ...update } = policy as UpdatePolicy;
@@ -84,15 +76,17 @@ export class SharesClient {
     return this.request<Preview>(`${this.sessionPath}/share-preview`, "POST", body);
   }
   previewPage(id: string, cursor: string) { return this.request<Preview>(`${this.sessionPath}/share-preview/${encodeURIComponent(id)}?${new URLSearchParams({ cursor, limit: "100" })}`); }
-  create(policy: CreatePolicy, acknowledgement: Acknowledgement) {
+  create(policy: CreatePolicy, acknowledgement?: Acknowledgement) {
     return this.request<{ share: ShareMetadata; public_url: string }>(this.sharesBase, "POST", {
       client_request_id: uuid(), machine: this.machine, session_id: this.session, ...policy,
       ...(this.targetKind === "assistant" ? { show_tools: false } : {}),
-      acknowledgement,
+      ...(acknowledgement ? { acknowledgement } : {}),
     }); // Deliberately one attempt. A lost response is recovered through tokenless list/revoke/recreate.
   }
   list() { return this.request<{ shares: ShareMetadata[] }>(`${this.sharesBase}?${new URLSearchParams({ machine: this.machine, session_id: this.session })}`); }
-  get(id: string) { return this.request<{ share: ShareMetadata; can_widen: boolean; reason: string | null }>(`${this.sharesBase}/${encodeURIComponent(id)}`); }
+  get(id: string) {
+    return this.request<{ share: ShareMetadata; can_widen: boolean; reason: string | null; requires_insecure_transport_ack?: boolean; transport_warning?: string | null }>(`${this.sharesBase}/${encodeURIComponent(id)}`);
+  }
   messages(id: string, cursor?: string) { return this.request<MessagePage>(`${this.sharesBase}/${encodeURIComponent(id)}/messages?${new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) })}`); }
   update(id: string, policy: UpdatePolicy, acknowledgement?: Acknowledgement) {
     const body = {

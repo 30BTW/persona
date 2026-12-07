@@ -130,7 +130,7 @@ func TestShareAgyHubEndToEnd(t *testing.T) {
 			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\nDesktop typed question\n</USER_REQUEST>"}`,
 			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Synthetic desktop hub answer"}`,
 		}, "\n") + "\n"),
-		emptySID:   []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"Only user input"}` + "\n"),
+		emptySID:   []byte(`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-02-01T00:00:00Z","content":"Still running"}` + "\n"),
 		compactSID: []byte(`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Clipped","truncated_fields":["content"]}` + "\n"),
 	}
 
@@ -234,7 +234,7 @@ func TestShareAgyHubEndToEnd(t *testing.T) {
 		return w
 	}
 
-	// 1. Catalog for direct CLI agy session exposes assistant turns and explicitly reports unknown_provenance omissions.
+	// 1. Catalog for direct CLI agy session exposes unverified user prompts and assistant turns.
 	w := call("GET", "https://app.example.test/api/v1/sessions/"+machine+"/"+cliSID+"/share-catalog", "", true)
 	if w.Code != 200 {
 		t.Fatalf("hub agy catalog: %d %s", w.Code, w.Body.String())
@@ -243,13 +243,13 @@ func TestShareAgyHubEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	if cat["can_share"] != true || cat["total_messages"].(float64) != 2 || cat["omitted_messages"].(float64) != 2 {
+	if cat["can_share"] != true || cat["total_messages"].(float64) != 4 || cat["omitted_messages"].(float64) != 0 {
 		t.Fatalf("unexpected hub agy catalog: %+v", cat)
 	}
 
 	// 2. Preview selecting "from" the second assistant answer shows exact preview count & omissions.
 	msgs := cat["messages"].([]any)
-	secondID := msgs[1].(map[string]any)["message_id"].(string)
+	secondID := msgs[3].(map[string]any)["message_id"].(string)
 	previewReq, _ := json.Marshal(map[string]any{
 		"operation":        "create",
 		"snapshot_id":      cat["snapshot_id"],
@@ -265,7 +265,7 @@ func TestShareAgyHubEndToEnd(t *testing.T) {
 	}
 	var preview map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &preview)
-	if preview["selected_count"].(float64) != 1 || preview["omitted_count"].(float64) != 2 {
+	if preview["selected_count"].(float64) != 1 || preview["omitted_count"].(float64) != 0 {
 		t.Fatalf("unexpected hub agy preview: %+v", preview)
 	}
 
@@ -303,7 +303,7 @@ func TestShareAgyHubEndToEnd(t *testing.T) {
 	w = call("GET", "https://app.example.test/api/v1/sessions/"+machine+"/"+desktopSID+"/share-catalog", "", true)
 	var dCat map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &dCat)
-	if w.Code != 200 || dCat["can_share"] != true || dCat["total_messages"].(float64) != 1 || dCat["omitted_messages"].(float64) != 1 {
+	if w.Code != 200 || dCat["can_share"] != true || dCat["total_messages"].(float64) != 2 || dCat["omitted_messages"].(float64) != 0 {
 		t.Fatalf("hub desktop-agy catalog: %d %s", w.Code, w.Body.String())
 	}
 

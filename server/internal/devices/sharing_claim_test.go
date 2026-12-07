@@ -788,20 +788,18 @@ func TestSingleOwnerSelfClaimHTTPFlowAndRefusals(t *testing.T) {
 		t.Fatalf("multi-owner POST ownership-claim = %d, want 404", code)
 	}
 
-	// 2. Single-owner self-claim allowed for BOTH local CLI and Antigravity Desktop sessions.
+	// 2. Single-owner self-claim: GET /ownership-claim + POST /ownership-claim backward compatibility
+	//    still works for both local CLI and Antigravity Desktop sessions (native typed prompts are kept as user messages).
 	for _, tc := range []struct {
-		name string
-		sid  string
-		want string
+		name      string
+		sid       string
+		wantUser  string
+		wantReply string
 	}{
-		{"local_cli", cliSID, "Local CLI answer"},
-		{"desktop_agy", desktopAgySID, "Antigravity Desktop answer"},
+		{"local_cli", cliSID, "Local CLI typed question", "Local CLI answer"},
+		{"desktop_agy", desktopAgySID, "Antigravity Desktop local prompt", "Antigravity Desktop answer"},
 	} {
 		base := "/api/v1/sessions/" + machine + "/" + tc.sid
-		code, cat := call(callerSingle, &authMain, "GET", base+"/share-catalog", nil)
-		if code != 200 || cat["can_share"] != false || cat["reason"] != "ownership_unbound" || cat["can_claim"] != true || cat["claim_kind"] != shareCatalogClaimKindSingleOwner {
-			t.Fatalf("%s catalog = %d %+v, want can_claim=true claim_kind=single_owner", tc.name, code, cat)
-		}
 
 		mu.Lock()
 		sawInspect = false
@@ -819,12 +817,10 @@ func TestSingleOwnerSelfClaimHTTPFlowAndRefusals(t *testing.T) {
 		vid, _ := insp["verification_id"].(string)
 		vver, _ := insp["verification_version"].(string)
 		preview, _ := insp["preview"].([]any)
-		if vid == "" || vver == "" || len(preview) == 0 {
-			t.Fatalf("%s incomplete preview: %+v", tc.name, insp)
-		}
-		// Sanitization check: native CLI / desktop USER_INPUT must be omitted; only assistant reply survives.
-		if len(preview) != 1 || preview[0].(map[string]any)["role"] != "assistant" || preview[0].(map[string]any)["text"] != tc.want {
-			t.Fatalf("%s preview not sanitized as expected: %+v", tc.name, preview)
+		if vid == "" || vver == "" || len(preview) != 2 ||
+			preview[0].(map[string]any)["role"] != "user" || preview[0].(map[string]any)["text"] != tc.wantUser ||
+			preview[1].(map[string]any)["role"] != "assistant" || preview[1].(map[string]any)["text"] != tc.wantReply {
+			t.Fatalf("%s preview mismatch: %+v", tc.name, insp)
 		}
 
 		// Forged owner_subject -> 400 invalid_request.

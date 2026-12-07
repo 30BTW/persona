@@ -348,3 +348,24 @@ func TestAssistantShareAuthorityJSON(t *testing.T) {
 		t.Errorf("round trip = %+v, err = %v", back, err)
 	}
 }
+
+func TestShareProjectionOmissionCountsJSON(t *testing.T) {
+	proj := devicewire.ShareProjection{
+		Complete:       true,
+		Messages:       []devicewire.ShareProjectionMessage{},
+		Omitted:        2,
+		Omissions:      []string{"relayed_turn", "unfinished_turn"},
+		OmissionCounts: map[string]int{"relayed_turn": 1, "unfinished_turn": 1},
+	}
+	raw, err := json.Marshal(proj)
+	if err != nil {
+		t.Fatalf("marshal projection: %v", err)
+	}
+	var decoded devicewire.ShareProjection
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal projection: %v", err)
+	}
+	if decoded.OmissionCounts["relayed_turn"] != 1 || decoded.OmissionCounts["unfinished_turn"] != 1 {
+		t.Fatalf("omission_counts round-trip mismatch: %+v", decoded.OmissionCounts)
+	}
+}

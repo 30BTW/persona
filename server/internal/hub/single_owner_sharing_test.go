@@ -301,38 +301,23 @@ func TestHubSingleOwnerSelfClaimAndConcurrency(t *testing.T) {
 		t.Fatalf("old node GET ownership-claim = %d %+v, want 409 node_outdated", code, out)
 	}
 
-	// 3. Single-owner self-claim succeeds for both local CLI and Antigravity Desktop sessions.
+	// 3. Single-owner share-catalog automatically binds ownership for both local CLI and Antigravity Desktop sessions (no separate claim round trip).
 	for _, sid := range []string{cliSID, desktopAgySID} {
 		base := "/api/v1/sessions/" + machineMain + "/" + sid
-		code, cat, _ := callDevice(http.MethodGet, base+"/share-catalog", tokA, nil)
-		if code != http.StatusOK || cat["can_share"] != false || cat["reason"] != "ownership_unbound" || cat["can_claim"] != true || cat["claim_kind"] != "single_owner" {
-			t.Fatalf("single-owner %s catalog = %d %+v", sid, code, cat)
+		code, ready, _ := callDevice(http.MethodGet, base+"/share-catalog", tokA, nil)
+		if code != http.StatusOK || ready["can_share"] != true {
+			t.Fatalf("single-owner auto-bind %s catalog = %d %+v, want can_share=true", sid, code, ready)
 		}
-		code, insp, _ := callDevice(http.MethodGet, base+"/ownership-claim", tokA, nil)
-		if code != http.StatusOK {
-			t.Fatalf("single-owner %s GET ownership-claim = %d %+v", sid, code, insp)
+		owned, err := store.SessionShareOwner(ctx, machineMain, sid)
+		if err != nil || owned == nil || owned.Subject != subjA {
+			t.Fatalf("auto-bound owner for %s = %+v err=%v, want subject=%s", sid, owned, err, subjA)
 		}
-		code, confirmed, _ := callDevice(http.MethodPost, base+"/ownership-claim", tokA, map[string]any{
-			"verification_id":      insp["verification_id"],
-			"verification_version": insp["verification_version"],
-			"confirmed":            true,
-		})
-		if code != http.StatusOK || confirmed["owner_subject"] != subjA || confirmed["audit_id"] == "" {
-			t.Fatalf("single-owner %s POST ownership-claim = %d %+v", sid, code, confirmed)
-		}
-		// Already attributed -> 409 ownership_conflict.
+		// Already attributed -> 409 ownership_conflict on explicit POST /ownership-claim.
 		code, again, _ := callDevice(http.MethodPost, base+"/ownership-claim", tokA, map[string]any{
-			"verification_id":      insp["verification_id"],
-			"verification_version": insp["verification_version"],
-			"confirmed":            true,
+			"confirmed": true,
 		})
 		if code != http.StatusConflict || again["code"] != "ownership_conflict" {
 			t.Fatalf("already attributed %s = %d %+v, want 409 ownership_conflict", sid, code, again)
-		}
-		// Now share-catalog allows sharing!
-		code, ready, _ := callDevice(http.MethodGet, base+"/share-catalog", tokA, nil)
-		if code != http.StatusOK || ready["can_share"] != true {
-			t.Fatalf("post-claim %s catalog = %d %+v, want can_share=true", sid, code, ready)
 		}
 	}
 

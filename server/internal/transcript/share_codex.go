@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 	}
 	omit := func(reason string) {
 		out.Omitted++
+		if out.OmissionCounts == nil {
+			out.OmissionCounts = map[string]int{}
+		}
+		out.OmissionCounts[reason]++
 		for _, r := range out.Omissions {
 			if r == reason {
 				return
@@ -52,19 +57,23 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 	type turn struct {
 		id        string
 		first     int64
+		startTS   time.Time
 		timestamp time.Time
 		texts     []string
 		work      []devicewire.ShareExecution
-		bad       bool
 	}
 	var current *turn
-	finish := func() bool {
+	finish := func(interrupted bool) bool {
 		if current == nil {
 			return true
 		}
 		defer func() { current = nil }()
-		if current.bad || len(current.texts) == 0 {
-			omit("component_incomplete")
+		if len(current.texts) == 0 {
+			if interrupted {
+				omit("unfinished_turn")
+			} else {
+				omit("component_incomplete")
+			}
 			return true
 		}
 		segments, err := sanitizeShareSegments(current.texts)
@@ -83,7 +92,20 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 		} else {
 			f.FirstSeen[identity] = first
 		}
-		out.Messages = append(out.Messages, devicewire.ShareProjectionMessage{Identity: identity, FirstSeen: first, Timestamp: current.timestamp, Message: devicewire.PublicShareMessage{Role: devicewire.PublicShareRoleAssistant, Text: ShareDisplayText(final), Execution: current.work}})
+		ts := current.timestamp
+		if ts.IsZero() {
+			ts = current.startTS
+		}
+		out.Messages = append(out.Messages, devicewire.ShareProjectionMessage{
+			Identity:  identity,
+			FirstSeen: first,
+			Timestamp: ts,
+			Message: devicewire.PublicShareMessage{
+				Role:      devicewire.PublicShareRoleAssistant,
+				Text:      ShareDisplayText(final),
+				Execution: current.work,
+			},
+		})
 		return len(out.Messages) <= ShareLogicalLimit
 	}
 	for start := 0; start < boundary; {
@@ -105,10 +127,12 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 			return deny("source_unsupported")
 		}
 		if l.Type != "event_msg" {
-			if l.Type == "session_meta" || l.Type == "turn_context" || l.Type == "response_item" {
+			switch l.Type {
+			case "session_meta", "turn_context", "response_item", "world_state", "token_usage_record", "compacted":
 				continue
+			default:
+				return deny("source_unsupported")
 			}
-			return deny("source_unsupported")
 		}
 		var p codexPayload
 		if json.Unmarshal(l.Payload, &p) != nil {
@@ -117,13 +141,15 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 		switch p.Type {
 		case "task_started":
 			if current != nil {
-				omit("unfinished_turn")
+				if !finish(true) {
+					return deny("source_limit")
+				}
 			}
 			id := p.TurnID
 			if id == "" {
 				id = fmt.Sprintf("offset:%d", offset)
 			}
-			current = &turn{id: id, first: offset, timestamp: l.Timestamp}
+			current = &turn{id: id, first: offset, startTS: l.Timestamp}
 			identity := shareDigest([]byte("turn:" + id))
 			if _, ok := f.FirstSeen[identity]; !ok {
 				f.FirstSeen[identity] = offset
@@ -132,8 +158,14 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 			if current != nil && p.TurnID != "" && current.id != p.TurnID {
 				return deny("source_changed")
 			}
-			if !finish() {
+			if !finish(false) {
 				return deny("source_limit")
+			}
+		case "turn_aborted":
+			if current != nil {
+				if !finish(true) {
+					return deny("source_limit")
+				}
 			}
 		case "item_started":
 			if p.Item != nil && p.Item.ID != "" {
@@ -158,8 +190,54 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 				}
 				seen[key] = digest
 			}
+			if item.Type == "Reasoning" || item.Type == "reasoning" || item.Type == "ContextCompaction" || item.Type == "context_compaction" {
+				// Never publish thinking or model context.
+				continue
+			}
 			if item.Type == "UserMessage" || item.Type == "user_message" {
-				omit("unknown_provenance")
+				var texts []string
+				for _, part := range item.Content {
+					if strings.EqualFold(part.Type, "text") || strings.EqualFold(part.Type, "input_text") {
+						texts = append(texts, part.Text)
+					}
+				}
+				res := classifyAndCleanShareUserInput(strings.Join(texts, "\n"), false)
+				switch res.outcome {
+				case shareUserInputOmit:
+					omit(res.reason)
+				case shareUserInputInclude:
+					for _, reason := range res.omissions {
+						omit(reason)
+					}
+					userKey := item.ID
+					if userKey == "" {
+						userKey = fmt.Sprintf("offset:%d", offset)
+					}
+					identity := shareDigest([]byte("user:" + userKey))
+					first := offset
+					if item.ID != "" {
+						if started, ok := f.FirstSeen[shareDigest([]byte("item:"+item.ID))]; ok {
+							first = started
+						}
+					}
+					if old, ok := f.FirstSeen[identity]; ok {
+						first = old
+					} else {
+						f.FirstSeen[identity] = first
+					}
+					out.Messages = append(out.Messages, devicewire.ShareProjectionMessage{
+						Identity:  identity,
+						FirstSeen: first,
+						Timestamp: l.Timestamp,
+						Message: devicewire.PublicShareMessage{
+							Role: devicewire.PublicShareRoleUser,
+							Text: res.text,
+						},
+					})
+					if len(out.Messages) > ShareLogicalLimit {
+						return deny("source_limit")
+					}
+				}
 				continue
 			}
 			if current == nil {
@@ -170,16 +248,22 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 			case "AgentMessage", "agent_message":
 				var texts []string
 				for _, part := range item.Content {
-					if part.Type == "text" || part.Type == "output_text" {
+					if strings.EqualFold(part.Type, "text") || strings.EqualFold(part.Type, "output_text") {
 						texts = append(texts, part.Text)
 					}
 				}
-				current.texts = append(current.texts, strings.Join(texts, "\n"))
+				joined := strings.Join(texts, "\n")
+				if strings.TrimSpace(joined) != "" {
+					current.texts = append(current.texts, joined)
+					if !l.Timestamp.IsZero() {
+						current.timestamp = l.Timestamp
+					}
+				}
 			case "CommandExecution", "command_execution":
 				args, _ := json.Marshal(item.Command)
 				arguments, err := SanitizeShareArguments(args)
 				if err != nil {
-					current.bad = true
+					omit(shareArgSanitizeOmission(err))
 					continue
 				}
 				text := item.AggregatedOutput
@@ -188,22 +272,55 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 				}
 				clean, err := SanitizeShareText(text)
 				if err != nil {
-					current.bad = true
+					omit("component_limit")
 					continue
 				}
 				current.work = append(current.work, devicewire.ShareExecution{Kind: devicewire.ShareExecutionKindTool, ToolID: devicewire.ShareToolID(shareDigest([]byte(item.ID))), Name: "command", Arguments: ShareDisplayText(arguments), Results: []devicewire.ShareResult{{Text: ShareDisplayText(clean)}}})
+			case "FileChange", "file_change":
+				paths := make([]string, 0, len(item.Changes))
+				for path := range item.Changes {
+					paths = append(paths, path)
+				}
+				sort.Strings(paths)
+				for idx, path := range paths {
+					ch := item.Changes[path]
+					diff := ch.UnifiedDiff
+					if diff == "" {
+						diff = ch.Content
+					}
+					rawArgs, _ := json.Marshal(map[string]string{"file_path": path, "diff": diff, "change": ch.Type})
+					arguments, err := SanitizeShareArguments(rawArgs)
+					if err != nil {
+						omit(shareArgSanitizeOmission(err))
+						continue
+					}
+					resText, err := SanitizeShareText(strings.TrimSpace(ch.Type + " " + path))
+					if err != nil {
+						omit("component_limit")
+						continue
+					}
+					toolKey := fmt.Sprintf("%s:%d:%s", item.ID, idx, path)
+					current.work = append(current.work, devicewire.ShareExecution{
+						Kind:      devicewire.ShareExecutionKindTool,
+						ToolID:    devicewire.ShareToolID(shareDigest([]byte(toolKey))),
+						Name:      "Edit",
+						Arguments: ShareDisplayText(arguments),
+						Results:   []devicewire.ShareResult{{Text: ShareDisplayText(resText)}},
+					})
+				}
 			case "McpToolCall", "mcp_tool_call":
 				name, err := SanitizeShareText(item.Tool)
 				if err != nil {
-					current.bad = true
+					omit("component_limit")
 					continue
 				}
 				arguments, err := SanitizeShareArguments(item.Arguments)
 				if err != nil {
-					current.bad = true
+					omit(shareArgSanitizeOmission(err))
 					continue
 				}
 				var results []devicewire.ShareResult
+				badResult := false
 				if item.Result != nil {
 					for _, part := range item.Result.Content {
 						if part.Type != "text" {
@@ -211,19 +328,22 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 						}
 						clean, err := SanitizeShareText(part.Text)
 						if err != nil {
-							current.bad = true
+							omit("component_limit")
+							badResult = true
 							break
 						}
 						results = append(results, devicewire.ShareResult{Text: ShareDisplayText(clean)})
 					}
 				}
+				if badResult {
+					continue
+				}
 				current.work = append(current.work, devicewire.ShareExecution{Kind: devicewire.ShareExecutionKindTool, ToolID: devicewire.ShareToolID(shareDigest([]byte(item.ID))), Name: ShareDisplayText(name), Arguments: ShareDisplayText(arguments), Results: results})
-			case "Reasoning", "reasoning", "ContextCompaction", "context_compaction":
-				// Never publish thinking or model context.
 			default:
 				omit("unsupported_content")
 			}
-		case "token_count", "thread_goal_updated", "agent_message_delta", "agent_reasoning_delta", "exec_command_output_delta":
+		case "token_count", "thread_goal_updated", "agent_message_delta", "agent_reasoning_delta", "exec_command_output_delta",
+			"thread_settings_applied", "plan_update", "context_compacted", "compacted":
 			// Token/model metadata and incomplete deltas are not publication records.
 		default:
 			omit("unsupported_content")

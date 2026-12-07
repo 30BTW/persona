@@ -174,10 +174,10 @@ func cleanAgyShareToolOutput(content string) string {
 }
 
 // ProjectAgyShareBytes projects an untruncated Antigravity transcript_full.jsonl
-// byte snapshot (shared by agy CLI and Antigravity Desktop). Native USER_INPUT
-// records carry no human-versus-peer provenance (USER_EXPLICIT is emitted for
-// direct typing, external RPC, A2A and assistant prompts alike) and are omitted
-// as unknown_provenance; trusted human inputs come from share_submission_receipts.
+// byte snapshot (shared by agy CLI and Antigravity Desktop). Positively
+// identified non-owner envelopes (system/subagent/relayed/approval/compaction)
+// are omitted, Persona model-context blocks are stripped, credentials are
+// redacted, and remaining user inputs are published as ordinary user messages.
 func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation string, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
 	out := devicewire.ShareProjection{Messages: []devicewire.ShareProjectionMessage{}, Omissions: []string{}}
 	deny := func(reason string) (devicewire.ShareProjection, error) {
@@ -290,6 +290,10 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 
 	omit := func(reason string) {
 		out.Omitted++
+		if out.OmissionCounts == nil {
+			out.OmissionCounts = map[string]int{}
+		}
+		out.OmissionCounts[reason]++
 		if !slices.Contains(out.Omissions, reason) {
 			out.Omissions = append(out.Omissions, reason)
 		}
@@ -305,7 +309,6 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 		plannerIdx  int
 		toolSlots   []int
 		seenSlots   map[int]bool
-		bad         bool
 	}
 	var current *turn
 
@@ -326,13 +329,40 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 		return len(frontier.FirstSeen) <= ShareLogicalLimit
 	}
 
-	finish := func() bool {
+	addUser := func(rec agyShareRecord, text string) bool {
+		identity := shareDigest([]byte("user:" + rec.branch + ":" + strconv.Itoa(rec.index) + ":" + rec.digest))
+		first := rec.offset
+		if old, ok := frontier.FirstSeen[identity]; ok {
+			first = old
+		} else {
+			frontier.FirstSeen[identity] = first
+		}
+		if len(frontier.FirstSeen) > ShareLogicalLimit {
+			return false
+		}
+		out.Messages = append(out.Messages, devicewire.ShareProjectionMessage{
+			Identity:  identity,
+			FirstSeen: first,
+			Timestamp: rec.timestamp,
+			Message: devicewire.PublicShareMessage{
+				Role: devicewire.PublicShareRoleUser,
+				Text: text,
+			},
+		})
+		return len(out.Messages) <= ShareLogicalLimit
+	}
+
+	finish := func(interrupted bool) bool {
 		if current == nil {
 			return true
 		}
 		defer func() { current = nil }()
-		if current.bad || len(current.texts) == 0 {
-			omit("component_incomplete")
+		if len(current.texts) == 0 {
+			if interrupted {
+				omit("unfinished_turn")
+			} else {
+				omit("component_incomplete")
+			}
 			return true
 		}
 		segments, err := sanitizeShareSegments(current.texts)
@@ -382,17 +412,35 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 		switch step.Type {
 		case "USER_INPUT":
 			if current != nil {
-				omit("unfinished_turn")
-				current = nil
+				if !finish(true) {
+					return deny("source_limit")
+				}
 			}
-			// USER_EXPLICIT is emitted for direct terminal/desktop typing, external
-			// RPC, A2A and assistant prompts alike. Omit as unknown_provenance so
-			// only verified share_submission_receipts publish human messages.
-			omit("unknown_provenance")
+			src := strings.ToUpper(strings.TrimSpace(step.Source))
+			switch {
+			case src == "SYSTEM":
+				omit("unattended_turn")
+				continue
+			case src != "" && src != "USER_EXPLICIT":
+				omit("relayed_turn")
+				continue
+			}
+			res := classifyAndCleanShareUserInput(step.Content, true)
+			switch res.outcome {
+			case shareUserInputOmit:
+				omit(res.reason)
+			case shareUserInputInclude:
+				for _, r := range res.omissions {
+					omit(r)
+				}
+				if !addUser(rec, res.text) {
+					return deny("source_limit")
+				}
+			}
 		case "PLANNER_RESPONSE":
 			status := strings.ToUpper(strings.TrimSpace(step.Status))
 			switch status {
-			case "DONE":
+			case "DONE", "FINISHED":
 				if current == nil {
 					if !openTurn(rec) {
 						return deny("source_limit")
@@ -412,13 +460,13 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 					current.seenSlots = make(map[int]bool, len(step.ToolCalls))
 					for k, tc := range step.ToolCalls {
 						if tc == nil || strings.TrimSpace(tc.Name) == "" {
-							current.bad = true
+							omit("component_incomplete")
 							current.toolSlots[k] = -1
 							continue
 						}
 						name, err := SanitizeShareText(tc.Name)
 						if err != nil {
-							current.bad = true
+							omit("component_limit")
 							current.toolSlots[k] = -1
 							continue
 						}
@@ -428,7 +476,7 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 						}
 						args, err := SanitizeShareArguments(rawArgs)
 						if err != nil {
-							current.bad = true
+							omit(shareArgSanitizeOmission(err))
 							current.toolSlots[k] = -1
 							continue
 						}
@@ -443,8 +491,8 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 						})
 					}
 				} else {
-					// PLANNER_RESPONSE(DONE) with no tool_calls is the turn-end marker.
-					if !finish() {
+					// PLANNER_RESPONSE(DONE/FINISHED) with no tool_calls is the turn-end marker.
+					if !finish(false) {
 						return deny("source_limit")
 					}
 				}
@@ -454,10 +502,29 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 						return deny("source_limit")
 					}
 				}
+			case "CANCELED", "CANCELLED", "INTERRUPTED", "ERROR", "FAILED", "CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_STATUS_CANCELLED":
+				if strings.TrimSpace(step.Content) != "" {
+					if current == nil {
+						if !openTurn(rec) {
+							return deny("source_limit")
+						}
+					} else if current.timestamp.IsZero() && !rec.timestamp.IsZero() {
+						current.timestamp = rec.timestamp
+					}
+					current.texts = append(current.texts, step.Content)
+				}
+				if current != nil {
+					if !finish(true) {
+						return deny("source_limit")
+					}
+				} else {
+					omit("unfinished_turn")
+				}
 			default:
 				if current != nil {
-					omit("unfinished_turn")
-					current = nil
+					if !finish(true) {
+						return deny("source_limit")
+					}
 				} else {
 					omit("unfinished_turn")
 				}
@@ -493,7 +560,11 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 			}
 			clean, err := SanitizeShareText(rawOut)
 			if err != nil {
-				current.bad = true
+				if current.omittedExec == nil {
+					current.omittedExec = map[int]bool{}
+				}
+				current.omittedExec[execIdx] = true
+				omit("component_limit")
 				continue
 			}
 			current.execution[execIdx].Results = append(current.execution[execIdx].Results, devicewire.ShareResult{
@@ -505,8 +576,9 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 			// opens a separate assistant turn rather than merging into the prior turn.
 		case "ERROR_MESSAGE":
 			if current != nil {
-				omit("unfinished_turn")
-				current = nil
+				if !finish(true) {
+					return deny("source_limit")
+				}
 			}
 		}
 	}

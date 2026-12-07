@@ -52,6 +52,9 @@ func TestShareProjectionCompleteUnclippedAndProvenance(t *testing.T) {
 	if err != nil || !out.Complete || len(out.Messages) != 2 {
 		t.Fatalf("projection: %+v %v", out, err)
 	}
+	if out.Messages[0].Message.Role != devicewire.PublicShareRoleUser || out.Messages[0].Message.Text != "Synthetic input" {
+		t.Fatalf("user message: %+v", out.Messages[0].Message)
+	}
 	answer := out.Messages[1].Message
 	if answer.Text != "Synthetic final answer" || len(answer.Execution) != 2 {
 		t.Fatalf("answer: %+v", answer)
@@ -60,14 +63,86 @@ func TestShareProjectionCompleteUnclippedAndProvenance(t *testing.T) {
 		t.Fatal("tool secret leaked")
 	}
 	unknown := strings.Replace(string(data), `"origin":{"kind":"human"},`, "", 1)
-	omitted, err := ProjectShareBytes(context.Background(), []byte(unknown), "synthetic-source", "synthetic-incarnation", nil)
-	if err != nil || len(omitted.Messages) != 1 || omitted.Omitted != 1 {
-		t.Fatalf("unknown provenance: %+v %v", omitted, err)
+	plain, err := ProjectShareBytes(context.Background(), []byte(unknown), "synthetic-source", "synthetic-incarnation", nil)
+	if err != nil || len(plain.Messages) != 2 || plain.Omitted != 0 {
+		t.Fatalf("user without origin: %+v %v", plain, err)
+	}
+	if plain.Messages[0].Message.Role != devicewire.PublicShareRoleUser || plain.Messages[0].Message.Text != "Synthetic input" {
+		t.Fatalf("expected ordinary user message without origin, got %+v", plain.Messages[0].Message)
 	}
 	peer := strings.Replace(string(data), `"kind":"human"`, `"kind":"peer"`, 1)
 	peerOut, _ := ProjectShareBytes(context.Background(), []byte(peer), "synthetic-source", "synthetic-incarnation", nil)
-	if len(peerOut.Messages) != 1 {
-		t.Fatal("peer promoted to human input")
+	if len(peerOut.Messages) != 1 || peerOut.OmissionCounts["relayed_turn"] != 1 {
+		t.Fatalf("peer promoted to human input or wrong omission: %+v", peerOut)
+	}
+}
+
+func TestShareClaudeInterruptedUnverifiedRelayedRunningAndIncompleteTool(t *testing.T) {
+	oversized := strings.Repeat("a", ShareMessageLimit+10)
+	data := []byte(strings.Join([]string{
+		// Local CLI noise skipped cleanly without creating omissions.
+		`{"type":"user","uuid":"c0","message":{"role":"user","content":"<command-name>/model</command-name>"}}`,
+		`{"type":"user","uuid":"c1","message":{"role":"user","content":"<local-command-stdout>Set model</local-command-stdout>"}}`,
+		// Verified human prompt followed by a turn with 1 good tool + 1 oversized tool, interrupted by Esc.
+		`{"type":"user","uuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"Start task"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"Working on it"},{"type":"tool_use","id":"ok1","name":"Read","input":{"path":"/a"}},{"type":"tool_use","id":"big1","name":"Read","input":{"path":"/b"}}]}}`,
+		`{"type":"user","uuid":"r1","parentUuid":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ok1","content":"ok"},{"type":"tool_result","tool_use_id":"big1","content":"` + oversized + `"}]}}`,
+		`{"type":"user","uuid":"int1","parentUuid":"r1","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`,
+		// Unverified prompt (no origin) followed by a turn interrupted by another prompt.
+		`{"type":"user","uuid":"u2","parentUuid":"int1","message":{"role":"user","content":"Second prompt"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","content":[{"type":"text","text":"Partial answer two"}]}}`,
+		// Positively identified relayed & unattended inputs stay omitted.
+		`{"type":"user","uuid":"p1","parentUuid":"a2","origin":{"kind":"peer"},"message":{"role":"user","content":"Peer message"}}`,
+		`{"type":"user","uuid":"n1","parentUuid":"p1","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>done</task-notification>"}}`,
+		// Genuinely still-running trailing turn stays omitted as unfinished_turn.
+		`{"type":"user","uuid":"u3","parentUuid":"n1","origin":{"kind":"human"},"message":{"role":"user","content":"Third prompt"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u3","message":{"role":"assistant","content":[{"type":"text","text":"Still streaming"}]}}`,
+	}, "\n") + "\n")
+
+	out, err := ProjectShareBytes(context.Background(), data, "synthetic-claude", "inc-1", nil)
+	if err != nil || !out.Complete {
+		t.Fatalf("projection failed: %+v %v", out, err)
+	}
+	// Expected chronological order:
+	// 0: u1 (verified)
+	// 1: a1 ("Working on it", interrupted=true, 1 surviving tool execution)
+	// 2: u2 (unverified)
+	// 3: a2 ("Partial answer two", interrupted=true)
+	// 4: u3 (verified)
+	if len(out.Messages) != 5 {
+		t.Fatalf("messages = %d, want 5: %+v", len(out.Messages), out.Messages)
+	}
+	if out.Messages[0].Message.Role != devicewire.PublicShareRoleUser || out.Messages[0].Message.Text != "Start task" {
+		t.Fatalf("msg 0 mismatch: %+v", out.Messages[0].Message)
+	}
+	if out.Messages[1].Message.Text != "Working on it" || len(out.Messages[1].Message.Execution) != 1 {
+		t.Fatalf("msg 1 mismatch: %+v", out.Messages[1].Message)
+	}
+	if out.Messages[2].Message.Role != devicewire.PublicShareRoleUser || out.Messages[2].Message.Text != "Second prompt" {
+		t.Fatalf("msg 2 mismatch: %+v", out.Messages[2].Message)
+	}
+	if out.Messages[3].Message.Text != "Partial answer two" {
+		t.Fatalf("msg 3 mismatch: %+v", out.Messages[3].Message)
+	}
+	if out.Messages[4].Message.Role != devicewire.PublicShareRoleUser || out.Messages[4].Message.Text != "Third prompt" {
+		t.Fatalf("msg 4 mismatch: %+v", out.Messages[4].Message)
+	}
+	wantCounts := map[string]int{
+		"component_limit": 1,
+		"relayed_turn":    1,
+		"unattended_turn": 1,
+		"unfinished_turn": 1,
+	}
+	for k, want := range wantCounts {
+		if out.OmissionCounts[k] != want {
+			t.Fatalf("omission_counts[%q] = %d, want %d (all=%v)", k, out.OmissionCounts[k], want, out.OmissionCounts)
+		}
+	}
+	raw, _ := json.Marshal(out.Messages)
+	for _, forbidden := range []string{"Peer message", "task-notification", "Still streaming", "/model"} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Fatalf("forbidden text %q leaked: %s", forbidden, raw)
+		}
 	}
 }
 func TestShareProjectionEOFAndRewriteFrontiers(t *testing.T) {
@@ -120,7 +195,11 @@ func TestShareCodexCompleteEventsAndFrontier(t *testing.T) {
 {"type":"event_msg","payload":{"type":"task_complete","turn_id":"synthetic-turn"}}
 `)
 	out, err := ProjectShareBytes(context.Background(), data, "synthetic-source", "synthetic-incarnation", nil)
-	if err != nil || !out.Complete || len(out.Messages) != 1 || out.Messages[0].Message.Text != "Synthetic result" || out.Omitted != 1 {
+	if err != nil || !out.Complete || len(out.Messages) != 2 ||
+		out.Messages[0].Message.Role != devicewire.PublicShareRoleUser ||
+		out.Messages[0].Message.Text != "Ambiguous input" ||
+		out.Messages[1].Message.Text != "Synthetic result" ||
+		out.Omitted != 0 {
 		t.Fatalf("Codex complete events: %+v %v", out, err)
 	}
 	rewritten := append([]byte(nil), data...)
@@ -128,6 +207,54 @@ func TestShareCodexCompleteEventsAndFrontier(t *testing.T) {
 	bad, _ := ProjectShareBytes(context.Background(), rewritten, "synthetic-source", "synthetic-incarnation", &out.Frontier)
 	if bad.Complete {
 		t.Fatal("Codex rewrite accepted")
+	}
+}
+
+func TestShareCodexModernMetadataInterruptedAndFileChange(t *testing.T) {
+	oversized := strings.Repeat("q", ShareMessageLimit+10)
+	data := []byte(strings.Join([]string{
+		`{"timestamp":"2026-02-01T00:00:00Z","type":"session_meta","payload":{"id":"synthetic-thread"}}`,
+		`{"timestamp":"2026-02-01T00:00:01Z","type":"world_state","payload":{}}`,
+		`{"timestamp":"2026-02-01T00:00:01Z","type":"token_usage_record","payload":{}}`,
+		`{"timestamp":"2026-02-01T00:00:01Z","type":"compacted","payload":{}}`,
+		`{"timestamp":"2026-02-01T00:00:02Z","type":"event_msg","payload":{"type":"thread_settings_applied"}}`,
+		`{"timestamp":"2026-02-01T00:00:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
+		`{"timestamp":"2026-02-01T00:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"Check file"}]}}}`,
+		`{"timestamp":"2026-02-01T00:00:04Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"fc1","changes":{"/workspace/a.txt":{"type":"update","unified_diff":"+ok"}}}}}`,
+		`{"timestamp":"2026-02-01T00:00:04Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"cmd1","command":["echo"],"aggregated_output":"` + oversized + `"}}}`,
+		`{"timestamp":"2026-02-01T00:00:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"Updated a.txt"}]}}}`,
+		`{"timestamp":"2026-02-01T00:00:06Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}`,
+		// Heartbeat prompt stays omitted as unattended_turn.
+		`{"timestamp":"2026-02-01T00:01:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}`,
+		`{"timestamp":"2026-02-01T00:01:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u2","content":[{"type":"text","text":"<heartbeat><automation_id>auto1</automation_id><current_time_iso>2026-02-01T00:01:00Z</current_time_iso><instructions>check status</instructions></heartbeat>"}]}}}`,
+		`{"timestamp":"2026-02-01T00:01:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a2","content":[{"type":"Text","text":"Still running"}]}}}`,
+	}, "\n") + "\n")
+
+	out, err := ProjectShareBytes(context.Background(), data, "synthetic-codex-rich", "inc-1", nil)
+	if err != nil || !out.Complete {
+		t.Fatalf("codex rich projection failed: %+v %v", out, err)
+	}
+	if len(out.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2 (u1 + interrupted a1): %+v", len(out.Messages), out.Messages)
+	}
+	if out.Messages[0].Message.Role != devicewire.PublicShareRoleUser || out.Messages[0].Message.Text != "Check file" {
+		t.Fatalf("u1 mismatch: %+v", out.Messages[0].Message)
+	}
+	if out.Messages[1].Message.Text != "Updated a.txt" || len(out.Messages[1].Message.Execution) != 1 || out.Messages[1].Message.Execution[0].Name != "Edit" {
+		t.Fatalf("a1 mismatch: %+v", out.Messages[1].Message)
+	}
+	if !out.Messages[0].Timestamp.Before(out.Messages[1].Timestamp) {
+		t.Fatalf("expected user timestamp (%v) before assistant timestamp (%v)", out.Messages[0].Timestamp, out.Messages[1].Timestamp)
+	}
+	wantCounts := map[string]int{
+		"component_limit": 1,
+		"unattended_turn": 1,
+		"unfinished_turn": 1,
+	}
+	for k, want := range wantCounts {
+		if out.OmissionCounts[k] != want {
+			t.Fatalf("omission_counts[%q] = %d, want %d (all=%v)", k, out.OmissionCounts[k], want, out.OmissionCounts)
+		}
 	}
 }
 
