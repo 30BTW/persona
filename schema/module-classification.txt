@@ -125,6 +125,7 @@ go server/internal/assistant/conversationtopics/topicprogress core
 go server/internal/assistant/custody core
 go server/internal/assistant/custody/custodyadapt core
 go server/internal/assistant/dbpools core
+go server/internal/assistant/dbpools/pooltest core
 go server/internal/assistant/decisionformat core
 go server/internal/assistant/devicelist core
 go server/internal/assistant/externalbinding core
