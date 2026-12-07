@@ -289,11 +289,11 @@ func TestConversationNewAndSend(t *testing.T) {
 	if out, isErr = tool(t, h, n, "trip-0002", "conversation_send", `{"id":"code-0003","text":"顺便看下登录"}`); isErr || !strings.Contains(out, "queued") || n.sent() != sends {
 		t.Fatalf("%s", out)
 	}
-	for _, s := range h.decorated(n.m) {
-		if s.SessionID == "code-0003" && (len(s.Queued) != 1 || !strings.Contains(s.Queued[0], "顺便看下登录")) {
-			t.Fatalf("shown waiting: %v", s.Queued)
-		}
-	}
+	// The list's decoration follows the snapshot asynchronously (#25290): wait for it, with a deadline.
+	waitFor(t, "code-0003 shown waiting", func() bool {
+		q := sessionOf(h, n.m, "code-0003").Queued
+		return len(q) == 1 && strings.Contains(q[0], "顺便看下登录")
+	})
 	list := n.m.sessionList()
 	list[2].Status = proto.StatusIdle
 	n.m.setSessions(list)

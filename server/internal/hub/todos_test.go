@@ -199,10 +199,11 @@ func TestStartSessionAndSendMessageWithTodoID(t *testing.T) {
 	if w := hubCall(h, "POST", "/api/v1/sessions/macbook/s2/messages", `{"text":"hi","todo_id":"`+active.ID+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("send: %d %s", w.Code, w.Body)
 	}
-	for _, sid := range []string{"s_new", "s2"} {
-		if s := sessionOf(h, m, sid); s.Todo == nil || s.Todo.ID != active.ID {
-			t.Fatalf("%s's todo = %+v", sid, s.Todo)
-		}
+	for _, sid := range []string{"s_new", "s2"} { // the lists' decoration follows the snapshot asynchronously (#25290)
+		waitFor(t, sid+" linked to the to-do in the lists", func() bool {
+			s := sessionOf(h, m, sid)
+			return s.Todo != nil && s.Todo.ID == active.ID
+		})
 	}
 	if got := todoNow(h, active.ID); len(got.Agents) != 2 || got.Agents[0].Title == "" {
 		t.Fatalf("todo = %+v", got)
