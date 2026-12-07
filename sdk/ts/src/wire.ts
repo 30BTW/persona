@@ -8392,18 +8392,61 @@ export interface LeaderReportEvent {
  * dropped connection); model_refused (the model declined to answer this input, a refusal or a content filter: sending
  * it again unchanged gets the same answer, so split it, drop a part or report it; data ModelRefusal); timeout (past
  * timeout_seconds); invalid_output (with json_schema, the reply was still not JSON matching it after one more try;
- * data ModelInvalidOutput); model_candidates_failed (with two or more candidates, every one failed; data
- * ModelCandidatesFailed names how each did; a single candidate that fails answers with its own code and data).
+ * data ModelInvalidOutput); image_input_unsupported (the selected model or launcher does not accept image input; data
+ * ModelImageInputUnsupported: retry without images or pick a vision-capable model); model_candidates_failed (with two
+ * or more candidates, every one failed; data ModelCandidatesFailed names how each did; a single candidate that fails
+ * answers with its own code and data).
  */
-export type ModelErrorCode = "invalid_params" | "assistant_offline" | "model_unavailable" | "model_paused" | "model_failed" | "model_refused" | "timeout" | "invalid_output" | "model_candidates_failed" | (string & {});
-export const MODEL_ERROR_CODES = ["invalid_params", "assistant_offline", "model_unavailable", "model_paused", "model_failed", "model_refused", "timeout", "invalid_output", "model_candidates_failed"] as const;
+export type ModelErrorCode = "invalid_params" | "assistant_offline" | "model_unavailable" | "model_paused" | "model_failed" | "model_refused" | "timeout" | "invalid_output" | "model_candidates_failed" | "image_input_unsupported" | (string & {});
+export const MODEL_ERROR_CODES = ["invalid_params", "assistant_offline", "model_unavailable", "model_paused", "model_failed", "model_refused", "timeout", "invalid_output", "model_candidates_failed", "image_input_unsupported"] as const;
 
 /**
- * One turn of the conversation: the user's, or the model's earlier answer.
+ * The kind of a structured content block in a ModelMessage: plain text or inline base64 image.
+ */
+export type ModelContentPartType = "text" | "image";
+export const MODEL_CONTENT_PART_TYPES: readonly ModelContentPartType[] = ["text", "image"];
+
+/** A ModelContentPartType this app does not know, kept as it came. */
+export interface UnknownModelContentPartType {
+  unknown: string;
+}
+
+/** A raw ModelContentPartType: one this app knows, or UnknownModelContentPartType with the raw value. */
+export function parseModelContentPartType(raw: string): ModelContentPartType | UnknownModelContentPartType {
+  const known = MODEL_CONTENT_PART_TYPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownModelContentPartType = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * MIME type of an inline image part in ModelMessage (image/jpeg, image/png, image/webp, or image/gif). Free text, not
+ * a closed set.
+ */
+export type ModelImageMimeType = string;
+
+/**
+ * One structured content block of a ModelMessage: type "text" carries text; type "image" carries mime_type and
+ * base64-encoded image_base64 (user turns only; decoded bytes bounded by the hub).
+ */
+export interface ModelContentPart {
+  type: ModelContentPartType;
+  text?: string;
+  mime_type?: ModelImageMimeType;
+  image_base64?: string;
+}
+
+/**
+ * One turn of the conversation: the user's, or the model's earlier answer. Provide content (plain text), parts
+ * (structured text/image blocks), or both (content is prepended as a leading text block). Image parts are allowed
+ * only on user turns.
  */
 export interface ModelMessage {
   role: ModelRole;
-  content: string;
+  content?: string;
+  parts?: ModelContentPart[];
 }
 
 export type ModelRole = "user" | "assistant" | (string & {});
@@ -8528,6 +8571,14 @@ export interface ModelRefusal {
   /** The upstream's reason: refusal (a refusal stop or part) or content_filter. */
   stop_reason?: string;
   usage: ModelUsage;
+}
+
+/**
+ * The data of image_input_unsupported: which model does not accept image input and why.
+ */
+export interface ModelImageInputUnsupported {
+  model: string;
+  reason?: string;
 }
 
 export interface ModelChannelDescribeParams {

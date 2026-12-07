@@ -5,7 +5,7 @@ package aiwire
 
 // Config is a model to call: the gateway, its API, the key and the model (manager.json's "ai" and the per-task models).
 type Config struct {
-	// API is "messages" (Anthropic Messages, the default) "responses" (OpenAI Responses), or "chat" (OpenAI Chat Completions).
+	// API is "messages" (Anthropic Messages, the default), "responses" (OpenAI Responses), "chat" (OpenAI Chat Completions), or "gemini" (Google Gemini generateContent).
 	API        string `json:"api"`
 	BaseURL    string `json:"base_url"`
 	APIKeyFile string `json:"api_key_file"`
@@ -29,6 +29,8 @@ type Config struct {
 	// ModelMaxOutputTokens holds the model's declared maximum output token limit from the provider catalog;
 	// 0 means unknown so callers fall back to their own safe default.
 	ModelMaxOutputTokens int `json:"-"`
+	// ModelNoImageInput reports that the provider catalog explicitly declared this model does not accept image input.
+	ModelNoImageInput bool `json:"-"`
 	// Bearer sends the key to the Messages API as Authorization: Bearer instead of x-api-key, for gateways that take
 	// only that (what Claude Code does with ANTHROPIC_AUTH_TOKEN). Responses and Chat Completions always use Bearer.
 	Bearer bool `json:"bearer,omitempty"`

@@ -16,11 +16,18 @@ import (
 
 // chatCompletions sends an ordinary system message, which is supported by local servers as well as hosted APIs.
 func (c *Client) chatCompletions(ctx context.Context, hc *http.Client, key string, r Request) (Reply, bool, error) {
-	turns := make([]Message, 0, len(r.Messages)+1)
+	turns := make([]any, 0, len(r.Messages)+1)
 	if r.System != "" {
 		turns = append(turns, Message{Role: "system", Content: r.System})
 	}
-	turns = append(turns, r.Messages...)
+	for i, m := range r.Messages {
+		parts := r.turnParts(i)
+		if !partsHaveImages(parts) {
+			turns = append(turns, m)
+			continue
+		}
+		turns = append(turns, map[string]any{"role": m.Role, "content": encodeChatCompletionsContent(m, parts)})
+	}
 	// OpenAI-contract servers stream the final usage chunk only when asked for it.
 	body := map[string]any{"model": c.cfg.Model, "messages": turns, "stream": true, "stream_options": map[string]any{"include_usage": true}}
 	if r.MaxTokens > 0 {
@@ -492,4 +499,33 @@ func readCompletionsTo(body io.Reader, onText func(string)) (Reply, error) {
 		return Reply{}, errors.New("ai: stream ended without a reply")
 	}
 	return reply, nil
+}
+
+// encodeChatCompletionsContent encodes one turn for OpenAI Chat Completions (and compatible gateways such as
+// OpenRouter, OpenCode Go OpenAI, and Gemini OpenAI-compat endpoints): plain string when text-only, or an array of
+// text and image_url data-URI blocks when inline images are present.
+func encodeChatCompletionsContent(m Message, parts []ContentPart) any {
+	if !partsHaveImages(parts) {
+		return m.Content
+	}
+	blocks := make([]any, 0, len(parts))
+	for _, part := range parts {
+		if part.isImage {
+			if part.imageBase64 == "" {
+				continue
+			}
+			blocks = append(blocks, map[string]any{
+				"type": "image_url",
+				"image_url": map[string]any{
+					"url": "data:" + part.mime + ";base64," + part.imageBase64,
+				},
+			})
+			continue
+		}
+		if part.text == "" {
+			continue
+		}
+		blocks = append(blocks, map[string]any{"type": "text", "text": part.text})
+	}
+	return blocks
 }

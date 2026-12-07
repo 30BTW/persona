@@ -8011,8 +8011,10 @@ type LeaderReportEvent struct {
 // status or a dropped connection); model_refused (the model declined to answer this input, a refusal or a content
 // filter: sending it again unchanged gets the same answer, so split it, drop a part or report it; data ModelRefusal);
 // timeout (past timeout_seconds); invalid_output (with json_schema, the reply was still not JSON matching it after
-// one more try; data ModelInvalidOutput); model_candidates_failed (with two or more candidates, every one failed;
-// data ModelCandidatesFailed names how each did; a single candidate that fails answers with its own code and data).
+// one more try; data ModelInvalidOutput); image_input_unsupported (the selected model or launcher does not accept
+// image input; data ModelImageInputUnsupported: retry without images or pick a vision-capable model);
+// model_candidates_failed (with two or more candidates, every one failed; data ModelCandidatesFailed names how each
+// did; a single candidate that fails answers with its own code and data).
 const (
 	ModelErrorCodeInvalidParams         = "invalid_params"
 	ModelErrorCodeAssistantOffline      = "assistant_offline"
@@ -8023,15 +8025,54 @@ const (
 	ModelErrorCodeTimeout               = "timeout"
 	ModelErrorCodeInvalidOutput         = "invalid_output"
 	ModelErrorCodeModelCandidatesFailed = "model_candidates_failed"
+	ModelErrorCodeImageInputUnsupported = "image_input_unsupported"
 )
 
 // ModelErrorCodes are the values of ModelErrorCode, in order.
-var ModelErrorCodes = []string{"invalid_params", "assistant_offline", "model_unavailable", "model_paused", "model_failed", "model_refused", "timeout", "invalid_output", "model_candidates_failed"}
+var ModelErrorCodes = []string{"invalid_params", "assistant_offline", "model_unavailable", "model_paused", "model_failed", "model_refused", "timeout", "invalid_output", "model_candidates_failed", "image_input_unsupported"}
 
-// ModelMessage: one turn of the conversation: the user's, or the model's earlier answer.
+// ModelContentPartType: the kind of a structured content block in a ModelMessage: plain text or inline base64 image.
+// A value this side does not know keeps its raw string and is not Valid.
+type ModelContentPartType string
+
+const (
+	ModelContentPartTypeText  ModelContentPartType = "text"
+	ModelContentPartTypeImage ModelContentPartType = "image"
+)
+
+// ModelContentPartTypes are the values of ModelContentPartType, in order.
+var ModelContentPartTypes = []ModelContentPartType{ModelContentPartTypeText, ModelContentPartTypeImage}
+
+// Valid reports whether v is one of ModelContentPartTypes.
+func (v ModelContentPartType) Valid() bool {
+	switch v {
+	case ModelContentPartTypeText, ModelContentPartTypeImage:
+		return true
+	}
+	return false
+}
+
+// ModelImageMimeType: MIME type of an inline image part in ModelMessage (image/jpeg, image/png, image/webp, or
+// image/gif).
+// It is free text, not a closed set of values.
+type ModelImageMimeType string
+
+// ModelContentPart: one structured content block of a ModelMessage: type "text" carries text; type "image" carries
+// mime_type and base64-encoded image_base64 (user turns only; decoded bytes bounded by the hub).
+type ModelContentPart struct {
+	Type        ModelContentPartType `json:"type"`
+	Text        string               `json:"text,omitempty"`
+	MimeType    ModelImageMimeType   `json:"mime_type,omitempty"`
+	ImageBase64 string               `json:"image_base64,omitempty"`
+}
+
+// ModelMessage: one turn of the conversation: the user's, or the model's earlier answer. Provide content (plain
+// text), parts (structured text/image blocks), or both (content is prepended as a leading text block). Image parts
+// are allowed only on user turns.
 type ModelMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string             `json:"role"`
+	Content string             `json:"content,omitempty"`
+	Parts   []ModelContentPart `json:"parts,omitempty"`
 }
 
 // Values of ModelRole.
@@ -8144,6 +8185,12 @@ type ModelRefusal struct {
 	// The upstream's reason: refusal (a refusal stop or part) or content_filter.
 	StopReason string     `json:"stop_reason,omitempty"`
 	Usage      ModelUsage `json:"usage"`
+}
+
+// ModelImageInputUnsupported: the data of image_input_unsupported: which model does not accept image input and why.
+type ModelImageInputUnsupported struct {
+	Model  string `json:"model"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type ModelChannelDescribeParams struct {
@@ -12425,6 +12472,7 @@ var newDef = map[string]func() any{
 	"TodoDecisionEvent":              func() any { return new(TodoDecisionEvent) },
 	"LeaderChangedEvent":             func() any { return new(LeaderChangedEvent) },
 	"LeaderReportEvent":              func() any { return new(LeaderReportEvent) },
+	"ModelContentPart":               func() any { return new(ModelContentPart) },
 	"ModelMessage":                   func() any { return new(ModelMessage) },
 	"ModelCompleteParams":            func() any { return new(ModelCompleteParams) },
 	"ModelUsage":                     func() any { return new(ModelUsage) },
@@ -12435,6 +12483,7 @@ var newDef = map[string]func() any{
 	"ModelPause":                     func() any { return new(ModelPause) },
 	"ModelInvalidOutput":             func() any { return new(ModelInvalidOutput) },
 	"ModelRefusal":                   func() any { return new(ModelRefusal) },
+	"ModelImageInputUnsupported":     func() any { return new(ModelImageInputUnsupported) },
 	"ModelChannelDescribeParams":     func() any { return new(ModelChannelDescribeParams) },
 	"ModelChannelEndpointSpec":       func() any { return new(ModelChannelEndpointSpec) },
 	"ModelChannelDiscoverSpec":       func() any { return new(ModelChannelDiscoverSpec) },

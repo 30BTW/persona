@@ -2,7 +2,9 @@ package models
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,12 +28,16 @@ import (
 // (models.purpose_complete, managerPurposes) go the same way on a built-in purpose.
 
 const (
-	modelCallMaxTokens   = 4096
-	ModelCallTokensLimit = 64000
-	modelCallTimeout     = 120 * time.Second
-	modelCallTimeoutMost = 600 * time.Second
-	modelCallSchemaMost  = 64 << 10
-	modelCallLabelMost   = 64
+	modelCallMaxTokens           = 4096
+	ModelCallTokensLimit         = 64000
+	modelCallTimeout             = 120 * time.Second
+	modelCallTimeoutMost         = 600 * time.Second
+	modelCallSchemaMost          = 64 << 10
+	modelCallLabelMost           = 64
+	modelCallPartsMost           = 16
+	modelCallImagesMost          = 8
+	modelCallImageBytesMost      = 4 << 20
+	modelCallTotalImageBytesMost = 8 << 20
 )
 
 // ModelExtensions are the extensions with a model purpose of their own, as the manager has them (plugins.models).
@@ -119,11 +125,13 @@ func (s *Component) purposeComplete(ctx context.Context, call assistantwire.Purp
 // CheckedCall is a model.complete whose params passed checkModelCall: what is sent, the schema the reply must match
 // and how long the whole call may take.
 type CheckedCall struct {
-	P       assistantwire.ModelCompleteParams `json:"-"`
-	system  string
-	Turns   []ai.Message `json:"-"`
-	schema  map[string]any
-	Timeout time.Duration `json:"-"`
+	P            assistantwire.ModelCompleteParams `json:"-"`
+	system       string
+	Turns        []ai.Message `json:"-"`
+	messageParts [][]ai.ContentPart
+	hasImages    bool
+	schema       map[string]any
+	Timeout      time.Duration `json:"-"`
 }
 
 // CheckModelCall holds model.complete's params to their rules, before anything is resolved or sent.
@@ -132,17 +140,101 @@ func CheckModelCall(p assistantwire.ModelCompleteParams) (CheckedCall, error) {
 		return CheckedCall{}, invalidModelParams("messages are required")
 	}
 	turns := make([]ai.Message, 0, len(p.Messages)+2)
+	var messageParts [][]ai.ContentPart
+	totalImages := 0
+	totalImageBytes := 0
+	hasImages := false
 	for i, m := range p.Messages {
 		if m.Role != ai.RoleUser && m.Role != ai.RoleAssistant {
 			return CheckedCall{}, invalidModelParams("messages[%d].role must be user or assistant", i)
 		}
-		if strings.TrimSpace(m.Content) == "" {
-			return CheckedCall{}, invalidModelParams("messages[%d].content is empty", i)
-		}
 		if i > 0 && m.Role == p.Messages[i-1].Role {
 			return CheckedCall{}, invalidModelParams("messages[%d]: user and assistant turns alternate", i)
 		}
-		turns = append(turns, ai.Message{Role: m.Role, Content: m.Content})
+		if len(m.Parts) == 0 {
+			if strings.TrimSpace(m.Content) == "" {
+				return CheckedCall{}, invalidModelParams("messages[%d].content is empty", i)
+			}
+			turns = append(turns, ai.Message{Role: m.Role, Content: m.Content})
+			continue
+		}
+		if len(m.Parts) > modelCallPartsMost {
+			return CheckedCall{}, invalidModelParams("messages[%d].parts has at most %d entries", i, modelCallPartsMost)
+		}
+		var textBuf strings.Builder
+		parts := make([]ai.ContentPart, 0, len(m.Parts)+1)
+		if strings.TrimSpace(m.Content) != "" {
+			parts = append(parts, ai.TextPart(m.Content))
+			textBuf.WriteString(m.Content)
+		}
+		turnHasImage := false
+		for j, part := range m.Parts {
+			switch part.Type {
+			case assistantwire.ModelContentPartText:
+				if strings.TrimSpace(part.Text) == "" {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d].text is empty", i, j)
+				}
+				if part.MimeType != "" || part.ImageBase64 != "" {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d]: text part cannot carry image fields", i, j)
+				}
+				parts = append(parts, ai.TextPart(part.Text))
+				if textBuf.Len() > 0 {
+					textBuf.WriteByte('\n')
+				}
+				textBuf.WriteString(part.Text)
+			case assistantwire.ModelContentPartImage:
+				if m.Role != ai.RoleUser {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d]: image parts are allowed only on user turns", i, j)
+				}
+				if part.Text != "" {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d]: image part cannot carry text", i, j)
+				}
+				if !validModelImageMIME(part.MimeType) {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d].mime_type must be image/jpeg, image/png, image/webp, or image/gif", i, j)
+				}
+				b64 := strings.TrimSpace(part.ImageBase64)
+				if b64 == "" {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d].image_base64 is empty", i, j)
+				}
+				maxB64Len := base64.StdEncoding.EncodedLen(modelCallImageBytesMost) + 4
+				if len(b64) > maxB64Len {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d].image_base64 exceeds %d byte decoded limit", i, j, modelCallImageBytesMost)
+				}
+				rawImg, err := base64.StdEncoding.DecodeString(b64)
+				if err != nil || len(rawImg) == 0 {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d].image_base64 is not valid base64", i, j)
+				}
+				if len(rawImg) > modelCallImageBytesMost {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d] image exceeds %d bytes", i, j, modelCallImageBytesMost)
+				}
+				if !matchModelImageMagic(part.MimeType, rawImg) {
+					return CheckedCall{}, invalidModelParams("messages[%d].parts[%d] image bytes do not match mime_type %s", i, j, part.MimeType)
+				}
+				totalImages++
+				if totalImages > modelCallImagesMost {
+					return CheckedCall{}, invalidModelParams("at most %d images per request", modelCallImagesMost)
+				}
+				totalImageBytes += len(rawImg)
+				if totalImageBytes > modelCallTotalImageBytesMost {
+					return CheckedCall{}, invalidModelParams("total decoded image bytes exceed %d", modelCallTotalImageBytesMost)
+				}
+				parts = append(parts, ai.ImagePart(string(part.MimeType), base64.StdEncoding.EncodeToString(rawImg)))
+				turnHasImage = true
+				hasImages = true
+			default:
+				return CheckedCall{}, invalidModelParams("messages[%d].parts[%d].type must be text or image", i, j)
+			}
+		}
+		if len(parts) == 0 {
+			return CheckedCall{}, invalidModelParams("messages[%d] has no content", i)
+		}
+		turns = append(turns, ai.Message{Role: m.Role, Content: textBuf.String()})
+		if turnHasImage {
+			if messageParts == nil {
+				messageParts = make([][]ai.ContentPart, len(p.Messages))
+			}
+			messageParts[i] = parts
+		}
 	}
 	if p.Messages[0].Role != ai.RoleUser || p.Messages[len(p.Messages)-1].Role != ai.RoleUser {
 		return CheckedCall{}, invalidModelParams("messages start and end with the user's")
@@ -175,7 +267,7 @@ func CheckModelCall(p assistantwire.ModelCompleteParams) (CheckedCall, error) {
 			return CheckedCall{}, invalidModelParams("models[%d] repeats %s", i, m)
 		}
 	}
-	c := CheckedCall{P: p, system: p.System, Turns: turns, Timeout: timeout}
+	c := CheckedCall{P: p, system: p.System, Turns: turns, messageParts: messageParts, hasImages: hasImages, Timeout: timeout}
 	if len(p.JSONSchema) > 0 && string(p.JSONSchema) != "null" {
 		if len(p.JSONSchema) > modelCallSchemaMost {
 			return CheckedCall{}, invalidModelParams("json_schema is at most %d bytes", modelCallSchemaMost)
@@ -199,9 +291,26 @@ func (s *Component) RunModelCall(ctx context.Context, purpose, who, what string,
 	if chain := s.modelCandidates(ctx, purpose, c.P.Models); chain != nil {
 		return s.runCandidates(ctx, purpose, who, c, chain)
 	}
-	client, config, err := s.ResolvePurposeClient(ctx, purpose, "")
-	if err != nil {
-		return assistantwire.ModelCompleteResult{}, &rpc.Error{Code: assistantwire.CodeModelUnavailable, Message: i18n.Localize(err, s.host.Lang(ctx))}
+	var (
+		client *ai.Client
+		config ai.Config
+		err    error
+	)
+	if c.hasImages {
+		client, config, err = s.resolvePurposeClientForImages(ctx, purpose, "")
+		if err != nil {
+			var re *rpc.Error
+			if errors.As(err, &re) && re.Code == assistantwire.CodeImageInputUnsupported {
+				s.host.Logf("assistant: %s model call%s on %s: image input unsupported", who, labelPart(c.P.Label), cmp.Or(config.Model, config.RunLauncher))
+				return assistantwire.ModelCompleteResult{}, re
+			}
+			return assistantwire.ModelCompleteResult{}, &rpc.Error{Code: assistantwire.CodeModelUnavailable, Message: i18n.Localize(err, s.host.Lang(ctx))}
+		}
+	} else {
+		client, config, err = s.ResolvePurposeClient(ctx, purpose, "")
+		if err != nil {
+			return assistantwire.ModelCompleteResult{}, &rpc.Error{Code: assistantwire.CodeModelUnavailable, Message: i18n.Localize(err, s.host.Lang(ctx))}
+		}
 	}
 	if !config.Configured() {
 		return assistantwire.ModelCompleteResult{}, &rpc.Error{Code: assistantwire.CodeModelUnavailable, Message: "model.complete: nothing to call for " + what + "; pick a model for it in Settings › Model configuration"}
@@ -234,7 +343,7 @@ func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c Check
 	var value any
 	var err error
 	for attempt := 0; ; attempt++ {
-		reply, err = client.Chat(cctx, ai.Request{System: c.system, Messages: turns, MaxTokens: maxTokens})
+		reply, err = client.Chat(cctx, ai.Request{System: c.system, Messages: turns, MessageParts: c.messageParts, MaxTokens: maxTokens})
 		if err != nil {
 			var refusal *ai.RefusalError
 			if errors.As(err, &refusal) { // the declined call still spent tokens: its usage goes back with the code
@@ -242,6 +351,10 @@ func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c Check
 				data, _ := json.Marshal(assistantwire.ModelRefusal{StopReason: refusal.StopReason, Usage: *usage})
 				return assistantwire.ModelCompleteResult{}, "refused (" + refusal.StopReason + ")",
 					&rpc.Error{Code: assistantwire.CodeModelRefused, Message: "model.complete: " + err.Error(), Data: data}
+			}
+			if ai.IsImageInputUnsupported(err) {
+				return assistantwire.ModelCompleteResult{}, "image input unsupported",
+					imageInputUnsupportedError(cmp.Or(client.Config().Model, ""), "upstream_rejected_image_input")
 			}
 			return assistantwire.ModelCompleteResult{}, "failed", ModelCallError(cctx, s.RequestCtxLang(cctx), err)
 		}
@@ -333,4 +446,85 @@ func ModelCallError(ctx context.Context, l i18n.Lang, err error) error {
 		return &rpc.Error{Code: assistantwire.CodeModelFailed, Message: "model.complete: " + explanation + ": " + err.Error()}
 	}
 	return &rpc.Error{Code: assistantwire.CodeModelFailed, Message: "model.complete: " + err.Error()}
+}
+
+func validModelImageMIME(mime assistantwire.ModelImageMimeType) bool {
+	switch mime {
+	case assistantwire.ModelImageMIMEJPEG, assistantwire.ModelImageMIMEPNG,
+		assistantwire.ModelImageMIMEWebP, assistantwire.ModelImageMIMEGIF:
+		return true
+	default:
+		return false
+	}
+}
+
+func matchModelImageMagic(mime assistantwire.ModelImageMimeType, data []byte) bool {
+	switch mime {
+	case assistantwire.ModelImageMIMEJPEG:
+		return len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
+	case assistantwire.ModelImageMIMEPNG:
+		return len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	case assistantwire.ModelImageMIMEGIF:
+		return len(data) >= 6 && (bytes.Equal(data[:6], []byte("GIF87a")) || bytes.Equal(data[:6], []byte("GIF89a")))
+	case assistantwire.ModelImageMIMEWebP:
+		return len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP"))
+	default:
+		return false
+	}
+}
+
+// modelImageInputSupport looks up the provider model metadata's explicit image_input capability flag.
+// Returns nil when unknown (provider has no metadata or model leaves image_input unset).
+func (s *Component) modelImageInputSupport(ctx context.Context, providerID, modelID string) *bool {
+	name, ok := strings.CutPrefix(providerID, "launcher.")
+	if !ok || strings.TrimSpace(modelID) == "" {
+		return nil
+	}
+	for _, l := range s.StoredLaunchers(ctx) {
+		if l.Name != name {
+			continue
+		}
+		for _, m := range l.Models {
+			if m.ID == modelID {
+				return m.ImageInput
+			}
+		}
+		if resolved, err := resolveAPITierAlias(l, modelID); err == nil && resolved != "" && resolved != modelID {
+			for _, m := range l.Models {
+				if m.ID == resolved {
+					return m.ImageInput
+				}
+			}
+		}
+		break
+	}
+	return nil
+}
+
+func imageInputUnsupportedError(model, reason string) error {
+	label := cmp.Or(strings.TrimSpace(model), "selected model")
+	data, _ := json.Marshal(assistantwire.ModelImageInputUnsupported{Model: model, Reason: reason})
+	return &rpc.Error{
+		Code:    assistantwire.CodeImageInputUnsupported,
+		Message: fmt.Sprintf("model.complete: model %s does not support image input", label),
+		Data:    data,
+	}
+}
+
+// checkModelImageSupport rejects multimodal image requests before contacting an upstream when the target is known not
+// to accept images (either provider metadata explicitly sets image_input=false or execution uses headless CLI model.run).
+func (s *Component) checkModelImageSupport(ctx context.Context, providerID string, config ai.Config, hasImages bool) error {
+	if !hasImages {
+		return nil
+	}
+	if config.RunLauncher != "" {
+		return imageInputUnsupportedError(cmp.Or(config.Model, config.RunLauncher), "launcher_cli_no_image_input")
+	}
+	if config.ModelNoImageInput {
+		return imageInputUnsupportedError(config.Model, "model_metadata_image_input_false")
+	}
+	if support := s.modelImageInputSupport(ctx, providerID, config.Model); support != nil && !*support {
+		return imageInputUnsupportedError(config.Model, "model_metadata_image_input_false")
+	}
+	return nil
 }

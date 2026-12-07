@@ -424,6 +424,7 @@ func (s *Component) ApiConfig(ctx context.Context, b assistantwire.ModelBinding)
 	}
 	c.ModelEfforts, c.ModelNoEffort = ai.ProviderModelCapabilities(providerModels, c.Model)
 	c.ModelMaxOutputTokens = ai.ProviderModelMaxOutputTokens(providerModels, c.Model)
+	c.ModelNoImageInput = ai.ProviderModelNoImageInput(providerModels, c.Model)
 	c.ReasoningEffort = apiModelEffort(c.API, providerModels, c.Model, c.ReasoningEffort)
 	c.ReasoningEffort = ai.ConnectionReasoningEffort(c.BaseURL, c.API, c.Model, c.ReasoningEffort)
 	return c, nil

@@ -37,6 +37,9 @@ func (s *Component) RunClient(c ai.Config) *ai.Client {
 
 // modelRun answers r with one model.run on c's computer.
 func (s *Component) modelRun(ctx context.Context, c ai.Config, r ai.Request) (ai.Reply, error) {
+	if r.HasImages() {
+		return ai.Reply{}, ai.ErrImageInputUnsupported
+	}
 	if proto.IsExternalLauncher(c.RunLauncher) {
 		return ai.Reply{}, i18n.Err("external-adapter.purpose_unsupported")
 	}

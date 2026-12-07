@@ -61,6 +61,10 @@ const (
 	// CodeModelCandidatesFailed: with two or more candidates, every one failed; data ModelCandidatesFailed names how
 	// each did. A single candidate that fails answers with its own code and data instead.
 	CodeModelCandidatesFailed = "model_candidates_failed"
+	// CodeImageInputUnsupported: the selected model or launcher does not accept image input (provider metadata marks
+	// image_input: false, launcher CLI mode has no image channel, or the upstream rejected image parts); data
+	// ModelImageInputUnsupported. Retry without images or pick a vision-capable model.
+	CodeImageInputUnsupported = "image_input_unsupported"
 )
 
 // ModelCandidatesMost is how many candidate models one call may name.
@@ -119,10 +123,39 @@ func (x ExtensionComplete) StorageKey() string {
 	return x.Extension
 }
 
+// ModelContentPartType is the kind of a structured content block in a ModelMessage.
+type ModelContentPartType string
+
+const (
+	ModelContentPartText  ModelContentPartType = "text"
+	ModelContentPartImage ModelContentPartType = "image"
+)
+
+// ModelImageMimeType is the MIME type of an inline image part (image/jpeg, image/png, image/webp, or image/gif).
+type ModelImageMimeType string
+
+const (
+	ModelImageMIMEJPEG ModelImageMimeType = "image/jpeg"
+	ModelImageMIMEPNG  ModelImageMimeType = "image/png"
+	ModelImageMIMEWebP ModelImageMimeType = "image/webp"
+	ModelImageMIMEGIF  ModelImageMimeType = "image/gif"
+)
+
+// ModelContentPart is one structured content block of a ModelMessage: type "text" carries text; type "image" carries
+// mime_type and base64-encoded image_base64 (user turns only; decoded bytes bounded by the hub).
+type ModelContentPart struct {
+	Type        ModelContentPartType `json:"type"`
+	Text        string               `json:"text,omitempty"`
+	MimeType    ModelImageMimeType   `json:"mime_type,omitempty"`
+	ImageBase64 string               `json:"image_base64,omitempty"`
+}
+
 // ModelMessage is one turn: the user's (role user) or the model's earlier answer (role assistant).
+// Provide Content (plain text), Parts (structured text/image blocks), or both.
 type ModelMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string             `json:"role"`
+	Content string             `json:"content,omitempty"`
+	Parts   []ModelContentPart `json:"parts,omitempty"`
 }
 
 // ModelCompleteParams is model.complete's params.
@@ -209,4 +242,10 @@ type ModelRefusal struct {
 	// StopReason is the upstream's reason: refusal or content_filter.
 	StopReason string     `json:"stop_reason,omitempty"`
 	Usage      ModelUsage `json:"usage"`
+}
+
+// ModelImageInputUnsupported is the data of image_input_unsupported: which model does not accept image input and why.
+type ModelImageInputUnsupported struct {
+	Model  string `json:"model"`
+	Reason string `json:"reason,omitempty"`
 }

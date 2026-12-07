@@ -19,7 +19,12 @@ const (
 	FailureModelUnavailable
 	// FailureContextTooLong means the input exceeds the model's context, not its output-token budget.
 	FailureContextTooLong
+	// FailureImageInputUnsupported means the selected model or gateway rejected inline image input.
+	FailureImageInputUnsupported
 )
+
+// ErrImageInputUnsupported is returned when a non-vision path (such as launcher CLI model.run) cannot carry images.
+var ErrImageInputUnsupported = errors.New("ai: the selected model does not support image input")
 
 // FailureKindOf reports a typed upstream failure. Pauses, refusals and unclassified errors are FailureOther.
 func FailureKindOf(err error) FailureKind {
@@ -57,7 +62,7 @@ const gatewayErrorMessageMaxRunes = 120
 
 var (
 	gatewayBearerSecret = lazyre.New(`(?i)\bbearer\s+\S+`)
-	gatewayKeySecret    = lazyre.New(`(?i)\b(x-api-key|api[_-]?key|authorization)\s*([:=])\s*\S+`)
+	gatewayKeySecret    = lazyre.New(`(?i)\b(x-api-key|x-goog-api-key|api[_-]?key|authorization)\s*([:=])\s*\S+`)
 	gatewaySKSecret     = lazyre.New(`\bsk-[A-Za-z0-9._-]{6,}`)
 	gatewayURLSecret    = lazyre.New(`://[^/\s:@]+:[^/\s@]+@`)
 )
@@ -142,6 +147,11 @@ func IsModelUnavailable(err error) bool { return FailureKindOf(err) == FailureMo
 // IsContextTooLong tells an over-context input from an ordinary invalid request or a truncated reply.
 func IsContextTooLong(err error) bool { return FailureKindOf(err) == FailureContextTooLong }
 
+// IsImageInputUnsupported reports whether err indicates the model or gateway does not support image input.
+func IsImageInputUnsupported(err error) bool {
+	return errors.Is(err, ErrImageInputUnsupported) || FailureKindOf(err) == FailureImageInputUnsupported
+}
+
 // FailureKindFor classifies a gateway's HTTP error body for callers such as connection probes. An explicit,
 // recognized error.code wins over type and wording. Anthropic's native not_found_error is used only for its specific
 // missing-model shape; other unknown codes retain the established wording fallback.
@@ -180,6 +190,7 @@ var (
 	modelAccessFailureWords = lazyre.New(`(?i)model(?: [a-z0-9_.:/-]+)? is (?:unavailable|not available) to this (?:api )?key`)
 	modelOverloadWords      = lazyre.New(`(?i)model service (?:is )?unavailable`)
 	contextFailureWords     = lazyre.New(`(?i)prompt is too long|maximum (?:context|prompt) length|context.{0,20}(length|window).{0,40}(exceed|too)|(input|request|message).{0,20}exceeds?.{0,40}context.{0,20}(length|window)|context_length_exceeded`)
+	imageUnsupportedWords   = lazyre.New(`(?i)(?:does not|doesn't|cannot|can't|not) (?:support|accept|process|read|handle).{0,32}(?:image|vision|multimodal|image_url|input_image)|(?:image|images|image_url|input_image|vision|multimodal)(?: input| inputs| content| parts?| blocks?)? (?:is|are) not supported|unsupported (?:content|media|part|modality) type[^\n]{0,32}image|image_input_unsupported|no endpoints found that support image input`)
 )
 
 // failureKindForCode reads recognized non-limit codes. recognized is false for an unknown code, whose established
@@ -190,6 +201,8 @@ func failureKindForCode(code string) (kind FailureKind, recognized bool) {
 		return FailureModelUnavailable, true
 	case "context_length_exceeded":
 		return FailureContextTooLong, true
+	case "image_input_unsupported":
+		return FailureImageInputUnsupported, true
 	case "unsupported_endpoint":
 		return FailureOther, true
 	default:
@@ -217,7 +230,13 @@ func failureKindFor(status int, code, message, typ string) FailureKind {
 	if status == http.StatusNotFound && typ == "not_found_error" && strings.HasPrefix(message, "model:") {
 		return FailureModelUnavailable
 	}
-	if status != http.StatusBadRequest && status != http.StatusNotFound {
+	if status != http.StatusBadRequest && status != http.StatusNotFound && status != http.StatusUnprocessableEntity {
+		return FailureOther
+	}
+	if imageUnsupportedWords.MatchString(message) {
+		return FailureImageInputUnsupported
+	}
+	if status == http.StatusUnprocessableEntity {
 		return FailureOther
 	}
 	if modelFailureWords.MatchString(message) || modelAccessFailureWords.MatchString(message) && !modelOverloadWords.MatchString(message) {

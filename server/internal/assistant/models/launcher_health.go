@@ -1215,6 +1215,15 @@ func (c *Component) HealthLoop(ctx context.Context) {
 	c.health.Mu.Lock()
 	c.health.wake = wake
 	c.health.Mu.Unlock()
+	var refreshWG sync.WaitGroup
+	if !c.host.Hello(ctx).Assistant.Standby {
+		refreshWG.Add(1)
+		go func() {
+			defer refreshWG.Done()
+			c.refreshStoredImageInputMetadata(ctx)
+		}()
+	}
+	defer refreshWG.Wait()
 	for ctx.Err() == nil {
 		if c.host.Hello(ctx).Assistant.Standby { // a member hub's machines are its center's to check
 			select {
