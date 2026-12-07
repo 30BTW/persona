@@ -22,8 +22,8 @@ function transcript() {
   document.body.append(scroller);
   const scrollTo = vi.fn();
   scroller.scrollTo = scrollTo as typeof scroller.scrollTo;
-  const animate = vi.fn(() => ({ addEventListener() {}, cancel() {} }) as unknown as Animation);
-  p.animate = animate as typeof p.animate;
+  const animate = vi.fn<typeof p.animate>(() => ({ addEventListener() {}, cancel() {} }) as unknown as Animation);
+  p.animate = animate;
   return { scroller, origin, scrollTo, animate };
 }
 
@@ -42,7 +42,8 @@ describe("jumpToSentComment", () => {
     Range.prototype.getClientRects ??= (() => []) as unknown as typeof Range.prototype.getClientRects;
     expect(jumpToSentComment(origin, "out on Friday")).toBe(true);
     expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior }));
-    const frames = animate.mock.calls[0]![0] as Keyframe[];
+    const frames = animate.mock.calls[0]?.[0];
+    if (!Array.isArray(frames)) throw new Error("Expected animate to receive a keyframe array");
     const tint = frames[0]!.backgroundColor;
     expect(frames.at(-1)!.backgroundColor === tint).toBe(!fades);
   });
