@@ -8,6 +8,8 @@ import { errorText } from "../../lib/api";
 import { uuid } from "../../lib/format";
 import { Button, cx, IconButton, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { CardBlock, CardHead, CardQuestion } from "../../ui/CardHead";
+import { Disclosure } from "../../ui/Disclosure";
 import { t } from "../../i18n";
 import { useScope, scoped } from "../../lib/current-assistant";
 import { sameManager } from "../../lib/manager-choice";
@@ -63,7 +65,6 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
   const sending = useInbox((s) => !!item && s.sending.includes(itemKey(item)));
   const deferred = useFeed((s) => !!s.later[feed.id]);
   const [text, setText] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
   const headingId = useId();
   const uncertain = useInbox((s) => card && item ? s.uncertainReplies?.[uncertainReplyKey(item, card.version, feed.conversation)] : undefined);
   const st: HandoffCardState | undefined = card && id
@@ -160,8 +161,8 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
       </button>
     );
   }
-  const tone = st.state === "sent" ? "bg-green-tint" : resolved ? "bg-field" : "bg-accent-tint";
-  const ink = st.state === "sent" ? "text-green" : st.state === "failed" ? "text-red" : resolved ? "text-ink-2" : "text-accent";
+  // colour only for what happened to the words (card audit P1, Q2): sent green, failed red; waiting or settled, plain ink
+  const ink = st.state === "sent" ? "text-green" : st.state === "failed" ? "text-red" : "text-ink-2";
   const icon = st.state === "sent" || st.state === "self" ? "check" : st.state === "failed" || st.state === "uncertain" ? "alertCircle" : st.state === "sending" ? "clock" : resolved ? "archive" : reply ? "pencil" : "flag";
   const hasNewer = !!item?.suggestion && (item.suggestion.version !== card.version || item.suggestion.conversation?.session_id !== feed.conversation);
   // Later where the suggestion's actions list it, once the hub declares the card (`body.card`, #24104): a manager
@@ -172,27 +173,24 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
     <div className="flex flex-col gap-2.5 rounded-card bg-surface p-4 shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       tabIndex={-1} role="group" aria-labelledby={headingId} data-testid="handoff-card" data-state={st.state}
       data-inbox-ref={id} data-suggestion-version={card.version} data-conversation={feed.conversation} data-manager={item?.manager ?? ""}>
-      <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-ink-2">
-        <Icon name={card.source === "mail" ? "mail" : "inbox"} size={13} className="shrink-0 text-accent" />
-        <span className="min-w-0 truncate">{[card.title, sourceName(card)].filter(Boolean).join(" · ")}</span>
-        <span className="flex-1" />
-        {item && !targetStale && (
-          <button type="button" onClick={() => navigate(itemRoute(item))} className="shrink-0 rounded-control px-1.5 py-0.5 hover:bg-hover hover:text-ink">
-            {t("assistant-handoffcard.open_in_inbox")}
-          </button>
-        )}
+      {/* the shell every waiting card has (card audit P1): what it waits on you for, the item it is about on a line of its
+          own, the one question, the words that go out in a neutral block; colour only for what happened to them */}
+      <div className="flex flex-col gap-1.5">
+        <CardHead
+          word={st.state === "live" ? t(reply ? "assistant-handoffcard.head_reply" : "assistant-handoffcard.head_other") : heading}
+          name={[card.title, sourceName(card)].filter(Boolean).join(" · ")}
+          nameLine
+          settled={resolved && st.state !== "failed"}
+          right={item && !targetStale && (
+            <button type="button" onClick={() => navigate(itemRoute(item))} className="touch-hit rounded-control px-1.5 py-0.5 hover:bg-hover hover:text-ink">
+              {t("assistant-handoffcard.open_in_inbox")}
+            </button>
+          )}
+        />
+        {st.state === "live" && reply && <CardQuestion>{t("assistant-handoffcard.question_send_back")}</CardQuestion>}
       </div>
-      {card.recap && (
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex flex-col gap-0.5 text-left">
-          <span className="text-xs font-semibold text-ink-2">{t("assistant-handoffcard.summary")}</span>
-          <span className={cx("whitespace-pre-line text-sm [overflow-wrap:anywhere]", !open && "line-clamp-3")}>{card.recap}</span>
-        </button>
-      )}
-      <div className={cx("flex flex-col gap-1 rounded-control p-3", tone)}>
-        <span id={headingId} className={cx("flex min-w-0 items-center gap-1 text-xs font-semibold", ink)}>
-          <Icon name={icon} size={12} className="shrink-0" />
-          <span className="min-w-0 truncate">{heading}</span>
-        </span>
+      <CardBlock tone={st.state === "sent" ? "sent" : resolved && st.state !== "failed" ? "settled" : "neutral"} labelId={headingId}
+        label={<><Icon name={icon} size={12} className={cx("shrink-0", ink)} /><span className={cx("min-w-0 truncate", ink)}>{st.state === "live" ? t(reply ? "assistant-handoffcard.reply_as_you" : "assistant-handoffcard.conclusion", { title: card.title }) : heading}</span></>}>
         {live && reply ? (
           <>
             <textarea
@@ -211,7 +209,16 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
             <BoundMentions text={bodyText} mentions={mentions} sent={st.state === "sent"} className="pt-1" />
           </>
         )}
-      </div>
+      </CardBlock>
+      {/* the item's summary, what led here: one press away under the words that go out */}
+      {card.recap && (
+        <Disclosure kind="details" testId="handoff-card-recap" panelClassName="pt-1">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-label font-semibold text-ink-2">{t("assistant-handoffcard.summary")}</span>
+            <span className="whitespace-pre-line text-meta [overflow-wrap:anywhere]">{card.recap}</span>
+          </div>
+        </Disclosure>
+      )}
       {attempt && Number.isFinite(Date.parse(attempt.at)) && <time dateTime={attempt.at} className="text-xs text-ink-3" data-testid="handoff-attempt-time">{chainTime(attempt.at)}</time>}
       {st.state === "uncertain" && <div className="text-sm text-ink-2" role="status">{t("assistant-handoffcard.uncertain_hint")}</div>}
       {st.state === "sending" && <div className="text-sm text-ink-2" role="status">{t("assistant-handoffcard.sending_hint")}</div>}
@@ -233,7 +240,7 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
       )}
       {live && !targetStale && (
         <div className="flex items-center gap-2">
-          <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 flex-1" testId="handoff-card-confirm">
+          <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 max-sm:flex-1 sm:ml-auto" testId="handoff-card-confirm">
             {suggestionButtons({ version: card.version, kind: card.kind, text: card.text }).confirm}
           </Button>
           {/* Later is in ⋯, as on a decision and a draft (#23314), where the hub offers it (#24222) */}
