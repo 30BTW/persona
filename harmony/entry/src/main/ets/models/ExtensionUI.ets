@@ -1,6 +1,6 @@
 import { healthIntakePageId, inboxSourcesLink, subscriptionsPageId, subscriptionsPageUI } from '../core/WireCompatibility';
 import type { ExtensionOpenTarget } from '../core/ExtensionLinks';
-import { parseExtensionComposeLink, parseExtensionOpenTarget } from '../core/ExtensionLinks';
+import { isPhoneConnectorSettingsLink, parseExtensionComposeLink, parseExtensionOpenTarget } from '../core/ExtensionLinks';
 import type { ExtensionUIStreamSnapshot, ExtensionViewRecord } from '../core/ExtensionViewTree';
 import { url, util } from '@kit.ArkTS';
 import { ClientModel } from './ClientModel';
@@ -307,6 +307,19 @@ export class ExtensionUIModel implements ExtensionPresentation {
     return '/api/v1/extensions/' + segment(this.extensionId) + '/-/ui/' + segment(ui);
   }
   private openPageLink(address: string): void {
+    if (isPhoneConnectorSettingsLink(address)) {
+      if (this.active && this.ownerCurrent()) {
+        this.callbackNavigate?.({
+          kind: 'phone_settings',
+          extensionId: this.extensionId,
+          uiId: this.currentUI(),
+          state: '',
+          title: '',
+          context: cloneRecord(this.baseContext)
+        });
+      }
+      return;
+    }
     const compose = parseExtensionComposeLink(address);
     if (compose) {
       if (this.active && this.ownerCurrent()) {
@@ -1125,6 +1138,18 @@ export class ExtensionUIModel implements ExtensionPresentation {
     const submit = Wire.bool(action, 'submit');
     if (openAddress) {
       if (submit) this.clearSecrets();
+      if (isPhoneConnectorSettingsLink(openAddress)) {
+        this.error = '';
+        this.callbackNavigate?.({
+          kind: 'phone_settings',
+          extensionId: this.extensionId,
+          uiId: page.ui,
+          state: '',
+          title: '',
+          context: cloneRecord(this.baseContext)
+        });
+        return;
+      }
       const target = parseExtensionOpenTarget(openAddress);
       if (!target) {
         this.error = 'extension_ui_open_invalid';

@@ -1,5 +1,7 @@
 import type { BackgroundRound } from '../core/BackgroundActivity';
 import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActivity';
+import type { BackgroundStallPresentation } from '../core/HomeTerminal';
+import { resolveBackgroundStallPresentation } from '../core/HomeTerminal';
 import type { TranscriptItem } from '../core/Domain';
 import { i18n } from '@kit.LocalizationKit';
 import { relativeActivityDate } from '../core/PhoneDate';
@@ -48,12 +50,14 @@ export struct PhoneBackgroundActivity {
   @Local cursor: string = '';
   @Local busy: boolean = true;
   @Local error: string = '';
+  @Local private stallTickNow: number = Date.now();
 
   private transcript: TranscriptModel | undefined = undefined;
   private ticket: number = 0;
   private generation: number = -1;
   private scope: string = '';
   private target: string = '';
+  private stallTimer: number = -1;
 
   private current(ticket: number): boolean {
     const main = this.model.mainActivityRow();
@@ -64,8 +68,38 @@ export struct PhoneBackgroundActivity {
   @Monitor('model.profile', 'model.connected', 'model.mainId', 'model.mainMachineId')
   accountChanged(): void { if (!this.current(this.ticket)) this.onClose(); }
 
-  aboutToAppear(): void { this.load(); }
-  aboutToDisappear(): void { this.ticket++; this.transcript?.close(); this.transcript = undefined; }
+  aboutToAppear(): void {
+    this.stallTickNow = Date.now();
+    if (this.stallTimer !== -1) clearInterval(this.stallTimer);
+    this.stallTimer = setInterval(() => {
+      if (!this.model.isAppInForeground()) return;
+      const now = Date.now();
+      let needsSecondTick = false;
+      let needsMinuteTick = false;
+      for (const entry of this.feed) {
+        if (!this.isActiveDispatchStage(entry)) continue;
+        for (const ag of this.agents(entry)) {
+          const pres = this.dispatchStallPresentation(entry, ag);
+          if (!pres) continue;
+          if (!pres.stalled && pres.activeElapsed) needsSecondTick = true;
+          else if (pres.stalled) needsMinuteTick = true;
+        }
+      }
+      if (needsSecondTick || (needsMinuteTick && now - this.stallTickNow >= 60000)) {
+        this.stallTickNow = now;
+      }
+    }, 1000);
+    this.load();
+  }
+  aboutToDisappear(): void {
+    this.ticket++;
+    this.transcript?.close();
+    this.transcript = undefined;
+    if (this.stallTimer !== -1) {
+      clearInterval(this.stallTimer);
+      this.stallTimer = -1;
+    }
+  }
 
   private async load(): Promise<void> {
     const ticket = ++this.ticket;
@@ -237,6 +271,33 @@ export struct PhoneBackgroundActivity {
     return relativeActivityDate(at, Date.now(), locale, tr('agent_time_just_now'), tr('kb_minutes_ago'), tr('kb_yesterday')) || tr('activity_no_motion');
   }
 
+  private isActiveDispatchStage(item: Record<string, Object>): boolean {
+    const task = this.task(item);
+    if (!task) return false;
+    const todo = new TodoWorkspaceItem(task.data(), task.manager);
+    if (todo.doneAt) return false;
+    const stage = todoWorkspaceStatus(todo, this.model.sessions);
+    return stage !== 'done' && stage !== 'cancelled';
+  }
+
+  private dispatchStallPresentation(item: Record<string, Object>, agent?: TodoWorkspaceAgent): BackgroundStallPresentation | undefined {
+    if (!agent || !this.isActiveDispatchStage(item)) return undefined;
+    const row = this.listed(agent);
+    if (!row) return undefined;
+    const pres = resolveBackgroundStallPresentation(row.data(), this.stallTickNow);
+    if (!pres.stalled && !pres.activeElapsed) return undefined;
+    return pres;
+  }
+
+  private dispatchStallText(item: Record<string, Object>, agent?: TodoWorkspaceAgent): string {
+    const pres = this.dispatchStallPresentation(item, agent);
+    if (!pres) return '';
+    if (pres.stalled && pres.quiet) {
+      return tr(pres.quiet.key).replace('{n}', String(pres.quiet.value));
+    }
+    return pres.activeElapsed;
+  }
+
   @Builder disclosure(label: string, key: string, identity: string) {
     Disclosure({
       open: this.opened.includes(key),
@@ -287,6 +348,15 @@ export struct PhoneBackgroundActivity {
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
               .fontColor(Colors.secondary).maxLines(2)
+          }
+          if (this.dispatchStallText(item, agent)) {
+            Text(this.dispatchStallText(item, agent))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(this.dispatchStallPresentation(item, agent)?.stalled ? Colors.working : Colors.secondary)
+              .maxLines(1)
+              .id('dispatch.stall.' + Wire.text(item, 'ref'))
           }
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         if (this.task(item)) { SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize('13vp').fontColor([Colors.secondary]).accessibilityLevel('no') }

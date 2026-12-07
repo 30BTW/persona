@@ -46,7 +46,11 @@ export struct ExtensionPage {
     this.onTitle(this.extensionUI.pageTitle || this.extensionId);
   }
   private dispatchNavigation(effect: ExtensionUINavigationEffect): void {
-    if (effect.kind === 'pop') this.onBack(); else this.onNavigate(effect);
+    if (effect.kind === 'pop') {
+      this.onBack();
+      return;
+    }
+    this.onNavigate(effect);
   }
   @Monitor('active', 'authorized') activeChanged(): void {
     if (!this.bound) return;

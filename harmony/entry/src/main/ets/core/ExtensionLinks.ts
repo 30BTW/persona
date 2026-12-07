@@ -22,6 +22,16 @@ export interface ExtensionComposeLink {
   readonly text: string;
 }
 
+/**
+ * Exact internal deep-link allowed for routing extension actions/links to Phone connector settings
+ * (`#25492` / `extension-hosted-connectors`). Must match verbatim before URL normalization.
+ */
+export const PHONE_CONNECTOR_SETTINGS_URL = 'persona://settings/connectors/phone';
+
+export function isPhoneConnectorSettingsLink(raw: string): boolean {
+  return raw === PHONE_CONNECTOR_SETTINGS_URL;
+}
+
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);

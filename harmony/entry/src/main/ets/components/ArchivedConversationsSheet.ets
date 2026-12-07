@@ -1,7 +1,9 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { sidebarConversationTitle } from '../models/AssistantRecentChats';
+import { isDeletedConversation } from '../core/RemovalRules';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
+import { canDeleteConversationRecord, confirmAndDeleteAssistantConversation } from './RemovalActions';
 import { IconActions } from '../design/IconActions';
 import { PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -27,6 +29,7 @@ export struct ArchivedConversationsSheet {
   @Param initialTab: ArchivedTab = 'chats';
   @Event onOpen: (row: ResourceRow) => void = () => {};
   @Event onClose: () => void = () => {};
+  @Event onConversationDeleted: (conversationId: string) => void = (_conversationId: string) => {};
 
   @Local private tab: ArchivedTab = 'chats';
   @Local private query: string = '';
@@ -106,7 +109,9 @@ export struct ArchivedConversationsSheet {
 
   @Computed get archivedRows(): ResourceRow[] {
     const cleanQuery = this.query.trim().toLowerCase();
-    const list = this.model.conversations.filter((row: ResourceRow) => Wire.bool(row.data(), 'archived'));
+    const list = this.model.conversations.filter((row: ResourceRow) =>
+      Wire.bool(row.data(), 'archived') && !isDeletedConversation(row.data())
+    );
     const sorted = list.slice().sort((a: ResourceRow, b: ResourceRow) => {
       const ta = Date.parse(Wire.text(a.data(), 'updated_at', Wire.text(a.data(), 'created_at'))) || 0;
       const tb = Date.parse(Wire.text(b.data(), 'updated_at', Wire.text(b.data(), 'created_at'))) || 0;
@@ -121,7 +126,10 @@ export struct ArchivedConversationsSheet {
 
   @Computed get filteredAgents(): ResourceRow[] {
     const cleanQuery = this.query.trim().toLowerCase();
-    const sorted = this.archivedAgents.slice().sort((a: ResourceRow, b: ResourceRow) => {
+    const sorted = this.archivedAgents
+      .filter((row: ResourceRow) => !isDeletedConversation(row.data()))
+      .slice()
+      .sort((a: ResourceRow, b: ResourceRow) => {
       const ta = Date.parse(Wire.text(a.data(), 'updated_at', Wire.text(a.data(), 'created_at'))) || 0;
       const tb = Date.parse(Wire.text(b.data(), 'updated_at', Wire.text(b.data(), 'created_at'))) || 0;
       return tb - ta;
@@ -254,6 +262,10 @@ export struct ArchivedConversationsSheet {
     }
   }
 
+  private canDeleteConversationRow(row: ResourceRow): boolean {
+    return canDeleteConversationRecord(this.model, row, this.isBusy(row));
+  }
+
   @Builder rowContextMenu(row: ResourceRow, isAgent: boolean = false) {
     Menu() {
       MenuItem({
@@ -266,6 +278,21 @@ export struct ArchivedConversationsSheet {
           else void this.unarchive(row);
         })
         .id('archived.menu.unarchive.' + this.rowSessionId(row))
+      if (!isAgent && this.canDeleteConversationRow(row)) {
+        MenuItem({
+          content: tr('removal_delete_conversation_action'),
+          symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash'))
+        })
+          .enabled(!this.isBusy(row))
+          .onClick(() => {
+            confirmAndDeleteAssistantConversation(this.getUIContext(), this.model, row, {
+              onDeleted: (deletedId: string) => {
+                this.onConversationDeleted(deletedId);
+              }
+            });
+          })
+          .id('archived.menu.delete.' + this.rowSessionId(row))
+      }
     }
   }
 
@@ -406,7 +433,7 @@ export struct ArchivedConversationsSheet {
         this.scopeSwitch()
 
         if (this.tab === 'chats') {
-          if (this.model.conversations.some((row: ResourceRow) => Wire.bool(row.data(), 'archived'))) {
+          if (this.model.conversations.some((row: ResourceRow) => Wire.bool(row.data(), 'archived') && !isDeletedConversation(row.data()))) {
             this.searchBar()
           }
 
@@ -471,6 +498,25 @@ export struct ArchivedConversationsSheet {
                     .enabled(!this.isBusy(row))
                     .onClick(() => { void this.unarchive(row); })
                     .id('archived.unarchive.' + this.rowSessionId(row))
+
+                    if (this.canDeleteConversationRow(row)) {
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.trash')).fontSize('15vp').fontColor([Colors.danger]).accessibilityLevel('no')
+                      }
+                      .attributeModifier(ButtonStyles.icon)
+                      .width(Tokens.touch)
+                      .height(Tokens.touch)
+                      .accessibilityText(tr('removal_delete_conversation_action'))
+                      .enabled(!this.isBusy(row))
+                      .onClick(() => {
+                        confirmAndDeleteAssistantConversation(this.getUIContext(), this.model, row, {
+                          onDeleted: (deletedId: string) => {
+                            this.onConversationDeleted(deletedId);
+                          }
+                        });
+                      })
+                      .id('archived.delete.' + this.rowSessionId(row))
+                    }
                   }
                   .width('100%')
                   .constraintSize({ minHeight: Tokens.controlBar })

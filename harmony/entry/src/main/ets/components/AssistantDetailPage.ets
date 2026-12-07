@@ -9,6 +9,8 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { tr } from '../design/Strings';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { isDeletedConversation } from '../core/RemovalRules';
+import { canDeleteConversationRecord, confirmAndDeleteAssistantConversation } from './RemovalActions';
 
 @ComponentV2
 export struct AssistantDetailPage {
@@ -20,6 +22,7 @@ export struct AssistantDetailPage {
   @Event onOpenResource: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onLink: (address: string) => void = (_address: string) => {};
   @Event onScopedLink?: (address: string, manager: string) => void;
+  @Event onDeleted?: (conversationId: string) => void;
   @Local feed: AssistantFeedModel = new AssistantFeedModel();
   @Local private env: NativeEnvironment = nativeEnvironment;
   private capturedIdentity: string = '';
@@ -161,11 +164,15 @@ export struct AssistantDetailPage {
     }.width('100%').alignItems(HorizontalAlign.Center).padding(Tokens.page)
   }
 
+  private canDeleteCurrentConversation(): boolean {
+    return canDeleteConversationRecord(this.model, this.selectedConversation());
+  }
+
   build() {
     Column() {
       Scroll() {
         Column({ space: Tokens.gap }) {
-          if (!this.active || !this.routeActive || this.feed.itemLookupStatus !== 'found' || !this.currentItem()) this.unavailable()
+          if (!this.active || !this.routeActive || this.feed.itemLookupStatus !== 'found' || !this.currentItem() || isDeletedConversation(this.selectedConversation()?.data())) this.unavailable()
           else AssistantCards({ model: this.model, feed: this.feed, item: this.currentItem(), detailOnly: true, onOpenTriage: () => { if (this.active && this.routeActive) this.onOpenTriage(); },
             active: this.active && this.model.connected, onOpenTodo: (row: ResourceRow) => { if (this.active && this.routeActive) this.onOpenResource(row); }, onOpenSession: (row: ResourceRow) => { if (this.active && this.routeActive) this.onOpenResource(row); }, onOpenResource: (row: ResourceRow) => {
               if (this.active && this.routeActive) this.onOpenResource(row);
@@ -174,6 +181,26 @@ export struct AssistantDetailPage {
               if (this.onScopedLink) this.onScopedLink(address, manager);
               else this.onLink(address);
             } })
+          if (this.canDeleteCurrentConversation() && this.selectedConversation()) {
+            Button(tr('removal_delete_conversation_action'), { type: ButtonType.Capsule })
+              .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+              .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+              .constraintSize({ minHeight: Tokens.touch })
+              .padding({ left: Tokens.spaceL, right: Tokens.spaceL })
+              .backgroundColor(Colors.dangerWash)
+              .fontColor(Colors.danger)
+              .onClick(() => {
+                const row = this.selectedConversation();
+                if (!row) return;
+                confirmAndDeleteAssistantConversation(this.getUIContext(), this.model, row, {
+                  onDeleted: (deletedId: string) => {
+                    this.onDeleted?.(deletedId);
+                  }
+                });
+              })
+              .id('assistant.detail.delete_conversation')
+          }
         }.width('100%').constraintSize({ maxWidth: Tokens.readingMax }).alignItems(HorizontalAlign.Start)
       }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).align(Alignment.Top)
     }.width('100%').height('100%').backgroundColor(Colors.canvas)

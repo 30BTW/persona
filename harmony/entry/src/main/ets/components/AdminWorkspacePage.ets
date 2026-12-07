@@ -1,9 +1,26 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { util } from '@kit.ArkTS';
 import {
   buildMemoryCardPatch,
   filterMemoryCards
 } from '../core/MemoryDreaming';
 import type { MemoryCardEntry } from '../core/MemoryDreaming';
+import type {
+  HubDevelopmentProgress,
+  HubDevelopmentStatus,
+  HubSourceOption,
+  HubUpdateSource
+} from '../core/WebPublish';
+import {
+  buildHubUpdateSourcePayload,
+  canShowHubUpdateSourcePicker,
+  formatWebPublishBytes,
+  hubShortCommit,
+  hubSourceOptions,
+  parseHubDevelopment,
+  parseHubDevelopmentProgress,
+  parseHubUpdateSource
+} from '../core/WebPublish';
 import { IconActions } from '../design/IconActions';
 import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
@@ -51,6 +68,8 @@ export struct AdminWorkspacePage {
   @Local private cardEditTitle: string = '';
   @Local private cardEditCategory: string = '';
   @Local private cardEditBody: string = '';
+  @Local private savingHubSource: boolean = false;
+  @Local private cancellingHubUpdate: boolean = false;
   private routeRevision: number = 0;
   private stopObservingEvents: (() => void) | undefined = undefined;
   private eventOwner: ClientModel | undefined = undefined;
@@ -371,7 +390,68 @@ export struct AdminWorkspacePage {
     const path = '/api/v1/hub/update/check', snapshot = this.workspace.capture(path);
     const detail = Wire.bool(this.workspace.hubUpdate, 'auto') ? 'admin_hub_check_auto_note' : 'admin_hub_check_note';
     this.confirmWrite('admin_hub_check', this.model.profile.name, path, snapshot,
-      () => { this.workspace.checkHubUpdate(snapshot).then((ok: boolean) => { if (ok && this.workspace.admits(snapshot)) this.workspace.refresh().catch(() => undefined); }).catch(() => undefined); }, detail);
+      () => {
+        this.workspace.checkHubUpdate(snapshot).then((ok: boolean) => {
+          if (ok && this.workspace.admits(snapshot)) this.workspace.refresh().catch(() => undefined);
+        }).catch(() => undefined);
+      }, detail);
+  }
+
+  private async switchHubUpdateSource(nextSource: HubUpdateSource): Promise<void> {
+    if (this.savingHubSource || this.workspace.hubUpdateWorking() || !this.writeAllowed()) return;
+    if (parseHubUpdateSource(this.workspace.hubUpdate) === nextSource) return;
+    const path = '/api/v1/hub/update/settings';
+    const snapshot = this.workspace.capture(path);
+    this.savingHubSource = true;
+    try {
+      const res = await this.model.repo().call(path, 'PUT', buildHubUpdateSourcePayload(nextSource), util.generateRandomUUID());
+      if (this.workspace.admits(snapshot)) {
+        this.workspace.hubUpdate = res;
+        Haptics.success();
+        await this.workspace.refresh().catch(() => undefined);
+      }
+    } catch (err) {
+      Haptics.error();
+      toastCenter.error(trError(err instanceof Error ? err.message : 'failed'));
+    } finally {
+      this.savingHubSource = false;
+    }
+  }
+
+  private async cancelHubUpdate(): Promise<void> {
+    if (this.cancellingHubUpdate || !this.writeAllowed()) return;
+    const path = '/api/v1/hub/update/cancel';
+    const snapshot = this.workspace.capture(path);
+    this.cancellingHubUpdate = true;
+    try {
+      const res = await this.model.repo().call(path, 'POST', {}, util.generateRandomUUID());
+      if (this.workspace.admits(snapshot)) {
+        this.workspace.hubUpdate = res;
+        Haptics.success();
+        await this.workspace.refresh().catch(() => undefined);
+      }
+    } catch (err) {
+      Haptics.error();
+      toastCenter.error(trError(err instanceof Error ? err.message : 'failed'));
+    } finally {
+      this.cancellingHubUpdate = false;
+    }
+  }
+
+  private hubDevProgressText(dp: HubDevelopmentProgress): string {
+    const parts: string[] = [];
+    if (dp.bytesTotal > 0) {
+      parts.push(formatWebPublishBytes(dp.bytesDone) + ' / ' + formatWebPublishBytes(dp.bytesTotal));
+    } else if (dp.itemTotal > 0 && dp.itemLabel) {
+      parts.push(String(dp.itemDone) + '/' + String(dp.itemTotal) + ' ' + dp.itemLabel);
+    }
+    if (dp.bytesPerSecond > 0) {
+      parts.push(formatWebPublishBytes(dp.bytesPerSecond) + '/s');
+    }
+    if (dp.elapsedSeconds > 0) {
+      parts.push(String(dp.elapsedSeconds) + 's');
+    }
+    return parts.join(' · ');
   }
 
   private confirmHubApply(now: boolean): void {
@@ -1625,18 +1705,93 @@ export struct AdminWorkspacePage {
     Column({ space: Tokens.section }) {
       Column({ space: Tokens.gap }) {
         if (Object.keys(this.workspace.hubUpdate).length) {
-          Text(tr('admin_hub_version') + ': ' + Wire.text(this.workspace.hubUpdate, 'version') + ' · ' + Wire.text(this.workspace.hubUpdate, 'channel'))
+          Text(tr('admin_hub_version') + ': ' + Wire.text(this.workspace.hubUpdate, 'version') + ' · ' + (Wire.text(this.workspace.hubUpdate, 'version').startsWith('web-dev-') ? 'web-dev' : Wire.text(this.workspace.hubUpdate, 'channel')))
             .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('bodyUi'))
             .maxFontScale(Tokens.typeMaxScale('bodyUi'))
             .fontFeature(Tokens.tabularNumerals)
             .fontColor(Colors.ink).width('100%')
-          Text(tr('admin_hub_state') + ': ' + tr('admin_hub_state_' + Wire.text(this.workspace.hubUpdate, 'state', 'idle')) + ' · ' + Wire.text(this.workspace.hubUpdate, 'progress'))
-            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontFeature(Tokens.tabularNumerals)
-            .fontColor(Colors.secondary).width('100%')
+          if (parseHubDevelopment(this.workspace.hubUpdate)?.branch || parseHubDevelopment(this.workspace.hubUpdate)?.currentCommit) {
+            Text([
+              parseHubDevelopment(this.workspace.hubUpdate)?.branch || '',
+              hubShortCommit(parseHubDevelopment(this.workspace.hubUpdate)?.currentCommit || ''),
+              parseHubDevelopment(this.workspace.hubUpdate)?.currentUpdatedAt || ''
+            ].filter((s: string) => !!s).join(' · '))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontFeature(Tokens.tabularNumerals)
+              .fontColor(Colors.secondary).width('100%')
+              .id('admin.hub_update.dev_meta')
+          }
+          if (parseHubDevelopmentProgress(this.workspace.hubUpdate)) {
+            Column({ space: Tokens.spaceXs }) {
+              Row({ space: Tokens.spaceS }) {
+                Text(parseHubDevelopmentProgress(this.workspace.hubUpdate)!.phase || tr('admin_hub_state_' + Wire.text(this.workspace.hubUpdate, 'state', 'idle')))
+                  .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('bodyUi'))
+                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.ink)
+                  .layoutWeight(1)
+                if (parseHubDevelopmentProgress(this.workspace.hubUpdate)!.stepTotal > 0) {
+                  Text(String(parseHubDevelopmentProgress(this.workspace.hubUpdate)!.stepIndex) + '/' + String(parseHubDevelopmentProgress(this.workspace.hubUpdate)!.stepTotal))
+                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontFeature(Tokens.tabularNumerals)
+                    .fontColor(Colors.secondary)
+                }
+              }.width('100%')
+              if (parseHubDevelopmentProgress(this.workspace.hubUpdate)!.step) {
+                Text(parseHubDevelopmentProgress(this.workspace.hubUpdate)!.step)
+                  .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('secondary'))
+                  .maxFontScale(Tokens.typeMaxScale('secondary'))
+                  .fontColor(Colors.secondary)
+                  .width('100%')
+              }
+              if (parseHubDevelopmentProgress(this.workspace.hubUpdate)!.percent !== undefined) {
+                Progress({ value: parseHubDevelopmentProgress(this.workspace.hubUpdate)!.percent!, total: 100, type: ProgressType.Linear })
+                  .width('100%')
+                  .color(Colors.link)
+              }
+              if (this.hubDevProgressText(parseHubDevelopmentProgress(this.workspace.hubUpdate)!)) {
+                Text(this.hubDevProgressText(parseHubDevelopmentProgress(this.workspace.hubUpdate)!))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontFeature(Tokens.tabularNumerals)
+                  .fontColor(Colors.secondary)
+                  .width('100%')
+              }
+            }
+            .width('100%')
+            .padding(Tokens.spaceM)
+            .backgroundColor(Colors.control)
+            .borderRadius(Tokens.radiusControl)
+            .id('admin.hub_update.dev_progress')
+          } else {
+            Text(tr('admin_hub_state') + ': ' + tr('admin_hub_state_' + Wire.text(this.workspace.hubUpdate, 'state', 'idle')) + ' · ' + Wire.text(this.workspace.hubUpdate, 'progress'))
+              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontFeature(Tokens.tabularNumerals)
+              .fontColor(Colors.secondary).width('100%')
+          }
+          if (Wire.bool(this.workspace.hubUpdate, 'can_cancel')) {
+            Button(tr(this.cancellingHubUpdate ? 'hub_update_cancelling' : 'hub_update_cancel'), { type: ButtonType.Capsule })
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .constraintSize({ minHeight: Tokens.controlBar })
+              .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+              .backgroundColor(Colors.dangerWash)
+              .fontColor(Colors.danger)
+              .enabled(!this.cancellingHubUpdate && this.writeAllowed())
+              .onClick(() => { void this.cancelHubUpdate(); })
+              .id('admin.hub_update.cancel')
+          }
           if (Wire.text(this.workspace.hubUpdate, 'last_check')) Text(tr('admin_last_check') + ': ' + Wire.text(this.workspace.hubUpdate, 'last_check'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
@@ -1650,6 +1805,14 @@ export struct AdminWorkspacePage {
               .maxFontScale(Tokens.typeMaxScale('bodyUi'))
               .fontFeature(Tokens.tabularNumerals)
               .fontWeight(FontWeight.Medium).fontColor(Colors.ink).width('100%')
+            if (Wire.text(Wire.object(this.workspace.hubUpdate, 'latest'), 'commit') || Wire.text(Wire.object(this.workspace.hubUpdate, 'latest'), 'branch')) {
+              Text([Wire.text(Wire.object(this.workspace.hubUpdate, 'latest'), 'branch'), hubShortCommit(Wire.text(Wire.object(this.workspace.hubUpdate, 'latest'), 'commit'))].filter((s: string) => !!s).join(' · '))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontFeature(Tokens.tabularNumerals)
+                .fontColor(Colors.secondary).width('100%')
+            }
             if (Wire.text(Wire.object(this.workspace.hubUpdate, 'latest'), 'notes')) Text(Wire.text(Wire.object(this.workspace.hubUpdate, 'latest'), 'notes'))
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
@@ -1697,6 +1860,39 @@ export struct AdminWorkspacePage {
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
             .fontColor(Colors.secondary).width('100%')
+          if (canShowHubUpdateSourcePicker(this.workspace.hubUpdate)) {
+            Row({ space: Tokens.gap }) {
+              Text(tr('hub_update_source_label')).layoutWeight(1)
+                .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(Colors.ink)
+            }.width('100%')
+            Flex({ wrap: FlexWrap.Wrap, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
+              ForEach(hubSourceOptions(this.workspace.hubUpdate), (opt: HubSourceOption) => {
+                Button(tr(opt.titleKey), { type: ButtonType.Capsule })
+                  .constraintSize({ minHeight: Tokens.controlBar })
+                  .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+                  .backgroundColor(opt.selected ? Colors.action : Colors.control)
+                  .fontColor(opt.selected ? Colors.onAction : (opt.enabled ? Colors.ink : Colors.secondary))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .enabled(opt.enabled && !this.savingHubSource && !this.workspace.hubUpdateWorking() && this.writeAllowed())
+                  .onClick(() => { void this.switchHubUpdateSource(opt.source); })
+                  .id('admin.hub_update.source.' + opt.source)
+              }, (opt: HubSourceOption) => opt.source + ':' + (opt.selected ? '1' : '0') + ':' + (opt.enabled ? '1' : '0'))
+            }.width('100%')
+            if (parseHubDevelopment(this.workspace.hubUpdate) && !parseHubDevelopment(this.workspace.hubUpdate)!.configured && parseHubDevelopment(this.workspace.hubUpdate)!.why) {
+              Text(parseHubDevelopment(this.workspace.hubUpdate)!.why)
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+                .width('100%')
+                .id('admin.hub_update.source.why')
+            }
+          }
           Row({ space: Tokens.gap }) {
             Text(tr('admin_auto_update')).layoutWeight(1)
               .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
@@ -1746,12 +1942,24 @@ export struct AdminWorkspacePage {
           .fontColor(Colors.secondary).width('100%')
         else if (this.workspace.updateHistory.length) ForEach(this.workspace.updateHistory, (record: Record<string, Object>) => {
           Column({ space: Tokens.fine }) {
-            Text(Wire.text(record, 'result', Wire.text(record, 'state')) + (Wire.bool(record, 'auto') ? ' · ' + tr('admin_auto_update') : ''))
-              .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('bodyUi'))
-              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-              .fontWeight(FontWeight.Medium).fontColor(Colors.ink).width('100%')
-            Text(Wire.text(record, 'from_version') + ' → ' + Wire.text(record, 'to_version') + ' · ' + Wire.text(record, 'ended', Wire.text(record, 'started')))
+            Row({ space: Tokens.spaceXs }) {
+              Text(Wire.text(record, 'result', Wire.text(record, 'state')) + (Wire.bool(record, 'auto') ? ' · ' + tr('admin_auto_update') : ''))
+                .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontWeight(FontWeight.Medium).fontColor(Colors.ink).layoutWeight(1)
+              if (Wire.text(record, 'source')) {
+                Text(Wire.text(record, 'source'))
+                  .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('badge'))
+                  .maxFontScale(Tokens.typeMaxScale('badge'))
+                  .fontColor(Colors.secondary)
+                  .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: 2, bottom: 2 })
+                  .backgroundColor(Colors.surface)
+                  .borderRadius(Tokens.radiusCapsule)
+              }
+            }.width('100%')
+            Text(Wire.text(record, 'from_version') + ' → ' + Wire.text(record, 'to_version') + (Wire.text(record, 'commit') ? ' · ' + hubShortCommit(Wire.text(record, 'commit')) : '') + ' · ' + Wire.text(record, 'ended', Wire.text(record, 'started')))
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))

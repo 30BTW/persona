@@ -125,6 +125,18 @@ export interface HarmonyIntegrationItem {
   readonly capability_availability: HarmonyIntegrationCapAvailability[];
   readonly relationship_issue: string;
   readonly subscription_alert?: HarmonyIntegrationSubAlert;
+  readonly extension_id?: string;
+}
+
+export interface LegacyHubConnector {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly connected: boolean;
+  readonly configured: boolean;
+  readonly extensionId: string;
+  readonly manager: string;
+  readonly hasInbox: boolean;
 }
 
 export interface HarmonyIntegrationCounts {
@@ -363,6 +375,7 @@ function parseItem(raw: Object | undefined, expectedManager: string): HarmonyInt
   }
   const rawRel = str(rec, 'relationship_issue').trim();
   const relIssue = VALID_REL_ISSUES.includes(rawRel) ? rawRel : '';
+  const extId = str(rec, 'extension_id').trim();
   return {
     ref,
     name,
@@ -371,7 +384,8 @@ function parseItem(raw: Object | undefined, expectedManager: string): HarmonyInt
     availability,
     capability_availability: capAvailability,
     relationship_issue: relIssue,
-    subscription_alert: parseSubAlert(rec['subscription_alert'])
+    subscription_alert: parseSubAlert(rec['subscription_alert']),
+    extension_id: extId || undefined
   };
 }
 
@@ -521,6 +535,14 @@ export function countForIntegrationFilter(
   }
 }
 
+export function countDeduplicatedIntegrations(
+  items: readonly HarmonyIntegrationItem[],
+  filter: HarmonyIntegrationFilterKey
+): number {
+  if (filter === 'all') return items.length;
+  return items.filter((item: HarmonyIntegrationItem) => item.capabilities.includes(filter)).length;
+}
+
 export function integrationLegacyTargetForRef(ref: HarmonyIntegrationRef): HarmonyLegacyTargetRoute {
   if (ref.kind === 'extension') return { page: 'extension_detail', id: ref.id };
   if (ref.kind === 'channel') return { page: 'channel_detail', id: ref.id };
@@ -641,4 +663,102 @@ export function buildExtensionTrustPutBodyWithRevision(
   const rev = (expectedRevision || '').trim();
   if (rev) body['expected_revision'] = rev;
   return body;
+}
+
+/**
+ * Resolves the hosting extension ID for a `/api/v1/connectors` item, falling back to
+ * the connector's own `id` for older hubs that omit `extension_id` (#24928 / #25492).
+ */
+export function connectorHostingExtensionId(connector: {
+  readonly id: string;
+  readonly extensionId?: string;
+  readonly extension_id?: string;
+}): string {
+  const explicit = (connector.extensionId || connector.extension_id || '').trim();
+  return explicit || (connector.id || '').trim();
+}
+
+export function parseHubConnectorsResponse(
+  raw: Record<string, Object> | undefined | null,
+  expectedManager: string = ''
+): LegacyHubConnector[] {
+  if (!raw) return [];
+  const list = Array.isArray(raw['connectors']) ? (raw['connectors'] as Object[]) : [];
+  const cleanManager = (expectedManager || '').trim();
+  const out: LegacyHubConnector[] = [];
+  for (const entry of list) {
+    const rec = asRecord(entry);
+    const id = str(rec, 'id').trim();
+    if (!id) continue;
+    const manager = str(rec, 'manager').trim();
+    if (cleanManager && manager && manager !== cleanManager) continue;
+    out.push({
+      id,
+      name: str(rec, 'name') || id,
+      description: str(rec, 'description'),
+      connected: bool(rec, 'connected', false),
+      configured: bool(rec, 'configured', false),
+      extensionId: str(rec, 'extension_id').trim(),
+      manager,
+      hasInbox: rec['inbox'] !== undefined && rec['inbox'] !== null
+    });
+  }
+  return out;
+}
+
+export function deduplicateStandaloneConnectors(
+  connectors: readonly LegacyHubConnector[],
+  installedExtensionIds: readonly string[]
+): LegacyHubConnector[] {
+  const installed = new Set<string>(
+    installedExtensionIds.map((id: string) => (id || '').trim()).filter((id: string) => !!id)
+  );
+  return connectors.filter((c: LegacyHubConnector) => !installed.has(connectorHostingExtensionId(c)));
+}
+
+export function connectorsHostedByExtension(
+  connectors: readonly LegacyHubConnector[],
+  extensionId: string,
+  declaredIds: readonly string[] = []
+): LegacyHubConnector[] {
+  const cleanExt = (extensionId || '').trim();
+  if (!cleanExt) return [];
+  const seen = new Set<string>();
+  const out: LegacyHubConnector[] = [];
+  for (const id of declaredIds) {
+    const cleanId = (id || '').trim();
+    if (!cleanId) continue;
+    const match = connectors.find((c: LegacyHubConnector) =>
+      c.id === cleanId &&
+      (!c.extensionId || c.extensionId === cleanExt)
+    );
+    if (match && !seen.has(match.id)) {
+      seen.add(match.id);
+      out.push(match);
+    }
+  }
+  for (const c of connectors) {
+    if (connectorHostingExtensionId(c) === cleanExt && !seen.has(c.id)) {
+      seen.add(c.id);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+export function deduplicateCatalogWithHostedConnectors(
+  items: readonly HarmonyIntegrationItem[],
+  installedExtensionIds: readonly string[]
+): HarmonyIntegrationItem[] {
+  const installed = new Set<string>(
+    installedExtensionIds.map((id: string) => (id || '').trim()).filter((id: string) => !!id)
+  );
+  for (const item of items) {
+    if (item.ref.kind === 'extension' && item.ref.id) installed.add(item.ref.id);
+  }
+  return items.filter((item: HarmonyIntegrationItem) => {
+    if (item.ref.kind !== 'connector') return true;
+    const hostId = (item.extension_id || '').trim() || item.ref.id;
+    return !installed.has(hostId);
+  });
 }

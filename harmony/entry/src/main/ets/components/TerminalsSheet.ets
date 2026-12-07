@@ -24,6 +24,11 @@ import {
   parseCloseFinishedResponse,
   parsePanesResponse
 } from '../core/FleetTerminals';
+import {
+  mapHomeTerminalHttpFailure,
+  parseHomeTerminalSpace,
+  supportsHomeTerminal
+} from '../core/HomeTerminal';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
@@ -47,6 +52,7 @@ export struct TerminalsSheet {
   @Require @Param machineId: string;
   @Param machineTitle: string = '';
   @Event onOpenSession: (row: ResourceRow) => void = (_row: ResourceRow) => {};
+  @Event onOpenHomeSpace: () => void = () => {};
   @Event onClose: () => void = () => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -54,6 +60,9 @@ export struct TerminalsSheet {
   @Local private hosts: PaneHost[] = [];
   @Local private rows: TerminalDirectoryRow[] = [];
   @Local private spaces: PaneSpace[] = [];
+  @Local private homeWorkspaceIds: string[] = [];
+  @Local private hasHomeSpace: boolean = false;
+  @Local private homeShellCount: number = 0;
   @Local private filterKind: 'all' | 'agent' | 'plain' | 'finished' = 'all';
   @Local private loading: boolean = false;
   @Local private busy: boolean = false;
@@ -102,8 +111,12 @@ export struct TerminalsSheet {
 
   private spaceLabelFor(row: TerminalDirectoryRow): string {
     if (!row.pane.workspace_id) return '';
+    if (this.homeWorkspaceIds.includes(row.pane.workspace_id)) {
+      return tr('home_terminal_my_terminals');
+    }
     const found = this.spaces.find((s: PaneSpace) => s.id === row.pane.workspace_id && s.kind === row.host);
-    return found ? (found.label || found.cwd) : row.pane.workspace_id;
+    if (!found) return row.pane.workspace_id;
+    return found.label === 'Persona ~/' ? tr('home_terminal_my_terminals') : (found.label || found.cwd);
   }
 
   private rowDisplayTitle(row: TerminalDirectoryRow): string {
@@ -119,13 +132,29 @@ export struct TerminalsSheet {
       const raw = await this.model.repo().call(machinePanesPath(this.machineId));
       if (!this.mounted || seq !== this.loadSeq || !this.model.owns(gen, scope)) return;
       const parsed = parsePanesResponse(raw);
+      const homeSpace = parseHomeTerminalSpace(raw);
+      const nextHomeIds: string[] = [];
+      for (const host of Wire.rows(raw, 'hosts')) {
+        for (const ws of Wire.rows(host, 'workspaces')) {
+          if (Wire.text(ws, 'role') === 'home') {
+            const wsId = Wire.text(ws, 'id');
+            if (wsId && !nextHomeIds.includes(wsId)) nextHomeIds.push(wsId);
+          }
+        }
+      }
+      this.homeWorkspaceIds = nextHomeIds;
+      this.hasHomeSpace = homeSpace.available;
+      this.homeShellCount = homeSpace.shells.length;
       this.hosts = parsed.hosts;
       this.rows = listTerminalRows(parsed);
       this.spaces = listTerminalSpaces(parsed, this.model.features.includes(PANE_NEW_SPACE_FEATURE) || this.model.demo);
       this.errorText = '';
     } catch (err) {
       if (this.mounted && seq === this.loadSeq) {
-        this.errorText = trError(err instanceof Error ? err.message : 'failed');
+        const mapped = mapHomeTerminalHttpFailure(err as Object);
+        this.errorText = mapped === 'home_terminal_node_outdated'
+          ? tr(mapped)
+          : trError(err instanceof Error ? err.message : 'failed');
       }
     } finally {
       if (this.mounted && seq === this.loadSeq) this.loading = false;
@@ -364,6 +393,22 @@ export struct TerminalsSheet {
             this.filterChip('agent', 'agent')
             this.filterChip('plain', 'terminal')
             this.filterChip('finished', 'done')
+            if (supportsHomeTerminal(this.model.features, this.model.demo) && this.hasHomeSpace) {
+              Button(tr('home_terminal_my_terminals') + (this.homeShellCount > 0 ? ' (' + String(this.homeShellCount) + ')' : ''), { type: ButtonType.Capsule })
+                .constraintSize({ minHeight: Tokens.controlBar })
+                .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+                .backgroundColor(Colors.control)
+                .fontColor(Colors.link)
+                .fontSize(Tokens.typeSize('caption', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .onClick(() => {
+                  Haptics.tap();
+                  this.onClose();
+                  this.onOpenHomeSpace();
+                })
+                .id('terminals.my_terminals')
+            }
             if (this.anyFinished) {
               Button(tr('terminals_close_finished')).attributeModifier(ButtonStyles.secondary)
                 .enabled(!this.busy)

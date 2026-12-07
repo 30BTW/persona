@@ -53,6 +53,8 @@ import {
   tracksPath
 } from '../core/SpacesWorkspace';
 import type { SpaceFailedStart } from '../core/SpacesWorkspace';
+import { supportsHomeTerminal } from '../core/HomeTerminal';
+import { isDeletedConversation } from '../core/RemovalRules';
 import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -93,6 +95,7 @@ export struct SpacesSheet {
   @Param backRevision: number = 0;
   @Event onCanStepBackChange: (canStepBack: boolean) => void = () => {};
   @Event onOpenConversation: (row: ResourceRow) => void = () => {};
+  @Event onOpenHomeTerminal: () => void = () => {};
   @Event onClose: () => void = () => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -346,8 +349,11 @@ export struct SpacesSheet {
         const res = await owner.repo().call(spaceConversationsPath(slug));
         if (!current()) return;
         const parsed = parseSpaceConversationsResponse(res, slug).conversations;
-        const liveConvs = owner.conversations.map((c: ResourceRow) => c.data());
-        const merged = mergeSpaceConversations(parsed, liveConvs, slug);
+        const liveConvs = owner.conversations
+          .filter((c: ResourceRow) => !isDeletedConversation(c.data()))
+          .map((c: ResourceRow) => c.data());
+        const merged = mergeSpaceConversations(parsed, liveConvs, slug)
+          .filter((c: Record<string, Object>) => !isDeletedConversation(c));
         this.spaceConversations = merged;
         if (allowAutoResume) {
           const decision = resolveSpaceEntry(parsed, liveConvs, slug, true);
@@ -886,6 +892,38 @@ export struct SpacesSheet {
             color: PhoneStyle.cardBorder(this.env.dark),
             radius: PhoneStyle.cardRadius
           })
+        }
+        if (supportsHomeTerminal(this.model.features, this.model.demo)) {
+          ListItem() {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: Tokens.spaceM }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.code')).fontSize('20vp').fontColor([Colors.teal]).accessibilityLevel('no')
+                }
+                .width(Tokens.avatar).height(Tokens.avatar).borderRadius(Tokens.radiusControl).backgroundColor(Colors.tealWash).flexShrink(0)
+                Column({ space: 2 }) {
+                  Text(tr('home_terminal_title')).fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontWeight(FontWeight.Medium).fontColor(Colors.ink)
+                  Text(tr('home_terminal_my_terminals')).fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary]).opacity(0.65)
+              }
+              .width('100%')
+              .constraintSize({ minHeight: Tokens.controlTouch })
+              .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
+              .alignItems(VerticalAlign.Center)
+            }
+            .width('100%')
+            .padding(0)
+            .backgroundColor(Colors.sheetCard)
+            .borderRadius(PhoneStyle.cardRadius)
+            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+            .onClick(() => {
+              Haptics.tap();
+              this.onClose();
+              this.onOpenHomeTerminal();
+            })
+            .id('spaces.home_terminal')
+          }
         }
         ForEach(this.visibleSpaces, (track: AssistantTrack) => {
           ListItem() {

@@ -25,6 +25,8 @@ import { MachineLimitSheet } from './MachineLimitSheet';
 import { MachineSubscriptionUsage,SubscriptionAccount } from '../models/MachineSubscriptionUsage';
 import { MachineSubscriptionCards } from './MachineSubscriptionCards';
 import { parseCoreUsages } from '../core/MachineOps';
+import { supportsTerminalsDirectory } from '../core/HomeTerminal';
+import { MachineRemoveSection } from './RemovalActions';
 import {
   MachineAlertChips,
   MachineClipboardSection,
@@ -174,6 +176,7 @@ export struct MachineDirectory {
   @Event onSession: (row: ResourceRow) => void = () => {};
   @Event onStorageMap: (row: ResourceRow) => void = () => {};
   @Event onTerminals: (row: ResourceRow) => void = () => {};
+  @Event onRemoved: (machineId: string) => void = (_machineId: string) => {};
   @Local private readings: Map<string,MachineReading> = new Map();
   @Local private subscriptionUsage: MachineSubscriptionUsage = new MachineSubscriptionUsage();
   @Local private detailSample: MachineReading | undefined = undefined;
@@ -1064,7 +1067,7 @@ export struct MachineDirectory {
             if (this.canViewScreen(row)) this.onComputer(row);
           }).id('machines.screen')
       }
-      if (c.online && !c.pending && this.model.features.includes('terminal_panes')) {
+      if (c.online && !c.pending && supportsTerminalsDirectory(this.model.features, this.model.demo)) {
         Button(tr('terminals_title')).attributeModifier(ButtonStyles.secondary)
           .constraintSize({ minWidth: Tokens.minimumInput }).flexGrow(1)
           .onClick(() => { if (this.active && this.selected?.key() === c.row.key()) { Haptics.tap(); this.onTerminals(c.row); } })
@@ -1152,6 +1155,15 @@ export struct MachineDirectory {
                 row: this.cards[0].row,
                 online: this.cards[0].online,
                 onUpdated: (): void => this.sync(true)
+              })
+            }
+            ListItem() {
+              MachineRemoveSection({
+                model: this.model.directoryOwnerFor(this.cards[0].row) || this.model,
+                machine: this.cards[0].row,
+                onRemoved: (machineId: string): void => {
+                  this.onRemoved(machineId);
+                }
               })
             }
           } else if (this.loading) ListItem() { LoadingProgress().width(28).height(28) }

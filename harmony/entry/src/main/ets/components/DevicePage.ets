@@ -7,6 +7,7 @@ import { ClientModel } from '../models/ClientModel';
 import { Decision, ResourceRow } from '../models/Wire';
 import { DeviceFeatures, DevicePermissionRow, DeviceVoiceLine, DeviceVoiceRun, deviceFeatures } from '../models/DeviceFeatures';
 import { InteractionDecisionForm } from './InteractionDecisionForm';
+import { SpeechSetupSheet } from './SpeechSetupSheet';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -29,6 +30,7 @@ export struct DevicePage {
   @Local private clipboardOffer: NativeClipboardOfferWatcher = clipboardOfferWatcher;
   @Local private paneWidth: number = 0;
   @Local private networkSheetOpen: boolean = false;
+  @Local private speechSetupOpen: boolean = false;
 
   private isCompact(): boolean {
     return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth);
@@ -280,8 +282,15 @@ export struct DevicePage {
                 .onClick(() => this.device.endVoice().catch(() => undefined)).id('voice.end')
             }.width('100%')
           } else {
-            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('voice_start')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('voice_start', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('voice_start')).bindTips(tr('voice_start')).enabled(this.device.canStartVoice())
-              .onClick(() => this.device.startVoice().catch(() => undefined)).id('voice.start')
+            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('voice_start')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('voice_start', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('voice_start')).bindTips(tr('voice_start')).enabled(this.device.canStartVoice() || (!this.model.demo && !!this.device.voiceCallsOffer))
+              .onClick(() => {
+                if (!this.device.canStartVoice() && !this.model.demo && this.device.voiceCallsOffer) {
+                  Haptics.tap();
+                  this.speechSetupOpen = true;
+                  return;
+                }
+                this.device.startVoice().catch(() => undefined);
+              }).id('voice.start')
           }
         }.alignItems(HorizontalAlign.Start).padding(Tokens.page).width('100%')
       }
@@ -307,6 +316,23 @@ export struct DevicePage {
         }.id('voice.notice')
       }
       if ((this.device.voiceStatus === 'voice_needs_setup' || !!this.device.voiceNotice) &&
+        !this.device.canStartVoice() && !this.model.demo && this.device.voiceCallsOffer) {
+        ListItem() {
+          Button(tr('speech_setup_button').replace('{service}', this.device.voiceCallsOffer.name), { type: ButtonType.Capsule })
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+            .backgroundColor(Colors.action)
+            .fontColor(Colors.onAction)
+            .fontSize(Tokens.typeSize('caption', this.isCompact()))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .onClick(() => {
+              Haptics.tap();
+              this.speechSetupOpen = true;
+            })
+            .id('voice.speech_setup')
+        }.padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.inset })
+      } else if ((this.device.voiceStatus === 'voice_needs_setup' || !!this.device.voiceNotice) &&
         this.device.voiceSettingsDestination()) {
         ListItem() {
           Button(tr('open_settings'), { type: ButtonType.Capsule })
@@ -371,6 +397,26 @@ export struct DevicePage {
     })
   }
 
+  @Builder speechSetupSheetBuilder() {
+    if (this.device.voiceCallsOffer) {
+      SpeechSetupSheet({
+        offer: this.device.voiceCallsOffer,
+        onSubmit: async (key: string): Promise<void> => {
+          await this.device.submitCallsSpeechSetup(key);
+        },
+        onDone: () => {
+          this.speechSetupOpen = false;
+        },
+        onClose: () => {
+          this.speechSetupOpen = false;
+        },
+        onOpenUrl: (address: string) => {
+          this.onLink(address);
+        }
+      })
+    }
+  }
+
   build() {
     Column() {
       if (this.page === 'voice') this.voiceContent()
@@ -380,6 +426,15 @@ export struct DevicePage {
           height: SheetSize.LARGE,
           showClose: false,
           backgroundColor: Colors.sheetBackground
+        })
+      Column().width(0).height(0)
+        .bindSheet($$this.speechSetupOpen, this.speechSetupSheetBuilder(), {
+          height: SheetSize.LARGE,
+          preferType: SheetType.CENTER,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: () => { this.speechSetupOpen = false; }
         })
     }.width('100%').height('100%')
       .onAreaChange((_old: Area, area: Area) => {
