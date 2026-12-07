@@ -1416,6 +1416,7 @@ func TestSupervisionHoldRollbackPreservesInFlightPromotion(t *testing.T) {
 // delivery that installs/promotes a new active hold must never be overwritten or deleted.
 func TestSupervisionFinishPendingRecoveryDoesNotOverwriteConcurrentHold(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
+	settleOriginsBackfill(t, e.s) // its read of untitled lead1 (#25360) comes first; the hook below takes the next one
 	ctx := context.Background()
 	now := time.Now().UTC()
 
@@ -1435,8 +1436,9 @@ func TestSupervisionFinishPendingRecoveryDoesNotOverwriteConcurrentHold(t *testi
 	e.f.setItems(proto.Item{ID: "u_old", Seq: 1, Role: "user", Kind: proto.KindText, Text: landedOld})
 	var leaseConcurrent supervisionHoldLease
 	var injectErr error
+	finishRead := itemReads(e.f) + 1
 	e.f.readHooks.after = func(read int) {
-		if read != 1 {
+		if read != finishRead {
 			return
 		}
 		e.f.setItems(proto.Item{ID: "u_concurrent", Seq: 2, Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText("concurrent supervision turn", &proto.MessageSource{Kind: proto.SourceSupervision})})

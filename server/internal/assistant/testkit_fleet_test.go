@@ -5163,3 +5163,9 @@ func expectAgentSendWake(t *testing.T, s *Service, self, todo string, details ..
 func agentSendWakeSession(id, title string) proto.Session {
 	return proto.Session{SessionID: id, Title: title, Cwd: "/code/app", Status: proto.StatusIdle, Rev: 1}
 }
+
+func itemReads(f *fakeHub) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.itemReads
+}

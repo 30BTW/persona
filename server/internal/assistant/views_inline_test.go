@@ -1445,7 +1445,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 
 		// Poll 1: Turn 1 starts working.
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(), Title: "turn 1", // titled, as a real row: the origins backfill reads no transcript of it (#25360)
 			Status: proto.StatusWorking, Rev: 100, UpdatedAt: t0,
 		})
 		synctest.Wait()
@@ -1459,7 +1459,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 		h.gateRelease = release
 		h.gmu.Unlock()
 		ft.sessions("mac", proto.Session{
-			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(), Title: "turn 1",
 			Status: proto.StatusWorking, Rev: 102, LastText: "Options", UpdatedAt: t0.Add(2 * time.Second),
 		})
 		<-entered

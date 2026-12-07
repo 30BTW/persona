@@ -110,7 +110,7 @@ func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.
 	s := New(Options{Hub: f, Devices: physical, Store: func() Store { return st }, Logf: t.Logf})
 	s.devs = &logicalDevices{Devices: physical, s: s}
 	s.logicalChanged()
-	s.fleet.rep.sessions = map[string]SessionView{
+	s.fleet.rep.got, s.fleet.rep.sessions = true, map[string]SessionView{
 		"main":               {Title: "Persona"},
 		"dir-7":              {Title: "Direction 7"},
 		"dir-8":              {Title: "Direction 8"},

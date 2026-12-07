@@ -34,8 +34,8 @@ func TestLiveContextSnapshotIncludesOpenTodoRoster(t *testing.T) {
 		t.Fatal("takeSnapshot exceeded 10 seconds")
 	}
 	got := s.contextSnapshot(ctx, "", false, nil)
-	if !strings.Contains(got, "开放待办：共 3 件（完整列表用 todo_list）") {
-		t.Fatalf("live context snapshot lacks open count and retrieval hint:\n%s", got)
+	if !strings.Contains(got, "开放任务：共 3 件（完整列表用 task_list）") {
+		t.Fatalf("live context snapshot lacks open count and retrieval hint (Task Kernel's, on by default since #25291):\n%s", got)
 	}
 	for _, id := range ids {
 		if !strings.Contains(got, id+"「live fixture "+id+"」") {
