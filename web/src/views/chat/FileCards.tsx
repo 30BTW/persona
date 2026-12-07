@@ -1,6 +1,6 @@
 // Files a message carries as <persona-file> tags (docs/protocol/protocol.md "Sending videos"; iOS draws the same cards), and files an
-// answer names by path that exist on the machine: videos and audio play in place, documents are cards with their first
-// page (iOS DocumentCards), other files open in the file viewer.
+// answer names by path that exist on the machine (its pictures as thumbnails, the rest folded past one, #25541): videos and
+// audio play in place, documents are cards with their first page (iOS DocumentCards), other files open in the file viewer.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fileThumbURL } from "../../lib/api";
 import { documentKind, isDarkPage, isDocument, MAX_DOCUMENT_CARDS } from "../../lib/documents";
@@ -9,6 +9,7 @@ import { bytes } from "../../lib/format";
 import { isImagePath } from "../../lib/files";
 import { openPanel, useReadOnlyFile } from "../../lib/panel";
 import { formatDuration, mediaKindOf, replyPaths, type AttachedFile } from "../../lib/turns";
+import { AttachmentTray } from "../../ui/AttachmentTray";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { MediaPlayer } from "../../ui/Media";
@@ -118,7 +119,7 @@ function FileCard({
         {meta && <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{meta}</span>}
       </button>
       {image && preview && (
-        <FileImagePreview mid={mid} cwd={cwd} path={f.path} name={f.name} resolveDownloadURL={resolveDownloadURL} onClose={() => setPreview(false)} onOpenFile={openFile} />
+        <FileImagePreview mid={mid} cwd={cwd} pictures={[f]} resolveDownloadURL={resolveDownloadURL} onClose={() => setPreview(false)} onOpenFile={openFile} />
       )}
     </>
   );
@@ -148,14 +149,83 @@ function statFiles(paths: string[], stat: (path: string) => PathStat | undefined
 }
 
 function renderReplyFiles(files: AttachedFile[], { mid, cwd, onOpenFile, resolveThumbURL, resolveDownloadURL }: ReplyFilesProps) {
-  const docs = files.filter((f) => isDocument(f.path)).slice(0, MAX_DOCUMENT_CARDS);
-  const rest = files.filter((f) => !isDocument(f.path));
   return files.length ? (
-    <div className="mt-2 flex flex-col gap-1.5">
-      {rest.length > 0 && <FileCards files={rest} mid={mid} align="start" cwd={cwd} onOpenFile={onOpenFile} resolveDownloadURL={resolveDownloadURL} />}
-      {docs.length > 0 && <DocumentCards files={docs} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} />}
-    </div>
+    <ReplyFileList key={`${mid}\0${cwd ?? ""}`} files={files} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} resolveDownloadURL={resolveDownloadURL} />
   ) : null;
+}
+
+/** The long side the hub draws a reply picture's thumbnail at (file/thumb takes 32–1024): a phone screenshot's short side
+ *  still fills its 52 px tile at 2×. */
+const PICTURE_THUMB = 256;
+
+/** A picture an answer names: a thumbnail, not a card. */
+const isPicture = (f: AttachedFile) => f.kind === "image" || (f.kind !== "video" && f.kind !== "audio" && isImagePath(f.path));
+
+/** The files an answer names (#25541, iOS ReplyFileRows): its pictures as thumbnails in a row that wraps, the composer's
+ *  tiles (ui/AttachmentTray.tsx), opening the image viewer on them as a picture's card did; every other file as its card,
+ *  two or more of those folded into one "N files" row that opens them in place. A picture whose thumbnail does not come
+ *  (the machine cannot draw it, an older node) is a card among the others. */
+function ReplyFileList({
+  files,
+  mid,
+  cwd,
+  onOpenFile,
+  resolveThumbURL,
+  resolveDownloadURL,
+}: Pick<ReplyFilesProps, "mid" | "cwd" | "onOpenFile" | "resolveThumbURL" | "resolveDownloadURL"> & { files: AttachedFile[] }) {
+  const readOnly = useReadOnlyFile();
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState(false);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const pictures = files.filter((f) => isPicture(f) && !failed.has(f.path));
+  const others = files.filter((f) => !pictures.includes(f));
+  const cards = others.filter((f) => !isDocument(f.path));
+  const docs = others.filter((f) => isDocument(f.path)).slice(0, MAX_DOCUMENT_CARDS);
+  const count = cards.length + docs.length;
+  const openFile = (f: AttachedFile) => (onOpenFile ? onOpenFile(f) : openFilePanel(mid, f.path, cwd, readOnly));
+  const thumb = (path: string) => (resolveThumbURL ? resolveThumbURL(path, PICTURE_THUMB) : fileThumbURL(mid, path, cwd, PICTURE_THUMB));
+  return (
+    <div className="mt-2 flex flex-col items-start gap-1.5" data-reply-files>
+      {pictures.length > 0 && (
+        <AttachmentTray
+          attachments={pictures.map((f) => ({ id: f.path, name: f.name, url: thumb(f.path) }))}
+          onOpen={(id) => setViewing(pictures.findIndex((f) => f.path === id))}
+          openLabel={(name) => t("chat-attachedphotos.picture_open", { name })}
+          onError={(id) => setFailed((s) => new Set(s).add(id))}
+        />
+      )}
+      {count > 1 && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
+          data-testid="reply-files-fold"
+        >
+          <Icon name="file" size={16} className="shrink-0 text-ink-3" />
+          <span className="min-w-0 truncate text-[13px] text-ink">{t("chat-attachedphotos.files_count", { count })}</span>
+          <Icon name="chevronRight" size={12} className={cx("shrink-0 text-ink-3 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
+        </button>
+      )}
+      {(count === 1 || open) && (
+        <>
+          {cards.length > 0 && <FileCards files={cards} mid={mid} align="start" cwd={cwd} onOpenFile={onOpenFile} resolveDownloadURL={resolveDownloadURL} />}
+          {docs.length > 0 && <DocumentCards files={docs} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} />}
+        </>
+      )}
+      {viewing !== null && viewing >= 0 && pictures.length > 0 && (
+        <FileImagePreview
+          mid={mid}
+          cwd={cwd}
+          pictures={pictures}
+          start={viewing}
+          resolveDownloadURL={resolveDownloadURL}
+          onClose={() => setViewing(null)}
+          onOpenFile={(i) => pictures[i] && openFile(pictures[i])}
+        />
+      )}
+    </div>
+  );
 }
 
 function DefaultReplyFiles(props: ReplyFilesProps) {
@@ -166,7 +236,7 @@ function DefaultReplyFiles(props: ReplyFilesProps) {
   return renderReplyFiles(files, props);
 }
 
-/** Files an answer names by absolute path that are there on the machine, as cards under it (iOS links the same). */
+/** Files an answer names by absolute path that are there on the machine, under it (ReplyFileList; iOS ReplyFileRows). */
 export function ReplyFiles(props: ReplyFilesProps) {
   if (props.files !== undefined) return renderReplyFiles(props.files, props);
   if (props.resolvePathStat) return renderReplyFiles(statFiles(replyPaths(props.text), props.resolvePathStat), props);

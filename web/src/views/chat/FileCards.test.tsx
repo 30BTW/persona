@@ -26,14 +26,19 @@ describe("documents an answer names (iOS DocumentCards)", () => {
     expect(html).toContain('title="/w/报告.docx"');
   });
 
-  it("puts the documents that are there in cards, the other files in the plain cards, and leaves out the missing", () => {
+  it("folds the files that are there into one row (#25541) and leaves out the missing", () => {
     const html = renderToStaticMarkup(<ReplyFiles text={"写好了 `/w/报告.docx`、`/w/slides.pptx`，日志在 `/w/run.csv`，`/w/gone.pdf` 还没生成"} mid="m1" cwd="/w" />);
-    expect(html.match(/data-testid="document-card"/g)).toHaveLength(2);
-    expect(html).toContain("PowerPoint 演示文稿");
-    expect(html).toContain("run.csv");
+    expect(html).toContain('data-testid="reply-files-fold"');
+    expect(html).toContain("3 个文件");
+    expect(html).not.toContain('data-testid="document-card"');
     expect(html).not.toContain("gone.pdf");
-    // the plain card comes first, then the row of documents
-    expect(html.indexOf("run.csv")).toBeLessThan(html.indexOf("报告.docx"));
+  });
+
+  it("shows a lone document as its card, with no fold", () => {
+    const html = renderToStaticMarkup(<ReplyFiles text={"写好了 `/w/slides.pptx`"} mid="m1" cwd="/w" />);
+    expect(html.match(/data-testid="document-card"/g)).toHaveLength(1);
+    expect(html).toContain("PowerPoint 演示文稿");
+    expect(html).not.toContain('data-testid="reply-files-fold"');
   });
 });
 

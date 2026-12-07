@@ -81,7 +81,7 @@ export function MachinePathLink({ mid, cwd, path, line, readOnly, title, detecte
         {showGlyph ? prefixGlyph(children, <FileGlyph name={kind === "denied" ? "" : resolved} dir={kind === "dir"} inline />) : children}
       </a>
       {preview && preview.path === resolved && (
-        <FileImagePreview mid={preview.mid} cwd={preview.cwd} path={preview.path} onClose={() => setPreview(null)} onOpenFile={() => openPanel(preview)} />
+        <FileImagePreview mid={preview.mid} cwd={preview.cwd} pictures={[{ path: preview.path }]} onClose={() => setPreview(null)} onOpenFile={() => openPanel(preview)} />
       )}
     </>
   );

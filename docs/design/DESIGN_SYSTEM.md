@@ -759,6 +759,12 @@ on-demand model panel, not the everyday Assistant home (#6887).
   thumbnails between the work line and the answer, `box64` tall in a strip that scrolls sideways, one alone `box80`, each
   as wide as its picture (¾ to 1.6 of its height), with a small mark for a screenshot or a web page and nothing written
   around them; a tap opens the viewer on the turn's images. Android draws it on Glass (`ViewedImagesRow`, #4339 C9).
+- Files an answer names that are there on the computer (#25541; web `ReplyFileList` in `views/chat/FileCards.tsx`): the
+  same rule on every client. Pictures are thumbnails in a row that wraps, the composer's picture tiles (web 52 px
+  `AttachmentTray`, control radius, inset `line` ring); a tap opens what the picture's card opened, and a picture whose
+  thumbnail does not load is a card again. Every other file (documents, videos, sounds, the rest) keeps its card, but
+  two or more of them fold into one "N files" row with a chevron that opens them in place; one alone shows its card.
+  No name under a thumbnail: it is on hover, on a long press and in the viewer.
 - Pictures in replies (#9474; web #9475, Android #9476; iOS `ReplyPictureRun`, rules in PersonaKit `ReplyImages` and
   `ReplyImageLayout`, tokens `Theme.Size.replyPicture` / `replyPictures` / `replyPictureFailed`): a web picture on a
   line of its own, however it sits in its paragraph, is a block picture; block pictures with only line breaks or blank
