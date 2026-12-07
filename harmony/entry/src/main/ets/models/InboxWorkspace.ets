@@ -3912,7 +3912,7 @@ export class InboxWorkspace {
             await owner.repo.deleteExternalBinding(task.binding_id.trim(), targetManager, (): boolean => this.owns(owner), defaultOwner);
           } catch (bindError) {
             if (!(bindError instanceof HttpFailure && bindError.status === 404)) {
-              throw bindError;
+              throw (bindError instanceof Error ? bindError : new Error(String(bindError)));
             }
           }
           shouldRefresh = true;
