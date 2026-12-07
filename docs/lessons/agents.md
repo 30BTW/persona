@@ -2493,10 +2493,16 @@ snapshot if the previous scan verified the home and the current scan is within t
 snapshot for the pass so an expired rollout cache cannot trigger another scan. First scans, failed or absent home
 results, and probes still follow the bounded availability check.
 
+When a list encounters a busy rollout cache outside a published refresh, it can pin the atomically published
+snapshot for a previously verified home with no active probe. The recorded hold time and any running home scan
+must be within the same grace period. When the mutex is held without a holder record, the hold time counts as
+zero. The pass uses cached titles and App data and defers rollout discovery on a miss.
+
 When a list pass marks a home unavailable, the node logs
-`codex home unavailable home="…" reason=… snapshot_rows=… scan_ms=… probe_ms=… refresh_ms=… suppressed=…`
+`codex home unavailable home="…" reason=… snapshot_rows=… scan_ms=… probe_ms=… refresh_ms=… suppressed=… holder=… held_ms=…`
 at most once per minute per home, with the last completed rollout count, elapsed milliseconds for active work, and the
-number of reports suppressed since the previous line.
+number of reports suppressed since the previous line. The last two fields capture the rollout lock's call site and
+elapsed hold time when contention was observed. Without an observed holder they read `holder=- held_ms=0`.
 
 ## A zero-token quota command that names no account must not replace a named reading
 
