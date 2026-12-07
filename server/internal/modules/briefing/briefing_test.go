@@ -183,6 +183,7 @@ func (h *fakeHost) Schedule() modapi.SchedulePort                              {
 func (h *fakeHost) Feed() modapi.FeedPort                                      { return h.feed }
 func (h *fakeHost) Delivery() modapi.DeliveryPort                              { return h.delivery }
 func (h *fakeHost) DayRecap() modapi.DayRecapPort                              { return h.dayRecap }
+func (h *fakeHost) WebPublish() modapi.WebPublishPort                          { return nil }
 func (h *fakeHost) WeeklyReview() modapi.WeeklyReviewPort                      { return nil }
 func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort                 { return nil }
 func (h *fakeHost) SecondOpinion() modapi.SecondOpinionPort                    { return nil }
