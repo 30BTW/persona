@@ -132,8 +132,9 @@ func TestAssistantConversationTopicProgressRealPostgresLifecycleIdempotenceAndFe
 		t.Fatalf("late old acknowledgement consumed newer progress: %+v", rows)
 	}
 
-	// Stale, incomplete and error boards create no claim. Restoring the same fresh generation carries the pending row
-	// across the unrelated board versions without rewriting its semantic fingerprint.
+	// Stale and error boards create no claim. Current incomplete coverage keeps the source-valid informational row
+	// reportable without becoming fresh for archive decisions. Restoring the same fresh generation carries the pending
+	// row across unrelated board versions without rewriting its semantic fingerprint.
 	for _, freshness := range []string{"stale", "incomplete", "error"} {
 		current, err := restarted.AssistantConversationTopics(ctx, key)
 		if err != nil {
@@ -145,8 +146,13 @@ func TestAssistantConversationTopicProgressRealPostgresLifecycleIdempotenceAndFe
 		if _, err := restarted.ApplyAssistantConversationTopicsAutomaticWithProgress(ctx, key, current.Board.Version, board, nil); err != nil {
 			t.Fatal(err)
 		}
-		if rows := conversationTopicProgressRows(t, restarted, key.Space); len(rows) != 0 {
-			t.Fatalf("%s board leaked progress: %+v", freshness, rows)
+		rows := conversationTopicProgressRows(t, restarted, key.Space)
+		want := 0
+		if freshness == "incomplete" {
+			want = 1
+		}
+		if len(rows) != want {
+			t.Fatalf("%s board reportable rows = %+v, want %d", freshness, rows, want)
 		}
 		board.Freshness = "fresh"
 		board.UpdatedAt = board.UpdatedAt.Add(time.Second)

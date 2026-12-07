@@ -193,9 +193,10 @@ func applyAssistantConversationTopicProgressTx(ctx context.Context, tx pgx.Tx, k
 	return nil
 }
 
-// AssistantConversationTopicProgressForBriefing reads only fresh, live, automatic, unbriefed rows in the requested space.
-// Deleted logical conversations, protected owner edits, tombstones, stale/incomplete/error boards and old fingerprints
-// are excluded in SQL, so a caller cannot mistake unavailable state for a new claim.
+// AssistantConversationTopicProgressForBriefing reads only current, live, automatic, unbriefed rows in the requested space.
+// Fresh and incomplete coverage are eligible because the exact evidence and generation fences still apply; incomplete
+// never becomes fresh for coverage or archive decisions. Deleted conversations, owner edits, tombstones, stale/error
+// boards and old fingerprints are excluded in SQL, so a caller cannot mistake unavailable state for a new claim.
 func (d *DB) AssistantConversationTopicProgressForBriefing(ctx context.Context, space string, limit int) ([]AssistantConversationTopicProgressRow, error) {
 	if d.sets&ManagerSet == 0 || limit <= 0 || limit > AssistantConversationTopicProgressMost || utf8.RuneCountInString(space) > 512 {
 		return nil, nil
@@ -207,7 +208,7 @@ func (d *DB) AssistantConversationTopicProgressForBriefing(ctx context.Context, 
 		JOIN assistant_conversation_topics t ON t.logical_conversation_id=p.logical_conversation_id AND t.id=p.topic_id
 		JOIN logical_conversations c ON c.machine_id=b.machine_id AND c.session_id=b.logical_conversation_id
 		LEFT JOIN todos td ON td.id=t.todo_id
-		WHERE b.space=$1 AND b.freshness='fresh' AND b.version=p.board_version
+		WHERE b.space=$1 AND b.freshness IN ('fresh','incomplete') AND b.version=p.board_version
 		AND b.history=p.history AND b.epoch=p.epoch AND b.projection_version=p.projection_version
 		AND c.deleted_at IS NULL AND t.deleted_at IS NULL AND t.user_override=false
 		AND c.history=p.history AND c.epoch=p.epoch AND c.projection_version=p.projection_version
