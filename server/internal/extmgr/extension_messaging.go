@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/collabwire"
 )
 
 // The messaging extension point (docs/extensions/extension-messaging.md, #2138): an extension gives the apps' "Messages" entry its
@@ -144,6 +145,9 @@ func (ps *extensions) messagingOwner(source string) (*hubExtension, wire.Messagi
 func (h *Manager) messagingRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/messaging", func(w http.ResponseWriter, r *http.Request) {
 		sources := h.extensions.messagingSources()
+		if h.collabOnNow() && !slices.ContainsFunc(sources, func(s wire.MessagingSource) bool { return s.ID == collabwire.MessagingSourceID }) {
+			sources = append(sources, collabMessagingSource()) // the first-party source, once the owner turns it on
+		}
 		if sources == nil {
 			sources = []wire.MessagingSource{}
 		}
@@ -162,6 +166,10 @@ func (h *Manager) serveMessaging(w http.ResponseWriter, r *http.Request) {
 	rt, ok := lookupMessagingRoute(r.Method, rest)
 	if !ok {
 		writeErrCode(w, http.StatusNotFound, "not_found", errors.New("no such messaging route"))
+		return
+	}
+	if source == collabwire.MessagingSourceID && h.extensions.messagingSource(source) == nil {
+		h.serveCollabMessaging(w, r, rest) // the first-party source, in-process (collab_host.go)
 		return
 	}
 	if refuseMessagingWrite(w, r) { // a send, reply, reaction, comment…: the user's own device only

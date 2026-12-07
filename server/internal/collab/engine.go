@@ -272,6 +272,75 @@ func (e *Engine) policyKernel(mode collabwire.RunPolicyMode) PolicyKernel {
 // CreateGroup initializes a new virtual collaboration group with Epoch=1 and normalized DefaultPolicy.
 func (e *Engine) CreateGroup(ctx context.Context, req collabwire.CreateGroupRequest) (collabwire.Group, error) {
 	defer e.lock()()
+	return e.createGroupLocked(ctx, req)
+}
+
+// CreateGroupWithMembers creates a group and its first members as one change: either all of it is saved, or, when
+// any step or save fails, none of it is (the store's snapshot rolls back and no event goes out), so a failed write
+// can never leave a group without its owner or with only some of its members.
+func (e *Engine) CreateGroupWithMembers(ctx context.Context, req collabwire.CreateGroupRequest, members []collabwire.AddMemberRequest) (collabwire.Group, []collabwire.GroupMember, error) {
+	defer e.lock()()
+	if req.ID == "" {
+		req.ID = collabwire.GroupID(e.nextID("grp"))
+	}
+	for i := range members {
+		members[i].GroupID = req.ID
+		if err := collabwire.CheckMemberFields(members[i]); err != nil {
+			return collabwire.Group{}, nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+	}
+	events, messaging := len(e.pendingEvents), len(e.pendingMessaging)
+	var (
+		g   collabwire.Group
+		out []collabwire.GroupMember
+	)
+	err := e.atomically(func() error {
+		var err error
+		if g, err = e.createGroupLocked(ctx, req); err != nil {
+			return err
+		}
+		for _, m := range members {
+			added, err := e.addMemberLocked(ctx, m)
+			if err != nil {
+				return err
+			}
+			out = append(out, added)
+		}
+		return nil
+	})
+	if err != nil {
+		e.pendingEvents, e.pendingMessaging = e.pendingEvents[:events], e.pendingMessaging[:messaging]
+		return collabwire.Group{}, nil, err
+	}
+	return g, out, nil
+}
+
+// atomicStore is a Store that can save several changes as one (MemoryStore can): fn's changes are saved together
+// when it returns nil, and none of them is kept when it, or the save, fails.
+type atomicStore interface {
+	Atomically(fn func() error) error
+}
+
+// atomically runs fn as one change of the store when it can; a store that cannot keeps each change as it is made.
+func (e *Engine) atomically(fn func() error) error {
+	if as, ok := e.store.(atomicStore); ok {
+		return as.Atomically(fn)
+	}
+	return fn()
+}
+
+func (e *Engine) createGroupLocked(ctx context.Context, req collabwire.CreateGroupRequest) (collabwire.Group, error) {
+	if err := collabwire.CheckGroupFields(req.Name, req.Topic); err != nil {
+		return collabwire.Group{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	if err := collabwire.CheckRunPolicy(req.DefaultPolicy); err != nil {
+		return collabwire.Group{}, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
+	}
+	if req.ID != "" {
+		if err := collabwire.CheckGroupID(req.ID); err != nil {
+			return collabwire.Group{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+	}
 
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -366,7 +435,13 @@ func (e *Engine) SetGroupPinned(ctx context.Context, groupID collabwire.GroupID,
 // AddMember registers or updates a human, Persona agent, coding agent, direction leader, or personal agent in a group.
 func (e *Engine) AddMember(ctx context.Context, req collabwire.AddMemberRequest) (collabwire.GroupMember, error) {
 	defer e.lock()()
+	return e.addMemberLocked(ctx, req)
+}
 
+func (e *Engine) addMemberLocked(ctx context.Context, req collabwire.AddMemberRequest) (collabwire.GroupMember, error) {
+	if err := collabwire.CheckMemberFields(req); err != nil {
+		return collabwire.GroupMember{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
 	if req.GroupID == "" || req.ParticipantID == "" || strings.TrimSpace(req.DisplayName) == "" {
 		return collabwire.GroupMember{}, fmt.Errorf("%w: group_id, participant_id, and display_name are required", ErrInvalidInput)
 	}
@@ -441,6 +516,16 @@ func (e *Engine) AddMember(ctx context.Context, req collabwire.AddMemberRequest)
 // ListMembers returns all members of groupID.
 func (e *Engine) ListMembers(ctx context.Context, groupID collabwire.GroupID) ([]collabwire.GroupMember, error) {
 	return e.store.ListMembers(ctx, groupID)
+}
+
+// ListRuns lists a group's runs, oldest first.
+func (e *Engine) ListRuns(ctx context.Context, groupID collabwire.GroupID) ([]collabwire.GroupRun, error) {
+	if _, ok, err := e.store.GetGroup(ctx, groupID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, fmt.Errorf("%w: group %s", ErrNotFound, groupID)
+	}
+	return e.store.ListRunsByGroup(ctx, groupID)
 }
 
 // GetRun retrieves a GroupRun by ID.

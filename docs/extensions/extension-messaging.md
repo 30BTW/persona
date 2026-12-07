@@ -27,6 +27,14 @@ The plan and phases are in #2138.
 **Not in this protocol**: settings pages use the existing declarative UI (`ui`'s `extension_page`, pointed to by the source's `settings_ui`); Inbox items stay with connectors (an item carries the conversation's location, see "9");
 assistant tools and knowledge-base archiving stay with connectors / `assistant`.
 
+**The first-party `collab` source**: multi-agent group collaboration (`server/internal/collab`, RFC #18605) is one source
+served by the manager itself instead of an extension program (`server/internal/extmgr/collab_host.go`). It is off by
+default; `PUT /api/v1/settings/collab` with `{"enabled": true}` turns it on, after which `GET /api/v1/messaging` lists it
+and a `messaging` push with `settings_changed` tells the apps. It answers the same routes, schema checks and
+own-device write gate as an extension's source; an extension that declares a source with the id `collab` keeps it.
+Group management (creating a group, its members and runs) lives under `/api/v1/collab/`. Its state is one snapshot in
+the settings table, saved on every change and rolled back in memory when a save fails.
+
 ## 2. Manifest
 
 ```json

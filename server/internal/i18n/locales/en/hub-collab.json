@@ -1,0 +1,7 @@
+{
+  "value": "Check the group collaboration request: a name, and members with a valid kind, role and endpoint.",
+  "full_access": "Group collaboration requires full access.",
+  "off": "Group collaboration is off. Turn it on in Settings → Messages.",
+  "unavailable": "Group collaboration is temporarily unavailable. Try again shortly.",
+  "needs_device": "Changing a collaboration group needs one of your own signed-in devices."
+}

@@ -158,6 +158,7 @@ func (h *Manager) registerRoutes(api *http.ServeMux) {
 	h.adminExtensionRoutes(api) // with the old /api/v1/admin/plugins paths
 	h.subscriptionRoutes(api)
 	h.inboxTwinSettingsRoutes(api)
+	h.collabRoutes(api) // multi-agent group collaboration (collab_host.go)
 	h.avatarRoutes(api)
 	h.mapTileRoutes(api)
 	h.larkDocsRoutes(api) // a Feishu document for the native reader, through lark-cli (lark_docs.go)

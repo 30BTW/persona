@@ -13,6 +13,7 @@
 -                    /api/v1/avatars/
 -                    /api/v1/bots/
 -                    /api/v1/channels/{id}/bind
+-                    /api/v1/collab/
 -                    /api/v1/connectors
 -                    /api/v1/connectors/
 -                    /api/v1/devices/{id}/widgets
@@ -307,6 +308,8 @@ assistant.start_defaults GET /api/v1/assistant/worker-presets
 bots.feishu.identity GET /api/v1/bots/feishu/identity
 -                    GET /api/v1/channels
 -                    GET /api/v1/channels/{id}
+-                    GET /api/v1/collab/groups
+-                    GET /api/v1/collab/groups/{id}
 -                    GET /api/v1/connectors
 -                    GET /api/v1/connectors/github/auth
 -                    GET /api/v1/connectors/sent
@@ -567,6 +570,7 @@ agents.read          GET /api/v1/sessions/{mid}/{sid}/screen
 -                    GET /api/v1/sessions/{mid}/{sid}/share-preview/{preview_id}
 -                    GET /api/v1/sessions/{mid}/{sid}/skills
 -                    GET /api/v1/settings/account-language
+-                    GET /api/v1/settings/collab
 -                    GET /api/v1/settings/inbox-twin
 -                    GET /api/v1/settings/web-fonts
 -                    GET /api/v1/skills
@@ -801,6 +805,8 @@ bots.feishu.handoff  POST /api/v1/bots/feishu/handoffs
 -                    POST /api/v1/bots/feishu/test
 -                    POST /api/v1/channels/{id}/bind
 -                    POST /api/v1/channels/{id}/test
+-                    POST /api/v1/collab/groups
+-                    POST /api/v1/collab/groups/{id}/members
 -                    POST /api/v1/connectors/sent/chat-rules
 -                    POST /api/v1/connectors/sent/{id}/recall
 -                    POST /api/v1/connectors/{id}/login
@@ -1265,6 +1271,7 @@ push.grading         PUT /api/v1/push/grading/layer
 -                    PUT /api/v1/recordings/{id}/title
 -                    PUT /api/v1/resources
 -                    PUT /api/v1/settings/account-language
+-                    PUT /api/v1/settings/collab
 -                    PUT /api/v1/settings/inbox-twin
 -                    PUT /api/v1/settings/web-fonts
 -                    PUT /api/v1/subscriptions/{id}

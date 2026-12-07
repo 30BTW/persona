@@ -254,6 +254,8 @@ type Manager struct {
 	// orcaBots are the Orca bots found on the computers (orcabots.go, #16891), each an Agents → Bots source.
 	orcaBots orcaBotDiscovery
 	bots     botHub
+	// collab is multi-agent group collaboration, the Messages tab's "collab" source (collab_host.go).
+	collab   collabHost
 	channels channelsHub
 	chans    struct{ in inbound }
 	// clarificationProofs are one-time owner-question attestations issued after
