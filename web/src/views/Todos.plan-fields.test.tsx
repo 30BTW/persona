@@ -42,13 +42,17 @@ let root: Root;
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 };
-const iso = (agoMs: number) => new Date(Date.now() - agoMs).toISOString();
-const todo = { id: "plan", title: "Renew the passport", created_at: iso(7_200_000), updated_at: iso(3_600_000), due_date: "2026-12-05", agents: [] } as unknown as Todo;
+// The page reads its due day against today: a fixed today keeps the fixture's due day and the typed dates ahead of it.
+const NOW = Date.parse("2026-12-01T12:00:00.000Z");
+const iso = (agoMs: number) => new Date(NOW - agoMs).toISOString();
+const todo ={ id: "plan", title: "Renew the passport", created_at: iso(7_200_000), updated_at: iso(3_600_000), due_date: "2026-12-05", agents: [] } as unknown as Todo;
 const seed = (patch: Record<string, unknown>) => Object.assign(getState() as unknown as Record<string, unknown>, patch);
 const before = { ...getState() };
 let current: Todo;
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   reset();
   api.mockReset();
   // the hub keeps what it is sent
@@ -69,6 +73,7 @@ afterEach(async () => {
   host.remove();
   document.body.innerHTML = "";
   seed(before);
+  vi.useRealTimers();
 });
 
 const field = (id: string) => host.querySelector<HTMLInputElement>(`[data-testid=${id}]`)!;

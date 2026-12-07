@@ -93,11 +93,12 @@ const placed = () =>
 const view = (section: string, reason: string, phase: string, more: Partial<TodoSummary> = {}): TodoSummary => ({ phase, section, reason, rank: 0, ...more }) as TodoSummary;
 const task = (id: string, fields: Partial<Todo> = {}): Todo => ({ id, title: `Errand ${id}`, created_at: iso(5 * HOUR), updated_at: iso(4 * HOUR), ...fields });
 
-// Today's triage files all three in Other open; the hub's view puts the first two elsewhere.
+// Today's triage files all three in Other open; the hub's view puts the first two elsewhere. (Today's status reads an
+// agentless row's Working view as working, but not one still starting, #23160: the second row is starting.)
 const plain = [task("todo_ask"), task("todo_run"), task("todo_old")];
 const withViews = [
   { ...plain[0], view: view("needs_you", "owner_decides", "needs_you") },
-  { ...plain[1], view: view("working", "agent_running", "working") },
+  { ...plain[1], view: view("working", "starting", "working") },
   plain[2], // an older manager's row: no view
 ];
 

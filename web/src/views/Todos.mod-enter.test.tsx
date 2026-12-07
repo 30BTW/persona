@@ -127,10 +127,12 @@ describe("⌘↩ / Ctrl+↩ in the To-dos page's dialogs", () => {
     await flush();
     await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
     await flush();
-    await act(async () => dialog()!.querySelector("summary")!.click());
+    // the repository's source options are a fold (#23412): press its button
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('[data-repository-source-options] > button[aria-expanded="false"]')!.click());
     await flush();
-    await choose(dialog()!.querySelector<HTMLSelectElement>("select")!, "branch");
-    const refInput = dialog()!.querySelector("details")!.querySelectorAll<HTMLInputElement>("input")[1];
+    const options = dialog()!.querySelector("[data-repository-source-options]")!;
+    await choose(options.querySelector<HTMLSelectElement>("select")!, "branch");
+    const refInput = options.querySelectorAll<HTMLInputElement>("input")[1];
     expect(refInput).toBeTruthy();
     expect(dialog()!.textContent).toContain(t("task-repositories.ref_invalid"));
     expect(button(t("todos.create"))!.disabled).toBe(true);

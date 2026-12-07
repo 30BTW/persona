@@ -64,14 +64,21 @@ describe("push daily stats aggregation", () => {
 
 describe("fetchPushDailyStats", () => {
   it("asks the daily endpoint for 7 days and returns the filled axis", async () => {
-    apiMock.mockResolvedValue({
-      since: "2026-11-29T00:00:00Z",
-      days: [day("2026-12-05", { sent: 20, intercepted: 3, by_reason: { [PUSH_REASON_P2_SILENT]: 3 } })],
-    });
-    const out = await fetchPushDailyStats(7);
-    expect(apiMock).toHaveBeenCalledWith("/push/stats/daily?days=7", {});
-    expect(out).toHaveLength(7);
-    expect(out.at(-1)).toMatchObject({ date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), sent: 20, silenced: 3, held: 0 });
+    // the axis ends today (UTC): the answer's day is today's
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 11, 5, 12, 0, 0));
+    try {
+      apiMock.mockResolvedValue({
+        since: "2026-11-29T00:00:00Z",
+        days: [day("2026-12-05", { sent: 20, intercepted: 3, by_reason: { [PUSH_REASON_P2_SILENT]: 3 } })],
+      });
+      const out = await fetchPushDailyStats(7);
+      expect(apiMock).toHaveBeenCalledWith("/push/stats/daily?days=7", {});
+      expect(out).toHaveLength(7);
+      expect(out.at(-1)).toMatchObject({ date: "2026-12-05", sent: 20, silenced: 3, held: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("passes an abort signal through", async () => {

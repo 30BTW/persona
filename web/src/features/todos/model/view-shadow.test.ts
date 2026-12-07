@@ -18,7 +18,8 @@ const todo = (id: string, more: Partial<Todo> = {}): Todo => ({ id, title: "Call
 // today's triage files these at rest (Other open, or Shelved for a task idle for 60 hours); their views say:
 const same = todo("todo_same", { view: view("todo", "rest") });
 const decided = todo("todo_someday", { origin: "conv_main", created_at: ago(60), updated_at: ago(60), view: view("someday", "deferred", { phase: "someday" }) });
-const unexplained = todo("todo_odd", { view: view("working", "agent_running", { phase: "working" }) });
+// (an agentless row whose view says Working is no mismatch: today's status reads the view's Working too, #23160)
+const unexplained = todo("todo_odd", { view: view("needs_you", "agent_asks", { phase: "needs_you" }) });
 
 type State = { todos: Todo[]; features: string[]; sessions: Record<string, Session[]>; sessionSummaries: never[]; taskRows: Record<string, never> };
 
@@ -102,7 +103,7 @@ describe("comparing", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(RECHECK_MS);
-    const mismatch = { todo: "todo_odd", manager: "", local_section: "other", local_rule: "rest", phase: "working", section: "working", reason: "agent_running" };
+    const mismatch = { todo: "todo_odd", manager: "", local_section: "other", local_rule: "rest", phase: "needs_you", section: "needs_you", reason: "agent_asks" };
     expect(lines("todo_view_mismatch")).toEqual([mismatch]);
     expect(JSON.stringify(note.mock.calls)).not.toContain("dentist");
 
