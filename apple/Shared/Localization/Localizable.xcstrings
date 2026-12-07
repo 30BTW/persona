@@ -268347,29 +268347,6 @@
         }
       }
     },
-    "All day [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All day"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "終日"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全天"
-          }
-        }
-      }
-    },
     "Another change is still saving. Wait a moment and try again. [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -268435,29 +268412,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "助手已离线"
-          }
-        }
-      }
-    },
-    "Calendar [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calendar"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "カレンダー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "日程"
           }
         }
       }
@@ -268734,29 +268688,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法加载个人待办"
-          }
-        }
-      }
-    },
-    "Couldn't Load Schedule [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't Load Schedule"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スケジュールを読み込めませんでした"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法加载日程"
           }
         }
       }
@@ -269660,29 +269591,6 @@
         }
       }
     },
-    "List [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "List"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リスト"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "列表"
-          }
-        }
-      }
-    },
     "Load More [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -269771,29 +269679,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在加载个人待办…"
-          }
-        }
-      }
-    },
-    "Loading schedule… [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading schedule…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スケジュールを読み込み中…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在加载日程…"
           }
         }
       }
@@ -270281,29 +270166,6 @@
         }
       }
     },
-    "Next Week [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next Week"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "翌週"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一周"
-          }
-        }
-      }
-    },
     "No Active Tasks [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -270530,29 +270392,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂无待处理项"
-          }
-        }
-      }
-    },
-    "Nothing Scheduled [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing Scheduled"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "予定はありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本周暂无排期"
           }
         }
       }
@@ -270879,29 +270718,6 @@
         }
       }
     },
-    "Personal to-dos with due dates in this week appear here. [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personal to-dos with due dates in this week appear here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週中に期限がある個人 ToDo がここに表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本周设有截止日期的个人待办会显示在这里。"
-          }
-        }
-      }
-    },
     "Preference saves right away. New routes activate once the assistant advertises Tasks Kernel capabilities. [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -270921,29 +270737,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "偏好会立即保存；待助手广播 Tasks Kernel 能力后新视图将自动生效。"
-          }
-        }
-      }
-    },
-    "Previous Week [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previous Week"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前週"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上一周"
           }
         }
       }
@@ -271546,29 +271339,6 @@
         }
       }
     },
-    "Show Done [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Done"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完了を表示"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示已完成"
-          }
-        }
-      }
-    },
     "Someday [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -272167,29 +271937,6 @@
         }
       }
     },
-    "Today [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今天"
-          }
-        }
-      }
-    },
     "Turn this off anytime to return to the previous To-dos view. Your existing items and notes are kept. [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -272278,29 +272025,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "请更新此助手后再修改该设置。"
-          }
-        }
-      }
-    },
-    "View [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "表示"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "视图"
           }
         }
       }
