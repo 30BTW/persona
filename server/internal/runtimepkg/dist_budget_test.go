@@ -258,7 +258,10 @@ func TestDistBudget(t *testing.T) {
 	// Go 1.27.1 and byte-identical at 430,709 B by the v0.11.0-beta.2 CLI/Web run 47801671663 (macOS runner,
 	// releasecheck) at the web-gate fix 6706ca7385; raise the budget to the measured size rather than weakening
 	// the gate (#25263).
-	const budget = 430_779
+	// Recovering Antigravity Assistant command-gate gate_rule denials with a single bounded policy follow-up and a
+	// fallback system notice on repeated block without reply (antigravity/lib/runtime.js; #25312) adds 733 B
+	// (430,779 B -> 431,512 B).
+	const budget = 431_512
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
