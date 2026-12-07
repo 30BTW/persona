@@ -39,6 +39,7 @@ type OwnerWordsTriageLine struct {
 	Text         string                 `json:"text"`
 	Before       []OwnerWordsTriageTurn `json:"before,omitempty"`
 	After        []OwnerWordsTriageTurn `json:"after,omitempty"`
+	Later        []OwnerWordsTriageTurn `json:"later,omitempty"` // how the conversation went on after "after" (#25154)
 	Lane         string                 `json:"lane,omitempty"`
 	SessionHint  *OwnerWordsTriageHint  `json:"session_hint,omitempty"`
 }

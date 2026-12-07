@@ -142,7 +142,7 @@ input, never a rule.
   the user message is JSON data (`prompts.OwnerWordsTriageInput`): the lines oldest first with their time, channel,
   tab, directory, conversation and words (cut to 1,500 characters), for a Persona conversation's line the turn before
   it and its reply from the chat search index (`db.SearchTurnReply`, #24292: the assistant's last two items before the
-  owner's next message, each up to 800 characters, then that message; a line about an open task is attached even when
+  owner's next message, each up to 800 characters, then that message; and how the conversation went on after it, `later` (`db.SearchLaterTurns`, #25154: the reply to that message, then up to two more of the owner's messages each with the assistant's last reply), so a matter the same conversation settled a few messages on is not a task; a board (a to-do that only collects a project's requests) takes a line only when no other task fits and the line is a new request for it (#25155); a line about an open task is attached even when
   its reply finished it, work the reply handed to an Agent or wrote down is attached to that task, and only a line no
   task fits is `not_task` when its reply finished it, a new task when work no task holds is left), for a line sent to
   an Agent its lane, and where
@@ -193,7 +193,8 @@ and with `--rows` one JSON line per line for a hand check (its words, masked, cu
 run is offered each batch's tasks as a window run is; what it cannot see is a task's notes and sessions as they were
 then.
 `--without-opened` leaves out the tasks the triage opened itself (`task_workspace_tasks`), so a window can be measured
-again after a real run as if that run had opened none (#24292). `--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
+again after a real run as if that run had opened none (#24292). `--without-corrections` shows the model none of the owner's
+corrections, so lines corrected by hand can be measured against them without their answers among its examples (#25154). `--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
 only what the database holds, so a matter spanning two batches opens two tasks and the session hints start empty.
 
 A command cannot resolve the manager's own model (its keys are sealed for the running manager), so `--model-file`

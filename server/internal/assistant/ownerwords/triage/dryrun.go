@@ -35,6 +35,7 @@ import (
 type DryStore interface {
 	TriageTasks(ctx context.Context, span db.TriageTaskSpan, limit int) ([]db.TriageTask, error)
 	SearchTurnReply(ctx context.Context, machine, session, item string, before, replies int) ([]db.SearchItemRow, []db.SearchItemRow, error)
+	SearchLaterTurns(ctx context.Context, machine, session, item string, exchanges int) ([]db.SearchItemRow, error)
 	OwnerUtteranceCorrections(ctx context.Context, limit int) ([]db.OwnerUtteranceRow, error)
 	Tables(ctx context.Context) ([]string, error)
 }
@@ -298,6 +299,10 @@ func (g *dryGround) corrections(ctx context.Context) ([]db.OwnerUtteranceRow, er
 
 func (g *dryGround) around(ctx context.Context, machine, session, item string) ([]db.SearchItemRow, []db.SearchItemRow, error) {
 	return g.st.SearchTurnReply(ctx, machine, session, item, turnsBefore, replyItems)
+}
+
+func (g *dryGround) later(ctx context.Context, machine, session, item string) ([]db.SearchItemRow, error) {
+	return g.st.SearchLaterTurns(ctx, machine, session, item, laterExchanges)
 }
 
 func (g *dryGround) taskExists(_ context.Context, id string) (bool, error) { return g.opened[id], nil }
