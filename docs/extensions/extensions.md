@@ -5176,8 +5176,11 @@ appearance. Once the owning assistant confirms Settings v2 is enabled, Web reads
 opens or a saved token theme needs to be restored. It validates the full declaration, including both schemes and
 all supplied text colors, before applying it.
 
-The theme styles ordinary reply prose and message bubbles. In mixed content, only the prose and bubble words
-receive theme styles. Approval and permission cards, identity chrome, and recovery controls use built-in styles.
+The theme gives an ordinary Markdown reply one reading surface, including its inline code, file links, quotes,
+code blocks, tables, formulas, images, and footnotes. Image controls and the shell toolbar use built-in styles.
+A reply containing an embedded card or an unrecognized widget uses built-in styles
+throughout to keep its controls independent of the theme. A bubble with a quote or forward can theme its own
+words separately. Approval, permission, and decision cards, identity chrome, and recovery controls use built-in styles.
 The content and bubble palettes use their declared text and surface together when switching between light and
 dark. Without a supplied bubble palette, the bubble uses built-in colors.
 
