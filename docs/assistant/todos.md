@@ -1009,6 +1009,16 @@ after this read. An explicit assistant resume still verifies the node's current 
 While a node row is still listed, the read-only archive overlay preserves that row's own stop cause and terminal
 viewability, dropping live controls. It does not replace a current unknown or user stop with an older archive's cause.
 
+**Agents a continuation replaced** (#25467, `assistant/tasks_close_superseded.go`): a `continues` or `todo_id` takeover
+stops the earlier Agents and releases their links, so the pass above, which reads only current links, never reached
+them. Once the task is done, the same pass also archives (never stops) such an Agent with the `task_retired` source:
+only when the same to-do released it for a later Agent of its own and no other to-do has linked it since. It must be
+closed and quiet as "Closed sessions archive themselves" requires, with the ten-minute window in place of
+`archive_closed_days`, started by Persona, not archived or restored since the task was done, not filed under a
+direction, and without owner activity. An Agent moved to another task, removed by hand, a reviewer, or one released
+with no later Agent is left to the closed-session pass. Its archive keeps the row's own read-only reason, since the
+takeover, not the close, stopped it.
+
 **What stays**: to-do Agent record (machine, session id, directory) remains, not released; node's launch information (launcher, directory, model, hub `node_sessions`), transcripts and the terminal remain.
 Results still read from transcripts (receipts, `agent_read`, chat page); Unread Agents may also stop.
 
