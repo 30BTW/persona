@@ -440,6 +440,53 @@ func TestBackgroundTasksSeesManuallyBackgrounded(t *testing.T) {
 	}
 }
 
+// The scan reads a PowerShell command's lines as it reads a Bash command's: by what starts or ends background work, never
+// by the tool's name. A call run in the background, a timeout's move and a move by hand are all seen, the same way for
+// both tools; a foreground call is not read at all, so a task moved by hand carries its id alone (#23497 added a
+// "name":"PowerShell" marker that read every PowerShell call and outgrew the matcher's table).
+func TestBackgroundTasksReadPowerShellAsBash(t *testing.T) {
+	call := func(tool, id, input string) string {
+		return `{"type":"assistant","timestamp":"2026-12-08T09:00:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"` +
+			id + `","name":"` + tool + `","input":` + input + `}]}}`
+	}
+	result := func(id, text string) string {
+		return `{"type":"user","timestamp":"2026-12-08T09:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` +
+			id + `","content":"` + text + `"}]}}`
+	}
+	scan := func(tool string) []proto.BackgroundTask {
+		t.Helper()
+		foreground := call(tool, "tu-fg", `{"command":"go vet ./...","description":"Vet"}`)
+		if bgMatch().match([]byte(foreground)) {
+			t.Fatalf("%s: a foreground call is read by the background scan", tool)
+		}
+		lines := []string{
+			call(tool, "tu-bg", `{"command":"go test ./...","description":"Run the tests","run_in_background":true}`),
+			result("tu-bg", "Command running in background with ID: bg1. Output is being written to: /tmp/tasks/bg1.output"),
+			call(tool, "tu-moved", `{"command":"go build ./...","description":"Build"}`),
+			result("tu-moved", "Command did not complete within its 120s timeout and was moved to the background (ID: mv1). Output is being written to: /tmp/tasks/mv1.output"),
+			call(tool, "tu-hand", `{"command":"python3 slow.py","description":"Run a slow test"}`),
+			result("tu-hand", "Command was manually backgrounded by user with ID: hd1. Output is being written to: /tmp/tasks/hd1.output"),
+			foreground,
+			result("tu-fg", "ok"),
+		}
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n := &Node{bgScans: map[string]*bgScan{}}
+		n.backgroundTasks(path)
+		return n.bgScans[path].meta.Background
+	}
+	bash, ps := scan("Bash"), scan("PowerShell")
+	if len(bash) != 3 || bash[0].ID != "bg1" || bash[0].Command != "go test ./..." || bash[1].ID != "mv1" || bash[2].ID != "hd1" ||
+		bash[2].Command != "" {
+		t.Fatalf("Bash background tasks: %+v", bash)
+	}
+	if !reflect.DeepEqual(ps, bash) {
+		t.Fatalf("PowerShell background tasks\n got %+v\nwant %+v (as Bash)", ps, bash)
+	}
+}
+
 func TestBackgroundTasksKeepsCodexPlans(t *testing.T) {
 	filler := bytes.Repeat([]byte(`{"timestamp":"2026-11-22T10:00:05Z","type":"event_msg","payload":{"type":"agent_message","message":"working"}}`+"\n"), quickTail/64)
 
