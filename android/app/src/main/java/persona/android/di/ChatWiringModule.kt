@@ -158,6 +158,8 @@ private class RoutedAssistantManagement(
     override suspend fun dismissReadiness(dismissed: Boolean) = api().dismissReadiness(dismissed)
     override suspend fun config() = api().config()
     override suspend fun updateConfig(update: AssistantConfigUpdate) = api().updateConfig(update)
+    override suspend fun modelLedBundlePreview() = api().modelLedBundlePreview()
+    override suspend fun applyModelLedBundle(request: ModelLedBundleApplyRequest) = api().applyModelLedBundle(request)
     override suspend fun launchers(machineId: String) = api().launchers(machineId)
     override suspend fun assistantLaunchers(machineId: String) = api().assistantLaunchers(machineId)
     override suspend fun assistantLauncherList(machineId: String) = api().assistantLauncherList(machineId)

@@ -1,4 +1,4 @@
-Read/change Persona settings (inbox, 关于我, launcher, mail, exclusions, extensions). `list` shows keys; `get` reads one; `set`/`add`/`remove` ask phone approval (secrets entered there, never in chat). Batch multiple managed changes (including `tasks.trust` adds/removes) via `changes` (or `action: "batch"`) in one atomic card; omit single-item fields. Change only what was asked.
+Read/change Persona settings (inbox, 关于我, launcher, mail, exclusions, extensions). `list` shows keys; `get` reads one; `set`/`add`/`remove` ask phone approval (secrets there, never in chat). Batch changes (incl. `tasks.trust`) via `changes`/`batch` in one card (omit single-item fields); for `model_led`, `get` `assistant.model_led_bundle` first. Change only what was asked.
 
 Model groups (`model_config.{kb,inbox.triage,agent.delegate,translate}`): `get` returns binding, revision, `purpose.provider_ids`; `set`/`test` take a listed provider ID (provider change clears model/effort/permission mode; `test` checks connectivity only).
 

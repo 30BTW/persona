@@ -64,7 +64,7 @@ const ANCHORED_CATEGORIES = {
   assistant: ["avatar", "managers", "inbox-twin"],
   memory: ["knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"],
   knowledge: ["knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs"],
-  automation: ["proactive", "routines", "watches", "quiet-tasks", "dispatch-tasks", "advanced-automation"],
+  automation: ["proactive", "routines", "watches", "quiet-tasks", "dispatch-tasks", "advanced-automation", "orchestration-policy", "model-led-bundle"],
   safety: ["default-permissions", "outward-confirmation", "readonly-mode", "approval-mirror-main", "standing-authorizations"],
   models: [
     "settings-providers", "settings-model-config", "settings-runtimes", "settings-execution-channels",

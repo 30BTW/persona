@@ -152,6 +152,13 @@ class HttpAssistantManagement private constructor(
     override suspend fun config(): AssistantConfig = JsonCodec.decodeFromJsonElement(assistant())
     override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig =
         JsonCodec.decodeFromJsonElement(assistant("PUT", body = JsonCodec.encodeToJsonElement(update)))
+    override suspend fun modelLedBundlePreview(): ModelLedBundlePreview? = try {
+        JsonCodec.decodeFromJsonElement(assistant("GET", "settings", "model-led-bundle"))
+    } catch (failure: HubFailure) {
+        if (failure.status == 404) null else throw failure
+    }
+    override suspend fun applyModelLedBundle(request: ModelLedBundleApplyRequest): ModelLedBundleApplyResult =
+        JsonCodec.decodeFromJsonElement(assistant("POST", "settings", "model-led-bundle", body = JsonCodec.encodeToJsonElement(request)))
     override suspend fun launchers(machineId: String): List<AgentLauncher> {
         require(machineId.isNotBlank())
         return request("GET", listOf("api", "v1", "machines", machineId, "launchers")).list("launchers")

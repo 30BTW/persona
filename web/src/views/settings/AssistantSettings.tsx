@@ -38,6 +38,16 @@ import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { TaskTrust } from "./TaskTrust";
 import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
 import { PageBoundary } from "../PageBoundary";
+import {
+  fetchModelLedBundlePreview,
+  hasPendingBundleItems,
+  type ModelLedBundleApplyResult,
+  type ModelLedBundlePreview,
+} from "../../lib/model-led-bundle";
+import { captureTaskTrustScope, emitTaskTrust, taskTrustLedger } from "../../lib/task-trust";
+import { ModelLedBundleEntryRow } from "./ModelLedBundleEntry";
+
+const ModelLedBundleDialog = lazyPage(() => import("./ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
 const StandingAuthorizations = lazyPage(() => import("./StandingAuthorizations").then((m) => m.StandingAuthorizations));
 const OutboundMessages = lazyPage(() => import("./OutboundMessages").then((m) => m.OutboundMessages));
@@ -145,6 +155,8 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   delivery_gate?: string;
   /** Task orchestration policy: "guided" (default) or "model_led"; unset from a hub before it. */
   orchestration_policy?: string;
+  autopull_idle_directions?: boolean;
+  supervision_batch_minutes?: number;
   /** Days a closed session stays listed before it archives itself (#3618, docs/assistant/todos.md "Closed sessions
    *  archive themselves"): 0 is never, at most 3650; unset from a hub before it. */
   archive_closed_days?: number;
@@ -384,15 +396,68 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   };
 
   const [orchestrationBusy, setOrchestrationBusy] = useState(false);
+  const [bundlePreview, setBundlePreview] = useState<ModelLedBundlePreview | null>(null);
+  const [bundleOpen, setBundleOpen] = useState(false);
+  const [bundleLoading, setBundleLoading] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const saveOrchestrationPolicyDirectly = async (policy: string) => {
+    const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { orchestration_policy: policy } });
+    if (!mountedRef.current) return;
+    if (r.manager !== manager || r.orchestration_policy !== policy) throw new Error(t("settings-assistantsettings.orchestration_policy_unconfirmed"));
+    setInfo((i) => i ? { ...i, orchestration_policy: r.orchestration_policy } : i);
+  };
   const setOrchestrationPolicy = async (policy: string) => {
     setOrchestrationBusy(true);
     try {
-      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { orchestration_policy: policy } });
-      if (r.manager !== manager || r.orchestration_policy !== policy) throw new Error(t("settings-assistantsettings.orchestration_policy_unconfirmed"));
-      setInfo((i) => i ? { ...i, orchestration_policy: r.orchestration_policy } : i);
+      if (policy === "model_led" && info?.orchestration_policy !== "model_led") {
+        const preview = await fetchModelLedBundlePreview(manager);
+        if (!mountedRef.current) return;
+        if (preview && preview.manager === manager && hasPendingBundleItems(preview)) {
+          setBundlePreview(preview);
+          setBundleOpen(true);
+          return;
+        }
+      }
+      await saveOrchestrationPolicyDirectly(policy);
     } catch (e) {
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
-    } finally { setOrchestrationBusy(false); }
+      if (mountedRef.current) toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally { if (mountedRef.current) setOrchestrationBusy(false); }
+  };
+  const openModelLedBundle = async () => {
+    if (bundleLoading || orchestrationBusy || info?.manager !== manager) return;
+    setBundleLoading(true);
+    try {
+      const preview = await fetchModelLedBundlePreview(manager);
+      if (!mountedRef.current) return;
+      if (!preview || preview.manager !== manager || !hasPendingBundleItems(preview)) {
+        toast(t("settings-assistantsettings.model_led_bundle_all_met_toast"), "info");
+        return;
+      }
+      setBundlePreview(preview);
+      setBundleOpen(true);
+    } catch (e) {
+      if (mountedRef.current) toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally { if (mountedRef.current) setBundleLoading(false); }
+  };
+  const applyBundleResult = (result: ModelLedBundleApplyResult) => {
+    setInfo((i) => i ? {
+      ...i,
+      orchestration_policy: result.orchestration_policy,
+      agent_card_supervision: result.agent_card_supervision,
+      agent_cards_to_owner: result.agent_card_supervision === "off",
+      task_lessons: result.task_lessons,
+      auto_supervision_mode: result.auto_supervision_mode,
+      auto_supervision_messages: result.auto_supervision_mode !== "off",
+      autopull_idle_directions: result.autopull_idle_directions,
+      supervision_batch_minutes: result.supervision_batch_minutes,
+    } : i);
+    if (result.added_trust_keys && result.added_trust_keys.length > 0) {
+      emitTaskTrust(taskTrustLedger(captureTaskTrustScope(manager)), true);
+    }
   };
 
   const [agentCardSupervisionBusy, setAgentCardSupervisionBusy] = useState(false);
@@ -1152,6 +1217,12 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                   </select>
                 </Row>
               )}
+              <ModelLedBundleEntryRow
+                info={info}
+                busy={bundleLoading}
+                disabled={info.manager !== manager || orchestrationBusy}
+                onOpen={() => void openModelLedBundle()}
+              />
               {typeof info.claude_interactive === "boolean" && (
                 <Row anchor="claude-interactive" label={t("settings-assistantsettings.claude_interactive")} hint={t("settings-assistantsettings.claude_interactive_footer")} wrapHint stackOnNarrow>
                   <Switch on={info.claude_interactive} onChange={(on) => void setInteractive(on)} disabled={interactiveBusy} label={t("settings-assistantsettings.claude_interactive")} />
@@ -1478,6 +1549,17 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
           onClose={() => setOpen(null)}
           onChanged={() => void loadMemory()}
         />
+      )}
+      {bundleOpen && bundlePreview && (
+        <Suspense fallback={null}>
+          <ModelLedBundleDialog
+            open={bundleOpen}
+            manager={manager}
+            preview={bundlePreview}
+            onClose={() => setBundleOpen(false)}
+            onApplied={applyBundleResult}
+          />
+        </Suspense>
       )}
     </>
   );

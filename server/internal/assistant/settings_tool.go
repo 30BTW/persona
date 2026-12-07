@@ -244,6 +244,14 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry(orchestrationPolicyKey, getSet),
 			get: func(ctx context.Context) (string, error) { return orchestrationPolicyOf(s.settings(ctx)), nil },
 			set: s.setOrchestrationPolicy},
+		{Setting: settings.ManagerEntry(settings.ModelLedBundleKey, []string{"get"}),
+			get: func(ctx context.Context) (string, error) {
+				snap, err := s.readModelLedBundleSnapshot(ctx)
+				if err != nil {
+					return "", err
+				}
+				return settings.FormatModelLedBundleToolPreview(settings.BuildModelLedBundlePreview(snap))
+			}},
 		s.supervisionPromptSetting(leaderAcceptancePromptKey, "Lead acceptance guidance",
 			"how direction leads divide verification work; acceptance and delivery requirements still apply",
 			"assistant-settings_tool.effect_leader_acceptance_prompt", getSet,
@@ -821,39 +829,7 @@ func orNone(s string) string {
 }
 
 // settingTitles supplies localized titles for approval cards.
-var settingTitles = map[string]string{modulesKey: "title_modules", standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet", "assistant.supervised_tasks_quiet_unread": "title_supervised_tasks_quiet_unread",
-	"assistant.idle_auto_compact": "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
-	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
-	"assistant.agy_idle_auto_compact":    "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
-	"assistant.idle_release_minutes":      "title_idle_release_minutes",
-	readonlyModeKey:                       "title_readonly_mode",
-	orchestrationPolicyKey:                "title_orchestration_policy",
-	leaderAcceptancePromptKey:             "title_leader_acceptance_prompt",
-	autoReviewFocusPromptKey:              "title_auto_review_focus_prompt",
-	maxReworkRoundsKey:                    "title_max_rework_rounds",
-	autopullIdleDirectionsKey:             "title_autopull_idle_directions",
-	autopullReplenishIdleDirectionsKey:    "title_autopull_replenish_idle_directions",
-	"assistant.task_workspace_preference": "title_task_workspace_preference",
-	modapi.OwnerWordsTriageEnabledKey:     "owner_words_triage_title",
-	"assistant.start_requested_tasks":     "title_start_requested_tasks", "assistant.launcher": "title_launcher", "assistant.limit_fallbacks": "title_limit_fallbacks", "assistant.rulebooks": "title_rulebooks",
-	"assistant.factbooks":         "title_factbooks",
-	"assistant.machine_fallbacks": "title_machine_fallbacks", "assistant.machine_fallback_minutes": "title_machine_fallback_minutes",
-	"assistant.recording_days": "title_recording_days", "assistant.recording_audio_days": "title_recording_audio_days", "assistant.recording_text_days": "title_recording_text_days", "assistant.delivery_gate": "title_delivery_gate", "assistant.done_needs_delivery": "title_done_needs_delivery",
-	"assistant.review_sample_percent": "title_review_sample_percent", "assistant.leaders": "title_leaders", "assistant.briefing_waits": "title_briefing_waits", "assistant.background_supervisor_keeps_context": "title_background_supervisor_keeps_context", "assistant.main_handoff_skips_background": "title_main_handoff_skips_background", "assistant.chat_reply_relay": "title_chat_reply_relay", chatReplyMutedChatsKey: "title_chat_reply_relay_muted_chats",
-	"assistant.interject_background": "title_interject_background", "assistant.claude_interactive": "title_claude_interactive", "assistant.agent_tasks": "title_agent_tasks", "assistant.task_lessons": "title_task_lessons", "assistant.memory_dreaming": "title_memory_dreaming", "assistant.close_ended_terminals": "title_close_ended_terminals", "assistant.agent_card_supervision": "title_agent_card_supervision", "assistant.agent_cards_to_owner": "title_agent_cards_to_owner", "assistant.inbox_signals": "title_inbox_signals", "assistant.auto_supervision_messages": "title_auto_supervision_messages", "assistant.auto_supervision_mode": "title_auto_supervision_mode", "inbox.todo_forward.enabled": "title_inbox_todo_forward", "assistant.pr_events_route_to_agent": "title_pr_events_route_to_agent", "assistant.main_supervises_own_tasks": "title_main_supervises_own_tasks", "assistant.supervision_batch_minutes": "title_supervision_batch_minutes", "assistant.question_timeout_minutes": "title_question_timeout_minutes", modelProfileBindingsKey: "title_model_bindings", "model_profiles.tiers": "title_model_tiers",
-	supervisionTriageSettingKey:  "title_supervision_triage",
-	promptContextDedupKey:        "title_prompt_context_dedup",
-	approvalPlainExplainKey:      "title_approval_plain_explain",
-	settings.PromptWorkerSlimKey: "title_prompt_worker_slim",
-	"assistant.load_all_tools":   "title_load_all_tools", "assistant.tool_folding": "title_tool_folding", "assistant.tool_folding_sensitive": "title_tool_folding_sensitive",
-	"assistant.meeting_transcription_default": "title_meeting_transcription_default",
-	"assistant.meeting_attendance_default":    "title_meeting_attendance_default", "assistant.minutes_days": "title_minutes_days",
-	"assistant.kb_topics": "title_kb_topics", "assistant.main_background_folded": "title_main_background_folded",
-	"assistant.fold_routine_relay_replies": "title_fold_routine_relay_replies",
-	"assistant.main_compact_window":        "title_main_compact_window",
-	memoryExtensionStandingSettingKey:      "title_memory_extension_standing_bytes",
-	"assistant.recent_task_chats":          "title_recent_task_chats", admissionSettingsKey: "title_admission", trustSetting: "title_task_trust",
-	dashboardsSettingKey: "title_dashboards"}
+var settingTitles = settings.CardTitleKeys
 
 // dashboardsSettingKey is the Dashboards switch as persona_settings names it (Settings.Dashboards, `dashboards` in
 // GET/PUT /api/v1/assistant).
@@ -891,51 +867,42 @@ func (s *Service) setIdleAutoCompact(ctx context.Context, raw json.RawMessage) (
 		"Idle compaction setting saved (%v).")
 }
 
-func (s *Service) setIdleAutoCompactMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+func (s *Service) setIntSetting(ctx context.Context, raw json.RawMessage, valid func(int) bool, badKey string, before int, unchanged bool, unchangedKey, changeKey string, tokenFormat bool, field func(*Settings) **int, savedKey string) (*ownChange, error) {
 	var value int
-	if err := json.Unmarshal(raw, &value); err != nil || value < minIdleAutoCompactMinutes || value > maxIdleAutoCompactMinutes {
-		return nil, i18n.Err("assistant-settings_tool.bad_idle_auto_compact_minutes")
+	if err := json.Unmarshal(raw, &value); err != nil || !valid(value) {
+		return nil, i18n.Err(badKey)
 	}
-	before := s.idleAutoCompactMinutes(ctx)
-	if value == before {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_compact_unchanged")}, nil
+	if unchanged && value == before {
+		return &ownChange{summary: i18n.T(s.lang(ctx), unchangedKey)}, nil
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
 	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_idle_auto_compact_minutes", i18n.Args{"before": before, "after": value})
+		if tokenFormat {
+			return i18n.T(l, changeKey, i18n.Args{"before": i18n.TokenCount(int64(before)), "after": i18n.TokenCount(int64(value))})
+		}
+		return i18n.T(l, changeKey, i18n.Args{"before": before, "after": value})
 	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.IdleAutoCompactMinutes = &value; return nil }); err != nil {
+		if _, err := s.updateSettings(ctx, func(v *Settings) error { *field(v) = &value; return nil }); err != nil {
 			return "", err
 		}
 		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_compact_saved"), nil
+		return i18n.T(s.lang(ctx), savedKey), nil
 	}}, nil
 }
 
+func (s *Service) setIdleAutoCompactMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	return s.setIntSetting(ctx, raw, func(v int) bool { return v >= minIdleAutoCompactMinutes && v <= maxIdleAutoCompactMinutes },
+		"assistant-settings_tool.bad_idle_auto_compact_minutes", s.idleAutoCompactMinutes(ctx), true, "assistant-settings_tool.idle_auto_compact_unchanged", "assistant-settings_tool.change_idle_auto_compact_minutes", false,
+		func(v *Settings) **int { return &v.IdleAutoCompactMinutes }, "assistant-settings_tool.idle_auto_compact_saved")
+}
+
 func (s *Service) setIdleAutoCompactTokens(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var value int
-	if err := json.Unmarshal(raw, &value); err != nil || value < minIdleAutoCompactTokens || value > maxIdleAutoCompactTokens {
-		return nil, i18n.Err("assistant-settings_tool.bad_idle_auto_compact_tokens")
-	}
-	before := s.idleAutoCompactTokens(ctx)
 	// Saving the default is a change while unset: a saved value is also the main chat's release-time threshold.
-	if value == before && s.settings(ctx).IdleAutoCompactTokens != nil {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_compact_unchanged")}, nil
-	}
-	if s.store() == nil {
-		return nil, errors.New("no database on this hub")
-	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_idle_auto_compact_tokens", i18n.Args{"before": i18n.TokenCount(int64(before)), "after": i18n.TokenCount(int64(value))})
-	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.IdleAutoCompactTokens = &value; return nil }); err != nil {
-			return "", err
-		}
-		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_compact_saved"), nil
-	}}, nil
+	return s.setIntSetting(ctx, raw, func(v int) bool { return v >= minIdleAutoCompactTokens && v <= maxIdleAutoCompactTokens },
+		"assistant-settings_tool.bad_idle_auto_compact_tokens", s.idleAutoCompactTokens(ctx), s.settings(ctx).IdleAutoCompactTokens != nil, "assistant-settings_tool.idle_auto_compact_unchanged", "assistant-settings_tool.change_idle_auto_compact_tokens", true,
+		func(v *Settings) **int { return &v.IdleAutoCompactTokens }, "assistant-settings_tool.idle_auto_compact_saved")
 }
 
 func (s *Service) setMainAutoCompactTokens(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
@@ -1000,72 +967,21 @@ func (s *Service) setAgyIdleAutoCompact(ctx context.Context, raw json.RawMessage
 }
 
 func (s *Service) setAgyIdleAutoCompactMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var value int
-	if err := json.Unmarshal(raw, &value); err != nil || !assistantwire.AgyIdleMinutesValid(value) {
-		return nil, i18n.Err("assistant-settings_tool.bad_agy_idle_auto_compact_minutes")
-	}
-	before := s.agyIdleAutoCompactMinutes(ctx)
-	if value == before {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.agy_idle_auto_compact_unchanged")}, nil
-	}
-	if s.store() == nil {
-		return nil, errors.New("no database on this hub")
-	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_agy_idle_auto_compact_minutes", i18n.Args{"before": before, "after": value})
-	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.AgyIdleAutoCompactMinutes = &value; return nil }); err != nil {
-			return "", err
-		}
-		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.agy_idle_auto_compact_saved"), nil
-	}}, nil
+	return s.setIntSetting(ctx, raw, assistantwire.AgyIdleMinutesValid,
+		"assistant-settings_tool.bad_agy_idle_auto_compact_minutes", s.agyIdleAutoCompactMinutes(ctx), true, "assistant-settings_tool.agy_idle_auto_compact_unchanged", "assistant-settings_tool.change_agy_idle_auto_compact_minutes", false,
+		func(v *Settings) **int { return &v.AgyIdleAutoCompactMinutes }, "assistant-settings_tool.agy_idle_auto_compact_saved")
 }
 
 func (s *Service) setAgyIdleAutoCompactTokens(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var value int
-	if err := json.Unmarshal(raw, &value); err != nil || !assistantwire.AgyIdleTokensValid(value) {
-		return nil, i18n.Err("assistant-settings_tool.bad_agy_idle_auto_compact_tokens")
-	}
-	before := s.agyIdleAutoCompactTokens(ctx)
-	if value == before {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.agy_idle_auto_compact_unchanged")}, nil
-	}
-	if s.store() == nil {
-		return nil, errors.New("no database on this hub")
-	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_agy_idle_auto_compact_tokens", i18n.Args{"before": i18n.TokenCount(int64(before)), "after": i18n.TokenCount(int64(value))})
-	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.AgyIdleAutoCompactTokens = &value; return nil }); err != nil {
-			return "", err
-		}
-		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.agy_idle_auto_compact_saved"), nil
-	}}, nil
+	return s.setIntSetting(ctx, raw, assistantwire.AgyIdleTokensValid,
+		"assistant-settings_tool.bad_agy_idle_auto_compact_tokens", s.agyIdleAutoCompactTokens(ctx), true, "assistant-settings_tool.agy_idle_auto_compact_unchanged", "assistant-settings_tool.change_agy_idle_auto_compact_tokens", true,
+		func(v *Settings) **int { return &v.AgyIdleAutoCompactTokens }, "assistant-settings_tool.agy_idle_auto_compact_saved")
 }
 
 func (s *Service) setIdleReleaseMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var value int
-	if err := json.Unmarshal(raw, &value); err != nil || value < minIdleReleaseMinutes || value > maxIdleReleaseMinutes {
-		return nil, i18n.Err("assistant-settings_tool.bad_idle_release_minutes")
-	}
-	before := s.idleReleaseMinutes(ctx)
-	if value == before {
-		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.idle_release_unchanged")}, nil
-	}
-	if s.store() == nil {
-		return nil, errors.New("no database on this hub")
-	}
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_idle_release_minutes", i18n.Args{"before": before, "after": value})
-	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.IdleReleaseMinutes = &value; return nil }); err != nil {
-			return "", err
-		}
-		s.settingsChanged(ctx)
-		return i18n.T(s.lang(ctx), "assistant-settings_tool.idle_release_saved"), nil
-	}}, nil
+	return s.setIntSetting(ctx, raw, func(v int) bool { return v >= minIdleReleaseMinutes && v <= maxIdleReleaseMinutes },
+		"assistant-settings_tool.bad_idle_release_minutes", s.idleReleaseMinutes(ctx), true, "assistant-settings_tool.idle_release_unchanged", "assistant-settings_tool.change_idle_release_minutes", false,
+		func(v *Settings) **int { return &v.IdleReleaseMinutes }, "assistant-settings_tool.idle_release_saved")
 }
 
 func (s *Service) setNotes(ctx context.Context, v json.RawMessage) (*ownChange, error) {

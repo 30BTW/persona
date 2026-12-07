@@ -196,7 +196,8 @@ private fun AssistantSettingsDetails(
             dashboards = { scope.launch { controller.setDashboards(it) } },
             showDashboards = dashboardsShown(LocalHubFeatures.current, owner, LocalManagerRoster.current?.defaultManagerId),
             superviseOwn = { scope.launch { controller.setMainSupervisesOwnTasks(it) } },
-            orchestrationPolicy = { scope.launch { controller.setOrchestrationPolicy(it) } },
+            orchestrationPolicy = { scope.launch { controller.chooseOrchestrationPolicy(it) } },
+            openModelLedBundle = { scope.launch { controller.openModelLedBundle() } },
             autoSupervisionMode = { scope.launch { controller.setAutoSupervisionMode(it) } },
             standingMemory = { scope.launch { controller.setStandingMemoryBytes(it) } },
             closeEndedTerminals = { scope.launch { controller.setCloseEndedTerminals(it) } },
@@ -262,6 +263,15 @@ private fun AssistantSettingsDetails(
             confirm = stringResource(R.string.assistant_settings_move_confirm) to { scope.launch { controller.confirmMove() }; Unit },
             dismiss = stringResource(R.string.assistant_settings_cancel) to controller::cancelMove)
     }
+    if (state.modelLedBundle.preview != null) {
+        AssistantModelLedBundleSheet(
+            bundle = state.modelLedBundle,
+            onDismiss = controller::dismissModelLedBundle,
+            onApply = { settingKeys, directoryKeys ->
+                scope.launch { controller.applyModelLedBundle(settingKeys, directoryKeys) }
+            },
+        )
+    }
 }
 
 /**
@@ -318,6 +328,7 @@ private fun SettingsHome(
     showDashboards: Boolean = false,
     superviseOwn: (Boolean) -> Unit = {},
     orchestrationPolicy: (OrchestrationPolicy) -> Unit = {},
+    openModelLedBundle: () -> Unit = {},
     autoSupervisionMode: (AutoSupervisionMode) -> Unit = {},
     standingMemory: (StandingMemoryBytes) -> Unit = {},
     closeEndedTerminals: (Boolean) -> Unit = {},
@@ -524,6 +535,16 @@ private fun SettingsHome(
                 if (policy != null) {
                     superviseRows += {
                         AssistantOrchestrationPolicyRow(policy, ownerReady, orchestrationPolicy)
+                    }
+                    if (policy == OrchestrationPolicy.ModelLed) {
+                        superviseRows += {
+                            AssistantModelLedBundleRow(
+                                config = config,
+                                enabled = ownerReady,
+                                loading = state.modelLedBundle.loading,
+                                onOpen = openModelLedBundle,
+                            )
+                        }
                     }
                 }
                 if (supervisionMode != null) {

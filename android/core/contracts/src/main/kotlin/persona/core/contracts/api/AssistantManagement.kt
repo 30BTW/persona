@@ -25,6 +25,11 @@ interface AssistantManagement {
     // Where the assistant runs (Settings › Assistant). Defaults keep transports and fakes written before the page compiling.
     suspend fun config(): AssistantConfig = throw UnsupportedOperationException("Assistant settings unavailable")
     suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig = throw UnsupportedOperationException("Assistant settings unavailable")
+    /** `GET /api/v1/assistant/settings/model-led-bundle`: recommended companion settings & bound dirs; null on 404. */
+    suspend fun modelLedBundlePreview(): ModelLedBundlePreview? = null
+    /** `POST /api/v1/assistant/settings/model-led-bundle`: switches to model_led and applies selected companion settings/trust dirs. */
+    suspend fun applyModelLedBundle(request: ModelLedBundleApplyRequest): ModelLedBundleApplyResult =
+        throw UnsupportedOperationException("Model-led enablement bundle unavailable")
     /** The launchers a machine offers (GET /api/v1/machines/{id}/launchers). */
     suspend fun launchers(machineId: String): List<AgentLauncher> = throw UnsupportedOperationException("Assistant settings unavailable")
     /** Only launchers the hub accepts for a Persona conversation; New Agent keeps using [launchers]. */

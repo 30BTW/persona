@@ -217,4 +217,60 @@
     <string name="assistant_settings_orchestration_policy_guided">标准引导（默认）</string>
     <string name="assistant_settings_orchestration_policy_model_led">原则优先</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">助手未能确认任务编排方式设置，请重新加载后再试。</string>
+    <string name="assistant_settings_model_led_bundle_entry_title">推荐配套赋能包</string>
+    <plurals name="assistant_settings_model_led_bundle_entry_pending">
+        <item quantity="other">还有 %d 项待启用</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_entry_ready">查看推荐包</string>
+    <string name="assistant_settings_model_led_bundle_title_switch">开启「原则优先」模式</string>
+    <string name="assistant_settings_model_led_bundle_title_tune">「原则优先」推荐配套设置</string>
+    <string name="assistant_settings_model_led_bundle_intro_switch">可一次性应用以下配套推荐放权项和项目信任目录，也可取消任意单项，或仅切换编排模式。</string>
+    <string name="assistant_settings_model_led_bundle_intro_tune">勾选尚未启用的配套推荐设置或已绑定项目目录，一次应用生效。</string>
+    <string name="assistant_settings_model_led_bundle_section_settings">配套推荐设置</string>
+    <plurals name="assistant_settings_model_led_bundle_already_met">
+        <item quantity="other">已有 %d 项推荐设置达标，无需重复变更。</item>
+    </plurals>
+    <plurals name="assistant_settings_model_led_bundle_pinned">
+        <item quantity="other">有 %d 项设置已被服务端配置锁定，自动跳过。</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_all_settings_met">所有配套推荐设置均已开启。</string>
+    <string name="assistant_settings_model_led_bundle_setting_agent_card_supervision">督办接管 Agent 审批卡</string>
+    <string name="assistant_settings_model_led_bundle_setting_agent_card_supervision_hint">受督办任务下 Agent 弹出的审批与提问优先由督办者处理。</string>
+    <string name="assistant_settings_model_led_bundle_setting_task_lessons">自动沉淀任务经验</string>
+    <string name="assistant_settings_model_led_bundle_setting_task_lessons_hint">任务验收后自动总结经验教训，供后续同类任务复用。</string>
+    <string name="assistant_settings_model_led_bundle_setting_auto_supervision_mode">自动督办消息</string>
+    <string name="assistant_settings_model_led_bundle_setting_auto_supervision_mode_hint">持续接收任务进度与关键节点的自动督办通知。</string>
+    <string name="assistant_settings_model_led_bundle_setting_autopull_idle_directions">空闲方向自动拉取任务</string>
+    <string name="assistant_settings_model_led_bundle_setting_autopull_idle_directions_hint">方向空闲且有可无人值守的就绪待办时，自动静默唤醒方向主管推进。</string>
+    <string name="assistant_settings_model_led_bundle_setting_supervision_batch_minutes">督办消息合并间隔</string>
+    <string name="assistant_settings_model_led_bundle_setting_supervision_batch_minutes_hint">将例行督办动态按 15 分钟合并唤醒，降低打扰与消耗。</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_off">直接发给我</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_main_only">仅主对话任务</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_supervised">受督办任务</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_all">全部 Agent</string>
+    <string name="assistant_settings_model_led_bundle_value_on">开启</string>
+    <string name="assistant_settings_model_led_bundle_value_off">关闭</string>
+    <string name="assistant_settings_model_led_bundle_value_minutes">%d 分钟</string>
+    <string name="assistant_settings_model_led_bundle_value_immediate">即时（0 分钟）</string>
+    <string name="assistant_settings_model_led_bundle_value_change">%1$s → %2$s</string>
+    <string name="assistant_settings_model_led_bundle_section_dirs">已绑定项目目录（加入免确认启动信任）</string>
+    <string name="assistant_settings_model_led_bundle_dirs_empty">暂无需要新增信任的已绑定项目目录。</string>
+    <plurals name="assistant_settings_model_led_bundle_dirs_already_trusted">
+        <item quantity="other">已有 %d 个绑定目录在信任列表中，已自动过滤。</item>
+    </plurals>
+    <plurals name="assistant_settings_model_led_bundle_dirs_skipped_offline">
+        <item quantity="other">已跳过 %d 个离线或无法解析路径的目录。</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_dir_offline">离线</string>
+    <string name="assistant_settings_model_led_bundle_dir_meta_project">%1$s · %2$s</string>
+    <string name="assistant_settings_model_led_bundle_dir_meta_offline">%1$s · %2$s</string>
+    <string name="assistant_settings_model_led_bundle_mode_only">仅切换模式</string>
+    <plurals name="assistant_settings_model_led_bundle_enable_apply">
+        <item quantity="other">开启并应用（%d 项）</item>
+    </plurals>
+    <plurals name="assistant_settings_model_led_bundle_apply_selected">
+        <item quantity="other">应用已选（%d 项）</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_all_met_notice">「原则优先」模式与所有推荐配套设置及绑定目录均已就绪。</string>
+    <string name="assistant_settings_model_led_bundle_saved_notice">「原则优先」配套设置已生效。</string>
 </resources>

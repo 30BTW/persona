@@ -5,6 +5,8 @@ import persona.core.contracts.api.AssistantConfigUpdate
 import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.api.isAssistantConfigurationConflict
 import persona.core.contracts.api.AutoSupervisionMode
+import persona.core.contracts.api.ModelLedBundleApplyRequest
+import persona.core.contracts.api.ModelLedBundleSettingKey
 import persona.core.contracts.api.OrchestrationPolicy
 import persona.core.contracts.api.StandingMemoryBytes
 import kotlinx.coroutines.runBlocking
@@ -277,6 +279,73 @@ class AssistantConfigTest {
             server.enqueue(MockResponse().setBody("""{"manager":"work"}"""))
             assertNull(api.config().effectiveOrchestrationPolicy)
             server.takeRequest()
+            Unit
+        }
+    }
+
+    @Test fun modelLedBundlePreviewAndApplyRoundTripWithScopedManager(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
+
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
+            assertNull(api.modelLedBundlePreview())
+            val missingReq = server.takeRequest()
+            assertEquals("GET", missingReq.method)
+            assertEquals("/api/v1/assistant/settings/model-led-bundle", missingReq.requestUrl?.encodedPath)
+            assertEquals("work", missingReq.getHeader(ManagerHeader))
+
+            server.enqueue(
+                MockResponse().setBody(
+                    """{
+                      "manager":"work",
+                      "current_policy":"guided",
+                      "target_policy":"model_led",
+                      "policy_already_met":false,
+                      "settings":[
+                        {"key":"agent_card_supervision","current":"main_only","recommended":"supervised","value_kind":"enum","already_met":false,"default_checked":true}
+                      ],
+                      "directories":[
+                        {"key":"m1|/srv/app|edit","machine":"m1","machine_name":"Box","directory":"/srv/app","online":true,"default_checked":true}
+                      ],
+                      "already_trusted_count":1,
+                      "skipped_offline_count":0
+                    }""",
+                ),
+            )
+            val preview = api.modelLedBundlePreview()!!
+            assertEquals("work", preview.manager)
+            assertEquals(1, preview.pendingSettings.size)
+            assertEquals(1, preview.directories.size)
+            server.takeRequest()
+
+            server.enqueue(
+                MockResponse().setBody(
+                    """{
+                      "manager":"work",
+                      "orchestration_policy":"model_led",
+                      "agent_card_supervision":"supervised",
+                      "task_lessons":false,
+                      "auto_supervision_mode":"all",
+                      "autopull_idle_directions":false,
+                      "supervision_batch_minutes":0,
+                      "applied_settings":["agent_card_supervision"],
+                      "added_trust_keys":["m1|/srv/app|edit"]
+                    }""",
+                ),
+            )
+            val applied = api.applyModelLedBundle(
+                ModelLedBundleApplyRequest(
+                    settingKeys = listOf(ModelLedBundleSettingKey.AgentCardSupervision),
+                    directoryKeys = listOf("m1|/srv/app|edit"),
+                ),
+            )
+            val postReq = server.takeRequest()
+            assertEquals("POST", postReq.method)
+            assertEquals("/api/v1/assistant/settings/model-led-bundle", postReq.requestUrl?.encodedPath)
+            assertEquals("work", postReq.getHeader(ManagerHeader))
+            assertEquals("model_led", applied.orchestrationPolicy)
+            assertEquals("supervised", applied.agentCardSupervision)
+            assertEquals(listOf("m1|/srv/app|edit"), applied.addedTrustKeys)
             Unit
         }
     }

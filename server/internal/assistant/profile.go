@@ -1551,6 +1551,7 @@ func (s *Service) profileRoutes() {
 	s.handle("PUT /api/v1/assistant", s.putSettings)
 	s.handle(assistantwire.RoutePatchAssistantSettings, s.putSettings)
 	settings.CopyRoutes(s.handle, settingsHost{s, s})
+	settings.ModelLedBundleRoutes(s.handle, settingsHost{s, s})
 	s.approvalExplanationRoute()
 	// warm: the app opened the chat tab; get a process ready so the first message skips claude's startup, and say what
 	// the main conversation still needs.

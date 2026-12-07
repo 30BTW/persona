@@ -3,7 +3,7 @@
 // task dispatch & trust rules, agent follow-up, flat supervision & orchestration, session triage,
 // and consolidated session compaction & idle release — with uniform 13.5px dark L2 <Group title>
 // headings (1:1 right-rail TOC), zero orphan cards, and compact single-line row hints.
-import { Suspense, useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { moduleOn, useModuleStates } from "../../core/module-host";
 import { currentLanguage, t } from "../../i18n";
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
@@ -23,6 +23,16 @@ import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { Group, Row, settingsFieldClass, SettingsHint, settingsInputClass, Switch } from "../settings/SettingsParts";
 import { TaskTrust } from "../settings/TaskTrust";
 import { TriageSettings } from "../settings/TriageSettings";
+import {
+  fetchModelLedBundlePreview,
+  hasPendingBundleItems,
+  type ModelLedBundleApplyResult,
+  type ModelLedBundlePreview,
+} from "../../lib/model-led-bundle";
+import { captureTaskTrustScope, emitTaskTrust, taskTrustLedger } from "../../lib/task-trust";
+import { ModelLedBundleEntryRow } from "../settings/ModelLedBundleEntry";
+
+const ModelLedBundleDialog = lazyPage(() => import("../settings/ModelLedBundleDialog").then((m) => m.ModelLedBundleDialog));
 
 const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
 const WorkspaceNaming = lazyPage(() => import("../../ui/WorkspaceNaming").then((m) => m.WorkspaceNamingSettingsGroup));
@@ -58,6 +68,9 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile {
   supervision_triage?: boolean;
   delivery_gate?: string;
   orchestration_policy?: string;
+  task_lessons?: boolean;
+  autopull_idle_directions?: boolean;
+  supervision_batch_minutes?: number;
   claude_interactive?: boolean;
   cache_keepalive?: boolean;
   cache_keepalive_minutes?: number;
@@ -248,6 +261,78 @@ function AutomationPageInner({
     const confirmed = Object.fromEntries(fields.map((f) => [f, saved[f]]));
     setInfo((cur) => (cur ? { ...cur, ...confirmed } : cur));
     return saved;
+  };
+
+  const [bundlePreview, setBundlePreview] = useState<ModelLedBundlePreview | null>(null);
+  const [bundleOpen, setBundleOpen] = useState(false);
+  const [bundleLoading, setBundleLoading] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const chooseOrchestrationPolicy = async (policy: string) => {
+    if (busyField) return;
+    if (policy === "model_led" && info?.orchestration_policy !== "model_led") {
+      setBusyField("orchestration_policy");
+      try {
+        const preview = await fetchModelLedBundlePreview(manager);
+        if (!mountedRef.current) return;
+        if (preview && preview.manager === manager && hasPendingBundleItems(preview)) {
+          setBundlePreview(preview);
+          setBundleOpen(true);
+          return;
+        }
+      } catch (e) {
+        if (mountedRef.current) toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+        return;
+      } finally {
+        if (mountedRef.current) setBusyField(null);
+      }
+    }
+    await patchConfirmed(
+      "orchestration_policy",
+      { orchestration_policy: policy },
+      (r) => r.orchestration_policy === policy,
+      "settings-assistantsettings.orchestration_policy_unconfirmed",
+    );
+  };
+
+  const openModelLedBundle = async () => {
+    if (bundleLoading || busyField || readOnly) return;
+    setBundleLoading(true);
+    try {
+      const preview = await fetchModelLedBundlePreview(manager);
+      if (!mountedRef.current) return;
+      if (!preview || preview.manager !== manager || !hasPendingBundleItems(preview)) {
+        toast(t("settings-assistantsettings.model_led_bundle_all_met_toast"), "info");
+        return;
+      }
+      setBundlePreview(preview);
+      setBundleOpen(true);
+    } catch (e) {
+      if (mountedRef.current) toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      if (mountedRef.current) setBundleLoading(false);
+    }
+  };
+
+  const applyBundleResult = (result: ModelLedBundleApplyResult) => {
+    setInfo((cur) => (cur ? {
+      ...cur,
+      orchestration_policy: result.orchestration_policy,
+      agent_card_supervision: result.agent_card_supervision,
+      agent_cards_to_owner: result.agent_card_supervision === "off",
+      task_lessons: result.task_lessons,
+      auto_supervision_mode: result.auto_supervision_mode,
+      auto_supervision_messages: result.auto_supervision_mode !== "off",
+      autopull_idle_directions: result.autopull_idle_directions,
+      supervision_batch_minutes: result.supervision_batch_minutes,
+    } : cur));
+    if (result.added_trust_keys && result.added_trust_keys.length > 0) {
+      emitTaskTrust(taskTrustLedger(captureTaskTrustScope(manager)), true);
+    }
   };
 
   const onCount = tasks?.filter((tk) => tk.enabled).length ?? 0;
@@ -846,13 +931,7 @@ function AutomationPageInner({
                 disabled={readOnly || busyField === "orchestration_policy"}
                 className={settingsFieldClass}
                 onChange={(e) => {
-                  const policy = e.target.value;
-                  void patchConfirmed(
-                    "orchestration_policy",
-                    { orchestration_policy: policy },
-                    (r) => r.orchestration_policy === policy,
-                    "settings-assistantsettings.orchestration_policy_unconfirmed",
-                  );
+                  void chooseOrchestrationPolicy(e.target.value);
                 }}
               >
                 {!(ORCHESTRATION_POLICIES as readonly string[]).includes(info.orchestration_policy) && (
@@ -864,6 +943,12 @@ function AutomationPageInner({
               </select>
             </Row>
           )}
+          <ModelLedBundleEntryRow
+            info={info}
+            busy={bundleLoading}
+            disabled={readOnly || busyField !== null}
+            onOpen={() => void openModelLedBundle()}
+          />
           {typeof info.claude_interactive === "boolean" && (
             <Row
               anchor="claude-interactive"
@@ -951,6 +1036,18 @@ function AutomationPageInner({
           readOnly={readOnly}
           onSave={saveAutoCompact}
         />
+      )}
+
+      {bundleOpen && bundlePreview && (
+        <Suspense fallback={null}>
+          <ModelLedBundleDialog
+            open={bundleOpen}
+            manager={manager}
+            preview={bundlePreview}
+            onClose={() => setBundleOpen(false)}
+            onApplied={applyBundleResult}
+          />
+        </Suspense>
       )}
     </>
   );

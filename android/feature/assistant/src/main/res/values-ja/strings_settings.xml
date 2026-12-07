@@ -217,4 +217,60 @@
     <string name="assistant_settings_orchestration_policy_guided">ガイド付き（既定）</string>
     <string name="assistant_settings_orchestration_policy_model_led">原則ベース</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">タスク編成スタイルの設定を確認できませんでした。再読み込みして再試行してください。</string>
+    <string name="assistant_settings_model_led_bundle_entry_title">おすすめ設定パック</string>
+    <plurals name="assistant_settings_model_led_bundle_entry_pending">
+        <item quantity="other">未適用 %d 件</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_entry_ready">まとめて設定</string>
+    <string name="assistant_settings_model_led_bundle_title_switch">「原則ベース」モードを有効にする</string>
+    <string name="assistant_settings_model_led_bundle_title_tune">「原則ベース」のおすすめ設定</string>
+    <string name="assistant_settings_model_led_bundle_intro_switch">推奨される権限設定とプロジェクトの信頼フォルダをまとめて適用できます。不要な項目のチェックを外すか、モードのみ切り替えることもできます。</string>
+    <string name="assistant_settings_model_led_bundle_intro_tune">まだ有効になっていない推奨設定や紐付け済みプロジェクトフォルダを選んでまとめて適用できます。</string>
+    <string name="assistant_settings_model_led_bundle_section_settings">おすすめの連動設定</string>
+    <plurals name="assistant_settings_model_led_bundle_already_met">
+        <item quantity="other">%d 件の推奨設定はすでに適用済みのため省略しました。</item>
+    </plurals>
+    <plurals name="assistant_settings_model_led_bundle_pinned">
+        <item quantity="other">%d 件の設定は Hub 設定で固定されているためスキップしました。</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_all_settings_met">すべての推奨設定はすでに有効です。</string>
+    <string name="assistant_settings_model_led_bundle_setting_agent_card_supervision">Agent の承認カードを監督役に委任</string>
+    <string name="assistant_settings_model_led_bundle_setting_agent_card_supervision_hint">監督対象タスクの Agent カードを先に監督役へ回します。</string>
+    <string name="assistant_settings_model_led_bundle_setting_task_lessons">タスクの教訓を自動記録</string>
+    <string name="assistant_settings_model_led_bundle_setting_task_lessons_hint">完了したタスクから学びを抽出し、次の作業に活かします。</string>
+    <string name="assistant_settings_model_led_bundle_setting_auto_supervision_mode">自動監督メッセージ</string>
+    <string name="assistant_settings_model_led_bundle_setting_auto_supervision_mode_hint">すべての進捗と節目について監督役へ自動通知します。</string>
+    <string name="assistant_settings_model_led_bundle_setting_autopull_idle_directions">待機中の方向からタスクを自動取得</string>
+    <string name="assistant_settings_model_led_bundle_setting_autopull_idle_directions_hint">空きのある方向で自動実行可能な ToDo があるとき、担当リードを静かに起動します。</string>
+    <string name="assistant_settings_model_led_bundle_setting_supervision_batch_minutes">監督通知のまとめ間隔</string>
+    <string name="assistant_settings_model_led_bundle_setting_supervision_batch_minutes_hint">定例の監督更新を 15 分ごとにまとめて通知し、割り込みを抑えます。</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_off">直接自分に通知</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_main_only">メインチャットのみ</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_supervised">監督対象タスク</string>
+    <string name="assistant_settings_model_led_bundle_agent_card_all">すべての Agent</string>
+    <string name="assistant_settings_model_led_bundle_value_on">オン</string>
+    <string name="assistant_settings_model_led_bundle_value_off">オフ</string>
+    <string name="assistant_settings_model_led_bundle_value_minutes">%d 分</string>
+    <string name="assistant_settings_model_led_bundle_value_immediate">即時（0 分）</string>
+    <string name="assistant_settings_model_led_bundle_value_change">%1$s → %2$s</string>
+    <string name="assistant_settings_model_led_bundle_section_dirs">自動開始を許可する紐付けプロジェクトフォルダ</string>
+    <string name="assistant_settings_model_led_bundle_dirs_empty">新しく信頼追加が必要なプロジェクトフォルダはありません。</string>
+    <plurals name="assistant_settings_model_led_bundle_dirs_already_trusted">
+        <item quantity="other">%d 件の紐付けフォルダはすでに信頼済みのため除外しました。</item>
+    </plurals>
+    <plurals name="assistant_settings_model_led_bundle_dirs_skipped_offline">
+        <item quantity="other">オフラインまたはパスを解決できない %d 件のフォルダをスキップしました。</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_dir_offline">オフライン</string>
+    <string name="assistant_settings_model_led_bundle_dir_meta_project">%1$s · %2$s</string>
+    <string name="assistant_settings_model_led_bundle_dir_meta_offline">%1$s · %2$s</string>
+    <string name="assistant_settings_model_led_bundle_mode_only">モードのみ切替</string>
+    <plurals name="assistant_settings_model_led_bundle_enable_apply">
+        <item quantity="other">有効にして適用（%d 件）</item>
+    </plurals>
+    <plurals name="assistant_settings_model_led_bundle_apply_selected">
+        <item quantity="other">選択項目を適用（%d 件）</item>
+    </plurals>
+    <string name="assistant_settings_model_led_bundle_all_met_notice">「原則ベース」モードと推奨設定・信頼フォルダはすべて適用済みです。</string>
+    <string name="assistant_settings_model_led_bundle_saved_notice">「原則ベース」のおすすめ設定を適用しました。</string>
 </resources>

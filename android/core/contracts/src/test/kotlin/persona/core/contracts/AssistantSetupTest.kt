@@ -25,6 +25,9 @@ import persona.core.contracts.api.AssistantConfigUpdate
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.isAssistantConfigurationConflict
 import persona.core.contracts.api.AutoSupervisionMode
+import persona.core.contracts.api.ModelLedBundleApplyRequest
+import persona.core.contracts.api.ModelLedBundlePreview
+import persona.core.contracts.api.ModelLedBundleSettingKey
 import persona.core.contracts.api.OrchestrationPolicy
 import persona.core.contracts.api.ConversationTagFilters
 import persona.core.contracts.api.StandingMemoryBytes
@@ -255,6 +258,61 @@ class AssistantSetupTest {
 
         val emptyUpdate = JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject
         assertFalse("orchestration_policy" in emptyUpdate)
+    }
+
+    @Test fun modelLedBundleContractsRoundTripAndUnmetCounter() {
+        val cfg = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+            put("orchestration_policy", "model_led")
+            put("agent_card_supervision", "main_only")
+            put("task_lessons", false)
+            put("auto_supervision_mode", "all")
+            put("autopull_idle_directions", false)
+            put("supervision_batch_minutes", 0)
+        })
+        assertEquals(4, cfg.unmetModelLedCompanionCount)
+
+        val allMet = cfg.copy(
+            agentCardSupervision = "supervised",
+            taskLessons = true,
+            autopullIdleDirections = true,
+            supervisionBatchMinutes = 15,
+        )
+        assertEquals(0, allMet.unmetModelLedCompanionCount)
+
+        val preview = JsonCodec.decodeFromJsonElement<ModelLedBundlePreview>(
+            JsonCodec.parseToJsonElement(
+                """{
+                  "manager":"assistant",
+                  "current_policy":"guided",
+                  "target_policy":"model_led",
+                  "policy_already_met":false,
+                  "settings":[
+                    {"key":"agent_card_supervision","tool_key":"assistant.agent_card_supervision","current":"main_only","recommended":"supervised","value_kind":"enum","already_met":false,"default_checked":true},
+                    {"key":"auto_supervision_mode","tool_key":"assistant.auto_supervision_mode","current":"all","recommended":"all","value_kind":"enum","already_met":true,"default_checked":false},
+                    {"key":"future_key","tool_key":"assistant.future_key","current":"a","recommended":"b","value_kind":"enum","already_met":false,"default_checked":false}
+                  ],
+                  "directories":[
+                    {"key":"m1|/srv/app|edit","machine":"m1","machine_name":"Box","directory":"/srv/app","project":"App","online":true,"default_checked":true}
+                  ],
+                  "already_trusted_count":2,
+                  "skipped_offline_count":1
+                }""",
+            ),
+        )
+        assertEquals(2, preview.pendingSettings.size)
+        assertEquals(1, preview.alreadyMetSettingsCount)
+        assertEquals(ModelLedBundleSettingKey.Unknown("future_key"), preview.settings[2].key)
+        assertEquals(2, preview.alreadyTrustedCount)
+        assertEquals(1, preview.skippedOfflineCount)
+
+        val req = JsonCodec.encodeToJsonElement(
+            ModelLedBundleApplyRequest(
+                settingKeys = listOf(ModelLedBundleSettingKey.AgentCardSupervision, ModelLedBundleSettingKey.SupervisionBatchMinutes),
+                directoryKeys = listOf("m1|/srv/app|edit"),
+            ),
+        ).jsonObject
+        assertEquals(listOf("agent_card_supervision", "supervision_batch_minutes"), req.getValue("setting_keys").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("m1|/srv/app|edit"), req.getValue("directory_keys").jsonArray.map { it.jsonPrimitive.content })
     }
 
     @Test fun integrationsV2DistinguishesTrueFalseAndMissingOlderHub() {

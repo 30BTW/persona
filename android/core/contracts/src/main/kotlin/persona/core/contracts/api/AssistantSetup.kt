@@ -115,11 +115,18 @@ data class AssistantConfig(
      * off by default (or follows manager.json); null from a hub before it.
      */
     @SerialName("memory_dreaming") val memoryDreaming: Boolean? = null,
-    /**
-     * Task orchestration policy (`orchestration_policy` on `GET` / `PUT /api/v1/assistant`, #18766):
+    /** Task orchestration policy (`orchestration_policy` on `GET` / `PUT /api/v1/assistant`, #18766):
      * `guided` (default) or `model_led`; null from a hub before it.
      */
     @SerialName("orchestration_policy") val orchestrationPolicy: OrchestrationPolicy? = null,
+    /** Supervisor scope for ordinary Agents' cards (`agent_card_supervision` on `GET` / `PUT /api/v1/assistant`). */
+    @SerialName("agent_card_supervision") val agentCardSupervision: String? = null,
+    /** Automatic learning of task lessons from accepted tasks (`task_lessons` on `GET` / `PUT /api/v1/assistant`). */
+    @SerialName("task_lessons") val taskLessons: Boolean? = null,
+    /** Opt-in idle direction autopull under model_led (`autopull_idle_directions` on `GET` / `PUT /api/v1/assistant`). */
+    @SerialName("autopull_idle_directions") val autopullIdleDirections: Boolean? = null,
+    /** Routine supervision batching interval in minutes (`supervision_batch_minutes` on `GET` / `PUT /api/v1/assistant`). */
+    @SerialName("supervision_batch_minutes") val supervisionBatchMinutes: Int? = null,
     /**
      * Unified Integrations & Extensions (`integrations_v2` on `GET` / `PUT /api/v1/assistant`, #14802 / #17954):
      * modern hubs report `true` by default (or `false` when opted out); null from an older hub that omits it.
@@ -197,6 +204,19 @@ data class AssistantConfig(
     /** The task orchestration policy in effect, or null when absent/blank on an older hub (#18766). */
     val effectiveOrchestrationPolicy: OrchestrationPolicy?
         get() = orchestrationPolicy?.takeUnless { it.wire.isBlank() }
+
+    /** Number of model_led companion settings reported on GET /api/v1/assistant that are not yet at their recommended value. */
+    val unmetModelLedCompanionCount: Int
+        get() {
+            if (effectiveOrchestrationPolicy != OrchestrationPolicy.ModelLed) return 0
+            var count = 0
+            if (agentCardSupervision != null && agentCardSupervision != "supervised") count++
+            if (taskLessons == false) count++
+            if (effectiveSupervisionMode != null && effectiveSupervisionMode != AutoSupervisionMode.All) count++
+            if (autopullIdleDirections == false) count++
+            if (supervisionBatchMinutes != null && supervisionBatchMinutes != 15) count++
+            return count
+        }
 
     /** Whether unified Integrations & Extensions is active; safely degrades to false when omitted by an older hub. */
     val unifiedIntegrationsEnabled: Boolean get() = integrationsV2 == true
@@ -510,3 +530,101 @@ object StandingMemoryBytesSerializer : KSerializer<StandingMemoryBytes> {
     override fun deserialize(decoder: Decoder): StandingMemoryBytes = StandingMemoryBytes.fromBytes(decoder.decodeInt())
     override fun serialize(encoder: Encoder, value: StandingMemoryBytes) = encoder.encodeInt(value.bytes)
 }
+
+/** Companion setting key in the model_led enablement bundle (`GET`/`POST /api/v1/assistant/settings/model-led-bundle`). */
+@Serializable(with = ModelLedBundleSettingKeySerializer::class)
+sealed interface ModelLedBundleSettingKey {
+    val wire: String
+
+    data object AgentCardSupervision : ModelLedBundleSettingKey { override val wire: String = "agent_card_supervision" }
+    data object TaskLessons : ModelLedBundleSettingKey { override val wire: String = "task_lessons" }
+    data object AutoSupervisionMode : ModelLedBundleSettingKey { override val wire: String = "auto_supervision_mode" }
+    data object AutopullIdleDirections : ModelLedBundleSettingKey { override val wire: String = "autopull_idle_directions" }
+    data object SupervisionBatchMinutes : ModelLedBundleSettingKey { override val wire: String = "supervision_batch_minutes" }
+    data class Unknown(override val wire: String) : ModelLedBundleSettingKey
+
+    companion object {
+        fun fromWire(value: String): ModelLedBundleSettingKey = when (value) {
+            AgentCardSupervision.wire -> AgentCardSupervision
+            TaskLessons.wire -> TaskLessons
+            AutoSupervisionMode.wire -> AutoSupervisionMode
+            AutopullIdleDirections.wire -> AutopullIdleDirections
+            SupervisionBatchMinutes.wire -> SupervisionBatchMinutes
+            else -> Unknown(value)
+        }
+    }
+}
+
+object ModelLedBundleSettingKeySerializer : KSerializer<ModelLedBundleSettingKey> {
+    override val descriptor = PrimitiveSerialDescriptor("persona.core.contracts.api.ModelLedBundleSettingKey", PrimitiveKind.STRING)
+    override fun deserialize(decoder: Decoder): ModelLedBundleSettingKey = ModelLedBundleSettingKey.fromWire(decoder.decodeString())
+    override fun serialize(encoder: Encoder, value: ModelLedBundleSettingKey) = encoder.encodeString(value.wire)
+}
+
+@Serializable
+data class ModelLedBundleSettingItem(
+    val key: ModelLedBundleSettingKey,
+    @SerialName("tool_key") val toolKey: String = "",
+    val current: String = "",
+    val recommended: String = "",
+    @SerialName("value_kind") val valueKind: String = "",
+    @SerialName("already_met") val alreadyMet: Boolean = false,
+    val pinned: Boolean = false,
+    @SerialName("default_checked") val defaultChecked: Boolean = false,
+)
+
+@Serializable
+data class ModelLedBundleDirectoryItem(
+    val key: String,
+    val machine: String,
+    @SerialName("machine_name") val machineName: String = "",
+    val directory: String,
+    val project: String = "",
+    val online: Boolean = false,
+    @SerialName("default_checked") val defaultChecked: Boolean = false,
+)
+
+@Serializable
+data class ModelLedBundlePreview(
+    val manager: String = "",
+    @SerialName("current_policy") val currentPolicy: String = "",
+    @SerialName("target_policy") val targetPolicy: String = "model_led",
+    @SerialName("policy_already_met") val policyAlreadyMet: Boolean = false,
+    val settings: List<ModelLedBundleSettingItem> = emptyList(),
+    val directories: List<ModelLedBundleDirectoryItem> = emptyList(),
+    @SerialName("already_trusted_count") val alreadyTrustedCount: Int = 0,
+    @SerialName("skipped_offline_count") val skippedOfflineCount: Int = 0,
+) {
+    val pendingSettings: List<ModelLedBundleSettingItem>
+        get() = settings.filter { !it.alreadyMet && !it.pinned }
+
+    val alreadyMetSettingsCount: Int
+        get() = settings.count { it.alreadyMet }
+
+    val pinnedSettingsCount: Int
+        get() = settings.count { it.pinned && !it.alreadyMet }
+
+    val hasPendingItems: Boolean
+        get() = pendingSettings.isNotEmpty() || directories.isNotEmpty()
+}
+
+@Serializable
+data class ModelLedBundleApplyRequest(
+    @SerialName("setting_keys") val settingKeys: List<ModelLedBundleSettingKey> = emptyList(),
+    @SerialName("directory_keys") val directoryKeys: List<String> = emptyList(),
+)
+
+@Serializable
+data class ModelLedBundleApplyResult(
+    val manager: String = "",
+    @SerialName("orchestration_policy") val orchestrationPolicy: String = "",
+    @SerialName("agent_card_supervision") val agentCardSupervision: String = "",
+    @SerialName("task_lessons") val taskLessons: Boolean = false,
+    @SerialName("auto_supervision_mode") val autoSupervisionMode: String = "",
+    @SerialName("autopull_idle_directions") val autopullIdleDirections: Boolean = false,
+    @SerialName("supervision_batch_minutes") val supervisionBatchMinutes: Int = 0,
+    @SerialName("applied_settings") val appliedSettings: List<ModelLedBundleSettingKey> = emptyList(),
+    @SerialName("skipped_settings") val skippedSettings: List<ModelLedBundleSettingKey> = emptyList(),
+    @SerialName("added_trust_keys") val addedTrustKeys: List<String> = emptyList(),
+    @SerialName("skipped_trust_keys") val skippedTrustKeys: List<String> = emptyList(),
+)

@@ -162,8 +162,19 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "guided (the default) keeps step-by-step workflow instructions and strict ceremony checks. " +
 				"model_led keeps all safety, ownership, delivery-gate, and anti-runaway guardrails while replacing " +
 				"tactical workflow scripts with concise principles, softening non-safety ceremony refusals into advisories, " +
-				"and surfacing unstarted backlog after task closeout. Switch back to guided to restore the default",
+				"and surfacing unstarted backlog after task closeout. When switching to model_led, read assistant.model_led_bundle " +
+				"to preview recommended companion settings and bound project directories for tasks.trust, then submit the owner's " +
+				"chosen subset in one atomic changes batch card. Switch back to guided to restore the default",
 			Value: "guided or model_led",
+		},
+		ModelLedBundleKey: {
+			Title: "Model-led recommended enablement bundle",
+			About: "read-only preview of recommended companion settings (agent_card_supervision=supervised, task_lessons=true, " +
+				"auto_supervision_mode=all, autopull_idle_directions=true, supervision_batch_minutes=15) and unbound project " +
+				"directories for tasks.trust when switching to or tuning assistant.orchestration_policy=model_led. Already-met " +
+				"settings and already-trusted directories are automatically skipped. Submit selected changes via persona_settings " +
+				"changes (action=\"batch\") so the owner confirms them on one atomic approval card",
+			Value: "read-only (action=\"get\")",
 		},
 		"assistant.max_rework_rounds": {
 			Title: "Maximum rework rounds",
@@ -723,4 +734,86 @@ func DirectionAutoReviewPolicyID(key string) (string, bool) {
 	}
 	id := strings.TrimSuffix(strings.TrimPrefix(key, directionPromptSettingPrefix), directionAutoReviewPolicySettingSuffix)
 	return id, id != ""
+}
+
+// CardTitleKeys maps static persona_settings keys to assistant-settings_tool i18n title keys.
+var CardTitleKeys = map[string]string{
+	"modules":                                       "title_modules",
+	"assistant.standing_authorizations":             "title_standing_authorizations",
+	"assistant.notes":                               "title_notes",
+	"assistant.main_tasks_quiet":                    "title_main_tasks_quiet",
+	"assistant.supervised_tasks_quiet_unread":       "title_supervised_tasks_quiet_unread",
+	"assistant.idle_auto_compact":                   "title_idle_auto_compact",
+	"assistant.idle_auto_compact_minutes":           "title_idle_auto_compact_minutes",
+	"assistant.idle_auto_compact_tokens":            "title_idle_auto_compact_tokens",
+	"assistant.main_auto_compact_tokens":            "title_main_auto_compact_tokens",
+	"assistant.agy_idle_auto_compact":               "title_agy_idle_auto_compact",
+	"assistant.agy_idle_auto_compact_minutes":       "title_agy_idle_auto_compact_minutes",
+	"assistant.agy_idle_auto_compact_tokens":        "title_agy_idle_auto_compact_tokens",
+	"assistant.idle_release_minutes":                "title_idle_release_minutes",
+	"assistant.readonly_mode":                       "title_readonly_mode",
+	"assistant.orchestration_policy":                "title_orchestration_policy",
+	"assistant.leader_acceptance_prompt":            "title_leader_acceptance_prompt",
+	"assistant.auto_review_focus_prompt":            "title_auto_review_focus_prompt",
+	"assistant.max_rework_rounds":                   "title_max_rework_rounds",
+	"assistant.autopull_idle_directions":            "title_autopull_idle_directions",
+	"assistant.autopull_replenish_idle_directions":  "title_autopull_replenish_idle_directions",
+	"assistant.task_workspace_preference":           "title_task_workspace_preference",
+	modapi.OwnerWordsTriageEnabledKey:               "owner_words_triage_title",
+	"assistant.start_requested_tasks":               "title_start_requested_tasks",
+	"assistant.launcher":                            "title_launcher",
+	"assistant.limit_fallbacks":                     "title_limit_fallbacks",
+	"assistant.rulebooks":                           "title_rulebooks",
+	"assistant.factbooks":                           "title_factbooks",
+	"assistant.machine_fallbacks":                   "title_machine_fallbacks",
+	"assistant.machine_fallback_minutes":            "title_machine_fallback_minutes",
+	"assistant.recording_days":                      "title_recording_days",
+	"assistant.recording_audio_days":                "title_recording_audio_days",
+	"assistant.recording_text_days":                 "title_recording_text_days",
+	"assistant.delivery_gate":                       "title_delivery_gate",
+	"assistant.done_needs_delivery":                 "title_done_needs_delivery",
+	"assistant.review_sample_percent":               "title_review_sample_percent",
+	"assistant.leaders":                             "title_leaders",
+	"assistant.briefing_waits":                      "title_briefing_waits",
+	"assistant.background_supervisor_keeps_context": "title_background_supervisor_keeps_context",
+	"assistant.main_handoff_skips_background":       "title_main_handoff_skips_background",
+	"assistant.chat_reply_relay":                    "title_chat_reply_relay",
+	"assistant.chat_reply_relay_muted_chats":        "title_chat_reply_relay_muted_chats",
+	"assistant.interject_background":                "title_interject_background",
+	"assistant.claude_interactive":                  "title_claude_interactive",
+	"assistant.agent_tasks":                         "title_agent_tasks",
+	"assistant.task_lessons":                        "title_task_lessons",
+	"assistant.memory_dreaming":                     "title_memory_dreaming",
+	"assistant.close_ended_terminals":               "title_close_ended_terminals",
+	"assistant.agent_card_supervision":              "title_agent_card_supervision",
+	"assistant.agent_cards_to_owner":                "title_agent_cards_to_owner",
+	"assistant.inbox_signals":                       "title_inbox_signals",
+	"assistant.auto_supervision_messages":           "title_auto_supervision_messages",
+	"assistant.auto_supervision_mode":               "title_auto_supervision_mode",
+	"inbox.todo_forward.enabled":                    "title_inbox_todo_forward",
+	"assistant.pr_events_route_to_agent":            "title_pr_events_route_to_agent",
+	"assistant.main_supervises_own_tasks":           "title_main_supervises_own_tasks",
+	"assistant.supervision_batch_minutes":           "title_supervision_batch_minutes",
+	"assistant.question_timeout_minutes":            "title_question_timeout_minutes",
+	"model_profiles.bindings":                       "title_model_bindings",
+	"model_profiles.tiers":                          "title_model_tiers",
+	"assistant.supervision_triage":                  "title_supervision_triage",
+	"assistant.prompt_context_dedup":                "title_prompt_context_dedup",
+	"assistant.approval_plain_explain":              "title_approval_plain_explain",
+	PromptWorkerSlimKey:                             "title_prompt_worker_slim",
+	"assistant.load_all_tools":                      "title_load_all_tools",
+	"assistant.tool_folding":                        "title_tool_folding",
+	"assistant.tool_folding_sensitive":              "title_tool_folding_sensitive",
+	"assistant.meeting_transcription_default":       "title_meeting_transcription_default",
+	"assistant.meeting_attendance_default":          "title_meeting_attendance_default",
+	"assistant.minutes_days":                        "title_minutes_days",
+	"assistant.kb_topics":                           "title_kb_topics",
+	"assistant.main_background_folded":              "title_main_background_folded",
+	"assistant.fold_routine_relay_replies":          "title_fold_routine_relay_replies",
+	"assistant.main_compact_window":                 "title_main_compact_window",
+	"assistant.memory_extension_standing_bytes":     "title_memory_extension_standing_bytes",
+	"assistant.recent_task_chats":                   "title_recent_task_chats",
+	"assistant.admission":                           "title_admission",
+	"tasks.trust":                                   "title_task_trust",
+	"assistant.dashboards":                          "title_dashboards",
 }

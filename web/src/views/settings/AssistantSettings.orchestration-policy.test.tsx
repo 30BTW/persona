@@ -61,6 +61,7 @@ beforeEach(async () => {
       }
       return json({ manager, ...(policies[manager] !== undefined ? { orchestration_policy: policies[manager] } : {}) });
     }
+    if (path.endsWith("/model-led-bundle")) return json({}, 404);
     if (path.endsWith("/tasks")) return json({ tasks: [] });
     if (path.endsWith("/memory")) return json({ files: [] });
     throw new Error(`Unexpected path: ${path}`);
