@@ -1021,6 +1021,12 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
         if (activeNow != null && activeNow in retired) ctx.openMain()
         sharedSidebar?.retired = emptySet()
     }
+    LaunchedEffect(ctx.active, snapshot.conversations, ctx.history.deleted) {
+        val activeNow = ctx.active
+        if (activeNow != null && (activeNow in ctx.history.deleted || snapshot.conversations.any { it.key == activeNow && it.deleted })) {
+            ctx.openMain()
+        }
+    }
     LaunchedEffect(snapshot.mainSession, snapshot.conversations, managerChoice) {
         if (!inputs.demo && !view.openedMain.value && inputs.requestedSession == null && ctx.mainMessages.isEmpty()) {
             snapshot.mainSession?.let(ctx::openConversation)
@@ -1085,7 +1091,8 @@ private fun AssistantSidebarPane(ctx: AssistantPageContext) {
     val pageManagement = ctx.pageManagement
     val history = ctx.history
     val prep = ctx.conversationPreparation
-    val openKeys = AssistantOpenKeys(snapshot.conversations)
+    val deleteSupported = pageManagement != null && !inputs.demo && ConversationDeleteFeature in LocalHubFeatures.current
+    val openKeys = AssistantOpenKeys(snapshot.conversations, history.deleted)
     AssistantDrawer(
         view.query.value, { view.query.value = it }, prep.groups, ctx.active, snapshot.mainSession != null,
         onEnd = if (pageManagement != null) ({ flags.ending.value = it }) else null,
@@ -1108,6 +1115,8 @@ private fun AssistantSidebarPane(ctx: AssistantPageContext) {
         onInbox = { view.drawerOpen.value = false; inputs.onOpenInbox?.invoke() ?: inputs.navigator.navigate(InboxRoute) },
         onCopy = { ctx.copyId(it.key) },
         onArchive = if (pageManagement != null && !inputs.demo) ({ ctx.requestArchive(it) }) else null,
+        onDelete = if (deleteSupported) ({ history.requestDelete(it) }) else null,
+        canDelete = { session -> conversationDeleteAllowed(session, deleteSupported, snapshot.mainSession, snapshot.backgroundSupervisor) },
         onLeader = if (pageManagement != null && !inputs.demo) ({ session -> flags.leaderConfirm.value = session }) else null,
         onRename = if (pageManagement != null && !inputs.demo) ({ history.renaming = it }) else null,
         onEditTags = if (pageManagement != null && !inputs.demo) ({ history.editingTags = it }) else null,
@@ -1146,6 +1155,11 @@ private fun AssistantSidebarPane(ctx: AssistantPageContext) {
     ConversationHistoryDialogs(
         history, snapshot.conversations, ctx.scope,
         customizedTagFilters = snapshot.conversationTagFilters.customized,
+        mainSession = snapshot.mainSession,
+        builtInSupervisor = snapshot.backgroundSupervisor,
+        deleteSupported = deleteSupported,
+        onDeleted = { key -> if (ctx.active == key) ctx.openMain() },
+        showDeleteDialog = false,
         onOpen = { ctx.openFromList(it); ctx.scope.launch { view.drawerOpen.value = false } },
         notice = { message -> assistantHistoryNotice(message, ctx.feedback, ctx.toast) },
         failure = { ctx.historyFailed(it) },
@@ -1594,7 +1608,12 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext) {
         inputs.connection ?: persona.core.contracts.api.ConnectionState.Online,
         { inputs.navigator.navigate(persona.core.navigation.ConnectionSettingsRoute) },
     )
+    val deleteSupported = pageManagement != null && !inputs.demo && ConversationDeleteFeature in LocalHubFeatures.current
     if (flags.menu.value) {
+        val shown = ctx.active?.let { key -> ctx.snapshot.conversations.firstOrNull { it.key == key } }
+        val canDeleteActive = shown != null && conversationDeleteAllowed(
+            shown, deleteSupported, ctx.snapshot.mainSession, ctx.snapshot.backgroundSupervisor,
+        )
         AssistantTitleMenu(
             ctx.assistantName, inputs.hubGroup, ctx.active, ctx.onMain, ctx.snapshot,
             view.assistantMachine.value, inputs.machines, view.menuConfig.value,
@@ -1611,6 +1630,8 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext) {
             onClear = { ctx.clearMain() },
             onNotice = { ctx.say(it) },
             onConnectionDetails = openConnectionDetails,
+            canDelete = canDeleteActive,
+            onDelete = if (deleteSupported) ctx.history::requestDelete else null,
         )
     }
     AssistantPageDialogs(
@@ -1691,6 +1712,16 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext) {
             },
         )
     }
+    ConversationDeleteDialogHost(
+        history = ctx.history,
+        conversations = ctx.snapshot.conversations,
+        scope = ctx.scope,
+        mainSession = ctx.snapshot.mainSession,
+        builtInSupervisor = ctx.snapshot.backgroundSupervisor,
+        deleteSupported = deleteSupported,
+        onDeleted = { key -> if (ctx.active == key) ctx.openMain() },
+        notice = { message -> assistantHistoryNotice(message, ctx.feedback, ctx.toast) },
+    )
 }
 
 @Composable
@@ -1702,7 +1733,8 @@ private fun AssistantSpacesApi(management: AssistantManagement?, hubId: String?)
     remember(management, hubId) { management?.forManager(null) }
 
 @Composable
-private fun AssistantOpenKeys(conversations: List<Session>) = remember(conversations) { openKeys(conversations) }
+private fun AssistantOpenKeys(conversations: List<Session>, deleted: Set<SessionKey> = emptySet()) =
+    remember(conversations, deleted) { openKeys(conversations.filterNot { it.deleted || it.key in deleted }) }
 
 @Composable
 private fun AssistantActiveState(active: SessionKey?) = rememberUpdatedState(active)
@@ -1978,6 +2010,10 @@ internal fun AssistantDrawer(
     onHealth: (() -> Unit)? = null,
     onCopy: (Session) -> Unit = {},
     onArchive: ((Session) -> Unit)? = null,
+    /** Permanently deletes a non-main chat (feature `assistant_conversation_delete`); null hides Delete. */
+    onDelete: ((Session) -> Unit)? = null,
+    /** Eligibility guard applied per row before offering [onDelete]. */
+    canDelete: (Session) -> Boolean = { true },
     /** Makes a chat a leader (常驻) or ends it, on the hub (#4331); null: the menu offers neither. */
     onLeader: ((Session) -> Unit)? = null,
     /** Rename… on a chat's menu (not the main one's); null: no Rename. */
@@ -2219,6 +2255,7 @@ internal fun AssistantDrawer(
                             position = position,
                             onOpen = open, onEnd = onEnd?.let { action -> { action(session) } },
                             onCopy = { onCopy(session) }, onArchive = onArchive?.let { action -> { action(session) } },
+                            onDelete = onDelete?.takeIf { canDelete(session) }?.let { action -> { action(session) } },
                             onRename = onRename?.let { action -> { action(session) } },
                             onDiagnostics = onDiagnostics?.let { action -> { action(session) } },
                             leader = true, onLeader = onLeader?.let { action -> { action(session) } },
@@ -2268,6 +2305,8 @@ internal fun AssistantDrawer(
                         onEnd = onEnd?.let { action -> { action(row.session) } },
                         onCopy = { onCopy(row.session) },
                         onArchive = onArchive?.let { action -> { action(row.session) } },
+                        onDelete = onDelete?.takeIf { row.session.sessionId != groups.background && canDelete(row.session) }
+                            ?.let { action -> { action(row.session) } },
                         onRename = onRename?.let { action -> { action(row.session) } },
                         onEditTags = if (row.session.sessionId == groups.background) null
                             else onEditTags?.let { action -> { action(row.session) } },
@@ -2316,6 +2355,7 @@ internal fun AssistantDrawer(
                         position = position,
                         onOpen = open, onEnd = onEnd?.let { action -> { action(session) } },
                         onCopy = { onCopy(session) }, onArchive = onArchive?.let { action -> { action(session) } },
+                        onDelete = onDelete?.takeIf { canDelete(session) }?.let { action -> { action(session) } },
                         onRename = onRename?.let { action -> { action(session) } },
                         onDiagnostics = onDiagnostics?.let { action -> { action(session) } },
                         leader = true, onLeader = onLeader?.let { action -> { action(session) } },
@@ -2341,6 +2381,7 @@ internal fun AssistantDrawer(
                     position = GroupPosition.of(index, groups.recent.size),
                     onOpen = { onOpen(session.key) }, onEnd = onEnd?.takeUnless { builtIn }?.let { action -> { action(session) } },
                     onCopy = { onCopy(session) }, onArchive = onArchive?.takeUnless { builtIn }?.let { action -> { action(session) } },
+                    onDelete = onDelete?.takeIf { !builtIn && canDelete(session) }?.let { action -> { action(session) } },
                     onRename = onRename?.takeUnless { builtIn }?.let { action -> { action(session) } },
                     onEditTags = onEditTags?.takeUnless { builtIn }?.let { action -> { action(session) } },
                     onDiagnostics = onDiagnostics?.let { action -> { action(session) } },
@@ -2367,6 +2408,7 @@ internal fun AssistantDrawer(
                     position = GroupPosition.of(index, groups.others.size),
                     onOpen = { onOpen(session.key) }, onEnd = onEnd?.takeUnless { builtIn }?.let { action -> { action(session) } },
                     onCopy = { onCopy(session) }, onArchive = onArchive?.takeUnless { builtIn }?.let { action -> { action(session) } },
+                    onDelete = onDelete?.takeIf { !builtIn && canDelete(session) }?.let { action -> { action(session) } },
                     onRename = onRename?.takeUnless { builtIn }?.let { action -> { action(session) } },
                     onEditTags = onEditTags?.takeUnless { builtIn }?.let { action -> { action(session) } },
                     onDiagnostics = onDiagnostics?.let { action -> { action(session) } },
@@ -2527,6 +2569,7 @@ internal fun ConversationRow(
     session: Session, selected: Boolean, onOpen: (() -> Unit)?, onEnd: (() -> Unit)?,
     modifier: Modifier = Modifier, position: GroupPosition = GroupPosition.Single,
     leader: Boolean = false, onLeader: (() -> Unit)? = null, onCopy: () -> Unit = {}, onArchive: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onArrange: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null, onEditTags: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null,
     counts: String? = null, named: String? = null, origin: String? = session.origin,
@@ -2643,7 +2686,7 @@ internal fun ConversationRow(
         title = title, onDismiss = { menu = false },
         actions = conversationActions(androidx.compose.ui.platform.LocalResources.current, leader, session.isLive, onLeader, onCopy, onEnd,
             onArchive, onRename = onRename, onEditTags = onEditTags, onDiagnostics = onDiagnostics, onArrange = onArrange,
-            glass = PersonaTheme.style == AppStyle.Glass),
+            onDelete = onDelete, glass = PersonaTheme.style == AppStyle.Glass),
         // The long press's preview (iOS's context menu): what it last said (the row shows only the title) and when.
         preview = session.lastText?.let { persona.core.domain.plainMarkdown(it) }?.takeIf { it.isNotBlank() },
         previewCaption = historyTime(session.updated, resources),
@@ -2700,7 +2743,7 @@ internal fun conversationActions(
     resources: android.content.res.Resources, leader: Boolean, live: Boolean, onLeader: (() -> Unit)?, onCopy: () -> Unit,
     onEnd: (() -> Unit)?, onArchive: (() -> Unit)? = null, onRename: (() -> Unit)? = null,
     onEditTags: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null, glass: Boolean = false,
-    onArrange: (() -> Unit)? = null,
+    onArrange: (() -> Unit)? = null, onDelete: (() -> Unit)? = null,
 ): List<JAction> =
     buildList {
         onLeader?.let { add(JAction(resources.getString(if (leader) R.string.assistant_end_leader else R.string.assistant_make_leader), PersonaIcons.pin, onClick = it)) }
@@ -2710,8 +2753,12 @@ internal fun conversationActions(
         onArchive?.let { add(JAction(resources.getString(R.string.assistant_archive), PersonaIcons.archive, onClick = it)) }
         add(JAction(resources.getString(R.string.assistant_copy_session_id), if (glass) PersonaIcons.id else PhIcons.Copy, onClick = onCopy))
         onDiagnostics?.let { add(JAction(resources.getString(R.string.assistant_copy_diagnostics), PersonaIcons.diagnostics, onClick = it)) }
+        onDelete?.let {
+            add(JAction(resources.getString(R.string.assistant_delete_menu), PersonaIcons.delete,
+                destructive = true, separatorBefore = true, onClick = it))
+        }
         if (onEnd != null && live) add(JAction(resources.getString(R.string.assistant_end_menu), if (glass) PersonaIcons.end else PhIcons.Stop,
-            destructive = true, separatorBefore = true, onClick = onEnd))
+            destructive = true, separatorBefore = onDelete == null, onClick = onEnd))
     }
 
 /**

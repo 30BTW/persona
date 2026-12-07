@@ -104,6 +104,7 @@ class RealAssistantRepository(
     private fun decode(data: JsonObject, request: Request): AssistantSnapshot {
         val main = data.string("main")
         val conversations = data.array("conversations").map { JsonCodec.decodeFromJsonElement<Session>(it) }
+            .filterNot { it.deleted }
         (conversations.map { it.sessionId } + main).filter { it.isNotEmpty() }
             .forEach { noteConversation(it, request) }
         return AssistantSnapshot(
@@ -295,15 +296,18 @@ class RealAssistantRepository(
                     if (restoredScope != request.key || base.managerId != request.owner) return@withLock null
                     // A space's chat (health or a domain space, docs/assistant/health.md): never on the assistant's own list.
                     val owned = updates.filter { choice.owns(it.manager) && !it.isSpace }
-                    val byKey = owned.associateBy { it.key }
+                    val deletedKeys = owned.filter { it.deleted }.mapTo(HashSet()) { it.key }
+                    val activeOwned = owned.filterNot { it.deleted }
+                    val byKey = activeOwned.associateBy { it.key }
                     val fences = pendingArchives[request.key]
+                    deletedKeys.forEach { fences?.remove(it) }
                     updateSessionsArchiveConvergence(fences, byKey)
                     val before = base
                     val pendingOptimistic = sessions.optimisticUndelivered.value
                     // A summary row (paged lists) leaves the launcher, the permission mode, the compaction and the
                     // other chat details out: they stay as the conversation had them (#5055); its model_pick is its own.
                     var staleTransientDetail = false
-                    val appended = owned.mapNotNull { candidate ->
+                    val appended = activeOwned.mapNotNull { candidate ->
                         if (candidate.assistant != true) return@mapNotNull null
                         val fence = fences?.get(candidate.key)
                         when {
@@ -312,7 +316,9 @@ class RealAssistantRepository(
                             else -> candidate
                         }
                     }
-                    val next = before.copy(conversations = (before.conversations.map { prior ->
+                    val next = before.copy(conversations = (before.conversations
+                        .filterNot { it.deleted || it.key in deletedKeys }
+                        .map { prior ->
                         val incoming = byKey[prior.key]
                         val rawMerged = incoming?.keepingDetails(prior) ?: prior
                         val fence = fences?.get(prior.key)
@@ -377,6 +383,15 @@ class RealAssistantRepository(
             }
             val before = base
             val index = before.conversations.indexOfFirst { it.key == row.key }
+            if (row.deleted) {
+                pendingArchives[request.key]?.remove(row.key)
+                pruneConvergedArchives(request.key)
+                if (index < 0) return
+                val next = before.copy(conversations = before.conversations.filterNot { it.key == row.key })
+                cached[request.key] = next
+                publish(next)
+                return
+            }
             if (index < 0 && (row.assistant != true || fence?.archived == true)) {
                 pruneConvergedArchives(request.key)
                 return
@@ -872,7 +887,9 @@ internal fun mainSessionOf(data: JsonObject): SessionKey? {
  */
 internal fun spaceConversationsOf(data: JsonObject, space: String): List<Session> {
     val machine = data.string("machine_id")
-    return data.array("conversations").map { JsonCodec.decodeFromJsonElement<Session>(it) }.map {
+    return data.array("conversations").map { JsonCodec.decodeFromJsonElement<Session>(it) }
+        .filterNot { it.deleted }
+        .map {
         it.copy(space = it.space ?: space, machineId = it.machineId.ifEmpty { machine })
     }
 }
