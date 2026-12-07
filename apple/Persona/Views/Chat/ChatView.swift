@@ -1423,8 +1423,12 @@ struct ChatView: View {
             guard TodosLogic.isOnTodosHub(sessionGroup: group, hubGroup: model.hub?.group) else { return false }
             #if os(iOS)
             if model.returnToStartIfHidden(.todos) { return true }
-            #endif
             Haptics.tap()
+            // To-dos split (#24893): on its own side of the To-dos place
+            if TodosSplit.openTodo(id, model: model) { return true }
+            #else
+            Haptics.tap()
+            #endif
             linkedTodo = TodoDetailRoute(id: id)
             return true
         case .agent(let machine, let session, let at):

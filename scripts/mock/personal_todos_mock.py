@@ -80,10 +80,26 @@ def register(d):
         state.update(items=_items(), enabled=MODE != "off", up=MODE not in ("off", "restart"), at=None)
         flag_managers()
 
+    def ledger():
+        """The items in the hub's one to-do ledger too (`GET /api/v1/todos`), as personal ones (`item_type`), as the real
+        manager keeps them: what the apps read to tell a personal to-do from a task (#24893)."""
+        todos = d.hub.TODOS
+        known = {t.get("id") for t in todos}
+        for item in state["items"]:
+            if item["id"] in known or item.get("schedule_only"):
+                continue
+            row = {"id": item["id"], "title": item["title"], "created_at": item["created_at"],
+                   "updated_at": item["updated_at"], "item_type": "personal", "agents": [], "spaces": []}
+            for key in ("due_at", "due_date", "done_at", "priority", "remind_at"):
+                if item.get(key):
+                    row[key] = item[key]
+            todos.append(row)
+
     d.feature("modules")
     d.feature("module.personal-todos", when=up)
     flag_managers()
-    d.on_reset(reset)
+    ledger()
+    d.on_reset(lambda: (reset(), ledger()))
 
     def modules_view():
         loaded = ["personal-todos"] if up() else []
