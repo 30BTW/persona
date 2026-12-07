@@ -44,8 +44,8 @@ FAKE_GOFMT = ('#!/bin/sh\nprintf "%s|%s\\n" "${PERSONA_HEAVY_SLOT_HELD:-}" "$*" 
 # The package lists of check-fast's two repo-wide guard calls: whole packages, and the named guard and contract tests
 # (-run) of packages whose other tests are slow or need Postgres (#12842).
 GUARD_PACKAGES = "./internal/lazyre ./internal/archguard ./internal/tzguard ./plugins ./internal/i18n ./internal/prompts"
-GUARD_RUN_PACKAGES = ("./internal/hub ./internal/assistant ./internal/update ./cmd/persona-hub ./cmd/persona-manager "
-                      "./cmd/persona-node")
+GUARD_RUN_PACKAGES = ("./internal/hub ./internal/assistant ./internal/assistant/models ./internal/update "
+                      "./cmd/persona-hub ./cmd/persona-manager ./cmd/persona-node")
 
 
 @unittest.skipUnless(shutil.which("timeout") or shutil.which("gtimeout"), "check-fast.sh needs GNU timeout")
@@ -577,10 +577,12 @@ class CheckFastServerInputsTests(unittest.TestCase):
                                  self.assistant_packages(packages), out)
                 self.assertIn("PASS     server go build ./internal/assistant", out)
                 self.assertIn("server|build ./internal/assistant", self.go_calls())
-                # The root package's guard tests are root package tests: the guard job leaves the package out.
+                # The root package's guard tests are root package tests: the guard job leaves the package out (and
+                # keeps the component packages that have guard tests, internal/assistant/models).
                 self.assertEqual(1, len(self.guard_run_call()), out)
                 self.assertTrue(self.guard_run_call()[0].endswith(
-                    " ./internal/hub ./internal/update ./cmd/persona-hub ./cmd/persona-manager ./cmd/persona-node"), out)
+                    " ./internal/hub ./internal/assistant/models ./internal/update ./cmd/persona-hub"
+                    " ./cmd/persona-manager ./cmd/persona-node"), out)
                 self.assertIn(self.ASSISTANT_INFO_COMPONENTS + " (internal/assistant/launch)", out)
                 self.assertIn("left to the PR gate (scripts/ci/affected.sh) and CI on main", out)
 
