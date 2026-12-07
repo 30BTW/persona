@@ -281,12 +281,10 @@ class ChatBottomChromeCompactTest {
             settle()
             rule.onNode(hasSetTextAction()).performClick()
             settle()
-            // Expand Glass queue so we inspect both folded and expanded states.
-            if (s == AppStyle.Glass) {
-                saveShot("stacked-folded-${s.name.lowercase()}-${if (isDark) "dark" else "light"}")
-                rule.onAllNodesWithContentDescription("queued · Persona", substring = true)[0].performClick()
-                settle()
-            }
+            // Expand queue across all three styles so we inspect both folded and expanded states.
+            saveShot("stacked-folded-${s.name.lowercase()}-${if (isDark) "dark" else "light"}")
+            rule.onAllNodesWithContentDescription("queued · Persona", substring = true)[0].performClick()
+            settle()
             val trayBar = rule.onNodeWithTag("assistant-tray-bar").getUnclippedBoundsInRoot()
             val trayEntry = rule.onNodeWithTag("assistant-entry-needs").getUnclippedBoundsInRoot()
             val trayEntryTouch = rule.onNodeWithTag("assistant-entry-needs").fetchSemanticsNode().touchBoundsInRoot
@@ -352,10 +350,8 @@ class ChatBottomChromeCompactTest {
             settle()
             rule.onNode(hasSetTextAction()).performClick()
             settle()
-            if (s == AppStyle.Glass) {
-                rule.onAllNodesWithContentDescription("queued · Persona", substring = true)[0].performClick()
-                settle()
-            }
+            rule.onAllNodesWithContentDescription("queued · Persona", substring = true)[0].performClick()
+            settle()
             val trayBar = rule.onNodeWithTag("assistant-tray-bar").getUnclippedBoundsInRoot()
             val queueItem = rule.onNodeWithContentDescription("Item 1: Check the release checklist and regression results").getUnclippedBoundsInRoot()
             val field = rule.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()

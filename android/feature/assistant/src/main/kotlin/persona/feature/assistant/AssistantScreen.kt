@@ -314,9 +314,6 @@ private class AssistantSessionViewState(
     val ended: MutableState<Set<SessionKey>>,
     val archived: MutableState<Set<SessionKey>>,
     val assistantMachine: MutableState<String>,
-    val launchers: MutableState<List<persona.core.contracts.api.AgentLauncher>?>,
-    val launchersFailed: MutableState<Boolean>,
-    val defaultLauncher: MutableState<String?>,
     val menuConfig: MutableState<persona.core.contracts.api.AssistantConfig?>,
     val info: MutableState<AssistantInfo?>,
     val healthChats: MutableState<List<Session>?>,
@@ -351,10 +348,6 @@ private fun rememberAssistantSessionViewState(
     val ended = remember(pageManagement) { mutableStateOf(emptySet<SessionKey>()) }
     val archived = remember(pageManagement) { mutableStateOf(emptySet<SessionKey>()) }
     val assistantMachine = remember(pageManagement) { mutableStateOf("") }
-    val machineValue = assistantMachine.value
-    val launchers = remember(pageManagement, machineValue) { mutableStateOf<List<persona.core.contracts.api.AgentLauncher>?>(null) }
-    val launchersFailed = remember(pageManagement, machineValue) { mutableStateOf(false) }
-    val defaultLauncher = remember(pageManagement) { mutableStateOf<String?>(null) }
     val menuConfig = remember(pageManagement) { mutableStateOf<persona.core.contracts.api.AssistantConfig?>(null) }
     val info = rememberSaveable { mutableStateOf<AssistantInfo?>(null) }
     // The health space (docs/assistant/health.md, #4329): its chats as last read, and every chat known to be one, so New
@@ -374,7 +367,6 @@ private fun rememberAssistantSessionViewState(
         activeMachine = activeMachine, activeSession = activeSession, viewingMainQueue = viewingMainQueue,
         openedMain = openedMain, proactiveOpen = proactiveOpen, settingsOpen = settingsOpen, newChat = newChat,
         ended = ended, archived = archived, assistantMachine = assistantMachine,
-        launchers = launchers, launchersFailed = launchersFailed, defaultLauncher = defaultLauncher,
         menuConfig = menuConfig, info = info, healthChats = healthChats, healthKeys = healthKeys,
         spaceChats = spaceChats, spaceKeys = spaceKeys, spaceFailed = spaceFailed,
         newSpaceOpen = newSpaceOpen, spaceMdEditing = spaceMdEditing, spaceMdSaved = spaceMdSaved,
@@ -701,19 +693,6 @@ private class AssistantPageContext(
         )
     }
 
-    suspend fun loadStarterLaunchers() {
-        loadAssistantStarterLaunchers(
-            pageManagement,
-            enabled = inputs.startConversationWith != null && !inputs.demo,
-            machine = view.assistantMachine.value,
-            onDefault = { view.defaultLauncher.value = it },
-            loaded = view.launchers.value != null,
-            onLoading = { view.launchersFailed.value = false },
-            onSuccess = { machine, result -> if (machine == view.assistantMachine.value) view.launchers.value = result },
-            onFailure = { machine -> if (machine == view.assistantMachine.value) view.launchersFailed.value = true },
-        )
-    }
-
     fun askMain(main: SessionKey) = askAssistantMain(main, focusAsk, scope, ::openConversation)
     fun historyFailed(error: Throwable) = assistantHistoryFailed(error, feedback, toast, resources)
 }
@@ -968,7 +947,6 @@ private fun AssistantDataEffects(ctx: AssistantPageContext) {
             assistantAttempt { followPhoneZone(pageManagement.settingsApi(), StoredTimezoneChoice(ctx.context)) }
         }
     }
-    LaunchedEffect(pageManagement, view.assistantMachine.value, inputs.startConversationWith) { ctx.loadStarterLaunchers() }
     LaunchedEffect(ctx.healthPage) { if (ctx.healthPage && conversationsOf != null) assistantAttempt { ctx.loadHealth() } }
     val homeSpace = ctx.homeSpace
     LaunchedEffect(homeSpace) { homeSpace?.let { slug -> if (conversationsOf != null) assistantAttempt { ctx.loadSpace(slug) } } }
@@ -1452,13 +1430,14 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
         extraContent = starterQuotes.isNotEmpty() || homeForwards.isNotEmpty(), assistantChat = true,
         mentions = mentions, onMention = ctx.starterMentions::add,
         onMentionOpen = { ctx.flags.mentionOpen.value = it },
-        modelPill = if (PersonaTheme.style == AppStyle.Glass && active == null && !ctx.healthPage && !ctx.spacePage &&
+        modelPill = if (active == null && !ctx.healthPage && !ctx.spacePage &&
             ctx.pageManagement != null && inputs.startConversationWith != null && !inputs.demo) ({ width ->
             persona.feature.chat.PersonaModelPill(
                 null, view.assistantMachine.value, ctx.pageManagement, width,
                 pagePick = starterLauncher?.let { persona.core.contracts.ModelPick(it, starterModel, starterEffort) },
                 onPagePick = { pick ->
-                    if (pick?.launcher != starterLauncher || pick?.model != starterModel) starterStarted = null
+                    if (pick?.launcher != starterLauncher) starterServiceTier = null
+                    if (pick?.launcher != starterLauncher || pick?.model != starterModel || pick?.effort != starterEffort) starterStarted = null
                     starterLauncher = pick?.launcher; starterModel = pick?.model; starterEffort = pick?.effort
                 },
                 onNotice = { message ->
@@ -1473,26 +1452,11 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
                 startSpeedSupported = inputs.startConversationWithServiceTier != null,
             )
         }) else null,
-        accessory = if (homeForwards.isNotEmpty() || starterQuotes.isNotEmpty() ||
-            (active == null && !ctx.healthPage && !ctx.spacePage && ctx.pageManagement != null &&
-                inputs.startConversationWith != null && !inputs.demo)) ({
+        accessory = if (homeForwards.isNotEmpty() || starterQuotes.isNotEmpty()) ({
             persona.feature.chat.ForwardComposerCards(homeForwards) { removed ->
                 persona.feature.chat.ForwardPlacements.home = persona.feature.chat.ForwardPlacements.home - removed.toSet()
             }
-            if (active == null && !ctx.healthPage && !ctx.spacePage && ctx.pageManagement != null &&
-                inputs.startConversationWith != null && !inputs.demo) {
-                if (ctx.mentionsHere) StarterQuoteCards(ctx.starterMentions)
-                if (PersonaTheme.style != AppStyle.Glass) StarterLauncherChip(
-                    starterLauncher, view.defaultLauncher.value, view.launchers.value, view.launchersFailed.value,
-                    enabled = !sending, onOpen = { ctx.scope.launch { ctx.loadStarterLaunchers() } },
-                ) { picked ->
-                    if (picked != starterLauncher) {
-                        starterStarted = null
-                        starterServiceTier = null
-                    }
-                    starterLauncher = picked
-                }
-            } else if (starterQuotes.isNotEmpty()) StarterQuoteCards(ctx.starterMentions)
+            if (starterQuotes.isNotEmpty()) StarterQuoteCards(ctx.starterMentions)
         }) else null,
     )
 }

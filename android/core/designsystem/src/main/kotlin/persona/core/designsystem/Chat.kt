@@ -542,6 +542,8 @@ fun ComposerFrame(
     expanded: Boolean = false,
     // The compact Agent composer uses the shell's opaque material and a tighter toolbar.
     useShellSurface: Boolean = false,
+    // Optional end-aligned toolbar controls on the expanded second row (used by Brief and Board for the model pill).
+    toolbarEnd: (@Composable RowScope.() -> Unit)? = null,
     // External keyboard active while software IME is closed: keep the expanded toolbar above the field so floating
     // candidate bars (WeType) are not pushed into the 3-button navigation bar's downward-flip zone.
     placeExpandedToolbarAbove: Boolean = isHardwareKeyboardFloatingIme(focused = expanded),
@@ -607,7 +609,7 @@ fun ComposerFrame(
             Column(modifier.fillMaxWidth().then(outerPadding)
                 .then(surface).then(keepsKeyboard).then(bodyInsets)) {
                 accessory?.let { ComposerAccessorySlot(horizontal = Tokens.Space.s, top = accessoryPadding, bottom = accessoryPadding, content = it) }
-                if (toolbarAbove) GlassComposerToolbar(useShellSurface, leading, trailing != null) { movableTrailing(this) }
+                if (toolbarAbove) GlassComposerToolbar(useShellSurface, leading, trailing != null, toolbarEnd) { movableTrailing(this) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!expanded) leading?.invoke(this)
                     Box(Modifier.weight(1f).heightIn(min = fieldHeight)
@@ -615,7 +617,7 @@ fun ComposerFrame(
                         contentAlignment = Alignment.CenterStart, content = field)
                     if (!expanded && trailing != null) movableTrailing(this)
                 }
-                if (toolbarBelow) GlassComposerToolbar(useShellSurface, leading, trailing != null) { movableTrailing(this) }
+                if (toolbarBelow) GlassComposerToolbar(useShellSurface, leading, trailing != null, toolbarEnd) { movableTrailing(this) }
             }
         }
         AppStyle.Brief -> Column(
@@ -626,13 +628,13 @@ fun ComposerFrame(
                     top = Tokens.Space.xs,
                     bottom = when {
                         toolbarAbove -> Tokens.Space.xxs
-                        expanded && leading != null -> Tokens.Space.xs
+                        expanded && (leading != null || toolbarEnd != null) -> Tokens.Space.xs
                         else -> Tokens.Space.sm
                     },
                 ),
         ) {
             accessory?.let { ComposerAccessorySlot(horizontal = Tokens.Space.xs, bottom = Tokens.Space.xs, content = it) }
-            if (toolbarAbove && leading != null) ComposerLeadingToolbar(Modifier.padding(bottom = Tokens.Space.xs), leading)
+            if (toolbarAbove && (leading != null || toolbarEnd != null)) ComposerLeadingToolbar(Modifier.padding(bottom = Tokens.Space.xs), leading, toolbarEnd)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) leading?.let { it(); Spacer(Modifier.width(Tokens.Space.xs)) }
                 Row(
@@ -648,7 +650,7 @@ fun ComposerFrame(
                     trailing?.let { Row { it() } }
                 }
             }
-            if (toolbarBelow && leading != null) ComposerLeadingToolbar(Modifier.padding(top = Tokens.Space.xs), leading)
+            if (toolbarBelow && (leading != null || toolbarEnd != null)) ComposerLeadingToolbar(Modifier.padding(top = Tokens.Space.xs), leading, toolbarEnd)
         }
         // The board's grey under a rule, the field a white ticket on it: no white plate across the bottom.
         AppStyle.Board -> Column(
@@ -661,13 +663,13 @@ fun ComposerFrame(
                     top = Tokens.Space.xs,
                     bottom = when {
                         toolbarAbove -> Tokens.Space.xxs
-                        expanded && leading != null -> Tokens.Space.xs
+                        expanded && (leading != null || toolbarEnd != null) -> Tokens.Space.xs
                         else -> Tokens.Space.sm
                     },
                 ),
         ) {
             accessory?.let { ComposerAccessorySlot(bottom = Tokens.Space.xs, content = it) }
-            if (toolbarAbove && leading != null) ComposerLeadingToolbar(Modifier.padding(bottom = Tokens.Space.xs), leading)
+            if (toolbarAbove && (leading != null || toolbarEnd != null)) ComposerLeadingToolbar(Modifier.padding(bottom = Tokens.Space.xs), leading, toolbarEnd)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) leading?.invoke(this)
                 Box(
@@ -678,7 +680,7 @@ fun ComposerFrame(
                 )
                 trailing?.let { Spacer(Modifier.width(Tokens.Space.s)); it() }
             }
-            if (toolbarBelow && leading != null) ComposerLeadingToolbar(Modifier.padding(top = Tokens.Space.xs), leading)
+            if (toolbarBelow && (leading != null || toolbarEnd != null)) ComposerLeadingToolbar(Modifier.padding(top = Tokens.Space.xs), leading, toolbarEnd)
         }
     }
 }
@@ -688,11 +690,19 @@ private fun GlassComposerToolbar(
     useShellSurface: Boolean,
     leading: (@Composable RowScope.() -> Unit)?,
     hasTrailing: Boolean,
+    toolbarEnd: (@Composable RowScope.() -> Unit)?,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         leading?.invoke(this)
-        if (!useShellSurface || !hasTrailing) Spacer(Modifier.weight(1f))
+        if (useShellSurface && toolbarEnd != null) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                Row(verticalAlignment = Alignment.CenterVertically, content = toolbarEnd)
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+            toolbarEnd?.invoke(this)
+        }
         if (hasTrailing) trailing()
     }
 }
@@ -700,12 +710,16 @@ private fun GlassComposerToolbar(
 @Composable
 private fun ComposerLeadingToolbar(
     modifier: Modifier,
-    leading: @Composable RowScope.() -> Unit,
+    leading: (@Composable RowScope.() -> Unit)?,
+    toolbarEnd: (@Composable RowScope.() -> Unit)? = null,
 ) {
     CompositionLocalProvider(LocalCompactIconHeight provides JChipTokens.height) {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            leading(this)
-            Spacer(Modifier.weight(1f))
+            leading?.invoke(this)
+            // Brief and Board place the model pill end-aligned on the expanded toolbar row.
+            if (toolbarEnd != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                Row(verticalAlignment = Alignment.CenterVertically, content = toolbarEnd)
+            } else Spacer(Modifier.weight(1f))
         }
     }
 }
@@ -876,6 +890,10 @@ fun JumpToLatest(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier)
     }
 }
 
+/** Progress ring fraction for [PlanPill]: completed steps over total steps, clamped to `[0, 1]` across every style. */
+internal fun planPillProgressFraction(done: Int, total: Int): Float =
+    if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+
 /**
  * Above the composer while the latest plan card is out of view (web `PlanPill`): a ring with how far along it is and
  * "Step N/M" (a check once all are done); a tap scrolls back to the card. Shaped like [JumpToLatest] in each style.
@@ -906,7 +924,7 @@ fun PlanPill(step: Int, total: Int, done: Int, onClick: () -> Unit, modifier: Mo
         val progressInk = if (style == AppStyle.Glass) palette.positive else ink
         if (allDone) JIcon(PhIcons.Check, null, size = 14.dp, tint = progressInk)
         else {
-            val fraction = if (total > 0) (if (style == AppStyle.Glass) done.toFloat() else step.toFloat()) / total else 0f
+            val fraction = planPillProgressFraction(done, total)
             Box(Modifier.size(16.dp).drawBehind {
                 val stroke = 2.dp.toPx()
                 val arc = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)

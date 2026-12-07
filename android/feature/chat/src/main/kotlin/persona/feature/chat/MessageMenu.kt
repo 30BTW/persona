@@ -223,6 +223,8 @@ internal fun MessageMenuSheet(
     rewind: RewindMenu? = null,
     /** "Delete" / "Cancel send" on a message only on this phone ([MessageTarget.pending]). */
     onDelete: ((MessageTarget) -> Unit)? = null,
+    /** "Edit" on an unsent message only on this phone ([MessageTarget.pending]): pulls it out of the outbox into the composer. */
+    onEditPending: ((MessageTarget) -> Unit)? = null,
     /** Who answers here and where: on Glass "Share" opens the message's picture (iOS `MessageShareSheet`); without, it shares the text. */
     share: ShareCardSource? = null,
     /** Star state for the currently opened message: null = unavailable, false = offer Star, true = offer Unstar. */
@@ -250,6 +252,7 @@ internal fun MessageMenuSheet(
         rewind = rewind != null,
         rewindBlock = rewind?.block,
         delete = onDelete != null,
+        editPending = onEditPending != null,
         dontSend = PersonaTheme.style == AppStyle.Glass,
         star = if (onStar != null) star else null,
         eligibility = eligibility,
@@ -272,7 +275,8 @@ internal fun MessageMenuSheet(
                 MessageAction.Unstar -> onStar?.invoke(target, true)
                 MessageAction.Forward -> onForward?.invoke(target)
                 MessageAction.Context -> onContext(target.text)
-                MessageAction.Edit -> onEditTarget?.invoke(target) ?: onEdit(target.editText)
+                MessageAction.Edit -> if (target.pending != null && onEditPending != null) onEditPending(target)
+                    else onEditTarget?.invoke(target) ?: onEdit(target.editText)
                 MessageAction.EditAsNew -> onEdit(target.editText)
                 MessageAction.Fork -> onFork?.invoke(target.canonicalId)
                 MessageAction.Rewind -> rewinding = target
@@ -337,6 +341,8 @@ internal data class MessageExtras(
     val rewind: Boolean = false,
     val rewindBlock: String? = null,
     val delete: Boolean = false,
+    /** Editing a message still in the local outbox pulls it back into the composer instead of duplicating it. */
+    val editPending: Boolean = false,
     /** Deleting one still waiting reads "Don't send", the word of its mark's menu on Glass ([OutboxBubble], iOS); else "Cancel send". */
     val dontSend: Boolean = false,
     /** Starred messages state: null = unavailable, false = offer Star, true = offer Unstar. */
@@ -352,6 +358,7 @@ internal fun messageActions(target: MessageTarget, writes: Boolean, forward: Boo
     extras: MessageExtras = MessageExtras()): List<MessageAction> = buildList {
     target.pending?.let { state ->
         addAll(listOf(MessageAction.Copy, MessageAction.Select, MessageAction.Share))
+        if (writes && extras.editPending && state.allows(DeliveryAction.Edit, canSend = writes)) add(MessageAction.Edit)
         if (writes && extras.delete && (state.allows(DeliveryAction.Cancel) || state.allows(DeliveryAction.Delete))) add(MessageAction.Delete)
         return@buildList
     }
@@ -392,7 +399,7 @@ internal fun messageActions(target: MessageTarget, writes: Boolean, forward: Boo
 internal fun messageMenuActions(target: MessageTarget, writes: Boolean, forward: Boolean, resources: Resources,
     extras: MessageExtras, run: (MessageAction) -> Unit): List<JAction> {
     val eligibility = extras.eligibility
-    val editBlockText = eligibility?.takeIf { it.isEditDisabled }?.blockReason?.let { editBlockLabel(it, resources) }
+    val editBlockText = if (target.pending != null) null else eligibility?.takeIf { it.isEditDisabled }?.blockReason?.let { editBlockLabel(it, resources) }
     val rewindBlockText = if (eligibility != null) {
         eligibility.takeIf { !it.canRewind }?.blockReason?.let { editBlockLabel(it, resources) }
     } else extras.rewindBlock

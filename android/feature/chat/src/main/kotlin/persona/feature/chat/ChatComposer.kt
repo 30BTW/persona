@@ -546,19 +546,10 @@ fun ChatComposer(
                 leading?.invoke(this)
             }
         },
+        toolbarEnd = if (expanded && enabled && modelPill != null) ({
+            ComposerModelPillSlot(composerDp, compactShell, content = modelPill)
+        }) else null,
         trailing = {
-            if (expanded && compactShell) {
-                if (enabled && modelPill != null) {
-                    // A model pill that cannot fit its touch target would overlap a neighbor.
-                    BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        when {
-                            maxWidth >= Tokens.Size.box80 -> modelPill(ModelPillWidth.AgentComposer)
-                            maxWidth >= Tokens.MinTouch.android -> modelPill(ModelPillWidth.Compact)
-                            else -> Unit
-                        }
-                    }
-                } else Spacer(Modifier.weight(1f))
-            } else if (expanded && enabled) modelPill?.invoke(ModelPillWidth.of(composerDp))
             // The mic stays (iOS ShellComposerBar): more can be dictated after what is typed. Send beside it once there is
             // something to send, else a stop while the agent works; nothing else while the box is empty. On Glass the button
             // changing grows and shrinks as iOS's does (ComposerActionSlot, #4210 T3).

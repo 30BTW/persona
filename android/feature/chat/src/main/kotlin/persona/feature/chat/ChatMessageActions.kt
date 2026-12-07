@@ -43,6 +43,7 @@ internal fun ChatMessageActions(
     onFork: ((String) -> Unit)?,
     rewindMenu: RewindMenu?,
     onDelete: (MessageTarget) -> Unit,
+    onEditPending: ((MessageTarget) -> Unit)? = null,
     imageLimits: ImageLimits = LocalHubImageLimits.current.forAgent(session?.agent),
     eligibilityOf: ((MessageTarget) -> persona.core.domain.rewind.RewindEligibility?)? = null,
     onEditTarget: ((MessageTarget) -> Unit)? = null,
@@ -132,7 +133,7 @@ internal fun ChatMessageActions(
     MessageMenuSheet(messageMenu, menuWrites,
         onQuote = quoteTarget, onEdit = composer::edit,
         onContext = onContext, onForward = forwarding?.let { pick::open },
-        onNotice = onNotice, onFork = onFork, rewind = rewindMenu, onDelete = onDelete,
+        onNotice = onNotice, onFork = onFork, rewind = rewindMenu, onDelete = onDelete, onEditPending = onEditPending,
         share = shareCardSource(session, LocalPersonaName.current),
         star = starFlag, onStar = onStar,
         onEditTarget = onEditTarget, eligibilityOf = eligibilityOf, viewingHistory = viewingHistory)

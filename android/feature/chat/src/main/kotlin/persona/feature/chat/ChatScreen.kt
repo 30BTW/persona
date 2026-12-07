@@ -366,6 +366,12 @@ private class ChatPageActions {
             ctx.deliveryAction(message, if (message.state.allows(DeliveryAction.Cancel)) DeliveryAction.Cancel else DeliveryAction.Delete)
         }
     }
+    val onOverlayEditPending: (MessageTarget) -> Unit = { target ->
+        val ctx = current
+        ctx.messages.firstOrNull { it.clientMessageId == target.id }?.let { message ->
+            ctx.deliveryAction(message, DeliveryAction.Edit)
+        }
+    }
 }
 
 @Stable
@@ -581,7 +587,7 @@ private class ChatPageContext(
             paneId = session?.paneId,
             conversationLauncher = saveables.conversationLauncher.value.takeUnless { persistModelPick },
             conversationModel = saveables.conversationModel.value.takeUnless { persistModelPick },
-            glassAgent = glass && agentChat, onFailed = onFailed,
+            agentChat = agentChat, onFailed = onFailed,
             onCleared = { refs ->
                 saveables.linkContexts.value = saveables.linkContexts.value.filterNot { ref -> refs.any { it.id == ref.id } }
             },
@@ -1661,12 +1667,14 @@ private fun ChatPageActiveFooter(
                 )
             }) else null
             modeSheet -> ({
+                // When AgentModelPill is active for an Agent chat, `/model` opens the unified model panel rather than both.
+                val modeBarTakesModel = !ctx.agentChat || switchSession == null
                 ChatModeBar(
                     session, ctx.controls, ctx.connection == null || ctx.connection == ConnectionState.Online,
                     onOverlay = actions.onModeOverlay,
                     onPickModel = { model -> ctx.send("/model $model") },
-                    openRequested = flags.openModes.value || flags.openPermissions.value,
-                    onOpenHandled = { flags.openModes.value = false; flags.openPermissions.value = false },
+                    openRequested = (modeBarTakesModel && flags.openModes.value) || flags.openPermissions.value,
+                    onOpenHandled = { if (modeBarTakesModel) flags.openModes.value = false; flags.openPermissions.value = false },
                     creation = chrome.worktrees,
                 )
             })
@@ -1691,7 +1699,7 @@ private fun ChatPageActiveFooter(
                 },
             ) { l, m -> conversationLauncher = l; conversationModel = m }
         }) else null,
-        modelPill = if (!ctx.glass || switchSession == null) null else ({ width ->
+        modelPill = if (switchSession == null || (!ctx.agentChat && !ctx.glass)) null else ({ width ->
             val online = ctx.connection == null || ctx.connection == ConnectionState.Online
             if (ctx.agentChat) AgentModelPill(
                 switchSession, ctx.controls, chrome.worktrees?.invoke(), online, width,
@@ -1844,6 +1852,7 @@ private fun ChatPageOverlaysHost(ctx: ChatPageContext) {
         onNotice = actions.onNotice,
         onFork = ctx.forkRewind.onFork, rewindMenu = ctx.forkRewind.rewindMenu,
         onDelete = actions.onOverlayDelete,
+        onEditPending = if (readOnly) null else actions.onOverlayEditPending,
         ctx.messageActions.viewer, ctx.chatList,
         backgroundActions = chrome.actions, backgroundConnection = chrome.connection, backgroundFiles = chrome.files,
         imageLimits = ctx.imageLimits, canUploadPhotos = inputs.composerService != null,

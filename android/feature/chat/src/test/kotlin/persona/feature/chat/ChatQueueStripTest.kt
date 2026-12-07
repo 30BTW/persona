@@ -272,7 +272,7 @@ class ChatQueueStripTest {
         rule.onAllNodes(isDialog()).assertCountEquals(0)
     }
 
-    // Seeing one's own queue is behaviour: Brief and Board show Persona's too, always open, with Send now on the title line (#20048).
+    // Seeing one's own queue is behaviour: Brief and Board share collapsible disclosure, relayed summary, and Send now with Glass (#20048).
     @Test fun briefAndBoardFoldTheRelayedOneBehindTheSummaryLine() {
         var style by mutableStateOf(AppStyle.Brief)
         val queue = Queue()
@@ -285,6 +285,13 @@ class ChatQueueStripTest {
             style = s
             rule.waitForIdle()
             rule.onNodeWithText("排队中 3 条 · Persona 忙完会依次处理").assertExists()
+            rule.onNodeWithText("立即发送").assertExists()
+            val header = "排队中 3 条 · Persona 忙完会依次处理，已收起"
+            if (rule.onAllNodesWithContentDescription(header).fetchSemanticsNodes().isNotEmpty()) {
+                rule.onNodeWithContentDescription("第 1 条：顺便把下周三的会也挪到下午").assertDoesNotExist()
+                rule.onNodeWithContentDescription(header).performClick()
+                rule.waitForIdle()
+            }
             rule.onNodeWithContentDescription("第 1 条：顺便把下周三的会也挪到下午").assertExists()
             val summary = "还有 1 条别的对话在排队"
             rule.onNodeWithContentDescription(summary).assertExists()
@@ -295,7 +302,6 @@ class ChatQueueStripTest {
                 rule.waitForIdle()
             }
             rule.onNodeWithContentDescription("第 3 条：来自「早报」：会议纪要整理好了，要不要发给参会的人？").assertDoesNotExist()
-            rule.onNodeWithText("立即发送").assertExists()
             rule.onNodeWithContentDescription(summary).performClick()
             rule.waitForIdle()
             rule.onNodeWithContentDescription("第 3 条：来自「早报」：会议纪要整理好了，要不要发给参会的人？").assertExists()
@@ -309,6 +315,8 @@ class ChatQueueStripTest {
             rule.onNodeWithText("上移").performClick()
             rule.waitForIdle()
             rule.mainClock.advanceTimeBy(QUEUE_HOLD_MS + 100L)
+            rule.waitForIdle()
+            rule.onNodeWithContentDescription("排队中 3 条 · Persona 忙完会依次处理，已展开").performClick()
             rule.waitForIdle()
         }
         assertEquals(listOf(listOf(1, 0), listOf(1, 0)), queue.kept)
@@ -472,42 +480,44 @@ class ChatQueueStripTest {
     private val onePhotoAlone = "Please look at the image\n\n<attached_images>\n/tmp/c.jpg\n</attached_images>"
     private val photoRows = persona.copy(queued = listOf(twoPhotos, onePhotoAlone, "只有文字"), queuedRelayed = 0)
 
-    @Test fun aQueuedPersonaRowSaysHowManyPhotosItCarriesOnGlass() {
+    @Test fun aQueuedPersonaRowSaysHowManyPhotosItCarriesInEveryStyle() {
         assertEquals(2, composerPhotoCount(twoPhotos))
         assertEquals(1, composerPhotoCount(onePhotoAlone))
         assertEquals(0, composerPhotoCount("只有文字"))
+        var style by mutableStateOf(AppStyle.Glass)
         rule.setContent {
-            PersonaTheme(style = AppStyle.Glass, reduceMotion = true) {
+            PersonaTheme(style = style, reduceMotion = true) {
                 ChatQueueStrip(photoRows, Queue(), ChatComposerState(), {}, {}, initiallyExpanded = true)
             }
         }
         val two = res.getQuantityString(DesignSystemR.plurals.designsystem_queue_photos, 2, 2)
         val one = res.getQuantityString(DesignSystemR.plurals.designsystem_queue_photos, 1, 1)
-        // The count is a caption under the words, which no longer carry the mark ...
-        rule.onNodeWithText(two).assertExists()
-        rule.onNodeWithText(one).assertExists()
-        rule.onNodeWithText("看看这两张").assertExists()
-        rule.onAllNodesWithText("[图片]", substring = true).assertCountEquals(0)
-        // ... a photo alone leaves its row to say just that, and the row's spoken form carries it too.
-        rule.onNodeWithContentDescription("第 1 条：看看这两张。$two").assertExists()
-        rule.onNodeWithContentDescription("第 3 条：只有文字").assertExists()
-        assertEquals(1, rule.onAllNodesWithText(two).fetchSemanticsNodes().size)
+        for (s in AppStyle.entries) {
+            style = s
+            rule.waitForIdle()
+            // The count is a caption under the words, which no longer carry the mark ...
+            rule.onNodeWithText(two).assertExists()
+            rule.onNodeWithText(one).assertExists()
+            rule.onNodeWithText("看看这两张").assertExists()
+            rule.onAllNodesWithText("[图片]", substring = true).assertCountEquals(0)
+            // ... a photo alone leaves its row to say just that, and the row's spoken form carries it too.
+            rule.onNodeWithContentDescription("第 1 条：看看这两张。$two").assertExists()
+            rule.onNodeWithContentDescription("第 3 条：只有文字").assertExists()
+            assertEquals("$s", 1, rule.onAllNodesWithText(two).fetchSemanticsNodes().size)
+        }
     }
 
-    @Test fun anAgentsQueueAndBriefAndBoardKeepThePhotoMarkAmongTheWords() {
+    @Test fun anAgentsQueueKeepsThePhotoMarkAmongTheWordsInEveryStyle() {
         var style by mutableStateOf(AppStyle.Glass)
-        var session by mutableStateOf(claude.copy(queued = photoRows.queued))
+        val agentPhotos = claude.copy(queued = photoRows.queued)
         rule.setContent {
             PersonaTheme(style = style, reduceMotion = true) {
-                ChatQueueStrip(session, Queue(), ChatComposerState(), {}, {}, initiallyExpanded = true)
+                ChatQueueStrip(agentPhotos, Queue(), ChatComposerState(), {}, {}, initiallyExpanded = true)
             }
         }
         val two = res.getQuantityString(DesignSystemR.plurals.designsystem_queue_photos, 2, 2)
-        // An Agent's chat on Glass: iOS puts its mark before the words; Android keeps its [Photo] among them.
-        rule.onNodeWithText("看看这两张\n\n[图片]").assertExists()
-        rule.onAllNodesWithText(two).assertCountEquals(0)
-        for (s in listOf(AppStyle.Brief, AppStyle.Board)) {
-            session = photoRows; style = s
+        for (s in AppStyle.entries) {
+            style = s
             rule.waitForIdle()
             rule.onNodeWithText("看看这两张\n\n[图片]").assertExists()
             rule.onAllNodesWithText(two).assertCountEquals(0)
@@ -875,7 +885,7 @@ class ChatQueueStripTest {
         val notices = mutableListOf<String>()
         rule.setContent {
             PersonaTheme(style = style, reduceMotion = true) {
-                ChatQueueStrip(session, queue, ChatComposerState(), { notices += it }, {})
+                ChatQueueStrip(session, queue, ChatComposerState(), { notices += it }, {}, initiallyExpanded = true)
             }
         }
         val minTouchPx = with(rule.density) { Tokens.MinTouch.android.toPx() }

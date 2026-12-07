@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,9 +49,46 @@ enum class ModelPillWidth {
             composerDp >= SMALL -> Small
             else -> Compact
         }
+
+        /** Picks the widest pill that fits inside a Brief/Board expanded toolbar slot without crowding leading controls. */
+        fun forToolbar(composerDp: Float, availableWidth: Dp): ModelPillWidth? = when {
+            availableWidth < Tokens.MinTouch.android -> null
+            composerDp >= NARROW && availableWidth >= Tokens.Size.box150 -> of(composerDp)
+            availableWidth >= Tokens.Size.box150 -> Small
+            availableWidth >= Tokens.Size.box80 -> AgentComposer
+            else -> Compact
+        }
+
         private const val WIDE = 600f
         private const val NARROW = 520f
         private const val SMALL = 420f
+    }
+}
+
+/**
+ * Places a composer's model pill inside [ComposerFrame]'s expanded toolbar according to the active style:
+ * Glass measures from [composerDp] (or the compact shell slot when [compactShell] is true); Brief and Board
+ * measure against the remaining toolbar width via [ModelPillWidth.forToolbar].
+ */
+@Composable
+fun ComposerModelPillSlot(
+    composerDp: Float,
+    compactShell: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (ModelPillWidth) -> Unit,
+) {
+    when {
+        PersonaTheme.style == AppStyle.Glass && !compactShell -> content(ModelPillWidth.of(composerDp))
+        compactShell -> BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+            when {
+                maxWidth >= Tokens.Size.box80 -> content(ModelPillWidth.AgentComposer)
+                maxWidth >= Tokens.MinTouch.android -> content(ModelPillWidth.Compact)
+                else -> Unit
+            }
+        }
+        else -> BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+            ModelPillWidth.forToolbar(composerDp, maxWidth)?.let { content(it) }
+        }
     }
 }
 
@@ -122,11 +160,12 @@ fun JModelPill(
     }
     val mark = if (small) Tokens.Size.markXS else Tokens.Size.markS
     val chevron = if (small) Tokens.Size.markXS else Tokens.Size.markS
+    val shape = if (PersonaTheme.style == AppStyle.Board) PersonaTheme.shapes.controlShape else CircleShape
     Row(
         modifier.heightIn(min = Tokens.Size.wellXS)
             .then(if (onClick != null) Modifier.minimumInteractiveComponentSize() else Modifier)
-            .clip(CircleShape)
-            .then(if (open) Modifier.background(palette.surfaceStrong).border(Tokens.Size.line, palette.line, CircleShape) else Modifier)
+            .clip(shape)
+            .then(if (open) Modifier.background(palette.surfaceStrong).border(Tokens.Size.line, palette.line, shape) else Modifier)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .clearAndSetSemantics {
                 contentDescription = spoken
