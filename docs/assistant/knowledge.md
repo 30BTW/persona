@@ -1211,7 +1211,7 @@ A person's `summary` and `log` used to be dropped without a word (and `summary` 
 
 ### Person profiles
 
-A person's summary.md (`WritePersonSummary`) is written from what is known: the user's confirmed facts (`pinned`), the note, the projects and chats, the direct chat's summary. What a writer has learned about the person (an extension that keeps track of the people the user deals with, or the user) goes in a **profile** of its own, in four parts kept apart (`kb/profile.go`):
+A person's summary.md (`WritePersonSummary`) is written from what is known: the user's confirmed facts (`pinned`), the note, the projects and chats, the direct chat's summary. Group-chat entries show the name and link, while the group's current one-line update lives in the chat's metadata. What a writer has learned about the person (an extension that keeps track of the people the user deals with, or the user) goes in a **profile** of its own, in four parts kept apart (`kb/profile.go`):
 
 | Part | What | Each item |
 | --- | --- | --- |

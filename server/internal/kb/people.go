@@ -101,7 +101,12 @@ func (e *Engine) WritePersonSummary(pid string) {
 		b.WriteString("## 会话\n")
 		for _, cid := range p.Chats {
 			if c, ok := e.Store.Chat(cid); ok {
-				fmt.Fprintf(&b, "- %s（chats/%s，%s）%s\n", c.Name, c.ID, c.Kind, prefixed(" — ", c.OneLine))
+				oneLine := c.OneLine
+				if c.Kind == "group" {
+					// Keep the group's current progress on the chat so it does not rewrite every participant's summary.
+					oneLine = ""
+				}
+				fmt.Fprintf(&b, "- %s（chats/%s，%s）%s\n", c.Name, c.ID, c.Kind, prefixed(" — ", oneLine))
 			}
 		}
 		b.WriteString("\n")
