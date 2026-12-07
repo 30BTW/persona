@@ -741,6 +741,11 @@ final class AppModel {
             let nextIntelligentUI = assistantConfig?.intelligentUIV1 == true
             if intelligentUIV1Enabled != nextIntelligentUI { intelligentUIV1Enabled = nextIntelligentUI }
             saveSnapshot()
+            #if os(iOS)
+            if oldValue?.main != assistantConfig?.main || oldValue?.leaders != assistantConfig?.leaders {
+                HomeWidgetWriter.shared.schedule()
+            }
+            #endif
         }
     }
     /// Narrow switch read by `AgentsList` so unrelated `assistantConfig` refreshes do not redraw the Agents list (P5).
@@ -768,7 +773,13 @@ final class AppModel {
     @ObservationIgnored private var directionsReadFor: Set<String> = []
     /// The directions' names by leader conversation id (`GET /api/v1/assistant/leaders`): the sidebar's Directions group
     /// shows these instead of the conversations' titles. Read again with the assistant; empty without leaders.
-    private(set) var directionNames: [String: String] = [:]
+    private(set) var directionNames: [String: String] = [:] {
+        didSet {
+            #if os(iOS)
+            if oldValue != directionNames { HomeWidgetWriter.shared.schedule() }
+            #endif
+        }
+    }
     /// Outside reporting directions by opaque direction id (#8236). The tree is authoritative when present; the flat
     /// leaders endpoint supplies names and navigation targets on older hubs without a tree. Runtime-only, and cleared
     /// with the assistant scope so one hub or manager's directions never appear on another's page.
@@ -805,6 +816,11 @@ final class AppModel {
     /// observers are told reads the new value. Otherwise as `@Observable`'s own setter: an equal value tells no one.
     /// Dictate to Persona left this for the new assistant conversation's visible starter; it is never persisted.
     var dictationRequest: DictationRequest?
+    #if os(iOS)
+    /// One focus request for the visible new-chat composer, with identity across repeated widget taps.
+    var starterComposerFocus: UUID?
+    @ObservationIgnored var homeQuickActionTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var currentStore: SessionKey?
     var assistantCurrent: SessionKey? {
         get {
@@ -819,6 +835,9 @@ final class AppModel {
                 if dictationRequest != nil { ShellTrace.shared.note("dictation request cleared by a conversation") }
                 #endif
                 dictationRequest = nil
+                #if os(iOS)
+                starterComposerFocus = nil
+                #endif
             }
             if newValue != old { withMutation(keyPath: \.assistantCurrent) {} }
             UserDefaults.standard.set(newValue?.path ?? "", forKey: "assistant.current")

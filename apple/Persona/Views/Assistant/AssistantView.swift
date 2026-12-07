@@ -2025,6 +2025,7 @@ struct StarterComposer: View {
         }
         #if os(iOS)
         .modifier(attachHost)
+        .starterComposerKeyboard(model, request: uploadDest == nil && space == nil ? model.starterComposerFocus : nil, focused: $focused)
         // The Photos library warmed off the main thread, as a conversation's composer does (#4250).
         .task { if attachOpener != nil { AttachLibrary.prewarm() } }
         .modifier(ComposerCaptureSheets(camera: $showCamera, module: $moduleSheet, scan: $showScan, pages: { addScan($0) }) { add($0) })
@@ -2211,6 +2212,9 @@ struct BeautifulStarterComposer: View {
             // The assistant runs on its machine (the hub's unless set otherwise): files go to that one's temp directory.
             upload(urls)
         }
+        #if os(iOS)
+        .starterComposerKeyboard(model, request: uploadDest == nil && space == nil ? model.starterComposerFocus : nil, focused: $focused)
+        #endif
         .onChange(of: picks) { _, items in
             Task {
                 guard !items.isEmpty else { return }
@@ -2228,6 +2232,23 @@ struct BeautifulStarterComposer: View {
         }
     }
 }
+
+#if os(iOS)
+private extension View {
+    /// A widget may open the app before the field can become first responder. Keep the request through a tree swap.
+    func starterComposerKeyboard(_ model: AppModel, request: UUID?, focused: FocusState<Bool>.Binding) -> some View {
+        tabActiveTask(id: request) {
+            guard let request, model.assistantCurrent == nil, model.starterComposerFocus == request else { return }
+            for _ in 0..<10 {
+                focused.wrappedValue = true
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                if focused.wrappedValue { break }
+            }
+            if model.starterComposerFocus == request { model.starterComposerFocus = nil }
+        }
+    }
+}
+#endif
 
 /// Tool activity in the assistant: one quiet line ("Tools 4 · Run 3 · Read 1"), expandable to the steps.
 struct AssistantToolsRow: View {
