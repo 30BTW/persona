@@ -188,7 +188,7 @@ func TestAssistantReplyDeliveryOpenSiblingSupervisionRound(t *testing.T) {
 		}
 	})
 
-	t.Run("open non-supervision round refuses", func(t *testing.T) {
+	t.Run("open ordinary round in same conversation proves supervising", func(t *testing.T) {
 		items := []proto.Item{
 			{
 				ID: "user-chat#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
@@ -197,12 +197,12 @@ func TestAssistantReplyDeliveryOpenSiblingSupervisionRound(t *testing.T) {
 			},
 		}
 		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
-		if rid != "" || supervising {
-			t.Fatalf("non-supervision open round: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		if rid != "" || !supervising {
+			t.Fatalf("same-conversation open ordinary round: rid=%q supervising=%v, want empty reply and supervising=true", rid, supervising)
 		}
 	})
 
-	t.Run("open sibling supervision round followed by non-supervision round refuses", func(t *testing.T) {
+	t.Run("open sibling supervision round followed by open ordinary round proves supervising", func(t *testing.T) {
 		items := []proto.Item{
 			{
 				ID: "wake-sibling#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
@@ -215,8 +215,166 @@ func TestAssistantReplyDeliveryOpenSiblingSupervisionRound(t *testing.T) {
 			},
 		}
 		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || !supervising {
+			t.Fatalf("trailing open ordinary round: rid=%q supervising=%v, want empty reply and supervising=true", rid, supervising)
+		}
+	})
+
+	t.Run("open ordinary round stamped for another conversation refuses", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "user-other#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
+				Text:   "relayed message from another conversation",
+				Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "other-conv"},
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
 		if rid != "" || supervising {
-			t.Fatalf("non-last open supervision round: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+			t.Fatalf("other-conversation ordinary open round: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("open sibling supervision round followed by other-conversation round refuses", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "wake-sibling#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
+				Text:   "supervision wake for sibling task",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: siblingTurn},
+			},
+			{
+				ID: "user-other#0", Seq: 11, TS: wakeAt.Add(time.Minute), Role: "user", Kind: proto.KindText,
+				Text:   "relayed message from another conversation",
+				Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "other-conv"},
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || supervising {
+			t.Fatalf("non-last open supervision round followed by other-conversation round: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("open queued input refuses", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "user-queued#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
+				Text: "queued user message", Queued: true,
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || supervising {
+			t.Fatalf("open queued input: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("open sibling supervision round followed by queued input refuses", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "wake-sibling#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
+				Text:   "supervision wake for sibling task",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: siblingTurn},
+			},
+			{
+				ID: "user-queued#0", Seq: 11, TS: wakeAt.Add(time.Minute), Role: "user", Kind: proto.KindText,
+				Text: "queued user message", Queued: true,
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || supervising {
+			t.Fatalf("non-last open supervision round followed by queued input: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("open wake input refuses", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "wake-generic#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
+				Text: "generic wake prompt", Wake: true,
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || supervising {
+			t.Fatalf("open wake input: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("open sibling supervision round followed by wake input refuses", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "wake-sibling#0", Seq: 10, TS: wakeAt, Role: "user", Kind: proto.KindText,
+				Text:   "supervision wake for sibling task",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: siblingTurn},
+			},
+			{
+				ID: "wake-generic#0", Seq: 11, TS: wakeAt.Add(time.Minute), Role: "user", Kind: proto.KindText,
+				Text: "generic wake prompt", Wake: true,
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || supervising {
+			t.Fatalf("non-last open supervision round followed by wake input: rid=%q supervising=%v, want empty reply and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("closed ordinary round before or at after refuses", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			replyTS time.Time
+		}{
+			{name: "before after", replyTS: after.Add(-time.Second)},
+			{name: "at after", replyTS: after},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				items := []proto.Item{
+					{
+						ID: "user-old#0", Seq: 10, TS: after.Add(-time.Minute), Role: "user", Kind: proto.KindText,
+						Text: "earlier question",
+					},
+					{
+						ID: "reply-old#0", Seq: 11, TS: tc.replyTS, Role: "assistant", Kind: proto.KindText,
+						Text: "Earlier answer before task completed.",
+					},
+					{
+						ID: "end-old#0", Seq: 12, TS: tc.replyTS.Add(time.Millisecond), Role: "system", Kind: "turn_duration",
+					},
+				}
+				rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+				if rid != "" || supervising {
+					t.Fatalf("stale closed ordinary round (%s): rid=%q supervising=%v, want empty reply and supervising=false", tc.name, rid, supervising)
+				}
+			})
+		}
+	})
+
+	t.Run("closed ordinary round started before after with reply after delivers", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "user-pre#0", Seq: 10, TS: after.Add(-time.Second), Role: "user", Kind: proto.KindText,
+				Text: "check the investigation result",
+			},
+			{
+				ID: "reply-post#0", Seq: 11, TS: after.Add(time.Second), Role: "assistant", Kind: proto.KindText,
+				Text: "The investigation completed and confirmed the result.",
+			},
+			{
+				ID: "end-post#0", Seq: 12, TS: after.Add(2 * time.Second), Role: "system", Kind: "turn_duration",
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "reply-post#0" || supervising {
+			t.Fatalf("closed ordinary round replying after cutoff: rid=%q supervising=%v, want reply-post#0 and supervising=false", rid, supervising)
+		}
+	})
+
+	t.Run("open ordinary round started before after yields supervising without reply", func(t *testing.T) {
+		items := []proto.Item{
+			{
+				ID: "user-pre-open#0", Seq: 10, TS: after.Add(-time.Second), Role: "user", Kind: proto.KindText,
+				Text: "still-open owner turn",
+			},
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "" || !supervising {
+			t.Fatalf("open ordinary round started before cutoff: rid=%q supervising=%v, want empty reply and supervising=true", rid, supervising)
 		}
 	})
 }
