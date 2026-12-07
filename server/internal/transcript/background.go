@@ -86,7 +86,7 @@ func (m *Meta) trackBackground(toolUseID, name string, raw json.RawMessage, ts t
 			return // an older job's deletion must not clear the schedule that replaced it
 		}
 		m.setLoop(nil, "")
-	case "Bash":
+	case "Bash", "PowerShell":
 		if !in.Background {
 			if m.fgBash == nil {
 				m.fgBash = map[string]proto.BackgroundTask{}

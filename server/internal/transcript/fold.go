@@ -193,7 +193,7 @@ func fold(run []proto.Item) proto.Item {
 	fo.Usage = foldUsage(run)
 	fo.Sources = foldSources(run)
 	item := proto.Item{ID: "fold:" + first.ID, Seq: first.Seq, TS: first.TS, Role: "assistant", Kind: proto.KindFold, Fold: fo, TTFTMS: proto.CloneTTFTMS(firstTTFT)}
-	if latestTool >= 0 && run[latestTool].ToolName == "Bash" {
+	if latestTool >= 0 && (run[latestTool].ToolName == "Bash" || run[latestTool].ToolName == "PowerShell") {
 		// Keep the same public caption when the client replaces the calls with this range.
 		var input struct {
 			Description string `json:"description"`

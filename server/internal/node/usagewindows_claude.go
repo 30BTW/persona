@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -327,6 +328,13 @@ func defaultClaudeUsageCommand(ctx context.Context, configDir string, env []stri
 	}
 	script := claudeUsageShellScript(configDir, withEndMarker)
 	cmd := exec.CommandContext(ctx, shell, append([]string{"-ic", script, "persona"}, args...)...)
+	if runtime.GOOS == "windows" {
+		command := commandInProfile("& 'claude'", configDir, powerShellQuote) + localShellArgs(args)
+		if withEndMarker {
+			command += "; $personaUsageExit = $LASTEXITCODE; [Console]::Out.WriteLine(" + powerShellQuote("\n"+claudeUsageEndMarker+"\n") + "); $global:LASTEXITCODE = $personaUsageExit"
+		}
+		cmd = loginShell(ctx, command)
+	}
 	cmd.Env = env
 	return cmd, nil
 }

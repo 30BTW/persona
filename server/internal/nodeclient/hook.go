@@ -216,6 +216,13 @@ func runsCua(input json.RawMessage) bool {
 // same request for up to ResumeWait: the interaction keeps its id, and the hub keeps it pending through the gap.
 // No node at all: nil at once, the TUI asks as usual.
 func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessage {
+	var cached struct {
+		HookEventName string `json:"hook_event_name"`
+		ToolName      string `json:"tool_name"`
+	}
+	if json.Unmarshal(input, &cached) == nil && cached.HookEventName == "PreToolUse" && cached.ToolName == "PowerShell" {
+		return json.RawMessage(`{"continue":true}`)
+	}
 	req := Request{Kind: "hook", Input: input, Pane: pane, Attempt: NewAttempt()}
 	req.AgentPID, req.AgentStart = AgentOf(input)
 	// A live node answers by the interaction's expiry; a socket that is there but never answers must not hold Claude.

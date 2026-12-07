@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func TestAssistantAsideClaudeTools(t *testing.T) {
 	n.state.put("side", sessionState{Origin: originAside, OriginKnown: true})
 	side := n.claudeAssistantMCPAndToolsFor("side", t.TempDir(), false, "")
 	ordinary := n.claudeAssistantMCPAndToolsFor("ordinary", t.TempDir(), false, "")
-	if argAfter(side, "--tools") != assistantAsideBuiltinTools || !slices.Contains(side, "--strict-mcp-config") {
+	if argAfter(side, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantAsideBuiltinTools) || !slices.Contains(side, "--strict-mcp-config") {
 		t.Fatalf("side flags %q", side)
 	}
 	for _, tool := range []string{"Write", "Edit", "Agent", "SendMessage", "Monitor"} {
@@ -129,10 +130,14 @@ func TestAssistantAsideClaudeTools(t *testing.T) {
 			t.Errorf("a side chat has %s", tool)
 		}
 	}
-	if !slices.Contains(strings.Split(argAfter(side, "--tools"), ","), "Bash") {
+	shell := "Bash"
+	if runtime.GOOS == "windows" {
+		shell = "PowerShell"
+	}
+	if !slices.Contains(strings.Split(argAfter(side, "--tools"), ","), shell) {
 		t.Error("a side chat lost the shell the owner keeps for read-only commands")
 	}
-	if argAfter(ordinary, "--tools") != assistantBuiltinTools || slices.Contains(ordinary, "--strict-mcp-config") {
+	if argAfter(ordinary, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || slices.Contains(ordinary, "--strict-mcp-config") {
 		t.Fatalf("ordinary flags %q", ordinary)
 	}
 	var mcp struct {

@@ -66,7 +66,7 @@ func stepOf(l i18n.Lang, it proto.Item) step {
 	}
 	var s step
 	switch name := it.ToolName; name {
-	case "Bash":
+	case "Bash", "PowerShell":
 		s.verb = t("step_run")
 		if b, _ := in["run_in_background"].(bool); b {
 			s.verb = t("step_run_background")

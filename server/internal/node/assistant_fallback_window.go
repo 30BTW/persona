@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
 	"time"
 
@@ -156,6 +157,9 @@ var codexDebugModels = func(ctx context.Context, n *Node, launcher string) ([]by
 	ctx, cancel := context.WithTimeout(ctx, launcherModelsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, shellFlag(shell), n.codexDebugModelsScript(launcher), "persona")
+	if runtime.GOOS == "windows" {
+		cmd = shellCLICommand(ctx, shell, n.launcherForScript(launcher)+" debug models", nil)
+	}
 	cmd.Dir = dir
 	killGroupOnCancel(cmd)
 	return cmd.Output()

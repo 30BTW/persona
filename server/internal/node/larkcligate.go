@@ -917,7 +917,7 @@ func (n *Node) larkCLIBin(c *proto.LarkCLI) string {
 	}
 	if p, _ = exec.LookPath(bin); p == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		out := larkShellOutput(ctx, "command -v "+shellQuote(bin))
+		out := larkShellOutput(ctx, localCommandPath(bin))
 		cancel()
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		if last := strings.TrimSpace(lines[len(lines)-1]); filepath.IsAbs(last) {
@@ -965,7 +965,7 @@ func (n *Node) larkLoginPATH() []string {
 		return dirs
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	out := larkShellOutput(ctx, `printf '\n`+larkLoginPATHMark+`%s\n' "$PATH"`)
+	out := larkShellOutput(ctx, localEnvironmentRead("PATH", larkLoginPATHMark))
 	cancel()
 	dirs = parseLoginPATH(out)
 	n.mu.Lock()

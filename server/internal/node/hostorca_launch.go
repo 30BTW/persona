@@ -83,6 +83,9 @@ func (h *orcaHost) createTerminal(ctx context.Context, space, cwd, label string,
 	}
 
 	shell, typed := h.launchShell(ctx)
+	if orcaOnWindows() && (shell == "" || typed != "pwsh") {
+		return nil, host.Mark(fmt.Errorf("Orca must support selecting PowerShell 7 (pwsh.exe) for Windows terminals"), host.ErrNotDelivered)
+	}
 	var opts []orcart.CreateOption
 	if env := orcaEnv(how.env); env != nil {
 		opts = append(opts, orcart.WithEnv(env))
@@ -140,11 +143,8 @@ func orcaCdLine(cwd, root string) string {
 // orcaOnWindows: the node and its Orca run on Windows. A var for tests.
 var orcaOnWindows = func() bool { return runtime.GOOS == "windows" }
 
-// launchShell is the shell a terminal the node types its starts into should run (terminal.create's shell), and the
-// one it then reports to them (host.Created's Shell): "" for both, Orca's default, except on Windows. There Orca
-// opens Windows PowerShell by default, which reads neither the `cd -- <dir> &&` Run types nor the POSIX start
-// (#9810), so the terminal runs Git Bash when Orca can be told so (orcart.CapShellSelection). An Orca that cannot keeps
-// its default: a user who made that Git Bash still starts as before.
+// launchShell explicitly selects verified PowerShell 7 on Windows. Runtimes
+// without shell selection are refused before terminal creation.
 func (h *orcaHost) launchShell(ctx context.Context) (shell, typed string) {
 	if !orcaOnWindows() {
 		return "", ""
@@ -153,7 +153,11 @@ func (h *orcaHost) launchShell(ctx context.Context) (shell, typed string) {
 	if err != nil || !slices.Contains(st.Capabilities, orcart.CapShellSelection) {
 		return "", ""
 	}
-	return orcart.GitBash, "bash"
+	ps, err := windowsLoginShell()
+	if err != nil {
+		return "", ""
+	}
+	return ps, "pwsh"
 }
 
 // resolveWorktree locates the best-matching local Orca worktree for cwd.
@@ -360,7 +364,11 @@ func (h *orcaHost) Run(ctx context.Context, pane host.PaneRef, command string) e
 				return err
 			}
 		}
-		return orcaInputErr(h.c.Send(ctx, launch.terminal.Target(), "cd -- "+shellQuote(launch.cwd)+" && "+command+"\r"))
+		line := "cd -- " + shellQuote(launch.cwd) + " && " + command
+		if orcaOnWindows() {
+			line = localDirectoryCommand(launch.cwd, command)
+		}
+		return orcaInputErr(h.c.Send(ctx, launch.terminal.Target(), line+"\r"))
 	}
 	return host.Mark(fmt.Errorf("orca: the newly created shell was replaced or is no longer writable"), host.ErrNotDelivered)
 }

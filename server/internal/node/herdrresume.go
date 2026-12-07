@@ -2,9 +2,11 @@ package node
 
 import (
 	"context"
-	"encoding/base64"
+	"crypto/sha256"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -73,12 +75,18 @@ type claudeLaunch = agentLaunch
 // claudeCommandLine is the command that starts Claude for spec with args (--session-id / --resume …, mode flags),
 // quoting with q.
 func (n *Node) claudeCommandLine(spec claudeLaunch, args string, q func(string) string) string {
+	if runtime.GOOS == "windows" {
+		q = powerShellQuote
+	}
 	launcher := n.launcherCommandQ(spec.Launcher, q)
 	if spec.ConfigDir != "" {
 		launcher = n.launcherCommandIn(spec.Launcher, spec.ConfigDir, q)
 	}
 	if spec.managed {
 		launcher = q(n.bin) + " launch " + spec.Launcher
+		if runtime.GOOS == "windows" {
+			launcher = "& " + q(n.bin) + " launch " + q(spec.Launcher)
+		}
 		if spec.ConfigDir != "" {
 			launcher = commandInProfile(launcher, spec.ConfigDir, q)
 		}
@@ -157,8 +165,11 @@ func (n *Node) claudeResumeArgv(spec claudeLaunch, id string) (argv []string, ok
 // restored pane with (herdrRestoreShells). A PowerShell pane on Windows gets powerShellResumeArgv; every other shell
 // gets `eval "<command>"` (dquote), exactly the line it got before.
 func (n *Node) resumeArgv(command func(q func(string) string) string) (argv []string, ok bool) {
+	if runtime.GOOS == "windows" && !powerShellPane(herdrRestoreShells(n.home)...) {
+		return nil, false
+	}
 	if shells := herdrRestoreShells(n.home); powerShellPane(shells...) {
-		return powerShellResumeArgv(n.agentStartCommand(command(shellQuote), shellQuote, shells...))
+		return powerShellResumeArgvIn(n.dir, n.agentStartCommand(command(powerShellQuote), powerShellQuote, shells...))
 	}
 	cmd := n.agentCommand(command(dquote), dquote, herdrPaneShell())
 	if !resumeSayable(cmd) {
@@ -167,45 +178,40 @@ func (n *Node) resumeArgv(command func(q func(string) string) string) (argv []st
 	return []string{"eval", cmd}, true
 }
 
-// windowsRestoreShells are the shells for the resume_argv of classic herdr on Windows. herdr opens a restored pane
-// with `[terminal] default_shell`, else pwsh.exe from PATH, else powershell.exe (pane.rs, v0.9.5), whatever the pane
-// ran before, so this is the config half of a new pane's decision (windowsPaneShellDecision): PowerShell, pwsh and no
-// answer are a PowerShell pane; Git Bash, cmd.exe (which can run neither line) and other shells keep the eval line.
+// windowsRestoreShells selects only PowerShell 7 for Windows restore scripts.
+// A config naming a legacy shell cannot register a POSIX eval fallback.
 func windowsRestoreShells(home string) []string {
 	return windowsPaneShellDecision(true, "", nil, herdr.TerminalDefaultShell(home))
 }
 
-// powerShellResumeArgv is the resume_argv for a restored pane that runs PowerShell (Windows PowerShell 5.1 or
-// PowerShell 7), which has no eval and reads the eval line's quotes differently (#9853). It hands cmd, the Agent's
-// POSIX command as a start file in such a pane holds it (agentStartCommand), to Git Bash; herdr types
-//
-//	. '<Git Bash>' -ic '. <(base64 -d <<< <cmd in base64>)'
-//
-// herdr takes only a plain command name first (agent_resume.rs), so the invocation operator is PowerShell's `.`,
-// which runs a program as `&` does. herdr quotes the other elements in apostrophes, which PowerShell reads as its own
-// verbatim strings while none of its single-quote characters is inside. cmd crosses in base64 because every POSIX
-// quoting of a Windows path needs an apostrophe, a double quote or a backslash: herdr refuses apostrophes, a double
-// quote does not survive Windows PowerShell 5.1's rebuilding of native arguments, and PowerShell 7's escaping of
-// quotes and backslashes is not Git Bash's (powerShellSourceCommand). Git Bash sources the decoded command as it
-// sources a start file, so ~/.bashrc launchers apply and the pane stays the Agent's terminal. ok is false without Git
-// Bash, for a Git Bash path herdr or PowerShell cannot take, and over herdr's length limit.
+// powerShellResumeArgv registers a retained private script with a short, Herdr-safe
+// invocation. The complete command stays in UTF-8 script content.
 func powerShellResumeArgv(cmd string) (argv []string, ok bool) {
-	bash, err := powerShellStartShell()
-	if err != nil {
+	return powerShellResumeArgvIn(os.TempDir(), cmd)
+}
+
+func powerShellResumeArgvIn(dir, cmd string) (argv []string, ok bool) {
+	if _, err := powerShellStartShell(); err != nil {
 		return nil, false
 	}
-	argv = []string{".", bash, "-ic", ". <(base64 -d <<< " + base64.StdEncoding.EncodeToString([]byte(cmd)) + ")"}
-	size := 0
-	for _, a := range argv {
-		if strings.ContainsAny(a, "'\u2018\u2019\u201a\u201b") || strings.IndexFunc(a, unicode.IsControl) >= 0 {
-			return nil, false
-		}
-		size += len(a)
-	}
-	if size > maxResumeArgv {
+	if dir == "" {
 		return nil, false
 	}
-	return argv, true
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, false
+	}
+	// A stable, retained script survives repeated Herdr restores, including when
+	// the node is offline. Identical reports reuse the same private file.
+	sum := sha256.Sum256([]byte(cmd))
+	path := filepath.Join(dir, fmt.Sprintf("agent-resume-%x.ps1", sum[:12]))
+	if strings.ContainsAny(path, "'\u2018\u2019\u201a\u201b") || strings.IndexFunc(path, unicode.IsControl) >= 0 || len(path)+1 > maxResumeArgv {
+		return nil, false
+	}
+	content := "$ErrorActionPreference = 'Stop'\n$global:LASTEXITCODE = 0\ntry {\n" + cmd + "\n} catch { [Console]::Error.WriteLine($_.ToString()); $global:LASTEXITCODE = 1 }\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return nil, false
+	}
+	return []string{".", path}, true
 }
 
 // maxResumeArgv is herdr's limit on a resume_argv's total length (agent_resume.rs, v0.9.5).
@@ -313,7 +319,7 @@ func (n *Node) agentResumeArgv(spec agentLaunch, id string) (argv []string, ok b
 	}
 	return n.resumeArgv(func(q func(string) string) string {
 		if kind == "codex" {
-			return q(n.bin) + " codex-start --herdr-resume " + n.herdrCodexLauncher(spec.Launcher, q) + codexTaskFlags(spec.TaskInstructions, q) + " resume " + id
+			return localInvocation(n.bin, q) + " codex-start --herdr-resume " + n.herdrCodexLauncher(spec.Launcher, q) + codexTaskFlags(spec.TaskInstructions, q) + " resume " + id
 		}
 		if _, program, ok := workAgent(kind); ok {
 			launcher := spec.Launcher
@@ -407,7 +413,7 @@ func (n *Node) reportResume(ctx context.Context, h *herdrHost, pane string, spec
 		if spec.Agent == ompAgent && n.ompKnownFile(spec.ID) == "" {
 			n.logf("herdr resume: %s (%s) is an omp with no known session file: no resume command reported", pane, spec.ID)
 		} else {
-			n.logf("herdr resume: %s (%s) not given a resume command (herdr would refuse it: an apostrophe, a control character or too long; or no Git Bash for a PowerShell pane)", pane, spec.ID)
+			n.logf("herdr resume: %s (%s) not given a resume command (herdr would refuse it: an apostrophe, a control character or too long; or PowerShell 7 / its restore script is unavailable)", pane, spec.ID)
 		}
 		return
 	}
@@ -627,6 +633,11 @@ func (n *Node) backfillResume(agents []host.Agent) {
 					profile = []string{w.st.ConfigDir}
 				}
 				settings, hooks := n.claudeStartSettings(ctx, w.st.Launcher, "claude", w.st.Cwd, profile...)
+				settings, policyErr := n.claudePowerShellStartSettings(ctx, w.st.Launcher, w.st.Cwd, settings)
+				if policyErr != nil {
+					n.logf("herdr resume: Claude shell policy could not be prepared: %v", policyErr)
+					continue
+				}
 				spec = agentLaunch{Agent: w.kind, Launcher: w.st.Launcher, ConfigDir: w.st.ConfigDir, Settings: settings, Hooks: hooks, Display: n.liveRepliesPlugin(hooks),
 					TaskInstructionFile: w.st.TaskInstructionFile, Model: n.claudeModelArg(w.st.Launcher, w.st.Model), Effort: w.st.ModelEffort, Plugins: n.claudeLoadsPlugins(ctx), ID: w.id,
 					Mode: backfillMode(w.kind, w.st), PlanThen: backfillPlanThen(w.kind, w.st)}

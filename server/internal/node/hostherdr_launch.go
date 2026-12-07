@@ -21,12 +21,18 @@ func (h *herdrHost) CreateSlot(ctx context.Context, space, cwd, label string) (*
 // CreateSpaceEnv is CreateSpace whose first pane's shell starts with env added (host.EnvLauncher). The label is never
 // the home space's (ordinarySpaceLabel): only createHomeSpace makes that one.
 func (h *herdrHost) CreateSpaceEnv(ctx context.Context, cwd, label string, env []string) (*host.Created, error) {
+	if err := windowsClassicTerminalGuard(ctx, h.c); err != nil {
+		return nil, host.Mark(err, host.ErrNotDelivered)
+	}
 	c, err := h.c.WorkspaceCreate(ctx, cwd, ordinarySpaceLabel(label), env...)
 	return fromHerdrCreated("", c), err
 }
 
 // createHomeSpace makes the home space on the own server: the one workspace labelled homeSpaceLabel (panes_home.go).
 func (h *herdrHost) createHomeSpace(ctx context.Context, cwd string) (*host.Created, error) {
+	if err := windowsClassicTerminalGuard(ctx, h.c); err != nil {
+		return nil, host.Mark(err, host.ErrNotDelivered)
+	}
 	c, err := h.c.WorkspaceCreate(ctx, cwd, homeSpaceLabel)
 	return fromHerdrCreated("", c), err
 }
@@ -36,6 +42,9 @@ func (h *herdrHost) CreateSlotEnv(ctx context.Context, space, cwd, label string,
 	t, err := h.target(ctx, space)
 	if err != nil {
 		return nil, err
+	}
+	if err := windowsClassicTerminalGuard(ctx, t.c); err != nil {
+		return nil, host.Mark(err, host.ErrNotDelivered)
 	}
 	c, err := t.c.TabCreate(ctx, t.id, cwd, label, env...)
 	return fromHerdrCreated(t.session, c), err
@@ -143,6 +152,9 @@ func (h *herdrHost) Split(ctx context.Context, pane host.PaneRef, direction, cwd
 	if err != nil {
 		return host.PaneRef{}, err
 	}
+	if err := windowsClassicTerminalGuard(ctx, t.c); err != nil {
+		return host.PaneRef{}, host.Mark(err, host.ErrNotDelivered)
+	}
 	id, err := t.c.PaneSplit(ctx, t.id, direction, cwd)
 	if err != nil {
 		return host.PaneRef{}, err
@@ -168,6 +180,9 @@ func (h *herdrHost) CreateWorktreeFromMain(ctx context.Context, space, mainRoot,
 // CreateWorktreeFromCwd has herdr make the worktree from the repository root itself, on the own server: no workspace
 // holds that repository (worktreeCreate), so none is looked for; herdr's workspace still carries the repository.
 func (h *herdrHost) CreateWorktreeFromCwd(ctx context.Context, root, branch, path string) (*host.Created, error) {
+	if err := windowsClassicTerminalGuard(ctx, h.c); err != nil {
+		return nil, host.Mark(err, host.ErrNotDelivered)
+	}
 	c, err := h.c.WorktreeCreateFromCwd(ctx, root, branch, path)
 	if err != nil {
 		return nil, err
@@ -183,6 +198,9 @@ func (h *herdrHost) createWorktree(ctx context.Context, space, mainRoot, base, b
 	t, err := h.target(ctx, space)
 	if err != nil {
 		return nil, err
+	}
+	if err := windowsClassicTerminalGuard(ctx, t.c); err != nil {
+		return nil, host.Mark(err, host.ErrNotDelivered)
 	}
 	space = t.id
 	if mainRoot != "" {

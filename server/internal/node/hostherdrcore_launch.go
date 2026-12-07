@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -304,6 +305,13 @@ func (h *herdrCoreHost) createUnplaced(ctx context.Context, cwd string, env []st
 func (h *herdrCoreHost) openShell(ctx context.Context, cwd string, labels map[string]string, env []string) (*herdrcore.Terminal, error) {
 	opts := herdrcore.RunOpts{Cwd: cwd, Env: shellEnv(env), Keep: true, NoParent: true, Labels: labels}
 	program := herdrCoreProgramIn(ctx)
+	if runtime.GOOS == "windows" && program == nil {
+		ps, err := windowsLoginShell()
+		if err != nil {
+			return nil, host.Mark(err, host.ErrNotDelivered)
+		}
+		opts.Argv = []string{ps, "-NoLogo"}
+	}
 	if program != nil {
 		opts.Argv, opts.Keep = program.Argv, false
 		if program.Cwd != "" {

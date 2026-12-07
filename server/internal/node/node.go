@@ -4065,7 +4065,7 @@ func claudeVersion(ctx context.Context) string {
 func claudeProbe(ctx context.Context) (version string, missing bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := loginShell(ctx, "command claude --version").Output()
+	out, err := loginShell(ctx, localClaudeVersionCommand()).Output()
 	return claudeProbeResult(out, err, ctx.Err() != nil)
 }
 
@@ -4100,20 +4100,28 @@ var terminalEscapes = lazyre.New(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*
 
 var claudeVersionLine = lazyre.New(`^\s*v?(\d+\.\d+\.\d+\S*)\s*(\(Claude Code\))?\s*$`)
 
-// interactiveShell is the shell a launcher runs in interactively, so its rc file defines the launcher function:
-// loginShellProgram. On Windows that is Git Bash, never a bare bash, which is WSL there (a claude handed to WSL found
-// no Claude Code and exited, and the assistant stayed silent, #1994); without Git Bash it says so.
+// interactiveShell selects the local launcher shell, including PowerShell 7 on Windows.
 func interactiveShell() (string, error) {
+	if runtime.GOOS == "windows" {
+		return windowsLoginShell()
+	}
 	if sh := loginShellProgram(); sh != "" {
 		return sh, nil
 	}
-	return "", errors.New("这台电脑上没有 Git Bash（Git for Windows）：Claude Code 在 Windows 上也要它，装上后再试")
+	return "", errors.New("no supported login shell is available")
 }
 
-// loginShell runs a command in the user's shell the way their terminal starts it, so the rc files' functions and PATH
-// are available (loginShellProgram, shellFlag: zsh -ic, or bash -ic; on macOS the account's own bash or zsh, -lic; Git
-// Bash on Windows).
+// loginShell runs a native script in the local launcher shell with its profile
+// available. PowerShell failures preserve their native exit code.
 func loginShell(ctx context.Context, script string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		shell, err := windowsLoginShell()
+		cmd := exec.CommandContext(ctx, shell, "-NoLogo", "-NonInteractive", "-Command", powerShellProcessScript(script))
+		if err != nil {
+			cmd.Err = err
+		}
+		return cmd
+	}
 	shell := loginShellProgram()
 	cmd := exec.CommandContext(ctx, shell, shellFlag(shell), script)
 	cmd.Stdin = nil

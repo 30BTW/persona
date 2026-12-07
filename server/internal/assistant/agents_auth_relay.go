@@ -168,7 +168,7 @@ func commandPrinted(items []proto.Item, link string, full func(id string) (strin
 // MCP tool) is not where its own program speaks.
 func commandTool(name string) bool {
 	switch name {
-	case "Bash", "BashOutput":
+	case "Bash", "PowerShell", "BashOutput":
 		return true
 	}
 	return false

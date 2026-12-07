@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -81,6 +82,12 @@ func codexShell(launcher string) string { return codexShellWith(launcher, "app-s
 // codexShellWith is codexShell for another subcommand of the launcher's codex (`debug models`,
 // assistant_fallback_window.go).
 func codexShellWith(launcher, sub string) string {
+	if runtime.GOOS == "windows" {
+		if sub != "" {
+			return powerShellCodexPrelude + launcher + " " + sub
+		}
+		return powerShellCodexPrelude + launcher
+	}
 	return `__persona_args=("$@")
 function __persona_codex {
   if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then
@@ -108,6 +115,28 @@ func (n *Node) spawnCodex(id, cwd, launcher string, resume, spare bool, options 
 // codexAssistantCommand is the command that runs the Codex assistant's app-server with launcher in shell.
 func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exec.Cmd {
 	env := identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), "PERSONA_ASSISTANT=1")
+	if runtime.GOOS == "windows" {
+		command := n.launcherForScript(launcher) + " app-server"
+		if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
+			catalog, _ := n.codexCatalogFor(provider)
+			managed := managedEnv(provider)
+			prefix := launchArgv("codex", nil, provider.Args, launcherDefaultEffort(provider), provider.Model, managed, catalog)
+			args = append(append(prefix[1:], args...), "app-server")
+			env = identity.Environment(withoutEnv(env, envClearFor(provider)), managed...)
+			command = "& 'codex'"
+			env = append(env, powerShellManagedEnvironment(managed))
+		}
+		line := command + localShellArgs(args)
+		if launcher == "codex" {
+			line = powerShellCodexCommand(command, args)
+		}
+		if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
+			line = powerShellCodexCommand(command, args)
+		}
+		cmd := exec.Command(shell, "-NoLogo", "-NonInteractive", "-Command", powerShellProcessScript(line))
+		cmd.Env = withOpGuardEnv(env, n.dir)
+		return cmd
+	}
 	var script string
 	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 		catalog, _ := n.codexCatalogFor(provider)
@@ -135,6 +164,7 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 	} else {
 		script = codexShell(n.launcherForScript(launcher))
 	}
+
 	cmd := exec.Command(shell, append([]string{shellFlag(shell), script, "persona"}, args...)...)
 	cmd.Env = withOpGuardEnv(env, n.dir)
 	return cmd

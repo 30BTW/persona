@@ -372,10 +372,11 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	if err := os.WriteFile(file, b, 0o600); err != nil {
 		return nil, err
 	}
-	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, shellQuote(n.bin)+" codex-start "+shellQuote(file), "")
+	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, localInvocation(n.bin, shellQuote)+" codex-start "+localShellQuote(file), "")
 	if err != nil {
 		return nil, err
 	}
+	defer cleanupHerdrCoreStart(ctx)
 	created, err := n.newTab(ctx, launch, cwd, ws, tabName, "") // retire.go
 	if err != nil {
 		return nil, err
@@ -397,8 +398,8 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		return nil, n.startTabFailed(ctx, launch, created, ws, anchor, err)
 	}
 	shells := n.startPaneShells(ctx, launch, created)
-	cmd := n.agentStartCommand(shellQuote(n.bin)+" codex-start "+shellQuote(file), shellQuote, shells...) // agentenv.go
-	typed, err := n.runAgentCommand(ctx, launch, created, ws, anchor, cmd, shells...)                     // typedstart.go
+	cmd := n.agentStartCommand(localInvocation(n.bin, shellQuote)+" codex-start "+localShellQuote(file), shellQuote, shells...) // agentenv.go
+	typed, err := n.runAgentCommand(ctx, launch, created, ws, anchor, cmd, shells...)                                           // typedstart.go
 	if err != nil {
 		if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
 			return nil, unconfirmedStart(err) // a switch's message may be in it (engine_switch.go)

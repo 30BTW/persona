@@ -516,7 +516,7 @@ func (n *Node) checkSwitchConfigDir(id, launcher, dir string, known bool) error 
 var loginShellConfigDir = func(ctx context.Context) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, onboardingShellEnvTimeout)
 	defer cancel()
-	out, err := loginShell(ctx, `printf '%s\n' "__PERSONA_CONFIG_DIR__$CLAUDE_CONFIG_DIR" </dev/null`).Output()
+	out, err := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_CONFIG_DIR__")).Output()
 	if err != nil {
 		return "", false
 	}
@@ -955,6 +955,9 @@ func (n *Node) restarting(id string) bool {
 // cdThen is cmd typed after changing to dir, for a shell among shells: `cd <dir> && cmd`, and `cd <dir>; cmd` in nu
 // and elvish, which have no &&.
 func cdThen(dir, cmd string, shells ...string) string {
+	if powerShellPane(shells...) {
+		return "Set-Location -LiteralPath " + powerShellQuote(dir) + "; " + cmd
+	}
 	sep := " && "
 	for _, s := range shells {
 		switch strings.TrimPrefix(filepath.Base(s), "-") {

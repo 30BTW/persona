@@ -11,6 +11,7 @@ import (
 	"hash"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,11 @@ func executeRoutineCheck(ctx context.Context, raw json.RawMessage, watch bool) (
 	// The subshell preserves the command's status without interactive bash printing its own "exit" afterward.
 	// This unattended check needs no job control: keep its children in the group cancellation owns.
 	marker := "\x1epersona-routine-" + rand.Text() + "\x1f"
-	cmd := loginShell(ctx, "set +m; builtin printf '%s' "+shellQuote(marker)+"; ( builtin eval "+shellQuote(p.Command)+" )")
+	script := "set +m; builtin printf '%s' " + shellQuote(marker) + "; ( builtin eval " + shellQuote(p.Command) + " )"
+	if runtime.GOOS == "windows" {
+		script = "[Console]::Out.Write(" + powerShellQuote(marker) + "); & ([ScriptBlock]::Create(" + powerShellQuote(p.Command) + "))"
+	}
+	cmd := loginShell(ctx, script)
 	cmd.Dir, _ = os.UserHomeDir()
 	killGroupOnCancel(cmd)
 	output := routineCheckOutput{marker: []byte(marker)}

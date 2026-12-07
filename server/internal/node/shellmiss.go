@@ -42,6 +42,7 @@ var shellMissLines = []struct {
 	re   *lazyre.Regexp
 	kind string
 }{
+	{lazyre.New(`^(pwsh): (.+): command not found$`), missNotFound},
 	// bash (and sh as bash): "bash: x: command not found", "-bash: …", "/bin/bash: …", "bash: line 1: …"; Fedora's
 	// handler adds "...".
 	{lazyre.New(`^([^\s:]+)(?:: line \d+)?: ([^\s:]+): command not found(?:\.\.\.)?$`), missNotFound},
@@ -453,6 +454,13 @@ func (n *Node) launcherListed(ctx context.Context, name string) bool {
 // line after the command, for the timeout to name. shellBack says the tab's shell is back in front (or that the host
 // cannot tell): a missing claude ends the start only then, since a launcher may go on after its first try.
 func (p *startProbe) verdict(screen string, shellBack func() bool) (refused error, other string) {
+	if strings.HasSuffix(p.startFile, ".ps1") {
+		marker := "__PERSONA_START_EXIT__:" + filepath.Base(p.startFile) + ":"
+		if _, rest, ok := strings.Cut(screen, marker); ok && shellBack() {
+			code, _, _ := strings.Cut(rest, "\n")
+			return refusal("launcher_failed", "The Windows Agent exited before becoming ready (exit "+strings.TrimSpace(code)+")", map[string]any{"launcher": p.launcher}), ""
+		}
+	}
 	for _, m := range shellMisses(screen, p.anchor, p.knows, p.startFile) {
 		switch {
 		case p.rejects(m):

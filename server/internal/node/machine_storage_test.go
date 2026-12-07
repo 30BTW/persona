@@ -448,7 +448,7 @@ func TestReadRunningProcsCrossPlatformAndUnsupportedFailClosed(t *testing.T) {
 	// - Detects node.exe running npm-cli.js (including quoted paths with spaces)
 	// - Allows cleanup when only an unrelated node.exe server is running with a known CommandLine
 	winCimNpmRun := func(_ context.Context, name string, _ ...string) ([]byte, error) {
-		if name != "powershell" {
+		if windowsShellName(name) != "pwsh" {
 			t.Fatalf("unexpected windows cmd: %s", name)
 		}
 		return []byte(strings.Join([]string{
@@ -476,7 +476,7 @@ func TestReadRunningProcsCrossPlatformAndUnsupportedFailClosed(t *testing.T) {
 	// Windows PowerShell Win32_Process with only an unrelated node.exe server (readable CommandLine):
 	// npm/npx is NOT in use.
 	winCimServerRun := func(_ context.Context, name string, _ ...string) ([]byte, error) {
-		if name != "powershell" {
+		if windowsShellName(name) != "pwsh" {
 			t.Fatalf("unexpected windows cmd: %s", name)
 		}
 		return []byte(strings.Join([]string{
@@ -515,7 +515,7 @@ func TestReadRunningProcsCrossPlatformAndUnsupportedFailClosed(t *testing.T) {
 	// - go/python still detected accurately by image name
 	// - npm/npx MUST fail closed (inUse=true, unknown=true) because command lines are unavailable
 	winTasklistFallback := func(_ context.Context, name string, _ ...string) ([]byte, error) {
-		if name == "powershell" {
+		if windowsShellName(name) == "pwsh" {
 			return nil, errors.New("powershell unavailable")
 		}
 		if name != "tasklist" {

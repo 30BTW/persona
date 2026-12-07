@@ -385,7 +385,7 @@ func couldInvokeConnector(toolName string) bool {
 
 func isShellTool(toolName string) bool {
 	switch strings.ToLower(toolName) {
-	case "bash", "shell", "shell_command", "exec_command", "run_command":
+	case "bash", "powershell", "shell", "shell_command", "exec_command", "run_command":
 		return true
 	}
 	return false

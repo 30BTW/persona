@@ -1494,6 +1494,12 @@ func (n *Node) buildAgyWarmCmd(p proto.ModelRunParams, builtinAgyBacked bool, la
 		n.launcherForScript(p.Launcher) +
 		" acp --agent " + shellQuote(agyModelRunAgentName) +
 		" --include-default-customizations=false --disable-telemetry"
+	if runtime.GOOS == "windows" {
+		script = n.launcherForScript(p.Launcher) + " acp --agent " + powerShellQuote(agyModelRunAgentName) + " --include-default-customizations=false --disable-telemetry"
+		script = localEnvironment("HOME", isoHome, localEnvironment("USERPROFILE", isoHome, localEnvironment("AGY_CLI_DISABLE_AUTO_UPDATE", "true", localUnset("ANTIGRAVITY_CLI_CONFIG_DIR", script))))
+		script = powerShellAgyFileSignIn(filepath.Join(isoHome, ".gemini", "antigravity-cli"), script)
+		script = localDirectoryCommand(wsDir, script)
+	}
 	cmd := loginShell(context.Background(), script)
 	return cmd, nil
 }

@@ -93,6 +93,9 @@ func herdrAgentFor(launch host.Launcher, kind string) string {
 // it): "" unless they take `VAR=val cmd`, so csh, pwsh, nu, xonsh, elvish and a shell not known get the command as
 // before, without it.
 func typedHerdrAgent(launch host.Launcher, kind string, shells ...string) string {
+	if powerShellPane(shells...) {
+		return herdrAgentFor(launch, kind)
+	}
 	if !takesAssign(shells...) {
 		return ""
 	}
@@ -118,6 +121,9 @@ var assignShells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash"
 func withHerdrAgent(agent, cmd string) string {
 	if agent == "" {
 		return cmd
+	}
+	if runtime.GOOS == "windows" {
+		return localEnvironment(herdrAgentEnv, agent, cmd)
 	}
 	return herdrAgentEnv + "=" + agent + " " + cmd
 }

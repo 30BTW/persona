@@ -703,6 +703,9 @@ func (n *Node) secretStartProblem(kind, launcher, resume, ticket string) error {
 func (n *Node) withSecretTicket(line, launcher, ticket string, q func(string) string) string {
 	rest := strings.TrimPrefix(line, n.launcherCommandQ(launcher, q))
 	wrap := q(n.bin) + " launch --ticket " + q(ticket) + " "
+	if runtime.GOOS == "windows" {
+		wrap = "& " + powerShellQuote(n.bin) + " launch --ticket " + powerShellQuote(ticket) + " "
+	}
 	sl, _ := n.secretLaunchOf(launcher)
 	switch {
 	case sl.managed:
@@ -714,6 +717,9 @@ func (n *Node) withSecretTicket(line, launcher, ticket string, q func(string) st
 	}
 	word := "claude" // plain claude, with the start directory it may carry in front (launcherCommandQ)
 	if d := n.claudeStartDir.Load(); d != nil && *d != "" {
+		if runtime.GOOS == "windows" {
+			return localEnvironment("CLAUDE_CONFIG_DIR", *d, wrap+"-- "+word+rest)
+		}
 		return "CLAUDE_CONFIG_DIR=" + shellDirQ(*d, q) + " " + wrap + "-- " + word + rest
 	}
 	return wrap + "-- " + word + rest

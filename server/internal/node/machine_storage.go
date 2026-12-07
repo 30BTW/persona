@@ -1767,7 +1767,16 @@ func readRunningProcsForOS(ctx context.Context, goos string, runCmd func(context
 			return storageProcList{}, errors.New("windows process command runner unavailable")
 		}
 		cmdCtx, cancel := context.WithTimeout(ctx, storageProcCmdTimeout)
-		out, psErr := runCmd(cmdCtx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
+		shell := "pwsh.exe"
+		if runtime.GOOS == "windows" {
+			var err error
+			shell, err = windowsLoginShell()
+			if err != nil {
+				cancel()
+				return storageProcList{}, err
+			}
+		}
+		out, psErr := runCmd(cmdCtx, shell, "-NoProfile", "-NonInteractive", "-Command",
 			"Get-CimInstance Win32_Process | Select-Object Name,CommandLine | ConvertTo-Csv -NoTypeInformation")
 		cancel()
 		if psErr == nil {

@@ -195,7 +195,7 @@ func (n *Node) modelRunClaude(ctx context.Context, p proto.ModelRunParams, dir s
 		b.WriteString(" --system-prompt-file " + scriptPath(path))
 	}
 	if p.Model != "" {
-		b.WriteString(" --model " + shellQuote(p.Model))
+		b.WriteString(" --model " + localShellQuote(p.Model))
 	}
 	if p.Effort != "" {
 		b.WriteString(" --effort " + p.Effort)
@@ -216,6 +216,15 @@ func (n *Node) modelRunClaude(ctx context.Context, p proto.ModelRunParams, dir s
 		return proto.ModelRunAnswer{}, err
 	}
 	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+n.launcherForScript(p.Launcher)+b.String()+" < "+scriptPath(in))
+	if runtime.GOOS == "windows" {
+		input, openErr := os.Open(in)
+		if openErr != nil {
+			return proto.ModelRunAnswer{}, openErr
+		}
+		defer input.Close()
+		cmd = loginShell(ctx, n.launcherForScript(p.Launcher)+b.String())
+		cmd.Dir, cmd.Stdin = dir, input
+	}
 	killGroupOnCancel(cmd)
 	raw, runErr := cmd.CombinedOutput() // claude -p repeats no prompt: what it prints is its result or its error
 	text := strings.TrimSpace(string(raw))
@@ -288,7 +297,7 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 	}
 	args = append(args[:len(args)-1], "-c", "include_apply_patch_tool=false", "-")
 	for i, arg := range args {
-		args[i] = shellQuote(arg)
+		args[i] = localShellQuote(arg)
 	}
 
 	in, err := writeTempFile(dir, "prompt.md", p.Prompt)
@@ -296,6 +305,15 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 		return proto.ModelRunAnswer{}, err
 	}
 	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+codexShellWith(n.launcherForScript(p.Launcher)+" "+strings.Join(args, " "), "")+" < "+scriptPath(in))
+	if runtime.GOOS == "windows" {
+		input, openErr := os.Open(in)
+		if openErr != nil {
+			return proto.ModelRunAnswer{}, openErr
+		}
+		defer input.Close()
+		cmd = loginShell(ctx, codexShellWith(n.launcherForScript(p.Launcher)+" "+strings.Join(args, " "), ""))
+		cmd.Dir, cmd.Stdin = dir, input
+	}
 	cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -810,6 +828,9 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 			return proto.ModelRunAnswer{}, fmt.Errorf("model.run: %s CLI executable not found", p.Launcher)
 		}
 		launcherCmd = scriptPath(bin)
+		if runtime.GOOS == "windows" {
+			launcherCmd = "& " + launcherCmd
+		}
 	}
 
 	runCold := func(includeEffort bool) (proto.ModelRunAnswer, bool, error) {
@@ -822,7 +843,7 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 			if arg == settingsPath {
 				args[i] = scriptPath(arg)
 			} else {
-				args[i] = shellQuote(arg)
+				args[i] = localShellQuote(arg)
 			}
 		}
 		// Override HOME only on the agy invocation (after loginShell sources ~/.zshrc) so shell aliases/PATH still resolve
@@ -836,6 +857,16 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		defer cancelRun(nil)
 
 		cmd := loginShell(runCtx, script)
+		if runtime.GOOS == "windows" {
+			input, openErr := os.Open(inPath)
+			if openErr != nil {
+				return proto.ModelRunAnswer{}, false, openErr
+			}
+			defer input.Close()
+			cmd = loginShell(runCtx, powerShellAgyFileSignIn(filepath.Join(isoHome, ".gemini", "antigravity-cli"), launcherCmd+" "+strings.Join(args, " ")))
+			cmd.Dir, cmd.Stdin = dir, input
+			cmd.Env = withAgyFileSignIn(append(withoutEnv(cmd.Environ(), []string{"HOME", "USERPROFILE"}), "HOME="+isoHome, "USERPROFILE="+isoHome), filepath.Join(isoHome, ".gemini", "antigravity-cli"))
+		}
 		killGroupOnCancel(cmd)
 		return runAgyModelCommandInDetailed(runCtx, cancelRun, cmd, p, isoHome, timedOut)
 	}

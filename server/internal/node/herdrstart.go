@@ -246,7 +246,7 @@ func herdrBinary(ctx context.Context, bin string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := loginShell(ctx, "command -v "+shellQuote(bin)).Output()
+	out, err := loginShell(ctx, localCommandPath(bin)).Output()
 	if err != nil {
 		return ""
 	}

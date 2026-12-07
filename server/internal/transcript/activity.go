@@ -74,7 +74,7 @@ func activityLine(name string, input json.RawMessage) string {
 	}
 	var s string
 	switch name {
-	case "Bash", "shell", "exec_command":
+	case "Bash", "PowerShell", "shell", "exec_command":
 		s = commandActivity(str("command"), str("description"))
 	case "Read":
 		s = join("在读", base("file_path"))

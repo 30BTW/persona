@@ -5,10 +5,7 @@ import (
 	"strings"
 )
 
-// windowsPowerShellPane identifies a pane that reads PowerShell while its Agent start file is read by Git Bash.
-// windowsCmdPane identifies cmd.exe, which cannot read either the POSIX line or the PowerShell handoff.
-// windowsGitBashShell identifies Git Bash in a new classic Herdr pane.
-// The Windows platform files produce these values; other platforms never produce them.
+// Windows platform files classify PowerShell 7 separately from refused legacy shells.
 const (
 	windowsPowerShellPane = "windows-powershell"
 	windowsCmdPane        = "windows-cmd"
@@ -38,14 +35,14 @@ func windowsShellProgram(shell string) bool {
 // windowsClassicShellKind selects the dispatch mode for the shells classic Herdr uses on Windows.
 func windowsClassicShellKind(shell string) string {
 	switch windowsShellName(shell) {
-	case "powershell", "pwsh":
+	case "pwsh":
 		return windowsPowerShellPane
-	case "cmd":
+	case "cmd", "powershell":
 		return windowsCmdPane
 	case "bash", "sh":
 		return windowsGitBashShell
 	default:
-		return ""
+		return windowsCmdPane
 	}
 }
 
@@ -59,13 +56,10 @@ func windowsForegroundUsable(foreground []string) bool {
 // unnamed nonclassic pane returns main's empty fallback. A host-named non-PowerShell shell stays exactly as reported.
 func windowsPaneShellDecision(classic bool, hostShell string, foreground []string, configShell string) []string {
 	if hostShell != "" {
-		if windowsPowerShellProgram(hostShell) {
-			return []string{windowsPowerShellPane}
-		}
-		return []string{hostShell}
+		return []string{windowsClassicShellKind(hostShell)}
 	}
 	if !classic {
-		return []string{""}
+		return []string{windowsCmdPane}
 	}
 	if windowsForegroundUsable(foreground) {
 		return []string{windowsClassicShellKind(foreground[len(foreground)-1])}
@@ -78,22 +72,16 @@ func windowsPaneShellDecision(classic bool, hostShell string, foreground []strin
 
 // windowsPaneShellError refuses cmd.exe before a start file or pane input can be produced.
 func windowsPaneShellError(shells ...string) error {
-	if len(shells) > 0 && shells[len(shells)-1] == windowsCmdPane {
-		return errors.New("the pane shell cmd.exe cannot start an Agent; PowerShell or Git Bash is required")
+	if len(shells) > 0 && (shells[len(shells)-1] == windowsCmdPane || windowsGitBashPane(shells...)) {
+		return errors.New("the Windows terminal must run PowerShell 7 (pwsh.exe); configure its default shell before starting an Agent")
 	}
 	return nil
 }
 
-// windowsAdoptedPaneShells is what a start in an adopted pane (Run Agent Here, a stopped session's own terminal, a
-// launcher or engine switch) reads on Windows. names are the programs in front of the pane, innermost last. Only an
-// innermost PowerShell or pwsh, under any of its Windows names, becomes the sentinel a new PowerShell pane gets, so
-// the start takes the same Git Bash handoff (#9854). Every other stack, Git Bash started from PowerShell included,
-// stays the raw programs and keeps main's bytes. The list itself is not changed: the shell-prompt checks before a
-// start still read it with the shared shellProgram (Run Agent Here in a herdr pane with windowsPromptShell, which
-// knows powershell.exe: panefront.go), and takesAssign is not taught these names.
+// windowsAdoptedPaneShells classifies the innermost shell before an adopted-pane start.
 func windowsAdoptedPaneShells(names []string) []string {
-	if len(names) > 0 && windowsPowerShellProgram(names[len(names)-1]) {
-		return []string{windowsPowerShellPane}
+	if len(names) > 0 {
+		return []string{windowsClassicShellKind(names[len(names)-1])}
 	}
 	return names
 }
@@ -108,12 +96,8 @@ func windowsGitBashPane(shells ...string) bool {
 	return len(shells) == 1 && shells[0] == windowsGitBashShell
 }
 
-// startCommandShells are the shells that read the command inside a start file. A Windows PowerShell pane only reads
-// the outer line; Git Bash reads the file interactively, just as loginShell reads launcher definitions on Windows.
+// startCommandShells preserves the shell reading the native start script.
 func startCommandShells(shells []string) []string {
-	if powerShellPane(shells...) {
-		return []string{"bash"}
-	}
 	return shells
 }
 
@@ -130,28 +114,16 @@ func powerShellQuote(s string) string {
 	).Replace(s) + "'"
 }
 
-// powerShellSourceCommand is the Bash -c argument that sources path. It uses Bash's ANSI-C quote form rather than
-// windowsScriptPath's '"'"' concatenation: embedded double quotes do not survive Windows PowerShell 5.1's legacy
-// native-argument reconstruction, and PowerShell 7's MSVC escaping is not Git Bash's MSYS escaping. This form contains
-// no double quote at all. PowerShell still applies its own single-quote doubling when the argument is typed.
-func powerShellSourceCommand(path string) string {
-	path = strings.ReplaceAll(path, `\`, "/")
-	path = strings.NewReplacer(`'`, `\'`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(path)
-	return ". $'" + path + "'"
-}
-
-// powerShellStartLine is the one line typed into a Windows PowerShell pane. & invokes the quoted Git Bash path
-// instead of evaluating it as a string expression. -ic is loginShell's mode on Windows: ~/.bashrc supplies launcher
-// aliases, functions and PATH. The Bash command sources the start file without an embedded native-boundary quote.
-// The anchor is a PowerShell 5.1-compatible no-op after the command; && is not available there before PowerShell 7.
+// powerShellStartLine invokes the private PowerShell script with a short line.
+// The anchor identifies command consumption without embedding the full Agent command.
 func powerShellStartLine(bash, path, anchor string) string {
-	line := "& " + powerShellQuote(bash) + " -ic " + powerShellQuote(powerShellSourceCommand(path))
+	line := "& " + powerShellQuote(path)
 	if anchor != "" {
 		line += "; $null = " + powerShellQuote(anchor)
 	}
 	return line
 }
 
-// powerShellStartShell is the Git Bash used by loginShell on Windows. A variable keeps typed-start tests independent
-// of the test machine's operating system and installed shells.
+// powerShellStartShell resolves the verified shell before a script is dispatched.
+// Tests can substitute the resolver without installing another shell.
 var powerShellStartShell = interactiveShell

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -66,7 +67,8 @@ func TestGuestProcessFlags(t *testing.T) {
 	flags = n.claudeAssistantMCPAndTools("ordinary-1", t.TempDir(), true)
 	mcpJSON := mcpFlag(t, flags, "--mcp-config")
 	builtin, hasBuiltin := flagValue(flags, "--tools")
-	if servers(mcpJSON)["example"] == nil || !hasBuiltin || builtin != assistantBuiltinTools || slices.Contains(flags, "--strict-mcp-config") {
+	// The external fake is a POSIX shell executable; Windows still checks the ordinary/guest tool boundaries.
+	if runtime.GOOS != "windows" && servers(mcpJSON)["example"] == nil || !hasBuiltin || builtin != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || slices.Contains(flags, "--strict-mcp-config") {
 		t.Fatalf("an ordinary conversation changed: %s %q", mcpJSON, flags)
 	}
 	if v, _ := flagValue(flags, "--allowedTools"); !slices.Contains(strings.Split(v, ","), assistantAllowedTools) {

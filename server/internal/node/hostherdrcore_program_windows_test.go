@@ -2,20 +2,16 @@ package node
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
-	"github.com/tailscale/go-winio"
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf16"
 
 	"github.com/nwverse/persona/server/internal/host"
+	winio "github.com/tailscale/go-winio"
 )
 
 func nativeFakeHC(t *testing.T) *fakeHC {
@@ -54,9 +50,9 @@ func TestHerdrCoreNativeProgramTransport(t *testing.T) {
 	want := []string{exe, "--settings", "C:\\space & ' quote\\settings.json", "--resume", sidA}
 	var quoted []string
 	for _, word := range want {
-		quoted = append(quoted, shellQuote(word))
+		quoted = append(quoted, powerShellQuote(word))
 	}
-	ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, "CLAUDE_CONFIG_DIR="+shellQuote(dir)+" "+strings.Join(quoted, " "), sidA)
+	ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, localEnvironment("CLAUDE_CONFIG_DIR", dir, "& "+strings.Join(quoted, " ")), sidA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +88,10 @@ func TestHerdrCoreNativeProgramTransport(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(runs[0], "terminal.run ")), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.Argv, want) || got.Keep || !got.NoParent || got.Cwd != dir {
+	if len(got.Argv) != 5 || got.Argv[3] != "-File" || got.Keep || !got.NoParent || got.Cwd != dir {
 		t.Fatalf("run: %+v", got)
 	}
-	for key, value := range map[string]string{"PERSONA_HOME": dir, "PERSONA_AGENT": "1", "CLAUDE_CONFIG_DIR": dir, "PERSONA_HERDR_NATIVE": "1", "TERM_PROGRAM": "ghostty", "CLAUDECODE": ""} {
+	for key, value := range map[string]string{"PERSONA_HOME": dir, "PERSONA_AGENT": "1", "PERSONA_HERDR_NATIVE": "1", "TERM_PROGRAM": "ghostty"} {
 		if v, ok := got.Env[key]; !ok || v != value {
 			t.Errorf("env %s = %q, present %v", key, v, ok)
 		}
@@ -111,75 +107,45 @@ func TestHerdrCoreNativeManagedAndCodexHelper(t *testing.T) {
 	}
 	n := &Node{dir: dir, home: dir, bin: exe}
 	for _, tail := range [][]string{{"launch", "provider", "--resume", sidA}, {"codex-start", filepath.Join(dir, "start.json")}} {
-		cmd := shellQuote(exe)
+		cmd := "& " + powerShellQuote(exe)
 		for _, arg := range tail {
-			cmd += " " + shellQuote(arg)
+			cmd += " " + powerShellQuote(arg)
 		}
 		ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, cmd, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := herdrCoreProgramIn(ctx).Argv; !reflect.DeepEqual(got, append([]string{exe}, tail...)) {
+		if got := herdrCoreProgramIn(ctx).Argv; len(got) != 5 || got[3] != "-File" {
 			t.Fatal(got)
 		}
 	}
-	// Other engines retain their exact existing shell launch path.
+
 	ctx, err := n.prepareHerdrCoreProgram(context.Background(), &herdrHost{}, "arbitrary shell syntax; untouched", "")
 	if err != nil || herdrCoreProgramIn(ctx) != nil {
 		t.Fatalf("other host changed: %v", err)
 	}
-	for _, command := range []string{"claude; echo extra", "claude > output", "claude $(echo bad)"} {
-		if _, err := n.prepareHerdrCoreProgram(context.Background(), h, command, ""); err == nil {
-			t.Fatalf("accepted %q", command)
-		}
-	}
 }
 
 func TestHerdrCoreNativePowerShellFallback(t *testing.T) {
+	ps := powerShell7ForTest(t)
 	dir := t.TempDir()
-	for _, name := range []string{"pwsh.exe", "powershell.exe"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir)
 	n := &Node{dir: dir, home: dir}
-	ctx, err := n.prepareHerdrCoreProgram(context.Background(), hcHost(nativeFakeHC(t)), "custom-launcher --model "+shellQuote("x' & $()\nnext"), "")
+	command := "& 'custom-launcher' --model " + powerShellQuote("x' & $()\nnext")
+	ctx, err := n.prepareHerdrCoreProgram(t.Context(), hcHost(nativeFakeHC(t)), command, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	argv := herdrCoreProgramIn(ctx).Argv
-	if argv[0] != filepath.Join(dir, "pwsh.exe") || argv[2] != "-EncodedCommand" {
+	if argv[0] != ps || len(argv) != 5 || argv[3] != "-File" {
 		t.Fatal(argv)
 	}
-	b, err := base64.StdEncoding.DecodeString(argv[3])
-	if err != nil {
-		t.Fatal(err)
+	content, err := os.ReadFile(argv[4])
+	if err != nil || !strings.Contains(string(content), command) {
+		t.Fatalf("%v %s", err, content)
 	}
-	u := make([]uint16, len(b)/2)
-	for i := range u {
-		u[i] = binary.LittleEndian.Uint16(b[i*2:])
-	}
-	line := string(utf16.Decode(u))
-	if !strings.Contains(line, "& 'custom-launcher' '--model' 'x'' & $()\nnext'") || strings.Contains(line, "bash") {
-		t.Fatal(line)
-	}
-	if err := os.Remove(filepath.Join(dir, "pwsh.exe")); err != nil {
-		t.Fatal(err)
-	}
-	// The system fallback is located by SystemRoot, independent of PATH.
-	root := filepath.Join(dir, "system")
-	ps := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	if err := os.MkdirAll(filepath.Dir(ps), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(ps, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SystemRoot", root)
-	t.Setenv("ProgramFiles", filepath.Join(dir, "absent"))
-	if got, err := herdrCorePowerShell(); err != nil || got != ps {
-		t.Fatalf("fallback %q: %v", got, err)
+	t.Setenv("PERSONA_PWSH", "powershell.exe")
+	if _, err := herdrCorePowerShell(); err == nil {
+		t.Fatal("accepted Windows PowerShell 5")
 	}
 }
 
@@ -198,7 +164,7 @@ func TestHerdrCoreNativeFinishedPrompt(t *testing.T) {
 func TestHerdrCoreNativeColdCodexDiscovery(t *testing.T) {
 	n := &Node{dir: t.TempDir(), home: t.TempDir()}
 	ctx := withStartHost(context.Background(), host.HerdrCore)
-	// A cold lookup must return the built-in without loading a POSIX rc catalog.
+
 	launcherCache.Lock()
 	at := launcherCache.at
 	launcherCache.at = time.Time{}

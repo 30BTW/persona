@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -286,6 +287,7 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	} else {
 		builtins = roundBuiltinTools
 	}
+	builtins = claudeShellBuiltins(runtime.GOOS, builtins)
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(servers, legacyMCP)})
 	if inbox {
 		// Local Read is investigation. Network, shell and mutation tools keep their normal permission flow. Credential
@@ -312,15 +314,32 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	return toolFlags
 }
 
+func claudeShellBuiltins(goos, tools string) string {
+	if goos != "windows" {
+		return tools
+	}
+	names := strings.Split(tools, ",")
+	for i, name := range names {
+		if name == "Bash" {
+			names[i] = "PowerShell,Bash"
+		}
+	}
+	return strings.Join(names, ",")
+}
+
 // assistantCLICommand is the command that runs the conversation's claude on the CLI: an interactive shell so ~/.zshrc
 // defines the launcher function, "$@" passing our flags through; itself: Claude Code's executable past a `claude` alias
 // or function instead (claudeItself). In the agent sandbox when it is on (agentsandbox.go). A managed launcher's shell
 // is not wrapped: it runs `personad launch`, which fetches the launcher's settings outside the sandbox and wraps only
 // the agent it execs (launchExec).
 func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, args, env []string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		env = osproc.PowerShellEnvironment(shell, env)
+		env = append(withoutEnv(env, []string{claudePowerShellToolEnv}), claudePowerShellToolEnv+"=1")
+	}
 	command := n.launcherCommandIn(launcher, envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
 	if itself {
-		command = commandInProfile("command claude", envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
+		command = commandInProfile(localClaudeCommand(), envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
 	}
 	// Shell startup files can replace PATH after cmd.Env was applied. Restore the
 	// managed CLI directory before Claude starts; SessionStart also persists it
@@ -329,8 +348,14 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	if bin := envValue(env, "PERSONA_ASSISTANT_BIN"); bin != "" &&
 		envValue(env, "PERSONA_ASSISTANT") == "1" && envValue(env, "PERSONA_LARK_CLI_GATE") != "" {
 		prefix = "export PATH=" + scriptPath(bin) + `:"$PATH"; `
+		if runtime.GOOS == "windows" {
+			prefix = "$env:PATH = " + powerShellQuote(bin+string(os.PathListSeparator)) + " + $env:PATH; "
+		}
 	}
 	argv := append([]string{shell, shellFlag(shell), prefix + `echo ` + assistantShellReady + `; ` + command + ` "$@"`, "persona"}, args...)
+	if runtime.GOOS == "windows" {
+		argv = shellCLICommand(context.Background(), shell, prefix+"[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
+	}
 	if _, managed := n.managedLauncher(launcher); !managed {
 		base := env
 		argv, env, _ = wrapAgent("assistant", n.home, n.dir, cwd, settingsArgs(args),
@@ -346,6 +371,10 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options
 }
 
 func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*assistantProc, error) {
+	if runtime.GOOS == "windows" {
+		home, _ := os.UserHomeDir()
+		cwd = claudeHomeStartDirectory(runtime.GOOS, "claude", cwd, home, n.assistantDirOf(".persona/assistant"))
+	}
 	if round.anchor != "" {
 		isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
 		if !resume || spare || isGuest {

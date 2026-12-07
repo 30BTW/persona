@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -93,6 +94,9 @@ func (n *Node) probeCodexSkills(ctx context.Context, launcher, cwd string, param
 		return err
 	}
 	cmd := exec.CommandContext(ctx, shell, shellFlag(shell), codexShell(n.launcherCommand(launcher)), "persona")
+	if runtime.GOOS == "windows" {
+		cmd = shellCLICommand(ctx, shell, n.launcherCommand(launcher)+" app-server", nil)
+	}
 	cmd.Dir, cmd.Env = cwd, os.Environ()
 	cmd.SysProcAttr = osproc.SessionGroupAttr()
 	cmd.Cancel = func() error { return osproc.StopGroup(cmd.Process.Pid, true) }

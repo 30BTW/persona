@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -39,7 +40,11 @@ func (n *Node) launcherRepair(ctx context.Context, name, action string) (proto.L
 	}
 	ctx, cancel := context.WithTimeout(ctx, launcherRepairTimeout)
 	defer cancel()
-	cmd := loginShell(ctx, claudeUpdateScript+" </dev/null")
+	script := claudeUpdateScript
+	if runtime.GOOS != "windows" {
+		script += " </dev/null"
+	}
+	cmd := loginShell(ctx, script)
 	killGroupOnCancel(cmd)
 	out, err := cmd.CombinedOutput()
 	res := proto.LauncherRepair{Output: clipText(redactSecrets(lastLines(strings.TrimSpace(dropShellStartupNoise(string(out))), 6)), 400)}

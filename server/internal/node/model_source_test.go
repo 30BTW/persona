@@ -67,8 +67,14 @@ func TestClaudeModelSourceUsesEffectiveAddress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (path != "") != tc.injected {
-			t.Fatalf("injected=%v, want %v", path != "", tc.injected)
+		injected := false
+		if path != "" {
+			env, _ := readSettings(t, path)["env"].(map[string]any)
+			headers, _ := env["ANTHROPIC_CUSTOM_HEADERS"].(string)
+			injected = strings.Contains(headers, "X-Persona-Role: main")
+		}
+		if injected != tc.injected {
+			t.Fatalf("injected=%v, want %v", injected, tc.injected)
 		}
 	}
 }

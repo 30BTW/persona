@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -384,7 +385,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 			t.Fatalf("the room's process for its compaction has no %s: %s", want, line)
 		}
 	}
-	if strings.Contains(line, assistantBuiltinTools) {
+	if strings.Contains(line, claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) {
 		t.Fatalf("the room's process got the assistant's tools: %s", line)
 	}
 	assertGuestSettings(t, line, "assistant-room-"+room+".json", cwd)

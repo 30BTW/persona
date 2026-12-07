@@ -72,9 +72,10 @@ func withWindowsHerdrFront(t *testing.T) {
 // runHereOn is Run Agent Here (runAgentInPane) in pane w1:p2 of a fake herdr that names fg in front of it, on a
 // machine whose process table is procs (nil: the table is not to be read). It returns what was typed into the pane,
 // the start files the node had written when it typed, and the start's error.
-func runHereOn(t *testing.T, fg []any, procs map[int]proc) (inputs, files []string, err error) {
+func runHereOn(t *testing.T, fg []any, procs map[int]proc) (inputs []string, files map[string]string, err error) {
 	t.Helper()
 	n, f, home := actionNode(t)
+	files = make(map[string]string)
 	n.hosts.Get(host.Herdr).(*herdrHost).listProcs = func(context.Context) (map[int]proc, error) {
 		if procs == nil {
 			t.Error("read the process table")
@@ -94,7 +95,7 @@ func runHereOn(t *testing.T, fg []any, procs map[int]proc) (inputs, files []stri
 		mu.Lock()
 		for _, path := range left {
 			if b, err := os.ReadFile(path); err == nil {
-				files = append(files, string(b))
+				files[path] = string(b)
 			}
 		}
 		mu.Unlock()
@@ -119,72 +120,74 @@ func shellProc(pid int, argv0 string) map[string]any {
 }
 
 // Run Agent Here in a herdr pane on Windows reads what runs inside the pane's shell from the machine's processes:
-// the innermost shell chooses the line, a program in front or two children refuse the start before anything is typed,
-// and Windows PowerShell's own name passes the shell-prompt check.
+// the innermost PowerShell 7 shell gets a native script invocation. Legacy shells, a program in front or two children
+// refuse the start before a script is written or anything is typed.
 func TestWindowsRunAgentHereReadsBelowHerdrsShell(t *testing.T) {
 	withWindowsHerdrFront(t)
-	withPowerShellTestBash(t)
 	const (
 		ps51 = `C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`
 		pwsh = `C:\Users\u\pwsh7\pwsh.exe`
 		bash = `C:/Program Files/Git/bin/bash.exe`
 	)
-	handoff := "& " + powerShellQuote(powerShellTestBash) + " -ic '. $''"
+	old := powerShellStartShell
+	powerShellStartShell = func() (string, error) { return pwsh, nil }
+	t.Cleanup(func() { powerShellStartShell = old })
 	gitBash := map[int]proc{100: {ppid: 1, cmd: "bash.exe"}, 101: {ppid: 100, cmd: "bash.exe"}}
-	// What main types into a plain Git Bash pane: the command itself, as herdr names it with its Windows path.
-	plain, _, err := runHereOn(t, []any{shellProc(100, bash)}, gitBash)
-	if err != nil || len(plain) != 1 || strings.HasPrefix(plain[0], "& ") || !strings.Contains(plain[0], cursorAgent) {
-		t.Fatalf("plain Git Bash pane: typed %q, %v", plain, err)
-	}
 	for _, tc := range []struct {
 		name  string
 		shell string
 		procs map[int]proc
-		want  string // "handoff", "bash" (the plain Git Bash pane's bytes), or the refusal's code
+		want  string // "script", "powershell7_required", or the refusal's code
 	}{
-		{"Windows PowerShell", ps51, map[int]proc{100: {ppid: 1, cmd: "powershell.exe"}}, "handoff"},
-		{"PowerShell 7", pwsh, map[int]proc{100: {ppid: 1, cmd: "pwsh.exe"}}, "handoff"},
+		{"Windows PowerShell", ps51, map[int]proc{100: {ppid: 1, cmd: "powershell.exe"}}, "powershell7_required"},
+		{"PowerShell 7", pwsh, map[int]proc{100: {ppid: 1, cmd: "pwsh.exe"}}, "script"},
+		{"Git Bash", bash, gitBash, "powershell7_required"},
 		{"Git Bash in Windows PowerShell", ps51, map[int]proc{
 			100: {ppid: 1, cmd: "powershell.exe"}, 101: {ppid: 100, cmd: "bash.exe"}, 102: {ppid: 101, cmd: "bash.exe"},
-		}, "bash"},
+		}, "powershell7_required"},
 		{"Git Bash in PowerShell 7", pwsh, map[int]proc{
 			100: {ppid: 1, cmd: "pwsh.exe"}, 101: {ppid: 100, cmd: "bash.exe"}, 102: {ppid: 101, cmd: "bash.exe"},
-		}, "bash"},
+		}, "powershell7_required"},
 		{"Windows PowerShell in Git Bash", bash, map[int]proc{
 			100: {ppid: 1, cmd: "bash.exe"}, 101: {ppid: 100, cmd: "bash.exe"}, 102: {ppid: 101, cmd: "bash.exe"}, 103: {ppid: 102, cmd: "powershell.exe"},
-		}, "handoff"},
+		}, "powershell7_required"},
 		{"PowerShell 7 in Git Bash", bash, map[int]proc{
 			100: {ppid: 1, cmd: "bash.exe"}, 101: {ppid: 100, cmd: "bash.exe"}, 102: {ppid: 101, cmd: "bash.exe"}, 103: {ppid: 102, cmd: "pwsh.exe"},
-		}, "handoff"},
+		}, "script"},
 		{"a program in front of PowerShell", pwsh, map[int]proc{100: {ppid: 1, cmd: "pwsh.exe"}, 104: {ppid: 100, cmd: "PING.EXE"}}, "pane_not_at_prompt"},
 		{"two programs under the shell", ps51, map[int]proc{
 			100: {ppid: 1, cmd: "powershell.exe"}, 105: {ppid: 100, cmd: "bash.exe"}, 106: {ppid: 100, cmd: "node.exe"},
 		}, "pane_foreground_unknown"},
 		{"cmd.exe", `C:\WINDOWS\system32\cmd.exe`, map[int]proc{100: {ppid: 1, cmd: "cmd.exe"}}, "pane_not_at_prompt"},
-		{"a shell this machine no longer runs", ps51, map[int]proc{7: {ppid: 1, cmd: "explorer.exe"}}, "handoff"},
+		{"PowerShell 7 this machine no longer runs", pwsh, map[int]proc{7: {ppid: 1, cmd: "explorer.exe"}}, "script"},
+		{"Windows PowerShell this machine no longer runs", ps51, map[int]proc{7: {ppid: 1, cmd: "explorer.exe"}}, "powershell7_required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inputs, files, err := runHereOn(t, []any{shellProc(100, tc.shell)}, tc.procs)
 			switch tc.want {
-			case "handoff":
+			case "script":
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(inputs) != 1 || !strings.HasPrefix(inputs[0], handoff) || strings.Contains(inputs[0], cursorAgent) {
-					t.Fatalf("typed %q, want only the Git Bash handoff", inputs)
+				if len(inputs) != 1 || len(files) != 1 {
+					t.Fatalf("typed %q (start files %q), want one native script invocation", inputs, files)
 				}
-				if len(files) != 1 || !strings.Contains(files[0], agentMarkEnv+" "+cursorAgent) {
-					t.Fatalf("start files = %q, want the POSIX command a new PowerShell pane gets", files)
-				}
-			case "bash":
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(inputs, plain) || len(files) != 0 {
-					t.Fatalf("typed %q (start files %q), want the plain Git Bash pane's %q", inputs, files, plain)
+				for path, body := range files {
+					if !strings.HasPrefix(filepath.Base(path), startScriptPrefix) || filepath.Ext(path) != ".ps1" ||
+						strings.TrimSpace(inputs[0]) != "& "+powerShellQuote(path) {
+						t.Fatalf("typed %q for %q, want only & '<agent-start-*.ps1>'", inputs, path)
+					}
+					if !strings.Contains(body, cursorAgent) ||
+						!strings.Contains(body, "Remove-Item -LiteralPath "+powerShellQuote(path)) {
+						t.Fatalf("start file = %q, want a self-removing PowerShell Agent command", body)
+					}
 				}
 			default:
-				if rpcCode(err) != tc.want {
+				if tc.want == "powershell7_required" {
+					if err == nil || !strings.Contains(err.Error(), "must run PowerShell 7 (pwsh.exe)") {
+						t.Fatalf("error %v, want the PowerShell 7 requirement", err)
+					}
+				} else if rpcCode(err) != tc.want {
 					t.Fatalf("error %v, want %s", err, tc.want)
 				}
 				if len(inputs) != 0 || len(files) != 0 {

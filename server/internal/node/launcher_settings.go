@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/hmac"
@@ -350,7 +351,13 @@ func managedClaudeLaunchOverrideFor(args, env []string, defaultModel string, def
 	return args, identity.Environment(env, envList(models)...), nil
 }
 
+var modelSettingsWriteMu sync.Mutex
+
 func writeModelSettings(dir, kind string, out []byte) (string, error) {
+	// Content-addressed settings are shared by concurrent starts. Reuse identical files instead of replacing
+	// a path another Windows child has open, and serialize creation of the directory's HMAC key in this process.
+	modelSettingsWriteMu.Lock()
+	defer modelSettingsWriteMu.Unlock()
 	key, err := loadModelSettingsKey(dir)
 	if err != nil {
 		// A process that cannot persist a key can still reuse its own settings paths safely.
@@ -358,7 +365,34 @@ func writeModelSettings(dir, kind string, out []byte) (string, error) {
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write(out)
-	return writeSettings(dir, fmt.Sprintf("%s-%x.json", kind, mac.Sum(nil)), out)
+	name := fmt.Sprintf("%s-%x.json", kind, mac.Sum(nil))
+	path := filepath.Join(dir, "launcher-settings", name)
+	if reused, err := reuseModelSettings(path, out); err != nil {
+		return "", err
+	} else if reused {
+		return path, nil
+	}
+	written, writeErr := writeSettings(dir, name, out)
+	if writeErr != nil {
+		// Another process may have committed this exact payload before Rename met its open reader.
+		if reused, err := reuseModelSettings(path, out); err != nil {
+			return "", err
+		} else if reused {
+			return path, nil
+		}
+	}
+	return written, writeErr
+}
+
+func reuseModelSettings(path string, out []byte) (bool, error) {
+	previous, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(previous, out) {
+		return false, nil
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 var processModelSettingsKey = sync.OnceValue(newModelSettingsKey)
@@ -787,6 +821,29 @@ func mergeClaudeSettings(theirs, mine map[string]any) map[string]any {
 		out[k] = v
 	}
 	for k, v := range mine {
+		// Windows' session shell policy augments the launcher's environment and permission lists.
+		if runtime.GOOS == "windows" && (k == "env" || k == "permissions") {
+			if our, ok := v.(map[string]any); ok {
+				merged := map[string]any{}
+				if their, ok := theirs[k].(map[string]any); ok {
+					for name, value := range their {
+						merged[name] = value
+					}
+				}
+				for name, value := range our {
+					if k == "permissions" && (name == "allow" || name == "ask" || name == "deny") {
+						previous, _ := merged[name].([]any)
+						additional, valid := value.([]any)
+						if valid {
+							value = append(append([]any{}, previous...), additional...)
+						}
+					}
+					merged[name] = value
+				}
+				out[k] = merged
+				continue
+			}
+		}
 		ourHooks, ok := v.(map[string]any)
 		if k != "hooks" || !ok {
 			out[k] = v

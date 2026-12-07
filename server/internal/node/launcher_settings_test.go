@@ -944,7 +944,7 @@ func TestManagedClaudeLaunchOverrideReusesPrivateSettings(t *testing.T) {
 				paths <- path
 				assertModelSettingsHMAC(t, dir, "model-override", path)
 				info, err := os.Stat(path)
-				if err != nil || info.Mode().Perm() != 0600 {
+				if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 					t.Fatalf("override settings must be private: %v", err)
 				}
 				env := readSettings(t, path)["env"].(map[string]any)

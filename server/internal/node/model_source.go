@@ -39,6 +39,11 @@ func assistantModelSource(e modelExecution) modelhttp.Source {
 // sourceClaudeSettings writes only Persona's generated settings. The effective launcher's
 // header value (settings before process environment) is merged instead of overwritten.
 func (n *Node) sourceClaudeSettings(ctx context.Context, launcher, cwd, settings, profile string, source modelhttp.Source) (string, error) {
+	var policyErr error
+	settings, policyErr = n.claudePowerShellStartSettings(ctx, launcher, cwd, settings)
+	if policyErr != nil {
+		return "", policyErr
+	}
 	return n.sourceClaudeSettingsFor(ctx, launcher, cwd, settings, profile, source, false)
 }
 

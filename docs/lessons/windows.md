@@ -35,6 +35,8 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
 
 ## Processes and shells
 
+- **PowerShell 7 migration** (#23446): Windows launchers and terminals use native PowerShell scripts, profiles and quoting. Git Bash and MSYS advice below records older failures. Preserve POSIX quoting on non-Windows systems; use literal PowerShell values on Windows and verify actual argv, stdin, exit status and parent-shell survival. Classic Herdr applies its PowerShell 7 configuration before creating a pane.
+
 - **`bash` may be WSL**: In the system PATH inherited by the service, `C:\Windows\System32\bash.exe` precedes Git. It runs commands inside WSL (another “Linux” machine, with its own claude and `~/.zshrc`).
   On Windows, node must always run shell scripts with Git for Windows bash (`loginShellProgram`, like Claude Code itself, honoring `CLAUDE_CODE_GIT_BASH_PATH`). If it cannot be found, fail to start the command; do not fall back to bare `bash`.
   Use `interactiveShell()` wherever a launcher is started. The assistant, Codex assistant, and launcher-model listing each once hardcoded “bash if zsh is missing.” On Windows, the assistant's claude entered WSL

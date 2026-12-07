@@ -128,7 +128,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		model = n.claudeModelArg(name, model) // what a start of it passes (#10365)
 	}
 	if model != "" {
-		after += " --model " + shellQuote(model)
+		after += " --model " + localShellQuote(model)
 	}
 	turn := assistantCheck{}
 	if o.assistantTurn && agent == "claude" {
@@ -384,13 +384,13 @@ func (n *Node) agyModelRunCheck(ctx context.Context, name, model, prompt string)
 func checkArgs(agent, prompt string) (before, noSave, after string) {
 	switch agent {
 	case "claude":
-		return ` -p ` + shellQuote(prompt) + ` --output-format json --max-turns 1`, "--no-session-persistence", ""
+		return ` -p ` + localShellQuote(prompt) + ` --output-format json --max-turns 1`, "--no-session-persistence", ""
 	case "codex", traexAgent: // one non-interactive turn
-		return ` exec`, "--ephemeral", ` --skip-git-repo-check ` + shellQuote(prompt)
+		return ` exec`, "--ephemeral", ` --skip-git-repo-check ` + localShellQuote(prompt)
 	case piAgent:
-		return ` -p ` + shellQuote(prompt), "--no-session", ""
+		return ` -p ` + localShellQuote(prompt), "--no-session", ""
 	}
-	return ` -p ` + shellQuote(prompt), "", ""
+	return ` -p ` + localShellQuote(prompt), "", ""
 }
 
 // agyRemoteWrapperCheck checks a wrapper or alias that runs agy on remote agents by asking it for its models: agy

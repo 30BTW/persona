@@ -181,9 +181,10 @@ The node runs the list script and shell-defined launchers, and asks a launcher's
 
 - **macOS**: the account's login shell when it is bash or zsh, whatever rc files the other shell has, run as a login, interactive shell (`-lic`), as Terminal opens every window. zsh then reads `/etc/zprofile` (`path_helper`, which puts the system directories first), `~/.zprofile` (Homebrew's `shellenv`) and `~/.zshrc`; bash reads `~/.bash_profile` (or `~/.bash_login`, `~/.profile`; not `~/.bashrc` unless one of them sources it). A bash user with none of those three files would get nothing of theirs from a login shell, so that bash runs as `-ic` and reads `~/.bashrc`. A node under launchd has no `$SHELL` and only `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, and macOS keeps accounts in Directory Services, not `/etc/passwd`, so the node asks `dscl . -read /Users/<user> UserShell` once (it builds without cgo, so no `getpwuid`).
 - **Linux**: zsh when there is one, but bash when the user's login shell is bash (`$SHELL`, or `/etc/passwd` under systemd, where it is unset) and there is no `~/.zshrc`, run interactively (`-ic`): zsh reads `~/.zshrc`, bash `~/.bashrc`, not `~/.bash_profile` / `~/.profile`, so aliases kept there aren't listed. A bash user with a `~/.zshrc` keeps zsh here: an account that can't change its login shell often starts zsh from `~/.bashrc`.
-- Always bash without zsh; Git Bash on Windows (`-ic`, `~/.bashrc`).
+- **Windows**: PowerShell 7 (`pwsh.exe`), with launcher functions and aliases in `$PROFILE`. `PERSONA_PWSH` can select an explicit executable; otherwise the node uses Herdr's configured PowerShell, PATH or a standard PowerShell 7 installation. Invalid explicit configuration fails without falling back to another shell.
+- Other platforms use bash without zsh.
 
-Settings › Model providers names the file the launchers came from accordingly (`~/.zshrc`, `~/.bashrc`, or `~/.bash_profile` for a login bash on macOS).
+Settings › Model providers names the file the launchers came from accordingly (`~/.zshrc`, `~/.bashrc`, `~/.bash_profile` for a login bash on macOS, or `$PROFILE` on Windows).
 Bash has no zsh `(z)` / `(Q)`, and macOS's bundled bash 3.2 has no `BASH_ALIASES`, so under bash the script prints `alias -p`, and the node splits words and strips quotes by the shell's rules itself (nothing expanded or run, `node/launchers_shell.go`) before handing them to the same parser.
 
 ### The terminal's shell is another environment (#1642)

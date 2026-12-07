@@ -142,13 +142,13 @@ func workAgentCommandWithSettings(launcher, program, model, effort, mode, settin
 		cmd = program
 	}
 	if model != "" {
-		cmd += " --model " + shellQuote(model)
+		cmd += " --model " + localShellQuote(model)
 	}
 	if program == agyAgent && effort != "" && !proto.IsOrchestratorModelID(model) {
-		cmd += " --effort " + shellQuote(effort)
+		cmd += " --effort " + localShellQuote(effort)
 	}
 	if program == agyAgent && settingsJSON != "" {
-		cmd += " --settings " + shellQuote(settingsJSON)
+		cmd += " --settings " + localShellQuote(settingsJSON)
 	}
 	if program == agyAgent {
 		cmd += agyModeFlags(mode)
@@ -331,7 +331,7 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 	shells := n.startPaneShells(ctx, launch, created)
 	command := launcher
 	if kind == agyAgent {
-		command = n.agyPaneLauncherQ(launcher, shellQuote)
+		command = n.agyPaneLauncherQ(launcher, localShellQuote)
 	}
 	rawCmd := workAgentCommandWithSettings(command, program, model, effort, mode, settingsJSON)
 	if kind == agyAgent && uuidRe.MatchString(resumeConv) {
@@ -341,7 +341,7 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 		rawCmd = workAgentResume(agyAgent, rawCmd, resumeConv)
 	}
 	cmd := withHerdrAgent(typedHerdrAgent(launch, herdrName, shells...), rawCmd)
-	cmd = n.agentStartCommand(cmd, shellQuote, shells...)
+	cmd = n.agentStartCommand(cmd, localShellQuote, shells...)
 	if cdFirst(ctx) {
 		cmd = cdThen(cwd, cmd, shells...)
 	}

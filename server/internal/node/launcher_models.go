@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -361,7 +362,25 @@ func (n *Node) agentModelsCommand(ctx context.Context, name, agent, dir string, 
 	default:
 		launcher += ` "$@"`
 	}
+	if runtime.GOOS == "windows" {
+		launcher = n.launcherForScript(name)
+		switch agent {
+		case agyAgent:
+			launcher += " models"
+			launcher = powerShellAgyFileSignIn(n.agyDataRoot(), launcher)
+		case traexAgent:
+			launcher = "[Console]::Out.Write([char]30); " + launcher
+			if len(args) == 0 {
+				args = []string{"debug", "models"}
+			}
+		case "codex":
+			launcher += " app-server"
+		}
+	}
 	cmd := exec.CommandContext(ctx, shell, append([]string{shellFlag(shell), launcher, "persona"}, args...)...)
+	if runtime.GOOS == "windows" {
+		cmd = shellCLICommand(ctx, shell, launcher, args)
+	}
 	cmd.Dir = dir
 	return cmd, nil
 }

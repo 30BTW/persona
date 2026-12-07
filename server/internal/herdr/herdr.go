@@ -88,6 +88,25 @@ func (c *Client) note(method string, err error) {
 
 func New() *Client { return &Client{Bin: "herdr", Socket: SocketPath(), Session: Session()} }
 
+// ReloadConfig applies the existing config to this server without restarting it
+// or replacing any terminal. Use the supported CLI so older servers fail clearly.
+func (c *Client) ReloadConfig(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var result struct {
+		Type        string   `json:"type"`
+		Status      string   `json:"status"`
+		Diagnostics []string `json:"diagnostics"`
+	}
+	if err := c.call(ctx, "server.reload_config", struct{}{}, &result, "server", "reload-config"); err != nil {
+		return err
+	}
+	if result.Type != "config_reload" || result.Status != "applied" {
+		return fmt.Errorf("herdr config reload status %q; inspect Herdr's configuration diagnostics before opening a terminal", result.Status)
+	}
+	return nil
+}
+
 // SocketPath is where herdr listens: $HERDR_SOCKET_PATH, else herdr.sock in the directory of its session (Session; the
 // default server's is its config directory: $XDG_CONFIG_HOME/herdr, else the platform's: ~/.config/herdr,
 // %APPDATA%\herdr on Windows; another session's is sessions/<name> below it). On Windows the socket is a named pipe

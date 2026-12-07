@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/cliwire"
+	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -1960,6 +1962,16 @@ func (r *Runner) binary(ctx context.Context) (string, error) {
 		lookupCtx, cancel := context.WithTimeout(ctx, minDuration(r.cfg.Timeout, 5*time.Second))
 		defer cancel()
 		cmd := exec.CommandContext(lookupCtx, loginShell(), "-lc", "command -v -- "+shellQuote(bin))
+		if runtime.GOOS == "windows" {
+			home, _ := os.UserHomeDir()
+			ps, psErr := osproc.PowerShell(herdr.TerminalDefaultShell(home))
+			if psErr != nil {
+				return "", cliError(KindNotInstalled, psErr)
+			}
+			literal := "'" + strings.ReplaceAll(bin, "'", "''") + "'"
+			cmd = exec.CommandContext(lookupCtx, ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "(Get-Command -Name "+literal+" -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source")
+			cmd.Env = osproc.PowerShellEnvironment(ps, os.Environ())
+		}
 		cmd.SysProcAttr = osproc.SessionGroupAttr()
 		var procID atomic.Pointer[osproc.ProcIdentity]
 		cmd.Cancel = func() error {

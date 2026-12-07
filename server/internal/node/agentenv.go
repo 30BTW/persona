@@ -96,10 +96,15 @@ func agentUnsetNames() []string {
 	return append(assistantOnlyEnvNames(), startupOnlyEnv...)
 }
 
-// agentStartCommand is agentCommand for a command that may go into a start file. On Windows the outer pane is
-// PowerShell, but Git Bash reads that file, so the command carries the same PERSONA_HOME and unset prefix as on
-// macOS and Linux. herdr's resume_argv uses it too for a restored PowerShell pane, whose Git Bash handoff reads the
-// same command (powerShellResumeArgv); every other restored pane keeps agentCommand with the pane's own shell.
+// agentStartCommand prepares the Agent environment for its start script.
+// PowerShell receives native environment statements; POSIX shells retain assignments.
 func (n *Node) agentStartCommand(cmd string, q func(string) string, shells ...string) string {
+	if powerShellPane(shells...) && n.dir != "" {
+		for _, name := range agentUnsetNames() {
+			cmd = localUnset(name, cmd)
+		}
+		cmd = localEnvironment("PERSONA_HOME", n.dir, localEnvironment("PERSONA_AGENT", "1", cmd))
+		return cmd
+	}
 	return n.agentCommandWithOpGuard(cmd, q, !powerShellPane(shells...), startCommandShells(shells)...)
 }

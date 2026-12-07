@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
 	"sync"
 	"time"
 
@@ -121,7 +122,11 @@ func codexLoginStatus(ctx context.Context, st proto.OwnServiceState) proto.OwnSe
 func codexLoginStatusDetail(ctx context.Context, st proto.OwnServiceState) (out proto.OwnServiceState, missing bool) {
 	cctx, cancel := context.WithTimeout(ctx, codexLoginTimeout)
 	defer cancel()
-	cmd := loginShell(cctx, "command -v codex >/dev/null 2>&1 || exit 3; codex login status </dev/null")
+	script := "command -v codex >/dev/null 2>&1 || exit 3; codex login status </dev/null"
+	if runtime.GOOS == "windows" {
+		script = "if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { exit 3 }; & 'codex' login status"
+	}
+	cmd := loginShell(cctx, script)
 	killGroupOnCancel(cmd)
 	err := cmd.Run()
 	if cctx.Err() != nil {

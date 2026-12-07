@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -282,7 +283,11 @@ var scanLaunchersFunc = func(ctx context.Context) ([]byte, error) {
 
 func scanLaunchers(ctx context.Context, env ...string) ([]byte, error) {
 	began := time.Now()
-	out, err := launcherShellOutput(ctx, launcherScript, env...)
+	script := launcherScript
+	if runtime.GOOS == "windows" {
+		script = powerShellLauncherScript
+	}
+	out, err := launcherShellOutput(ctx, script, env...)
 	// A background child can hold stdout open after a complete scan. A partial frame can be just a banner.
 	if _, complete := launcherOutput(string(out)); !complete {
 		took := time.Since(began).Round(time.Millisecond)
@@ -338,18 +343,24 @@ func launcherListFreshLocked(now time.Time) bool {
 }
 
 // launcherRCFiles are the startup files the login shell reads itself (loginShellProgram: zsh -ic / -lic, or bash):
-// zsh's in $ZDOTDIR (else home), bash's and the profile in home. A file they source is not followed.
+// zsh's in $ZDOTDIR (else home), bash's and the profile in home, and PowerShell 7's user profiles on Windows.
+// A file they source is not followed.
 func launcherRCFiles() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil
 	}
 	zdot := cmp.Or(os.Getenv("ZDOTDIR"), home)
-	return []string{
+	files := []string{
 		filepath.Join(zdot, ".zshenv"), filepath.Join(zdot, ".zprofile"), filepath.Join(zdot, ".zshrc"),
 		filepath.Join(zdot, ".zlogin"), filepath.Join(home, ".bash_profile"), filepath.Join(home, ".bash_login"),
 		filepath.Join(home, ".profile"), filepath.Join(home, ".bashrc"),
 	}
+	if runtime.GOOS == "windows" {
+		profileDir := filepath.Join(home, "Documents", "PowerShell")
+		files = append(files, filepath.Join(profileDir, "Microsoft.PowerShell_profile.ps1"), filepath.Join(profileDir, "profile.ps1"))
+	}
+	return files
 }
 
 // launcherRCStamp says each startup file's size and time, through links ("-" for one that is not there); never "".

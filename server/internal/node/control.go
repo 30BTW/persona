@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -141,6 +142,19 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	}
 	if kind != "claude" && kind != "codex" && kind != traexAgent && kind != ompAgent && workAgentKind(launcher, kind) == "" {
 		return nil, fmt.Errorf("unsupported agent type %q", kind)
+	}
+	if runtime.GOOS == "windows" && kind == "claude" {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return nil, homeErr
+		}
+		selected := claudeHomeStartDirectory(runtime.GOOS, kind, cwd, home, n.assistantDirOf(".persona/assistant"))
+		if selected != cwd {
+			if err := os.MkdirAll(selected, 0o700); err != nil {
+				return nil, err
+			}
+			cwd = selected
+		}
 	}
 	if execution.SecretTicket != "" {
 		if err := n.secretStartProblem(kind, launcher, resume, execution.SecretTicket); err != nil {
@@ -441,14 +455,15 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		args = "--resume " + id
 	}
 	planThen := planThenOf(mode, execution.PlanThen)
-	line := n.claudeCommandLine(lineSpec, args+modeFlags(mode, effort)+planThenFlags(mode, planThen), shellQuote)
+	line := n.claudeCommandLine(lineSpec, args+modeFlags(mode, effort)+planThenFlags(mode, planThen), localShellQuote)
 	if execution.SecretTicket != "" {
-		line = n.withSecretTicket(line, launcher, execution.SecretTicket, shellQuote)
+		line = n.withSecretTicket(line, launcher, execution.SecretTicket, localShellQuote)
 	}
 	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, line, id)
 	if err != nil {
 		return nil, err
 	}
+	defer cleanupHerdrCoreStart(ctx)
 	created, err := n.newTab(ctx, launch, cwd, ws, tabName, id) // retire.go
 	if err != nil {
 		return nil, err
@@ -493,7 +508,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	// node's directory in front, the assistant's environment left out (agentenv.go).
 	shells := n.startPaneShells(ctx, launch, created)
 	cmd := withHerdrAgent(typedHerdrAgent(launch, "claude", shells...), line)
-	cmd = n.agentStartCommand(cmd, shellQuote, shells...)
+	cmd = n.agentStartCommand(cmd, localShellQuote, shells...)
 	if cdFirst(ctx) { // a launcher switch in a shell that is not in the conversation's folder (launcher_switch.go)
 		cmd = cdThen(cwd, cmd, shells...)
 	}

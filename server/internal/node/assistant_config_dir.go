@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -425,7 +426,7 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) stri
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := loginShell(ctx, `printf '\n__PERSONA_LEGACY_PROFILE__%s\n' "$CLAUDE_CONFIG_DIR"`)
+	cmd := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_LEGACY_PROFILE__"))
 	if out, err := cmd.Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
 			if value, ok := strings.CutPrefix(line, "__PERSONA_LEGACY_PROFILE__"); ok {
@@ -483,6 +484,13 @@ func (n *Node) claudeProcessEnv(base []string, dir string) []string {
 
 // launcherCommandIn overrides the shell's profile for an assistant start or a terminal resuming a pinned profile.
 func (n *Node) launcherCommandIn(name, dir string, q func(string) string) string {
+	if runtime.GOOS == "windows" {
+		command := "& " + powerShellQuote(name)
+		if _, managed := n.managedLauncher(name); managed {
+			command = "& " + powerShellQuote(n.bin) + " launch " + powerShellQuote(name)
+		}
+		return commandInProfile(command, dir, powerShellQuote)
+	}
 	if proto.IsExternalLauncher(name) {
 		return "false" // external starts bypass shell command construction entirely
 	}
@@ -557,6 +565,12 @@ func profileHasOAuthLogin(profile string) bool {
 
 // commandInProfile is shell command cmd run in Claude profile dir ("" for "default").
 func commandInProfile(cmd, dir string, q func(string) string) string {
+	if runtime.GOOS == "windows" {
+		if dir == "" {
+			return localUnset("CLAUDE_CONFIG_DIR", cmd)
+		}
+		return localEnvironment("CLAUDE_CONFIG_DIR", dir, cmd)
+	}
 	if dir == "" {
 		// "default": unset after the shell's rc files, not an empty value (claudeProcessEnv)
 		return "unset CLAUDE_CONFIG_DIR; " + cmd

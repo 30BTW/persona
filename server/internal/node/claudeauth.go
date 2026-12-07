@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -143,8 +144,11 @@ func (n *Node) claudeAuthStatusRun(ctx context.Context, name, command, version s
 	// and `claude auth status` itself takes no --settings.
 	cctx, cancel := context.WithTimeout(ctx, claudeAuthTimeout)
 	defer cancel()
-	cmd := loginShell(cctx, "cd "+scriptPath(dir)+" && "+command+
-		scriptSettingsFlag(n.claudeSettings(ctx, name, ours, dir, configPath...))+` auth status --json`+" </dev/null")
+	line := command + scriptSettingsFlag(n.claudeSettings(ctx, name, ours, dir, configPath...)) + ` auth status --json`
+	if runtime.GOOS != "windows" {
+		line += " </dev/null"
+	}
+	cmd := loginShell(cctx, localDirectoryCommand(dir, line))
 	if assistant {
 		// Match assistant starts and assistant-turn checks: `personad launch` preserves the resolved
 		// CLAUDE_CONFIG_DIR only when PERSONA_ASSISTANT=1 (launchEnvFor).

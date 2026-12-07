@@ -319,7 +319,11 @@ func packageProcessIdentity(pid int) string {
 	args := []string{"-o", "lstart=", "-p", strconv.Itoa(pid)}
 	command := "ps"
 	if runtime.GOOS == "windows" {
-		command = "powershell.exe"
+		var err error
+		command, err = windowsLoginShell()
+		if err != nil {
+			return ""
+		}
 		args = []string{"-NoProfile", "-NonInteractive", "-Command", fmt.Sprintf(`(Get-Process -Id %d).StartTime.ToUniversalTime().ToString("o")`, pid)}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

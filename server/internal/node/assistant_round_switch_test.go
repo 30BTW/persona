@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func supervisionWithoutRound(onceID string) map[string]any {
 // built-ins, no --strict-mcp-config, and Persona's MCP server told no tool set.
 func everyToolStart(t *testing.T, args []string) {
 	t.Helper()
-	if argAfter(args, "--resume") != roundConversation || hasArg(args, "--resume-session-at") || argAfter(args, "--tools") != assistantBuiltinTools || hasArg(args, "--strict-mcp-config") {
+	if argAfter(args, "--resume") != roundConversation || hasArg(args, "--resume-session-at") || argAfter(args, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || hasArg(args, "--strict-mcp-config") {
 		t.Fatalf("started as %q", args)
 	}
 	var mcp struct {

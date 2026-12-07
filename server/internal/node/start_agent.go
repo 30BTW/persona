@@ -92,10 +92,10 @@ func typedLaunchers(list []proto.Launcher) []agentLauncher {
 func otherAgentCommand(launcher, resume, prompt string, shells ...string) string {
 	cmd := launcher
 	if resume != "" {
-		cmd += " resume " + shellQuote(resume)
+		cmd += " resume " + localShellQuote(resume)
 	}
 	if prompt != "" {
-		cmd += " " + shellQuote(typedArg(prompt, shells...))
+		cmd += " " + localShellQuote(typedArg(prompt, shells...))
 	}
 	return cmd
 }
@@ -107,7 +107,7 @@ func otherAgentCommand(launcher, resume, prompt string, shells ...string) string
 // its argument into a Bash-readable start file, where line breaks stay literal.
 func typedArg(text string, shells ...string) string {
 	text = strings.ReplaceAll(inertControls(text), "\t", " ")
-	if !windowsGitBashPane(shells...) && !takesAssign(startCommandShells(shells)...) {
+	if !powerShellPane(shells...) && !windowsGitBashPane(shells...) && !takesAssign(startCommandShells(shells)...) {
 		text = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(text)
 	}
 	return text
@@ -156,14 +156,14 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 	if kind == traexAgent && resume == "" {
 		model, effort = execution.Model, execution.Effort
 		if model != "" {
-			command += " -m " + shellQuote(model)
+			command += " -m " + localShellQuote(model)
 		}
 		if effort != "" {
-			command += " -c " + shellQuote("model_reasoning_effort="+effort)
+			command += " -c " + localShellQuote("model_reasoning_effort="+effort)
 		}
 	} else if kind == ompAgent && resume == "" && execution.Model != "" {
 		model = execution.Model
-		command += " --model " + shellQuote(model)
+		command += " --model " + localShellQuote(model)
 	}
 	if model != "" || effort != "" {
 		if prompt != "" {
@@ -173,7 +173,7 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 	cmd := withHerdrAgent(typedHerdrAgent(launch, kind, shells...), otherAgentCommand(command, resume, prompt, argShells...))
 	// Not in the agent sandbox (agentsandbox.go).
 	n.notePaneStart(launcher)
-	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(cmd, shellQuote, shells...), shells...) // typedstart.go
+	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(cmd, localShellQuote, shells...), shells...) // typedstart.go
 	if err != nil {
 		return nil, err
 	}

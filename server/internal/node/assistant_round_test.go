@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -267,10 +268,10 @@ func TestAssistantSendSuperviseRoundResumesAtTheFirstTurn(t *testing.T) {
 		t.Fatalf("%d starts", len(all))
 	}
 	plain, round := all[0], all[1]
-	if argAfter(plain, "--resume") != roundConversation || hasArg(plain, "--resume-session-at") || argAfter(plain, "--tools") != assistantBuiltinTools || hasArg(plain, "--strict-mcp-config") {
+	if argAfter(plain, "--resume") != roundConversation || hasArg(plain, "--resume-session-at") || argAfter(plain, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || hasArg(plain, "--strict-mcp-config") {
 		t.Fatalf("the owner's message started as %q", plain)
 	}
-	if argAfter(round, "--resume") != roundConversation || argAfter(round, "--resume-session-at") != "a0" || argAfter(round, "--tools") != roundBuiltinTools || !hasArg(round, "--strict-mcp-config") {
+	if argAfter(round, "--resume") != roundConversation || argAfter(round, "--resume-session-at") != "a0" || argAfter(round, "--tools") != claudeShellBuiltins(runtime.GOOS, roundBuiltinTools) || !hasArg(round, "--strict-mcp-config") {
 		t.Fatalf("the round started as %q", round)
 	}
 	var mcp struct {
@@ -305,7 +306,7 @@ func TestAssistantSendSuperviseRoundResumesAtTheFirstTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if all := roundStarts(t, argv); len(all) != 3 || argAfter(all[2], "--resume") != roundConversation || hasArg(all[2], "--resume-session-at") ||
-		argAfter(all[2], "--tools") != assistantBuiltinTools || hasArg(all[2], "--strict-mcp-config") {
+		argAfter(all[2], "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || hasArg(all[2], "--strict-mcp-config") {
 		t.Fatalf("the owner's message after the round: %q", all)
 	}
 	// The same message asked again under its once id: not sent again, and its answer says nothing of a round.
@@ -363,7 +364,7 @@ func TestAssistantSendSuperviseRoundWithoutAnchorResumesAsBefore(t *testing.T) {
 		t.Fatalf("no transcript size in %v", out)
 	}
 	args := roundStarts(t, argv)[0]
-	if argAfter(args, "--resume") != roundConversation || hasArg(args, "--resume-session-at") || argAfter(args, "--tools") != assistantBuiltinTools || hasArg(args, "--strict-mcp-config") {
+	if argAfter(args, "--resume") != roundConversation || hasArg(args, "--resume-session-at") || argAfter(args, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || hasArg(args, "--strict-mcp-config") {
 		t.Fatalf("started as %q", args)
 	}
 	if p := idleRound(n); p.round {
@@ -382,7 +383,7 @@ func TestAssistantSendSuperviseRoundStartFailureRetriesPlain(t *testing.T) {
 	}
 
 	all := roundStarts(t, argv)
-	if len(all) != 2 || argAfter(all[0], "--resume-session-at") != "a0" || hasArg(all[1], "--resume-session-at") || argAfter(all[1], "--tools") != assistantBuiltinTools {
+	if len(all) != 2 || argAfter(all[0], "--resume-session-at") != "a0" || hasArg(all[1], "--resume-session-at") || argAfter(all[1], "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) {
 		t.Fatalf("starts %q", all)
 	}
 	if msgs := roundInputs(t, input); len(msgs) != 1 || !strings.Contains(msgs[0], "一个任务要你处理") {

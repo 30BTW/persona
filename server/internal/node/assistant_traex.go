@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -51,7 +52,7 @@ func (n *Node) traexAssistantCommand(shell, launcher string, args []string) *exe
 	// app-server accepts -c and --stdio. Model and effort are also set in the RPC;
 	// the terminal-only -m flag cannot follow this subcommand.
 	env := identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), "PERSONA_ASSISTANT=1")
-	cmd := exec.Command(shell, append([]string{shellFlag(shell), n.launcherForScript(launcher) + ` app-server --stdio "$@"`, "persona"}, args...)...)
+	cmd := shellCLICommand(context.Background(), shell, n.launcherForScript(launcher)+" app-server --stdio", args)
 	cmd.Env = withOpGuardEnv(env, n.dir)
 	return cmd
 }

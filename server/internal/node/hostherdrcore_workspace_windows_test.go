@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,10 @@ func TestHerdrCoreNativeBackendWorkspaceLaunch(t *testing.T) {
 			n, _, home := herdrNode(t)
 			home = resolved(t, home)
 			n.home, n.dir = home, filepath.Join(home, ".persona")
+			n.claudeNativeV.set("2.1.337") // this fake executable models a CLI with the required hook policy capability
+			if err := n.writeClaudeConfig(); err != nil {
+				t.Fatal(err)
+			}
 			n.readyPoll = time.Millisecond
 			n.claudeStart, n.claudeReady = 2*time.Second, 2*time.Second
 			hc := nativeFakeHC(t)
@@ -65,8 +70,14 @@ func TestHerdrCoreNativeBackendWorkspaceLaunch(t *testing.T) {
 					t.Errorf("terminal.run received before launch intent was persisted: %+v (%v)", launch, err)
 				}
 				argv, _ := p["argv"].([]any)
-				if p["cwd"] != root || len(argv) == 0 || argv[0] != exe {
+				if p["cwd"] != root || len(argv) != 5 || windowsShellName(argv[0].(string)) != "pwsh" || argv[3] != "-File" {
 					t.Errorf("native program not launched in the task workspace: cwd=%v argv=%v", p["cwd"], argv)
+				}
+				if len(argv) == 5 {
+					content, err := os.ReadFile(argv[4].(string))
+					if err != nil || !strings.Contains(string(content), "& 'claude'") || !strings.Contains(string(content), startID) || !strings.Contains(string(content), "Set-Location -LiteralPath "+powerShellQuote(root)) {
+						t.Errorf("native workspace script: %v %s", err, content)
+					}
 				}
 				if tc.lostReply {
 					return hcFail{"unavailable"}

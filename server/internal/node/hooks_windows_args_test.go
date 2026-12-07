@@ -47,6 +47,9 @@ func TestHookSettingsWindowsNativeArgs(t *testing.T) {
 					}
 				}
 			}
+			// Windows adds shell preferences; every hook event, matcher and timeout stays unchanged.
+			delete(native, "env")
+			delete(native, "defaultShell")
 			got, _ := json.Marshal(native)
 			want, _ := json.Marshal(legacy)
 			if string(got) != string(want) {

@@ -664,7 +664,7 @@ func TestRecoveryWithoutModelAnswerRequiresKnownOrigin(t *testing.T) {
 				if len(st.Tasks) != 0 || st.Origin != "" || !st.OriginKnown {
 					t.Fatalf("known ordinary recovery state=%+v, want completed with its origin decision", st)
 				}
-				if argv := f.file("cli-argv"); !strings.Contains(argv, "--tools "+assistantBuiltinTools) || !strings.Contains(argv, "SendMessage") {
+				if argv := f.file("cli-argv"); !strings.Contains(argv, "--tools "+claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) || !strings.Contains(argv, "SendMessage") {
 					t.Fatalf("known ordinary fallback lost its existing tools: %s", argv)
 				}
 			} else {
@@ -750,7 +750,7 @@ func TestLegacyManagerSendRequiresExplicitOriginDecision(t *testing.T) {
 				if !st.OriginKnown || st.Origin != "" {
 					t.Fatalf("explicit ordinary decision was not persisted: %+v", st)
 				}
-				if argv := f.file("cli-argv"); !strings.Contains(argv, "--tools "+assistantBuiltinTools) || !strings.Contains(argv, "SendMessage") {
+				if argv := f.file("cli-argv"); !strings.Contains(argv, "--tools "+claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) || !strings.Contains(argv, "SendMessage") {
 					t.Fatalf("explicit ordinary continuation lost its existing tools: %s", argv)
 				}
 			})
@@ -803,7 +803,7 @@ func TestColdCompactionRequiresAndCarriesExplicitOriginDecision(t *testing.T) {
 				if !strings.Contains(argv, "--tools "+wantInboxClaudeBuiltins) || strings.Contains(argv, "SendMessage") {
 					t.Fatalf("cold-compacted Inbox process lost restricted tools: %s", argv)
 				}
-			} else if !strings.Contains(argv, "--tools "+assistantBuiltinTools) || !strings.Contains(argv, "SendMessage") {
+			} else if !strings.Contains(argv, "--tools "+claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) || !strings.Contains(argv, "SendMessage") {
 				t.Fatalf("cold-compacted ordinary process lost its existing tools: %s", argv)
 			}
 			if !st.OriginKnown || st.Origin != tc.wantOrigin {
@@ -847,7 +847,7 @@ func TestOriginReattestationRestartsClaudeToolPolicy(t *testing.T) {
 		name, initialOrigin, targetOrigin, wantTools string
 	}{
 		{name: "ordinary to Inbox", targetOrigin: originInbox, wantTools: wantInboxClaudeBuiltins},
-		{name: "Inbox to ordinary", initialOrigin: originInbox, wantTools: assistantBuiltinTools},
+		{name: "Inbox to ordinary", initialOrigin: originInbox, wantTools: claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliTest(t)
@@ -1060,7 +1060,7 @@ func TestExplicitOrdinaryDecisionClearsPersistedInboxBeforeSpawn(t *testing.T) {
 	f.idle(t, id)
 	st, _ := f.n.state.get(id)
 	argv := f.file("cli-argv")
-	if st.Origin != "" || !st.OriginKnown || !strings.Contains(argv, "--tools "+assistantBuiltinTools) || !strings.Contains(argv, "SendMessage") {
+	if st.Origin != "" || !st.OriginKnown || !strings.Contains(argv, "--tools "+claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) || !strings.Contains(argv, "SendMessage") {
 		t.Fatalf("stale Inbox state restricted explicitly ordinary spawn: state=%+v argv=%s", st, argv)
 	}
 }
@@ -1107,7 +1107,7 @@ func TestOrdinaryClaudeKeepsBuiltInSendMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if argv := f.file("cli-argv"); !strings.Contains(argv, "--tools "+assistantBuiltinTools) || !strings.Contains(argv, "SendMessage") {
+	if argv := f.file("cli-argv"); !strings.Contains(argv, "--tools "+claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) || !strings.Contains(argv, "SendMessage") {
 		t.Fatalf("ordinary conversation lost its existing built-in tools: %s", argv)
 	}
 }

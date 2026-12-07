@@ -791,6 +791,9 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		}
 		return nil, nil
 
+	case in.HookEventName == "PreToolUse" && in.ToolName == "PowerShell":
+		return map[string]any{"continue": true}, nil
+
 	case in.HookEventName == "PreToolUse" && in.ToolName == "Bash":
 		var c struct {
 			Command string `json:"command"`

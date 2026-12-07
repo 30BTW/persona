@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/compat"
@@ -187,7 +188,11 @@ func (c assistantCheck) profile() []string {
 // (launcherCommandIn).
 func (c assistantCheck) inDirScript(n *Node) func(name, dir, args string) string {
 	return func(name, dir, args string) string {
-		return "cd " + scriptPath(dir) + " && " + n.launcherCommandIn(name, c.configDir, scriptPath) + args + " </dev/null"
+		command := n.launcherCommandIn(name, c.configDir, scriptPath) + args
+		if runtime.GOOS != "windows" {
+			command += " </dev/null"
+		}
+		return localDirectoryCommand(dir, command)
 	}
 }
 

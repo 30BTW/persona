@@ -70,7 +70,6 @@ func startPrelude(launch host.Launcher, shells ...string) string {
 // word of a no-op: the file's path does not hold it, and the shell's not-found lines for the file's command start with
 // that path (shellMisses skips the lines that hold the anchor).
 func startLine(path, anchor string, shells ...string) string {
-	path = startFileShellPath(path, shells...)
 	line := ". " + shellQuote(path)
 	for _, s := range shells {
 		if strings.TrimPrefix(filepath.Base(s), "-") == "fish" {
@@ -83,17 +82,8 @@ func startLine(path, anchor string, shells ...string) string {
 	return line
 }
 
-// startFileShellPath uses the spelling Git Bash accepts without escaping each Windows path separator.
-func startFileShellPath(path string, shells ...string) string {
-	if windowsGitBashPane(shells...) {
-		return strings.ReplaceAll(path, `\`, "/")
-	}
-	return path
-}
-
 // startLineChoice is the line typed for cmd: cmd itself when the pane cannot use a start file, the POSIX source line
-// for a shell that can, or PowerShell's line that has Git Bash source it on Windows. useStartFile comes from
-// typesStartFile; bash is needed only for the PowerShell choice.
+// for a shell that can, or a native PowerShell script invocation on Windows.
 func startLineChoice(cmd, path, anchor, bash string, useStartFile bool, shells ...string) string {
 	if !useStartFile {
 		return cmd
@@ -117,12 +107,19 @@ func writeStartScriptContent(dir, cmd, prelude string, shells ...string) (string
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}
-	f, err := os.CreateTemp(dir, startScriptPrefix+"*.sh")
+	ext := ".sh"
+	if powerShellPane(shells...) {
+		ext = ".ps1"
+	}
+	f, err := os.CreateTemp(dir, startScriptPrefix+"*"+ext)
 	if err != nil {
 		return "", nil, err
 	}
-	path := startFileShellPath(f.Name(), shells...)
+	path := f.Name()
 	content := []byte(startScript(path, cmd, prelude))
+	if powerShellPane(shells...) {
+		content = []byte(powerShellStartScript(path, cmd, prelude))
+	}
 	_, err = f.Write(content)
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -208,8 +205,9 @@ func (n *Node) typeStart(ctx context.Context, launch host.Launcher, created *hos
 // on every error because launch.Run cannot prove an accepted command did not run; other starts retain closeNewTab.
 func (n *Node) typeStartMode(ctx context.Context, launch host.Launcher, created *host.Created, ws, anchor, cmd string, closeOnError bool, shells ...string) (*typedStart, error) {
 	if herdrCoreProgramIn(ctx) != nil {
-		// terminal.run already started this program. No shell, start file, or input.
-		return &typedStart{launch: launch, created: created}, nil
+		// terminal.run already started PowerShell with its private script; no typed input.
+		p := herdrCoreProgramIn(ctx)
+		return &typedStart{launch: launch, created: created, path: p.startFile, script: p.script}, nil
 	}
 	if err := windowsPaneShellError(shells...); err != nil {
 		if closeOnError {
@@ -268,11 +266,10 @@ func (n *Node) typeStartMode(ctx context.Context, launch host.Launcher, created 
 	return t, nil
 }
 
-// typesStartFile: runAgentCommand types `. <file>` into a POSIX pane, or a PowerShell line that has Git Bash read
-// the file on Windows, rather than typing the command itself.
+// typesStartFile keeps full commands in native script files and types a short invocation.
 func (n *Node) typesStartFile(launch host.Launcher, shells ...string) bool {
 	return n.dir != "" && (powerShellPane(shells...) ||
-		startsFromFile(launch) && (windowsGitBashPane(shells...) || takesAssign(shells...)))
+		startsFromFile(launch) && takesAssign(shells...))
 }
 
 // startsFromFile: the launcher's panes get a start file (herdr, herdr-core, Orca) rather than the command typed out.
