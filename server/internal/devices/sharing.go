@@ -284,6 +284,7 @@ type sharePreview struct {
 type shareCursor struct {
 	Resource, Version string
 	Ordinal           int
+	Order             string `json:"order,omitempty"`
 }
 
 func (d *Devices) shareDB() *db.DB { s, _ := d.opts.Store.(*db.DB); return s }
@@ -758,10 +759,94 @@ func pageLimit(r *http.Request) (int, error) {
 	}
 	return n, nil
 }
+func shareRecentSnippet(raw string, maxRunes int) string {
+	return sanitizeShareText(raw, maxRunes)
+}
+
+func shareMessageSummary(msgs []devicewire.ShareProjectionMessage) (firstAt, lastAt *time.Time, recent []map[string]any) {
+	for _, m := range msgs {
+		if m.Timestamp.IsZero() {
+			continue
+		}
+		ts := m.Timestamp.UTC()
+		if firstAt == nil || ts.Before(*firstAt) {
+			t := ts
+			firstAt = &t
+		}
+		if lastAt == nil || ts.After(*lastAt) {
+			t := ts
+			lastAt = &t
+		}
+	}
+	const recentLimit = 3
+	start := 0
+	if len(msgs) > recentLimit {
+		start = len(msgs) - recentLimit
+	}
+	recent = make([]map[string]any, 0, len(msgs)-start)
+	for _, m := range msgs[start:] {
+		recent = append(recent, map[string]any{
+			"message_id": string(m.Message.ID),
+			"role":       m.Message.Role,
+			"text":       shareRecentSnippet(m.Message.Text, 240),
+			"selectable": true,
+		})
+	}
+	return firstAt, lastAt, recent
+}
+
 func sharePage(t *db.ShareTx, r *http.Request, actor, resource, version string, messages []devicewire.PublicShareMessage) ([]devicewire.PublicShareMessage, *string, error) {
 	limit, err := pageLimit(r)
 	if err != nil {
 		return nil, nil, err
+	}
+	order := r.URL.Query().Get("order")
+	switch order {
+	case "", "asc":
+		order = "asc"
+	case "desc":
+	default:
+		return nil, nil, shareFault{400, "invalid_request"}
+	}
+	if order == "desc" {
+		end := len(messages)
+		if id := r.URL.Query().Get("cursor"); id != "" {
+			var c shareCursor
+			if err := t.Object(id, "cursor", actor, &c); err != nil {
+				return nil, nil, shareFail("share_changed")
+			}
+			if c.Resource != resource || c.Version != version || c.Order != "desc" {
+				return nil, nil, shareFail("share_changed")
+			}
+			end = c.Ordinal
+		}
+		if end < 0 || end > len(messages) {
+			return nil, nil, shareFail("share_changed")
+		}
+		bytes := 256
+		start := end
+		for start > 0 && (end-start) < limit {
+			raw, _ := json.Marshal(messages[start-1])
+			if len(raw) > sharePageBudget-1024 {
+				return nil, nil, shareFail("source_limit")
+			}
+			if bytes+len(raw) > sharePageBudget-1024 {
+				break
+			}
+			bytes += len(raw)
+			start--
+		}
+		page := make([]devicewire.PublicShareMessage, 0, end-start)
+		page = append(page, messages[start:end]...)
+		var next *string
+		if start > 0 {
+			id := shareHash([]byte(actor + "/" + resource + "/" + version + "/desc/" + strconv.Itoa(start)))
+			if err := t.PutObject(id, "cursor", actor, time.Now().Add(5*time.Minute), shareCursor{Resource: resource, Version: version, Ordinal: start, Order: "desc"}); err != nil {
+				return nil, nil, err
+			}
+			next = &id
+		}
+		return page, next, nil
 	}
 	offset := 0
 	if id := r.URL.Query().Get("cursor"); id != "" {
@@ -769,7 +854,7 @@ func sharePage(t *db.ShareTx, r *http.Request, actor, resource, version string, 
 		if err := t.Object(id, "cursor", actor, &c); err != nil {
 			return nil, nil, shareFail("share_changed")
 		}
-		if c.Resource != resource || c.Version != version {
+		if c.Resource != resource || c.Version != version || (c.Order != "" && c.Order != "asc") {
 			return nil, nil, shareFail("share_changed")
 		}
 		offset = c.Ordinal
@@ -795,7 +880,7 @@ func sharePage(t *db.ShareTx, r *http.Request, actor, resource, version string, 
 	var next *string
 	if end < len(messages) {
 		id := shareHash([]byte(actor + "/" + resource + "/" + version + "/" + strconv.Itoa(end)))
-		if err := t.PutObject(id, "cursor", actor, time.Now().Add(5*time.Minute), shareCursor{resource, version, end}); err != nil {
+		if err := t.PutObject(id, "cursor", actor, time.Now().Add(5*time.Minute), shareCursor{Resource: resource, Version: version, Ordinal: end}); err != nil {
 			return nil, nil, err
 		}
 		next = &id

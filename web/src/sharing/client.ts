@@ -5,6 +5,8 @@ import { currentLanguage } from "../i18n";
 import { uuid } from "../lib/format";
 import type { Acknowledgement, Catalog, CreatePolicy, MessagePage, OwnershipClaimResult, Preview, ShareMetadata, ShareTargetKind, UpdatePolicy } from "./types";
 
+const SHARE_PAGE_LIMIT = "25";
+
 export class ShareError extends Error {
   constructor(readonly code: string, readonly status = 0) { super(code); }
 }
@@ -59,7 +61,7 @@ export class SharesClient {
   }
   private get sharesBase() { return this.targetKind === "assistant" ? "/assistant-shares" : "/agent-shares"; }
   catalog(snapshot?: string, cursor?: string) {
-    const q = new URLSearchParams({ limit: "100" });
+    const q = new URLSearchParams({ limit: SHARE_PAGE_LIMIT });
     if (snapshot) q.set("snapshot_id", snapshot); if (cursor) q.set("cursor", cursor);
     return this.request<Catalog>(`${this.sessionPath}/share-catalog?${q}`);
   }
@@ -73,9 +75,10 @@ export class SharesClient {
       ? { operation: "update", share_id: share, ...update, ...(this.targetKind === "assistant" && update.show_tools !== undefined ? { show_tools: false } : {}) }
       : { operation: "create", ...policy, ...(this.targetKind === "assistant" ? { show_tools: false } : {}) };
     // Offline removal is narrowing and never needs a preview; the preview endpoint accepts target policies only.
-    return this.request<Preview>(`${this.sessionPath}/share-preview`, "POST", body);
+    const q = new URLSearchParams({ limit: SHARE_PAGE_LIMIT, order: "desc" });
+    return this.request<Preview>(`${this.sessionPath}/share-preview?${q}`, "POST", body);
   }
-  previewPage(id: string, cursor: string) { return this.request<Preview>(`${this.sessionPath}/share-preview/${encodeURIComponent(id)}?${new URLSearchParams({ cursor, limit: "100" })}`); }
+  previewPage(id: string, cursor: string) { return this.request<Preview>(`${this.sessionPath}/share-preview/${encodeURIComponent(id)}?${new URLSearchParams({ cursor, limit: SHARE_PAGE_LIMIT, order: "desc" })}`); }
   create(policy: CreatePolicy, acknowledgement?: Acknowledgement) {
     return this.request<{ share: ShareMetadata; public_url: string }>(this.sharesBase, "POST", {
       client_request_id: uuid(), machine: this.machine, session_id: this.session, ...policy,
@@ -87,7 +90,7 @@ export class SharesClient {
   get(id: string) {
     return this.request<{ share: ShareMetadata; can_widen: boolean; reason: string | null; requires_insecure_transport_ack?: boolean; transport_warning?: string | null }>(`${this.sharesBase}/${encodeURIComponent(id)}`);
   }
-  messages(id: string, cursor?: string) { return this.request<MessagePage>(`${this.sharesBase}/${encodeURIComponent(id)}/messages?${new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) })}`); }
+  messages(id: string, cursor?: string) { return this.request<MessagePage>(`${this.sharesBase}/${encodeURIComponent(id)}/messages?${new URLSearchParams({ limit: SHARE_PAGE_LIMIT, ...(cursor ? { cursor } : {}) })}`); }
   update(id: string, policy: UpdatePolicy, acknowledgement?: Acknowledgement) {
     const body = {
       ...policy,

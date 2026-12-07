@@ -24,6 +24,9 @@ export interface Catalog {
   snapshot_id?: string; snapshot_version?: string; expires_at?: string; complete?: boolean;
   total_messages?: number; omitted_messages?: number; omissions?: string[];
   omission_counts?: Record<string, number>;
+  first_message_at?: string | null;
+  last_message_at?: string | null;
+  recent_messages?: PublicMessage[];
   automated_summary_warning?: boolean;
   requires_insecure_transport_ack?: boolean;
   transport_warning?: string | null;

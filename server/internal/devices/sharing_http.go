@@ -163,6 +163,7 @@ func (d *Devices) shareCatalog(w http.ResponseWriter, r *http.Request) error {
 			omissionCounts = map[string]int{}
 		}
 		insecure, transportWarning := d.shareTransportInfo(r)
+		firstAt, lastAt, recent := shareMessageSummary(snap.Projection.Messages)
 		body = map[string]any{
 			"can_share":                       true,
 			"reason":                          nil,
@@ -175,6 +176,9 @@ func (d *Devices) shareCatalog(w http.ResponseWriter, r *http.Request) error {
 			"omitted_messages":                snap.Projection.Omitted,
 			"omissions":                       omissions,
 			"omission_counts":                 omissionCounts,
+			"first_message_at":                firstAt,
+			"last_message_at":                 lastAt,
+			"recent_messages":                 recent,
 			"requires_insecure_transport_ack": insecure,
 			"transport_warning":               transportWarning,
 			"messages":                        items,

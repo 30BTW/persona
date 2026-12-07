@@ -507,6 +507,7 @@ func (d *Devices) assistantShareCatalog(w http.ResponseWriter, r *http.Request) 
 		for _, m := range page {
 			items = append(items, map[string]any{"message_id": byPublic[string(m.ID)], "role": m.Role, "text": m.Text, "selectable": true})
 		}
+		firstAt, lastAt, recent := shareMessageSummary(snap.Messages)
 		body = map[string]any{
 			"can_share":                       true,
 			"reason":                          nil,
@@ -519,6 +520,9 @@ func (d *Devices) assistantShareCatalog(w http.ResponseWriter, r *http.Request) 
 			"omitted_messages":                snap.Omitted,
 			"omissions":                       snap.Omissions,
 			"omission_counts":                 snap.OmissionCounts,
+			"first_message_at":                firstAt,
+			"last_message_at":                 lastAt,
+			"recent_messages":                 recent,
 			"automated_summary_warning":       snap.AutomatedSummaryWarning,
 			"requires_insecure_transport_ack": insecure,
 			"transport_warning":               transportWarning,

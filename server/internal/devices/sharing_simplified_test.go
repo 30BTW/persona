@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -59,7 +60,7 @@ func TestShareCreateUpdateResumeWithoutPreviewAndHTTPTransportGate(t *testing.T)
 		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:11Z","tool_calls":[{"name":"read_file","args":{"Path":"/workspace/ok.txt","password":"arg-secret"}}]}`,
 		`{"step_index":4,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:00:12Z","content":"Clean tool output"}`,
 		`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:13Z","content":"Final answer"}`,
-		`{"step_index":6,"source":"SUBAGENT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:14Z","content":"Relayed subagent input"}`,
+		`{"step_index":6,"source":"SYSTEM","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:14Z","content":"Scheduled wake"}`,
 	}, "\n") + "\n")
 
 	managerConn, nodeConn := net.Pipe()
@@ -130,8 +131,8 @@ func TestShareCreateUpdateResumeWithoutPreviewAndHTTPTransportGate(t *testing.T)
 		t.Fatalf("https catalog: code=%d body=%s", code, rawCat)
 	}
 	counts, ok := cat["omission_counts"].(map[string]any)
-	if !ok || counts["relayed_turn"] != float64(1) {
-		t.Fatalf("expected omission_counts.relayed_turn=1, got %s", rawCat)
+	if !ok || counts["unattended_turn"] != float64(1) {
+		t.Fatalf("expected omission_counts.unattended_turn=1, got %s", rawCat)
 	}
 
 	// 2. Create share on HTTPS with NO preview_id and NO acknowledgement succeeds.
@@ -657,5 +658,207 @@ func TestSingleOwnerAutoBindOnCreateMultiMemberOneClickAndConcurrency(t *testing
 	}
 	if ownCount != 1 {
 		t.Fatalf("concurrent single-owner auto-bind wrote %d ownership rows, want 1", ownCount)
+	}
+}
+
+func TestSharePaginationReverseOrderAndCatalogSummary(t *testing.T) {
+	ctx := context.Background()
+	dsn := os.Getenv(dbtest.Env)
+	if dsn == "" {
+		t.Skip("test database is required")
+	}
+	store, err := db.Open(ctx, dsn, db.AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	const (
+		machine   = "synthetic-page-machine"
+		issuer    = "synthetic-page-authority"
+		subject   = "62000000-0000-4000-8000-000000000001"
+		gen       = "synthetic-page-gen"
+		sessionID = "agy-e2000000-0000-4000-8000-000000000001"
+	)
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for _, stmt := range []string{
+		`DELETE FROM share_objects`,
+		`DELETE FROM share_creations`,
+		`DELETE FROM share_audits`,
+		`DELETE FROM shares`,
+		`DELETE FROM session_attribution_audit WHERE machine_id = $1`,
+		`DELETE FROM session_share_ownership WHERE machine_id = $1`,
+		`DELETE FROM share_machine_authorities WHERE machine_id = $1`,
+	} {
+		if strings.Contains(stmt, "$1") {
+			_, _ = conn.Exec(ctx, stmt, machine)
+		} else {
+			_, _ = conn.Exec(ctx, stmt)
+		}
+	}
+
+	const turns = 105 // 210 messages total
+	baseTime := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	var lines []string
+	for i := 0; i < turns; i++ {
+		uTS := baseTime.Add(time.Duration(i*2) * time.Minute).Format(time.RFC3339)
+		aTS := baseTime.Add(time.Duration(i*2+1) * time.Minute).Format(time.RFC3339)
+		lines = append(lines,
+			fmt.Sprintf(`{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":%q,"content":"<USER_REQUEST>\nMessage %03d user\n</USER_REQUEST>"}`, i*2, uTS, i*2+1),
+			fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"content":"Message %03d assistant"}`, i*2+1, aTS, i*2+2),
+		)
+	}
+	rawLog := []byte(strings.Join(lines, "\n") + "\n")
+	proj, err := transcript.ProjectShareBytes(ctx, rawLog, "synthetic-page-src", "inc-page-1", nil)
+	if err != nil || !proj.Complete || len(proj.Messages) != turns*2 {
+		t.Fatalf("projection failed: len=%d err=%v", len(proj.Messages), err)
+	}
+
+	managerConn, nodeConn := net.Pipe()
+	nodePeer := rpc.New("synthetic-page-node", nodeConn)
+	managerPeer := rpc.New("synthetic-page-mgr", managerConn)
+	nodePeer.OnRequest = func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+		var req devicewire.ShareProjectionRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		return transcript.ProjectShareBytes(ctx, rawLog, "source:"+string(req.SessionID), req.Incarnation, req.Previous)
+	}
+	go nodePeer.Serve(ctx, nodeConn)
+	go managerPeer.Serve(ctx, managerConn)
+	defer nodePeer.Close(nil)
+	defer managerPeer.Close(nil)
+
+	a := devicewire.ShareAuthority{Issuer: issuer, Machine: machine, Generation: gen}
+	handle := make([]byte, 16)
+	if _, err := rand.Read(handle); err != nil {
+		t.Fatal(err)
+	}
+	d := New(Options{Store: store})
+	d.cfg = devicewire.Config{
+		ShareAuthorities:   map[string]devicewire.ShareAuthority{machine: a},
+		SharePublicOrigin:  "https://share.example.test",
+		ShareRoutingHandle: handle,
+	}
+	d.byID[machine] = &Machine{
+		cfg:  MachineConfig{ID: machine},
+		d:    d,
+		peer: managerPeer,
+		info: proto.NodeInfo{Capabilities: []string{devicewire.ProjectionCapability, devicewire.AgyProjectionCapability}},
+	}
+	if _, err := store.AttributeSession(ctx, db.SessionShareOwnership{
+		Machine: machine, SessionID: sessionID, Issuer: issuer, Subject: subject,
+		Incarnation: "inc-page-1", Generation: gen,
+	}, "synthetic-admin", "Synthetic pagination sharing test", "synthetic-cp-page"); err != nil {
+		t.Fatal(err)
+	}
+	caller := devicewire.Caller{
+		Kind: devicewire.CallerKindDevice, Issuer: issuer, OwnerSubject: subject,
+		CredentialID: "synthetic-page-device", BindingRevision: 1, AdmissionID: "synthetic-page-adm",
+	}
+	mux := d.Handler(http.NotFoundHandler())
+	call := func(method, path string, body any) (int, map[string]any, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(devicewire.WithCaller(req.Context(), caller))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out, rec.Body.String()
+	}
+
+	// 1. Catalog returns time range, 3 recent messages, and batched first 25 messages.
+	code, cat, raw := call("GET", "/api/v1/sessions/"+machine+"/"+sessionID+"/share-catalog?limit=25", nil)
+	if code != 200 || cat["can_share"] != true {
+		t.Fatalf("catalog failed: code=%d body=%s", code, raw)
+	}
+	if int(cat["total_messages"].(float64)) != turns*2 {
+		t.Fatalf("total_messages = %v, want %d", cat["total_messages"], turns*2)
+	}
+	if cat["first_message_at"] != baseTime.Format(time.RFC3339) {
+		t.Fatalf("first_message_at = %v, want %s", cat["first_message_at"], baseTime.Format(time.RFC3339))
+	}
+	wantLast := baseTime.Add(time.Duration((turns-1)*2+1) * time.Minute).Format(time.RFC3339)
+	if cat["last_message_at"] != wantLast {
+		t.Fatalf("last_message_at = %v, want %s", cat["last_message_at"], wantLast)
+	}
+	recent := cat["recent_messages"].([]any)
+	if len(recent) != 3 {
+		t.Fatalf("recent_messages len = %d, want 3", len(recent))
+	}
+	if recent[0].(map[string]any)["text"] != "Message 208 assistant" || recent[2].(map[string]any)["text"] != "Message 210 assistant" {
+		t.Fatalf("recent_messages mismatch: %+v", recent)
+	}
+	msgs := cat["messages"].([]any)
+	if len(msgs) != 25 || cat["next_cursor"] == nil {
+		t.Fatalf("catalog batch mismatch: len=%d next=%v", len(msgs), cat["next_cursor"])
+	}
+
+	// 2. Preview with order=desc returns newest 25 in chronological order and pages back cleanly to message 1.
+	code, prev, raw := call("POST", "/api/v1/sessions/"+machine+"/"+sessionID+"/share-preview?limit=25&order=desc", map[string]any{
+		"operation":        "create",
+		"snapshot_id":      cat["snapshot_id"],
+		"snapshot_version": cat["snapshot_version"],
+		"selection":        map[string]any{"mode": "all"},
+		"include_future":   false,
+		"show_tools":       false,
+		"expires_in_days":  3,
+	})
+	if code != 200 {
+		t.Fatalf("reverse preview failed: code=%d body=%s", code, raw)
+	}
+	previewID := prev["preview_id"].(string)
+	firstBatch := prev["messages"].([]any)
+	if len(firstBatch) != 25 {
+		t.Fatalf("first desc batch len = %d, want 25", len(firstBatch))
+	}
+	if firstBatch[0].(map[string]any)["text"] != "Message 186 assistant" || firstBatch[24].(map[string]any)["text"] != "Message 210 assistant" {
+		t.Fatalf("first desc batch range mismatch: first=%v last=%v", firstBatch[0], firstBatch[24])
+	}
+	firstCursor := prev["next_cursor"].(string)
+
+	// Cross-order cursor fails closed with share_changed; invalid order returns 400 invalid_request.
+	code, wrongOrder, _ := call("GET", "/api/v1/sessions/"+machine+"/"+sessionID+"/share-preview/"+previewID+"?limit=25&order=asc&cursor="+firstCursor, nil)
+	if code != 409 || wrongOrder["code"] != "share_changed" {
+		t.Fatalf("expected share_changed for cross-order cursor, got code=%d body=%+v", code, wrongOrder)
+	}
+	code, badOrder, _ := call("GET", "/api/v1/sessions/"+machine+"/"+sessionID+"/share-preview/"+previewID+"?limit=25&order=bogus", nil)
+	if code != 400 || badOrder["code"] != "invalid_request" {
+		t.Fatalf("expected 400 invalid_request for bogus order, got code=%d body=%+v", code, badOrder)
+	}
+
+	// Walk all remaining reverse pages until cursor is nil and verify complete chronological reconstruction.
+	assembled := append([]any(nil), firstBatch...)
+	cursor := firstCursor
+	pages := 1
+	for cursor != "" {
+		code, page, pRaw := call("GET", "/api/v1/sessions/"+machine+"/"+sessionID+"/share-preview/"+previewID+"?limit=25&order=desc&cursor="+cursor, nil)
+		if code != 200 {
+			t.Fatalf("desc page %d failed: code=%d body=%s", pages+1, code, pRaw)
+		}
+		batch := page["messages"].([]any)
+		assembled = append(batch, assembled...)
+		pages++
+		if next, ok := page["next_cursor"].(string); ok {
+			cursor = next
+		} else {
+			cursor = ""
+		}
+	}
+	if len(assembled) != turns*2 || pages != 9 {
+		t.Fatalf("assembled len=%d (want %d) across %d pages (want 9)", len(assembled), turns*2, pages)
+	}
+	if assembled[0].(map[string]any)["text"] != "Message 001 user" || assembled[len(assembled)-1].(map[string]any)["text"] != "Message 210 assistant" {
+		t.Fatalf("assembled bounds mismatch: first=%v last=%v", assembled[0], assembled[len(assembled)-1])
 	}
 }

@@ -159,11 +159,11 @@ describe("assistant conversation sharing client and model", () => {
 
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "GET /api/v1/assistant-shares?machine=hub&session_id=conv-1",
-      "GET /api/v1/assistant-shares/conversations/hub/conv-1/share-catalog?limit=100",
-      "POST /api/v1/assistant-shares/conversations/hub/conv-1/share-preview",
+      "GET /api/v1/assistant-shares/conversations/hub/conv-1/share-catalog?limit=25",
+      "POST /api/v1/assistant-shares/conversations/hub/conv-1/share-preview?limit=25&order=desc",
       "POST /api/v1/assistant-shares",
       "GET /api/v1/assistant-shares/asst-share-1",
-      "GET /api/v1/assistant-shares/asst-share-1/messages?limit=100",
+      "GET /api/v1/assistant-shares/asst-share-1/messages?limit=25",
       "POST /api/v1/assistant-shares/asst-share-1/link",
       "DELETE /api/v1/assistant-shares/asst-share-1",
     ]);

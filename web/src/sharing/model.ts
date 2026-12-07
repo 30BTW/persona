@@ -5,7 +5,8 @@ export interface SharingState {
   catalog: Catalog | null; shares: ShareMetadata[]; target: ShareMetadata | null; canWiden: boolean; widenReason: string | null;
   selection: Selection; includeFuture: boolean; showTools: boolean; days: 1 | 3 | 7 | 30; expiresAt: string;
   replacing: boolean; sealed: MessagePage | null; removed: string[];
-  preview: Preview | null; requiresInsecureTransportAck: boolean; transportWarning: string | null; transportAcknowledged: boolean; publicURL: string | null;
+  preview: Preview | null; loadingOlderPreview: boolean; loadingMoreCatalog: boolean; loadingMoreSealed: boolean;
+  requiresInsecureTransportAck: boolean; transportWarning: string | null; transportAcknowledged: boolean; publicURL: string | null;
   issuingLinkID: string | null; issuedLinks: Record<string, boolean>;
 }
 function validShareURL(raw: string | undefined, requireHTTPS = false): string | null {
@@ -25,11 +26,22 @@ function sanitizeShare(share: ShareMetadata): ShareMetadata {
   const { public_url: _drop, ...rest } = share;
   return rest;
 }
+function dedupeMessages<T extends { message_id: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    if (seen.has(item.message_id)) continue;
+    seen.add(item.message_id);
+    out.push(item);
+  }
+  return out;
+}
 export class SharingModel {
   state: SharingState = {
     stage: "list", busy: false, error: null, catalog: null, shares: [], target: null, canWiden: false, widenReason: null,
     selection: { mode: "all" }, includeFuture: false, showTools: false, days: 3, expiresAt: "", replacing: false, sealed: null, removed: [],
-    preview: null, requiresInsecureTransportAck: false, transportWarning: null, transportAcknowledged: false, publicURL: null,
+    preview: null, loadingOlderPreview: false, loadingMoreCatalog: false, loadingMoreSealed: false,
+    requiresInsecureTransportAck: false, transportWarning: null, transportAcknowledged: false, publicURL: null,
     issuingLinkID: null, issuedLinks: {},
   };
   private dead = false;
@@ -37,7 +49,7 @@ export class SharingModel {
   private prepared: { fingerprint: string; policy: CreatePolicy | UpdatePolicy } | null = null;
   constructor(readonly client: SharesClient, private readonly changed: () => void) {}
   get targetKind() { return this.client.targetKind; }
-  dispose() { this.dead = true; this.epoch++; this.client.dispose(); this.state.publicURL = null; this.state.preview = null; this.state.catalog = null; this.state.sealed = null; this.state.shares = []; this.state.target = null; this.state.requiresInsecureTransportAck = false; this.state.transportWarning = null; this.state.transportAcknowledged = false; this.state.issuingLinkID = null; this.state.issuedLinks = {}; this.prepared = null; }
+  dispose() { this.dead = true; this.epoch++; this.client.dispose(); this.state.publicURL = null; this.state.preview = null; this.state.loadingOlderPreview = false; this.state.loadingMoreCatalog = false; this.state.loadingMoreSealed = false; this.state.catalog = null; this.state.sealed = null; this.state.shares = []; this.state.target = null; this.state.requiresInsecureTransportAck = false; this.state.transportWarning = null; this.state.transportAcknowledged = false; this.state.issuingLinkID = null; this.state.issuedLinks = {}; this.prepared = null; }
   private emit() { if (!this.dead) this.changed(); }
   private async run(operation: () => Promise<void>) {
     if (this.dead || this.state.busy) return;
@@ -48,7 +60,7 @@ export class SharingModel {
     } finally { if (!this.dead && epoch === this.epoch) { this.state.busy = false; this.emit(); } }
   }
   private valid() { if (this.dead || !this.client.valid()) throw new ShareError("scope_changed"); }
-  private invalidate() { this.state.preview = null; this.state.transportAcknowledged = false; this.prepared = null; }
+  private invalidate() { this.state.preview = null; this.state.loadingOlderPreview = false; this.state.transportAcknowledged = false; this.prepared = null; }
   private applyTransportMeta(meta: { requires_insecure_transport_ack?: boolean; transport_warning?: string | null } | null | undefined) {
     if (!meta) return;
     if (meta.requires_insecure_transport_ack !== undefined) {
@@ -119,12 +131,25 @@ export class SharingModel {
   }
   async moreCatalog() {
     const base = this.state.catalog;
-    if (!base?.snapshot_id || !base.next_cursor) return;
-    await this.run(async () => {
-      const page = await this.client.catalog(base.snapshot_id, base.next_cursor!); this.valid();
-      if (page.snapshot_id !== base.snapshot_id || page.snapshot_version !== base.snapshot_version || this.state.catalog !== base) throw new ShareError("revision_conflict");
-      this.state.catalog = { ...page, messages: [...base.messages, ...page.messages] };
-    });
+    if (this.dead || this.state.busy || this.state.loadingMoreCatalog || !base?.snapshot_id || !base.next_cursor) return;
+    this.state.loadingMoreCatalog = true; this.state.error = null; const epoch = this.epoch; this.emit();
+    try {
+      const page = await this.client.catalog(base.snapshot_id, base.next_cursor); this.valid();
+      if (epoch !== this.epoch || this.state.catalog !== base) return;
+      if (page.snapshot_id !== base.snapshot_id || page.snapshot_version !== base.snapshot_version) throw new ShareError("revision_conflict");
+      this.state.catalog = {
+        ...base,
+        ...page,
+        first_message_at: page.first_message_at ?? base.first_message_at,
+        last_message_at: page.last_message_at ?? base.last_message_at,
+        recent_messages: base.recent_messages ?? page.recent_messages,
+        messages: dedupeMessages([...base.messages, ...page.messages]),
+      };
+    } catch (e) {
+      if (!this.dead && epoch === this.epoch) this.state.error = e instanceof ShareError ? e.code : "failure";
+    } finally {
+      if (!this.dead && epoch === this.epoch) { this.state.loadingMoreCatalog = false; this.emit(); }
+    }
   }
   async edit(id: string) {
     await this.run(async () => {
@@ -141,12 +166,18 @@ export class SharingModel {
   }
   async moreSealed() {
     const base = this.state.sealed; const target = this.state.target;
-    if (!base?.next_cursor || !target) return;
-    await this.run(async () => {
-      const page = await this.client.messages(target.share_id, base.next_cursor!); this.valid();
+    if (this.dead || this.state.busy || this.state.loadingMoreSealed || !base?.next_cursor || !target) return;
+    this.state.loadingMoreSealed = true; this.state.error = null; const epoch = this.epoch; this.emit();
+    try {
+      const page = await this.client.messages(target.share_id, base.next_cursor); this.valid();
+      if (epoch !== this.epoch || this.state.sealed !== base) return;
       if (page.revision !== base.revision || page.content_version !== base.content_version) { this.state.sealed = null; this.state.removed = []; throw new ShareError("revision_conflict"); }
-      this.state.sealed = { ...page, messages: [...base.messages, ...page.messages] };
-    });
+      this.state.sealed = { ...page, messages: dedupeMessages([...base.messages, ...page.messages]) };
+    } catch (e) {
+      if (!this.dead && epoch === this.epoch) this.state.error = e instanceof ShareError ? e.code : "failure";
+    } finally {
+      if (!this.dead && epoch === this.epoch) { this.state.loadingMoreSealed = false; this.emit(); }
+    }
   }
   async replaceSelection() {
     if (!this.state.canWiden) return;
@@ -205,12 +236,20 @@ export class SharingModel {
     });
   }
   async morePreview() {
-    const base = this.state.preview; if (!base?.next_cursor) return;
-    await this.run(async () => {
-      const page = await this.client.previewPage(base.preview_id, base.next_cursor!); this.valid();
-      if (page.preview_id !== base.preview_id || page.policy_version !== base.policy_version || page.expires_at !== base.expires_at || page.requires_insecure_transport_ack !== base.requires_insecure_transport_ack || this.state.preview !== base) { this.invalidate(); throw new ShareError("revision_conflict"); }
-      this.state.preview = { ...base, ...page, messages: [...base.messages, ...page.messages] };
-    });
+    const base = this.state.preview;
+    if (this.dead || this.state.busy || this.state.loadingOlderPreview || !base?.next_cursor) return;
+    this.state.loadingOlderPreview = true; this.state.error = null; const epoch = this.epoch; this.emit();
+    try {
+      const page = await this.client.previewPage(base.preview_id, base.next_cursor); this.valid();
+      if (epoch !== this.epoch || this.state.preview !== base) return;
+      if (page.preview_id !== base.preview_id || page.policy_version !== base.policy_version || page.expires_at !== base.expires_at || page.requires_insecure_transport_ack !== base.requires_insecure_transport_ack) { this.invalidate(); throw new ShareError("revision_conflict"); }
+      // Preview pages arrive newest-batch-first (order=desc), so older batches prepend above the currently shown messages.
+      this.state.preview = { ...base, ...page, messages: dedupeMessages([...page.messages, ...base.messages]) };
+    } catch (e) {
+      if (!this.dead && epoch === this.epoch) this.state.error = e instanceof ShareError ? e.code : "failure";
+    } finally {
+      if (!this.dead && epoch === this.epoch) { this.state.loadingOlderPreview = false; this.emit(); }
+    }
   }
   canSave() {
     if (this.state.busy || !this.policy()) return false;

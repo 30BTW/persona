@@ -8,7 +8,7 @@ import type { Session } from "../lib/types";
 import { loadMarkdown } from "../ui/MarkdownOnDemand";
 import { SharesClient } from "./client";
 import { SharingModel } from "./model";
-import SharingDialog, { displayTime, isoTime, localTime, PlainMessage, selectedCount, sharingError } from "./SharingDialog";
+import SharingDialog, { displayTime, formatTimeRange, isoTime, localTime, PlainMessage, selectedCount, sharingError } from "./SharingDialog";
 import type { Catalog, ShareMetadata } from "./types";
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const now = () => new Date(Date.now() + 600000).toISOString();
@@ -793,5 +793,185 @@ describe("sharing uses the frozen HTTP contract", () => {
     expect(model.state.error).toBe("invalid_response");
     expect(model.state.shares.find((s) => s.share_id === "same-origin")?.public_url).toBeUndefined();
     model.dispose();
+  });
+
+  it("renders calm preview tone in en, zh-Hans, and ja (plain Preview heading, neutral secondary note)", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const sess = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+    const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+
+    for (const tc of [
+      { lang: "en", newBtn: "New link", previewBtn: "Preview", heading: "Preview", forbidden: "Sanitized preview", noteMatch: /Credentials are hidden automatically.*images and attachments/i },
+      { lang: "zh-Hans", newBtn: "新建链接", previewBtn: "预览", heading: "预览", forbidden: "脱敏预览", noteMatch: /凭据会自动隐藏.*图片和附件/ },
+      { lang: "ja", newBtn: "新しいリンク", previewBtn: "プレビュー", heading: "プレビュー", forbidden: "編集済みプレビュー", noteMatch: /認証情報は自動で隠され.*画像や添付ファイル/ },
+    ]) {
+      await initI18n(tc.lang);
+      vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (url) => {
+        const s = String(url);
+        if (s.includes("share-catalog")) return response(catalog);
+        if (s.includes("share-preview")) {
+          return response({
+            preview_id: "pv-tone-1", policy_version: 1, expires_at: now(),
+            selected_count: 2, omitted_count: 0, omissions: [], omission_counts: {},
+            messages: [{ message_id: "m-1", role: "user", text: "Hello" }], next_cursor: null,
+          });
+        }
+        return response({ shares: [] });
+      }));
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      try {
+        await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+        await flush();
+        const findBtn = (txt: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === txt)!;
+        await act(async () => findBtn(tc.newBtn).click());
+        await flush();
+        await act(async () => findBtn(tc.previewBtn).click());
+        await flush();
+
+        const preview = document.querySelector("[data-sharing-preview]");
+        expect(preview).not.toBeNull();
+        const dialogs = [...document.querySelectorAll('[role="dialog"]')];
+        const previewDialog = dialogs.find((d) => d.contains(preview))!;
+        expect(previewDialog.querySelector("h2")?.textContent?.trim()).toBe(tc.heading);
+        expect(previewDialog.textContent).not.toContain(tc.forbidden);
+        const note = preview!.querySelector("[data-sharing-preview-note]")!;
+        expect(note.textContent).toMatch(tc.noteMatch);
+        expect(note.className).toContain("share-label");
+        expect(note.className).not.toContain("share-warning");
+      } finally {
+        await act(async () => root.unmount());
+        host.remove();
+      }
+    }
+    await initI18n("zh-Hans");
+  });
+
+  it("shows compact summary with latest 3 messages for 220-message conversation, newest-first lazy full preview with scroll stability, and single-line batched Choose messages", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n("en");
+    const sess = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+    const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+
+    const allMsgs = Array.from({ length: 220 }, (_, i) => ({
+      message_id: `msg-${i + 1}`,
+      role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+      text: `Message ${i + 1} content line\nSecond line details for item ${i + 1}`,
+      selectable: true,
+    }));
+    const requestedUrls: string[] = [];
+    const snapExpiry = now();
+    let mockScrollHeight = 1000;
+
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (url) => {
+      const s = String(url);
+      requestedUrls.push(s);
+      if (s.includes("share-catalog")) {
+        const u = new URL(s, "http://localhost");
+        const cursor = u.searchParams.get("cursor");
+        const start = cursor ? Number(cursor) : 0;
+        const limit = Number(u.searchParams.get("limit") || "25");
+        const slice = allMsgs.slice(start, start + limit);
+        const next = start + slice.length < allMsgs.length ? String(start + slice.length) : null;
+        return response({
+          can_share: true, reason: null, can_include_future: true,
+          snapshot_id: "snap-220", snapshot_version: "ver-220", expires_at: snapExpiry, complete: true,
+          total_messages: allMsgs.length, omitted_messages: 2,
+          omissions: ["unfinished_turn"], omission_counts: { unfinished_turn: 2 },
+          first_message_at: "2026-12-05T10:00:00Z", last_message_at: "2026-12-07T16:30:00Z",
+          recent_messages: allMsgs.slice(-3),
+          requires_insecure_transport_ack: false, transport_warning: null,
+          messages: slice, next_cursor: next,
+        });
+      }
+      if (s.includes("share-preview")) {
+        const u = new URL(s, "http://localhost");
+        expect(u.searchParams.get("order")).toBe("desc");
+        const limit = Number(u.searchParams.get("limit") || "25");
+        const cursor = u.searchParams.get("cursor");
+        if (cursor) mockScrollHeight = 2000;
+        const end = cursor ? Number(cursor) : allMsgs.length;
+        const start = Math.max(0, end - limit);
+        const slice = allMsgs.slice(start, end);
+        return response({
+          preview_id: "pv-220", policy_version: 1, expires_at: snapExpiry,
+          selected_count: allMsgs.length, omitted_count: 2,
+          omissions: ["unfinished_turn"], omission_counts: { unfinished_turn: 2 },
+          messages: slice, next_cursor: start > 0 ? String(start) : null,
+        });
+      }
+      return response({ shares: [] });
+    }));
+
+    expect(formatTimeRange("2026-12-05T10:00:00Z", "2026-12-07T16:30:00Z")).toContain("–");
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(SharingDialog, { session: sess, onClose: () => {} })));
+      await flush();
+      const findBtn = (txt: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === txt)!;
+      await act(async () => findBtn("New link").click());
+      await flush();
+
+      // 1. Default dialog shows compact summary (count, time range, omissions, latest 3 messages) and does NOT render all 220 messages inline.
+      const summary = document.querySelector("[data-sharing-summary]")!;
+      expect(summary.textContent).toContain("220 messages");
+      expect(summary.querySelector("[data-sharing-time-range]")?.textContent).toContain("–");
+      expect(summary.querySelectorAll("[data-sharing-recent] .share-recent-item")).toHaveLength(3);
+      expect(summary.textContent).toContain("Message 220");
+      expect(summary.textContent).not.toContain("Message 1 content");
+      expect(document.querySelector("[data-sharing-picker]")).toBeNull();
+      expect(requestedUrls.some((u) => u.includes("share-catalog?limit=25"))).toBe(true);
+
+      // 2. Full preview opens at the newest batch (196..220) via order=desc and prepends older batch (171..195) on demand with scroll stability.
+      await act(async () => findBtn("Preview").click());
+      await flush();
+      const scrollEl = document.querySelector<HTMLDivElement>("[data-sharing-preview-scroll]")!;
+      expect(scrollEl.querySelectorAll("article")).toHaveLength(25);
+      expect(scrollEl.querySelectorAll("article")[0].textContent).toContain("Message 196");
+      expect(scrollEl.querySelectorAll("article")[24].textContent).toContain("Message 220");
+
+      // Simulate scrollHeight growing from 1000 -> 2000 when older 25 messages prepend while user is at scrollTop=40.
+      Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, get: () => mockScrollHeight });
+      scrollEl.scrollTop = 40;
+      const loadOlderBtn = findBtn("Load older messages");
+      await act(async () => loadOlderBtn.click());
+      await flush();
+      const articlesAfter = scrollEl.querySelectorAll("article");
+      expect(articlesAfter).toHaveLength(50);
+      expect(articlesAfter[0].textContent).toContain("Message 171");
+      expect(articlesAfter[49].textContent).toContain("Message 220");
+      // Anchor captured at height=1000, top=40 -> after growth to 2000, scrollTop shifts by +1000 to 1040.
+      expect(scrollEl.scrollTop).toBe(1040);
+
+      // Close preview back to create form.
+      await act(async () => findBtn("Close").click());
+      await flush();
+      expect(document.querySelector("[data-sharing-preview]")).toBeNull();
+
+      // 3. Choose messages loads in single-line batches of 25 and preserves selection semantics across batches.
+      const chooseRadio = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find((el) => el.parentElement?.textContent?.includes("Choose messages"))!;
+      await act(async () => chooseRadio.click());
+      await flush();
+      const picker = document.querySelector("[data-sharing-picker]")!;
+      expect(picker.querySelectorAll(".share-picker-row")).toHaveLength(25);
+      const firstCheckbox = picker.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      await act(async () => firstCheckbox.click());
+      await flush();
+      expect(document.querySelector("[data-sharing-selected]")?.textContent).toContain("1");
+      expect(findBtn("Create link").disabled).toBe(false);
+
+      await act(async () => findBtn("Load more").click());
+      await flush();
+      expect(picker.querySelectorAll(".share-picker-row")).toHaveLength(50);
+      expect(picker.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      await initI18n("zh-Hans");
+    }
   });
 });
