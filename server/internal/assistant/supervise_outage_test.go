@@ -141,10 +141,13 @@ func newOutagePlanStore() Store {
 // hello: change the hello afterwards only through f.setHello / f.setLocale (#22414).
 func newOutageSupervisedService(t *testing.T, st Store) (*Service, *fakeHub, *outageTestDevices, Todo) {
 	t.Helper()
-	s, f := newQuietServiceOn(t, st)
-	d := &outageTestDevices{hub: f}
-	s.devs = d
+	f := newFakeHub()
+	f.sessions["box"] = nil
+	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	f.judge = `{"verdict":"done","reason":"PR merged"}`
+	d := &outageTestDevices{hub: f}
+	s := newQuietServiceOnHub(t, f, st, shortSuperviseTimings, Options{Devices: d})
+	t.Cleanup(func() { todosTold(t, s) })
 	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
 		"title": "Fix login crash", "prompt": "fix login crash and add tests", "machine": "box", "cwd": "/code/app", "readonly": true,
 		"why": "repo is on box", "done_when": []string{"PR merged to main"},

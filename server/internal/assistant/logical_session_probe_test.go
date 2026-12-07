@@ -23,13 +23,22 @@ type sessionProbeDevices struct {
 }
 
 func (d *sessionProbeDevices) NodeAnnounced(_, capability string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.supported && capability == nodeproto.SessionExists
 }
 
 func (d *sessionProbeDevices) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
-	if method == devicewire.MethodSessionsExists && d.answer != nil {
-		d.calls++
-		return d.answer(ctx, params)
+	if method == devicewire.MethodSessionsExists {
+		d.mu.Lock()
+		answer := d.answer
+		if answer != nil {
+			d.calls++
+		}
+		d.mu.Unlock()
+		if answer != nil {
+			return answer(ctx, params)
+		}
 	}
 	return d.fleetDevs.CallNode(ctx, id, method, params)
 }
@@ -240,21 +249,29 @@ func mustDeadline(t *testing.T, ctx context.Context) time.Time {
 }
 
 func TestOwnerResultArchivedFinalGuardAddsNoProbe(t *testing.T) {
-	s, _, d, todo, _ := archivedOwnerDeliveryTask(t, true)
+	d := newOwnerDeliveryDevs()
+	probe := &sessionProbeDevices{fleetDevs: d}
+	s, f, todo, at := ownerDeliveryTaskWithDevs(t, nil, probe)
+	archiveOwnerDeliveryWorker(d, true)
+	ownerDeliveryHistory(f, todo.Origin, ownerDeliveryInput(at.Add(time.Nanosecond), true))
 	delivery := s.ownerResultDelivery(t.Context(), todo.Origin, todo, conclusionInput{Note: investigationAnswer})
 	if delivery == nil || delivery.messageID() == "" {
 		t.Fatal("archived worker did not establish its delivery proof")
 	}
-	probe := &sessionProbeDevices{fleetDevs: d, supported: true}
+	d.mu.Lock()
+	probe.supported = true
 	probe.answer = func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		t.Fatal("final transaction guard made a sessions.exists RPC")
 		return nil, nil
 	}
-	s.devs = probe
+	d.mu.Unlock()
 	if !delivery.current(s, todoNow(s, todo.ID)) {
 		t.Fatal("unchanged final guard did not accept")
 	}
-	if probe.calls != 0 {
-		t.Fatalf("final guard made %d existence RPCs", probe.calls)
+	d.mu.Lock()
+	calls := probe.calls
+	d.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("final guard made %d existence RPCs", calls)
 	}
 }
