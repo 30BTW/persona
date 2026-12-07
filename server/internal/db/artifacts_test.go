@@ -347,4 +347,170 @@ func TestArtifactsLifecycleAutoUpdateAndQuotas(t *testing.T) {
 	}
 }
 
+func TestResolveArtifactManagerOwnerAutoBindAndIsolation(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Single-owner hub with only the built-in assistant manager auto-binds on resolution.
+	d1 := open(t)
+	issuer1 := "hub-art-auto-" + artifactRandID("")
+	if err := d1.SaveBusIdentity(ctx, BusIdentity{ID: BuiltinAssistantManagerID, Role: "manager", Name: "Assistant"}, "hash-art-auto-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Before any owner subject exists, keeps single-user "hub:<issuer>" fallback.
+	if got, err := d1.ResolveArtifactManagerOwner(ctx, issuer1, BuiltinAssistantManagerID); err != nil || got != artifactSingleUserPrefix+issuer1 {
+		t.Fatalf("0-owner ResolveArtifactManagerOwner = (%q, %v), want %q", got, err, artifactSingleUserPrefix+issuer1)
+	}
+	sub1, err := d1.CreateOwnerSubject(ctx, issuer1, "Owner One", "admin-1", "create sole owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := d1.ResolveArtifactManagerOwner(ctx, issuer1, BuiltinAssistantManagerID)
+	if err != nil || resolved != sub1.Subject {
+		t.Fatalf("single-owner ResolveArtifactManagerOwner = (%q, %v), want %q", resolved, err, sub1.Subject)
+	}
+	audits, err := d1.ManagerOwnerBindingAudits(ctx, issuer1, BuiltinAssistantManagerID)
+	if err != nil || len(audits) != 1 || audits[0].Administrator != ManagerBindingActorAuto {
+		t.Fatalf("expected 1 system:auto audit row, got (%+v, %v)", audits, err)
+	}
+	// After explicit admin unbind, refuses without re-auto-binding.
+	if _, err := d1.UnbindManagerOwner(ctx, issuer1, BuiltinAssistantManagerID, "admin-1", "unbind", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d1.ResolveArtifactManagerOwner(ctx, issuer1, BuiltinAssistantManagerID); !errors.Is(err, ErrOwnerAdmission) {
+		t.Fatalf("after unbind ResolveArtifactManagerOwner err = %v, want ErrOwnerAdmission", err)
+	}
+
+	// 2. Multi-owner hub never auto-binds.
+	d2 := open(t)
+	issuer2 := "hub-art-multi-" + artifactRandID("")
+	if err := d2.SaveBusIdentity(ctx, BusIdentity{ID: BuiltinAssistantManagerID, Role: "manager", Name: "Assistant"}, "hash-art-multi-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d2.CreateOwnerSubject(ctx, issuer2, "Owner A", "admin-1", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d2.CreateOwnerSubject(ctx, issuer2, "Owner B", "admin-1", "B"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d2.ResolveArtifactManagerOwner(ctx, issuer2, BuiltinAssistantManagerID); !errors.Is(err, ErrOwnerAdmission) {
+		t.Fatalf("multi-owner ResolveArtifactManagerOwner err = %v, want ErrOwnerAdmission", err)
+	}
+
+	// 3. Multi-manager hub never auto-binds even with a single owner.
+	d3 := open(t)
+	issuer3 := "hub-art-mmgr-" + artifactRandID("")
+	if err := d3.SaveBusIdentity(ctx, BusIdentity{ID: BuiltinAssistantManagerID, Role: "manager", Name: "Assistant"}, "hash-art-mm1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d3.SaveBusIdentity(ctx, BusIdentity{ID: "m-extra", Role: "manager", Name: "Extra"}, "hash-art-mm2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d3.CreateOwnerSubject(ctx, issuer3, "Owner Solo", "admin-1", "Solo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d3.ResolveArtifactManagerOwner(ctx, issuer3, BuiltinAssistantManagerID); !errors.Is(err, ErrOwnerAdmission) {
+		t.Fatalf("multi-manager ResolveArtifactManagerOwner err = %v, want ErrOwnerAdmission", err)
+	}
+}
+
+func TestRevokeArtifactByAssistantScopingAndAudit(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	issuer := "hub-art-unpub-" + artifactRandID("")
+	ownerA := "owner-a"
+	ownerB := "owner-b"
+
+	sha := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	if err := d.UpsertArtifactBlob(ctx, sha, 512, now); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`[{"path":"index.html","sha256":"` + sha + `","size_bytes":512,"content_type":"text/html"}]`)
+
+	// 1. Assistant-published page from (assistant, mac-1, conv-1) WITHOUT auto-update enabled.
+	draft1, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		Issuer: issuer, OwnerSubject: ownerA, SourceKind: "assistant_tool",
+		SourceManager: BuiltinAssistantManagerID, SourceMachine: "mac-1", SourceConversation: "conv-1",
+		Title: "Draft One", NetworkLevel: "standard", EntryPath: "index.html",
+		ManifestJSON: manifest, ContentSHA256: "dig-1", TotalBytes: 512, FileCount: 1,
+		ExpiresAt: now.Add(time.Hour), Now: now,
+	}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	art1, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: draft1.DraftID, Issuer: issuer, OwnerSubject: ownerA,
+		ExpectedRevision: draft1.Revision, ContentSHA256: "dig-1",
+		TokenHash: "tok-unpub-1", TokenSealed: "sealed-1",
+		AutoUpdate: false, ByActor: "dev-1", MaxActivePerUser: 20, MaxVersions: 20, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Owner-uploaded page (never assistant-unpublishable).
+	draftOwner, err := d.CreateArtifactDraft(ctx, ArtifactDraftInput{
+		Issuer: issuer, OwnerSubject: ownerA, SourceKind: "owner_upload",
+		Title: "Owner Upload", NetworkLevel: "standard", EntryPath: "index.html",
+		ManifestJSON: manifest, ContentSHA256: "dig-owner", TotalBytes: 512, FileCount: 1,
+		ExpiresAt: now.Add(time.Hour), Now: now,
+	}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artOwner, err := d.PublishArtifactDraft(ctx, ArtifactPublishInput{
+		DraftID: draftOwner.DraftID, Issuer: issuer, OwnerSubject: ownerA,
+		ExpectedRevision: draftOwner.Revision, ContentSHA256: "dig-owner",
+		TokenHash: "tok-unpub-owner", TokenSealed: "sealed-owner",
+		ByActor: "dev-1", MaxActivePerUser: 20, MaxVersions: 20, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Originating conversation lookup returns art1's source even with auto_update=false.
+	origins, err := d.ListArtifactOriginConversationsForOwner(ctx, issuer, ownerA)
+	if err != nil || origins[art1.ArtifactID].SourceConversation != "conv-1" || origins[art1.ArtifactID].SourceManager != BuiltinAssistantManagerID {
+		t.Fatalf("ListArtifactOriginConversationsForOwner = (%+v, %v)", origins, err)
+	}
+
+	// Wrong owner -> ErrArtifactNotFound (no cross-owner leak).
+	if _, _, err := d.RevokeArtifactByAssistant(ctx, issuer, ownerB, BuiltinAssistantManagerID, "mac-1", "conv-1", art1.ArtifactID, "remove", now); !errors.Is(err, ErrArtifactNotFound) {
+		t.Fatalf("wrong owner err = %v, want ErrArtifactNotFound", err)
+	}
+	// Wrong conversation -> ErrArtifactOriginMismatch.
+	if _, _, err := d.RevokeArtifactByAssistant(ctx, issuer, ownerA, BuiltinAssistantManagerID, "mac-1", "conv-other", art1.ArtifactID, "remove", now); !errors.Is(err, ErrArtifactOriginMismatch) {
+		t.Fatalf("wrong conv err = %v, want ErrArtifactOriginMismatch", err)
+	}
+	// Wrong manager -> ErrArtifactOriginMismatch.
+	if _, _, err := d.RevokeArtifactByAssistant(ctx, issuer, ownerA, "m-other", "mac-1", "conv-1", art1.ArtifactID, "remove", now); !errors.Is(err, ErrArtifactOriginMismatch) {
+		t.Fatalf("wrong manager err = %v, want ErrArtifactOriginMismatch", err)
+	}
+	// Owner-uploaded page -> ErrArtifactOriginMismatch.
+	if _, _, err := d.RevokeArtifactByAssistant(ctx, issuer, ownerA, BuiltinAssistantManagerID, "mac-1", "conv-1", artOwner.ArtifactID, "remove", now); !errors.Is(err, ErrArtifactOriginMismatch) {
+		t.Fatalf("owner_upload err = %v, want ErrArtifactOriginMismatch", err)
+	}
+
+	// Originating (manager, machine, conversation) succeeds and writes an audit row.
+	revoked, revokedNow, err := d.RevokeArtifactByAssistant(ctx, issuer, ownerA, BuiltinAssistantManagerID, "mac-1", "conv-1", art1.ArtifactID, "Owner asked to take down", now.Add(time.Minute))
+	if err != nil || !revokedNow || revoked.Status != "revoked" || revoked.RevokedByKind != "assistant" || revoked.RevokedReason != "Owner asked to take down" {
+		t.Fatalf("RevokeArtifactByAssistant = (%+v, %v, %v)", revoked, revokedNow, err)
+	}
+	var auditCount int
+	if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM published_artifact_audit WHERE issuer = $1 AND artifact_id = $2 AND action = 'assistant_revoke' AND administrator = $3`,
+		issuer, art1.ArtifactID, "manager:"+BuiltinAssistantManagerID).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("assistant_revoke audit count = (%d, %v), want 1", auditCount, err)
+	}
+
+	// Repeat call is idempotent and does not write a second audit row.
+	again, revokedAgain, err := d.RevokeArtifactByAssistant(ctx, issuer, ownerA, BuiltinAssistantManagerID, "mac-1", "conv-1", art1.ArtifactID, "second call", now.Add(2*time.Minute))
+	if err != nil || revokedAgain || again.Status != "revoked" || again.RevokedByKind != "assistant" {
+		t.Fatalf("repeat RevokeArtifactByAssistant = (%+v, %v, %v)", again, revokedAgain, err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM published_artifact_audit WHERE issuer = $1 AND artifact_id = $2 AND action = 'assistant_revoke'`,
+		issuer, art1.ArtifactID).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("audit count after repeat = (%d, %v), want 1", auditCount, err)
+	}
+}
+
 func artifactPtrTime(t time.Time) *time.Time { return &t }

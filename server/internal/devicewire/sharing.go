@@ -201,6 +201,7 @@ var ShareRoutes = []string{
 const SharingCapability = "agent_sharing.v1"
 const ProjectionMethod = "session.share_projection"
 const ProjectionCapability = "share_projection.v1"
+const AgyProjectionCapability = "share_projection_agy.v1"
 const CreationCapability = "creation_receipt.v1"
 const TodoCreationCapability = "todo_creation_id.v1"
 

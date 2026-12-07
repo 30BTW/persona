@@ -90,6 +90,7 @@
   "status_expired": "期限切れ",
   "status_forced_offline": "強制オフライン",
   "status_revoked": "取り消し済み",
+  "status_revoked_assistant": "アシスタントにより非公開",
   "untitled_page": "無題のページ",
   "updated_at": "更新：{time}",
   "upload_action": "アップロードして公開",

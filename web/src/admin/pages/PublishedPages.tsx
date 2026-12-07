@@ -309,7 +309,9 @@ export function PublishedPages() {
                     ? t("admin-pages-published.status_expired")
                     : item.revoked_by_kind === "admin"
                       ? t("admin-pages-published.status_forced_offline")
-                      : t("admin-pages-published.status_revoked");
+                      : item.revoked_by_kind === "assistant"
+                        ? t("admin-pages-published.status_revoked_assistant")
+                        : t("admin-pages-published.status_revoked");
                 const ownerDisplay = item.owner_label?.trim() || item.owner_subject;
                 return (
                   <div key={item.artifact_id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
@@ -336,7 +338,12 @@ export function PublishedPages() {
                       </div>
                       {item.status === "revoked" && item.revoked_reason && (
                         <p className="mt-1 text-xs text-red">
-                          {t("admin-pages-published.revoked_reason_line", { reason: item.revoked_reason })}
+                          {t(
+                            item.revoked_by_kind === "assistant"
+                              ? "admin-pages-published.assistant_revoked_reason_line"
+                              : "admin-pages-published.revoked_reason_line",
+                            { reason: item.revoked_reason },
+                          )}
                         </p>
                       )}
                     </div>

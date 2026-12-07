@@ -50,6 +50,7 @@
   "revoke_reason_label": "理由",
   "revoke_reason_placeholder": "ポリシー違反または機密コンテンツ",
   "revoked_reason_line": "管理者理由：{reason}",
+  "assistant_revoked_reason_line": "アシスタント理由：{reason}",
   "revoked_toast": "公開ページを強制オフラインにしました",
   "search_placeholder": "タイトル、オーナー、IDで検索…",
   "state_paused": "すべての公開ページを一時停止中",
@@ -60,6 +61,7 @@
   "status_expired": "期限切れ",
   "status_forced_offline": "強制オフライン",
   "status_revoked": "取り消し済み",
+  "status_revoked_assistant": "アシスタントにより非公開",
   "storage_label": "ストレージ使用量",
   "subtitle": "公開静的サイトの緊急全体スイッチとリンク非表示の管理一覧。",
   "views_count_other": "{count}回閲覧"

@@ -50,6 +50,7 @@
   "revoke_reason_label": "原因",
   "revoke_reason_placeholder": "合规审查或包含敏感内容",
   "revoked_reason_line": "管理员原因：{reason}",
+  "assistant_revoked_reason_line": "助手下线原因：{reason}",
   "revoked_toast": "已强制下线该网页",
   "search_placeholder": "按标题、所有者或 ID 搜索…",
   "state_paused": "全部公开网页已暂停",
@@ -60,6 +61,7 @@
   "status_expired": "已过期",
   "status_forced_offline": "已强制下线",
   "status_revoked": "已撤销",
+  "status_revoked_assistant": "助手已下线",
   "storage_label": "内容存储用量",
   "subtitle": "静态网页发布的全局应急总开关与无链接管理清单。",
   "views_count_other": "{count} 次访问"

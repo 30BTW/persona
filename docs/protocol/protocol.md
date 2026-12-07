@@ -128,9 +128,9 @@ Requests live in memory for 5 minutes, with at most 128 pending; a restart drops
 The trusted ownership, catalog/selection/preview, one-time capability, tokenless
 management and independent anonymous HTTP contract is in
 [Agent session sharing](../server/agent-sharing.md). Manager hello capability
-`agent_sharing.v1` negotiates these routes; node capabilities `share_projection.v1`
-and `creation_receipt.v1` negotiate complete source projection and durable new-start
-receipts. Unlike ordinary legacy API routes, sharing management never accepts URL
+`agent_sharing.v1` negotiates these routes; node capabilities `share_projection.v1`,
+`share_projection_agy.v1`, and `creation_receipt.v1` negotiate complete source projection,
+Antigravity share projection, and durable new-start receipts. Unlike ordinary legacy API routes, sharing management never accepts URL
 tokens or a default manager, and the public route never inherits login credentials.
 An explicitly configured independent HTTP **or** HTTPS origin is supported; HTTP
 requires the localized transport warning and explicit risk acknowledgement.

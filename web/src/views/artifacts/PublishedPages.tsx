@@ -523,7 +523,9 @@ function ArtifactCard({
       ? t("artifacts.status_expired")
       : artifact.revoked_by_kind === "admin"
         ? t("artifacts.status_forced_offline")
-        : t("artifacts.status_revoked");
+        : artifact.revoked_by_kind === "assistant"
+          ? t("artifacts.status_revoked_assistant")
+          : t("artifacts.status_revoked");
 
   return (
     <li className="min-w-0 rounded-card border border-line bg-surface">

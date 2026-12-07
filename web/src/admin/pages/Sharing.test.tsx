@@ -317,10 +317,11 @@ describe("Sharing Admin page", () => {
     await act(async () => root.render(<Sharing />));
     await flush();
 
-    // 1. 409 source_incomplete during inspection blocks claiming with plain-language message.
+    // 1. 409 source_incomplete during inspection blocks claiming with specific reason and next step.
     await act(async () => findButton(host, "查看并认领")!.click());
     await flush();
-    expect(dialog()!.textContent).toContain("这类会话不支持分享");
+    expect(dialog()!.textContent).toContain("会话记录不完整");
+    expect(dialog()!.querySelector('[data-claim-error="source_incomplete"]')?.textContent).toContain("重新预览");
 
     // 2. Retry succeeds, then POST returns 409 inspection_changed (stale preview).
     inspectMode = "ok";
@@ -367,33 +368,63 @@ describe("Sharing Admin page", () => {
       lang: "zh-Hans",
       reviewBtn: "查看并认领",
       retryBtn: "重新预览",
-      unsupported: "这类会话不支持分享",
-      outdated: "这台电脑上的 Persona 需要更新",
-      offline: "电脑当前不可用",
-      mesh: "通过其他 hub 连接的电脑暂不支持分享",
+      cases: [
+        { status: 409, code: "node_outdated", title: "这台电脑上的 Persona 需要更新", next: "更新这台电脑上的 Persona" },
+        { status: 409, code: "source_unsupported", title: "这类会话不支持分享", next: "助手归属" },
+        { status: 409, code: "source_incomplete", title: "会话记录不完整", next: "重新预览" },
+        { status: 409, code: "source_limit", title: "超出安全分享上限", next: "较短的会话" },
+        { status: 409, code: "source_changed", title: "会话内容已变化", next: "重新预览" },
+        { status: 409, code: "inspection_changed", title: "预览已过期", next: "重新预览" },
+        { status: 409, code: "ownership_conflict", title: "此会话已有所有者", next: "不可更改" },
+        { status: 503, code: "machine_offline", title: "电脑当前不可用", next: "Persona Link" },
+        { status: 409, code: "mesh_machine_unsupported", title: "通过其他 hub 连接的电脑暂不支持分享", next: "中心 hub" },
+        { status: 409, code: "authority_unavailable", title: "负责这台电脑的助手当前不可用", next: "概览" },
+        { status: 409, code: "manager_unsupported", title: "负责此电脑的助手暂不支持分享归属", next: "更新助手" },
+        { status: 409, code: "member_hub", title: "请前往中心 hub 认领会话", next: "中心 hub" },
+      ],
     },
     {
       lang: "en",
       reviewBtn: "Review & claim",
       retryBtn: "Re-inspect",
-      unsupported: "This kind of conversation can't be shared",
-      outdated: "Persona on this computer needs an update",
-      offline: "This computer is currently unavailable",
-      mesh: "connected through another hub",
+      cases: [
+        { status: 409, code: "node_outdated", title: "Persona on this computer needs an update", next: "Update Persona on this computer" },
+        { status: 409, code: "source_unsupported", title: "This kind of conversation can't be shared", next: "Assistants" },
+        { status: 409, code: "source_incomplete", title: "Conversation transcript is incomplete", next: "Re-inspect" },
+        { status: 409, code: "source_limit", title: "exceeds the sharing size limit", next: "shorter session" },
+        { status: 409, code: "source_changed", title: "Conversation changed", next: "Re-inspect" },
+        { status: 409, code: "inspection_changed", title: "Preview expired or changed", next: "Re-inspect" },
+        { status: 409, code: "ownership_conflict", title: "already has an owner", next: "cannot be changed" },
+        { status: 503, code: "machine_offline", title: "This computer is currently unavailable", next: "Persona Link" },
+        { status: 409, code: "mesh_machine_unsupported", title: "connected through another hub", next: "primary hub" },
+        { status: 409, code: "authority_unavailable", title: "assistant managing this computer is unavailable", next: "Overview" },
+        { status: 409, code: "manager_unsupported", title: "doesn't support sharing ownership", next: "Update the assistant" },
+        { status: 409, code: "member_hub", title: "Claim sessions on the primary hub", next: "primary hub" },
+      ],
     },
     {
       lang: "ja",
       reviewBtn: "プレビューして帰属",
       retryBtn: "再プレビュー",
-      unsupported: "この種類の会話は共有できません",
-      outdated: "このコンピューターの Persona の更新が必要です",
-      offline: "コンピューターは現在利用できません",
-      mesh: "別のハブ経由で接続されたコンピューター",
+      cases: [
+        { status: 409, code: "node_outdated", title: "このコンピューターの Persona の更新が必要です", next: "Persona を更新" },
+        { status: 409, code: "source_unsupported", title: "この種類の会話は共有できません", next: "アシスタントの帰属" },
+        { status: 409, code: "source_incomplete", title: "会話記録が不完全", next: "再プレビュー" },
+        { status: 409, code: "source_limit", title: "共有の上限を超えています", next: "短い新しいセッション" },
+        { status: 409, code: "source_changed", title: "会話内容が変更されました", next: "再プレビュー" },
+        { status: 409, code: "inspection_changed", title: "プレビューの期限が切れた", next: "再プレビュー" },
+        { status: 409, code: "ownership_conflict", title: "すでに所有者がいます", next: "変更できません" },
+        { status: 503, code: "machine_offline", title: "コンピューターは現在利用できません", next: "Persona Link" },
+        { status: 409, code: "mesh_machine_unsupported", title: "別のハブ経由で接続されたコンピューター", next: "メインハブ" },
+        { status: 409, code: "authority_unavailable", title: "担当アシスタントが現在利用できません", next: "概要" },
+        { status: 409, code: "manager_unsupported", title: "所有権管理にまだ対応していません", next: "更新してから" },
+        { status: 409, code: "member_hub", title: "メインハブでセッションを帰属", next: "メインハブ" },
+      ],
     },
-  ])("shows plain-language claim preview errors for every failure class in $lang", async ({ lang, reviewBtn, retryBtn, unsupported, outdated, offline, mesh }) => {
+  ])("shows specific claim preview reasons and next steps for every failure code in $lang", async ({ lang, reviewBtn, retryBtn, cases }) => {
     await initI18n(lang, adminCatalog);
     try {
-      let failure: { status: number; code: string } = { status: 409, code: "source_unsupported" };
+      let failure: { status: number; code: string } = { status: cases[0].status, code: cases[0].code };
       setTransport(async (url) => {
         if (url === "/api/v1/admin/owner-subjects/overview") return new Response(JSON.stringify(SAMPLE_OVERVIEW), { status: 200 });
         if (url === "/api/v1/admin/machines") return new Response(JSON.stringify({ machines: SAMPLE_MACHINES, tls: false, restart: { required: false, reasons: [] } }), { status: 200 });
@@ -408,27 +439,51 @@ describe("Sharing Admin page", () => {
       await act(async () => root.render(<Sharing />));
       await flush();
 
-      const steps: Array<{ status: number; code: string; want: string }> = [
-        { status: 409, code: "source_unsupported", want: unsupported },
-        { status: 409, code: "source_incomplete", want: unsupported },
-        { status: 409, code: "node_outdated", want: outdated },
-        { status: 503, code: "machine_offline", want: offline },
-        { status: 409, code: "mesh_machine_unsupported", want: mesh },
-      ];
-      failure = { status: steps[0].status, code: steps[0].code };
       await act(async () => findButton(host, reviewBtn)!.click());
       await flush();
-      expect(dialog()!.textContent).toContain(steps[0].want);
+      expect(dialog()!.textContent).toContain(cases[0].title);
+      expect(dialog()!.querySelector(`[data-claim-error="${cases[0].code}"]`)?.textContent).toContain(cases[0].next);
 
-      for (const next of steps.slice(1)) {
+      for (const next of cases.slice(1)) {
         failure = { status: next.status, code: next.code };
         await act(async () => findButton(dialog()!, retryBtn)!.click());
         await flush();
-        expect(dialog()!.textContent).toContain(next.want);
+        expect(dialog()!.textContent).toContain(next.title);
+        expect(dialog()!.querySelector(`[data-claim-error="${next.code}"]`)?.textContent).toContain(next.next);
       }
     } finally {
       await initI18n("zh-Hans", adminCatalog);
     }
+  });
+
+  it("shows automatic binding badge and timestamp for auto-bound built-in assistant", async () => {
+    const overview: AdminOwnerOverviewResponse = {
+      ...structuredClone(SAMPLE_OVERVIEW),
+      managers: [
+        {
+          id: "assistant",
+          name: "Persona Assistant",
+          online: true,
+          sharing_capable: true,
+          owner_subject: "sub-1",
+          owner_label: "我",
+          binding_revision: 1,
+          bound_at: new Date().toISOString(),
+          auto_bound: true,
+        },
+      ],
+    };
+    setTransport(async (url) => {
+      if (url === "/api/v1/admin/owner-subjects/overview") return new Response(JSON.stringify(overview), { status: 200 });
+      if (url === "/api/v1/admin/machines") return new Response(JSON.stringify({ machines: SAMPLE_MACHINES, tls: false, restart: { required: false, reasons: [] } }), { status: 200 });
+      return new Response("{}", { status: 200 });
+    });
+
+    await act(async () => root.render(<Sharing />));
+    await flush();
+
+    expect(host.textContent).toContain("自动绑定");
+    expect(host.textContent).toContain("自动绑定于");
   });
 
   it("binds and unbinds an assistant manager to a sharing owner once on the Owners tab", async () => {

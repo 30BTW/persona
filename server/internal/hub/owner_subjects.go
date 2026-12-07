@@ -87,6 +87,7 @@ type adminOwnerManager struct {
 	OwnerLabel      string     `json:"owner_label,omitempty"`
 	BindingRevision int64      `json:"binding_revision"`
 	BoundAt         *time.Time `json:"bound_at,omitempty"`
+	AutoBound       bool       `json:"auto_bound,omitempty"`
 }
 
 type adminOwnerSubjectDetail struct {

@@ -90,6 +90,7 @@
   "status_expired": "已过期",
   "status_forced_offline": "已强制下线",
   "status_revoked": "已撤销",
+  "status_revoked_assistant": "助手已下线",
   "untitled_page": "未命名网页",
   "updated_at": "更新于 {time}",
   "upload_action": "上传并发布",

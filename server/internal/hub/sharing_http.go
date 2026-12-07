@@ -277,6 +277,15 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 			h.shareTransportError(w, r, 503, "authority_unavailable")
 			return
 		}
+		if mgrBinding == nil {
+			if ab, ok := ms.(managerOwnerAutoBindStore); ok {
+				mgrBinding, err = ab.EnsureSingleOwnerBuiltinManagerBinding(ctx, h.hubID(), id)
+				if err != nil {
+					h.shareTransportError(w, r, 503, "authority_unavailable")
+					return
+				}
+			}
+		}
 		var aa *devicewire.AssistantShareAuthority
 		if mgrBinding != nil {
 			if mgrBinding.Subject != c.OwnerSubject {

@@ -333,6 +333,16 @@ func classifyShareProjectionCallErr(m *Machine, err error) error {
 	}
 }
 
+func (d *Devices) isAgyShareSession(machine, session string) bool {
+	if strings.HasPrefix(session, "agy-") || strings.HasPrefix(session, "desktop-agy-") {
+		return true
+	}
+	if s, ok := d.Session(machine, session); ok && strings.EqualFold(s.Agent, "agy") {
+		return true
+	}
+	return false
+}
+
 func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
 	if _, err := d.requireAuthority(ctx, o); err != nil {
 		return devicewire.ShareProjection{}, err
@@ -347,6 +357,7 @@ func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, 
 	if !m.reachable() && m.firstDone() {
 		return devicewire.ShareProjection{}, shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
 	}
+	agySession := d.isAgyShareSession(o.Machine, o.SessionID)
 	m.mu.Lock()
 	peer := m.peer
 	info := m.info
@@ -360,12 +371,23 @@ func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, 
 		if !slices.Contains(info.Capabilities, devicewire.ProjectionCapability) {
 			return devicewire.ShareProjection{}, shareFail(proto.CodeNodeOutdated)
 		}
+		if agySession && !slices.Contains(info.Capabilities, devicewire.AgyProjectionCapability) {
+			return devicewire.ShareProjection{}, shareFail(proto.CodeNodeOutdated)
+		}
 	}
 	var p devicewire.ShareProjection
 	if err := m.call(ctx, devicewire.ProjectionMethod, devicewire.ShareProjectionRequest{Inspect: o.Subject == "", SessionID: wireids.SessionID(o.SessionID), Incarnation: o.Incarnation, Previous: previous}, &p); err != nil {
 		return p, classifyShareProjectionCallErr(m, err)
 	}
 	if !p.Complete {
+		if agySession && p.Reason == "source_unsupported" {
+			m.mu.Lock()
+			hasAgy := slices.Contains(m.info.Capabilities, devicewire.AgyProjectionCapability)
+			m.mu.Unlock()
+			if !hasAgy {
+				return p, shareFail(proto.CodeNodeOutdated)
+			}
+		}
 		return p, classifyShareProjectionReason(p.Reason)
 	}
 	receipts, err := d.shareDB().ShareSubmissions(ctx, o.Machine, o.SessionID, p.Frontier.Incarnation)

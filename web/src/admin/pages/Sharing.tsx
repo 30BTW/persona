@@ -396,10 +396,15 @@ function ManagerBindingRow({
                 : t("admin-pages-sharing.owner_status_owned_unknown")
               : t("admin-pages-sharing.owner_status_unbound")}
           </Tag>
+          {bound && manager.auto_bound && (
+            <Tag tone="gray">{t("admin-pages-sharing.manager_auto_bound")}</Tag>
+          )}
         </div>
         {bound && manager.bound_at && (
           <div className="mt-0.5 text-submeta text-ink-3">
-            {t("admin-pages-sharing.manager_bound_at", { time: dateTime(manager.bound_at) })}
+            {t(manager.auto_bound ? "admin-pages-sharing.manager_bound_auto_at" : "admin-pages-sharing.manager_bound_at", {
+              time: dateTime(manager.bound_at),
+            })}
           </div>
         )}
       </div>
@@ -1309,6 +1314,49 @@ function ClaimSessionRow({ row, onInspect }: { row: AdminSessionRow; onInspect: 
   );
 }
 
+const CLAIM_ERROR_CODES = new Set([
+  "node_outdated",
+  "source_unsupported",
+  "source_incomplete",
+  "source_limit",
+  "source_changed",
+  "inspection_changed",
+  "ownership_conflict",
+  "machine_offline",
+  "mesh_machine_unsupported",
+  "authority_unavailable",
+  "manager_unsupported",
+  "member_hub",
+  "enrollment_conflict",
+  "invalid_request",
+  "not_found",
+]);
+
+interface ClaimErrorState {
+  code: string;
+  message: string;
+}
+
+function toClaimError(e: unknown): ClaimErrorState {
+  return {
+    code: e instanceof AdminError ? e.code : "",
+    message: errorText(e),
+  };
+}
+
+function claimErrorNotice(err: ClaimErrorState): { title: string; next: string } {
+  if (CLAIM_ERROR_CODES.has(err.code)) {
+    return {
+      title: t(`admin-pages-sharing.claim_err_${err.code}_title`),
+      next: t(`admin-pages-sharing.claim_err_${err.code}_next`),
+    };
+  }
+  return {
+    title: err.message,
+    next: t("admin-pages-sharing.claim_err_fallback_next"),
+  };
+}
+
 function InspectAndClaimDialog({
   session,
   subjects,
@@ -1326,7 +1374,7 @@ function InspectAndClaimDialog({
 }) {
   const [inspection, setInspection] = useState<OwnershipInspection | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ClaimErrorState | null>(null);
   const [selection, setSelection] = useState(NEW_SUBJECT_OPTION);
   const [newLabel, setNewLabel] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -1337,14 +1385,14 @@ function InspectAndClaimDialog({
 
   const runInspection = useCallback(async (target: AdminSessionRow) => {
     setLoading(true);
-    setError("");
+    setError(null);
     setInspection(null);
     setConfirming(false);
     try {
       const res = await inspectSessionOwnership(target.machine_id, target.session_id);
       setInspection(res);
     } catch (e) {
-      setError(errorText(e));
+      setError(toClaimError(e));
     } finally {
       setLoading(false);
     }
@@ -1353,7 +1401,7 @@ function InspectAndClaimDialog({
   useEffect(() => {
     if (!session) {
       setInspection(null);
-      setError("");
+      setError(null);
       setConfirming(false);
       setSubmitting(false);
       setDevConfirmOpened(false);
@@ -1407,7 +1455,7 @@ function InspectAndClaimDialog({
   const submitClaim = async () => {
     if (!session || !inspection || !canContinue) return;
     setSubmitting(true);
-    setError("");
+    setError(null);
     try {
       let targetOwner: OwnerSubject;
       if (creating) {
@@ -1442,10 +1490,10 @@ function InspectAndClaimDialog({
       setConfirming(false);
       onClaimed(session, targetOwner);
     } catch (e) {
-      const msg = errorText(e);
+      const nextErr = toClaimError(e);
       setConfirming(false);
-      setError(msg);
-      toast(msg, "error");
+      setError(nextErr);
+      toast(claimErrorNotice(nextErr).title, "error");
       if (e instanceof AdminError && e.code === "ownership_conflict") {
         onConflictRefresh();
       }
@@ -1507,9 +1555,14 @@ function InspectAndClaimDialog({
 
             {loading && <Loader label={t("admin-pages-sharing.inspect_loading")} />}
 
-            {error && (
-              <Notice tone="red" icon="alert" title={error} />
-            )}
+            {error && (() => {
+              const detail = claimErrorNotice(error);
+              return (
+                <Notice tone="red" icon="alert" title={detail.title}>
+                  <div data-claim-error={error.code || "unknown"}>{detail.next}</div>
+                </Notice>
+              );
+            })()}
 
             {inspection && (
               <>

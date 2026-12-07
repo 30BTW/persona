@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
@@ -1197,6 +1199,152 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	member.adminListArtifacts(aw, adminReq)
 	if aw.Code != http.StatusConflict || !strings.Contains(aw.Body.String(), "member_hub") {
 		t.Fatalf("member admin artifacts = %d body=%s, want 409 member_hub", aw.Code, aw.Body.String())
+	}
+}
+
+func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
+	h, srv, store := newBusHub(t)
+	ctx := t.Context()
+	h.cfg.dir = t.TempDir()
+	h.cfg.Token = "fixture-master-token"
+	h.cfg.PublicURL = "https://app.example.com"
+	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.public.mu.Lock()
+	h.public.id = randomToken()
+	h.public.mu.Unlock()
+	issuer := h.hubID()
+
+	// Single owner subject + enrolled device + ONLY built-in assistant manager (NO manual binding).
+	subSolo, err := store.CreateOwnerSubject(ctx, issuer, "Solo Owner", "admin-1", "seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokSolo := "jd_" + randomToken()
+	devID := "dev_" + randomHex(6)
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: devID, Name: "web", Kind: "web", Role: roleFull}, hashToken(tokSolo)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnrollOwner(ctx, issuer, devID, subSolo.Subject, "admin-1", "enroll", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveBusIdentity(ctx, db.BusIdentity{ID: assistantwire.AssistantID, Role: bus.RoleManager, Name: "assistant"}, hashToken("asst-solo-"+randomHex(4))); err != nil {
+		t.Fatal(err)
+	}
+
+	mgrConn := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID, Role: bus.RoleManager}}
+	htmlBytes := []byte("<!doctype html><html><body>Solo AutoBind Page</body></html>")
+	sum := sha256.Sum256(htmlBytes)
+	hHex := hex.EncodeToString(sum[:])
+	if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+		SHA256: hHex, TotalBytes: int64(len(htmlBytes)), Offset: 0, Data: htmlBytes, Done: true,
+	}); err != nil {
+		t.Fatalf("blobPut: %v", err)
+	}
+
+	// 1. Draft submit auto-binds the built-in assistant without any manual Hub Admin step.
+	draftRes, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+		MachineID:      "mac-solo",
+		ConversationID: "conv-solo",
+		Interactive:    true,
+		Title:          "Solo Page",
+		Files:          []assistantwire.ArtifactFileEntry{{Path: "index.html", SHA256: hHex, SizeBytes: int64(len(htmlBytes)), ContentType: "text/html; charset=utf-8"}},
+	})
+	if err != nil {
+		t.Fatalf("single-owner auto-bind draft submit failed: %v", err)
+	}
+	audits, err := store.ManagerOwnerBindingAudits(ctx, issuer, assistantwire.AssistantID)
+	if err != nil || len(audits) != 1 || audits[0].Administrator != db.ManagerBindingActorAuto {
+		t.Fatalf("expected 1 system:auto audit after web_publish auto-bind, got (%+v, %v)", audits, err)
+	}
+
+	// 2. Owner confirms publish (auto_update=false).
+	pubBody, _ := json.Marshal(map[string]any{
+		"expected_revision": draftRes.Revision,
+		"content_sha256":    draftRes.ContentSHA256,
+		"confirmed":         true,
+		"expires_in_days":   7,
+		"auto_update":       false,
+	})
+	pubReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+string(draftRes.DraftID)+"/publish", bytes.NewReader(pubBody))
+	pubReq.Host = "app.example.com"
+	pubReq.Header.Set("Authorization", "Bearer "+tokSolo)
+	pubReq.Header.Set("Content-Type", "application/json")
+	pw := httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(pw, pubReq)
+	if pw.Code != http.StatusOK {
+		t.Fatalf("publish draft = %d %s", pw.Code, pw.Body.String())
+	}
+	var pOut struct {
+		Artifact struct {
+			ArtifactID string `json:"artifact_id"`
+			URL        string `json:"url"`
+		} `json:"artifact"`
+	}
+	if err := json.Unmarshal(pw.Body.Bytes(), &pOut); err != nil {
+		t.Fatal(err)
+	}
+	sitePath := strings.TrimPrefix(pOut.Artifact.URL, "https://pages.example.com")
+
+	// Public URL serves 200 before unpublish.
+	getSite := func() int {
+		r := httptest.NewRequest(http.MethodGet, "https://pages.example.com"+sitePath, nil)
+		r.Host = "pages.example.com"
+		r.RemoteAddr = "127.0.0.1:4321"
+		w := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := getSite(); code != http.StatusOK {
+		t.Fatalf("public GET before unpublish = %d, want 200", code)
+	}
+
+	// 3. Conversation list reports same_conversation=true even with auto_update=false.
+	listRes, err := h.busArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
+		MachineID: "mac-solo", ConversationID: "conv-solo",
+	})
+	if err != nil || len(listRes.Artifacts) != 1 || !listRes.Artifacts[0].SameConversation {
+		t.Fatalf("conversation list = (%+v, %v), want 1 artifact with same_conversation=true", listRes, err)
+	}
+
+	// 4. Non-interactive unpublish is refused; different conversation gets origin_mismatch.
+	if _, err := h.busArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
+		ArtifactID: assistantwire.ArtifactID(pOut.Artifact.ArtifactID), MachineID: "mac-solo", ConversationID: "conv-solo", Interactive: false,
+	}); err == nil || !strings.Contains(err.Error(), "interactive") {
+		t.Fatalf("non-interactive unpublish err = %v, want forbidden", err)
+	}
+	if _, err := h.busArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
+		ArtifactID: assistantwire.ArtifactID(pOut.Artifact.ArtifactID), MachineID: "mac-solo", ConversationID: "conv-other", Interactive: true,
+	}); err == nil {
+		t.Fatal("different conversation unpublish succeeded, want origin_mismatch")
+	} else {
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != "origin_mismatch" {
+			t.Fatalf("different conversation unpublish err = %v, want origin_mismatch", err)
+		}
+	}
+
+	// 5. Interactive unpublish from originating conversation succeeds and immediately disables public URL.
+	unpubRes, err := h.busArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
+		ArtifactID: assistantwire.ArtifactID(pOut.Artifact.ArtifactID), MachineID: "mac-solo", ConversationID: "conv-solo", Interactive: true, Reason: "Owner asked to remove",
+	})
+	if err != nil || !unpubRes.Unpublished || unpubRes.Status != assistantwire.ArtifactStatusRevoked {
+		t.Fatalf("originating unpublish = (%+v, %v)", unpubRes, err)
+	}
+	if code := getSite(); code != http.StatusNotFound {
+		t.Fatalf("public GET after assistant unpublish = %d, want 404", code)
+	}
+
+	// 6. After explicit admin unbind, bus RPCs return manager_owner_unbound with the Hub Admin path.
+	if _, err := store.UnbindManagerOwner(ctx, issuer, assistantwire.AssistantID, "admin-1", "disable", 1); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+		MachineID: "mac-solo", ConversationID: "conv-solo", Interactive: true, Title: "Blocked",
+		Files: []assistantwire.ArtifactFileEntry{{Path: "index.html", SHA256: hHex, SizeBytes: int64(len(htmlBytes)), ContentType: "text/html; charset=utf-8"}},
+	})
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != "manager_owner_unbound" || !strings.Contains(re.Message, "Hub Admin › Sharing › Sharing owners › Assistants") {
+		t.Fatalf("unbound draft submit err = %v, want manager_owner_unbound with Hub Admin path", err)
 	}
 }
 

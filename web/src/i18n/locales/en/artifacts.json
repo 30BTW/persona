@@ -91,6 +91,7 @@
   "status_expired": "Expired",
   "status_forced_offline": "Forced offline",
   "status_revoked": "Revoked",
+  "status_revoked_assistant": "Taken down by assistant",
   "untitled_page": "Untitled page",
   "updated_at": "Updated {time}",
   "upload_action": "Upload & publish",

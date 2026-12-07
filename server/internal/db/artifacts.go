@@ -19,6 +19,7 @@ var (
 	ErrArtifactQuotaExceeded     = errors.New("published artifact quota exceeded")
 	ErrArtifactAutoUpdateBlocked = errors.New("published artifact auto-update blocked")
 	ErrArtifactInvalidState      = errors.New("published artifact invalid state")
+	ErrArtifactOriginMismatch    = errors.New("published artifact did not originate from this conversation")
 )
 
 const artifactSingleUserPrefix = "hub:"
@@ -100,19 +101,20 @@ func (d *DB) AdmitArtifactHumanOwner(ctx context.Context, issuer, credentialID, 
 }
 
 // ResolveArtifactManagerOwner resolves the owner_subject for an assistant/manager
-// bus call. On a registered hub, the manager must be bound in manager_owner_bindings.
+// bus call. On a registered hub, the manager must be bound in manager_owner_bindings;
+// when issuer has exactly one owner subject and only the built-in assistant manager
+// is registered (and was never explicitly unbound), it is bound automatically.
 // On a single-user hub (no owner_subjects), returns "hub:<issuer>".
 func (d *DB) ResolveArtifactManagerOwner(ctx context.Context, issuer, managerID string) (string, error) {
 	if issuer == "" || managerID == "" {
 		return "", ErrOwnerAdmission
 	}
-	var subject string
-	err := d.pool.QueryRow(ctx, `SELECT subject::text FROM manager_owner_bindings WHERE issuer = $1 AND manager_id = $2`, issuer, managerID).Scan(&subject)
-	if err == nil && subject != "" {
-		return subject, nil
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	b, err := d.EnsureSingleOwnerBuiltinManagerBinding(ctx, issuer, managerID)
+	if err != nil {
 		return "", err
+	}
+	if b != nil && b.Subject != "" {
+		return b.Subject, nil
 	}
 	var single bool
 	if err := d.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM owner_subjects WHERE issuer = $1)`, issuer).Scan(&single); err != nil {
@@ -1195,6 +1197,112 @@ func (d *DB) RevokeArtifactForOwner(ctx context.Context, issuer, ownerSubject, a
 		return err
 	})
 	return out, err
+}
+
+// ArtifactOriginConversation records the most recent published draft provenance for an artifact.
+type ArtifactOriginConversation struct {
+	SourceKind         string
+	SourceManager      string
+	SourceMachine      string
+	SourceConversation string
+}
+
+// ListArtifactOriginConversationsForOwner returns the latest published draft source for each
+// published artifact belonging to (issuer, ownerSubject).
+func (d *DB) ListArtifactOriginConversationsForOwner(ctx context.Context, issuer, ownerSubject string) (map[string]ArtifactOriginConversation, error) {
+	rows, err := d.pool.Query(ctx, `SELECT DISTINCT ON (published_artifact_id)
+		published_artifact_id, source_kind, source_manager, source_machine, source_conversation
+		FROM published_artifact_drafts
+		WHERE issuer = $1 AND owner_subject = $2 AND status = 'published' AND published_artifact_id <> ''
+		ORDER BY published_artifact_id, published_version DESC, updated_at DESC`, issuer, ownerSubject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ArtifactOriginConversation{}
+	for rows.Next() {
+		var artID string
+		var origin ArtifactOriginConversation
+		if err := rows.Scan(&artID, &origin.SourceKind, &origin.SourceManager, &origin.SourceMachine, &origin.SourceConversation); err != nil {
+			return nil, err
+		}
+		out[artID] = origin
+	}
+	return out, rows.Err()
+}
+
+// RevokeArtifactByAssistant takes down an active published page on behalf of an interactive
+// assistant conversation, strictly scoped to (issuer, ownerSubject) and the exact originating
+// (managerID, machineID, conversationID) that most recently published the artifact.
+// Returns (artifact, revokedNow, err). If already revoked, returns (cur, false, nil) without
+// overwriting an existing admin or owner revocation record.
+func (d *DB) RevokeArtifactByAssistant(ctx context.Context, issuer, ownerSubject, managerID, machineID, conversationID, artifactID, reason string, now time.Time) (PublishedArtifact, bool, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "Unpublished by assistant from originating conversation"
+	}
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
+	var out PublishedArtifact
+	var revokedNow bool
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockArtifactSingleUser(ctx, tx, issuer, ownerSubject); err != nil {
+			return err
+		}
+		cur, err := scanPublishedArtifact(tx.QueryRow(ctx, `SELECT `+selectArtifactCols+` FROM published_artifacts
+			WHERE issuer = $1 AND owner_subject = $2 AND artifact_id = $3 FOR UPDATE`, issuer, ownerSubject, artifactID))
+		if err != nil {
+			return err
+		}
+
+		var srcKind, srcMgr, srcMach, srcConv string
+		err = tx.QueryRow(ctx, `SELECT source_kind, source_manager, source_machine, source_conversation
+			FROM published_artifact_drafts
+			WHERE issuer = $1 AND owner_subject = $2 AND published_artifact_id = $3 AND status = 'published'
+			ORDER BY published_version DESC, updated_at DESC
+			LIMIT 1`, issuer, ownerSubject, cur.ArtifactID).
+			Scan(&srcKind, &srcMgr, &srcMach, &srcConv)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrArtifactOriginMismatch
+		}
+		if err != nil {
+			return err
+		}
+		if srcKind != "assistant_tool" || srcMgr != managerID || srcConv == "" || srcConv != conversationID || (srcMach != "" && machineID != "" && srcMach != machineID) {
+			return ErrArtifactOriginMismatch
+		}
+
+		if cur.Status == "revoked" {
+			out = cur
+			revokedNow = false
+			return nil
+		}
+
+		out, err = scanPublishedArtifact(tx.QueryRow(ctx, `UPDATE published_artifacts
+			SET status = 'revoked', auto_update_enabled = FALSE,
+			    revoked_at = $2, revoked_by_kind = 'assistant', revoked_reason = $3,
+			    revision = revision + 1, updated_at = $2
+			WHERE artifact_id = $1
+			RETURNING `+selectArtifactCols, cur.ArtifactID, now, reason))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM published_artifact_previews WHERE target_kind = 'artifact' AND target_id = $1`, cur.ArtifactID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO published_artifact_audit(issuer, artifact_id, action, administrator, reason, created_at)
+			VALUES ($1, $2, 'assistant_revoke', $3, $4, $5)`, issuer, cur.ArtifactID, "manager:"+managerID, reason, now)
+		if err != nil {
+			return err
+		}
+		revokedNow = true
+		return nil
+	})
+	return out, revokedNow, err
 }
 
 func (d *DB) RepublishArtifactForOwner(ctx context.Context, issuer, ownerSubject, artifactID string, expectedRev int64, tokenHash, tokenSealed string, expiresAt *time.Time, credentialID string, maxActivePerUser int, now time.Time) (PublishedArtifact, error) {

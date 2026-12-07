@@ -340,7 +340,8 @@ manager decoder, database DTO, state SQL and load path retain them. A matching
 arrival order; failed persistence leaves ownership unbound. Resume, import,
 discovery, fork and copying never claim an existing session.
 
-Managers advertise `agent_sharing.v1`; nodes advertise `share_projection.v1` and
+Managers advertise `agent_sharing.v1`; nodes advertise `share_projection.v1`,
+`share_projection_agy.v1` (for the `agy-jsonl.v1` Antigravity CLI/Desktop adapter), and
 `creation_receipt.v1`. Old peers remain connected but cannot publish unsupported
 content. Source projection is `session.share_projection` with
 `{session_id,incarnation,previous?}`; the trusted inspection variant can recover
@@ -539,7 +540,7 @@ plain-language guidance without collapsing every failure into "unavailable":
 | `source_limit` | 409 (or denied catalog `reason`) | Source exceeds the sharing size or message budget. |
 | `source_changed` | 409 | Source history changed while preparing inspection or projection. |
 | `inspection_changed`, `ownership_conflict`, `member_hub` | 409 | Candidate confirmation or admin attribution failed because the sealed preview expired/changed, the session already has an immutable owner, or the request targeted a member hub. |
-| `node_outdated` | 409 (or denied catalog `reason`) | Persona on the target computer is too old to implement `session.share_projection` (missing `share_projection.v1`, legacy protocol, or RPC unknown-method error). |
+| `node_outdated` | 409 (or denied catalog `reason`) | Persona on the target computer is too old to implement `session.share_projection` (missing `share_projection.v1`, missing `share_projection_agy.v1` for an Antigravity session, legacy protocol, or RPC unknown-method error). |
 | `machine_offline` | 503 (or denied catalog `reason`) | The target computer is offline, disconnected, restarting, or timed out while projecting the session. |
 | `mesh_machine_unsupported` | 409 (or denied catalog `reason`) | The target computer is carried by a mesh member hub (derived machine), where sharing authority is not issued; re-pair it directly with the primary hub over the member link tunnel to enable sharing. |
 | `manager_unsupported` | 409 (or denied catalog `reason`) | The connected manager lacks `agent_sharing.v1` or is too old for the node's sharing projection. |
@@ -548,7 +549,8 @@ plain-language guidance without collapsing every failure into "unavailable":
 
 Reachability is checked before node capability so an offline computer reports
 `machine_offline` rather than `node_outdated` or `source_unsupported`, and
-missing `share_projection.v1` on a live computer reports `node_outdated`.
+missing `share_projection.v1` (or missing `share_projection_agy.v1` for an Antigravity
+session) on a live computer reports `node_outdated`.
 Clients must map structural codes only and never surface arbitrary upstream
 error text. Public anonymous reads (`GET /api/public/agent-shares/{token}`)
 continue to collapse non-rate-limit, non-`share_changed` failures to the
