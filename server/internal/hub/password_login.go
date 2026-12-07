@@ -37,9 +37,9 @@ type passwordFlow struct {
 }
 
 type passwordLoginState struct {
-	mu             sync.Mutex
-	flows          map[string]passwordFlow
-	limits, global authLimiter
+	mu                    sync.Mutex
+	flows                 map[string]passwordFlow
+	limits, global, peers authLimiter
 }
 
 func (s *passwordLoginState) put(f passwordFlow) (string, bool) {
@@ -100,13 +100,18 @@ func passwordInvalid(w http.ResponseWriter) {
 func (h *Hub) passwordLimited(w http.ResponseWriter, r *http.Request, count bool) bool {
 	now := time.Now()
 	s := &h.passwordLogin
-	for _, entry := range []struct {
+	type budget struct {
 		limiter *authLimiter
 		key     string
 		cfg     SecurityConfig
-	}{
+	}
+	entries := []budget{
 		{&s.limits, authSourceKey(r), h.cfg.Security}, {&s.global, "all", h.publicAdminLimits()},
-	} {
+	}
+	if peer := authProxyPeerKey(r); peer != "" {
+		entries = append(entries, budget{&s.peers, peer, h.publicAdminLimits()})
+	}
+	for _, entry := range entries {
 		if d := entry.limiter.retry(entry.key, now, entry.cfg); d > 0 {
 			retryAfter(w, d)
 			writeErrCode(w, 429, "rate_limited", i18n.Err("hub-password_login.rate_limited"))
@@ -117,6 +122,9 @@ func (h *Hub) passwordLimited(w http.ResponseWriter, r *http.Request, count bool
 	if count {
 		s.limits.fail(authSourceKey(r), now, h.cfg.Security)
 		s.global.fail("all", now, h.publicAdminLimits())
+		if peer := authProxyPeerKey(r); peer != "" {
+			s.peers.fail(peer, now, h.publicAdminLimits())
+		}
 	}
 	return false
 }

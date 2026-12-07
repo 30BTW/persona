@@ -172,11 +172,30 @@ func (h *Hub) authRateLimited(w http.ResponseWriter, r *http.Request, extension 
 	if extension {
 		retry = max(retry, h.devtok.extFailures.retry(key, now, h.cfg.Security))
 	}
+	if peer := authProxyPeerKey(r); peer != "" {
+		retry = max(retry, h.devtok.proxyFailures.retry(peer, now, h.publicAdminLimits()))
+		if extension {
+			retry = max(retry, h.devtok.proxyExtFailures.retry(peer, now, h.publicAdminLimits()))
+		}
+	}
 	if retry > 0 {
 		retryAfter(w, retry)
 		h.securityError(w, r, http.StatusTooManyRequests, "rate_limited", 0)
 	}
 	return retry > 0
+}
+
+func (h *Hub) authFailed(r *http.Request, extension bool) int {
+	failed, total := &h.devtok.failures, &h.devtok.proxyFailures
+	if extension {
+		failed, total = &h.devtok.extFailures, &h.devtok.proxyExtFailures
+	}
+	now := time.Now()
+	count := failed.fail(authSourceKey(r), now, h.cfg.Security)
+	if peer := authProxyPeerKey(r); peer != "" {
+		total.fail(peer, now, h.publicAdminLimits())
+	}
+	return count
 }
 
 func (h *Hub) auth(next http.Handler) http.Handler {
@@ -200,13 +219,6 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 		}
 		// Extension failures use a separate budget so a manager's extensions cannot lock out user devices.
 		ext := strings.HasPrefix(tok, extTokenPrefix)
-		failed := &h.devtok.failures
-		if ext {
-			failed = &h.devtok.extFailures
-		}
-		if limited && h.authRateLimited(w, r, ext) {
-			return
-		}
 		webBundle := h.isWebBundleOwnerRoute(r)
 		if _, forwarded := forwardedOf(r); webBundle && (forwarded || ext || strings.HasPrefix(tok, viewLinkPrefix)) {
 			refuseWebBundleOwner(w)
@@ -249,7 +261,10 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 		if !ok {
 			failures := 0
 			if limited {
-				failures = failed.fail(authSourceKey(r), time.Now(), h.cfg.Security)
+				if h.authRateLimited(w, r, ext) {
+					return
+				}
+				failures = h.authFailed(r, ext)
 			}
 			if ext && sure { // nobody's: a manager's relay holds its extensions' requests till its next bus connection
 				if h.proofNamesAnAwayManager(r.Context(), proof) {
@@ -289,7 +304,10 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 				default:
 					failures := 0
 					if limited {
-						failures = failed.fail(authSourceKey(r), time.Now(), h.cfg.Security)
+						if h.authRateLimited(w, r, ext) {
+							return
+						}
+						failures = h.authFailed(r, ext)
 					}
 					h.securityError(w, r, http.StatusForbidden, "extension_token_local_only", failures)
 					return

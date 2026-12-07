@@ -141,6 +141,10 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 	h.peerCLIRoutes(open) // personad hub pair --peer, personad hub peer … (peer_admin.go)
 	signedIn := jsonRouteErrors(closed)
 	mux.Handle("/api/v1/admin/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasForwardingHeaders(r) {
+			http.NotFound(w, r)
+			return
+		}
 		if !h.adminInScope(r) {
 			api.ServeHTTP(w, r)
 			return
@@ -184,6 +188,10 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !adminPath(r.URL.Path) {
 			web.ServeHTTP(w, r)
+			return
+		}
+		if hasForwardingHeaders(r) {
+			http.NotFound(w, r)
 			return
 		}
 		if !h.adminInScope(r) {

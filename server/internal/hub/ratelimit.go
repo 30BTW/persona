@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,26 @@ type authLimiter struct {
 
 func authSourceKey(r *http.Request) string {
 	ip := remoteIP(r)
+	peer := authAddressKey(ip)
+	// Only the immediate loopback proxy can vouch for the last address it appends.
+	// Keep the peer in the key; never use a client-supplied address further left.
+	if ip.IsLoopback() {
+		peer = ip.String()
+		values := r.Header.Values("X-Forwarded-For")
+		if len(values) != 0 {
+			last := values[len(values)-1]
+			if comma := strings.LastIndexByte(last, ','); comma >= 0 {
+				last = last[comma+1:]
+			}
+			if client := forwardedIP(last); client.IsValid() {
+				return peer + "|" + authAddressKey(client)
+			}
+		}
+	}
+	return peer
+}
+
+func authAddressKey(ip netip.Addr) string {
 	if !ip.IsValid() {
 		return "unknown"
 	}
@@ -34,6 +55,14 @@ func authSourceKey(r *http.Request) string {
 		return netip.PrefixFrom(ip, 64).Masked().String()
 	}
 	return ip.String()
+}
+
+// A higher, per-peer budget also covers proxies that fail to append the real XFF address.
+func authProxyPeerKey(r *http.Request) string {
+	if ip := remoteIP(r); ip.IsLoopback() && hasForwardingHeaders(r) {
+		return ip.String()
+	}
+	return ""
 }
 
 func maskedSource(r *http.Request) string {
@@ -60,7 +89,7 @@ func (l *authLimiter) sweep(now time.Time) {
 	l.nextSweep = now.Add(time.Minute)
 }
 
-// retry is checked before authentication performs any database lookup. Only a blocked source waits: a table filled
+// retry applies to failed authentication, after credentials have been checked. A table filled
 // by someone cycling through many prefixes must not lock every other phone out (fail makes room instead), and the
 // tokens are far too long to guess one attempt at a time anyway.
 func (l *authLimiter) retry(key string, now time.Time, cfg SecurityConfig) time.Duration {

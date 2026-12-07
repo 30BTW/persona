@@ -131,6 +131,8 @@ type devTokens struct {
 	// extFailures are extensions' tokens' failures from the internet, apart: they gate only extensions' tokens
 	// (http.go auth).
 	extFailures authLimiter
+	// Proxy totals are separate too: unverified extensions must not consume devices' budget.
+	proxyFailures, proxyExtFailures authLimiter
 }
 
 type cachedToken struct {

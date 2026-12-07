@@ -59,10 +59,8 @@ The desktop app opens it in its own window beside the Assistant window, so follo
   or manage it from the command line on the hub machine with `docker compose exec hub personad hub admin …`. The entrypoint script prints a one-line hint about this when it detects something like Docker Desktop / OrbStack
   (`host.docker.internal` resolves inside the container).
   The hub's existing `sourceOf` (which decides about the master token and whether plain HTTP is allowed) has the same problem; a separate issue will fix it by reusing `containerGateway`.
-- **Forwarding headers only tighten**: the hub never lets anyone in based on `X-Forwarded-For` (same as [network.md](network.md)); but when a request carries `X-Forwarded-For`, `X-Real-IP` or `Forwarded`,
-  every address in it must also be in scope (unparseable ones count as out of scope). A request with only `Via`, `X-Forwarded-Proto` / `-Host` / `-Port` / `-Server` and no source address
-  is also out of scope (it is a proxy, but we don't know whom it forwards for). So when the hub sits behind a reverse proxy that forwards public requests in, the admin console does not open to the internet just because the proxy's address
-  is local. **A proxy that adds no headers cannot be caught** (nginx's default `proxy_pass` is one): a public-facing reverse proxy must either add `X-Forwarded-For`
+- **HTTP-forwarded admin requests return 404**: `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`, and `X-Forwarded-*` transport metadata prevent access to both admin pages and APIs, even with a local claimed address, an admin cookie, or `access: any`.
+  Open admin directly on the hub machine instead. **A proxy that adds no headers cannot be caught** (nginx's default `proxy_pass` is one): a public-facing reverse proxy must either add `X-Forwarded-For`
   or block `/admin` and `/api/v1/admin/` outright. TCP forwarding and TLS passthrough (nginx `stream`) cannot add headers; enable `security.proxy_protocol`
   so the hub gets the real source ([network.md](network.md#proxy-protocol)).
 - **Public sources always need TLS**: when `cidrs` lists public subnets, those sources may also only use the TLS port (plain HTTP gets 403 `tls_required`), so the password never travels in cleartext over the internet.

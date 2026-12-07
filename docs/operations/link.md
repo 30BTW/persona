@@ -308,6 +308,10 @@ Both sides ignore a message type they don't know.
 
 ## Hub behind a reverse proxy
 
+HTTP forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Via`, or `X-Forwarded-*` transport metadata) make a request public for authorization, even when its immediate peer is loopback or the claimed address is private. Such requests require a device credential and cannot use the master token. Valid credentials bypass failure blocks; failed requests through loopback proxies are grouped by peer plus the rightmost XFF address, with a higher per-peer total against proxies that do not append XFF. The local proxy's plaintext hop is handled separately from authorization. Direct LAN and VPN clients without those headers keep their existing behavior.
+
+Admin pages and `/api/v1/admin/` return 404 for HTTP-forwarded requests, including requests with an admin cookie. Open `/admin` directly on the hub machine to manage it. Browser users can sign in using the existing phone-approved QR flow, or enable **Client password login** under the local admin page's **Devices** section. Password login issues the existing durable device credential, kept by the browser until sign-out, site storage removal, or revocation in Devices; it is separate from the admin password. Public health discovery stays available without the local version/build/features details.
+
 When the hub doesn't serve TLS itself and is mounted under a reverse proxy's subpath (`public_url` is `https://<domain>/<prefix>`, the proxy has a public-CA certificate and strips the prefix before forwarding to the hub's plaintext port),
 the phone App and web already work ([network.md](network.md), "Reverse-proxy subpaths (Android)"), and active-mode Persona Link works too (#2573):
 

@@ -107,6 +107,9 @@ func (h *Hub) linkCaller(w http.ResponseWriter, r *http.Request) (principal, boo
 // refused before (gate) and here. A client lying in it only gets to send its own link credential in plaintext over
 // the LAN; Persona Link itself only speaks HTTPS.
 func (h *Hub) plainLinkAllowed(r *http.Request) bool {
+	if h.httpProxyTransport(r) {
+		return true
+	}
 	switch h.sourceOf(r) {
 	case sourceLoopback:
 		return true

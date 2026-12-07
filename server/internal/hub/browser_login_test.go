@@ -255,7 +255,10 @@ func TestBrowserLoginTransport(t *testing.T) {
 			f := newBrowserFixture(t)
 			f.h.admin.gateways = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("fd00::1")} }
 			f.h.cfg.Security.TrustedCIDRs = tc.trusted
-			hdr := map[string]string{"X-Forwarded-Proto": tc.proto}
+			hdr := map[string]string{}
+			if tc.proto != "" {
+				hdr["X-Forwarded-Proto"] = tc.proto
+			}
 			w := browserReq(f.mux, "start", "", `{"name":"Browser"}`, tc.remote, tc.tls, hdr)
 			if w.Code != tc.want {
 				t.Fatalf("start: %d %s", w.Code, w.Body)
@@ -296,8 +299,8 @@ func TestBrowserLoginNetwork(t *testing.T) {
 		{"internet claiming a LAN address", "198.51.100.7:1", map[string]string{"X-Forwarded-For": "fd00::5"}, true, "internet"},
 		{"LAN", "[fd00::20]:1", nil, false, "lan"},
 		{"this machine", "127.0.0.1:1", nil, false, "lan"},
-		{"proxy on this machine", "127.0.0.1:1", map[string]string{"X-Forwarded-For": "198.51.100.7"}, false, "unknown"},
-		{"LAN proxy", "[fd00::2]:1", map[string]string{"X-Forwarded-Proto": "https"}, false, "unknown"},
+		{"proxy on this machine", "127.0.0.1:1", map[string]string{"X-Forwarded-For": "198.51.100.7"}, false, "internet"},
+		{"LAN proxy", "[fd00::2]:1", map[string]string{"X-Forwarded-Proto": "https"}, false, "internet"},
 		{"container gateway", "[fd00::1]:1", map[string]string{}, false, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
