@@ -792,3 +792,43 @@ func BenchmarkSubagentCheckedAlternatingPublishAndRefresh(b *testing.B) {
 	st.mu.Unlock()
 	b.ReportMetric(float64(queries)/float64(n), "queries/op")
 }
+
+// Small fix 1: a plain agent_interrupt converges the linked auth_required A2A task to canceled (idempotent); non-A2A no-op.
+func TestInterruptConvergesWaitingA2ATask(t *testing.T) {
+	s, h, st, parent, peer := memA2AFixture(t)
+	ctx := t.Context()
+	task := &a2aTask{
+		A2ARow:  db.A2ARow{ID: randomHex(16), Owner: parent.Owner, Request: "req-interrupt-converge", Context: randomHex(16), TargetMachine: peer.Machine, TargetSession: peer.Session, SourceMachine: parent.Ref.Machine, SourceSession: parent.Ref.Session},
+		a2aBody: a2aBody{Wake: true, Launch: &a2aLaunch{CWD: "/code/app", Subagent: true, Pending: false}},
+	}
+	task.append(a2aEvent{ID: "m1", Kind: "message", Text: "do the work", State: a2aSubmitted, Delivery: a2aDelivered})
+	task.append(a2aEvent{ID: "auth1", Kind: "status", State: a2aAuth, Text: "waiting for an interaction in Persona", Delivery: a2aQueued})
+	body, err := json.Marshal(task.a2aBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Body = body
+	seeded, err := decodeA2A(st.A2ACreate(ctx, task.A2ARow))
+	if err != nil || seeded == nil {
+		t.Fatalf("A2ACreate/decode seed: %v %v", seeded, err)
+	}
+	s.recordA2ASubagent(seeded)
+	h.setSessions(peer.Machine, proto.Session{SessionID: peer.Session, MachineID: peer.Machine, Status: proto.StatusBlocked, Agent: "pi", SourceKind: "runtime", Capabilities: &proto.SessionCapabilities{Send: true, Read: true}})
+	s.convergeInterruptedA2ATask(ctx, peer.Machine, peer.Session, parent.Ref.Machine, parent.Ref.Session)
+	got, err := decodeA2A(st.A2AGet(ctx, task.ID))
+	if err != nil || got == nil {
+		t.Fatalf("reload task: %v %v", got, err)
+	}
+	if got.State != a2aCanceled {
+		t.Fatalf("state=%q want %q", got.State, a2aCanceled)
+	}
+	if last := got.Events[len(got.Events)-1]; last.Kind != "status" || last.State != a2aCanceled {
+		t.Fatalf("last event=%+v", last)
+	}
+	s.convergeInterruptedA2ATask(ctx, peer.Machine, peer.Session, parent.Ref.Machine, parent.Ref.Session)
+	again, err := decodeA2A(st.A2AGet(ctx, task.ID))
+	if err != nil || again == nil || again.State != a2aCanceled {
+		t.Fatalf("idempotent convergence failed: again=%v err=%v", again, err)
+	}
+	s.convergeInterruptedA2ATask(ctx, peer.Machine, "plain-terminal-session", parent.Ref.Machine, parent.Ref.Session)
+}

@@ -96,3 +96,87 @@ func TestDeliveredReportIsNotAttachedAgain(t *testing.T) {
 		t.Fatalf("a delivered report was attached again: %+v", out.Content)
 	}
 }
+
+// X7/G22: a queued parent-chain conversation_send reaches the running turn via its next tool call, claimed once.
+func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
+	s, f := newQuietService(t)
+	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+	ctx := t.Context()
+	f.mu.Lock()
+	f.known["conv2"] = true
+	f.mu.Unlock()
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Agent: "claude"}, proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Agent: "claude"})
+	args, _ := json.Marshal(map[string]any{"id": "conv1", "text": "Parent alert: the baseline moved, wrap up the research."})
+	receipt, err := s.toolConversationSend(ctx, "conv2", args)
+	if err != nil {
+		t.Fatalf("toolConversationSend: %v", err)
+	}
+	if !strings.Contains(receipt, "is running") {
+		t.Fatalf("running-turn receipt: %s", receipt)
+	}
+	if n := s.queuedFor("conv1"); n != 1 {
+		t.Fatalf("queuedFor(conv1)=%d want 1", n)
+	}
+	out := s.a2aAttachInTurn(ctx, "conv1", proto.TextResult("tool-ok", false))
+	if len(out.Content) != 2 || out.Content[0].Text != "tool-ok" {
+		t.Fatalf("tool block plus one relay block: %+v", out.Content)
+	}
+	block := out.Content[1].Text
+	if !strings.Contains(block, "Parent alert") || !strings.Contains(block, "baseline moved") {
+		t.Fatalf("relay text: %s", block)
+	}
+	if n := s.queuedFor("conv1"); n != 0 {
+		t.Fatalf("relay not claimed in-turn: queued=%d", n)
+	}
+	if again := s.a2aAttachInTurn(ctx, "conv1", proto.TextResult("again", false)); len(again.Content) != 1 {
+		t.Fatalf("relay shown twice: %+v", again.Content)
+	}
+	done := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusDone}
+	f.setSessions("server", done)
+	s.ownerRoundsSeen([]proto.Session{done})
+	s.drainRelays("server", []proto.Session{done})
+	if got := f.sentTo("conv1"); got != 0 {
+		t.Fatalf("claimed relay redelivered by drain: %d sends", got)
+	}
+}
+func TestInTurnBlockWakePathLeavesConversationRelays(t *testing.T) {
+	s, _ := newQuietService(t)
+	ctx := t.Context()
+	msg := relayMsg{From: "conv2", FromTitle: "Parent", Tool: "conversation_send", Text: "keep me for a tool call", At: time.Now().UTC()}
+	if n := s.queueRelay("conv1", msg); n != 1 {
+		t.Fatalf("queueRelay=%d", n)
+	}
+	s.holdConversationInTurn(ctx, "conv1", msg)
+	if merged := s.inTurnBlock(ctx, "conv1", false); merged != "" {
+		t.Fatalf("wake path must not take conv relays: %q", merged)
+	}
+	if merged := s.inTurnBlock(ctx, "conv1", true); !strings.Contains(merged, "keep me for a tool call") {
+		t.Fatalf("tool path must carry relay: %q", merged)
+	}
+	if n := s.queuedFor("conv1"); n != 0 {
+		t.Fatalf("claimed relay should leave queue, got %d", n)
+	}
+}
+
+// C: receipt events stay in seq order; a later queued event waits while an earlier one is queued/sending.
+func TestA2ADeliverySequenceGate(t *testing.T) {
+	task := &a2aTask{}
+	task.append(a2aEvent{ID: "e0", Kind: "message", State: a2aSubmitted, Delivery: a2aDelivered})
+	task.append(a2aEvent{ID: "auth", Kind: "status", State: a2aAuth, Delivery: a2aSending})
+	task.append(a2aEvent{ID: "resumed", Kind: "status", State: a2aWorking, Delivery: a2aQueued})
+	if !a2aEarlierDeliveryPending(task, 2) || a2aEarlierDeliveryPending(task, 1) {
+		t.Fatal("earlier-pending gate wrong")
+	}
+	s, _ := newQuietService(t)
+	changed, err := s.a2aDeliver(t.Context(), nil, task, 2, a2aRef{Machine: "mac", Session: "parent"}, a2aRef{Machine: "box", Session: "child"})
+	if err != nil || changed {
+		t.Fatalf("gate must defer: changed=%v err=%v", changed, err)
+	}
+	if task.Events[2].Delivery != a2aQueued {
+		t.Fatalf("deferred event must stay queued: %q", task.Events[2].Delivery)
+	}
+	task.Events[1].Delivery = a2aDelivered
+	if a2aEarlierDeliveryPending(task, 2) {
+		t.Fatal("delivered earlier event must open the gate")
+	}
+}

@@ -251,6 +251,10 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 	if rel.DeclinedText != "" {
 		return rel.DeclinedText, nil
 	}
+	// Plain stop (no `then`) converges the linked A2A task to canceled; a steering interrupt leaves it open.
+	if then == "" && rel.Active {
+		s.convergeInterruptedA2ATask(ctx, am.ID, c.SessionID, machine, self)
+	}
 	working := rel.Active
 	stopped := rel.Settled
 	over := rel.Over

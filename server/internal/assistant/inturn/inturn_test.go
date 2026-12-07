@@ -49,3 +49,35 @@ func TestMergeShowsSeveralEventsAsOne(t *testing.T) {
 		t.Fatal("nothing merges to nothing")
 	}
 }
+
+func TestTakeMatchingFiltersKindsAndKeepsRest(t *testing.T) {
+	var b Book[string]
+	now := time.Now()
+	b.Hold("conv1", "card:ix", now, "card")
+	b.Hold("conv1", "conv:relay-1", now, "relay")
+	b.Hold("conv1", "a2a:t:1", now, "report")
+
+	// The wake-merge path takes only non-conversation entries; the relay stays.
+	taken := b.TakeMatching("conv1", now, func(v string) bool { return v != "relay" })
+	if len(taken) != 2 || taken[0] != "card" || taken[1] != "report" {
+		t.Fatalf("filtered take = %q", taken)
+	}
+	if !b.HasMatching("conv1", func(v string) bool { return v == "relay" }) {
+		t.Fatal("the filtered-out relay must remain in the book")
+	}
+	// The tool-result path takes everything left.
+	rest := b.TakeMatching("conv1", now, nil)
+	if len(rest) != 1 || rest[0] != "relay" {
+		t.Fatalf("remaining take = %q", rest)
+	}
+	if b.HasMatching("conv1", nil) {
+		t.Fatal("the bucket should be empty after taking all")
+	}
+}
+
+func TestHasMatchingNilBook(t *testing.T) {
+	var b *Book[string]
+	if b.HasMatching("x", nil) {
+		t.Fatal("nil book has no entries")
+	}
+}

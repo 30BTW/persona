@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/a2adirectory"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -70,6 +72,9 @@ type a2aToolArgs struct {
 	Tier           string `json:"tier"`
 	PermissionMode string `json:"permission_mode"`
 	Presets        bool   `json:"presets"`
+	Scope          string `json:"scope"`
+	SessionLimit   int    `json:"session_limit"`
+	CatalogOnly    bool   `json:"catalog_only"`
 	Turns          int    `json:"turns"`
 }
 
@@ -126,11 +131,19 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 	var err error
 	switch name {
 	case "a2a_sessions":
-		sessions := s.a2aDiscover(ctx, cfg, c.Ref, a.Machine)
-		if a.Presets { // and where a2a_send can start an Agent, with the Agent presets each computer can start
-			return map[string]any{"sessions": sessions, "computers": s.a2aComputers(ctx, cfg, a.Machine)}, nil
+		callerSpace := s.a2aSpaceOf(ctx, c.Ref)
+		scope, scopeErr := a2adirectory.ResolveScope(callerSpace, a.Scope)
+		if scopeErr != nil {
+			return nil, scopeErr
 		}
-		return sessions, nil
+		peers := s.a2aDiscover(ctx, cfg, c.Ref, a.Machine)
+		kept, total, truncated := a2adirectory.Filter(peers, callerSpace, scope, a.SessionLimit)
+		kept, _ = a2adirectory.CapToBytes(kept, a2adirectory.MaxPeerJSONBytes)
+		return a2adirectory.SessionsResponse(
+			a.CatalogOnly, a.Presets, scope, kept, total, len(kept), truncated,
+			s.a2aComputers(ctx, cfg, a.Machine),
+			dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit()),
+		), nil
 	case "a2a_read":
 		return s.a2aRead(ctx, cfg, c.Ref, a.a2aRef, a.Turns)
 	case "a2a_get":
@@ -297,6 +310,24 @@ func (s *Service) a2aCancelTool(ctx context.Context, st a2aStore, cfg assistantw
 	return s.a2aMutate(ctx, st, cfg, mutCaller, taskID, a2aCancelReleased)
 }
 
+// convergeInterruptedA2ATask cancels the A2A task of a child stopped by a plain agent_interrupt (no `then`), reusing
+// the a2a_cancel two-step path; best effort, so a convergence failure is logged and never changes the interrupt reply.
+func (s *Service) convergeInterruptedA2ATask(ctx context.Context, targetMachine, targetSession, callerMachine, callerSession string) {
+	link, ok := s.lookupSubagentLink(ctx, targetMachine, targetSession)
+	if !ok || link.A2ATaskID == "" {
+		return
+	}
+	st, err := s.a2aStore()
+	if err != nil {
+		s.logf("agent_interrupt: converge A2A task %s: %v", link.A2ATaskID, err)
+		return
+	}
+	caller := a2aSessionCaller(a2aRef{Machine: callerMachine, Session: callerSession})
+	if _, err := s.a2aCancelTool(ctx, st, s.a2aConfig(ctx), caller, link.A2ATaskID, nil); err != nil {
+		s.logf("agent_interrupt: converge A2A task %s: %v", link.A2ATaskID, err)
+	}
+}
+
 // a2aConfirm asks the phone before an assistant conversation hands text to another session, or to a new one in
 // folder where, through A2A (health.go confirmOutboundTo / privacy.Decide: at once when the text stays inside the
 // caller's custody boundary or needs no confirming). Other senders are not asked.
@@ -399,15 +430,8 @@ func (s *Service) a2aInbox(ctx context.Context, st a2aStore, cfg assistantwire.A
 	return map[string]any{"tasks": out, "next": next}, nil
 }
 
-func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self a2aRef, machine string) any {
-	type peer struct {
-		a2aRef
-		Title     string `json:"title"`
-		Agent     string `json:"agent,omitempty"`
-		Status    string `json:"status"`
-		Assistant bool   `json:"assistant,omitempty"`
-	}
-	out := []peer{}
+func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self a2aRef, machine string) []assistantwire.A2ASessionPeer {
+	out := []assistantwire.A2ASessionPeer{}
 	machines := cfg.Machines
 	if machines == nil {
 		for _, d := range s.devices(ctx) {
@@ -421,7 +445,10 @@ func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, 
 		for _, sess := range s.a2aSessionsOn(ctx, mid) {
 			ref := a2aRef{mid, sess.SessionID}
 			if ref != self && a2aSendable(sess) && !s.a2aTargetHiddenByPrivacy(ctx, self, ref) && s.a2aAllowed(ctx, cfg, ref) {
-				out = append(out, peer{a2aRef: ref, Title: sess.Title, Agent: sess.Agent, Status: sess.Status, Assistant: sess.Assistant})
+				out = append(out, assistantwire.A2ASessionPeer{
+					MachineID: ref.Machine, SessionID: ref.Session, Title: sess.Title, Agent: sess.Agent,
+					Status: sess.Status, Assistant: sess.Assistant, Space: runSpace(sess),
+				})
 			}
 		}
 	}

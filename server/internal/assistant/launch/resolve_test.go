@@ -839,7 +839,11 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit unhealthy pair still proceeds for manual repair", func(t *testing.T) {
+	t.Run("explicit unhealthy pair still proceeds for downstream recovery", func(t *testing.T) {
+		// A fully explicit runtime+channel that is unhealthy is intentionally not hard-refused in Resolve: the
+		// downstream launcher-health recovery / placement state machines probe recovery or detour to another
+		// machine (space R2 review round 1, P0). The catalog projection still hides the pair and implicit selection
+		// switches away from it.
 		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(), emptyDefaults, emptyDefaults, unhealthyClaudeGW)
 		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().
 			WithRuntime(mustRuntime(t, "claude")).
@@ -853,7 +857,146 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 		resolved := domaintest.Ok(t, launch.Resolve(draft, facts))
 		got := launchtest.ReadResolved(resolved)
 		if got.Runtime != "claude" || got.Channel != "gw-alpha" {
-			t.Fatalf("explicit unhealthy pair got %+v, want claude+gw-alpha", got)
+			t.Fatalf("explicit unhealthy pair got %+v, want claude+gw-alpha passed through", got)
+		}
+	})
+}
+
+// X6: a native START sign-in / auth-refresh failure is projected by ExecDecl.factsSnapshot as a
+// NotLoggedIn machine flag (models.foldNativeStartAuthFailure writes ExecDecl.channelNotLoggedIn), the same
+// fact an explicit sign-in check records. The existing channelReadyOnMachine / validatePairOnMachine path
+// must then (1) omit the dead channel from the catalog projection, (2) switch a non-pinned default away to a
+// healthy same-machine combination, and (3) refuse a single- or double-dimension explicit naming of the dead
+// channel with launch.channel.not_logged_in and the healthy alternatives list. Unlike the recoverable
+// unhealthyPairs path (the explicit pass-through subtest above, used by usage_limit / timeout /
+// not_in_terminal), a pinned dead-auth combo is hard-refused here instead of reaching downstream recovery.
+func TestResolveX6StartAuthNotLoggedInChannel(t *testing.T) {
+	emptyDefaults := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().Build())
+	deadAgy := mustChannel(t, "native:agy")
+
+	t.Run("explicit double-dimension dead auth channel refused with healthy alternatives", func(t *testing.T) {
+		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(),
+			emptyDefaults, emptyDefaults, nil, deadAgy)
+		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().
+			WithRuntime(mustRuntime(t, "agy")).
+			WithChannel(deadAgy).
+			Build())
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().
+			WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).
+			WithExecution(exec).
+			Build())
+
+		res := launch.Resolve(draft, facts)
+		if code := domaintest.Fails(t, res); code != "refused launch.channel.not_logged_in" {
+			t.Fatalf("explicit dead-auth pair code = %q, want refused launch.channel.not_logged_in", code)
+		}
+		_, errFail := outcome.Unpack(res)
+		detail := launchtest.ReadFailure(errFail)
+		if detail.Kind != "channel_unavailable" || detail.ChannelReason != "not_logged_in" ||
+			detail.Channel != "native:agy" || detail.Machine != "alpha" {
+			t.Fatalf("refusal detail = %+v, want channel_unavailable/not_logged_in native:agy on alpha", detail)
+		}
+		if len(detail.Alternatives) == 0 {
+			t.Fatal("the refusal must carry runnableAlternatives healthy choices")
+		}
+		seen := map[string]bool{}
+		for _, alt := range detail.Alternatives {
+			key := alt.Runtime + "/" + alt.Channel
+			seen[key] = true
+			if alt.Channel == "native:agy" {
+				t.Fatalf("alternatives must not name the refused not-logged-in channel: %+v", detail.Alternatives)
+			}
+		}
+		// The same-runtime healthy gateway combination is the nearest fallback and must be offered.
+		if !seen["agy/gw-alpha"] {
+			t.Fatalf("healthy same-machine agy/gw-alpha alternative missing: %+v", detail.Alternatives)
+		}
+	})
+
+	t.Run("explicit channel-only dead auth channel refused with alternatives", func(t *testing.T) {
+		// Only the channel is explicit; the runtime comes from the model default (agy). validatePairOnMachine
+		// still reaches the not-logged-in check and refuses with the healthy alternatives list.
+		modelDefaults := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().
+			WithExecution(
+				opt.Some(mustRuntime(t, "agy")),
+				opt.None[launch.ChannelName](),
+				opt.None[launch.ModelQuery](),
+				opt.None[launch.Effort](),
+			).Build())
+		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(),
+			emptyDefaults, modelDefaults, nil, deadAgy)
+		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().
+			WithChannel(deadAgy).
+			Build())
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().
+			WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).
+			WithExecution(exec).
+			Build())
+
+		res := launch.Resolve(draft, facts)
+		if code := domaintest.Fails(t, res); code != "refused launch.channel.not_logged_in" {
+			t.Fatalf("channel-only explicit dead-auth code = %q, want refused launch.channel.not_logged_in", code)
+		}
+		_, errFail := outcome.Unpack(res)
+		detail := launchtest.ReadFailure(errFail)
+		if detail.Channel != "native:agy" || detail.ChannelReason != "not_logged_in" || len(detail.Alternatives) == 0 {
+			t.Fatalf("channel-only refusal detail = %+v", detail)
+		}
+		for _, alt := range detail.Alternatives {
+			if alt.Channel == "native:agy" {
+				t.Fatalf("alternatives must not name the dead channel: %+v", detail.Alternatives)
+			}
+		}
+	})
+
+	t.Run("non-pinned default on dead auth channel switches to a healthy same-machine pair", func(t *testing.T) {
+		modelDefaults := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().
+			WithExecution(
+				opt.Some(mustRuntime(t, "agy")),
+				opt.Some(deadAgy),
+				opt.None[launch.ModelQuery](),
+				opt.None[launch.Effort](),
+			).Build())
+		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(),
+			emptyDefaults, modelDefaults, nil, deadAgy)
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().
+			WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).
+			Build())
+
+		resolved := domaintest.Ok(t, launch.Resolve(draft, facts))
+		got := launchtest.ReadResolved(resolved)
+		if got.Machine != "alpha" {
+			t.Fatalf("fallback left the target machine: %+v", got)
+		}
+		if got.Channel == "native:agy" {
+			t.Fatalf("implicit fallback must leave the not-logged-in channel: %+v", got)
+		}
+	})
+
+	t.Run("catalog projection omits the dead auth channel but keeps healthy pairs", func(t *testing.T) {
+		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(),
+			emptyDefaults, emptyDefaults, nil, deadAgy)
+		catalog := launchtest.ReadCatalog(launch.ProjectCatalog(facts, opt.Some(mustMachine(t, "alpha"))))
+		if len(catalog) != 1 || catalog[0].Machine != "alpha" {
+			t.Fatalf("catalog shape = %+v, want one alpha machine", catalog)
+		}
+		var channels []string
+		hasAgyGateway := false
+		for _, rt := range catalog[0].Runtimes {
+			for _, ch := range rt.Channels {
+				channels = append(channels, rt.Runtime+"/"+ch.Channel)
+				if rt.Runtime == "agy" && ch.Channel == "gw-alpha" {
+					hasAgyGateway = true
+				}
+			}
+		}
+		for _, name := range channels {
+			if strings.HasSuffix(name, "/native:agy") {
+				t.Fatalf("the dead auth channel must be projected out of the catalog: %v", channels)
+			}
+		}
+		if !hasAgyGateway {
+			t.Fatalf("the healthy agy+gw-alpha pair must stay catalogued: %v", channels)
 		}
 	})
 }
@@ -1023,6 +1166,7 @@ func factsWithDefaults(
 	spaceDefaults launch.DefaultsLayer,
 	modelDefaults launch.DefaultsLayer,
 	alphaUnhealthy []launch.UnhealthyPair,
+	alphaNotLoggedIn ...launch.ChannelName,
 ) launch.LaunchFacts {
 	t.Helper()
 	pAnthropic := mustProtocol(t, "anthropic_messages")
@@ -1113,7 +1257,9 @@ func factsWithDefaults(
 			launch.NewChannelNameList([]launch.ChannelName{
 				mustChannel(t, "gw-alpha"), mustChannel(t, "native:codex"), mustChannel(t, "native:agy"),
 			}),
-			launch.NewChannelNameList(nil),
+			// X6 shape: a start-auth failure is projected as channelNotLoggedIn while the channel stays in the
+			// machine's listed channels, exactly as ExecDecl.factsSnapshot emits it.
+			launch.NewChannelNameList(alphaNotLoggedIn),
 		)
 	if len(alphaUnhealthy) > 0 {
 		mb = mb.WithUnhealthyPairs(launch.NewUnhealthyPairList(alphaUnhealthy))

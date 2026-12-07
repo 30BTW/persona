@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convinturn"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,14 +25,15 @@ import (
 // entry (heldAsks), so it is shown once, and the rung's hold starts then (cardShownInTurn). Several
 // entries for one conversation go into its next tool call together, as one block (inturn.Merge, M3).
 
-// inTurnNote is one entry: a child's report (event seq of A2A task task) or a card (card, held at its rung since at), with
-// the text its delivery would have sent.
+// inTurnNote is one in-turn entry: a child report, a held card, or a conversation relay (conv); each carries its
+// delivery text, and the conv kind claims its durable relay queue entry by id when shown.
 type inTurnNote struct {
 	task, card string
 	seq        int
 	at         time.Time
 	text       string
 	relayed    bool // a chain card whose relay is queued too (relayChainCard)
+	conv       *relayMsg
 }
 
 // a2aHoldInTurn keeps event i of task t, a child's report to assistant conversation to that cannot be delivered now,
@@ -51,10 +53,22 @@ func (s *Service) a2aHoldInTurn(ctx context.Context, t *a2aTask, i int, to, from
 		text: a2aPrompt(t, &event, from, string(s.lang(ctx)), "")})
 }
 
+// holdConversationInTurn holds a queued conversation_send relay for the receiver's next in-turn tool block (X7/G22);
+// showing the note claims the durable queue entry and renders the same text as end-of-turn delivery.
+func (s *Service) holdConversationInTurn(ctx context.Context, to string, msg relayMsg) {
+	if to == "" || msg.Tool != "conversation_send" {
+		return
+	}
+	once := relayMsgID(to, msg)
+	m := msg
+	w := s.quoteWords(ctx, msg.Quote)
+	s.a2aInTurn.Hold(to, convinturn.Key(once), msg.At, inTurnNote{at: msg.At, text: relayText(msg, w), conv: &m})
+}
+
 // a2aAttachInTurn adds to res, the result of a tool call by assistant conversation session, what is kept for it that it
-// has not received yet, as one block.
+// has not received yet, as one block. The tool-result path consumes every kind, including conversation relays.
 func (s *Service) a2aAttachInTurn(ctx context.Context, session string, res proto.ToolResult) proto.ToolResult {
-	if merged := s.inTurnBlock(ctx, session); merged != "" {
+	if merged := s.inTurnBlock(ctx, session, true); merged != "" {
 		res.Content = append(res.Content, proto.Content{Type: "text", Text: merged})
 	}
 	return res
@@ -62,12 +76,29 @@ func (s *Service) a2aAttachInTurn(ctx context.Context, session string, res proto
 
 // inTurnBlock takes what is kept for conversation session that it has not received yet, claimed as delivered, as one
 // block of text ("" for none): for its next tool call, or for the wake that delivers another report to it (M3).
-func (s *Service) inTurnBlock(ctx context.Context, session string) string {
+// includeConv=false on the wake-merge path keeps conversation relays for the tool-result path only.
+func (s *Service) inTurnBlock(ctx context.Context, session string, includeConv bool) string {
 	if session == "" {
 		return ""
 	}
 	var texts []string
-	for _, n := range s.a2aInTurn.Take(session, time.Now()) {
+	notes := s.a2aInTurn.TakeMatching(session, time.Now(), func(n inTurnNote) bool {
+		return includeConv || n.conv == nil
+	})
+	for _, n := range notes {
+		if n.conv != nil {
+			m := *n.conv
+			once := relayMsgID(session, m)
+			// Claim by stable id; dropQueued yields to a drain already in progress so end-of-turn delivery wins.
+			if s.dropQueued(session, func(q relayMsg) bool {
+				return q.Tool == "conversation_send" && relayMsgID(session, q) == once
+			}) > 0 {
+				s.relayDelivered(ctx, session, m)
+				s.publish(ctx)
+				texts = append(texts, n.text)
+			}
+			continue
+		}
 		if n.card != "" {
 			// A card still waiting at this rung, not shown there yet; a chain card's relay goes with it, and one going in
 			// right now is not shown again. A to-do's card then leaves the supervision entry (heldAsks).

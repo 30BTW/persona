@@ -1466,11 +1466,17 @@ Agent a party dispatched without a to-do too: its session's title is the task, a
 
 **What reaches a conversation in its turn.** An A2A child's report (a question, completion, progress) waits while its
 parent's owner is on a turn (up to `ownerTurnMax`) or the parent is busy, and a card on its way up (a chain card's
-relay, a to-do card's supervision entry) waits for its rung's turn to end. All are also kept for the conversation's next Persona tool call in that turn, which carries them after the tool's
+relay, a to-do card's supervision entry) waits for its rung's turn to end. A cross-conversation message from the
+reporting chain sent with `conversation_send` while the receiver is running is queued in the relay queue as usual and
+also kept in the same in-turn book under its stable relay id. All are also kept for the conversation's next Persona tool call in that turn, which carries them after the tool's
 result (a report's body budgeted as an `expand_event`), and are marked delivered then, so each is shown once: a card
-shown there leaves its relay or supervision entry, and its rung's hold starts then, though the turn goes on. Several
+shown there leaves its relay or supervision entry, a conversation relay is claimed out of the durable relay queue (the
+end-of-turn drain is the fallback and never redelivers it), and its rung's hold starts then, though the turn goes on.
+Receipt events for one A2A task are gated by event sequence so an `auth_required` receipt cannot overtake a later
+`resumed work` receipt. Several
 kept for one conversation come together as one block, and a wake that delivers one report to an idle conversation
-carries the others kept for it (`server/internal/assistant/a2a_inturn.go`, `server/internal/assistant/inturn`). A
+carries the report/card entries kept for it (conversation relays stay for the tool-result path)
+(`server/internal/assistant/a2a_inturn.go`, `server/internal/assistant/inturn`, `server/internal/assistant/convinturn`). A
 dispatched task's end notice names the conversation supervising it.
 
 #### Repeated card burst coalescing and fail-closed circuit breaker

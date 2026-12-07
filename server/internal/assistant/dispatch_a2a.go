@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,7 +60,7 @@ type dispatchA2AStart struct {
 // admitDispatchA2A answers a retry by requestID with its task, or admits a new dispatch and records it: one within the
 // caller's limits, to a computer that is online, which dispatchStartRefusal did not refuse (refused, worked out before
 // the lock so that no launcher list is read under it).
-func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, requestID, prompt string, launch a2aLaunch, now time.Time, refused error) (*dispatchA2AStart, bool, error) {
+func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, requestID, prompt string, launch a2aLaunch, now time.Time, refused error, surface string) (*dispatchA2AStart, bool, error) {
 	s.dispatch.admit.Lock()
 	defer s.dispatch.admit.Unlock()
 	digest := sha256.Sum256([]byte(prompt))
@@ -79,7 +80,7 @@ func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, req
 			}
 		}
 	}
-	if err := s.checkDispatchCapacity(ctx, from, now); err != nil {
+	if err := s.checkDispatchCapacity(ctx, from, now, surface); err != nil {
 		return nil, false, err
 	}
 	if dev, ok := s.machineByName(ctx, target); !ok || !dev.Online && !dev.Reachable {
@@ -91,7 +92,7 @@ func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, req
 	return s.prepareDispatchA2A(ctx, from, target, requestID, prompt, launch)
 }
 
-func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now time.Time) error {
+func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now time.Time, surface string) error {
 	tasks, child, err := s.dispatchTasks(ctx, from)
 	if err != nil {
 		return err
@@ -111,8 +112,7 @@ func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now ti
 			"subagents are fine), a dispatched task does not dispatch; nothing was started")
 	}
 	if active >= limit {
-		return fmt.Errorf("%d tasks you dispatched are still working (the limit is %d): read them with dispatch_read and "+
-			"wait for one to stop; nothing was started", active, limit)
+		return errors.New(dispatchlimit.Message(active, limit, surface))
 	}
 	return nil
 }

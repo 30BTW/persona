@@ -33,16 +33,24 @@ func TestA2ASpaceParityAndWorkdirRoot(t *testing.T) {
 	}
 
 	// Peer discovery includes main, other non-sensitive space, and runtime peer, but never DenyMainRead qa-money.
-	res := spaceA2ACall(t, s, space, "a2a_sessions", map[string]any{"presets": true})
+	// scope=all keeps the legacy cross-space directory for this parity assertion; the default for a Space caller is
+	// space-scoped and is covered by TestA2ASessionsDefaultSpaceScope.
+	res := spaceA2ACall(t, s, space, "a2a_sessions", map[string]any{"presets": true, "scope": "all"})
 	if res.IsError {
 		t.Fatalf("a2a_sessions presets: %s", resultText(res))
 	}
 	var listed struct {
 		Sessions  []map[string]any `json:"sessions"`
 		Computers []a2aComputer    `json:"computers"`
+		Scope     string           `json:"scope"`
+		Total     int              `json:"session_total"`
+		Returned  int              `json:"session_returned"`
 	}
 	if err := json.Unmarshal([]byte(resultText(res)), &listed); err != nil {
 		t.Fatal(err)
+	}
+	if listed.Scope != "all" || listed.Total < 3 || listed.Returned != len(listed.Sessions) {
+		t.Fatalf("scope=all envelope = %+v", listed)
 	}
 	if len(listed.Computers) == 0 || !strings.Contains(resultText(res), peer.Session) ||
 		!strings.Contains(resultText(res), main.Session) || !strings.Contains(resultText(res), other.Session) ||
@@ -51,7 +59,7 @@ func TestA2ASpaceParityAndWorkdirRoot(t *testing.T) {
 	}
 	// Peer and main discover qa-notes, never DenyMainRead qa-money.
 	for _, from := range []a2aRef{peer, main} {
-		out := resultText(spaceA2ACall(t, s, from, "a2a_sessions", map[string]any{}))
+		out := resultText(spaceA2ACall(t, s, from, "a2a_sessions", map[string]any{"scope": "all"}))
 		if !strings.Contains(out, space.Session) || strings.Contains(out, "space-money-0001") {
 			t.Errorf("%s a2a_sessions = %s", from.Session, out)
 		}
@@ -270,5 +278,59 @@ func TestA2ASpaceNodeListedAndFirstTurn(t *testing.T) {
 	processMemA2A(t, s, st.memA2AStore, cfg, view.ID)
 	if len(h.sentCalls()) <= before {
 		t.Fatal("reply not delivered to node-listed space conversation")
+	}
+}
+
+// X9: a Space caller's a2a_sessions defaults to its bounded Space; scope=all restores the global directory.
+func TestA2ASessionsDefaultSpaceScope(t *testing.T) {
+	s, h, _, space, other, main, peer := spaceA2AFixture(t)
+	h.sessions["mac"] = append(h.sessions["mac"], proto.Session{SessionID: "qa-notes-peer", Assistant: true, Space: "qa-notes", Status: proto.StatusIdle, Agent: "claude"})
+	res := spaceA2ACall(t, s, space, "a2a_sessions", map[string]any{"presets": true})
+	if res.IsError {
+		t.Fatalf("default a2a_sessions: %s", resultText(res))
+	}
+	var env struct {
+		Sessions  []map[string]any `json:"sessions"`
+		Computers []a2aComputer    `json:"computers"`
+		Scope     string           `json:"scope"`
+		Effective string           `json:"scope_effective"`
+		Total     int              `json:"session_total"`
+		Returned  int              `json:"session_returned"`
+		Truncated bool             `json:"session_truncated"`
+		Limit     int              `json:"dispatch_limit"`
+	}
+	raw := resultText(res)
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Scope != "space" || env.Effective != "space" || env.Limit != 3 {
+		t.Fatalf("default envelope scope=%q/%q limit=%d", env.Scope, env.Effective, env.Limit)
+	}
+	if env.Total != 1 || env.Returned != 1 || env.Truncated || len(env.Sessions) != 1 || env.Sessions[0]["session_id"] != "qa-notes-peer" {
+		t.Fatalf("space-scoped sessions total=%d returned=%d trunc=%v len=%d peer=%+v", env.Total, env.Returned, env.Truncated, len(env.Sessions), env.Sessions)
+	}
+	for _, id := range []string{other.Session, main.Session, peer.Session, "space-money-0001"} {
+		if strings.Contains(raw, id) {
+			t.Errorf("default Space scope leaked cross-scope session %s", id)
+		}
+	}
+	if bad := spaceA2ACall(t, s, space, "a2a_sessions", map[string]any{"scope": "galaxy"}); !bad.IsError {
+		t.Fatalf("unknown scope must be refused: %s", resultText(bad))
+	}
+	cat := spaceA2ACall(t, s, space, "a2a_sessions", map[string]any{"catalog_only": true})
+	if cat.IsError {
+		t.Fatalf("catalog_only: %s", resultText(cat))
+	}
+	var catEnv struct {
+		Sessions    []map[string]any `json:"sessions"`
+		Computers   []a2aComputer    `json:"computers"`
+		CatalogOnly bool             `json:"catalog_only"`
+		Scope       string           `json:"scope"`
+	}
+	if err := json.Unmarshal([]byte(resultText(cat)), &catEnv); err != nil {
+		t.Fatal(err)
+	}
+	if !catEnv.CatalogOnly || len(catEnv.Sessions) != 0 || len(catEnv.Computers) == 0 || catEnv.Scope != "space" {
+		t.Fatalf("catalog_only envelope=%+v", catEnv)
 	}
 }

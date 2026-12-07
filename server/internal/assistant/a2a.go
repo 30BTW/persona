@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -407,6 +408,16 @@ func a2aActiveDelivery(e a2aEvent) bool {
 	return e.Delivery == a2aQueued || e.Delivery == a2aSending || e.Delivery == a2aUncertain
 }
 
+// a2aEarlierDeliveryPending is the A2A receipt seq gate (C): a later event waits while an earlier same-task event is queued/sending.
+func a2aEarlierDeliveryPending(t *a2aTask, i int) bool {
+	for j := 0; j < i && j < len(t.Events); j++ {
+		if d := t.Events[j].Delivery; d == a2aQueued || d == a2aSending {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, to a2aRef, id, contextID, text string, wake bool, launch *a2aLaunch) (*a2aTask, error) {
 	if !a2aValidID(id) || !a2aValidText(text) || contextID != "" && !a2aValidID(contextID) {
 		return nil, errA2AInvalid
@@ -474,7 +485,7 @@ func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A
 			}
 			return nil, err
 		}
-	} else if err := s.checkDispatchCapacity(ctx, c.Ref, time.Now()); err != nil {
+	} else if err := s.checkDispatchCapacity(ctx, c.Ref, time.Now(), dispatchlimit.SurfaceA2A); err != nil {
 		return nil, err
 	}
 	if contextID == "" {

@@ -5531,6 +5531,16 @@
     "count": 1,
     "pr": "#15513",
     "why": "The briefing module exports this existing weak field under its public modapi type; keep its wire representation while the inventory is migrated."
+   },
+   "A2ASessionPeer.MachineID": {
+    "count": 1,
+    "pr": "#24850",
+    "why": "A2A session peer wire projection in assistantwire mirrors the historical a2a_sessions peer object's machine_id/session_id strings; shared named ID types land with schema/wire/ids.schema.json (#15397)."
+   },
+   "A2ASessionPeer.SessionID": {
+    "count": 1,
+    "pr": "#24850",
+    "why": "A2A session peer wire projection in assistantwire mirrors the historical a2a_sessions peer object's machine_id/session_id strings; shared named ID types land with schema/wire/ids.schema.json (#15397)."
    }
   },
   "ptr-time": {

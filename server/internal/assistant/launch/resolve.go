@@ -901,7 +901,12 @@ func resolveRuntimeChannel(
 					return fbRT, fbCH, SourceLauncherDefault(), chSrc, preferSwitchNotice(n, fbNotice), nil
 				}
 			}
-			// Skip non-pinned actively unhealthy pair when a healthy alternative exists.
+			// Skip a non-pinned actively unhealthy pair when a healthy alternative exists. A pinned
+			// runtime+channel (fully explicit, or a preset expansion) is intentionally passed through to the
+			// downstream launcher-health recovery / placement / agent-start state machines, which probe recovery
+			// or detour to another machine; hard-refusing here broke those core flows (space R2 review round 1).
+			// X6 dead-auth evidence is different: it is projected as channelNotLoggedIn and rejected earlier by
+			// validatePairOnMachine with launch.channel.not_logged_in plus healthy alternatives, even when pinned.
 			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) && (!isPinnedSource(merged.runtime.src) || !isPinnedSource(merged.channel.src)) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}
 				rtSrc, chSrc := SourceLauncherDefault(), SourceLauncherDefault()
