@@ -670,8 +670,17 @@ class OkHttpHubConnection(
     }
 
     /** The call owns its body through validation and consumption, including cancellation after its headers. */
-    internal suspend fun <T> consumeStream(path: String, headers: Map<String, String>, consume: (Response) -> T): T {
-        val (call, owner) = prepareRequest(path, "GET", null, headers, null, null, null)
+    internal suspend fun <T> consumeStream(path: String, headers: Map<String, String>, consume: (Response) -> T): T =
+        consumeStream(path, headers, "GET", null, consume)
+
+    internal suspend fun <T> consumeStream(
+        path: String,
+        headers: Map<String, String>,
+        method: String,
+        body: RequestBody?,
+        consume: (Response) -> T,
+    ): T {
+        val (call, owner) = prepareRequest(path, method, body, headers, null, null, null)
         return try {
             call.awaitConsumedResponse { response ->
                 // A 403 whose body cannot be read may still be a coded denial. On a streaming call an incomplete

@@ -2026,6 +2026,12 @@ Behavior and API follow the first-phase Inbox specification shared by all four c
 - **Title**: a transition from online to **Connecting… / Updating…** must last 1 second before display (`rememberSettledConnection`); certificate mismatch and other states display immediately.
 - **Unit tests**: `InboxRepositoryTest.hubEventBurstsOverAShownListRefreshOnceWithoutLoading`, `emptyListShowsLoadingWhileRefreshing`, `InboxFeatureTest.backgroundRefreshToAnEmptyListEmptiesTheExperience`, `InboxBackgroundRefreshTest`. Slow hub: mock `MOCK_INBOX_DELAY_MS` ([testing.md](../operations/testing.md)).
 
+- **Folded on demand (#25102)**: regular sync begins with `folded=omit`, as on web. Opening Folded or requesting a bulk
+  action that includes it asks for the complete list. The complete list has its own `since` cursor, and subsequent reads use
+  that projection for this pairing after it loads successfully. If it fails, the visible list keeps syncing and Folded can
+  be retried. Triage counts still come from the hub. List responses decode one row at a time with per-row limits and
+  separate limits on the response's decompressed bytes, structure and entries.
+
 ## Inbox: cloud document items (#2323)
 
 Notifications that @mention you or comment on your Lark documents, sheets and bases (`kind: "doc"`, with a `doc` block and no `lark.feed_id`; specification in [inbox.md](../assistant/inbox.md) ("Docs: mentions in sheets, bases, and documents")) previously opened the mail page and showed "Mail failed to load".

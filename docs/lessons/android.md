@@ -303,6 +303,11 @@ reads, many hints, a few watched rows): that is what regressed, not any single r
 When adding a defaulted method to a transport interface, look for `object : X by delegate` fakes that override the old method: the
 new default runs on the delegate and bypasses the override.
 
+A projection change also changes what the cursor names (#25102). A failed transition must keep the former list and its cursor.
+An item absent from a smaller projection can still exist, so preserve its draft until a read can establish whether it changed.
+Budget nested JSON per row and the whole response separately. A long list of ordinary rows can exceed the structural limit
+of a single document even when every row fits comfortably.
+
 ## Installed extension details need their own dependency metadata (#1315)
 
 Decoding dependency and pack fields in an installation preview does not retain them in the installed detail's separate
