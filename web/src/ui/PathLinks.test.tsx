@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -56,6 +58,8 @@ const there: Record<string, string> = {
   "/tmp/output/result.log": "file",
   "/tmp/gallery/photo.png": "file",
   "/tmp/gallery/archive.png": "dir",
+  "/tmp/reports/daily.html": "file",
+  "/tmp/reports/archive.htm": "dir",
   [String.raw`C:\Work Tree\source\index.ts`]: "file",
 };
 
@@ -260,6 +264,51 @@ describe("links in messages", () => {
     expect(textPaths(writtenText("写到 /tmp/persona-tasks/1664-lark-test.md 了，再看 /tmp/jar"))).toEqual(["/tmp/persona-tasks/1664-lark-test.md"]);
     expect(writtenText("/tmp/jar")).toBe("");
     expect(writtenText("a /tmp/x/y.md\n")).toBe("a /tmp/x/y.md");
+  });
+
+  it("uses the sandboxed tab for verified HTML paths in Markdown and plain text", async () => {
+    const text = "Report: `/tmp/reports/daily.html`";
+    askPaths("mac", "/repo", textPaths(text));
+    await settle();
+
+    for (const html of [
+      renderToStaticMarkup(<Markdown text={text} mid="mac" cwd="/repo" />),
+      renderToStaticMarkup(<PathText text={text} mid="mac" cwd="/repo" />),
+    ]) {
+      const link = rendered(html).querySelector("a");
+      expect(link?.getAttribute("href")).toBe("/machines/mac/html?path=%2Ftmp%2Freports%2Fdaily.html");
+      expect(link?.target).toBe("_blank");
+    }
+  });
+
+  it("lets the browser open authored HTML links and still intercepts source lines and folders", async () => {
+    askPaths("mac", "/repo", ["/tmp/reports/archive.htm"]);
+    await settle();
+
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const text = "[Report](/tmp/reports/daily.html) [Source](/tmp/reports/daily.html#L12) [Folder](/tmp/reports/archive.htm)";
+    const click = (link: HTMLAnchorElement) => {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      act(() => { link.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    try {
+      act(() => root.render(<Markdown text={text} mid="mac" cwd="/repo" />));
+      const [report, source, folder] = host.querySelectorAll("a");
+      expect(report.getAttribute("href")).toBe("/machines/mac/html?path=%2Ftmp%2Freports%2Fdaily.html");
+      expect(click(report)).toBe(false);
+      expect(getPanel()).toBeNull();
+      expect(click(source)).toBe(true);
+      expect(getPanel()).toMatchObject({ path: "/tmp/reports/daily.html", line: 12 });
+      expect(click(folder)).toBe(true);
+      expect(getPanel()).toMatchObject({ path: "/tmp/reports/archive.htm", line: undefined });
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+      closePanel();
+    }
   });
 
   it("opens a path in the file panel at its line; a modified click is the browser's", () => {

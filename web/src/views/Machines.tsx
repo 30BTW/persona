@@ -50,6 +50,7 @@ import { ResourcesSummary, type ResourcesSection } from "./machines/ResourcesSum
 import { scrollBehavior } from "../ui/stream/motion";
 
 const MachineDetail = lazyPage(() => import("./machines/MachineDetail").then(m => m.MachineDetail));
+const HtmlFileView = lazyPage(() => import("./machines/HtmlFileView").then((m) => m.HtmlFileView));
 const ResourcesPanel = lazyPage(() => import("./machines/ResourcesPanel").then((m) => m.ResourcesPanel));
 // the page's sections under the cards: in chunks of their own, read when the page opens
 const TokenSection = lazy(() => import("./machines/TokenSection"));
@@ -184,6 +185,13 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const addAgain = useCallback((again: PendingComputer) => setAdding({ again }), []);
 
   if (route.name === "machine") {
+    if (route.subview === "html" && route.path) {
+      return (
+        <Suspense fallback={<Loading />}>
+          <HtmlFileView key={JSON.stringify([route.mid, route.path])} mid={route.mid} path={route.path} onToggleSidebar={onToggleSidebar} />
+        </Suspense>
+      );
+    }
     return <div className="@container h-full">
       <div className="flex h-full min-w-0">
         {machines.length > 1 && <nav aria-label={t("machines.title")} className="hidden w-52 shrink-0 overflow-y-auto border-r border-line p-2 @3xl:block">

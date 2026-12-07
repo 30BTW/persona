@@ -721,6 +721,25 @@ describe("收件箱事件：详情", () => {
     act(() => root.render(<EventBody item={{ ...assistant, source: "github" }} onSource={() => {}} />));
     expect(host.querySelectorAll('[data-chain-id="c1"] button')).toHaveLength(2);
   });
+  it("opens assistant report links on the source machine from the Inbox item", async () => {
+    const item: InboxItem = {
+      ...plain(reply), id: "assistant:report", source: "assistant", kind: "assistant_post",
+      summary: "Daily report", body: "[Daily report](/tmp/daily.html)", suggestion: undefined,
+      handling: undefined, agent: undefined, chain: undefined, connector: { thread: "m1/report-session" },
+    };
+    const reportHref = async (post: InboxItem) => {
+      await act(async () => root.render(<EventBody item={post} onSource={() => {}} />));
+      return host.querySelector("[data-event-text] a")?.getAttribute("href");
+    };
+    expect(await reportHref(item)).toBe("/machines/m1/html?path=%2Ftmp%2Fdaily.html");
+    expect(await reportHref({ ...item, handling: { owner: "manager", state: "looking", machine_id: "m2", session_id: "s2" } }))
+      .toBe("/machines/m2/html?path=%2Ftmp%2Fdaily.html");
+    expect(await reportHref({ ...item, agent: { machine_id: "m3", session_id: "s3", state: "idle" } }))
+      .toBe("/machines/m3/html?path=%2Ftmp%2Fdaily.html");
+    expect(await reportHref({ ...item, connector: undefined, chain: [
+      { id: "link", kind: "session", text: "Conversation", link: { type: "session", machine_id: "m4", session_id: "s4" } },
+    ] })).toBe("/machines/m4/html?path=%2Ftmp%2Fdaily.html");
+  });
   it("labels each kind's buttons", () => {
     act(() => root.render(<EventBody item={agentSuggestion} onSource={() => {}} />));
     expect(buttons()).toEqual(expect.arrayContaining(["驳回", "修改", "开始"]));

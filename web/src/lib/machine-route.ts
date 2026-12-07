@@ -1,4 +1,6 @@
-const views = ["work", "monitoring", "files", "storage", "diagnostics", "procs", "services", "toolchain", "network", "management", "config"] as const;
+import { BASE } from "./base";
+
+const views = ["work", "monitoring", "files", "html", "storage", "diagnostics", "procs", "services", "toolchain", "network", "management", "config"] as const;
 export type MachineSubview = typeof views[number];
 export interface MachineLocation {
   subview?: MachineSubview;
@@ -21,13 +23,22 @@ export function machineLocation(parts: string[], search: string): MachineLocatio
   const path = query.get("path") || query.get("dir");
   return {
     ...(subview && { subview }),
-    ...(subview === "files" && path && { path }),
+    ...((subview === "files" || subview === "html") && path && { path }),
     ...((!subview || subview === "monitoring") && range && { range }),
     ...(subview === "storage" && query.get("mode") === "reclaim" && { mode: "reclaim" }),
   };
 }
 
 export function machinePath(mid: string, { subview, range, mode, path }: MachineLocation): string {
-  const folder = subview === "files" && path ? "?path=" + encodeURIComponent(path) : "";
-  return `/machines/${encodeURIComponent(mid)}${subview ? "/" + subview : ""}${range ? "?range=" + encodeURIComponent(range) : mode ? "?mode=reclaim" : folder}`;
+  const fileQuery = (subview === "files" || subview === "html") && path ? "?path=" + encodeURIComponent(path) : "";
+  return `/machines/${encodeURIComponent(mid)}${subview ? "/" + subview : ""}${range ? "?range=" + encodeURIComponent(range) : mode ? "?mode=reclaim" : fileQuery}`;
+}
+
+export function isHtmlFilePath(path: string): boolean {
+  return /\.html?$/i.test(path);
+}
+
+/** The browser destination for a machine's HTML report, including the hub's subpath. */
+export function htmlFileViewPath(mid: string, path: string): string {
+  return BASE + machinePath(mid, { subview: "html", path });
 }

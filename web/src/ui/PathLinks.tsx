@@ -1,9 +1,10 @@
-// Paths in messages as links (docs/web/web.md "File paths in messages"): images open full screen, and other paths open in
-// the file panel at their line. Plain text (a user's message) through PathText; Markdown (an answer) through
+// Paths in messages as links (docs/web/web.md "File paths in messages"): images open full screen, HTML reports in a tab,
+// and other paths in the file panel at their line. Plain text (a user's message) through PathText; Markdown (an answer) through
 // rehypePathLinks, which also links a code span that is a whole path (`src/a.ts:12`).
 import { Children, cloneElement, isValidElement, memo, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { fileDownloadURL } from "../lib/api";
 import { isImagePath, isMachineRef, resolveRef } from "../lib/files";
+import { htmlFileViewPath, isHtmlFilePath } from "../lib/machine-route";
 import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
 import { codePathRef, findPathRefs, splitAtRefs, uniquePaths, type PathRef } from "../lib/path-refs";
 import { pathStat, usePathLinks } from "../lib/path-presence";
@@ -60,17 +61,18 @@ export function MachinePathLink({ mid, cwd, path, line, readOnly, title, detecte
   // Authored Markdown links keep their label and can use the same stat answer as a path named in the text.
   const statPath = detected ? path : path.split(/[?#]/, 1)[0];
   const kind = pathStat(mid, cwd ?? "", statPath)?.kind;
+  const html = !line && (!kind || kind === "file") && isHtmlFilePath(resolved);
   const showGlyph = detected || kind === "file" || kind === "dir";
   return (
     <>
       <a
-        href={fileDownloadURL(mid, resolved, cwd, { inline: true })}
+        href={html ? htmlFileViewPath(mid, resolved) : fileDownloadURL(mid, resolved, cwd, { inline: true })}
         title={title ?? (showGlyph ? path : undefined)}
         target="_blank"
         rel="noreferrer noopener"
         aria-label={detected ? title : undefined}
         className={showGlyph ? "path-link" : undefined}
-        onClick={(e) => openPathRef(e, mid, cwd, path, line, readOnly, (file) => {
+        onClick={html ? undefined : (e) => openPathRef(e, mid, cwd, path, line, readOnly, (file) => {
           const kind = pathStat(mid, cwd ?? "", statPath)?.kind;
           if (isImagePath(file.path) && (!kind || kind === "file")) setPreview(file);
           else openPanel(file);
