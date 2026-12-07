@@ -1245,7 +1245,9 @@ permissions and questions go to its supervising conversation (the main conversat
 - **Explicit handoff without a supervised to-do** (#20059) lets the current reviewer use
   `ask_escalate {interaction_id, reason, recommend}` for one pending card. The original card goes to Needs you with
   its decision context and the same push grading as task escalation. Releasing the route retires its wake. A resumable
-  card stays with the owner after restart. Cards on a supervised task use `todo_id`.
+  card stays with the owner after restart. Cards on a supervised task use `todo_id`. A pending card's id passed as
+  `todo_id` hands over that card, held to the same checks: the reviewer's wake names it `interaction_id=…`, and a
+  refusal that said only "no open supervised task" read to the model as a card it could not hand over (#24956).
 - **Permissions without an open to-do** (#16093): An ordinary tool permission from an Agent gives the main
   conversation a turn when it is available. After a hold of up to five minutes, the next routing tick makes a still
   pending card answerable in the Agent's chat without a push, bot card or Persona Link notification. The hold ends
