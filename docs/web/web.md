@@ -413,9 +413,46 @@ TypeScript 7 native compiler (`tsgo`) was measured too: ten times faster, but 4,
 errors TypeScript 5.9 does not report, so it is not a memory fix (#24682 has every measurement).
 
 The source project grew about 72 MB a day from 2026-11-26 to 12-07 (1,727 → 2,521 MB as a program of its own), so the
-type check has about two months before it reaches 7 GB again. `vite build` is now the larger step: its
-main bundle peaked at 3,957 MB on 2026-11-26 and 4,607 MB on 12-07 (node and esbuild together), about 60–70 MB a day,
-and splitting `tsc` does not lower it. Before raising the cap again, measure the same way.
+type check has about two months before it reaches 7 GB again. Before raising the cap again, measure the same way.
+
+### Vite 8 and its chunks (#24981)
+
+The web builds with Vite 8, whose bundler is Rolldown. Under Vite 7 (Rollup) the main bundle's `vite build` had become
+the build's largest step and grew about 60–70 MB a day (3,957 MB on 2026-11-26, 4,607 MB on 12-07). On the Linux test
+machine at `4a92acf2df`, 8192 MB cap, `vite build` alone, two runs each:
+
+| | Peak RSS (node and its children) | Wall | First screen en | Idle tier |
+| --- | --- | --- | --- | --- |
+| Vite 7.3.8 | 4,157–4,158 MB | 56–59 s | 465,750 B | 46,479 B |
+| Vite 8.4.1 | 2,381–2,558 MB | 14 s | 441,850 B | 42,390 B |
+
+Left alone, Rolldown cuts the code the first screen loads into hundreds of small files where Rollup made a few dozen:
+320 files for App's group against 27. It is the same code, but small files compress worse one by one and each names
+its imports by hash, so the first screen came out about 155 KB over `FIRST_SCREEN_BUDGET`. `web/src/chunk-groups.ts`
+gives Rolldown's `output.codeSplitting` three kinds of group, all worked out from the module graph rather than from a list:
+
+- `app-first`: what App and its theme provider load at start, beyond what an entry (main, the admin page, the service
+  worker, the font loader) has already loaded;
+- one chunk per page loaded at idle (`lazyPage(…, { idle: true })`, which `startup-preload` finds while it
+  transforms) for what it loads beyond those;
+- `modules-standalone`, as `manualChunks` made it before.
+
+A group takes exactly its own modules (`includeDependenciesRecursively: false`), so an entry loads nothing more than
+before. `src/chunk-groups.test.ts` holds what goes where.
+
+**One large first-screen chunk, and the cache.** `app-first` is about 436 KB in brotli, nearly the whole first screen,
+and any change to one of its modules gives it a new name, so a returning visitor downloads it again. Under Vite 7 that
+was already nearly so: hashes cascade through the files that import a changed one. Across seven consecutive web changes
+on `main` (2026-12-07, `375a9d2456` to `afffa99c34`), a returning visitor downloaded again 410–440 KB of the 466 KB first
+screen after five of them and 220 KB after the other two. With `app-first` it is about 440 KB after each change: the
+same for most changes, about 200 KB more for the smallest.
+
+**What moved with Rolldown.** Rolldown has no `renderDynamicImport` hook, so `web/hold-lazy-imports.ts` now wraps each
+lazy import in `renderChunk`, reading what it loads from the chunk graph; it stops the build when a chunk that is not a
+single module's holds an early entry, whose strings it could not tell. The inline scripts of `index.html` are minified
+with Vite's own Oxc `minify` (no `esbuild`), and `e2e/agent-sharing-fixture.mjs` builds its legacy worker with Vite.
+`startup-preload` names its first-screen files only once the bundle is cut, so it reads Rollup's and Rolldown's output
+alike; its checks and budgets are unchanged.
 
 ## Subpaths (#2563)
 
