@@ -415,4 +415,16 @@ struct TasksKernelSessionTests {
         #expect(title(.working, .stopped) == TasksKernelFormat.phaseTitle(.working))
         #expect(title(.idle, .stopped) != idle)
     }
+
+    /// 「交给 Agent」 on the task page (#24893): an open task with no Agent working on it, the web's and the to-dos page's rule.
+    @Test func taskPageOffersHandOffOnlyOnAnOpenTaskWithNoAgentAtWork() {
+        let offers = CoreTaskDetailView.offersHandOff
+        #expect(offers(.idle, false, false))
+        #expect(offers(.needsYou, false, false))
+        #expect(!offers(.idle, false, true))
+        #expect(!offers(.working, false, true))
+        #expect(!offers(.done, false, false))
+        #expect(!offers(.cancelled, false, false))
+        #expect(!offers(.idle, true, false))
+    }
 }

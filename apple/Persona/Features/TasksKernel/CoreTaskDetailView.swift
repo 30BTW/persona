@@ -25,6 +25,8 @@ struct CoreTaskDetailView: View {
     @State private var actionError: String? = nil
     @State private var editSeed: CoreTaskEditSeed? = nil
     @State private var preparingEdit = false
+    /// 「交给 Agent」: the to-dos page's sheet (`TodoHandoffSheet`), on the to-do with the task's id (#24893).
+    @State private var showHandOff = false
 
     private var canWrite: Bool {
         session.canWriteCoreTask(at: address)
@@ -45,6 +47,10 @@ struct CoreTaskDetailView: View {
             .toolbar { toolbarContent }
             .task(id: address) {
                 await loadAll()
+                #if DEBUG
+                // `-showTodoHandoff YES`: the hand-over sheet starts open, as on the to-dos page (screenshots).
+                if UserDefaults.standard.bool(forKey: "showTodoHandoff"), detailState.value != nil { showHandOff = true }
+                #endif
             }
             .task(id: address.id.rawValue) {
                 decisions.select(address.id.rawValue)
@@ -52,6 +58,13 @@ struct CoreTaskDetailView: View {
             }
             .sheet(item: $editSeed) { seed in
                 CoreTaskEditSheet(address: address, seed: seed, session: session)
+            }
+            // Read again when it closes: the Agent it was handed to shows under Linked Agents.
+            .sheet(isPresented: $showHandOff, onDismiss: { Task { await loadAll() } }) {
+                if let row = detailState.value?.task {
+                    TodoHandoffSheet(todo: TodoItem(id: address.id.rawValue, title: row.summary.title.rawValue, notes: row.notes),
+                                     kind: .task)
+                }
             }
             .accessibleConfirmationDialog(
                 String(localized: "Delete Task [Tasks Kernel]"),
@@ -362,34 +375,86 @@ struct CoreTaskDetailView: View {
         .refreshable { await loadAll() }
     }
 
+    /// 「交给 Agent」 is offered on a task still open with no Agent working on it, the web's rule (`TaskDetailView`) and the
+    /// to-dos page's: a done or cancelled one can't be handed over (the hub refuses, #1856), and a working Agent is
+    /// already under Linked Agents. Where it shows, it is the main action and 「完成」 steps back.
+    nonisolated static func offersHandOff(phase: CoreTaskPhase, done: Bool, hasActiveAgent: Bool) -> Bool {
+        !done && phase != .done && phase != .cancelled && !hasActiveAgent
+    }
+
     @ViewBuilder
     private func quickActionsBar(_ detail: CoreTaskDetail) -> some View {
         let isDone = detail.task.doneAt != nil
-        HStack(spacing: Theme.Space.s) {
-            Button {
-                Task { await toggleDone(detail, done: !isDone) }
-            } label: {
-                Label(
-                    isDone ? String(localized: "Reopen [Tasks Kernel]") : String(localized: "Complete [Tasks Kernel]"),
-                    systemImage: isDone ? Theme.Icon.restoreShelved : Theme.Icon.done
-                )
-                .lineLimit(1)
+        let handOff = Self.offersHandOff(phase: detail.task.summary.phase, done: isDone,
+                                         hasActiveAgent: detail.task.agents.contains { $0.releasedAt == nil })
+        let completeProminent = !isDone && !handOff
+        // One row while the labels fit whole; otherwise the main action takes its own row, then each its own (long
+        // languages, large text). The labels keep their full width, so a row that would cut one off doesn't fit.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.Space.s) {
+                if handOff { handOffButton }
+                toggleDoneButton(detail, isDone: isDone, prominent: completeProminent)
+                editButton(detail)
             }
-            .themedButton(prominent: !isDone)
-            .disabled(session.coreWriteBusy)
-            .accessibilityIdentifier("tasksKernel.core.detail.toggleDone")
-
-            Button {
-                Task { await beginEdit(detail) }
-            } label: {
-                Label(String(localized: "Edit [Tasks Kernel]"), systemImage: Theme.Icon.edit)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                if handOff { handOffButton }
+                HStack(spacing: Theme.Space.s) {
+                    toggleDoneButton(detail, isDone: isDone, prominent: completeProminent)
+                    editButton(detail)
+                }
             }
-            .themedButton()
-            .disabled(session.coreWriteBusy || preparingEdit)
-            .accessibilityIdentifier("tasksKernel.core.detail.edit")
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                if handOff { handOffButton }
+                toggleDoneButton(detail, isDone: isDone, prominent: completeProminent)
+                editButton(detail)
+            }
         }
         .padding(.top, Theme.Space.xs)
+    }
+
+    /// A quick action's label: the icon beside its title, as the hand-over sheet's button draws it. In this list a
+    /// `Label`'s icon took the tint, invisible on the filled button.
+    private func actionLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            ThemedIcon(icon).accessibilityHidden(true)
+            Text(title)
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private var handOffButton: some View {
+        Button {
+            showHandOff = true
+        } label: {
+            actionLabel(String(localized: "Hand to Agent [To-do Page Button]"), icon: Theme.Icon.handToAI)
+        }
+        .themedButton(prominent: true)
+        .disabled(session.coreWriteBusy)
+        .accessibilityIdentifier("tasksKernel.core.detail.handToAgent")
+    }
+
+    private func toggleDoneButton(_ detail: CoreTaskDetail, isDone: Bool, prominent: Bool) -> some View {
+        Button {
+            Task { await toggleDone(detail, done: !isDone) }
+        } label: {
+            actionLabel(isDone ? String(localized: "Reopen [Tasks Kernel]") : String(localized: "Complete [Tasks Kernel]"),
+                        icon: isDone ? Theme.Icon.restoreShelved : Theme.Icon.done)
+        }
+        .themedButton(prominent: prominent)
+        .disabled(session.coreWriteBusy)
+        .accessibilityIdentifier("tasksKernel.core.detail.toggleDone")
+    }
+
+    private func editButton(_ detail: CoreTaskDetail) -> some View {
+        Button {
+            Task { await beginEdit(detail) }
+        } label: {
+            actionLabel(String(localized: "Edit [Tasks Kernel]"), icon: Theme.Icon.edit)
+        }
+        .themedButton()
+        .disabled(session.coreWriteBusy || preparingEdit)
+        .accessibilityIdentifier("tasksKernel.core.detail.edit")
     }
 
     @ViewBuilder

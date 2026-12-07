@@ -138652,6 +138652,29 @@
       },
       "extractionState": "manual"
     },
+    "Next, choose a computer, folder and launcher. This task and the notes below are sent together as the first message.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next, choose a computer, folder and launcher. This task and the notes below are sent together as the first message."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次にコンピューター、フォルダ、ランチャーを選びます。このタスクと下のメモは最初のメッセージとして一緒に送信されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一步选电脑、目录和启动器。这个任务和下面的说明会作为第一条消息一起发过去。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Next, your iPhone will ask whether Persona may read this data": {
       "localizations": {
         "en": {
