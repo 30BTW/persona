@@ -7775,6 +7775,8 @@ type KBMinutesItem struct {
 	// Seconds from the recording's start.
 	At    float64 `json:"at"`
 	Photo int     `json:"photo,omitempty"`
+	// The shared meeting material it cites: that material's n in the recording's artifacts.
+	Artifact int `json:"artifact,omitempty"`
 }
 
 // KBMinutesPoint: A point discussed; who only when the source names the person.
@@ -7783,7 +7785,9 @@ type KBMinutesPoint struct {
 	// Seconds from the recording's start.
 	At    float64 `json:"at"`
 	Photo int     `json:"photo,omitempty"`
-	Who   string  `json:"who,omitempty"`
+	// The shared meeting material it cites: that material's n in the recording's artifacts.
+	Artifact int    `json:"artifact,omitempty"`
+	Who      string `json:"who,omitempty"`
 }
 
 // KBMinutesAction: an action item. id is the extension's, stable across writes (at most 64 characters): a to-do the
@@ -7799,6 +7803,8 @@ type KBMinutesAction struct {
 	// Seconds from the recording's start.
 	At    float64 `json:"at"`
 	Photo int     `json:"photo,omitempty"`
+	// The shared meeting material it cites: that material's n in the recording's artifacts.
+	Artifact int `json:"artifact,omitempty"`
 	// The hub's: the to-do made of it.
 	TodoID KBTodoID `json:"todo_id,omitempty"`
 }
