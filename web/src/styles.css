@@ -1122,8 +1122,6 @@ select:not([multiple], [size], .appearance-none) {
 /* ── Opt-in Frosted Glass surface style (Settings › Advanced › Appearance, #16607, #16776, #17012) ───────── */
 :root[data-surface-style="liquid-glass"] {
   --glass-t: 0.75;
-  --glass-blur: calc(6px + var(--glass-t) * 20px);
-  --glass-sat: calc(105% + var(--glass-t) * 35%);
   --glass-main-border: rgba(15, 23, 42, 0.08);
   --glass-main-shadow: 0 2px 12px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.03);
   --glass-sidebar-shadow: 0 1px 1px rgba(255, 255, 255, calc(var(--glass-t) * 0.42));
@@ -1136,30 +1134,30 @@ select:not([multiple], [size], .appearance-none) {
 :root.dark[data-surface-style="liquid-glass"] {
   --canvas: color-mix(in srgb, var(--tone-canvas, #0b0b0c) calc(max(var(--glass-floor, 0), 1 - var(--glass-t) * 0.62) * 100%), transparent);
   --page: color-mix(in srgb, var(--tone-page, #111113) calc(100% - var(--glass-t) * 6%), transparent);
+  --glass-backdrop-base: linear-gradient(135deg, #0b1120 0%, #141c2f 55%, #0e1526 100%);
   --glass-main-border: rgba(255, 255, 255, 0.065);
   --glass-main-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
   --glass-sidebar-shadow: 0 1px 2px rgba(0, 0, 0, calc(var(--glass-t) * 0.48));
 }
-:root[data-surface-style="liquid-glass"][data-desktop-glass="1"],
-:root[data-surface-style="liquid-glass"][data-desktop-glass="1"] body {
+:root[data-surface-style="liquid-glass"][data-desktop-glass="1"] {
   background: transparent;
 }
-/* Over native NSVisualEffectView, disable Chromium CSS backdrop-filter across the document (main, split panel <aside>, portals, and arbitrary utilities) to prevent vibrancy alpha-clearing ghosting and double-compositing focus flashes (electron#39529). */
+:root[data-surface-style="liquid-glass"] body {
+  background: var(--glass-backdrop, transparent);
+}
+/* Over native NSVisualEffectView, disable Chromium backdrop utilities (including portals) to prevent vibrancy
+   alpha-clearing ghosting and double-compositing focus flashes (electron#39529). */
 :root[data-surface-style="liquid-glass"][data-desktop-glass="1"] [class*="backdrop-"] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-:root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) body {
-  background:
-    radial-gradient(circle at 16% 18%, rgba(56, 189, 248, 0.24), transparent 45%),
-    radial-gradient(circle at 86% 14%, rgba(167, 139, 250, 0.20), transparent 46%),
-    linear-gradient(135deg, #e5eaf4 0%, #edf1f8 55%, #e2e8f4 100%);
-}
-:root.dark[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) body {
-  background:
-    radial-gradient(circle at 16% 18%, rgba(56, 189, 248, 0.22), transparent 45%),
-    radial-gradient(circle at 86% 14%, rgba(167, 139, 250, 0.20), transparent 46%),
-    linear-gradient(135deg, #0b1120 0%, #141c2f 55%, #0e1526 100%);
+/* Browser and PWA panes tint this softly graded, static backdrop via --canvas and --page. Full-pane filters would
+   resample it while the app animates (#24677). */
+:root[data-surface-style="liquid-glass"]:where(:not([data-desktop-glass="1"])) {
+  --glass-backdrop:
+    radial-gradient(circle at 16% 18%, rgba(56, 189, 248, 0.23), transparent 50%),
+    radial-gradient(circle at 86% 14%, rgba(167, 139, 250, 0.20), transparent 52%),
+    var(--glass-backdrop-base, linear-gradient(135deg, #e5eaf4 0%, #edf1f8 55%, #e2e8f4 100%));
 }
 :root[data-surface-style="liquid-glass"] [data-app-shell] :is([data-sidebar-root], [data-sidebar-rail], [data-sidebar-sticky]) {
   background: transparent;
@@ -1236,14 +1234,17 @@ select:not([multiple], [size], .appearance-none) {
 :root[data-surface-style="liquid-glass"] .sidebar-group-heading[data-edge]::after {
   display: none;
 }
-:root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell] {
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-}
-:root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell] > main,
-:root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell] > aside {
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+@media (prefers-reduced-transparency: no-preference) {
+  /* Keep the shell and pane stacking order for drawers and portals. The fixed image composer must escape it. */
+  :root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"], [data-composer-stage="1"]) :is([data-app-shell], [data-app-shell] > :is(main, aside)) {
+    isolation: isolate;
+  }
+  @media (width < 64rem) {
+    /* Show the tint on the single-column chat. The drawer still has the denser page backing. */
+    :root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell] {
+      background: color-mix(in srgb, var(--page) 65%, var(--canvas));
+    }
+  }
 }
 :root[data-surface-style="liquid-glass"] [data-app-shell] > main,
 :root[data-surface-style="liquid-glass"] [data-app-shell] > aside {
@@ -1267,8 +1268,8 @@ select:not([multiple], [size], .appearance-none) {
   -webkit-clip-path: none !important;
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-surface-style="liquid-glass"]:not(.dark),
-  :root[data-surface-style="liquid-glass"]:not(.dark)[data-desktop-glass="1"] {
+  :root[data-surface-style="liquid-glass"] { --glass-backdrop: var(--page); }
+  :root[data-surface-style="liquid-glass"]:not(.dark) {
     background: var(--tone-canvas, #f1f1f4);
     --canvas: var(--tone-canvas, #f1f1f4);
     --page: var(--tone-page, #f7f7f9);
@@ -1276,29 +1277,13 @@ select:not([multiple], [size], .appearance-none) {
     --glass-main-shadow: none;
     --glass-sidebar-shadow: none;
   }
-  :root.dark[data-surface-style="liquid-glass"],
-  :root.dark[data-surface-style="liquid-glass"][data-desktop-glass="1"] {
+  :root.dark[data-surface-style="liquid-glass"] {
     background: var(--tone-canvas, #0b0b0c);
     --canvas: var(--tone-canvas, #0b0b0c);
     --page: var(--tone-page, #111113);
     --glass-main-border: var(--line);
     --glass-main-shadow: none;
     --glass-sidebar-shadow: none;
-  }
-  :root[data-surface-style="liquid-glass"] body,
-  :root[data-surface-style="liquid-glass"][data-desktop-glass="1"] body,
-  :root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) body,
-  :root.dark[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) body {
-    background: var(--page);
-  }
-  :root[data-surface-style="liquid-glass"] [data-app-shell],
-  :root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell],
-  :root[data-surface-style="liquid-glass"] [data-app-shell] > main,
-  :root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell] > main,
-  :root[data-surface-style="liquid-glass"] [data-app-shell] > aside,
-  :root[data-surface-style="liquid-glass"]:not([data-desktop-glass="1"]) [data-app-shell] > aside {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
   :root[data-surface-style="liquid-glass"] [data-app-shell]:is([data-mac-bay="rail"], [data-mac-bay="hidden"], [data-sidebar-animating="1"][data-mac-chrome="windowed"]) > main,
   :root.dark[data-surface-style="liquid-glass"] [data-app-shell]:is([data-mac-bay="rail"], [data-mac-bay="hidden"], [data-sidebar-animating="1"][data-mac-chrome="windowed"]) > main {

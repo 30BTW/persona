@@ -554,7 +554,7 @@ function renderShellWithOverlays() {
   });
 }
 
-describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (#17761, #17793)", () => {
+describe("compiled CSS Frosted Glass rules (#17761, #17793, #24677)", () => {
   it("disables backdrop-filter and -webkit-backdrop-filter across <main>, <aside>, portals, and arbitrary utilities when data-desktop-glass=1", () => {
     Object.assign(window, {
       personaDesktop: { platform: "darwin", setSurfaceStyle: vi.fn(), setThemeSource: vi.fn() },
@@ -590,7 +590,7 @@ describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (
     }
   });
 
-  it("preserves Web-only Frosted Glass blur on [data-app-shell], > main, > aside, and overlays when data-desktop-glass is unset", () => {
+  it("draws Web Frosted Glass with a gradient and unfiltered shell surfaces, keeping local overlay blur", () => {
     renderShellWithOverlays();
     act(() => setSurfaceStyle("liquid-glass"));
 
@@ -601,11 +601,14 @@ describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (
     const main = host.querySelector("[data-app-shell] > main")!;
     const aside = host.querySelector("[data-app-shell] > aside[data-side-panel]")!;
 
+    expect(resolvePropCascade(document.documentElement, "--glass-backdrop", cssRules)).toContain("radial-gradient(");
+    expect(resolvePropCascade(document.body, "background", cssRules)).toBe("var(--glass-backdrop,transparent)");
+    const normalTransparency = ["(prefers-reduced-transparency: no-preference)"];
     for (const container of [shell, main, aside]) {
-      const resolved = resolveBackdropCascade(container, cssRules);
-      expect(resolved.backdropFilter).toContain("blur(var(--glass-blur))");
-      expect(resolved.backdropFilter).toContain("saturate(var(--glass-sat))");
-      expect(resolved.webkitBackdropFilter).toContain("blur(var(--glass-blur))");
+      const resolved = resolveBackdropCascade(container, cssRules, normalTransparency);
+      expect(resolved.backdropFilter).toBeNull();
+      expect(resolved.webkitBackdropFilter).toBeNull();
+      expect(resolvePropCascade(container, "isolation", cssRules, normalTransparency)).toBe("isolate");
     }
 
     for (const node of document.querySelectorAll('[class*="backdrop-"]')) {
@@ -639,7 +642,7 @@ describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (
     }
   });
 
-  it("clears shell filter, backdrop-filter, and clip-path across Web and Desktop Frosted Glass when data-composer-stage=1", () => {
+  it("clears shell effects and lets the fixed composer escape the pane stacking contexts", () => {
     renderShellWithOverlays();
     act(() => setSurfaceStyle("liquid-glass"));
     document.documentElement.classList.add("dark");
@@ -651,7 +654,8 @@ describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (
     shell.dataset.macBay = "rail";
 
     expect(resolvePropCascade(main, "filter", cssRules)).toContain("drop-shadow");
-    expect(resolvePropCascade(aside, "backdrop-filter", cssRules)).toContain("blur(var(--glass-blur))");
+    const normalTransparency = ["(prefers-reduced-transparency: no-preference)"];
+    expect(resolvePropCascade(aside, "isolation", cssRules, normalTransparency)).toBe("isolate");
 
     document.documentElement.dataset.composerStage = "1";
     for (const target of [shell, main, aside]) {
@@ -659,6 +663,7 @@ describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (
       expect(resolvePropCascade(target, "backdrop-filter", cssRules)).toBe("none");
       expect(resolvePropCascade(target, "-webkit-backdrop-filter", cssRules)).toBe("none");
       expect(resolvePropCascade(target, "clip-path", cssRules)).toBe("none");
+      expect(resolvePropCascade(target, "isolation", cssRules, normalTransparency)).toBeNull();
     }
 
     document.documentElement.dataset.desktopGlass = "1";
@@ -683,37 +688,37 @@ describe("compiled CSS backdrop-filter suppression & macOS Frosted Glass rules (
     const reduced = ["(prefers-reduced-transparency: reduce)"];
 
     expect(resolvePropCascade(document.documentElement, "background", cssRules, reduced)).toBe("var(--tone-canvas,#f1f1f4)");
-    expect(resolvePropCascade(document.body, "background", cssRules, reduced)).toBe("var(--page)");
+    expect(resolvePropCascade(document.documentElement, "--glass-backdrop", cssRules, reduced)).toBe("var(--page)");
     expect(resolvePropCascade(main, "filter", cssRules, reduced)).toBe("none");
 
     document.documentElement.classList.add("dark");
     expect(resolvePropCascade(document.documentElement, "background", cssRules, reduced)).toBe("var(--tone-canvas,#0b0b0c)");
-    expect(resolvePropCascade(document.body, "background", cssRules, reduced)).toBe("var(--page)");
+    expect(resolvePropCascade(document.documentElement, "--glass-backdrop", cssRules, reduced)).toBe("var(--page)");
     expect(resolvePropCascade(main, "filter", cssRules, reduced)).toBe("none");
 
-    // Web-only Frosted Glass (data-desktop-glass unset) must also clear blur, gradient bg, and filter under reduced transparency.
+    // Reduced transparency uses the same opaque tokens for Web Frosted Glass.
     delete (window as { personaDesktop?: unknown }).personaDesktop;
     document.documentElement.classList.remove("dark");
     act(() => applyLook());
     expect(document.documentElement.dataset.desktopGlass).toBeUndefined();
 
     expect(resolvePropCascade(document.documentElement, "background", cssRules, reduced)).toBe("var(--tone-canvas,#f1f1f4)");
-    expect(resolvePropCascade(document.body, "background", cssRules, reduced)).toBe("var(--page)");
+    expect(resolvePropCascade(document.documentElement, "--glass-backdrop", cssRules, reduced)).toBe("var(--page)");
     expect(resolvePropCascade(main, "filter", cssRules, reduced)).toBe("none");
     for (const container of [shell, main, aside]) {
       const resolved = resolveBackdropCascade(container, cssRules, reduced);
-      expect(resolved.backdropFilter).toBe("none");
-      expect(resolved.webkitBackdropFilter).toBe("none");
+      expect(resolved.backdropFilter).toBeNull();
+      expect(resolved.webkitBackdropFilter).toBeNull();
     }
 
     document.documentElement.classList.add("dark");
     expect(resolvePropCascade(document.documentElement, "background", cssRules, reduced)).toBe("var(--tone-canvas,#0b0b0c)");
-    expect(resolvePropCascade(document.body, "background", cssRules, reduced)).toBe("var(--page)");
+    expect(resolvePropCascade(document.documentElement, "--glass-backdrop", cssRules, reduced)).toBe("var(--page)");
     expect(resolvePropCascade(main, "filter", cssRules, reduced)).toBe("none");
     for (const container of [shell, main, aside]) {
       const resolved = resolveBackdropCascade(container, cssRules, reduced);
-      expect(resolved.backdropFilter).toBe("none");
-      expect(resolved.webkitBackdropFilter).toBe("none");
+      expect(resolved.backdropFilter).toBeNull();
+      expect(resolved.webkitBackdropFilter).toBeNull();
     }
   });
 

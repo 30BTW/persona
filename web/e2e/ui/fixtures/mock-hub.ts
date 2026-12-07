@@ -284,7 +284,6 @@ export async function openSplitPanelAgent(page: Page): Promise<void> {
   await agentRow.waitFor({ state: "visible" });
   await agentRow.click();
   await page.locator("aside[data-side-panel] header").waitFor({ state: "visible" });
-  await page.locator("aside[data-side-panel] textarea").waitFor({ state: "visible" });
 }
 
 export { expect };
