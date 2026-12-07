@@ -902,9 +902,11 @@ let fullInbox = false;
 let lastList: { etag: string; cursor: string; items: InboxItem[]; triage: InboxTriage | null; storedSources: InboxStoredSources | null } | null = null;
 /** What a reload sends before it has a validator: a tag no list has, which asks the hub for its own. */
 const NO_LIST_TAG = 'W/"i1-"';
-/** Until when reloads ask without `since`: an answer had no cursor (an older hub or manager, or one that failed), so the
- * validator does the work, and deltas are tried again ten minutes later. */
-let deltasOff = 0;
+/** Without a cursor, use the validator between probes. Retry soon after a transient manager failure and back off
+ * when the hub or a manager still cannot supply a cursor. Probes only happen on a reload. */
+const DELTA_RETRY_MIN_MS = 5_000;
+const DELTA_RETRY_MAX_MS = 60_000;
+let deltaRetry: { at: number; delay: number } | undefined;
 
 function start() {
   if (stopWatching) return;
@@ -933,7 +935,7 @@ export function needFullInbox() {
   if (fullInbox) return;
   fullInbox = true;
   lastList = null;
-  deltasOff = 0;
+  deltaRetry = undefined;
   set({ fullPending: true });
   if (deferredRead) deferredRead.launch();
   else if (stopWatching) void reloadInbox();
@@ -974,7 +976,7 @@ export function reloadInbox(): Promise<void> {
           const held = lastList;
           const observed = state.uncertainReplies;
           // "0" until a list is held: one no list has, so the hub answers the whole list and its cursor
-          const since = Date.now() < deltasOff ? "" : held?.cursor || "0";
+          const since = deltaRetry && Date.now() < deltaRetry.at ? "" : held?.cursor || "0";
           // If-None-Match too: a hub that knows no `since` still answers a list it has with a 304
           const r = await api<{ items?: InboxItem[]; triage?: InboxTriage; stored_sources?: InboxStoredSources | null; cursor?: string; delta?: boolean; removed?: { id: string; manager?: string }[] }>(`/inbox?sources=all${full ? "" : "&folded=omit"}${since && `&since=${enc(since)}`}`, {
             headers: { "If-None-Match": held?.etag || NO_LIST_TAG },
@@ -988,10 +990,15 @@ export function reloadInbox(): Promise<void> {
           let list = held;
           if (status !== 304) {
             const cursor = r.cursor ?? "";
-            if (since && !cursor) deltasOff = Date.now() + 600_000;
             // a delta answers only the cursor sent, so the list it changes is the one held
             list = { etag, cursor, items: r.delta && held ? applyInboxDelta(held.items, r.items ?? [], r.removed ?? []) : r.items ?? [], triage: r.triage ?? null, storedSources: r.stored_sources ?? null };
             lastList = etag || cursor ? list : null;
+          }
+          if (list?.cursor) {
+            deltaRetry = undefined;
+          } else if (since) {
+            const delay = deltaRetry ? Math.min(deltaRetry.delay * 2, DELTA_RETRY_MAX_MS) : DELTA_RETRY_MIN_MS;
+            deltaRetry = { at: Date.now() + delay, delay };
           }
           if (list) set({ items: keepSameItems(state.items, withPending(list.items, seq)), triage: list.triage, storedSources: list.storedSources, loaded: true, fullPending: false, error: "",
             uncertainReplies: replyHintsAfterRead(status === 304 ? [] : r.items ?? [], observed) });
@@ -1692,7 +1699,7 @@ export function resetInboxForTests() {
   inFlight = null;
   again = false;
   lastList = null;
-  deltasOff = 0;
+  deltaRetry = undefined;
   pendingDone.clear();
   listsOut.clear();
   listSeq = 0;

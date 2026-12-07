@@ -354,7 +354,7 @@ describe("inbox deltas (#9175)", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("asks for the whole list with since=0, then only what changed since its cursor", async () => {
@@ -607,25 +607,60 @@ describe("inbox deltas (#9175)", () => {
     expect(await marked).toBe(true);
   });
 
-  it("without a cursor asks with the validator, and tries deltas again ten minutes later", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-16T10:00:00Z"));
-    // a hub or manager without deltas: the whole list, its tag, no cursor
-    fetcher.mockResolvedValueOnce(ok({ items: [a, b] }, 'W/"i1-aa"'));
+  it("recovers deltas after an incomplete reconnect response", async () => {
+    const start = Date.parse("2026-11-16T10:00:00Z");
+    // Keep the response timestamp fixed while waitFor polls for the read to settle.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    fetcher.mockResolvedValueOnce(ok({ items: [a, b], cursor: "m1.before" }));
+    needFullInbox();
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockResolvedValueOnce(ok({ items: [a] }));
+    hub.listeners.get("hello")?.forEach((listen) => listen({}));
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(asked(1).since).toBe("m1.before");
+    expect(getInbox().items).toEqual([a]);
+
+    clock.mockReturnValue(start + 4_000);
+    fetcher.mockResolvedValueOnce(ok({ items: [a, b] }, 'W/"i1-ready"'));
+    await reloadInbox();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(asked(2).since).toBeNull();
+
+    clock.mockReturnValue(start + 5_000);
+    fetcher.mockResolvedValueOnce(ok({ items: [a, b], cursor: "m1.after" }));
+    hub.listeners.get("inbox")?.forEach((listen) => listen({}));
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(asked(3)).toMatchObject({ folded: null, since: "0", tag: 'W/"i1-ready"' });
+
+    fetcher.mockResolvedValueOnce(ok({ items: [c], removed: [{ id: a.id, manager: a.manager }], cursor: "m1.next", delta: true }));
+    await reloadInbox();
+    expect(asked(4).since).toBe("m1.after");
+    expect(getInbox().items).toEqual([b, c]);
+  });
+
+  it("backs off cursor probes while a legacy hub answers with a validator", async () => {
+    let now = Date.parse("2026-11-16T10:00:00Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const tag = 'W/"i1-aa"';
+    fetcher.mockResolvedValueOnce(ok({ items: [a, b] }, tag)).mockResolvedValue(notModified);
     await reloadInbox();
     expect(asked(0).since).toBe("0");
-    fetcher.mockResolvedValueOnce(notModified);
-    await reloadInbox();
-    expect(asked(1)).toEqual({ path: "/api/v1/inbox", folded: "omit", since: null, tag: 'W/"i1-aa"' });
-    expect(ids(getInbox().items)).toEqual([a.id, b.id]);
-    vi.setSystemTime(new Date("2026-11-16T10:10:01Z"));
-    fetcher.mockResolvedValueOnce(ok({ items: [b], cursor: "m1.one" }));
-    await reloadInbox();
-    expect(asked(2)).toEqual({ path: "/api/v1/inbox", folded: "omit", since: "0", tag: 'W/"i1-aa"' });
-    expect(ids(getInbox().items)).toEqual([b.id]);
-    fetcher.mockResolvedValueOnce(ok({ items: [], removed: [], cursor: "m1.one", delta: true }));
-    await reloadInbox();
-    expect(asked(3).since).toBe("m1.one");
+
+    for (const delay of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]) {
+      clock.mockReturnValue(now + delay - 1);
+      await reloadInbox();
+      expect(asked(fetcher.mock.calls.length - 1)).toMatchObject({ since: null, tag });
+
+      now += delay;
+      clock.mockReturnValue(now);
+      await reloadInbox();
+      expect(asked(fetcher.mock.calls.length - 1)).toMatchObject({ since: "0", tag });
+    }
+    expect(getInbox().items).toEqual([a, b]);
   });
 
   it("keeps the cursor and the list it names over a refresh", async () => {
