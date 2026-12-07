@@ -58,6 +58,9 @@ func init() {
 		NewSyncService: func(h botport.SyncHost) botport.SyncService {
 			return larksync.NewService(h)
 		},
+		NewMeetingService: func(botport.MeetingHost) botport.MeetingService {
+			return botport.NopMeetingService()
+		},
 	})
 	larkhost.Provide(lark.Module{}.Info().ID, func(h larkhost.Host) larkhost.Layer { return lark.New(h) })
 	cliport.Provide(lark.Module{}.Info().ID, cliport.Provider{
