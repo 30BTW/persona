@@ -14,15 +14,22 @@ nonisolated struct IntegrationsHubScope: Equatable, Sendable {
     var usesExtensionRoutes: Bool
     var isDemo: Bool
 
-    /// Normalizes a hub base URL before `/api/v1`, stripping any query, fragment or trailing `/api/v1` segment.
+    /// Canonical hub base for building Integration API requests.
     static func normalizedBaseURL(from url: URL) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        let scheme = components.scheme?.lowercased()
+        components.scheme = scheme
+        components.host = components.host?.lowercased()
+        if (scheme == "https" && components.port == 443) || (scheme == "http" && components.port == 80) {
+            components.port = nil
+        }
         components.query = nil
         components.fragment = nil
         var path = components.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
         if path.hasSuffix("/api/v1") {
             path.removeLast("/api/v1".count)
+            while path.hasSuffix("/") { path.removeLast() }
         }
         components.percentEncodedPath = path
         return components.url ?? url
@@ -30,20 +37,29 @@ nonisolated struct IntegrationsHubScope: Equatable, Sendable {
 
     @MainActor static func current(from model: AppModel) -> IntegrationsHubScope? {
         guard let hub = model.hub else { return nil }
-        let api = hub.api
-        let routed = HubTransport.resolve(api.config.url, hub: api.config.url)
+        // The resolved address and tunnel map are not observable. Recheck when the socket changes state.
+        _ = hub.live.state
+        return snapshot(of: hub.api)
+    }
+
+    static func snapshot(of api: APIClient) -> IntegrationsHubScope {
         return IntegrationsHubScope(
-            group: hub.group,
+            group: api.group,
             config: api.config,
-            routedBaseURL: normalizedBaseURL(from: routed),
+            routedBaseURL: routedBaseURL(for: api.config),
             usesExtensionRoutes: api.extensionsAPI,
-            isDemo: hub.isDemo
+            isDemo: api.config.isDemo
         )
+    }
+
+    static func routedBaseURL(for config: ServerConfig) -> URL {
+        // HubTransport looks up routes by the original configured address.
+        normalizedBaseURL(from: HubTransport.resolve(config.url, hub: config.url))
     }
 }
 
 /// Keeps redirects disabled so device credentials and manager headers are never forwarded to another host,
-/// and so `IntegrationsClient`'s exact-URL check holds (`docs/apple/integrations.md`).
+/// and the response always comes from the requested route (`docs/apple/integrations.md`).
 nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let shared = IntegrationsNoRedirectDelegate()
 
@@ -53,7 +69,7 @@ nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTask
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
-        return URLSession(configuration: configuration, delegate: shared, delegateQueue: nil)
+        return URLSession(configuration: configuration)
     }()
 
     func urlSession(
@@ -73,7 +89,8 @@ nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTask
 
 /// Builds the authenticated, no-redirect transport handed to `IntegrationsClient`.
 nonisolated enum IntegrationsTransport {
-    typealias RawSessionSend = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    typealias ActiveConfig = @Sendable () async throws -> ServerConfig
+    typealias RawSessionSend = @Sendable (URLRequest, URLSession) async throws -> (Data, URLResponse)
 
     static func prepare(
         _ request: URLRequest,
@@ -100,19 +117,27 @@ nonisolated enum IntegrationsTransport {
     /// and no-redirect session, or delegates to an in-process `APIClient.Transport` for tests and demo mode.
     static func make(
         scope: IntegrationsHubScope,
+        activeConfig: ActiveConfig? = nil,
         locale: @escaping @Sendable () -> String = { LanguageStore.shared.launched },
         localTransport: APIClient.Transport? = nil,
         clientMetadata: RequestClientMetadata = .current,
-        send: @escaping RawSessionSend = { request in
-            try await IntegrationsNoRedirectDelegate.session.data(for: request)
+        send: @escaping RawSessionSend = { request, session in
+            try await session.data(for: request, delegate: IntegrationsNoRedirectDelegate.shared)
         }
     ) -> IntegrationsClient.Transport {
         { request in
+            // A Store stays bound to its hub and route. Its replacement builds requests for the new endpoint.
+            if let activeConfig, try await activeConfig() != scope.config { throw CancellationError() }
+            try Task.checkCancellation()
+            guard IntegrationsHubScope.routedBaseURL(for: scope.config) == scope.routedBaseURL else {
+                throw CancellationError()
+            }
             let prepared = prepare(request, config: scope.config, locale: locale(), clientMetadata: clientMetadata)
             if let local = localTransport ?? (scope.isDemo ? APIClient.local : nil) {
                 return try await adaptLocal(prepared, transport: local)
             }
-            let (data, response) = try await send(prepared)
+            let session = scope.config.session(for: prepared, otherwise: IntegrationsNoRedirectDelegate.session)
+            let (data, response) = try await send(prepared, session)
             guard let http = response as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
             }
@@ -227,7 +252,8 @@ final class IntegrationsHost {
     func sync(
         scope newScope: IntegrationsHubScope?,
         manager: IntegrationManagerID,
-        localTransport: APIClient.Transport? = nil
+        localTransport: APIClient.Transport? = nil,
+        activeConfig: IntegrationsTransport.ActiveConfig? = nil
     ) async -> IntegrationsStore? {
         guard let newScope else {
             scope = nil
@@ -242,7 +268,7 @@ final class IntegrationsHost {
             if let factory {
                 built = factory(newScope)
             } else {
-                let transport = IntegrationsTransport.make(scope: newScope, localTransport: localTransport)
+                let transport = IntegrationsTransport.make(scope: newScope, activeConfig: activeConfig, localTransport: localTransport)
                 let client = IntegrationsClient(
                     baseURL: newScope.routedBaseURL,
                     usesExtensionRoutes: newScope.usesExtensionRoutes,
@@ -260,9 +286,25 @@ final class IntegrationsHost {
 
     /// Convenience entrypoint for SwiftUI `.task(id:)` using the live `AppModel`.
     func sync(model: AppModel) async {
-        let newScope = IntegrationsHubScope.current(from: model)
+        guard let hub = model.hub else {
+            await sync(scope: nil, manager: Self.selectedManagerID(in: model))
+            return
+        }
+        let activeConfig: IntegrationsTransport.ActiveConfig = { @MainActor [weak model, group = hub.group] in
+            guard let model, let hub = model.hub, hub.group == group else { throw CancellationError() }
+            // Wait for the same address selection used by APIClient, without waiting for the socket hello.
+            _ = try await hub.live.waitForRoute()
+            try Task.checkCancellation()
+            guard model.hub === hub else { throw CancellationError() }
+            return hub.config
+        }
+        // If the attempt was superseded, the transport waits for its replacement before sending.
+        _ = try? await activeConfig()
+        guard !Task.isCancelled, model.hub === hub else { return }
+        let api = hub.api
+        let newScope = IntegrationsHubScope.snapshot(of: api)
         let manager = Self.selectedManagerID(in: model)
-        await sync(scope: newScope, manager: manager, localTransport: model.api?.transport)
+        await sync(scope: newScope, manager: manager, localTransport: api.transport, activeConfig: activeConfig)
     }
 }
 #endif

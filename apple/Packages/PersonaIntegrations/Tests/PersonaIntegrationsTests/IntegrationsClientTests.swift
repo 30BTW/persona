@@ -3,6 +3,59 @@ import PersonaIntegrations
 import Testing
 
 struct IntegrationsClientTests {
+    @Test(arguments: [
+        ("https://Mixed-Case-Hub.local", "https://mixed-case-hub.local"),
+        ("HTTPS://example.com", "https://example.com"),
+        ("https://example.com", "HtTpS://example.com"),
+        ("https://example.com:443", "https://example.com"),
+        ("http://example.com:80", "http://example.com"),
+        ("https://example.com", "https://example.com:443"),
+    ])
+    func equivalentResponseURLsAllowCatalogLoading(_ base: String, _ responseBase: String) async throws {
+        let baseURL = try #require(URL(string: base))
+        let hub = ScriptedHub([
+            .init("GET", "/api/v1/managers", nil, body: Fixtures.roster),
+            .init("GET", "/api/v1/assistant/integrations", "assistant", body: Fixtures.catalog),
+        ])
+        let client = IntegrationsClient(baseURL: baseURL, usesExtensionRoutes: true) { request in
+            let (data, original) = try await hub.respond(request)
+            let path = try #require(original.url?.path)
+            let url = try #require(URL(string: responseBase + path))
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (data, response)
+        }
+
+        guard case .projection(let catalog) = try await client.catalog(for: IntegrationManagerID("assistant")) else {
+            Issue.record("Expected the authoritative catalog")
+            return
+        }
+        #expect(catalog.counts.all == 1)
+        await hub.assertConsumed()
+    }
+
+    @Test(arguments: [
+        "https://example.com:8444/api/v1/extensions/shared/-/?entry_lists=1",
+        "https://other.example.com:8443/api/v1/extensions/shared/-/?entry_lists=1",
+        "https://example.com:8443/api/v1/extensions/other/-/?entry_lists=1",
+        "https://example.com:8443/api/v1/extensions/sh%61red/-/?entry_lists=1",
+        "https://example.com:8443/api/v1/extensions/shared/-?entry_lists=1",
+        "https://example.com:8443/api/v1/extensions/shared/-/?entry_lists=2",
+        "https://example.com:8443/api/v1/extensions/shared/-/?entry_lists=%31",
+        "http://example.com:8443/api/v1/extensions/shared/-/?entry_lists=1",
+    ])
+    func rejectsDifferentResponseURLAsInvalidResponse(_ target: String) async throws {
+        let base = try #require(URL(string: "https://example.com:8443"))
+        let responseURL = try #require(URL(string: target))
+        let client = IntegrationsClient(baseURL: base, usesExtensionRoutes: true) { request in
+            let url = try #require(request.url)
+            #expect(url.absoluteString == "https://example.com:8443/api/v1/extensions/shared/-/?entry_lists=1")
+            let response = try #require(HTTPURLResponse(url: responseURL, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"id":"shared","manager":"assistant"}"#.utf8), response)
+        }
+
+        await #expect(throws: IntegrationFailure.invalidResponse) { try await client.settings(for: Fixtures.ref(.extension)) }
+    }
+
     @Test func readsProjectionCountsAndResolvesScopedAlias() async throws {
         let manager = IntegrationManagerID("assistant")
         let alias = Fixtures.ref(.connector, id: "team/calendar #1")
@@ -63,6 +116,18 @@ struct IntegrationsClientTests {
         for _ in 0..<3 {
             await #expect(throws: IntegrationFailure.scopeMismatch) { try await client.detail(for: alias) }
         }
+        await hub.assertConsumed()
+    }
+
+    @Test(arguments: [
+        (#"{"id":"shared","manager":"m-work"}"#, IntegrationFailure.scopeMismatch),
+        (#"{"id":"other","manager":"assistant"}"#, .scopeMismatch),
+        (#"{"id":"shared","manager":3}"#, .invalidResponse),
+        (#"{"manager":"assistant"}"#, .invalidResponse),
+    ])
+    func distinguishesSettingsOwnershipMismatchesFromMalformedResponses(_ body: String, _ failure: IntegrationFailure) async {
+        let hub = ScriptedHub([.init("GET", "/api/v1/extensions/shared/-/?entry_lists=1", "assistant", body: body)])
+        await #expect(throws: failure) { try await hub.client.settings(for: Fixtures.ref(.extension)) }
         await hub.assertConsumed()
     }
 

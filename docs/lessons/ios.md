@@ -573,6 +573,14 @@ starting address, so the next read was whole too. On a phone that was two ~665 K
 deltas. Resolve the route first (`try await api.requestRoute?()`, applied to a copy with `requestRoute` cleared) and take
 every address-keyed identity from that config. A `FakeHub` client whose `requestRoute` returns another URL reproduces it.
 
+## URLSession can normalize the response URL (#25448)
+
+Integrations rejected a successful roster read when the response used lowercase hostname characters or omitted an
+explicit default port. Compare scheme and host case-insensitively, resolve default ports, and keep the encoded path
+and query exact. A Settings client bound to one route waits for address selection and rejects requests prepared for
+an outdated address or tunnel before sending them. Choose the TLS session through `ServerConfig` and block redirects
+with the request's task delegate, including on pinned sessions.
+
 ## Example-domain labels must be generic too (#3593)
 
 An `example.com` suffix does not make its hostname label anonymous: `scripts/privacy_check.py` still blocks a label that matches a private machine value. Use neutral fixture labels; never exempt it.

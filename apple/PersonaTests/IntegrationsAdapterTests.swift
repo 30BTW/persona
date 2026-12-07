@@ -9,12 +9,15 @@ struct IntegrationsAdapterTests {
     private static let hubURL = URL(string: "https://hub.example.com/persona")!
     private static let tunnelURL = URL(string: "http://127.0.0.1:41880/persona")!
 
-    @Test func normalizedBaseURLStripsAPIV1AndQuery() throws {
-        let withSuffix = try #require(URL(string: "https://hub.example.com/base/api/v1/?foo=bar#frag"))
-        #expect(IntegrationsHubScope.normalizedBaseURL(from: withSuffix).absoluteString == "https://hub.example.com/base")
-
-        let rootWithSlash = try #require(URL(string: "https://hub.example.com/"))
-        #expect(IntegrationsHubScope.normalizedBaseURL(from: rootWithSlash).absoluteString == "https://hub.example.com")
+    @Test(arguments: [
+        ("HtTpS://Mixed-Case-Hub.local:443/base//api/v1///?foo=bar#frag", "https://mixed-case-hub.local/base"),
+        ("HTTP://Hub.Example.com:80/", "http://hub.example.com"),
+        ("https://Hub.Example.com:8443/base%2Fchild/api/v1", "https://hub.example.com:8443/base%2Fchild"),
+        ("https://Hub.Example.com:80/base", "https://hub.example.com:80/base"),
+    ])
+    func normalizesHubBaseURL(_ address: String, _ expected: String) throws {
+        let url = try #require(URL(string: address))
+        #expect(IntegrationsHubScope.normalizedBaseURL(from: url).absoluteString == expected)
     }
 
     @Test func transportPreparePreservesManagerHeaderAndScopesCloudflareAccessToHubOrigin() throws {
@@ -42,13 +45,15 @@ struct IntegrationsAdapterTests {
         #expect(preparedTunneled.value(forHTTPHeaderField: CloudflareAccess.secretHeader) == nil)
     }
 
-    @Test func noRedirectDelegateRefusesHTTPRedirects() async throws {
+    @Test(arguments: ["https://hub.example.com/other", "https://other.example.com/"])
+    func noRedirectDelegateRefusesHTTPRedirects(_ target: String) async throws {
         let delegate = IntegrationsNoRedirectDelegate.shared
+        let targetURL = try #require(URL(string: target))
         let response = try #require(HTTPURLResponse(
             url: Self.hubURL,
             statusCode: 302,
             httpVersion: "HTTP/1.1",
-            headerFields: ["Location": "https://other.example.com/"]
+            headerFields: ["Location": target]
         ))
         let task = URLSession.shared.dataTask(with: Self.hubURL)
         let redirected: URLRequest? = await withCheckedContinuation { continuation in
@@ -56,12 +61,71 @@ struct IntegrationsAdapterTests {
                 URLSession.shared,
                 task: task,
                 willPerformHTTPRedirection: response,
-                newRequest: URLRequest(url: URL(string: "https://other.example.com/")!)
+                newRequest: URLRequest(url: targetURL)
             ) { next in
                 continuation.resume(returning: next)
             }
         }
         #expect(redirected == nil)
+    }
+
+    @Test func requestsUseActiveAddressAndTunnelWithTheMatchingSession() async throws {
+        let pin = try #require(HubTLSPin(String(repeating: "A", count: 43)))
+        let access = try #require(HubAccess(clientID: "cf-id", clientSecret: "cf-secret"))
+        let paired = ServerConfig(url: Self.hubURL, token: "paired")
+        let activeURL = try #require(URL(string: "HTTPS://Active.Example.com:443/persona/api/v1/"))
+        let active = ServerConfig(url: activeURL, token: "active", access: access, spkiPin: pin)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "integrations-route-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.registry = HubRegistry(hubs: [PairedHub(config: paired)])
+        model.buildLinks()
+        let hub = try #require(model.hub)
+        let activeConfig: IntegrationsTransport.ActiveConfig = { @MainActor in hub.config }
+        defer { HubTransport.route(activeURL, via: nil) }
+
+        func client(
+            _ scope: IntegrationsHubScope, expectedURL: String, token: String, session: URLSession, accessID: String?
+        ) -> IntegrationsClient {
+            let send: IntegrationsTransport.RawSessionSend = { request, selectedSession in
+                let url = try #require(request.url)
+                #expect(url.absoluteString == expectedURL)
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)")
+                #expect(request.value(forHTTPHeaderField: CloudflareAccess.idHeader) == accessID)
+                #expect(selectedSession === session)
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (Data(#"{"default":"assistant","managers":[]}"#.utf8), response)
+            }
+            let transport = IntegrationsTransport.make(scope: scope, activeConfig: activeConfig, locale: { "en" }, send: send)
+            return IntegrationsClient(baseURL: scope.routedBaseURL, usesExtensionRoutes: scope.usesExtensionRoutes, transport: transport)
+        }
+
+        let initial = try #require(IntegrationsHubScope.current(from: model))
+        let initialClient = client(initial, expectedURL: "https://hub.example.com/persona/api/v1/managers", token: "paired",
+                                   session: IntegrationsNoRedirectDelegate.session, accessID: nil)
+        #expect(try await initialClient.roster() != nil)
+
+        hub.live.adoptRoute(active)
+        let direct = try #require(IntegrationsHubScope.current(from: model))
+        #expect(direct.config == active)
+        let directClient = client(direct, expectedURL: "https://active.example.com/persona/api/v1/managers", token: "active",
+                                  session: pin.session, accessID: "cf-id")
+        #expect(try await directClient.roster() != nil)
+        await #expect(throws: IntegrationFailure.transport) { try await initialClient.roster() }
+
+        HubTransport.route(activeURL, via: Self.tunnelURL)
+        let tunneled = try #require(IntegrationsHubScope.current(from: model))
+        #expect(tunneled.config == direct.config)
+        #expect(tunneled.routedBaseURL == Self.tunnelURL)
+        let tunneledClient = client(tunneled, expectedURL: "http://127.0.0.1:41880/persona/api/v1/managers", token: "active",
+                                    session: IntegrationsNoRedirectDelegate.session, accessID: nil)
+        #expect(try await tunneledClient.roster() != nil)
+        await #expect(throws: IntegrationFailure.transport) { try await directClient.roster() }
+
+        HubTransport.unroute(activeURL, from: Self.tunnelURL)
+        #expect(IntegrationsHubScope.current(from: model) == direct)
+        await #expect(throws: IntegrationFailure.transport) { try await tunneledClient.roster() }
+        #expect(try await directClient.roster() != nil)
     }
 
     @Test func hostReusesStoreAcrossAssistantSwitchesAndRebuildsOnHubOrCredentialChange() async throws {

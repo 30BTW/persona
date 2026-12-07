@@ -32,7 +32,7 @@ public actor IntegrationsClient {
     }
 
     public func catalog(for manager: IntegrationManagerID) async throws(IntegrationFailure) -> IntegrationCatalogSource {
-        guard Self.validManager(manager) else { throw .scopeMismatch }
+        guard Self.validManager(manager) else { throw .unknownManager }
         if let roster = try await roster() {
             guard let entry = roster.managers.first(where: { $0.id == manager }) else { throw .unknownManager }
             guard entry.online else { throw .offline }
@@ -51,8 +51,7 @@ public actor IntegrationsClient {
     }
 
     public func detail(for ref: IntegrationRef) async throws(IntegrationFailure) -> IntegrationDetail {
-        try validate(ref, manager: ref.manager)
-        guard IntegrationKind.all.contains(ref.kind) else { throw .unsupportedResource }
+        guard !ref.id.rawValue.isEmpty, IntegrationKind.all.contains(ref.kind) else { throw .unsupportedResource }
         let detail: IntegrationDetail = try await get(["assistant", "integrations", ref.kind.rawValue, ref.id.rawValue], manager: ref.manager)
         try validate(detail.item, manager: ref.manager)
         try validate(detail.availability, manager: ref.manager)
@@ -123,7 +122,7 @@ public actor IntegrationsClient {
     }
 
     private func settingsRoute(_ ref: IntegrationRef, writing: Bool) throws(IntegrationFailure) -> (path: [String], query: [URLQueryItem]) {
-        try validate(ref, manager: ref.manager)
+        guard !ref.id.rawValue.isEmpty else { throw .unsupportedResource }
         switch ref.kind {
         case .channel:
             return (["channels", ref.id.rawValue], [])
@@ -136,7 +135,8 @@ public actor IntegrationsClient {
 
     private func settings(_ fields: [String: JSONValue], for ref: IntegrationRef) throws(IntegrationFailure) -> IntegrationSettings {
         try validateOwner(fields, manager: ref.manager)
-        guard fields["id"] == .string(ref.id.rawValue) else { throw .scopeMismatch }
+        guard case .string(let id) = fields["id"], !id.isEmpty else { throw .invalidResponse }
+        guard id == ref.id.rawValue else { throw .scopeMismatch }
         let revision: String?
         switch fields["revision"] {
         case nil, .null: revision = nil
@@ -153,7 +153,9 @@ public actor IntegrationsClient {
     }
 
     private func validateOwner(_ fields: [String: JSONValue], manager: IntegrationManagerID) throws(IntegrationFailure) {
-        if let owner = fields["manager"], owner != .string(manager.rawValue) { throw .scopeMismatch }
+        guard let owner = fields["manager"] else { return }
+        guard case .string(let id) = owner, !id.isEmpty else { throw .invalidResponse }
+        guard id == manager.rawValue else { throw .scopeMismatch }
     }
 
     private func validate(_ availability: [IntegrationSourceAvailability], manager: IntegrationManagerID) throws(IntegrationFailure) {
@@ -168,13 +170,26 @@ public actor IntegrationsClient {
     }
 
     private func validate(_ ref: IntegrationRef, manager: IntegrationManagerID) throws(IntegrationFailure) {
-        guard ref.manager == manager, !ref.id.rawValue.isEmpty else { throw .scopeMismatch }
+        guard !ref.id.rawValue.isEmpty else { throw .invalidResponse }
+        guard ref.manager == manager else { throw .scopeMismatch }
     }
 
     private static func validManager(_ manager: IntegrationManagerID) -> Bool {
         let bytes = manager.rawValue.utf8
         guard bytes.count <= 32, let first = bytes.first, (97...122).contains(first) else { return false }
         return bytes.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+    }
+
+    private static func urlsMatch(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard let lhs = URLComponents(url: lhs, resolvingAgainstBaseURL: false),
+              let rhs = URLComponents(url: rhs, resolvingAgainstBaseURL: false),
+              let scheme = lhs.scheme?.lowercased(), scheme == rhs.scheme?.lowercased(),
+              let host = lhs.host?.lowercased(), host == rhs.host?.lowercased() else { return false }
+        let defaultPort = scheme == "https" ? 443 : 80
+        func normalizedPath(_ path: String) -> String { path.isEmpty ? "/" : path }
+        return (lhs.port ?? defaultPort) == (rhs.port ?? defaultPort)
+            && normalizedPath(lhs.percentEncodedPath) == normalizedPath(rhs.percentEncodedPath)
+            && lhs.percentEncodedQuery == rhs.percentEncodedQuery
     }
 
     private func get<T: Decodable>(
@@ -186,12 +201,13 @@ public actor IntegrationsClient {
     private func request<T: Decodable>(
         _ path: [String], query: [URLQueryItem], manager: IntegrationManagerID?, body: Data?
     ) async throws(IntegrationFailure) -> T {
-        if let manager, !Self.validManager(manager) { throw .scopeMismatch }
+        if let manager, !Self.validManager(manager) { throw .unknownManager }
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
-              let scheme = components.scheme, ["http", "https"].contains(scheme), components.host != nil,
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme), components.host != nil,
               components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else {
             throw .invalidHubURL
         }
+        components.scheme = scheme
         let prefix = components.percentEncodedPath
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_~")
         let segments = path.compactMap { $0.addingPercentEncoding(withAllowedCharacters: allowed) }
@@ -215,9 +231,10 @@ public actor IntegrationsClient {
         } catch {
             throw .transport
         }
-        guard response.url == url else { throw .scopeMismatch }
-        if let manager, let owner = response.value(forHTTPHeaderField: Self.managerHeader), owner != manager.rawValue {
-            throw .scopeMismatch
+        guard let responseURL = response.url, Self.urlsMatch(responseURL, url) else { throw .invalidResponse }
+        if let manager, let owner = response.value(forHTTPHeaderField: Self.managerHeader) {
+            guard !owner.isEmpty else { throw .invalidResponse }
+            guard owner == manager.rawValue else { throw .scopeMismatch }
         }
         let decoder = JSONDecoder()
         guard (200..<300).contains(response.statusCode) else {
