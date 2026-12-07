@@ -135935,6 +135935,29 @@
       },
       "extractionState": "manual"
     },
+    "New To-dos: Personal To-dos and Tasks [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New To-dos: Personal To-dos and Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいToDo：個人ToDoとタスクに分ける"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新版待办：分成个人待办和任务"
+          }
+        }
+      }
+    },
     "New Version %@ [Extensions Views fc9053]": {
       "localizations": {
         "en": {
@@ -151904,25 +151927,25 @@
         }
       }
     },
-    "Off by default. Splits Core Tasks and Personal To-dos into separate views using server-authoritative lists and capability discovery. [Tasks Kernel]": {
+    "Off by default. Splits To-dos into Personal To-dos and Tasks, turns Personal To-dos on and restarts the assistant once (about a minute). [To-dos Split]": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Off by default. Splits Core Tasks and Personal To-dos into separate views using server-authoritative lists and capability discovery."
+            "value": "Off by default. Splits To-dos into Personal To-dos and Tasks, turns Personal To-dos on and restarts the assistant once (about a minute)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デフォルトではオフです。サーバー権威の一覧と機能検出を使い、コアタスクと個人 ToDo を独立したビューに分けます。"
+            "value": "既定でオフです。ToDo を個人ToDoとタスクに分け、個人ToDoをオンにしてアシスタントを一度再起動します（1分ほど）。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认关闭。开启后将核心任务与个人待办拆分为独立视图，并使用服务端权威排序与能力协商。"
+            "value": "默认关闭。打开后「待办」分成「个人待办」和「任务」，并一并打开个人待办、重启一次助手（大约一分钟）。"
           }
         }
       }
@@ -169239,6 +169262,29 @@
         }
       }
     },
+    "Personal To-dos and Tasks are ready in the sidebar. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal To-dos and Tasks are ready in the sidebar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人ToDoとタスクがサイドバーに表示されました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人待办和任务已经在侧栏里了。"
+          }
+        }
+      }
+    },
     "Personal To-dos couldn't start [To-dos Split]": {
       "extractionState": "manual",
       "localizations": {
@@ -172304,29 +172350,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Preference saves right away. New routes activate once the assistant advertises Tasks Kernel capabilities. [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preference saves right away. New routes activate once the assistant advertises Tasks Kernel capabilities."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定はすぐに保存されます。アシスタントが Tasks Kernel 機能を公開すると新しいルートが有効になります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "偏好会立即保存；待助手广播 Tasks Kernel 能力后新视图将自动生效。"
-          }
-        }
-      }
     },
     "Preferences [Settings V2]": {
       "localizations": {
@@ -194402,29 +194425,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Saved. Built-in module changes take effect after the assistant restarts. [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved. Built-in module changes take effect after the assistant restarts."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存しました。内蔵モジュールの変更はアシスタントの再起動後に反映されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已保存。内置模块变更将在助手重启后生效。"
-          }
-        }
-      }
     },
     "Saved. Leave empty to keep": {
       "localizations": {
@@ -221728,29 +221728,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Tasks Kernel & Personal To-dos [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tasks Kernel & Personal To-dos"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コアタスクと個人 ToDo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "核心任务与个人待办"
-          }
-        }
-      }
     },
     "Tasks [Tasks Kernel]": {
       "extractionState": "manual",
@@ -270922,6 +270899,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "このプリセットを使う場面の説明"
+          }
+        }
+      }
+    },
+    "When turned on: Personal To-dos turns on with it and the assistant restarts once, here. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When turned on: Personal To-dos turns on with it and the assistant restarts once, here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにするとすぐに有効です：個人ToDoも一緒にオンになり、アシスタントがその場で一度再起動します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开后立即生效：个人待办随之打开，助手就地重启一次。"
           }
         }
       }
