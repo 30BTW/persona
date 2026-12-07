@@ -23,7 +23,7 @@
 | [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
 | [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
-| [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `shipped` | `shipped` |
+| [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `n/a` | `shipped` | `shipped` |
 | [integrations-v2](#integrations-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [counts-view](#counts-view) | `P1` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [question-reads-sync](#question-reads-sync) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
@@ -139,19 +139,19 @@
 1. **Client changes** (`api-migration`):
    - Consume authoritative server `todo_view` projections on `GET /api/v1/todos` when the hub advertises `todo_view`, falling back to legacy client triage only for older hubs or missing view payloads.
    - Respect assistant-scoped `todos_v2` with `expected_todos_v2` optimistic locking so opt-out remains consistent across devices.
-   - Enable release-mode consumption on iOS (`TodosV1.released`) and complete authoritative projection rendering on Harmony.
+   - Skip graduating transitional `todos_v2` on iOS Release builds (`TodosV1.released` stays `false`) in favor of migrating directly to the split `tasks-kernel` architecture (`#19908`).
 2. **Impact**: Clients computing local to-do buckets and ranks independently show mismatched open counts, triage order, and section grouping compared with Web and Server, blocking retirement of legacy client triage logic.
-3. **Rollout**: Server and Web ship `todos_v2` default-on with lossless Labs opt-out (`expected_todos_v2`); older hubs without `todo_view` fall back cleanly to legacy triage.
+3. **Rollout**: Server, Web, Android, and Harmony ship `todos_v2` default-on with lossless opt-out (`expected_todos_v2`); older hubs without `todo_view` fall back cleanly to legacy triage. iOS intentionally skips graduating `todos_v2` in Release and moves directly to `tasks-kernel` (Core Tasks `/tasks` + Personal To-dos `/todos`).
 4. **Client status**:
    - **Server** (`shipped`): Computes authoritative `todo_view` projections and persists assistant-scoped `todos_v2` (default on) with optimistic locking.
    - **Web** (`shipped`): Consumes server `todo_view` by default under the Stage 2 `todos_v2` Labs switch with lossless opt-out.
-   - **iOS** (`gap`): Wire types and feature plumbing exist, but `TodosV1.released` remains `false`, keeping Release builds off the unified projection.
+   - **iOS** (`n/a`): Intentionally skipped on iOS Release builds (`TodosV1.released = false`): iOS skips graduating the transitional single-bucket `todos_v2` projection and moves directly to the split `tasks-kernel` architecture (Core Tasks `/tasks` + Personal To-dos `/todos`, tracked under `tasks-kernel` / #19908).
    - **Android** (`shipped`): Consumes server-authoritative `todo_view` via `TodoViewProjection` when advertised, with legacy fallback for older hubs.
    - **Harmony** (`shipped`): `TodoViewWire.ets`, `TodoHubView.ets`, `TodoWorkspacePage.ets`, `LabsSettings.ts`, and `LabsSettingsPage.ets` consume authoritative `todo_view` projections with `expected_todos_v2` optimistic locking and old-hub fallback.
-5. **Exit bar**: iOS ships `todo_view` in Release builds (`TodosV1.released = true`) and Harmony consumes authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures.
+5. **Exit bar**: Server, Web, Android, and Harmony consume authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures; iOS intentionally bypasses `todos_v2` Release graduation and converges directly via `tasks-kernel` (#19908).
 6. **Evidence**:
-   - Issues: [#14538](https://github.com/nwverse/persona/issues/14538), [#18023](https://github.com/nwverse/persona/issues/18023)
-   - Paths: `server/internal/assistant/todos.go`, `server/internal/assistant/todo_view_routes.go`, `web/src/lib/labs-todos-v2.ts`, `web/src/lib/todo-view-wire.ts`, `apple/Persona/Features/Todos/Data/TodoFeatures.swift`, `android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoViewProjection.kt`, `harmony/entry/src/main/ets/core/LabsSettings.ts`, `harmony/entry/src/main/ets/components/LabsSettingsPage.ets`, `harmony/entry/src/main/ets/models/TodoHubView.ets`, `harmony/entry/src/main/ets/models/TodoViewWire.ets`, `harmony/entry/src/main/ets/components/TodoWorkspacePage.ets`
+   - Issues: [#14538](https://github.com/nwverse/persona/issues/14538), [#18023](https://github.com/nwverse/persona/issues/18023), [#19908](https://github.com/nwverse/persona/issues/19908)
+   - Paths: `server/internal/assistant/todos.go`, `server/internal/assistant/todo_view_routes.go`, `web/src/lib/labs-todos-v2.ts`, `web/src/lib/todo-view-wire.ts`, `apple/Persona/Features/Todos/Data/TodoFeatures.swift`, `docs/apple/ios.md`, `android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoViewProjection.kt`, `harmony/entry/src/main/ets/core/LabsSettings.ts`, `harmony/entry/src/main/ets/components/LabsSettingsPage.ets`, `harmony/entry/src/main/ets/models/TodoHubView.ets`, `harmony/entry/src/main/ets/models/TodoViewWire.ets`, `harmony/entry/src/main/ets/components/TodoWorkspacePage.ets`
 
 ### integrations-v2
 

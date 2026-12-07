@@ -125,7 +125,7 @@ items:
         note: Labs toggle `tasks_kernel` (default off) activates `/tasks` (`TasksBasicPage`) and split Personal To-dos views via `tasks_contracts_v1` capability discovery.
       ios:
         status: experiment
-        note: "`apple/Packages/TasksKernel` (`TasksKernel` and `PersonalTodos`), `apple/project.yml`, `TasksKernelTransport.swift`, `TasksKernelSession.swift`, `TasksKernelPlaceView.swift`, `CoreTasksListView.swift`, `CoreTaskDetailView.swift`, `PersonalTodosView.swift`, and `TasksKernelLabSection.swift` wire manager-scoped `TasksDiscovery`, assistant-scoped `tasks_kernel` Labs toggle, server-ordered `/api/v1/tasks` cursor/ETag/revision split views, isolated Personal To-dos CRUD/calendar/delegation to Core `TaskAddress`, and smooth fallback to `TodosView` when `tasks_contracts_v1` is absent."
+        note: "`apple/Packages/TasksKernel` (`TasksKernel` and `PersonalTodos`), `apple/project.yml`, `TasksKernelTransport.swift`, `TasksKernelSession.swift`, `TasksKernelPlaceView.swift`, `CoreTasksListView.swift`, `CoreTaskDetailView.swift`, `PersonalTodosView.swift`, `PersonalTodosCalendar.swift` (the to-dos calendar, `TodoCalendarView`, over the module's calendar, #24892), and `TasksKernelLabSection.swift` wire manager-scoped `TasksDiscovery`, assistant-scoped `tasks_kernel` Labs toggle, server-ordered `/api/v1/tasks` cursor/ETag/revision split views, isolated Personal To-dos CRUD/calendar/delegation to Core `TaskAddress`, and smooth fallback to `TodosView` when `tasks_contracts_v1` is absent."
       android:
         status: gap
         note: No Core Tasks `/tasks` view or `tasks_kernel` capability routing; remains on the existing To-dos surface.
@@ -166,9 +166,9 @@ items:
     client_changes:
       - Consume authoritative server `todo_view` projections on `GET /api/v1/todos` when the hub advertises `todo_view`, falling back to legacy client triage only for older hubs or missing view payloads.
       - Respect assistant-scoped `todos_v2` with `expected_todos_v2` optimistic locking so opt-out remains consistent across devices.
-      - Enable release-mode consumption on iOS (`TodosV1.released`) and complete authoritative projection rendering on Harmony.
+      - Skip graduating transitional `todos_v2` on iOS Release builds (`TodosV1.released` stays `false`) in favor of migrating directly to the split `tasks-kernel` architecture (`#19908`).
     impact: Clients computing local to-do buckets and ranks independently show mismatched open counts, triage order, and section grouping compared with Web and Server, blocking retirement of legacy client triage logic.
-    rollout: Server and Web ship `todos_v2` default-on with lossless Labs opt-out (`expected_todos_v2`); older hubs without `todo_view` fall back cleanly to legacy triage.
+    rollout: Server, Web, Android, and Harmony ship `todos_v2` default-on with lossless opt-out (`expected_todos_v2`); older hubs without `todo_view` fall back cleanly to legacy triage. iOS intentionally skips graduating `todos_v2` in Release and moves directly to `tasks-kernel` (Core Tasks `/tasks` + Personal To-dos `/todos`).
     clients:
       server:
         status: shipped
@@ -177,23 +177,24 @@ items:
         status: shipped
         note: Consumes server `todo_view` by default under the Stage 2 `todos_v2` Labs switch with lossless opt-out.
       ios:
-        status: gap
-        note: Wire types and feature plumbing exist, but `TodosV1.released` remains `false`, keeping Release builds off the unified projection.
+        status: n/a
+        note: "Intentionally skipped on iOS Release builds (`TodosV1.released = false`): iOS skips graduating the transitional single-bucket `todos_v2` projection and moves directly to the split `tasks-kernel` architecture (Core Tasks `/tasks` + Personal To-dos `/todos`, tracked under `tasks-kernel` / #19908)."
       android:
         status: shipped
         note: Consumes server-authoritative `todo_view` via `TodoViewProjection` when advertised, with legacy fallback for older hubs.
       harmony:
         status: shipped
         note: "`TodoViewWire.ets`, `TodoHubView.ets`, `TodoWorkspacePage.ets`, `LabsSettings.ts`, and `LabsSettingsPage.ets` consume authoritative `todo_view` projections with `expected_todos_v2` optimistic locking and old-hub fallback."
-    exit_bar: iOS ships `todo_view` in Release builds (`TodosV1.released = true`) and Harmony consumes authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures.
+    exit_bar: Server, Web, Android, and Harmony consume authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures; iOS intentionally bypasses `todos_v2` Release graduation and converges directly via `tasks-kernel` (#19908).
     evidence:
-      issues: [14538, 18023]
+      issues: [14538, 18023, 19908]
       paths:
         - server/internal/assistant/todos.go
         - server/internal/assistant/todo_view_routes.go
         - web/src/lib/labs-todos-v2.ts
         - web/src/lib/todo-view-wire.ts
         - apple/Persona/Features/Todos/Data/TodoFeatures.swift
+        - docs/apple/ios.md
         - android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoViewProjection.kt
         - harmony/entry/src/main/ets/core/LabsSettings.ts
         - harmony/entry/src/main/ets/components/LabsSettingsPage.ets

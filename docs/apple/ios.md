@@ -2573,8 +2573,10 @@ built in stages behind the hub's `todo_view`; this section grows with it.
   merged into another: `TodosV1.forget`) loses its own, since the app's stored pick, written only when the owner picks
   a hub, can still name that group at the next launch. The gate turns on at the first hello that lists `todo_view`, also in the
   middle of a run: holding that change while To-dos is on screen, so a visible page never swaps, is the page's job
-  (`TodosPlacePage`, below); the gate stays a plain value. It is off in every Release build until the switch-on
-  (`TodosV1.released`), and on the iPhone and iPad only (`TodosV1.platform`): visionOS keeps today's To-dos. The data
+  (`TodosPlacePage`, below); the gate stays a plain value. It stays off in Release builds (`TodosV1.released = false`):
+  iOS intentionally skips graduating the transitional `todos_v2` / `todo_view` surface and moves directly to
+  `tasks-kernel` (Core Tasks `/tasks` + Personal To-dos `/todos`, #19908). On DEBUG/non-Release builds it remains
+  iPhone and iPad only (`TodosV1.platform`): visionOS keeps today's To-dos. The data
   and model files under `apple/Persona/Features/Todos/` compile on every platform, since `TodoStore` (shared with
   visionOS) names them; the V1 views are iOS only (`List/`). The socket reads the hub's `todo_send_state` marker
   ("Send receipts", below).
