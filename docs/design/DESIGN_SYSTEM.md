@@ -502,10 +502,13 @@ on-demand model panel, not the everyday Assistant home (#6887).
   On Android, while the clipboard holds a picture not yet offered, the focused composer offers **Paste** (a Secondary button)
   and ✕ **Don't paste** at its top, once per copy, and hardware `Ctrl+V` / `Meta+V` pastes a clipboard picture when present
   and otherwise passes through to text paste (`ComposerPaste.kt`).
-- Web selection comments (#11585, #14518): selecting chat text opens a floating comment bar by the passage, or
-  above the keyboard on a narrow or touch screen. Save leaves a numbered pin beside the passage. One compact
-  chip above the composer lists draft comments and opens the same editor as the pin. A sent bubble folds its
-  comments into the same kind of chip; pointing at it or clicking it opens a read-only card of every comment. Paste a picture into the
+- Web selection comments (#11585, #14518, #25376): selecting chat text opens a floating comment bar by the passage, or
+  above the keyboard on a narrow or touch screen. Save leaves a numbered pin beside the passage. Draft and sent
+  comments show up to three rows with an accent excerpt or location beside the note. Draft rows offer the pin's editor,
+  removal, and a jump back to the source. Sent rows offer a jump and separate details with the full excerpt, note and
+  its attached images. The overflow control opens the full list. A sent text excerpt takes the reader to the closest
+  earlier matching reply in this transcript and briefly tints its paragraph. Reduce Motion jumps directly and holds a
+  still tint. If the source is outside the rendered transcript, the row opens its details. Paste a picture into the
   comment field or use its labeled image button. The editor reuses the composer's removable attachment tiles.
   Saving and reopening a note keeps its pictures. Escape discards a new comment or restores the note and pictures
   from before the edit. All pictures in the draft share the message's limits. The editor starts loading when a
