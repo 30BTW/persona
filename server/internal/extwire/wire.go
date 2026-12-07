@@ -505,3 +505,17 @@ type CollabGroupsResult struct {
 type CollabMemberResult struct {
 	Member collabwire.GroupMember `json:"member"`
 }
+
+// CollabRunResult answers the owner's pause, takeover and end of a collaboration group's run: the group at its new
+// epoch, and the run it acted on (none when nothing was running).
+type CollabRunResult struct {
+	Group collabwire.Group     `json:"group"`
+	Run   *collabwire.GroupRun `json:"run,omitempty"`
+}
+
+// CollabRelayResult answers POST /api/v1/collab/groups/{id}/messages/{msg}/relay: the owner's words went to the
+// personal Agent (Duplicate: the same send was already made).
+type CollabRelayResult struct {
+	Sent      bool `json:"sent"`
+	Duplicate bool `json:"duplicate,omitempty"`
+}
