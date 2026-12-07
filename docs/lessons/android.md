@@ -942,6 +942,12 @@ With the Settings card open, a tablet window that went below 600dp and back to a
 
 Keep the round's physical display baseline separate from the emulator's original overrides (#23196). Restore size and
 density independently and read back both overrides during cleanup, including after a failed round.
+## Keep early exits outside nested Compose key groups (#25105)
+
+The Kotlin compiler can emit a call to a synthetic method with the illegal JVM name `<anonymous>` for an early
+`return@key` inside nested Compose content lambdas. Kotlin compilation alone succeeded, but Robolectric could not load
+the class. Check for missing input before entering the keyed block and exercise the actual screen in a Compose test.
+
 ## Compose test: state delegates need imports, and one rule takes one setContent (#6969)
 
 Two failures that only show at `compileDebugUnitTestKotlin` / first composition, both from writing a fresh Robolectric test:
