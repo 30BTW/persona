@@ -149,10 +149,7 @@ final class ExtensionMapUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["settings-list"].waitForExistence(timeout: 15),
                       app.debugDescription)
 
-        XCTAssertTrue(app.openSettingsAdvancedPage(), app.debugDescription)
-        let plugins = app.settingsAdvancedRow("settings-plugins")
-        XCTAssertTrue(plugins.waitForExistence(timeout: 10), app.debugDescription)
-        plugins.tap()
+        try app.settingsLegacyIntegrationRow("extensions").tap()
 
         let card = app.descendants(matching: .any)["plugin-card-example-maps-route-planner-card"]
         let extensionsList = app.descendants(matching: .any)["extensions-list"]

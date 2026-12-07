@@ -109,6 +109,9 @@ enum SettingsCatalog {
                   aliases: String(localized: "settings.search.models")),
             .init(id: "assistant", title: String(localized: "Assistant Profile"), symbol: Theme.Icon.ai, group: .assistant, page: .assistant,
                   aliases: String(localized: "settings.search.assistant")),
+        ]
+        #if !os(iOS)
+        rows += [
             .init(id: "channels", title: String(localized: "Channels"), symbol: Theme.Icon.channels, group: .assistant, page: .channels,
                   aliases: String(localized: "settings.search.channels")),
             .init(id: "connectors", title: String(localized: "Connectors"), symbol: Theme.Icon.connectors, group: .assistant, page: .connectors,
@@ -118,6 +121,9 @@ enum SettingsCatalog {
                   shown: .hubFeature(SubscriptionsUI.sourcesFeature)),
             .init(id: "plugins", title: String(localized: "Extensions"), symbol: Theme.Icon.plugins, group: .assistant, page: .plugins,
                   aliases: String(localized: "settings.search.extensions"), shown: .extensionManager),
+        ]
+        #endif
+        rows += [
             .init(id: "agents", title: String(localized: "Agent"), symbol: Theme.Icon.options, group: .assistant, page: .agents,
                   aliases: String(localized: "settings.search.agents")),
             .init(id: "labs", title: String(localized: "Labs [Settings Entry]"), symbol: Theme.Icon.labs, group: .assistant, page: .labs,
@@ -197,13 +203,12 @@ enum SettingsCatalog {
     }()
 
     /// Settings home (#13395): at most `coreLimit` rows, in this order within each scope (`SettingsEntry.Group`), then
-    /// one Advanced row. On iOS, the unified GA Integrations entry (#18024, #23381) stands in for the four legacy domain
-    /// pages on Settings home, while those pages remain reachable under Advanced, Settings search and legacy fallback.
+    /// one Advanced row. On iOS, Integrations is searchable by legacy domain names and links to the domain pages on older hubs.
     #if os(iOS)
     static let core = ["models", "assistant", "integrations", "computers",
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
-    static let advanced = ["channels", "connectors", "inbox-sources", "plugins", "knowledgeSelection", "meetings", "agents", "labs",
+    static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
                            "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
                            "hub", "published-pages", "managers", "persona", "devices"]
     #else

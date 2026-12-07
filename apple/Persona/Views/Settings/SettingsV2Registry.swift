@@ -98,7 +98,7 @@ enum SettingsV2Registry {
             case .agents, .templates, .claude, .codex, .agy: self = .agents
             case .repositories: self = .repositories
             case .skills, .assistantProfile(.prompts): self = .skills
-            case .integrations, .channels, .connectors, .inboxSources, .plugins: self = .integrations
+            case .integrations: self = .integrations
             case .meetings, .health, .alarms, .module, .assistantProfile(.replySpeech): self = .modules
             case .pairing, .phoneData, .computers: self = .devices
             case .hubs, .hub, .publishedPages: self = .hub

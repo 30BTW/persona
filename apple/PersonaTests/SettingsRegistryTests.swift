@@ -2,13 +2,25 @@ import Foundation
 import Testing
 @testable import Persona
 
+enum SettingsIntegrationSearchTerms {
+    static let legacyIDs: Set<String> = ["channels", "connectors", "inbox-sources", "plugins"]
+
+    static var queries: [String] {
+        switch AppLanguage.resolve(Bundle.main.preferredLocalizations.first) {
+        case "zh-Hans": ["渠道", "连接器", "扩展", "插件", "收件箱来源"]
+        case "ja": ["チャネル", "コネクタ", "拡張機能", "プラグイン", "受信トレイソース"]
+        default: ["channels", "connectors", "extensions", "plugins", "inbox sources"]
+        }
+    }
+}
+
 /// Settings home is the registry's core rows and one Advanced row; Settings › Advanced has the rest, under the same three
-/// scopes (#13395, docs/design/DESIGN_SYSTEM.md 4.1.1). Every row the home had before keeps exactly one home.
+/// scopes (#13395, docs/design/DESIGN_SYSTEM.md 4.1.1). The four legacy domains share the Integrations entry on iOS.
 @MainActor
 struct SettingsRegistryTests {
-    /// Every row Settings home had before #13395, by catalog id, in its order then.
+    /// Settings home rows from before #13395, with the legacy domain rows now represented by Integrations.
     private static let formerHome = [
-        "models", "assistant", "channels", "connectors", "inbox-sources", "plugins", "knowledgeSelection", "meetings", "agents", "computers",
+        "models", "assistant", "integrations", "knowledgeSelection", "meetings", "agents", "computers",
         "appearance", "language", "notifications", "live-screen", "translation", "storage", "health", "alarms", "phoneData", "about",
         "hubs", "hub", "managers", "persona", "devices",
     ]
@@ -61,10 +73,21 @@ struct SettingsRegistryTests {
         }
     }
 
+    @Test func legacyDomainsAreOnlyDiscoverableThroughIntegrations() {
+        let legacyIDs = SettingsIntegrationSearchTerms.legacyIDs
+        #expect(legacyIDs.isDisjoint(with: SettingsCatalog.advanced))
+        #expect(legacyIDs.isDisjoint(with: SettingsCatalog.entries.map(\.id)))
+        for query in SettingsIntegrationSearchTerms.queries {
+            let results = SettingsCatalog.search(query)
+            #expect(results.contains { $0.page == .integrations }, "\(query)")
+            #expect(legacyIDs.isDisjoint(with: results.map(\.id)), "\(query)")
+        }
+    }
+
     /// The rows keep the identifiers they had on Settings home, which UI tests and people's automations find them by.
     @Test func rowsKeepTheirIdentifiers() {
         let ids = Dictionary(uniqueKeysWithValues: SettingsCatalog.entries.map { ($0.id, $0.rowID) })
-        let expected = ["models": "settings-models", "connectors": "settings.connectors", "computers": "settings-machines",
+        let expected = ["models": "settings-models", "integrations": "settings-integrations", "computers": "settings-machines",
                         "hubs": "settings.hubs", "hub": "settings.hub", "managers": "settings.managers", "devices": "settings-pairing",
                         "persona": "settings-persona", "appearance": "settings-appearance", "agents": "settings-agents",
                         "knowledgeSelection": "settings-knowledge-selection", "phoneData": "settings-phone-data"]

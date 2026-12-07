@@ -21,4 +21,22 @@ extension XCUIApplication {
         for _ in 0..<12 where !(row.exists && row.isHittable) { list.swipeUp() }
         return row
     }
+
+    /// Opens Integrations from Settings home and reveals a domain row on a hub using the legacy catalog.
+    @MainActor func settingsLegacyIntegrationRow(_ domain: String) throws -> XCUIElement {
+        let settings = descendants(matching: .any)["settings-list"].firstMatch
+        let integrations = buttons["settings-integrations"]
+        if settings.waitForExistence(timeout: 15) {
+            for _ in 0..<12 where !integrations.isHittable { settings.swipeUp() }
+        }
+        try XCTUnwrap(integrations.isHittable ? integrations : nil, debugDescription).tap()
+
+        let list = descendants(matching: .any)["integrations-list"].firstMatch
+        let row = list.descendants(matching: .any)["integrations-legacy-open-\(domain)"].firstMatch
+        let firstDomain = list.descendants(matching: .any)["integrations-legacy-open-channels"].firstMatch
+        if firstDomain.waitForExistence(timeout: 15) {
+            for _ in 0..<16 where !row.isHittable { list.swipeUp() }
+        }
+        return try XCTUnwrap(row.isHittable ? row : nil, debugDescription)
+    }
 }

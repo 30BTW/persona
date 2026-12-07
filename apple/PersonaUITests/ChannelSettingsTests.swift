@@ -1,6 +1,6 @@
 import XCTest
 
-/// Settings › Channels (docs/extensions/channels.md): the Channels row before Connectors, the list in its three sections, WeChat's page
+/// Settings › Integrations › Channels (docs/extensions/channels.md): the list in its three sections, WeChat's page
 /// (bound: its account, Send Messages To, its features), binding a channel with a token a step at a time, the Feishu bot's
 /// pairing code, and 「来自 微信」 under the main conversation's first message. Against scripts/mock/mock_hub.py with
 /// MOCK_CHANNELS=1 MOCK_EXTENSIONS=1: `TEST_RUNNER_PERSONA_CHANNELS_HUB=http://127.0.0.1:<port>`; `TEST_RUNNER_PERSONA_SHOTS=<dir>` keeps the
@@ -47,11 +47,10 @@ final class ChannelSettingsTests: XCTestCase {
         shot(app, "settings")
 
         XCTAssertTrue(app.openSettingsAdvancedPage(), "高级 must open from settings home")
-        let entry = app.settingsAdvancedRow("settings-channels")
-        XCTAssertTrue(entry.exists, "渠道 must remain reachable under settings › advanced")
-        let connectors = app.staticTexts["连接器"]
-        XCTAssertTrue(connectors.exists, "no 连接器 heading")
-        XCTAssertLessThan(entry.frame.maxY, connectors.frame.minY, "渠道 must precede 连接器")
+        let advanced = app.descendants(matching: .any)["settings-advanced-list"].firstMatch
+        for id in ["settings-channels", "settings.connectors", "settings-inbox-sources", "settings-plugins"] {
+            XCTAssertFalse(advanced.descendants(matching: .any)[id].firstMatch.exists, id)
+        }
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
 
@@ -81,12 +80,7 @@ final class ChannelSettingsTests: XCTestCase {
 
     @MainActor func testTheListAndAChannel() throws {
         let app = try launch(["-tab", "settings"])
-        XCTAssertTrue(app.openSettingsAdvancedPage(), "no 高级:\n\(app.debugDescription)")
-        let entry = app.settingsAdvancedRow("settings-channels")
-        XCTAssertTrue(entry.waitForExistence(timeout: 15), "no 渠道 row:\n\(app.debugDescription)")
-        // The counts follow what the other tests bound on the same mock: the words are checked here, the counts in
-        // ChannelsModelTests.
-        XCTAssertTrue(text(app, containing: "个已连接 · 1 个出错").waitForExistence(timeout: 10), "the row's summary:\n\(app.debugDescription)")
+        let entry = try app.settingsLegacyIntegrationRow("channels")
         shot(app, "entry")
         entry.tap()
 

@@ -48,7 +48,6 @@ struct SettingsV2RegistryTests {
 
     @Test func catalogEntriesStayReachableAndSearchOpensTheirOwnPages() throws {
         let model = try makeModel()
-        model.handle(.hello(HubHello(features: ["inbox_sources", "extension_manager"])), group: "")
         let allCategories = Registry.groups.flatMap { Registry.categories(in: $0, for: model) }
         let entries = allCategories.flatMap { Registry.entries(in: $0, for: model) }
         #expect(Set(entries.map(\.id)).count == entries.count)
@@ -65,6 +64,7 @@ struct SettingsV2RegistryTests {
             ("about-me", .memory, .assistantProfile(.notes)),
             ("repositories", .repositories, .repositories),
             ("skills", .skills, .skills),
+            ("integrations", .integrations, .integrations),
             ("saved-prompts", .skills, .assistantProfile(.prompts)),
             ("triage", .automation, .triage),
             ("default-permissions", .safety, .defaultPermissions),
@@ -82,28 +82,31 @@ struct SettingsV2RegistryTests {
         #expect(Registry.search("  ", for: model).entries.isEmpty)
     }
 
-    @Test func featureAndModuleVisibilityAlsoGatesSearch() throws {
+    @Test func integrationsSearchUsesLegacyDomainAliases() throws {
+        let model = try makeModel()
+        for query in SettingsIntegrationSearchTerms.queries {
+            let results = Registry.search(query, for: model).entries
+            #expect(results.contains { $0.category == .integrations && $0.entry.page == .integrations }, "\(query)")
+            #expect(SettingsIntegrationSearchTerms.legacyIDs.isDisjoint(with: results.map(\.id)), "\(query)")
+        }
+    }
+
+    @Test func moduleVisibilityGatesSearchAndIntegrationsStaysAvailable() throws {
         let model = try makeModel()
         // Restore the shared Modules.registry and UserDefaults hub-module cache even on early failure.
         defer { model.handle(.hello(HubHello(features: ["file_upload"])), group: "") }
-        let integrations = try #require(SettingsCatalog.entries.first { $0.id == "inbox-sources" })
-        let extensions = try #require(SettingsCatalog.entries.first { $0.id == "plugins" })
         let meetings = try #require(SettingsCatalog.entries.first { $0.id == "meetings" })
         let health = try #require(SettingsCatalog.entries.first { $0.id == "health" })
-        for (features, showsIntegrations, showsModules) in [
-            (["file_upload"], false, true),
-            (["modules"], false, false),
-            (["modules", "module.recording", "module.health", "inbox_sources", "extension_manager"], true, true)
+        for (features, showsModules) in [
+            (["file_upload"], true),
+            (["modules"], false),
+            (["modules", "module.recording", "module.health", "inbox_sources", "extension_manager"], true)
         ] {
             model.handle(.hello(HubHello(features: features)), group: "")
-            for (entry, category, visible) in [
-                (integrations, Registry.Category.integrations, showsIntegrations),
-                (extensions, .integrations, showsIntegrations),
-                (meetings, .modules, showsModules),
-                (health, .modules, showsModules)
-            ] {
-                #expect(Registry.entries(in: category, for: model).contains { $0.id == entry.id } == visible)
-                #expect(Registry.search(entry.title, for: model).entries.contains { $0.id == entry.id } == visible)
+            #expect(Registry.entries(in: .integrations, for: model).map(\.page) == [.integrations])
+            for entry in [meetings, health] {
+                #expect(Registry.entries(in: .modules, for: model).contains { $0.id == entry.id } == showsModules)
+                #expect(Registry.search(entry.title, for: model).entries.contains { $0.id == entry.id } == showsModules)
             }
         }
     }
@@ -149,12 +152,13 @@ struct SettingsV2RegistryTests {
         #expect(Registry.destination(for: .knowledge, model: model) == .knowledgeSelection)
         #expect(Registry.destination(for: .repositories, model: model) == .repositories)
         #expect(Registry.destination(for: .labs, model: model) == .labs)
+        #expect(Registry.destination(for: .integrations, model: model) == .integrations)
         #expect(SettingsPage.repositories.belongsToCurrentAssistant(in: model))
         #expect(SettingsPage.skills.belongsToCurrentAssistant(in: model))
 
         for category: Registry.Category in [
             .general, .appearance, .assistant, .memory, .automation, .safety,
-            .models, .agents, .skills, .integrations, .devices, .hub
+            .models, .agents, .skills, .devices, .hub
         ] {
             #expect(Registry.destination(for: category, model: model) == .v2Category(category), "\(category.rawValue)")
         }
