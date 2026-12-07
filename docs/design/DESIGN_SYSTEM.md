@@ -2679,6 +2679,12 @@ the item is still in the Inbox, where it can be turned down. Its state comes fro
 count of the same request. The main conversation's **Wrap up: <title>** chips over the composer follow `RouteChip`'s
 capsule, one per open item handed to it, at most two.
 
+On web, the hand-off card, the task-progress reply and the Inbox suggestion's Edit mode share `ReplyDraftEditor`
+(#25135). It uses the field fill, control radius and line border, with a stronger hover border and an accent focus
+indicator. The in-place editors in Assistant name the draft with their existing label and describe it as **Editable**.
+The field grows to fit wrapped text up to 45% of the viewport height, then scrolls. Dragging the native resize handle
+keeps the chosen height while the editor is open. Outdated drafts keep their words on a plain, read-only surface.
+
 Today there are seven mechanisms and the same action can use different ones (DS-24). Archive in the sidebar and mail-account delete have no confirmation and no Undo; to-do swipe delete was replaced by a reversible swipe with Undo (#18014). Only the Mac discards edits with a prompt.
 
 Saved Agent searches (#7753) reuse the command palette and one replacement `Dialog`, switching between its list and
