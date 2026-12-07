@@ -157919,6 +157919,29 @@
         }
       }
     },
+    "Open Persona on your iPhone to review and answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Persona on your iPhone to review and answer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone で Persona を開いて質問の詳細を確認し、回答してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 iPhone 上打开 Persona，查看问题详情并回答"
+          }
+        }
+      }
+    },
     "Open Persona to choose a sender and review before allowing.": {
       "extractionState": "manual",
       "localizations": {
@@ -205648,6 +205671,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看全文"
+          }
+        }
+      }
+    },
+    "Show full": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show full"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文を表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开全文"
           }
         }
       }

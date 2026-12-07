@@ -3625,9 +3625,19 @@ nonisolated struct Question: Codable, Hashable, Sendable, Identifiable {
     var header: String?
     var multiSelect: Bool
     var options: [QuestionOption]
+    var body: String?
+    var bodyFormat: String?
     var id: String { question }
 
-    enum CodingKeys: String, CodingKey { case question, header, options; case multiSelect = "multi_select" }
+    static func hasBody(_ body: String?) -> Bool {
+        body?.unicodeScalars.contains { !$0.properties.isWhitespace } == true
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case question, header, options, body
+        case multiSelect = "multi_select"
+        case bodyFormat = "body_format"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -3635,13 +3645,17 @@ nonisolated struct Question: Codable, Hashable, Sendable, Identifiable {
         header = try c.decodeIfPresent(String.self, forKey: .header)
         multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
         options = try c.decodeIfPresent([QuestionOption].self, forKey: .options) ?? []
+        body = try c.decodeIfPresent(String.self, forKey: .body)
+        bodyFormat = try c.decodeIfPresent(String.self, forKey: .bodyFormat)
     }
 
-    init(question: String, header: String?, multiSelect: Bool, options: [QuestionOption]) {
+    init(question: String, header: String?, multiSelect: Bool, options: [QuestionOption], body: String? = nil, bodyFormat: String? = nil) {
         self.question = question
         self.header = header
         self.multiSelect = multiSelect
         self.options = options
+        self.body = body
+        self.bodyFormat = bodyFormat
     }
 }
 
@@ -3722,6 +3736,9 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var toolName: String?
     var toolUseID: String?
     var questions: [Question]?
+    var hasQuestionBody: Bool {
+        kind == .question && questions?.contains { Question.hasBody($0.body) } == true
+    }
     /// Whether this question's runtime can release its waiter without an answer (`cancel` on Resolution).
     var canCancel: Bool?
     /// Whether the hub can accept an answer before it reaches the Agent (#18270).
