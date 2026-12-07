@@ -1044,7 +1044,7 @@ func TestAgyIdleAutoCompactAssistantSettingsFromConfigure(t *testing.T) {
 	}
 }
 
-func TestAgyWarmCompactionSweepsOnlyMainAndDirectionLead(t *testing.T) {
+func TestAgyWarmCompactionSweepsAssistantConversationsNotTasks(t *testing.T) {
 	base := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	n, host, _ := runtimeCompactFixture(t)
 	clock := setAgyIdleClock(n, base)
@@ -1116,11 +1116,15 @@ func TestAgyWarmCompactionSweepsOnlyMainAndDirectionLead(t *testing.T) {
 		}
 	}
 	configure(policy)
-	for _, row := range rows[2:] {
-		if ready(row, atGrace) {
-			t.Fatalf("unregistered session %s eligible for warm compaction", row.SessionID)
-		}
+	// Any other Assistant conversation compacts between turns too (#24940); a task Agent keeps its idle thresholds.
+	if !ready(rows[2], atGrace) {
+		t.Fatal("an Assistant conversation outside main and leads was not eligible for warm compaction")
 	}
+	if ready(rows[3], atGrace) {
+		t.Fatal("task Agent eligible for warm compaction")
+	}
+	rows[2].ContextTokens, rows[2].Rev = 399_999, 3 // below the window: the sweep below compacts main and lead only
+	pushAgyRow(t, n, host, rows...)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if err := n.agyIdleCompactBeforeInput(ctx, owner, main, "next message", nil, true, false); err != nil || len(host.got("session.send")) != 0 {

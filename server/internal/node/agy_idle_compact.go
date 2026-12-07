@@ -370,7 +370,10 @@ func (n *Node) agyIdleLimits(p assistantwire.AgyIdleCompaction, id string, assis
 	mainOrLead := slices.Contains(p.MainCompactSessions, id)
 	assistant = assistant || mainOrLead || n.agyIdleAssistant(id)
 	limits := agyIdleThresholds{AgyIdleThresholds: p.For(assistant), assistant: assistant}
-	if mainOrLead && p.MainCompactWindow > 0 {
+	// Every Assistant conversation compacts between turns at the window, not only main and leads: one the owner keeps
+	// talking in otherwise never reaches the idle backstop and grows to the runtime's own mid-turn limit (#24940).
+	// Task Agents keep their idle thresholds.
+	if assistant && p.MainCompactWindow > 0 {
 		limits.warmTokens = p.MainCompactWindow
 	}
 	return limits
