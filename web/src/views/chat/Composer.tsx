@@ -20,6 +20,7 @@ import { enterSends, hasFinePointer, useMedia } from "../../lib/viewport";
 import { focusTaken } from "../../lib/dock-focus";
 import { useComposition } from "../../lib/ime";
 import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "./composer-grow";
+import type { FollowUpDeliveryMode } from "./follow-up-delivery";
 import { INPUT_MAX } from "./dock";
 import { imageLimitsFor, pictureRoom } from "../../lib/image-limits";
 import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../lib/composer-files";
@@ -137,6 +138,7 @@ export const Composer = memo(function Composer({
   uploadDest,
   working,
   needsYou,
+  deliveryMode = "send",
   disabled,
   commands = AGENT_COMMANDS,
   onSend = async () => false,
@@ -175,13 +177,15 @@ export const Composer = memo(function Composer({
   working?: boolean;
   /** Waits on a question, plan or approval card: no suggestion pill then (iOS status.isActive). */
   needsYou?: boolean;
+  /** The chat's expected delivery for a normal send, independent of whether its Stop button is visible. */
+  deliveryMode?: FollowUpDeliveryMode;
   disabled?: boolean;
   commands?: Command[];
   /** False: it did not go and nothing shows it (the chat keeps one that failed as a failed bubble, true), so the words go
    *  back into the box. */
   onSend?: (m: Outgoing) => Promise<boolean>;
   onStop?: () => void;
-  /** Ctrl/⌘+Enter while the agent works or waits: after the message is queued, hands the queue over now (the queue panel's
+  /** Ctrl/⌘+Enter in queue mode: after the message is queued, hands the queue over now (the queue panel's
    *  Send now). Absent where the agent cannot take messages now; Ctrl/⌘+Enter then queues as Enter does. */
   onSendNow?: () => void | Promise<void>;
   /** Starts editing the last editable message in place (↑ in an empty box, Esc twice; #4503, #2945, #18238). */
@@ -857,12 +861,12 @@ export const Composer = memo(function Composer({
     });
   };
   const typed = Boolean(draft.trim() || pastedBlocks.length || atts.length || files.length || contexts.length || quote);
-  // the round button is Stop while the agent works and nothing is typed; with something typed Send queues it and a
+  // the round button is Stop while the agent works and nothing is typed; with something typed a
   // second Stop sits left of the action (cindy's mainSlotIsStop / showSecondaryStop)
   const barStops = Boolean(stopInBar) && wideForBarStop;
   const showStop = working && !typed && onStop && !barStops;
   const secondStop = Boolean(working && typed && onStop && !blocked && !barStops);
-  const queues = Boolean(working || needsYou);
+  const queues = deliveryMode === "queue";
   // an empty box and an idle agent: a primary action takes the send button's place (it would be off anyway), as on iOS
   const roundAction = Boolean(action?.primary) && !canSend && !(working && onStop) && !blocked && !disabled;
 
@@ -950,9 +954,10 @@ export const Composer = memo(function Composer({
     // file's display metadata after the prose where promptcontent.Files does not see a selection.
     const liveFiles = selected.filter((r) => r.kind === "file");
     const wire = withContexts(leading, body, images.length > 0) + (liveFiles.length ? `\n\n${liveFiles.map(contextXML).join("\n")}` : "");
+    const bypassQueue = now && queues && Boolean(onSendNow);
     const ok = await onSend({ text: wire, images,
       ...(commentImages.length || q.some((quote) => quote.comment?.image) ? { restoreCommentDraft: true } : {}),
-      ...(now && queues ? { sendNow: true } : {}),
+      ...(bypassQueue ? { sendNow: true } : {}),
       ...(quoteReply ? { quoteReply: true } : {}) }).catch((error) => {
       settleImages(false);
       settlePasted(false);
@@ -962,7 +967,7 @@ export const Composer = memo(function Composer({
     settleImages(!ok && current);
     settlePasted(!ok && current);
     if (!current) return;
-    if (ok && now && queues) await onSendNow?.();
+    if (ok && bypassQueue) await onSendNow?.();
     if (ok) {
       history.record(skillDraft(refs, writeInlineDraft(fullDoc)));
     } else {
@@ -1415,7 +1420,7 @@ export const Composer = memo(function Composer({
           {/* not overflow-hidden: the chips' tap areas reach past this row (touch-hit); the footer truncates its own text */}
           <div className="min-w-0 flex-1 px-1 text-[11.5px] whitespace-nowrap text-ink-3">{footer}</div>
           {trailing}
-          {/* while the agent works and something is typed, Stop stays left of the action and Send queues (cindy's second slot) */}
+          {/* While the agent works and something is typed, Stop stays left of the action (cindy's second slot). */}
           {secondStop && <StopButton stopping={stopping} onStop={onStop!} />}
           {action && !roundAction && (
             <button
@@ -1483,9 +1488,8 @@ export const Composer = memo(function Composer({
             <button
               type="button"
               data-testid="composer-send"
-              // a message sent while the agent works or waits on you goes in its queue (Session.queued)
-              aria-label={queues ? t("chat-composer.queue") : t("chat-composer.send")}
-              title={queues ? t("chat-composer.queue_hint") : t("chat-composer.send_hint")}
+              aria-label={queues ? t("chat-composer.queue") : deliveryMode === "immediate" ? t("chat-composer.send_immediately") : t("chat-composer.send")}
+              title={queues ? t("chat-composer.queue_hint") : deliveryMode === "immediate" ? t("chat-composer.send_immediately_hint") : t("chat-composer.send_hint")}
               disabled={!canSend}
               onClick={() => void submit()}
               className={ROUND}

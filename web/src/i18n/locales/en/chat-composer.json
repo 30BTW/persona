@@ -30,6 +30,8 @@
   "stopping": "Stopping…",
   "send": "Send",
   "send_hint": "Send (Enter) · New line (Shift+Enter)",
+  "send_immediately": "Send immediately",
+  "send_immediately_hint": "Send immediately (Enter)",
   "blocked_hint": "Not sent yet: {label}. What you wrote stays here.",
   "expand": "Expand the message box",
   "more_actions": "More actions",

@@ -30,6 +30,8 @@
   "stopping": "中断しています…",
   "send": "送信",
   "send_hint": "送信（Enter）· 改行（Shift+Enter）",
+  "send_immediately": "すぐに送信",
+  "send_immediately_hint": "すぐに送信（Enter）",
   "blocked_hint": "まだ送信されていません：{label}。書いた内容はここに残ります。",
   "expand": "入力欄を広げる",
   "more_actions": "その他の操作",
