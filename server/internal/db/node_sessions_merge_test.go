@@ -273,6 +273,26 @@ func TestMergeNodeSession(t *testing.T) {
 			}(),
 		},
 		{
+			name: "newer record owns segment_retired so rollback restore clears it",
+			older: func() NodeSession {
+				s := base()
+				s.SegmentOperation = "op-1"
+				s.SegmentRetired = true
+				return s
+			}(),
+			newer: func() NodeSession {
+				s := base()
+				s.SegmentRetired = false
+				return s
+			}(),
+			want: func() NodeSession {
+				s := base()
+				s.SegmentOperation = "op-1"
+				s.SegmentRetired = false
+				return s
+			}(),
+		},
+		{
 			name: "newer record owns the pending compaction checkpoint, an empty one clears it",
 			older: func() NodeSession {
 				s := base()
@@ -423,6 +443,8 @@ func TestNodeSessionMergeProjectionParity(t *testing.T) {
 			NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start, AutomaticCompacts: json.RawMessage(`[]`)}, compareJSON},
 		{"segment inputs cross snapshot", NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start, SegmentInputs: []string{"x", "y"}},
 			NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start, SegmentInputs: []string{"y", "x"}}, compareJSON},
+		{"segment retired latest wins", NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start, SegmentRetired: true},
+			NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start, SegmentRetired: false}, compareJSON},
 		{"tasks explicit overwrite", NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start, Tasks: []string{"old"}},
 			NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start}, compareJSON},
 		{"started_at keeps older", NodeSession{Launcher: "launcher", Cwd: "/cwd", StartedAt: start},

@@ -13,7 +13,7 @@ import (
 // Check its opaque generation on demand. Readers can use the new export immediately while
 // its pages replace the previously stored generation, starting at sequence zero.
 func (s *Service) archivedAgyChanged(ctx context.Context, st conversationHistoryStore, h *db.ConversationHistory) bool {
-	if !agyHistorySession(h.SessionID) || ctx.Value(frozenSegmentReadKey{}) != nil || s.historyMachineOffline(ctx, h.MachineID) {
+	if !agyHistorySession(h.SessionID) || histguard.HasFrozenSegment(ctx) || s.historyMachineOffline(ctx, h.MachineID) {
 		return false
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, historyDurableReadTimeout)

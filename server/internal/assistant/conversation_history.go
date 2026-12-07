@@ -140,38 +140,14 @@ type historyLook struct {
 // historySourceKey prevents a synchronization source read from reading itself from the database.
 type historySourceKey struct{}
 
-// liveHistoryReadKey asks historyCall to bypass the database cache and read the live source directly.
-// Unlike historySourceKey, logicalCall still resolves a logical conversation to its active segment, while
-// logicalHistoryPage clears this flag for retired frozen segments so their durable history remains cached.
-type liveHistoryReadKey struct{}
-
-func withLiveHistoryRead(ctx context.Context) context.Context {
-	return context.WithValue(ctx, liveHistoryReadKey{}, true)
-}
-
+// liveHistoryRead and frozenSegmentRead delegate to histguard so internal/assistant stays thin.
+func withLiveHistoryRead(ctx context.Context) context.Context { return histguard.WithLiveRead(ctx) }
 func withoutLiveHistoryRead(ctx context.Context) context.Context {
-	return context.WithValue(ctx, liveHistoryReadKey{}, false)
+	return histguard.WithoutLiveRead(ctx)
 }
-
-func liveHistoryRead(ctx context.Context) bool {
-	v, _ := ctx.Value(liveHistoryReadKey{}).(bool)
-	return v
-}
-
-type frozenSegmentReadKey struct{}
-
-type frozenSegmentSpec struct {
-	history string
-	end     int
-}
-
+func liveHistoryRead(ctx context.Context) bool { return histguard.LiveRead(ctx) }
 func withFrozenSegmentRead(ctx context.Context, history string, end int) context.Context {
-	return context.WithValue(ctx, frozenSegmentReadKey{}, frozenSegmentSpec{history: history, end: end})
-}
-
-func frozenSegmentRead(ctx context.Context) (frozenSegmentSpec, bool) {
-	v, ok := ctx.Value(frozenSegmentReadKey{}).(frozenSegmentSpec)
-	return v, ok && v.history != "" && v.end > 0
+	return histguard.WithFrozenSegment(ctx, history, end)
 }
 
 type historyPageMetaKey struct{}
@@ -267,6 +243,11 @@ func (s *Service) historySession(ctx context.Context, machine, sid string) (prot
 				c.Assistant = m.isAssistant(c)
 			}
 			return c, true
+		}
+		// Never fall back to logicalDevices.Session on physical segment reads:
+		// the logical row carries the active tail segment's revision, not the retired root's.
+		if _, wrapped := s.devs.(*logicalDevices); wrapped && ctx.Value(logicalSourceKey{}) != nil {
+			return proto.Session{}, false
 		}
 	}
 	return s.session(ctx, machine, sid)
@@ -371,6 +352,12 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 	if h == nil && !s.historyEligible(ctx, machine, p.SessionID) {
 		return nil, false, nil
 	}
+	frozenEnd, frozenCovered := 0, false
+	if h != nil {
+		frozenEnd, frozenCovered = histguard.FrozenCovered(ctx, h.History, func(from, through int) bool {
+			return conversationlog.Covers(h.Coverage, from, through)
+		})
+	}
 	if method == DeviceSessionItems && p.UserInputs {
 		if h != nil {
 			if out, ok := s.historyUserInputs(ctx, st, h, p); ok {
@@ -391,7 +378,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 		if h == nil || (method == "session.image" && p.Preview != 0) {
 			return nil, false, nil
 		}
-		if listed && (c.Rev == 0 || c.Rev != h.Revision || s.historyDirty(searchKey{machine, p.SessionID})) {
+		if !frozenCovered && listed && (c.Rev == 0 || c.Rev != h.Revision || s.historyDirty(searchKey{machine, p.SessionID})) {
 			return nil, false, nil
 		}
 		row, err := st.ConversationItem(ctx, machine, p.SessionID, h.History, p.ItemID)
@@ -448,16 +435,14 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 		if listed {
 			fresh = c.Rev > 0 && h.Revision == c.Rev && !s.historyDirty(searchKey{machine, p.SessionID})
 		}
-		frozenCovered := false
 		pageHistory := h
-		if frozen, ok := frozenSegmentRead(ctx); ok && h.History == frozen.history && conversationlog.Covers(h.Coverage, 0, frozen.end) {
-			// Retired frozen segments are immutable within [1..frozen.end] under their verified
+		if frozenCovered {
+			// Retired frozen segments are immutable within [1..frozenEnd] under their verified
 			// generation: serve straight from Postgres even if post-freeze bytes moved c.Rev or
 			// marked durable history dirty, avoiding live multi-megabyte JSONL re-parses on the node.
 			fresh = true
-			frozenCovered = true
 			copied := *h
-			end := frozen.end
+			end := frozenEnd
 			copied.TailSeq = &end
 			pageHistory = &copied
 		}
@@ -503,18 +488,23 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 	case <-time.After(historyStoreWait):
 	case <-ctx.Done():
 	}
+	source.Items = finalizeHistoryItems(source.Items, p)
+	out, err := json.Marshal(source)
+	return out, true, err
+}
+
+func finalizeHistoryItems(items []proto.Item, p historyParams) []proto.Item {
 	if p.FoldWork && p.After == nil && p.Through == nil {
 		if p.Before == nil || *p.Before <= 0 {
-			source.Items = transcript.FoldWorkLatest(source.Items)
+			items = transcript.FoldWorkLatest(items)
 		} else {
-			source.Items = transcript.FoldWork(source.Items)
+			items = transcript.FoldWork(items)
 		}
 	}
 	if p.LazyImages {
-		source.Items = proto.WithoutImageData(source.Items)
+		items = proto.WithoutImageData(items)
 	}
-	out, err := json.Marshal(source)
-	return out, true, err
+	return items
 }
 
 // historySharedRead reads a page from the source once for every identical request in flight, and decodes it once. The
@@ -570,7 +560,22 @@ func (s *Service) historyRememberLater(ctx context.Context, st conversationHisto
 	go func() {
 		defer close(ended)
 		defer release(s.historyWake)
-		err := s.historyRemember(ctx, st, machine, sid, previous, p, page, revision)
+		tail := (p.Before == nil || *p.Before <= 0) && p.Through == nil && !page.MoreAfter
+		err := histguard.PersistWithRetry(previous, page.History, tail, revision,
+			func(prev *db.ConversationHistory, rev int64) error {
+				return s.historyRemember(ctx, st, machine, sid, prev, p, page, rev)
+			},
+			func() (*db.ConversationHistory, string, int64, bool) {
+				latest, rerr := st.ConversationHistory(ctx, machine, sid)
+				if rerr != nil || latest == nil {
+					return nil, "", 0, false
+				}
+				return latest, latest.History, latest.Revision, true
+			},
+			func(e error) bool { return errors.Is(e, db.ErrConversationHistoryChanged) },
+			func(e error) bool { return errors.Is(e, errHistoryGenerationUnavailable) },
+			func() { s.historyMarkDirty(machine, sid); s.historyWake() },
+		)
 		if err != nil && !errors.Is(err, errHistoryGenerationUnavailable) {
 			s.logf("assistant: persist history page: %v", err)
 		}
@@ -580,6 +585,17 @@ func (s *Service) historyRememberLater(ctx context.Context, st conversationHisto
 		}
 	}()
 	return ended
+}
+
+func (s *Service) historyMarkDirty(machine, sid string) {
+	s.history.mu.Lock()
+	if s.history.changes == nil {
+		s.history.changes = map[searchKey]uint64{}
+	}
+	for _, alias := range s.physicalAliases(machine) {
+		s.history.changes[searchKey{alias, sid}]++
+	}
+	s.history.mu.Unlock()
 }
 
 func partialHistoryPage(raw json.RawMessage) json.RawMessage {
@@ -638,18 +654,8 @@ func (s *Service) historyPage(ctx context.Context, st conversationHistoryStore, 
 	if !fresh {
 		return nil, false, false, false
 	}
-	from, through, newest := 0, *h.TailSeq, p.After == nil
-	if p.After != nil {
-		from = max(0, *p.After)
-	}
-	if p.Through != nil {
-		from, through = max(0, intValue(p.From)-1), *p.Through
-		newest = false
-	}
-	if p.Before != nil && *p.Before > 0 {
-		through = min(through, *p.Before-1)
-	}
-	if through < from {
+	from, through, newest, validWindow := histguard.PageWindow(*h.TailSeq, p.After, p.From, p.Through, p.Before)
+	if !validWindow {
 		return nil, false, false, false
 	}
 	var span *conversationlog.Range
@@ -667,18 +673,7 @@ func (s *Service) historyPage(ctx context.Context, st conversationHistoryStore, 
 	}
 	requestedFrom, requestedThrough := from, through
 	from, through = max(from, span.From), min(through, span.Through)
-	limit := p.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 80
-	}
-	switch {
-	case p.Through != nil:
-		limit = 1000
-	case p.After != nil:
-		limit = 500
-	case p.Turns > 0:
-		limit = 2000
-	}
+	limit := histguard.LogicalPageLimit(p.Through != nil, p.After != nil, p.Turns, p.Limit)
 	read, cancel := s.historyDurableRead(ctx)
 	rows, err := st.ConversationItems(read, h.MachineID, h.SessionID, h.History, from, through, limit, newest)
 	cancel()
@@ -745,16 +740,7 @@ func (s *Service) historyPage(ctx context.Context, st conversationHistoryStore, 
 		answer.More = pageTo < min(*p.Through, *h.TailSeq)
 		answer.MoreAfter = false
 	}
-	if p.FoldWork && p.After == nil && p.Through == nil {
-		if p.Before == nil || *p.Before <= 0 {
-			answer.Items = transcript.FoldWorkLatest(answer.Items)
-		} else {
-			answer.Items = transcript.FoldWork(answer.Items)
-		}
-	}
-	if p.LazyImages {
-		answer.Items = proto.WithoutImageData(answer.Items)
-	}
+	answer.Items = finalizeHistoryItems(answer.Items, p)
 	out, err = json.Marshal(answer)
 	return out, coveragePartial, payloadIncomplete, err == nil
 }
@@ -1197,13 +1183,22 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 				// Retired sources remain readable for frozen history, but their tails do
 				// not revise the logical generation. Keep their original durable keys.
 				matches := 0
+				var matched conversationlog.Segment
 				for _, seg := range root.Segments {
 					if seg.SessionID == c.SessionID && s.physicalSameMachine(seg.MachineID, source) {
 						source = seg.MachineID
+						matched = seg
 						matches++
 					}
 				}
 				skip = matches != 1
+				if !skip && matched.State == "retired" && matched.FrozenEnd != nil && matched.SourceHistory != "" {
+					if h, err := st.ConversationHistory(ctx, source, c.SessionID); err == nil && h != nil &&
+						h.History == matched.SourceHistory && h.SummaryKnown &&
+						conversationlog.Covers(h.Coverage, 0, *matched.FrozenEnd) {
+						continue
+					}
+				}
 			}
 			if skip {
 				// Nothing this look found can be kept (a failed read, no logical conversation where only those are

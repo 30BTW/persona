@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -24,6 +25,17 @@ func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
 		}
 	}
 	return out
+}
+
+func logicalSegmentContext(ctx context.Context, seg conversationlog.Segment, strict bool) context.Context {
+	if seg.FrozenEnd != nil {
+		// Retired frozen segments cannot receive new sends or late native exports; keep durable history authoritative.
+		ctx = context.WithValue(withoutLiveHistoryRead(ctx), views.InlineViewSourceKey{}, nil)
+		if !strict && seg.State == "retired" && seg.SourceHistory != "" {
+			return withFrozenSegmentRead(ctx, seg.SourceHistory, *seg.FrozenEnd)
+		}
+	}
+	return ctx
 }
 
 // historySegments excludes pre-clear segments before any transcript or navigation source is read.
@@ -158,12 +170,10 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 	if !ok {
 		return nil, logicalRefusal(ctx, "unavailable")
 	}
-	if seg.State == "retired" && seg.FrozenEnd != nil {
-		ctx = withFrozenSegmentRead(ctx, seg.SourceHistory, *seg.FrozenEnd)
-	}
+	segCtx := logicalSegmentContext(ctx, seg, p.Strict)
 	check := func() error {
 		var tail historyPage
-		if err := s.physicalHistoryCall(ctx, seg.MachineID, DeviceSessionItems, map[string]any{"session_id": seg.SessionID, "limit": 1, "lazy_images": true, "strict_read": p.Strict}, &tail); err != nil {
+		if err := s.physicalHistoryCall(segCtx, seg.MachineID, DeviceSessionItems, map[string]any{"session_id": seg.SessionID, "limit": 1, "lazy_images": true, "strict_read": p.Strict}, &tail); err != nil {
 			return err
 		}
 		if err := observeReadSource(ctx, st, seg, tail.History); err != nil {
@@ -178,7 +188,7 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 	// Fetch the item first even for images: prove it is inside the frozen public
 	// range before fetching or returning its bytes through a scoped logical link.
 	var it proto.Item
-	if err := s.physicalHistoryCall(ctx, seg.MachineID, "session.item", params, &it); err != nil {
+	if err := s.physicalHistoryCall(segCtx, seg.MachineID, "session.item", params, &it); err != nil {
 		return nil, err
 	}
 	projected, ok, err := seg.Project(it, c.MachineID, c.SessionID, c.History)
@@ -192,7 +202,7 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 	if method == "session.image" {
 		var image proto.Image
 		params["preview"] = p.Preview
-		if err := s.physicalHistoryCall(ctx, seg.MachineID, method, params, &image); err != nil {
+		if err := s.physicalHistoryCall(segCtx, seg.MachineID, method, params, &image); err != nil {
 			return nil, err
 		}
 		if err := check(); err != nil {
@@ -207,18 +217,7 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 }
 
 func logicalPageLimit(p historyParams) int {
-	switch {
-	case p.Through != nil:
-		return 1000
-	case p.After != nil:
-		return 500
-	case p.Turns > 0:
-		return 2000
-	}
-	if p.Limit > 0 && p.Limit <= 500 {
-		return p.Limit
-	}
-	return 80
+	return histguard.LogicalPageLimit(p.Through != nil, p.After != nil, p.Turns, p.Limit)
 }
 
 func mergeLogicalSpan(coverage []conversationlog.Range, end int, seg conversationlog.Segment, from, to int) ([]conversationlog.Range, int, error) {
@@ -253,7 +252,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	limit := logicalPageLimit(p)
 	var coverage []conversationlog.Range
 	end := floor
-	moreSource := false
+	moreSource, moreOlder := false, false
 	strictQueried := 0
 	allStrict := p.Strict
 	var committedToSeq *int
@@ -313,139 +312,154 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		if p.Turns > 0 && !forward {
 			params["turns"] = min(p.Turns, 10)
 		}
-		segMeta := &historyPageMeta{}
-		segCtx := withHistoryPageMeta(ctx, segMeta)
-		if seg.FrozenEnd != nil {
-			// Retired frozen segments cannot receive new sends or late native exports; keep durable history authoritative.
-			segCtx = context.WithValue(withoutLiveHistoryRead(segCtx), views.InlineViewSourceKey{}, nil)
-			if seg.State == "retired" && seg.SourceHistory != "" {
-				segCtx = withFrozenSegmentRead(segCtx, seg.SourceHistory, *seg.FrozenEnd)
-			}
-		}
-		var source historyPage
-		if err := s.physicalHistoryCall(segCtx, seg.MachineID, DeviceSessionItems, params, &source); err != nil {
-			if isMissingTranscriptErr(err) && s.isUnwrittenSegmentReadable(ctx, c, seg) {
-				var spanErr error
-				coverage, end, spanErr = mergeLogicalSpan(coverage, end, seg, 0, 0)
-				if spanErr != nil {
-					return page, spanErr
+		segCtx := logicalSegmentContext(ctx, seg, p.Strict)
+		stopSegments := false
+		for inner := 0; inner < histguard.MaxSegmentBackwardPages; inner++ {
+			reqBefore, _ := params["before_seq"].(int)
+			segMeta := &historyPageMeta{}
+			innerCtx := withHistoryPageMeta(segCtx, segMeta)
+			var source historyPage
+			if err := s.physicalHistoryCall(innerCtx, seg.MachineID, DeviceSessionItems, params, &source); err != nil {
+				if isMissingTranscriptErr(err) && s.isUnwrittenSegmentReadable(ctx, c, seg) {
+					var spanErr error
+					coverage, end, spanErr = mergeLogicalSpan(coverage, end, seg, 0, 0)
+					if spanErr != nil {
+						return page, spanErr
+					}
+					break
 				}
-				continue
+				return page, err
 			}
-			return page, err
-		}
-		// A raw range can omit its generation. In a frozen segment, a newer source can supply a verified
-		// continuation so a cursor from a detached window can still page forward through that segment.
-		if source.History == "" && p.After != nil && seg.FrozenEnd != nil {
-			from := max(1, *p.After+1-seg.Offset)
-			through := from + min(*seg.FrozenEnd-from, 2*proto.MaxWindowRadius)
-			scoped := proto.ItemsWindowRequest{SessionID: proto.NavigationSessionID(seg.SessionID), FromSeq: from, ThroughSeq: through, BeforeSeq: *seg.FrozenEnd + 1}
-			var window proto.ItemsWindow
-			if err := s.physicalHistoryCall(segCtx, seg.MachineID, proto.MethodSessionItemsWindow, scoped, &window); err == nil && window.Matches(scoped) {
-				source = historyPage{Items: window.Items, History: window.History, FromSeq: &window.FromSeq, ToSeq: &window.ToSeq, MoreAfter: window.MoreAfter}
-			}
-		}
-		if source.History == "" {
-			if len(source.Items) == 0 && intValue(source.ToSeq) == 0 && s.isUnwrittenSegmentReadable(ctx, c, seg) {
-				var spanErr error
-				coverage, end, spanErr = mergeLogicalSpan(coverage, end, seg, 0, 0)
-				if spanErr != nil {
-					return page, spanErr
+			// A raw range can omit its generation. In a frozen segment, a newer source can supply a verified
+			// continuation so a cursor from a detached window can still page forward through that segment.
+			if source.History == "" && p.After != nil && seg.FrozenEnd != nil {
+				from := max(1, *p.After+1-seg.Offset)
+				through := from + min(*seg.FrozenEnd-from, 2*proto.MaxWindowRadius)
+				scoped := proto.ItemsWindowRequest{SessionID: proto.NavigationSessionID(seg.SessionID), FromSeq: from, ThroughSeq: through, BeforeSeq: *seg.FrozenEnd + 1}
+				var window proto.ItemsWindow
+				if err := s.physicalHistoryCall(innerCtx, seg.MachineID, proto.MethodSessionItemsWindow, scoped, &window); err == nil && window.Matches(scoped) {
+					source = historyPage{Items: window.Items, History: window.History, FromSeq: &window.FromSeq, ToSeq: &window.ToSeq, MoreAfter: window.MoreAfter}
 				}
-				continue
 			}
-			return page, logicalRefusal(ctx, "missing_generation")
-		}
-		if source.Partial {
-			// Never let a degraded durable fallback overwrite a segment's observed source
-			// generation or project items from a mismatched/stale generation.
-			if seg.SourceHistory != "" && source.History != seg.SourceHistory {
-				return page, logicalRefusal(ctx, "unavailable")
+			if source.History == "" {
+				if len(source.Items) == 0 && intValue(source.ToSeq) == 0 && s.isUnwrittenSegmentReadable(ctx, c, seg) {
+					var spanErr error
+					coverage, end, spanErr = mergeLogicalSpan(coverage, end, seg, 0, 0)
+					if spanErr != nil {
+						return page, spanErr
+					}
+					break
+				}
+				return page, logicalRefusal(ctx, "missing_generation")
 			}
-		} else if err := observeReadSource(ctx, st, seg, source.History); err != nil {
-			return page, err
-		}
-		strictQueried++
-		allStrict = allStrict && source.StrictRead
-		// A fold must be built after combining segments, never imported as source data.
-		for _, it := range source.Items {
-			projected, ok, err := seg.Project(it, c.MachineID, c.SessionID, c.History)
+			if source.Partial {
+				// Never let a degraded durable fallback overwrite a segment's observed source
+				// generation or project items from a mismatched/stale generation.
+				if seg.SourceHistory != "" && source.History != seg.SourceHistory {
+					return page, logicalRefusal(ctx, "unavailable")
+				}
+			} else if err := observeReadSource(ctx, st, seg, source.History); err != nil {
+				return page, err
+			}
+			strictQueried++
+			allStrict = allStrict && source.StrictRead
+			// A fold must be built after combining segments, never imported as source data.
+			for _, it := range source.Items {
+				if !forward && inner > 0 && reqBefore > 0 && it.Seq >= reqBefore {
+					continue
+				}
+				projected, ok, err := seg.Project(it, c.MachineID, c.SessionID, c.History)
+				if err != nil {
+					return page, err
+				}
+				if !ok {
+					continue
+				}
+				if p.After != nil && projected.Seq <= *p.After || p.Before != nil && *p.Before > 0 && projected.Seq >= *p.Before || p.Through != nil && (projected.Seq < intValue(p.From) || projected.Seq > *p.Through) {
+					continue
+				}
+				if seg.State == "retired" {
+					projected.RetiredSegment = true
+				}
+				page.Items = append(page.Items, projected)
+			}
+			sourceHasMore := source.HasMore != nil && *source.HasMore
+			from, to := intValue(source.FromSeq), intValue(source.ToSeq)
+			if source.ToSeq == nil {
+				for _, it := range source.Items {
+					to = max(to, it.Seq)
+				}
+			}
+			if !forward && source.FromSeq == nil && (source.HasMore == nil || *source.HasMore) {
+				if len(source.Items) > 0 {
+					from = max(0, source.Items[0].Seq-1)
+				} else if sourceHasMore {
+					from = to
+				}
+			}
+			if !forward {
+				to = histguard.NormalizeBackwardToSeq(to, reqBefore, source.ToSeq == nil, inner > 0 || seg.FrozenEnd != nil)
+			}
+			var err error
+			coverage, end, err = mergeLogicalSpan(coverage, end, seg, from, to)
 			if err != nil {
 				return page, err
 			}
-			if !ok {
-				continue
+			if !forward && (p.Before == nil || *p.Before <= 0) && index == 0 && inner == 0 && seg.FrozenEnd == nil &&
+				source.CommittedToSeq != nil && *source.CommittedToSeq >= 0 {
+				projectedCommitted := seg.Offset + *source.CommittedToSeq
+				committedToSeq = &projectedCommitted
 			}
-			if p.After != nil && projected.Seq <= *p.After {
-				continue
-			}
-			if p.Before != nil && *p.Before > 0 && projected.Seq >= *p.Before {
-				continue
-			}
-			if p.Through != nil && (projected.Seq < intValue(p.From) || projected.Seq > *p.Through) {
-				continue
-			}
-			if seg.State == "retired" {
-				projected.RetiredSegment = true
-			}
-			page.Items = append(page.Items, projected)
-		}
-		from, to := intValue(source.FromSeq), intValue(source.ToSeq)
-		if source.ToSeq == nil {
-			for _, it := range source.Items {
-				to = max(to, it.Seq)
-			}
-		}
-		if !forward && source.FromSeq == nil && (source.HasMore == nil || *source.HasMore) {
-			if len(source.Items) > 0 {
-				from = max(0, source.Items[0].Seq-1)
-			} else if source.HasMore != nil && *source.HasMore {
-				from = to
-			}
-		}
-		var err error
-		coverage, end, err = mergeLogicalSpan(coverage, end, seg, from, to)
-		if err != nil {
-			return page, err
-		}
-		if !forward && (p.Before == nil || *p.Before <= 0) && index == 0 && seg.FrozenEnd == nil &&
-			source.CommittedToSeq != nil && *source.CommittedToSeq >= 0 {
-			projectedCommitted := seg.Offset + *source.CommittedToSeq
-			committedToSeq = &projectedCommitted
-		}
-		if seg.FrozenEnd != nil {
-			segEnd := seg.Offset + *seg.FrozenEnd
-			if p.Through != nil {
-				segEnd = min(segEnd, *p.Through)
-			}
-			end = max(end, segEnd)
-		}
-		page.Partial = page.Partial || source.Partial
-		page.Fallback = page.Fallback || source.Fallback
-		segCoveragePartial := source.Fallback || (source.Partial && (!segMeta.observed || segMeta.coveragePartial))
-		coveragePartial = coveragePartial || segCoveragePartial
-		payloadIncomplete = payloadIncomplete || (segMeta.observed && segMeta.payloadIncomplete)
-		moreSource = moreSource || source.MoreAfter || source.More
-		if (p.After != nil || p.Through != nil) && seg.FrozenEnd != nil && (source.MoreAfter || source.More) {
-			break // finish this segment before advancing to its successor
-		}
-		if !forward && (from > 0 || (source.HasMore != nil && *source.HasMore)) {
-			break // this segment still has older lines before its window; do not skip across them to an older segment
-		}
-		if len(page.Items) >= limit && (p.Turns <= 0 || forward) {
-			moreSource = moreSource || forward && index+1 < len(segs)
-			break
-		}
-		if p.Turns > 0 && !forward {
-			seen := 0
-			for _, it := range page.Items {
-				if transcript.IsPagePrompt(it) {
-					seen++
+			if seg.FrozenEnd != nil {
+				segEnd := seg.Offset + *seg.FrozenEnd
+				if p.Through != nil {
+					segEnd = min(segEnd, *p.Through)
 				}
+				end = max(end, segEnd)
 			}
-			if seen >= min(p.Turns, 10) {
+			page.Partial = page.Partial || source.Partial
+			page.Fallback = page.Fallback || source.Fallback
+			coveragePartial = coveragePartial || source.Fallback || (source.Partial && (!segMeta.observed || segMeta.coveragePartial))
+			payloadIncomplete = payloadIncomplete || (segMeta.observed && segMeta.payloadIncomplete)
+			moreSource = moreSource || source.MoreAfter || source.More
+			if forward {
+				if (p.After != nil || p.Through != nil) && seg.FrozenEnd != nil && (source.MoreAfter || source.More) {
+					stopSegments = true
+					break // finish this segment before advancing to its successor
+				}
+				if len(page.Items) >= limit && p.Turns <= 0 {
+					moreSource = moreSource || index+1 < len(segs)
+					stopSegments = true
+				}
 				break
 			}
+			firstSeq := 0
+			if len(source.Items) > 0 {
+				firstSeq = source.Items[0].Seq
+			}
+			nextBefore, continueInner, segMoreOlder, stop := histguard.BackwardPageStep(
+				len(page.Items), limit, p.Turns,
+				func() int {
+					seen := 0
+					for _, it := range page.Items {
+						if transcript.IsPagePrompt(it) {
+							seen++
+						}
+					}
+					return seen
+				},
+				inner, reqBefore, firstSeq, sourceHasMore, from, index+1 < len(segs),
+			)
+			moreOlder = moreOlder || segMoreOlder
+			if continueInner {
+				params["before_seq"] = nextBefore
+				continue
+			}
+			stopSegments = stop
+			break
+		}
+		if stopSegments {
+			break
 		}
 	}
 	sort.SliceStable(page.Items, func(i, j int) bool { return page.Items[i].Seq < page.Items[j].Seq })
@@ -522,23 +536,14 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	if forward {
 		page.MoreAfter = moreSource || to < end
 	} else {
-		more := from > floor
+		more := from > floor || moreOlder
 		page.HasMore = &more
 	}
 	if p.Through != nil {
 		page.More = page.MoreAfter
 		page.MoreAfter = false
 	}
-	if p.FoldWork && p.After == nil && p.Through == nil {
-		if p.Before == nil || *p.Before <= 0 {
-			page.Items = transcript.FoldWorkLatest(page.Items)
-		} else {
-			page.Items = transcript.FoldWork(page.Items)
-		}
-	}
-	if p.LazyImages {
-		page.Items = proto.WithoutImageData(page.Items)
-	}
+	page.Items = finalizeHistoryItems(page.Items, p)
 	if err := s.checkLogicalRead(ctx, st, c); err != nil {
 		return page, err
 	}

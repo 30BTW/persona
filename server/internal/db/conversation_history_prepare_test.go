@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -113,6 +114,33 @@ func TestPrepareConversationPageRows(t *testing.T) {
 					t.Fatalf("expected error for %s", tc.name)
 				}
 			})
+		}
+	})
+}
+
+func TestReconcileSameGenerationRevision(t *testing.T) {
+	tail10 := 10
+	t.Run("older non-tail backfill preserves stored revision and tail", func(t *testing.T) {
+		rev, tail, err := reconcileSameGenerationRevision(200, 100, false, &tail10)
+		if err != nil || rev != 200 || tail == nil || *tail != 10 {
+			t.Fatalf("got rev=%d tail=%v err=%v, want rev=200 tail=10 nil", rev, tail, err)
+		}
+	})
+	t.Run("zero-revision non-tail backfill preserves stored revision and tail", func(t *testing.T) {
+		rev, tail, err := reconcileSameGenerationRevision(200, 0, false, &tail10)
+		if err != nil || rev != 200 || tail == nil || *tail != 10 {
+			t.Fatalf("got rev=%d tail=%v err=%v, want rev=200 tail=10 nil", rev, tail, err)
+		}
+	})
+	t.Run("newer non-tail advances revision and clears old tail", func(t *testing.T) {
+		rev, tail, err := reconcileSameGenerationRevision(100, 200, false, &tail10)
+		if err != nil || rev != 200 || tail != nil {
+			t.Fatalf("got rev=%d tail=%v err=%v, want rev=200 tail=nil nil", rev, tail, err)
+		}
+	})
+	t.Run("stale tail is rejected", func(t *testing.T) {
+		if _, _, err := reconcileSameGenerationRevision(200, 100, true, &tail10); !errors.Is(err, ErrConversationHistoryChanged) {
+			t.Fatalf("got err=%v, want ErrConversationHistoryChanged", err)
 		}
 	})
 }

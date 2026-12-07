@@ -100,6 +100,21 @@ func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem
 	return prepared, hasCompact, nil
 }
 
+// reconcileSameGenerationRevision merges a page's revision into an existing same-generation history row.
+// Non-tail older or zero-revision backfills never downgrade the stored revision or clear its verified tail_seq,
+// while stale tail writes are still rejected with ErrConversationHistoryChanged.
+func reconcileSameGenerationRevision(storedRev, pageRev int64, pageTail bool, storedTail *int) (int64, *int, error) {
+	if pageTail && pageRev != 0 && storedRev != 0 && pageRev < storedRev {
+		return 0, nil, ErrConversationHistoryChanged
+	}
+	nextRev := max(pageRev, storedRev)
+	nextTail := storedTail
+	if nextRev != storedRev {
+		nextTail = nil // the old end is no proof of the new end
+	}
+	return nextRev, nextTail, nil
+}
+
 // PutConversationPage atomically stores bounded items and coverage, fencing both
 // concurrent deletion and generation replacement across manager processes.
 func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error {
@@ -132,6 +147,7 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		if err := json.Unmarshal(coverage, &ranges); err != nil {
 			return err
 		}
+		nextRevision := p.Revision
 		if old != p.History {
 			if p.FromSeq != 0 && inserted.RowsAffected() == 0 {
 				return ErrConversationHistoryChanged // fetch the replacement from its beginning
@@ -143,11 +159,11 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 			if _, err := tx.Exec(ctx, `UPDATE conversation_histories SET summary='',summary_known=false WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID); err != nil {
 				return err
 			}
-		} else if p.Revision != 0 && revision != 0 && p.Revision < revision {
-			return ErrConversationHistoryChanged
-		}
-		if p.Revision != 0 && revision != p.Revision {
-			tail = nil // the old end is no proof of the new end
+		} else {
+			nextRevision, tail, err = reconcileSameGenerationRevision(revision, p.Revision, p.Tail, tail)
+			if err != nil {
+				return err
+			}
 		}
 		ranges = conversationlog.MergeRanges(ranges, conversationlog.Range{From: p.FromSeq, Through: p.ThroughSeq})
 		if len(ranges) > 128 {
@@ -185,7 +201,7 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		// Likewise the checkpoint: a page that proves nothing new leaves the row (and its updated_at) as it is.
 		_, err = tx.Exec(ctx, `UPDATE conversation_histories SET history=$3,revision=$4,coverage=$5,tail_seq=$6,updated_at=now()
 			WHERE machine_id=$1 AND session_id=$2
-			AND (history,revision,coverage,tail_seq) IS DISTINCT FROM ($3::text,$4::bigint,$5::jsonb,$6::integer)`, p.MachineID, p.SessionID, p.History, p.Revision, raw, tail)
+			AND (history,revision,coverage,tail_seq) IS DISTINCT FROM ($3::text,$4::bigint,$5::jsonb,$6::integer)`, p.MachineID, p.SessionID, p.History, nextRevision, raw, tail)
 		return err
 	})
 }
