@@ -1937,7 +1937,7 @@ extension AssistantSidebar {
     /// to all of them and no row stands under them for it.
     private var allChatsOnHeading: some View {
         Button { ui.autoList = AutoConversationsRoute(source: nil) } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: Theme.Space.xxs) {
                 // The catalog's own "All", already translated, as the sidebar's directions row and Knowledge use it:
                 // a key of my own would have read as its English text in every other language until someone noticed
                 // (the l10n check passes a SwiftUI literal key the catalog lacks).
@@ -2110,7 +2110,7 @@ extension AssistantSidebar {
         .accessibilityIdentifier("sidebar-recent-fold")
         if tabDrawer {
             // Siblings, not one inside the other: a Button in a Button's label leaves both untappable (#24865).
-            HStack(spacing: 0) {
+            HStack(spacing: Theme.Space.flush) {
                 fold
                 Spacer(minLength: Theme.Space.s)
                 allChatsOnHeading
