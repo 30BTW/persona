@@ -1,4 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { AssistantView } from "../../lib/extension-wire";
+import { summaryStatus } from "../../lib/summary-card";
+import { LiveCard } from "../../ui/AssistantCard";
 import { t } from "../../i18n";
 import { needsYouBySupervisor, type AssistantEntries, type NeedsYouItem, type RunningTask } from "../../lib/assistant-entries";
 import { buildRowSteps, partitionRunningDetails, sanitizeOneLine, type QueuedRunningTask } from "../../lib/assistant-overview";
@@ -446,7 +449,7 @@ function useTrayDismiss(panel: React.RefObject<HTMLElement | null>, close: () =>
 /** The tray loads when one of the assistant's capsules is opened. */
 export function AssistantTrayContents({ tray, id, label, count, openBoard, close,
                                        conversation, entries, waiting, directWaiting, needsCount, ownAsks, openRows,
-                                       toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp }: {
+                                       toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp, summary }: {
   tray: AssistantTray;
   id: string;
   label: string;
@@ -469,6 +472,8 @@ export function AssistantTrayContents({ tray, id, label, count, openBoard, close
   replying?: boolean;
   /** The Inbox items handed to this conversation that still want a write-back (#24989). */
   wrapUp?: readonly InboxItem[];
+  /** The progress summary the Summary entry opens (#25535): the hub's card, drawn in its pinned look. */
+  summary?: AssistantView;
 }) {
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -550,7 +555,7 @@ export function AssistantTrayContents({ tray, id, label, count, openBoard, close
         {tray === "finished" && <ClearSeenButton items={entries.finished} onClear={() => heading.current?.focus({ preventScroll: true })} />}
         {/* one way out of the tray (#24596, S08): the verify drawer's is Expand in side panel. Wrap up's is the
             Inbox, not the task board: its rows are Inbox items, which the board does not hold (#24989). */}
-        {!verifyPreview && (tray === "wrapup" ? (
+        {!verifyPreview && tray !== "summary" && (tray === "wrapup" ? (
           <Button tone="quiet" size="sm" testId="tray-open-inbox" className="touch-hit pr-1 pl-2" onClick={() => { close(); navigate({ name: "inbox" }); }}>
             {t("assistant-tasks.tray_inbox")}
             <Icon name="chevronRight" size={12} />
@@ -598,6 +603,12 @@ export function AssistantTrayContents({ tray, id, label, count, openBoard, close
         </div>}
         {/* how a task ended, instead of a card in the chat (#8237): what finished in the last 24 hours, newest first, seen
             or not; one nobody opened yet says Just finished (#10922) */}
+        {/* the progress summary (#25535): its status line (the update time, "No new progress"), then the card itself in
+            the pinned look, its title and status left out of it (they are the header and the line above) */}
+        {tray === "summary" && (summary ? <div data-tray-summary className="pb-2">
+          {summaryStatus(summary) && <p data-summary-status className="px-3 pb-1 text-label text-ink-2 tabular-nums">{summaryStatus(summary)}</p>}
+          <LiveCard conversation={conversation} id={summary.id} first={summary} pinned />
+        </div> : <p className="p-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_summary")}</p>)}
         {tray === "finished" && <div data-tray-finished className="divide-y divide-line">
           <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} /></Suspense>
         </div>}

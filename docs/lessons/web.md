@@ -1997,7 +1997,7 @@ the new visit's reads for the same resource.
 
 ## Measure a fading-in block by layout, not by its box on screen (#23000)
 
-The open pinned card (`views/chat/PinnedCard.tsx`) ends its height at the bottom of one of its blocks, so no row is cut in
+The open pinned card (`views/chat/PinnedCard.tsx`, removed in #25535 when the summary moved into the capsule row) ended its height at the bottom of one of its blocks, so no row is cut in
 half. Measured with `getBoundingClientRect`, the blocks read about 5 px off while the sections' 280 ms fade-up transform
 ran, and the card stopped through the wrong row. Sum `offsetTop` up the `offsetParent` chain to the scroller (make it
 `relative`) instead: layout alone, which neither a transform nor the scroller's own scrolling moves. Colored words on

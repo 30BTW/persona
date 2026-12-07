@@ -164,16 +164,18 @@ Broadcast `assistant_view` with payload `{conversation, view: {id, version, view
 
 At most 64 KB per card, 200 cards per chat. Persist content first; push events are limited to once per second per card. Coalesce only notifications, never merely queue unsaved content in memory. Creation and updates do not send separate notifications; the assistant uses notify_user when the user needs reminding.
 
-**Pinned to the top (#23000).** The envelope's optional `pin` (`top`) moves a card out of the transcript into a count
-card under the conversation's top bar: the card's title, under it the text of its leading section keyed `status` (the
-progress card's update time), and its counts (`View.counts`: at most four `{label, count, color}`, the hub's words and
-colors, on the card's root only), that opens in place to the card itself (web `views/chat/PinnedCardSlot.tsx`, iOS
-`PinnedCard`). Open, the count row stays on top, so the card's first page leaves out its title and that status section;
-its other pages keep their titles. No client counts the card's rows or reads its fallback for this. Only the manager pins a card: today the progress
+**Pinned (#23000, #25535).** The envelope's optional `pin` (`top`) marks the card the conversation keeps in reach. The
+web draws it as the capsule row's last entry, Summary (`lib/summary-card.ts`, `views/assistant/Tasks.tsx`). The entry
+shows the card's `View.entry_count` (the one number a client folding the card into an entry shows, the hub's) and opens a
+tray holding the card. In the transcript it is one line of its title and counts (`View.counts`: at most four
+`{label, count, color}`, the hub's words and colors, on the card's root only) that opens the same tray. The iPhone still
+draws a count card under the top bar that opens in place (`PinnedCard`). Either way, its title and the text of its
+leading section keyed `status` (the progress card's update time) are said beside the card, so the card's first page
+leaves them out; its other pages keep their titles. No client counts the card's rows or reads its fallback for this. Only the manager pins a card: today the progress
 conversation's ([owner-utterances.md](owner-utterances.md) "Progress"); the model's `view_show` and `view_update` neither set
 nor keep it, and `view_update` refuses the progress card. A conversation has at most one pinned card
-(`assistant_views_one_pin`): a newer one takes the pin from the one before in the same write. A client without the
-bar draws the card where it was shown. Whether the pinned card still needs the owner's look is the card's own
+(`assistant_views_one_pin`): a newer one takes the pin from the one before in the same write. A client that draws no
+entry (or bar) draws the card where it was shown. Whether the pinned card still needs the owner's look is the card's own
 `View.needs_look` (#23246, the card's root only): the hub's answer, the same on every device; an app sends the card's
 action `opened` when the owner opens it and only reads the field ([owner-utterances.md](owner-utterances.md) "Progress").
 

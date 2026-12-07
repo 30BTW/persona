@@ -193,7 +193,6 @@ import { t } from "../../i18n";
 import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 import { AssistantUpdateSlot } from "./AssistantUpdateSlot";
 import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
-import { PinnedCardSlot } from "./PinnedCardSlot";
 import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
 import type { ReturnPosition } from "./PinnedAnchorBar";
 import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
@@ -4102,7 +4101,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       {isMain && !embedded && <MainRuntimeSlot sid={sid} />}
       {isMain && !embedded && <MainRotationNotice sid={sid} manager={session?.manager ?? assistantManager} />}
       {isAssistant && !embedded && <AssistantUpdateSlot mid={mid} manager={session?.manager ?? assistantManager} />}
-      {isAssistant && !embedded && !notFound && <PinnedCardSlot conversation={sid} />}
       {isAssistant && !embedded && !notFound && (
         <ConversationTopicsSlot
           key={`${mid}/${sid}`}

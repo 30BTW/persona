@@ -41,7 +41,8 @@ import { plainMarkdown } from "../../lib/plain-markdown";
 import { sameManager } from "../../lib/manager-choice";
 import { LiveCard } from "../../ui/AssistantCard";
 import { conversationCards, useCards } from "../../lib/assistant-views";
-import { usePinnedCardShown } from "../chat/PinnedCardSlot";
+import { onSummaryTrayRequest, openedSummary, requestSummaryTray, summaryCard, summaryCount, summaryIsNew } from "../../lib/summary-card";
+import { pinnedInk } from "../extensions/pinned-look";
 import type { AssistantView } from "../../lib/extension-wire";
 import { getState, taskSessionLookup, useStore, type State } from "../../lib/store";
 import type { AgentState, Interaction, Item, Machine, Session } from "../../lib/types";
@@ -69,7 +70,7 @@ import {  useShownManager } from "../../lib/manager-choice";
 import { underCard } from "../chat/under-card";
 import type { RuleCard } from "../../lib/rule-suggestion";
 import { stateOf } from "../../lib/format";
-import { formatDate, t } from "../../i18n";
+import { formatDate, formatList, formatNumber, t } from "../../i18n";
 import {} from "../../lib/compatibility";
 import { reportBoundary } from "../../lib/error-hook";
 import { reloadCardChunk } from "../../lib/card-chunk-reload";
@@ -345,8 +346,8 @@ export const FeedLineView = memo(function FeedLineView({ item, simplified = fals
       return <FeedNoticeCard text={text} title={known ? title : undefined} onOpenTask={known && ref ? () => openTask(ref) : undefined} />;
     }
     case "view":
-      // a live card: drawn where it was first shown, again at each version (ui/AssistantCard.tsx), unless the chat draws
-      // it at its top, pinned (views/chat/PinnedCardSlot.tsx)
+      // a live card: drawn where it was first shown, again at each version (ui/AssistantCard.tsx); the progress summary
+      // the hub pins is one line there, opening the Summary entry's tray (#25535)
       return item.ref ? <FeedLiveCard conversation={item.conversation} id={item.ref} first={(item.body as { view?: AssistantView } | undefined)?.view} /> : null;
     default:
       return null;
@@ -444,9 +445,35 @@ function FeedNoticeCard({ text, title, onOpenTask }: { text: string; title?: str
 
 /** A live card in the transcript: none where the conversation draws it at its top, pinned. */
 function FeedLiveCard({ conversation, id, first }: { conversation: string; id: string; first?: AssistantView }) {
-  const pinnedShown = usePinnedCardShown(conversation);
-  const pinned = useCards((s) => conversationCards(conversation, s).views[id]?.pin === "top");
-  return pinnedShown && pinned ? null : <LiveCard conversation={conversation} id={id} first={first} />;
+  const card = useCards((s) => conversationCards(conversation, s).views[id]);
+  // the progress summary the hub keeps current (pin "top"): one line here, the card in the Summary entry's tray (#25535)
+  return card?.pin === "top" ? <SummaryLine conversation={conversation} card={card} /> : <LiveCard conversation={conversation} id={id} first={first} />;
+}
+
+/** The progress summary in the transcript, where the hub posted it (#25535): its title, the hub's counts (each number in
+ *  its color, at most four, wrapping on a narrow screen) and a dot while it still needs the owner's look, one button that
+ *  opens the Summary entry's tray. */
+function SummaryLine({ conversation, card }: { conversation: string; card: AssistantView }) {
+  const title = card.view.title || t("assistant-tasks.tray_summary");
+  const counts = (Array.isArray(card.view.counts) ? card.view.counts : []).filter((c) => !!c && typeof c.label === "string" && Number.isFinite(c.count)).slice(0, 4);
+  const fresh = summaryIsNew(card);
+  const name = formatList([t("assistant-tasks.summary_open", { title }), ...counts.map((c) => `${formatNumber(c.count)} ${c.label}`), ...(fresh ? [t("assistant-tasks.summary_new")] : [])],
+    { type: "conjunction", style: "narrow" });
+  return (
+    <button type="button" data-summary-line aria-label={name} onClick={() => requestSummaryTray(conversation)}
+      className="flex w-full items-center gap-2.5 rounded-card bg-neutral-bubble py-2.5 pr-3 pl-3.5 text-left transition-colors hover:bg-hover">
+      {fresh && <span aria-hidden data-summary-new className="size-1.5 shrink-0 rounded-full bg-accent" />}
+      <span className="shrink-0 text-meta font-semibold text-ink">{title}</span>
+      <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-0.5 text-label text-ink-2">
+        {counts.map((c, i) => (
+          <span key={i} data-summary-count className="whitespace-nowrap">
+            <span className="mr-1 font-semibold tabular-nums" style={{ color: pinnedInk(c.color) }}>{formatNumber(c.count)}</span>{c.label}
+          </span>
+        ))}
+      </span>
+      <Icon name="chevronRight" size={13} className="shrink-0 text-ink-3" />
+    </button>
+  );
 }
 
 /** Under a message to a task whose Agents had all stopped: the hand-off card of the new Agent it started (#4754, #5096).
@@ -567,12 +594,12 @@ export function MessageCard({ item }: { item: FeedItem }) {
  *  radius, padding and type size, like iOS DockPillLabel (#2999), and a 44 px touch area (#24551). */
 export const DOCK_CAPSULE = "touch-hit inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-tree-row";
 
-export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review" | "finished" | "wrapup";
+export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review" | "finished" | "wrapup" | "summary";
 /** Each entry's mark: Needs you waits on the user, In progress is work under way (drawn as the Working mark itself);
  *  To verify (`user_check`) is calm orange apart from red Needs you; Persona reviewing is neutral, since nothing in it
  *  is the user's (#8678); Finished is the green of a finished row's check (#10922). An open entry keeps its mark
  *  (#24551). */
-const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-orange", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green", wrapup: "bg-ink-3" };
+const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-orange", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green", wrapup: "bg-ink-3", summary: "bg-(--hue-purple)" };
 const EMPTY_FEED: FeedItem[] = [];
 const EMPTY_CARDS: TaskCardMetadata[] = [];
 
@@ -601,6 +628,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   }, []);
   const setTray = (next: AssistantTray | null) => {
     if (!next) { clearTray(); return; }
+    // the owner opened the summary: what it shows no longer needs their look, on every device (#24076)
+    if (next === "summary") openedSummary(conversation, summaryNow.current);
     setTrayNow(next);
     setOpenRows(new Set());
     bar.current?.querySelector(`[data-tray-entry="${next}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -616,6 +645,11 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const [pagerShown, setPagerShown] = useState(false);
   const trayId = useId();
   const decisionId = useId();
+  // the progress summary the hub keeps current for this conversation (pin "top", #25535); the transcript draws it as a
+  // line that opens the Summary entry's tray
+  const summary = useCards((s) => summaryCard(conversationCards(conversation, s).views));
+  const summaryNow = useRef(summary); // what setTray reads, also from the listeners subscribed once per conversation
+  summaryNow.current = summary;
   const hasDecisions = turnAsks.length > 0 || taskDecisions.length > 0;
   const revealDecision = useRef<((id: string) => boolean) | null>(null);
   const manager = useShownManager();
@@ -662,7 +696,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   // chips drew over the composer, now the Wrap up entry's own, so the capsule row is the one row of entries
   const scope = useScope("installed");
   const wrapUp = useInbox((s) => conversationWrapUps(s.items, s.history, scope, conversation));
-  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: parkedCount, review: badgeOf(entries.review), finished: entries.finished.filter((item) => item.fresh).length, wrapup: wrapUp.length };
+  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: parkedCount, review: badgeOf(entries.review), finished: entries.finished.filter((item) => item.fresh).length, wrapup: wrapUp.length, summary: summaryCount(summary) };
   const openOwn = (id: string, keepBar = false) => {
     setTray(null);
     if (revealDecision.current?.(id)) return;
@@ -695,7 +729,9 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     window.addEventListener("persona:task-pending", needs);
     window.addEventListener("persona:task-start", needs);
     window.addEventListener("persona:task-running", running);
+    const offSummary = onSummaryTrayRequest(conversation, () => setTray("summary"));
     return () => {
+      offSummary();
       window.removeEventListener("persona:verification-follow-up", followUp);
       window.removeEventListener("persona:task-pending", needs);
       window.removeEventListener("persona:task-start", needs);
@@ -703,16 +739,18 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     };
   }, [conversation]);
   const clearerReview = useSyncExternalStore(subscribeReviewReportLab, reviewReportLab, () => false);
-  const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t(clearerReview ? "assistant-tasks.tray_review_assistant" : "assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished"), wrapup: t("assistant-tasks.tray_wrapup") };
+  const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t(clearerReview ? "assistant-tasks.tray_review_assistant" : "assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished"), wrapup: t("assistant-tasks.tray_wrapup"), summary: t("assistant-tasks.tray_summary") };
   // Parked is a peer, not folded inside In progress; keep an emptied tray reachable until it closes. To verify
   // (`user_check`) sits beside In progress as a calm non-attention entry while present. Finished comes last, as what
   // just finished comes after the unfinished work on the To-dos page (#10922).
   const entryKeys: AssistantTray[] = ["needs", "running", ...(entries.verify.length > 0 || tray === "verify" ? ["verify" as const] : []), ...(entries.parked.length > 0 || tray === "parked" ? ["parked" as const] : []), ...(entries.review.length > 0 || tray === "review" ? ["review" as const] : []), ...(entries.finished.length > 0 || tray === "finished" ? ["finished" as const] : []),
     // the items this conversation must still write back to, where their chips used to be a second row (#24989)
-    ...(directWaiting && (wrapUp.length > 0 || tray === "wrapup") ? ["wrapup" as const] : [])];
+    ...(directWaiting && (wrapUp.length > 0 || tray === "wrapup") ? ["wrapup" as const] : []),
+    // the progress summary the hub keeps current (#25535): last, so the row's places never move for it
+    ...(summary || tray === "summary" ? ["summary" as const] : [])];
   const trayPanel = tray && (
     <Suspense fallback={<Loading />}>
-      <LazyAssistantTray tray={tray} id={trayId} label={labels[tray]} count={counts[tray]}
+      <LazyAssistantTray tray={tray} id={trayId} label={tray === "summary" ? summary?.view.title || labels.summary : labels[tray]} count={counts[tray]} summary={summary}
         openBoard={() => setBoard(true)} close={clearTray}
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting} wrapUp={wrapUp}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
@@ -732,6 +770,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         const open = tray === key;
         // An empty entry is drawn quiet (grey), Needs you and In progress alike, and still opens its "nothing here" line.
         const quiet = !counts[key];
+        // the summary is new while the hub says it still needs the owner's look (needs_look, #24076): a ring and a dot
+        const fresh = key === "summary" && summaryIsNew(summary);
         return (
           <button
             key={key}
@@ -742,12 +782,14 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
             onClick={() => setTray(open ? null : key)}
             // the open entry is the selected segment of the site's segmented control (the raised surface and its
             // hairline, #24551); what waits on you stands out by its mark and its count, on the same field as the rest
-            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover")}
+            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" || key === "summary" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover",
+              fresh && !open && "shadow-[inset_0_0_0_1.5px_var(--hue-purple)]")}
           >
             {/* In progress is the sidebar's Working mark (shape and color), so the same state reads the same in both */}
             {key === "running" && !quiet ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}
             <span>{labels[key]}</span>
             {counts[key] > 0 && <span data-tray-entry-count className={cx("tabular-nums", key === "needs" ? "font-semibold text-status-needs-ink" : "text-ink-2")}>{counts[key]}</span>}
+            {fresh && <span data-summary-new className="size-1.5 shrink-0 rounded-full bg-accent"><span className="sr-only">{t("assistant-tasks.summary_new")}</span></span>}
           </button>
         );
       })}

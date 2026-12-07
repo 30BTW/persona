@@ -1,12 +1,12 @@
-// Inside a card pinned to the top of its conversation (#23000, views/chat/PinnedCard.tsx), the shared renderer draws a
-// few things as the owner chose for that card (option B): a section's title in its icon's color, smaller rows whose
-// badge leads a line of theirs, no hairlines between rows, a button as a tinted capsule the card's width, and a mark
-// under each block where the open card's height may end. Everywhere else (the same card in a transcript, an
-// extension's page) the renderer draws as it always has.
+// Inside the progress summary the hub pins (#23000; since #25535 in the Summary entry's tray,
+// views/assistant/AssistantTrayContents.tsx), the shared renderer draws a few things as the owner chose for that card
+// (option B): a section's title in its icon's color, smaller rows whose badge leads a line of theirs, no hairlines between
+// rows, a button as a tinted capsule the card's width, and a mark under each block. Everywhere else (an extension's
+// page) the renderer draws as it always has.
 import { createContext, useContext } from "react";
 import { colorOf } from "../../lib/extension-ui-colors";
 
-/** Whether the card drawn here is the conversation's pinned card (views/chat/PinnedCard.tsx). */
+/** Whether the card drawn here is the conversation's pinned summary (the Summary entry's tray, #25535). */
 export const PinnedCardLook = createContext(false);
 
 /** Whether the card drawn here is the conversation's pinned card. */

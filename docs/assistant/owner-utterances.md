@@ -383,10 +383,11 @@ reads supervision's conclusions (`todo_get`) and does not review acceptance agai
   task. **Apply** is served by the component, not the
   chat (`postViewAction` hands it the card's key), at once and without any model, through the queue's correction and
   "seen" paths; the card is drawn again with each settled row saying what became of it. A newer run's card replaces
-  the previous one, which says so. `view_update` refuses the card. The card is pinned to the top of the main chat
-  (`AssistantView.pin`, #23000): the web and iPhone draw it as a count card under the chat's top bar (its title, status
-  and counts) that opens in place to the card, and leave it out of the transcript; a client without it draws the card in
-  the transcript where it was shown.
+  the previous one, which says so. `view_update` refuses the card. The card is pinned (`AssistantView.pin`, #23000).
+  The web draws it as the main chat's Summary entry, the capsule row's last, showing `entry_count` and opening the card in
+  a tray; in the transcript it is one line that opens the same tray (#25535). The iPhone draws a count card under the
+  chat's top bar that opens in place, and leaves it out of the transcript. A client without either draws the card in the
+  transcript where it was shown.
 - **What it keeps**: per line, `utterance_responses` (core, the manager's database; `ON DELETE CASCADE` from
   `owner_utterances`, so the queue's retention and a deleted conversation take it along): the summary, the kind, the
   basis (the run and how far it read each session), the run and when. Per task, on the Task Workspace's

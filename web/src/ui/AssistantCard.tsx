@@ -49,9 +49,10 @@ export function AssistantCard(props: { lang: string; code: string; fallback: Rea
   );
 }
 
-/** A live card of the feed (kind view): the newest version the hub sent, drawn in place. `pinned`: open as its
- *  conversation's pinned card (#23000, views/chat/PinnedCard.tsx), whose count row says the title and the status, so
- *  the first page leaves them out, and drawn in the pinned card's look (views/extensions/pinned-look.ts). */
+/** A live card of the feed (kind view): the newest version the hub sent, drawn in place. `pinned`: the conversation's
+ *  progress summary in the Summary entry's tray (#25535, views/assistant/AssistantTrayContents.tsx), whose header and
+ *  status line say the title and the status, so the first page leaves them out, drawn in the pinned look
+ *  (views/extensions/pinned-look.ts). */
 export function LiveCard(props: { conversation: string; id: string; first?: AssistantView; pinned?: boolean }) {
   return (
     <Suspense fallback={null}>

@@ -87,6 +87,11 @@ to-dos under Not started and inactive tasks under Shelved do not contribute to t
 Plan tasks waiting for Start are no to-dos yet: neither Progress nor the To-dos page lists or counts them. While a plan waits
 a fourth entry, **To start N**, sits after Pending: its tray is the plan cards themselves (Start, Edit, Don't start), so a
 plan is not lost in the chat; Pending no longer lists or counts those plans.
+The main chat's row ends with **Summary** while the hub keeps a progress summary pinned (#25535, `lib/summary-card.ts`):
+a purple dot and the card's `entry_count` (the hub's count of replies nobody answered plus lines to sort), a ring and a
+dot while the card's `needs_look` is true, and a tray holding the card (`AssistantTrayContents.tsx`). Opening it sends
+the card action `opened`. In the transcript the summary is one line that opens the same tray; the chat no longer
+draws it at its top (DESIGN_SYSTEM.md "The progress summary: a Summary entry in the capsule row").
 
 The three entries are the dock's old **All** / task capsules (#2999): `DOCK_CAPSULE` in `web/src/views/assistant/Tasks.tsx`
 gives "All", the task pills and the entries one height (2 rem, 32 px at the default size), full capsule radius, 12 px side

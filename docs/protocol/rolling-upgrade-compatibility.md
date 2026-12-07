@@ -678,7 +678,7 @@ pinned card takes it from the one before in the same write (the old card's next 
 
 | Pair | What happens |
 | --- | --- |
-| New client, new manager | The client draws the pinned card under the conversation's top bar and leaves it out of the transcript. |
+| New client, new manager | The web draws the pinned card as the capsule row's Summary entry and one line in the transcript that opens it (#25535); the iPhone draws it under the conversation's top bar and leaves it out of the transcript. |
 | New client, older manager | No card carries `pin`; every card stays where it was shown. |
 | Older client, new manager | The older client ignores the field and draws the card in the transcript, where it was shown, as before. |
 | Any client that does not draw the bar | The card stays in the transcript: that is the fallback, not an error. A `pin` value a client does not know is no pin. |
