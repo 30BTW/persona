@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -87,6 +88,7 @@ type sourceSyncCleanup interface {
 // Sweep on its own clock so an hour or day threshold can elapse between source
 // runs. The briefing can be off and cannot change the push thresholds.
 func (s *Service) sourceSyncLoop(ctx context.Context) {
+	ctx = db.Background(ctx)
 	b, ok := s.currentHub().(*BusHub)
 	if !ok || b.out == nil {
 		return

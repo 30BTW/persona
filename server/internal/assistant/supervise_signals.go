@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1665,6 +1666,7 @@ func silentAfter(expect int) time.Duration {
 
 // superviseLoop looks at the supervised tasks every superviseTick, and lets the supervision messages go out.
 func (s *Service) superviseLoop(ctx context.Context) {
+	ctx = db.Background(ctx)
 	t := time.NewTicker(superviseTick)
 	defer t.Stop()
 	s.turnOf(ctx, "") // the turns' ledger is kept from the manager's start, not from its first tick (task_turns.go)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
@@ -280,6 +281,10 @@ type nodeDeployRecord struct {
 	SessionHost        bool   `json:"session_host,omitempty"`
 	PreviousGeneration uint64 `json:"previous_generation,omitempty"`
 	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
+
+	// Only the running attempt needs to know which RPCs preceded a save error.
+	beginSent  bool
+	commitSent bool
 }
 
 type nodeDeployWatch struct {
@@ -396,12 +401,31 @@ func (m *Machine) canDeployLocked() error {
 func (m *Machine) deployRecordKey() string { return "node.deploy." + m.cfg.ID }
 
 func (m *Machine) saveDeployRecord(ctx context.Context, record nodeDeployRecord) error {
+	return m.saveDeployRecordWithContext(ctx, record, record.Phase, record.TransactionID, record.beginSent || record.TransactionID != "", record.commitSent)
+}
+
+func (m *Machine) saveDeployRecordWithContext(ctx context.Context, record nodeDeployRecord, phase, txID string, beginSent, commitSent bool) error {
 	if m.d.opts.Store == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(db.Background(ctx), 10*time.Second)
 	defer cancel()
-	return m.d.opts.Store.PutSetting(ctx, m.deployRecordKey(), record)
+	if err := m.d.opts.Store.PutSetting(ctx, m.deployRecordKey(), record); err != nil {
+		return formatDeploySaveError(m.cfg.ID, record.State, phase, txID, beginSent, commitSent, err)
+	}
+	return nil
+}
+
+func formatDeploySaveError(machineID, state, phase, txID string, beginSent, commitSent bool, err error) error {
+	if phase == "" {
+		phase = "none"
+	}
+	if txID != "" {
+		return fmt.Errorf("machine=%s state=%s phase=%s begin_sent=%t commit_sent=%t tx_id=%s: %w",
+			machineID, state, phase, beginSent, commitSent, txID, err)
+	}
+	return fmt.Errorf("machine=%s state=%s phase=%s begin_sent=%t commit_sent=%t: %w",
+		machineID, state, phase, beginSent, commitSent, err)
 }
 
 func (m *Machine) deploymentPhase(ctx context.Context, record *nodeDeployRecord, phase string) error {
@@ -526,11 +550,13 @@ func (m *Machine) runRPCDeploymentWith(ctx context.Context, pkg nodePackage, rec
 		err = m.performRPCDeploymentWith(ctx, bin, &record, resuming)
 	}
 	if ctx.Err() == nil {
+		lastPhase, lastTxID := record.Phase, record.TransactionID
+		beginSent := record.beginSent || lastTxID != ""
 		record.State, record.Phase, record.TransactionID, record.Error, record.At = "succeeded", "", "", "", time.Now().UTC()
 		if err != nil {
 			record.State, record.Error = "failed", err.Error()
 		}
-		if saveErr := m.saveDeployRecord(ctx, record); saveErr != nil {
+		if saveErr := m.saveDeployRecordWithContext(ctx, record, lastPhase, lastTxID, beginSent, record.commitSent); saveErr != nil {
 			m.d.logf("[%s] save node deployment: %v", m.cfg.ID, saveErr)
 			if err == nil {
 				err = explain(i18n.Err("devices-deploy.save_result_failed", i18n.Args{"err": saveErr.Error()}), saveErr)
@@ -585,9 +611,13 @@ func (m *Machine) performSessionHostDeployment(ctx context.Context, bin string, 
 		m.online && m.info.Version == record.Target && !samePreviousInstance(m.info, *record)
 	m.mu.Unlock()
 	if already || resumingSwitching {
+		record.beginSent = record.TransactionID != ""
+		record.commitSent = true
 		return m.confirmSessionHostDeployment(ctx, record, nil, nil, "")
 	}
 	record.TransactionID = ""
+	record.beginSent = false
+	record.commitSent = false
 	record.SessionHost = true
 	outcome, err := m.transferAndCommitSessionHostUpdate(ctx, bin, record)
 	if err != nil {
@@ -656,6 +686,8 @@ func (m *Machine) uploadNodeUpdateBinary(
 	if begin.ID == "" {
 		return nil, "", "", nil, i18n.Err("devices-deploy.bad_transaction")
 	}
+	record.beginSent = true
+	record.TransactionID = begin.ID
 	abort := func() {
 		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -726,12 +758,12 @@ func (m *Machine) transferAndCommitSessionHostUpdate(ctx context.Context, bin st
 			m.exitSwitching()
 		}
 	}()
-	record.TransactionID = txID
 	if err := m.deploymentPhase(ctx, record, "switching"); err != nil {
 		return sessionHostCommitOutcome{}, err
 	}
 	watch := newNodeDeployWatch(txID, record.Target)
 	clearWatch := m.setDeployWatch(watch)
+	record.commitSent = true
 	commit, cancelCommit := context.WithTimeout(ctx, deployCommitWait())
 	_, err = buswire.Call(commit, peer, devicewire.NodeUpdateCommitMethod, proto.NodeUpdateCommitParams{ID: txID})
 	cancelCommit()
@@ -742,6 +774,7 @@ func (m *Machine) transferAndCommitSessionHostUpdate(ctx context.Context, bin st
 		}
 		var remote *rpc.Error
 		if errors.As(err, &remote) {
+			record.commitSent = false
 			clearWatch()
 			return sessionHostCommitOutcome{}, explain(i18n.Err("devices-deploy.install_update_failed", i18n.Args{"err": err.Error()}), err)
 		}

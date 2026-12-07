@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package fleetview
 
 import (
 	"strings"
@@ -25,7 +23,7 @@ func TestResolutionText(t *testing.T) {
 		{proto.Interaction{Kind: proto.IxPermission}, proto.Resolution{Allow: &no}, "已拒绝"},
 		{proto.Interaction{}, proto.Resolution{Dismiss: true}, "已忽略"},
 	} {
-		if got := resolutionText("", c.ix, c.r); got != c.want {
+		if got := ResolutionText("", c.ix, c.r); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.r, got, c.want)
 		}
 	}
@@ -136,8 +134,8 @@ func TestResolutionTextPermissionSenderAndEdit(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := answerText(tc.lang, tc.ix, tc.r); got != tc.want {
-				t.Fatalf("answerText(%q) = %q, want %q", tc.lang, got, tc.want)
+			if got := AnswerText(tc.lang, tc.ix, tc.r); got != tc.want {
+				t.Fatalf("AnswerText(%q) = %q, want %q", tc.lang, got, tc.want)
 			}
 		})
 	}
@@ -158,10 +156,10 @@ func TestInteractionTextIncludesSenderOptionsMetadata(t *testing.T) {
 			},
 		},
 	}
-	got := interactionText(ix)
+	got := InteractionText(ix)
 	for _, want := range []string{"Synthetic Bot", "Project Channel", "Bot removed from channel", "Replies as synthetic bot"} {
 		if !strings.Contains(got, want) {
-			t.Fatalf("interactionText missing %q in %q", want, got)
+			t.Fatalf("InteractionText missing %q in %q", want, got)
 		}
 	}
 }

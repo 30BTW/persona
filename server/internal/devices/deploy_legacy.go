@@ -132,13 +132,17 @@ func (m *Machine) legacyNodeUpdate(ctx context.Context, bin string, record *node
 	}
 	m.mu.Unlock()
 	if already {
+		record.beginSent = record.TransactionID != ""
+		record.commitSent = true
 		return m.confirmNodeDeployment(ctx, record, nil, nil, "", false)
 	}
 	if resumingDrain {
 		txID := cmp.Or(record.TransactionID, drainingID)
 		if txID != "" {
 			record.TransactionID = txID
+			record.beginSent = true
 		}
+		record.commitSent = true
 		watch := newNodeDeployWatch(txID, record.Target)
 		clearWatch := m.setDeployWatch(watch)
 		defer clearWatch()
@@ -152,6 +156,8 @@ func (m *Machine) legacyNodeUpdate(ctx context.Context, bin string, record *node
 	defer m.endUpdateHandoff()
 	for {
 		record.TransactionID = ""
+		record.beginSent = false
+		record.commitSent = false
 		m.mu.Lock()
 		hot := nodeHas(m.info, nodeproto.NodeHotUpdate)
 		m.mu.Unlock()
@@ -244,7 +250,6 @@ func (m *Machine) transferAndCommitNodeUpdate(ctx context.Context, bin string, r
 			}
 		}
 	}()
-	record.TransactionID = txID
 	nextPhase := "restarting"
 	if hot {
 		nextPhase = "switching"
@@ -257,6 +262,7 @@ func (m *Machine) transferAndCommitNodeUpdate(ctx context.Context, bin string, r
 	// Preflight, draining, or handover events can arrive as soon as the node writes the commit reply.
 	watch := newNodeDeployWatch(txID, record.Target)
 	clearWatch := m.setDeployWatch(watch)
+	record.commitSent = true
 	commit, cancelCommit := context.WithTimeout(ctx, deployCommitWait())
 	// An explicit zero grace keeps the resident waiting for natural idle.
 	_, err = buswire.Call(commit, peer, devicewire.NodeUpdateCommitMethod, proto.NodeUpdateCommitParams{
@@ -271,6 +277,7 @@ func (m *Machine) transferAndCommitNodeUpdate(ctx context.Context, bin string, r
 		}
 		var remote *rpc.Error
 		if errors.As(err, &remote) {
+			record.commitSent = false
 			clearWatch()
 			return nodeCommitOutcome{}, explain(i18n.Err("devices-deploy.install_update_failed", i18n.Args{"err": err.Error()}), err)
 		}
