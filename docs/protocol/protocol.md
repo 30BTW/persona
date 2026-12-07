@@ -404,6 +404,7 @@ The authenticated WS `hello.features` lists server capabilities. Trusted `/healt
   - `todo_view` only while every manager whose to-dos `GET /api/v1/todos` merges (the default one and each connected one) is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): `view` on every row of `GET /api/v1/todos`, the list's `counts` and `GET /api/v1/todos/{id}` (#10226, the to-dos rows of the REST table). Without it clients keep their own status rules, and the owner's restore and Someday on the device, and do not read `counts`, which then may be one manager's or only the newer managers' sum; with it they still fall back for a row without `view`. `todo_places` the same way: `GET /api/v1/todos/places`, the To-dos sidebar's places, whose `counts` and `needs_you` cover every manager only while it is listed. `todo_timeline` the same way (#10465): `GET /api/v1/todos/{id}/timeline`, a to-do's conversation grouped into rounds, and the members `GET /api/v1/todos/{id}` carries beside the row for the paper (`rounds`, `rounds_total`, `recap`, `results`); without it clients draw no conversation, results or "since you looked", and do not call the route, which an older hub or manager answers 404.
   - `todo_asks` only while every manager whose to-dos `GET /api/v1/todos` merges is connected and names it in its `manager.hello` capabilities, the same way (an extension's report cannot add it): `POST /api/v1/todos/{id}/asks/{ask}/answer`, every answer to one of a to-do's own asks by the id its `view` lists (#10465, its row in the REST table), with an operation receipt (`todo_answer`, see "Operation receipts (client_ops)"). Without it clients answer through `POST /api/v1/todos/{id}/accept`, `…/decision-dismiss`, `…/decision-undo-dismiss`, `…/retry` and the conversation route as before. It gates the route alone: the per-to-do Needs-you count will ride on its own payload (`assistant_needs`, not built yet), not on this feature. The hub lists features at hello, so a manager that reconnects at an older version meanwhile answers the route 404 or 405 without one of the route's codes (`todo_not_found`, `ask_not_found`): that means the route is not there, and the client answers through the routes above with a new op id.
   - `todo_revision` only while every manager whose to-dos `GET /api/v1/todos` merges is connected and names it in its `manager.hello` capabilities (#13804): `GET /api/v1/todos/revision` is the pushed web read's cheap hub-wide validator. The full list carries its current value in `X-Persona-Todos-Revision`; an unchanged conditional revision read is 304 without rebuilding any manager's full list. A changed answer, a 409 from an older or failed manager, or the feature's absence makes the web use the original complete read.
+  - `todo_list_notes` is advertised only when every manager whose to-dos `GET /api/v1/todos` merges is connected and announces support for `fields=notes` in its `manager.hello` capabilities.
   - `todo_images` only while every manager whose to-dos `GET /api/v1/todos` merges is connected and names it in its `manager.hello` capabilities, the same way (#11084): `POST /api/v1/todos` persists images and serves their private bytes. The Web shows the image picker only with it, because an older manager would ignore the additive field and create an image-less to-do. The flag does not gate reading existing metadata or bytes, which remain available on capable managers.
   - `tasks_contracts_v1` signals that the default manager and every other connected manager offer the Core Task wire contract when the hub creates the hello (#19908). Use the manager roster to negotiate with an explicit target or set of targets.
   - `tasks_write_routes_v1` signals that the default manager and every other connected manager offer the Core Task command routes (#19908). Check the target manager's roster entry before sending a command.
@@ -2895,8 +2896,8 @@ For mail, see "Mail API" below. For the HTTP error format and optional fields, s
 ### To-do list projection (#22313)
 
 `GET /api/v1/todos?fields=list` returns summaries for list surfaces. It works with the plain list, `closed_limit`, and
-`limit`/`cursor`. An omitted or empty `fields` gives the usual full rows. A manager that supports the projection
-returns 400 `invalid_todo_fields` for any other nonempty value. `GET /api/v1/todos/{id}` gives the full row for
+`limit`/`cursor`. An omitted or empty `fields` gives full rows. Unsupported values and conflicting selections
+return 400 `invalid_todo_fields`. `GET /api/v1/todos/{id}` gives the full row for
 detail, reporting, or editing.
 
 | Row field | With `fields=list` |
@@ -2920,6 +2921,13 @@ so more rows can fit in a projected page.
 
 The hub stamps the rows with their manager and computes the merged list's `ETag` from the bytes it sends. Clients
 cache validators per representation and accept a mix of summary and full rows when a manager ignores `fields`.
+
+`GET /api/v1/todos?fields=notes` returns `id` and the complete `notes` string, including empty notes.
+The hub adds `manager` to each row. The usual filters, list metadata, closed window, and pagination rules apply,
+including the byte budget for encoded page rows. Clients use this projection for text search once the hub
+advertises `todo_list_notes`. If a manager rejects the projection after hello, the hub passes its
+400 `invalid_todo_fields` through. Clients use the same query without `fields` when the flag is absent or the
+projection is rejected.
 
 ### Due buckets on the to-do board (#19376)
 
