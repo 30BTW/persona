@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.ProtocolCompatibility
 
 /** Where a link an in-app web page navigates to goes: the page, the Feishu app, another app, or nowhere. */
 class WebLinksTest {
@@ -25,9 +26,11 @@ class WebLinksTest {
     }
 
     @Test fun dangerousAndOwnLinksNeverOpenFromAPage() {
-        for (url in listOf("javascript:alert(1)", "JavaScript:alert(1)", "file:///sdcard/x", "content://x/y", "data:text/html,x",
-            "about:blank", "blob:https://example.com/1", "vbscript:x", "persona://session/a/b", "jarvis://tab/inbox",
-            "", "nothing", "a b:c", "https://user:@example.com/", "https:///no-host"))
+        val refusedUrls = listOf("javascript:alert(1)", "JavaScript:alert(1)", "file:///sdcard/x", "content://x/y", "data:text/html,x",
+            "about:blank", "blob:https://example.com/1", "vbscript:x", "persona://session/a/b",
+            "", "nothing", "a b:c", "https://user:@example.com/", "https:///no-host") +
+            ProtocolCompatibility.appSchemes.map { "$it://tab/inbox" }
+        for (url in refusedUrls)
             assertEquals(url, WebLinkKind.Refused, webLinkKind(url))
     }
 
@@ -35,7 +38,8 @@ class WebLinksTest {
         assertTrue(webIntentAllowed("lark", "com.ss.android.lark", "com.example.persona"))
         assertTrue(webIntentAllowed("https", null, "com.example.persona"))
         assertTrue(webIntentAllowed(null, "com.example.mail", "com.example.persona"))
-        for (scheme in listOf("javascript", "FILE", "content", "data", "intent", "persona", "jarvis"))
+        val refusedSchemes = listOf("javascript", "FILE", "content", "data", "intent") + ProtocolCompatibility.appSchemes
+        for (scheme in refusedSchemes)
             assertFalse(scheme, webIntentAllowed(scheme, null, "com.example.persona"))
         assertFalse(webIntentAllowed("https", "com.example.persona", "com.example.persona"))
     }
