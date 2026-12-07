@@ -15,6 +15,7 @@ import {
   buildCoreTasksListRequest,
   buildHandOffToExistingAgentRequest,
   buildNewAgentHandOffRawJson,
+  combineNewAgentHandOffNotes,
   CORE_TASKS_TAB_FILTERS,
   coreTaskIdleCueKey,
   coreTaskPhaseLabelKey,
@@ -290,7 +291,7 @@ export struct CoreTasksView {
   private launchNewAgentForTask(d: TasksKernelDetailResponse): void {
     this.setTextFieldFocused('handoff_instructions', false);
     const row = new ResourceRow(d.task.id, d.task.title, 'todo');
-    const handOffNotes = this.handOffInstruction.trim() || d.task.notes;
+    const handOffNotes = combineNewAgentHandOffNotes(d.task.notes, this.handOffInstruction);
     row.manager = d.task.manager || this.activeManagerId();
     row.group = this.model.profile.id;
     row.detail = handOffNotes;
@@ -364,23 +365,28 @@ export struct CoreTasksView {
     return normalizeCardDeliverableLinks(rawInputs, [], d.task.id);
   }
 
+  private openInitialTaskDetail(openSheetIfNeeded: boolean): void {
+    if (!this.initialTaskId) return;
+    const targetManager = this.initialTaskManager || this.activeManagerId();
+    this.selectedTaskId = this.initialTaskId;
+    this.selectedTaskManager = targetManager;
+    void this.loadTaskDetail(this.initialTaskId, targetManager);
+    if (openSheetIfNeeded && !this.directDetailOnly && !this.showSplitDetail) this.detailSheetOpen = true;
+  }
+
   aboutToAppear(): void {
     this.mounted = true;
     this.lastScope = this.model.scope();
     if (!this.directDetailOnly) {
       void this.loadList(true);
     }
-    if (this.initialTaskId) {
-      void this.loadTaskDetail(this.initialTaskId, this.initialTaskManager || this.activeManagerId());
-      if (!this.directDetailOnly && !this.showSplitDetail) this.detailSheetOpen = true;
-    }
+    this.openInitialTaskDetail(true);
   }
 
   @Monitor('initialTaskId', 'initialTaskManager', 'directDetailOnly')
   onInitialTaskChanged(): void {
     if (!this.mounted || !this.initialTaskId) return;
-    void this.loadTaskDetail(this.initialTaskId, this.initialTaskManager || this.activeManagerId());
-    if (!this.directDetailOnly && !this.showSplitDetail) this.detailSheetOpen = true;
+    this.openInitialTaskDetail(true);
   }
 
   aboutToDisappear(): void {
@@ -427,13 +433,11 @@ export struct CoreTasksView {
       if (!this.directDetailOnly) {
         void this.loadList(true);
       }
-      if (this.initialTaskId) {
-        void this.loadTaskDetail(this.initialTaskId, this.initialTaskManager || this.activeManagerId());
-      }
+      this.openInitialTaskDetail(false);
       return;
     }
     if (this.directDetailOnly && this.initialTaskId && !this.detail) {
-      void this.loadTaskDetail(this.initialTaskId, this.initialTaskManager || this.activeManagerId());
+      this.openInitialTaskDetail(false);
     } else if (!this.directDetailOnly) {
       void this.loadList(false);
     }
@@ -795,7 +799,9 @@ export struct CoreTasksView {
       this.selectedTaskId = '';
       this.selectedTaskManager = '';
       this.detailSheetOpen = false;
-      await this.loadList(true);
+      if (!this.directDetailOnly) {
+        await this.loadList(true);
+      }
     } catch (err) {
       if (this.mounted && owner === this.model && owner.owns(gen, scope)) {
         toastCenter.error(trError(err instanceof HttpFailure ? err.code : 'failed'));
@@ -822,10 +828,14 @@ export struct CoreTasksView {
       await owner.repo().call(path, method, body, '', undefined, false, undefined, false, undefined, headers);
       if (!this.mounted || owner !== this.model || !owner.owns(gen, scope)) return;
       Haptics.success();
-      await Promise.all([
-        this.loadList(true),
-        this.loadTaskDetail(taskId, manager)
-      ]);
+      if (this.directDetailOnly) {
+        await this.loadTaskDetail(taskId, manager);
+      } else {
+        await Promise.all([
+          this.loadList(true),
+          this.loadTaskDetail(taskId, manager)
+        ]);
+      }
     } catch (err) {
       if (this.mounted && owner === this.model && owner.owns(gen, scope)) {
         Haptics.error();

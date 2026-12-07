@@ -39,7 +39,20 @@ import { url, util } from '@kit.ArkTS';
 export { CLIENT_PROTOCOL, MIN_HUB_PROTOCOL };
 
 const MAX_HTTP_BYTES: number = 4 * 1024 * 1024;
+const MAX_SKILL_IMPORT_HTTP_BYTES: number = 6 * 1024 * 1024;
 const MAX_BINARY_BYTES: number = 32 * 1024 * 1024;
+
+export function maxRequestBytesFor(
+  verb: string,
+  path: string,
+  messageRequestBytes: number = MAX_HTTP_BYTES
+): number {
+  const upper = verb.toUpperCase();
+  if (isAgentMessagePost(upper, path)) return messageRequestBytes;
+  const pathOnly = path.split('?')[0];
+  if (upper === 'POST' && pathOnly === '/api/v1/skills/import') return MAX_SKILL_IMPORT_HTTP_BYTES;
+  return MAX_HTTP_BYTES;
+}
 // Port relays and outgoing messages stay bounded separately from the Hub's fleet snapshots.
 const MAX_FRAME_BYTES: number = 1024 * 1024;
 const MAX_HUB_EVENT_BYTES: number = 64 * 1024 * 1024;
@@ -698,7 +711,7 @@ export class HubTransport {
     extraHeaders?: Record<string, string>
   ): Promise<HttpTextResponse> {
     const verb = method.toUpperCase();
-    const requestLimit = isAgentMessagePost(verb, path) ? MAX_HTTP_BYTES : MAX_HTTP_BYTES;
+    const requestLimit = maxRequestBytesFor(verb, path, MAX_HTTP_BYTES);
     if (utf8(body).length > requestLimit) throw new HttpFailure(0, 'request_too_large');
     const responseLimit = verb === 'GET' && path.split('?')[0] === '/api/v1/sessions' ? MAX_HUB_EVENT_BYTES : MAX_HTTP_BYTES;
     const response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false, transferTimeout, extraHeaders, allowNotModified);
@@ -713,7 +726,7 @@ export class HubTransport {
   }
   async request(path: string, method: string = 'GET', body: string = '', opId: string = '', messageRequestBytes: number = MAX_HTTP_BYTES, transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<string> {
     const verb = method.toUpperCase();
-    const requestLimit = isAgentMessagePost(verb, path) ? messageRequestBytes : MAX_HTTP_BYTES;
+    const requestLimit = maxRequestBytesFor(verb, path, messageRequestBytes);
     if (utf8(body).length > requestLimit) throw new HttpFailure(0, 'request_too_large');
     const responseLimit = verb === 'GET' && path.split('?')[0] === '/api/v1/sessions' ? MAX_HUB_EVENT_BYTES : MAX_HTTP_BYTES;
     const response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false, transferTimeout, extraHeaders);

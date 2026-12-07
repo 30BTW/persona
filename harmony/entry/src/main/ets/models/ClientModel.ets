@@ -2945,6 +2945,8 @@ export class ClientModel {
             this.queueRefresh(true);
           }
         }
+      } else if (type === 'read_settings') {
+        this.assistantSettingsRevision++;
       } else if (type === 'assistant_labs_seen') {
         const eventManager = Wire.text(data, 'manager');
         if (!eventManager || eventManager === this.profile.manager) {

@@ -814,7 +814,7 @@ export struct RepositoriesSettingsPage {
                 }
 
                 if (item.aliases.length > 0) {
-                  Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
+                  Flex({ wrap: FlexWrap.Wrap, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
                     ForEach(item.aliases, (alias: string) => {
                       Text(alias)
                         .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))

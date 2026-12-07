@@ -1911,6 +1911,16 @@ export function criterionObservedStateLabelKey(raw: string | undefined | null): 
   }
 }
 
+/** Combines persisted task notes and operator handoff instructions without dropping either when both are present. */
+export function combineNewAgentHandOffNotes(taskNotes: string, instruction: string): string {
+  const cleanNotes = (taskNotes || '').trim();
+  const cleanInstruction = (instruction || '').trim();
+  if (cleanNotes && cleanInstruction) {
+    return cleanNotes + '\n\n' + cleanInstruction;
+  }
+  return cleanNotes || cleanInstruction;
+}
+
 /** Builds serialized JSON `ResourceRow.raw` for new-agent task handoff so `Index.ets` `prepareAgent` preserves notes (#25556). */
 export function buildNewAgentHandOffRawJson(
   id: string,

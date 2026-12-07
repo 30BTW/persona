@@ -644,7 +644,7 @@ export function countUnmetModelLedCompanions(raw: Record<string, Object> | undef
   if (raw['autopull_idle_directions'] === false) unmet++;
   if (typeof raw['supervision_batch_minutes'] === 'number') {
     const minutes = raw['supervision_batch_minutes'] as number;
-    if (minutes <= 0 || minutes > 15) unmet++;
+    if (minutes !== 15) unmet++;
   }
   return unmet;
 }

@@ -129,6 +129,7 @@ export struct VerifyDrawerSheet {
     if (!this.active || !this.verifyTodoId()) return false;
     const state = this.feed.verifyReturnState(this.verifyReturnKey());
     if (state === 'busy' || state === 'returned' || state === 'pending' || state === 'already') return false;
+    if (!this.hasLiveBriefRoute() && this.feed.decisionOutcome(this.verifyReturnKey()) === 'pending') return false;
     const criteria = this.returnCriterionOptions();
     const conv = Wire.text(this.item, 'conversation') || (this.resolveLinkedTodo() ? Wire.text(this.resolveLinkedTodo()!, 'origin') : '');
     return criteria.length > 0 || !!conv;
