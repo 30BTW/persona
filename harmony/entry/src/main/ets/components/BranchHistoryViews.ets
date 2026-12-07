@@ -118,7 +118,8 @@ export struct HistoryBranchBanner {
           .width('100%')
           .alignItems(VerticalAlign.Center)
           .id('chat.branch.loading')
-        } else if (this.branchError) {
+        }
+        if (this.branchError && !this.viewingHistory) {
           Row({ space: Tokens.spaceS }) {
             Text(trError(this.branchError))
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -151,12 +152,14 @@ export struct HistoryBranchBanner {
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-        } else if (this.viewingHistory && this.banner !== null) {
+        } else if (this.viewingHistory) {
           Row({ space: Tokens.spaceS }) {
             Text(
-              tr('branch_viewing_banner')
-                .replace('{current}', String(this.banner.version_index))
-                .replace('{total}', String(this.banner.total)),
+              this.banner !== null
+                ? tr('branch_viewing_banner')
+                    .replace('{current}', String(this.banner.version_index))
+                    .replace('{total}', String(this.banner.total))
+                : tr('branch_viewing_readonly_uncounted'),
             )
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
@@ -168,9 +171,11 @@ export struct HistoryBranchBanner {
               .layoutWeight(1)
               .id('chat.branch.banner.text')
             Button(
-              tr('branch_return_current')
-                .replace('{current}', String(this.banner.return_version_index))
-                .replace('{total}', String(this.banner.total)),
+              this.banner !== null
+                ? tr('branch_return_current')
+                    .replace('{current}', String(this.banner.return_version_index))
+                    .replace('{total}', String(this.banner.total))
+                : tr('branch_return_current_short'),
               { type: ButtonType.Capsule },
             )
               .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))

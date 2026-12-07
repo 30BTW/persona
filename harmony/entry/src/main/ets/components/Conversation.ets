@@ -121,7 +121,14 @@ import { ConversationDesktopWaitCard } from './ConversationDesktopWaitCard';
 import { ConversationDocScannerSheet } from './ConversationDocScannerSheet';
 import { ConversationArchivedBanner } from './ConversationArchivedBanner';
 import { ConversationAsideProvenanceBanner } from './ConversationAsideProvenanceBanner';
-import { ConversationFallbackSlot } from './ConversationFallbackSlot';
+import { BackgroundTasksBlockerBanner, ConversationFallbackSlot, HeldBackgroundBlockerRow, PromptCacheExpiryBanner } from './ConversationFallbackSlot';
+import { CardReplyAttachedList, CardReplyOutboxLabel, CardReplyReceiptRow } from './CardReplyNote';
+import { extractFeedViewId, placeCardReplies } from '../core/CardReplyPlace';
+import type { CardReplyPlacementItem, CardReplyPlacementPlan, CardReplyTimelineEntry } from '../core/CardReplyPlace';
+import { QuoteBarView } from './QuoteBarView';
+import { splitSentQuotes } from '../core/SentQuotes';
+import type { SentQuotesSplit } from '../core/SentQuotes';
+import { SideRequestLabel } from './SideRequestLabel';
 import { ConversationCompactionPill } from './ConversationCompactionPill';
 import { codexWaitingComputerName, isCodexWaitingSession } from '../core/CodexWaiting';
 import { PersonaEmptyState } from './PersonaEmptyState';
@@ -404,9 +411,12 @@ class ConversationLine {
   planPinned: boolean = false;
   processReply?: ChatMessage;
   modelChange?: ModelChangePoint;
+  cardReplyAttachedKey: string = '';
+  cardReplyReceiptKey: string = '';
   static same(a: ConversationLine, b: ConversationLine): boolean {
     return a.workBatch === b.workBatch && a.joinsNext === b.joinsNext && a.message === b.message && a.card === b.card && a.decision === b.decision && a.plan === b.plan && a.planPinned === b.planPinned &&
-      a.processReply === b.processReply && a.hasProcess === b.hasProcess && a.soleProcessGroup === b.soleProcessGroup && a.modelChange === b.modelChange;
+      a.processReply === b.processReply && a.hasProcess === b.hasProcess && a.soleProcessGroup === b.soleProcessGroup && a.modelChange === b.modelChange &&
+      a.cardReplyAttachedKey === b.cardReplyAttachedKey && a.cardReplyReceiptKey === b.cardReplyReceiptKey;
   }
   hasProcess: boolean = false;
   soleProcessGroup: boolean = false;
@@ -523,6 +533,34 @@ export struct Conversation {
   private feedTimer: number = -1;
   @Local expanded: string[] = [];
   @Local private unfoldedBubbles: string[] = [];
+  @Local private expandedReplyFiles: string[] = [];
+  @Local private cardReplyPlan: CardReplyPlacementPlan = placeCardReplies([]);
+  private quoteSplitCache: WeakMap<ChatMessage, SentQuotesSplit> = new WeakMap<ChatMessage, SentQuotesSplit>();
+  private lastBranchMessages: ChatMessage[] = [];
+  private lastBranchFeed: Record<string, Object>[] = [];
+  private lastBranchBanner: BranchBannerState | null = null;
+  private lastBranchSwitchers: Record<string, BranchSwitcherState> = {};
+  @Monitor('model.withdrawnNoticeId') private withdrawnToastChanged(): void {
+    const id = this.model.withdrawnNoticeId;
+    if (!id) return;
+    if (this.model.withdrawnNoticeText) toastCenter.show(this.model.withdrawnNoticeText, 'info');
+    const imgs = this.model.withdrawnRestoreImages.slice(), owner = this.model, target = owner.target();
+    const gen = owner.connectionGeneration(), scope = owner.scope();
+    this.model.clearWithdrawnNotice(id);
+    if (imgs.length > 0 && owner.isChat()) void this.restoreWithdrawnAttachments(owner, target, gen, scope, imgs);
+  }
+  private async restoreWithdrawnAttachments(owner: ClientModel, target: string, gen: number, scope: string, imgs: readonly string[]): Promise<void> {
+    for (let i = 0; i < imgs.length; i++) {
+      if (!this.mounted || this.model !== owner || !owner.owns(gen, scope) || owner.target() !== target || !owner.isChat()) return;
+      const sep = imgs[i].indexOf('\n'), mime = sep > 0 ? imgs[i].slice(0, sep) : 'image/jpeg';
+      const b64 = sep >= 0 ? imgs[i].slice(sep + 1) : imgs[i];
+      if (!b64) continue;
+      try {
+        const bytes = new util.Base64Helper().decodeSync(b64);
+        await this.attachments.attachAnnotatedImageBytes(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), mime, 'restored-' + (i + 1) + '.' + (mime === 'image/png' ? 'png' : 'jpg'));
+      } catch (_) {}
+    }
+  }
   @Local private replyCostSheetOpen: boolean = false;
   @Local private replyCostTarget: ChatMessage | undefined = undefined;
   @Local private replyCostPricesRevision: number = 0;
@@ -2421,46 +2459,17 @@ export struct Conversation {
   }
   private cloneMessageWithText(source: ChatMessage, text: string): ChatMessage {
     const copy = new ChatMessage(source.id, source.role, text);
-    copy.recaps = source.recaps;
-    copy.terminalRecap = source.terminalRecap;
-    copy.at = source.at;
-    copy.work = source.work;
-    copy.toolCount = source.toolCount;
-    copy.thoughtCount = source.thoughtCount;
-    copy.imageId = source.imageId;
-    copy.imageIds = source.imageIds;
-    copy.taskBrief = source.taskBrief;
-    copy.userTextClipped = source.userTextClipped;
-    copy.narration = source.narration;
-    copy.queued = source.queued;
-    copy.event = source.event;
-    copy.turnChanges = source.turnChanges;
-    copy.turnDuration = source.turnDuration;
-    copy.turnMilliseconds = source.turnMilliseconds;
-    copy.processIds = source.processIds;
-    copy.leadIds = source.leadIds;
-    copy.partialProcess = source.partialProcess;
-    copy.liveSummary = source.liveSummary;
-    copy.providerRetry = source.providerRetry;
-    copy.nextStep = source.nextStep;
-    copy.itemId = source.itemId;
-    copy.textLang = source.textLang;
-    copy.sourceFingerprint = source.sourceFingerprint;
-    copy.ownerTarget = source.ownerTarget;
-    copy.imagePaths = source.imagePaths;
-    copy.filePaths = source.filePaths;
-    copy.running = source.running;
-    copy.failed = source.failed;
-    copy.deliveryState = source.deliveryState;
-    copy.held = source.held;
-    copy.localOperation = source.localOperation;
-    copy.localImageCount = source.localImageCount;
-    copy.source = source.source;
-    copy.branchGroup = source.branchGroup;
-    copy.beforeCompact = source.beforeCompact;
-    copy.retiredSegment = source.retiredSegment;
-    copy.historical = source.historical;
-    copy.raw = source.raw;
+    copy.recaps = source.recaps; copy.terminalRecap = source.terminalRecap; copy.at = source.at; copy.work = source.work;
+    copy.toolCount = source.toolCount; copy.thoughtCount = source.thoughtCount; copy.imageId = source.imageId; copy.imageIds = source.imageIds;
+    copy.taskBrief = source.taskBrief; copy.userTextClipped = source.userTextClipped; copy.narration = source.narration; copy.queued = source.queued;
+    copy.event = source.event; copy.turnChanges = source.turnChanges; copy.turnDuration = source.turnDuration; copy.turnMilliseconds = source.turnMilliseconds;
+    copy.processIds = source.processIds; copy.leadIds = source.leadIds; copy.partialProcess = source.partialProcess; copy.liveSummary = source.liveSummary;
+    copy.providerRetry = source.providerRetry; copy.nextStep = source.nextStep; copy.itemId = source.itemId; copy.textLang = source.textLang;
+    copy.sourceFingerprint = source.sourceFingerprint; copy.ownerTarget = source.ownerTarget; copy.imagePaths = source.imagePaths; copy.filePaths = source.filePaths;
+    copy.running = source.running; copy.failed = source.failed; copy.deliveryState = source.deliveryState; copy.held = source.held;
+    copy.localOperation = source.localOperation; copy.localImageCount = source.localImageCount; copy.source = source.source;
+    copy.branchGroup = source.branchGroup; copy.beforeCompact = source.beforeCompact; copy.retiredSegment = source.retiredSegment;
+    copy.historical = source.historical; copy.raw = source.raw;
     return copy;
   }
   private invalidateRevisionMenuContext(): void { this.revisionVisibilityRevision++; this.revisionMenuLease = undefined; }
@@ -2866,19 +2875,28 @@ export struct Conversation {
     this.timelinePending = false;
     const rawFeed: JsonObject[] = this.feed.items.map((item: Record<string, Object>) => item as Object as JsonObject);
     const view = this.revisions.branchView(rawFeed);
-    this.viewingHistory = view.viewing_history;
-    this.branchBanner = view.banner;
+    const keepBranchWhileLoading = !view.viewing_history && this.revisions.branchLoading && this.lastBranchMessages.length > 0;
+    this.viewingHistory = view.viewing_history || keepBranchWhileLoading;
+    this.branchBanner = keepBranchWhileLoading ? this.lastBranchBanner : view.banner;
     this.branchPartial = view.partial;
-    this.branchSwitchers = view.switchers;
+    this.branchSwitchers = keepBranchWhileLoading ? this.lastBranchSwitchers : view.switchers;
     this.tailDisclosure = view.tail_disclosure;
 
-    if (!view.viewing_history && this.active && this.model.transcriptHistoryReady && this.model.hasMoreMessages) this.model.prefetchOlder();
+    if (!this.viewingHistory && this.active && this.model.transcriptHistoryReady && this.model.hasMoreMessages) this.model.prefetchOlder();
     let displayMessages: ChatMessage[];
     let displayFeed: Record<string, Object>[];
-    if (view.viewing_history) {
+    if (keepBranchWhileLoading) {
+      displayMessages = this.lastBranchMessages;
+      displayFeed = this.lastBranchFeed;
+    } else if (view.viewing_history) {
       displayMessages = this.model.projectTranscriptItems(view.visible_items, false, true);
       displayFeed = view.visible_feed.map((card: JsonObject) => card as Object as Record<string, Object>);
+      this.lastBranchMessages = displayMessages;
+      this.lastBranchFeed = displayFeed;
+      this.lastBranchBanner = view.banner;
+      this.lastBranchSwitchers = view.switchers;
     } else {
+      this.lastBranchMessages = []; this.lastBranchFeed = []; this.lastBranchBanner = null; this.lastBranchSwitchers = {};
       displayMessages = this.model.messages;
       displayFeed = this.feed.items;
       if ((this.revisions.editState === 'rewinding' || this.revisions.editState === 'sending' || this.revisions.editState === 'send_failed') &&
@@ -2940,11 +2958,34 @@ export struct Conversation {
     }
     if (!view.viewing_history) this.model.personaQuestions.forEach((request: Decision) => lines.push(new ConversationLine('persona-question:' + request.id, undefined, undefined, request)));
     if ((!plan || this.readingPlan !== 'plan:' + this.model.target()) && this.readingPlan) this.setPlanReading(this.readingPlan, false);
-    const visible = lines.filter((line: ConversationLine) => (line.message?.id !== this.dismissedNextStep || !!line.message?.nextStep?.selected) && !onlyPlanUpdates(line.message?.work));
-    this.markLatest(visible);
+    const baseVisible = lines.filter((line: ConversationLine) =>
+      (line.message?.id !== this.dismissedNextStep || !!line.message?.nextStep?.selected) &&
+      !onlyPlanUpdates(line.message?.work));
     const rawUsageItems = view.viewing_history ? view.visible_items : this.model.transcriptItems();
     this.replyUsageLookup = computeMessageExchangeUsages(rawUsageItems);
-    const display = this.insertModelChangeDividers(this.virtualWorkLines(this.processLines(visible, plan)));
+    const styled = this.insertModelChangeDividers(this.virtualWorkLines(this.processLines(baseVisible, plan)));
+    this.cardReplyPlan = placeCardReplies(styled.map((line: ConversationLine): CardReplyTimelineEntry => {
+      const m = line.message, user = m?.role === 'user';
+      return { lineId: line.id, role: m ? m.role : (line.card ? 'card' : ''), messageId: m?.id,
+        cardViewId: line.card ? extractFeedViewId(line.card) : undefined,
+        cardItemId: m && m.role === 'assistant' && m.itemId ? m.itemId : undefined,
+        cardReply: user && m ? this.model.cardReplyFor(m) : undefined,
+        inOutbox: m ? !!(m.held || m.failed || m.localOperation || (m.deliveryState && m.deliveryState !== 'done')) : false,
+        editing: m ? (this.revisions.editState === 'editing' && !!m.itemId && m.itemId === this.revisions.editItemId) : false,
+        hasForward: m ? this.model.sentForwards(m).length > 0 : false,
+        hasOtherSource: m ? !!this.model.sentOtherSourceTitle(m) : false,
+        hasMedia: m ? (m.imagePaths.length > 0 || m.imageIds.length > 0 || !!m.imageId || m.filePaths.length > 0) : false,
+        hasQuotes: user && m ? this.quoteSplit(m).hasQuotes : false };
+    }));
+    const display = styled.filter((line: ConversationLine) => !this.cardReplyPlan.hiddenUserIds.has(line.message?.id || ''));
+    for (let i = 0; i < display.length; i++) {
+      const line = display[i];
+      const attached = this.cardReplyPlan.attachedByCardLineId.get(line.id);
+      line.cardReplyAttachedKey = attached ? attached.map((item: CardReplyPlacementItem) => item.messageId + ':' + item.viewId).join(',') : '';
+      const receipt = line.message ? this.cardReplyPlan.receiptByMessageId.get(line.message.id) : undefined;
+      line.cardReplyReceiptKey = receipt ? receipt.viewId + ':' + receipt.targetLineId : '';
+    }
+    this.markLatest(display);
     this.prefetchReplyCatalogPrices(displayMessages);
     const place = this.readingPlace(), placed = place ? this.lines.findIndex(line => line.readingId === place.id) : -1;
     reconcileTimelineRows(this.lines, display, ConversationLine.same);
@@ -2994,6 +3035,12 @@ export struct Conversation {
       replySeq: line.message?.role === 'assistant' ? line.message.replySeq : 0,
       refusalFallback: this.model.selected.kind === 'conversation' ? this.extractRefusalFallbackMeta(line) : undefined
     }));
+    if (this.model.selected.kind === 'session') {
+      for (let i = 0; i < lines.length; i++) {
+        const meta = this.extractRefusalFallbackMeta(lines[i]);
+        if (meta) candidates[i].refusalFallback = meta;
+      }
+    }
     const marks = markModelChanges(candidates);
     if (!marks.length) return lines;
     const mergedNoticeIds = new Set<string>();
@@ -3982,17 +4029,30 @@ export struct Conversation {
     }
     return false;
   }
-
-
-
-
   private userBubbleFold(message: ChatMessage, maxBubbleWidth: number): BubbleFoldDecision {
-    if (message.role !== 'user' || !message.text) {
-      return { foldable: false, estimatedLines: 1, foldedText: message.text };
-    }
-    return evaluateBubbleFold(message.text, maxBubbleWidth, this.environment.fontScale);
+    const typed = this.quoteSplit(message).rest;
+    if (message.role !== 'user' || !typed) return { foldable: false, estimatedLines: 1, foldedText: typed };
+    return evaluateBubbleFold(typed, maxBubbleWidth, this.environment.fontScale);
   }
-
+  private quoteSplit(message: ChatMessage): SentQuotesSplit {
+    if (message.role !== 'user') return { hasQuotes: false, onlyQuotes: false, quotes: [], rest: message.text };
+    let cached = this.quoteSplitCache.get(message);
+    if (!cached) { cached = splitSentQuotes(message.text); this.quoteSplitCache.set(message, cached); }
+    return cached;
+  }
+  private cardReplyAttached(lineId: string): readonly CardReplyPlacementItem[] { return this.cardReplyPlan.attachedByCardLineId.get(lineId) || []; }
+  private cardReplyReceipt(messageId: string): CardReplyPlacementItem | undefined { return this.cardReplyPlan.receiptByMessageId.get(messageId); }
+  private jumpToCardLine(lineId: string): void {
+    const idx = this.lines.findIndex((line: ConversationLine) => line.id === lineId);
+    if (idx >= 0) { this.atEnd = false; this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.CENTER); }
+  }
+  private toggleReplyFiles(messageId: string): void {
+    Haptics.tap();
+    Motion.run(this.getUIContext(), Motion.state(this.environment.reduceMotion), () => {
+      this.expandedReplyFiles = this.expandedReplyFiles.includes(messageId)
+        ? this.expandedReplyFiles.filter((id: string) => id !== messageId) : this.expandedReplyFiles.concat([messageId]);
+    });
+  }
   private toggleBubbleFold(id: string): void {
     Haptics.tap();
     Motion.run(this.getUIContext(), Motion.layout(this.environment.reduceMotion), () => {
@@ -4001,17 +4061,14 @@ export struct Conversation {
         : this.unfoldedBubbles.concat([id]);
     });
   }
-
   private isUserMessageFoldable(message: ChatMessage): boolean {
-    if (message.role !== 'user' || !message.text) return false;
-    return this.userBubbleFold(message, this.messageMaximum(message)).foldable;
+    return message.role === 'user' && this.userBubbleFold(message, this.messageMaximum(message)).foldable;
   }
-
   private renderedUserMessageText(message: ChatMessage): string {
-    if (message.role !== 'user' || !message.text) return message.text;
+    const typed = this.quoteSplit(message).rest;
+    if (message.role !== 'user' || !typed) return typed;
     const fold = this.userBubbleFold(message, this.messageMaximum(message));
-    if (!fold.foldable || this.unfoldedBubbles.includes(message.id)) return message.text;
-    return fold.foldedText;
+    return !fold.foldable || this.unfoldedBubbles.includes(message.id) ? typed : fold.foldedText;
   }
 
   private pinnedProgressView(): PinnedProgressView | null {
@@ -4186,8 +4243,11 @@ export struct Conversation {
                     }
                     this.message(entry)
                   }
-                  else if (entry.item.card) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), item: entry.item.card, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
-                    onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) })
+                  else if (entry.item.card) {
+                    AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), item: entry.item.card, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
+                      onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) })
+                    if (this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
+                  }
                   else if (entry.item.decision) this.questionCard(entry)
                 }.width('100%')
               }.padding({ left: entry.item.message && !entry.item.message.nextStep ? 0 : Tokens.page, right: entry.item.message && !entry.item.message.nextStep ? 0 : Tokens.page }).margin({bottom:entry.item.processReply || entry.item.joinsNext ? 0 : Tokens.fine}).id('chat.line.' + entry.item.id)
@@ -4294,6 +4354,7 @@ export struct Conversation {
                 Column() {
                   if (entry.item.card) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), item: entry.item.card, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
                     onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) })
+                  if (this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
                 }.width('100%')
               }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
                 .onSizeChange(() => this.followReading())
@@ -4501,68 +4562,29 @@ export struct Conversation {
   }
 
   @Builder inlineEditBubble() {
-    InPlaceEditBubble({
-      revisions: this.revisions,
-      noticeText: this.inlineEditNoticeText(),
+    InPlaceEditBubble({ revisions: this.revisions, noticeText: this.inlineEditNoticeText(),
       maxBubbleWidth: Math.max(Tokens.touch, Math.min(this.availableWidth, Tokens.readingMax) - Tokens.page * 2),
-      inputId: 'chat.inline_edit.input',
-      cancelId: 'chat.inline_edit.cancel',
-      sendId: 'chat.inline_edit.send',
-      onSubmit: () => { void this.submitInPlaceEdit(); }
-    })
+      inputId: 'chat.inline_edit.input', cancelId: 'chat.inline_edit.cancel', sendId: 'chat.inline_edit.send',
+      onSubmit: () => { void this.submitInPlaceEdit(); } })
   }
-
   @Builder branchSwitcherPill(itemId: string, switcher: BranchSwitcherState) {
-    BranchSwitcherPill({
-      itemId,
-      switcher,
-      loading: this.revisions.branchLoading,
+    BranchSwitcherPill({ itemId, switcher, loading: this.revisions.branchLoading,
       showPicker: (this.revisions.branchGroupFor(itemId)?.versions.length ?? 0) > 1,
       onStep: (groupId: string, delta: -1 | 1) => { void this.revisions.stepBranch(groupId, delta); },
-      onOpenPicker: () => {
-        const group = this.revisions.branchGroupFor(itemId);
-        if (group && group.versions.length > 1) {
-          this.branchPickerGroup = group;
-          this.branchPickerOpen = true;
-        }
-      }
-    })
+      onOpenPicker: () => { const g = this.revisions.branchGroupFor(itemId); if (g && g.versions.length > 1) { this.branchPickerGroup = g; this.branchPickerOpen = true; } } })
   }
-
   @Builder branchHistoryBanner() {
-    HistoryBranchBanner({
-      viewingHistory: this.viewingHistory,
-      banner: this.branchBanner,
-      branchLoading: this.revisions.branchLoading,
-      branchError: this.revisions.branchError,
-      branchPartial: this.branchPartial,
-      archivedNoticeCurrent: this.revisions.archivedNoticeCurrent,
-      archivedNoticeTotal: this.revisions.archivedNoticeTotal,
-      bannerId: 'chat.branch.banner',
-      returnId: 'chat.branch.return',
-      onRetry: () => { void this.revisions.retrySelectedBranch(); },
-      onReturn: () => this.revisions.returnToCurrentBranch()
-    })
+    HistoryBranchBanner({ viewingHistory: this.viewingHistory, banner: this.branchBanner, branchLoading: this.revisions.branchLoading,
+      branchError: this.revisions.branchError, branchPartial: this.branchPartial, archivedNoticeCurrent: this.revisions.archivedNoticeCurrent,
+      archivedNoticeTotal: this.revisions.archivedNoticeTotal, bannerId: 'chat.branch.banner', returnId: 'chat.branch.return',
+      onRetry: () => { void this.revisions.retrySelectedBranch(); }, onReturn: () => this.revisions.returnToCurrentBranch() })
   }
-
   @Builder branchReadOnlyComposer() {
-    HistoryReadOnlyComposer({
-      surfaceFill: this.composerSurface(),
-      rimColor: this.composerRim(),
-      onReturn: () => this.revisions.returnToCurrentBranch()
-    })
+    HistoryReadOnlyComposer({ surfaceFill: this.composerSurface(), rimColor: this.composerRim(), onReturn: () => this.revisions.returnToCurrentBranch() })
   }
-
   @Builder branchHistorySheetContent() {
-    BranchHistorySheet({
-      revisions: this.revisions,
-      group: this.branchPickerGroup,
-      tailBranches: this.model.tailBranches,
-      onClose: () => {
-        this.branchPickerOpen = false;
-        this.branchPickerGroup = undefined;
-      }
-    })
+    BranchHistorySheet({ revisions: this.revisions, group: this.branchPickerGroup, tailBranches: this.model.tailBranches,
+      onClose: () => { this.branchPickerOpen = false; this.branchPickerGroup = undefined; } })
   }
 
   @Builder messageBody(entry: RepeatItem<ConversationLine>) {
@@ -4675,8 +4697,18 @@ export struct Conversation {
           onCreateTodoText: (text: string): Promise<void> => this.createTodoFromSelection(text)
         })
       }
-      ForEach(entry.item.message!.filePaths, (path: string) => this.attachedFile(path), (path: string, index: number) => String(index) + ':' + path)
-      if (entry.item.message!.role === 'live_activity') {
+      if (entry.item.message!.role === 'assistant' && entry.item.message!.filePaths.length >= 2) {
+        Disclosure({ open: this.expandedReplyFiles.includes(entry.item.message!.id), kind: 'all', count: entry.item.message!.filePaths.length, unit: 'files',
+          label: tr('chat_reply_files_count').replace('{count}', String(entry.item.message!.filePaths.length)), tint: Colors.secondary, compact: true,
+          viewId: 'chat.reply.files_fold.' + entry.item.message!.id, onToggle: (): void => this.toggleReplyFiles(entry.item.message!.id) }) {
+          ForEach(entry.item.message!.filePaths, (path: string) => this.attachedFile(path), (path: string, index: number) => String(index) + ':' + path)
+        }
+      } else {
+        ForEach(entry.item.message!.filePaths, (path: string) => this.attachedFile(path), (path: string, index: number) => String(index) + ':' + path)
+      }
+      if (entry.item.message!.role === 'user' && this.cardReplyReceipt(entry.item.message!.id)) {
+        CardReplyReceiptRow({ item: this.cardReplyReceipt(entry.item.message!.id)!, onJumpToCard: (lineId: string) => this.jumpToCardLine(lineId) })
+      } else if (entry.item.message!.role === 'live_activity') {
         Row({ space:6 }) {
           if (entry.item.message!.providerRetry) ToolGlyph({ name:'wifi', ink:Colors.activity }).id('chat.provider.retry')
           Text(entry.item.message!.text).fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
@@ -4699,11 +4731,21 @@ export struct Conversation {
           onOpenFile: (path: string): void => this.onOpenFile(path),
           onLink: (address: string): void => this.onLink(address)
         })
-      } else if (!entry.item.message!.taskBrief && (entry.item.message!.role === 'assistant'
-        ? this.renderedMessageText(entry.item.message!).trim().length > 0
-        : entry.item.message!.text.length > 0) && entry.item.message!.id !== this.issueEchoId) {
+      } else if (!entry.item.message!.taskBrief && entry.item.message!.id !== this.issueEchoId &&
+        (entry.item.message!.role === 'assistant' ? this.renderedMessageText(entry.item.message!).trim().length > 0
+          : (entry.item.message!.text.length > 0 || this.cardReplyPlan.outboxBadgeMessageIds.has(entry.item.message!.id) || this.model.sideRequestFor(entry.item.message!)?.isSideRequest === true))) {
+        if (entry.item.message!.role === 'user' && this.model.sideRequestFor(entry.item.message!)?.isSideRequest) {
+          SideRequestLabel({ note: this.model.sideRequestFor(entry.item.message!)!.note, messageId: entry.item.message!.id })
+        }
+        if (entry.item.message!.role === 'user' && this.cardReplyPlan.outboxBadgeMessageIds.has(entry.item.message!.id)) {
+          CardReplyOutboxLabel({ messageId: entry.item.message!.id })
+        }
+        if (entry.item.message!.role === 'user' && this.quoteSplit(entry.item.message!).hasQuotes) {
+          QuoteBarView({ quotes: this.quoteSplit(entry.item.message!).quotes, messageId: entry.item.message!.id, maxWidthVp: this.messageMaximum(entry.item.message!), compact: this.environment.isCompactSlab })
+        }
+        if ((entry.item.message!.role === 'assistant' || entry.item.message!.text.length > 0 || this.cardReplyPlan.outboxBadgeMessageIds.has(entry.item.message!.id)) && !(entry.item.message!.role === 'user' && this.quoteSplit(entry.item.message!).onlyQuotes)) {
         WithTheme({ colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT, theme: nativeMessageTheme(this.look, this.model.style, entry.item.message!.role === 'user', this.environment.dark) }) {
-        MessageSurface({ sourceId:'chat.lift.source.'+entry.item.id, agentTranscript:this.model.selected.kind === 'session', personaReply:entry.item.message!.role === 'assistant' && this.model.selected.kind === 'conversation', own: entry.item.message!.role === 'user', structured: entry.item.message!.role === 'user' && structuredBubble(entry.item.message!.text), text: entry.item.message!.role === 'assistant' ? this.renderedMessageText(entry.item.message!) : this.renderedUserMessageText(entry.item.message!), maximum: entry.item.message!.role === 'user' ? this.messageMaximum(entry.item.message!) : Tokens.readingMax,
+        MessageSurface({ sourceId:'chat.lift.source.'+entry.item.id, agentTranscript:this.model.selected.kind === 'session', personaReply:entry.item.message!.role === 'assistant' && this.model.selected.kind === 'conversation', own: entry.item.message!.role === 'user', structured: entry.item.message!.role === 'user' && structuredBubble(this.renderedUserMessageText(entry.item.message!)), text: entry.item.message!.role === 'assistant' ? this.renderedMessageText(entry.item.message!) : this.renderedUserMessageText(entry.item.message!), maximum: entry.item.message!.role === 'user' ? this.messageMaximum(entry.item.message!) : Tokens.readingMax,
           timeHint:this.timeHint(entry.item.message!), onTime:() => this.toggleMessageTime(entry.item.message!) }) {
           if (entry.item.message!.role === 'assistant' && this.model.selected.kind === 'conversation') AssistantMessage({ streaming:this.isStreamingMessage(entry.item.message!), model: this.model, documents:this.documents, feed: this.feed, message: entry.item.message!, translation:this.translationEntry(entry.item.message!), translationVersion:this.translationEntry(entry.item.message!)?.version ?? 0, active: this.active, workspaceRoot:this.markdownWorkspace, mediaWidth:Math.min(Tokens.readingMax,this.availableWidth - 2 * Tokens.page), onPreview:(request: ConversationPhotoRequest) => this.showPhoto(request), onEditImage:(image: LoadedMessageImage) => this.editReceivedImage(image), onOpenFile:(path: string) => this.onOpenFile(path), onLink: (address: string) => this.onLink(address), onOpenResource: (row: ResourceRow) => this.onOpenResource(row), onQuoteSelection: (text: string) => this.quoteSelectionFromMessage(entry.item.message!, text), onCreateTodoSelection: (text: string) => { void this.createTodoFromSelection(text); },
             onReadAloudSelection: (text: string) => { void this.readAloudText(text, this.model.selected.title || tr('persona'), (entry.item.message!.itemId || entry.item.message!.id) + ':sel'); } })
@@ -4713,7 +4755,17 @@ export struct Conversation {
             readOriginal:() => this.model.readFullUserText(entry.item.message!),
             messageInk:this.bubbleColors.userBubbleText,
             messageQuoteInk:deviceLookQuoteInk(this.bubbleColors), ownWidth:Math.max(1,this.messageMaximum(entry.item.message!) - 2 * Tokens.inset),
-            hold:(change: () => void) => this.holdWorkReading(change), fitContent: !structuredBubble(entry.item.message!.text),
+            hold:(change: () => void) => this.holdWorkReading(change), fitContent: !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
+            workspaceRoot:this.markdownWorkspace,
+            onOpenFile: (path: string) => this.onOpenFile(path), onLink: (address: string) => this.onLink(address), onQuoteSelection: (text: string) => this.quoteSelectionFromMessage(entry.item.message!, text), onCreateTodoSelection: (text: string) => { void this.createTodoFromSelection(text); },
+            onReadAloudSelection: (text: string) => { void this.readAloudText(text, this.model.selected.title || tr('persona'), (entry.item.message!.itemId || entry.item.message!.id) + ':sel'); } })
+          else if (entry.item.message!.role === 'user' && this.quoteSplit(entry.item.message!).hasQuotes) MarkdownText({ streaming:false, transcript: true, agentTranscript:this.model.selected.kind === 'session', documents:this.documents, text: this.quoteSplit(entry.item.message!).rest, translation:this.translationEntry(entry.item.message!), extractTranslationSlots:false, narration:entry.item.message!.narration, ownMessage: true,
+            onBodyTap:entry.item.message!.at > 0 ? () => this.toggleMessageTime(entry.item.message!) : undefined,
+            messageId:entry.item.message!.id, clipped:entry.item.message!.userTextClipped,
+            readOriginal:() => this.model.readFullUserText(entry.item.message!),
+            messageInk:this.bubbleColors.userBubbleText,
+            messageQuoteInk:deviceLookQuoteInk(this.bubbleColors), ownWidth:Math.max(1,this.messageMaximum(entry.item.message!) - 2 * Tokens.inset),
+            hold:(change: () => void) => this.holdWorkReading(change), fitContent: !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
             workspaceRoot:this.markdownWorkspace,
             onOpenFile: (path: string) => this.onOpenFile(path), onLink: (address: string) => this.onLink(address), onQuoteSelection: (text: string) => this.quoteSelectionFromMessage(entry.item.message!, text), onCreateTodoSelection: (text: string) => { void this.createTodoFromSelection(text); },
             onReadAloudSelection: (text: string) => { void this.readAloudText(text, this.model.selected.title || tr('persona'), (entry.item.message!.itemId || entry.item.message!.id) + ':sel'); } })
@@ -4723,7 +4775,7 @@ export struct Conversation {
             readOriginal:() => this.model.readFullUserText(entry.item.message!),
             messageInk:entry.item.message!.role === 'user' ? this.bubbleColors.userBubbleText : undefined,
             messageQuoteInk:entry.item.message!.role === 'user' ? deviceLookQuoteInk(this.bubbleColors) : undefined, ownWidth:Math.max(1,this.messageMaximum(entry.item.message!) - 2 * Tokens.inset),
-            hold:(change: () => void) => this.holdWorkReading(change), fitContent: entry.item.message!.role === 'user' && !structuredBubble(entry.item.message!.text),
+            hold:(change: () => void) => this.holdWorkReading(change), fitContent: entry.item.message!.role === 'user' && !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
             workspaceRoot:this.markdownWorkspace, mediaModel:entry.item.message!.role === 'assistant' ? this.model : undefined,
             mediaActive:this.active, mediaTarget:entry.item.message!.ownerTarget, mediaWidth:Math.min(Tokens.readingMax,this.availableWidth - 2 * Tokens.page),
             onPreview:(request: ConversationPhotoRequest) => this.showPhoto(request), onEditImage:(image: LoadedMessageImage) => this.editReceivedImage(image),
@@ -4740,6 +4792,7 @@ export struct Conversation {
             viewId: 'chat.bubble.fold.' + entry.item.message!.id,
             onToggle: (): void => this.toggleBubbleFold(entry.item.message!.id)
           })
+        }
         }
       }
       if (!this.viewingHistory && entry.item.message!.role === 'user' && entry.item.message!.itemId &&
@@ -4796,22 +4849,13 @@ export struct Conversation {
       }
       if (this.isMessageStarred(entry.item.message!)) {
         Row({ space: Tokens.spaceXs }) {
-          SymbolGlyph($r('sys.symbol.star_fill'))
-            .fontSize('11vp')
-            .fontColor([Colors.working])
-          Text(tr('starred_badge'))
-            .fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('badge'))
-            .maxFontScale(Tokens.typeMaxScale('badge'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.working)
-            .maxLines(1)
-        }
-        .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
-        .backgroundColor(Colors.workingWash)
-        .borderRadius(Tokens.radiusCapsule)
-        .accessibilityText(tr('starred_badge'))
-        .id('chat.starred.badge.' + (entry.item.message!.itemId || entry.item.message!.id))
+          SymbolGlyph($r('sys.symbol.star_fill')).fontSize('11vp').fontColor([Colors.working])
+          Text(tr('starred_badge')).fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('badge')).maxFontScale(Tokens.typeMaxScale('badge'))
+            .fontWeight(FontWeight.Medium).fontColor(Colors.working).maxLines(1)
+        }.padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
+          .backgroundColor(Colors.workingWash).borderRadius(Tokens.radiusCapsule)
+          .accessibilityText(tr('starred_badge')).id('chat.starred.badge.' + (entry.item.message!.itemId || entry.item.message!.id))
       }
       if (entry.item.message!.role === 'user' && entry.item.message!.at > 0) this.messageTime(entry.item.message!)
       if (!hidesBotmuxSentinel(entry.item.message!.text, entry.item.message!.role, this.model.botmuxDisplayMode) &&
@@ -4822,30 +4866,20 @@ export struct Conversation {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: Tokens.spaceXs }) {
             SymbolGlyph($r('sys.symbol.arrowshape_turn_up_left')).fontSize('12vp').fontColor([Colors.link]).accessibilityLevel('no')
-            Text(tr('side_send_to_main'))
-              .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('label'))
-              .maxFontScale(Tokens.typeMaxScale('label'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.link)
-          }
-          .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-          .backgroundColor(Colors.control)
-          .borderRadius(Tokens.radiusCapsule)
-        }
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .constraintSize({ minHeight: Tokens.touch })
-        .onClick(() => {
-          const parent = this.model.sideParentRow();
-          if (!parent) return;
-          void this.model.quoteSideReplyToParent(parent, this.model.selected, this.copyTextForMessage(entry.item.message!))
-            .then((ok: boolean) => {
-              if (ok) this.getUIContext().getPromptAction().showToast({ message: tr('side_sent_to_parent') });
-              else if (this.model.error) this.getUIContext().getPromptAction().showToast({ message: tr(this.model.error) });
-            });
-        })
-        .id('chat.aside.send_to_main.' + entry.item.message!.id)
+            this.footerLabel(tr('side_send_to_main'), Colors.link, FontWeight.Medium)
+          }.padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+            .backgroundColor(Colors.control).borderRadius(Tokens.radiusCapsule)
+        }.padding(0).backgroundColor(Color.Transparent).constraintSize({ minHeight: Tokens.touch })
+          .accessibilityText(tr('side_send_to_main'))
+          .onClick(() => {
+            const parent = this.model.sideParentRow();
+            if (!parent) return;
+            void this.model.quoteSideReplyToParent(parent, this.model.selected, this.copyTextForMessage(entry.item.message!))
+              .then((ok: boolean) => {
+                if (ok) this.getUIContext().getPromptAction().showToast({ message: tr('side_sent_to_parent') });
+                else if (this.model.error) this.getUIContext().getPromptAction().showToast({ message: tr(this.model.error) });
+              });
+          }).id('chat.aside.send_to_main.' + entry.item.message!.id)
       }
       if (entry.item.message!.held) this.heldStatus(entry.item.message!)
       if (entry.item.message!.turnDuration && !entry.item.hasProcess) Text(tr('ev_elapsed') + ' ' + entry.item.message!.turnDuration)
@@ -4855,6 +4889,7 @@ export struct Conversation {
         .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
       if (entry.item.message!.localOperation && this.model.canCheckLocalMessage(entry.item.message!.localOperation)) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('checked')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('checked', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('checked')).bindTips(tr('checked')).onClick(() => this.confirmChecked(entry.item.message!.localOperation))
       if (entry.item.message!.localOperation && this.model.canRestoreMessage(entry.item.message!.localOperation)) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('restore_draft')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('restore_draft', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('restore_draft')).bindTips(tr('restore_draft')).onClick(() => this.restoreDraft(entry.item.message!))
+      if (entry.item.message!.role === 'assistant' && this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
     }.width('100%').alignItems(entry.item.message!.role === 'user' && !entry.item.message!.taskBrief ? HorizontalAlign.End : HorizontalAlign.Start)
       .padding({ left: Tokens.page, right: Tokens.page, top: entry.item.message!.work ? 0 : Tokens.fine, bottom: entry.item.message!.work ? 0 : Tokens.fine })
   }
@@ -4869,128 +4904,69 @@ export struct Conversation {
       primaryButton: { value: tr('cancel'), defaultFocus: true, action: () => {} },
       secondaryButton: { value: tr('delete'), action: () => model.actOnHeld(message, false, current) } });
   }
+  @Builder footerLabel(label: string, color: ResourceColor, weight: FontWeight = FontWeight.Normal) {
+    Text(label).fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+      .fontColor(color).fontWeight(weight).maxLines(1)
+  }
   @Builder assistantFooterBar(message: ChatMessage, trEntry: ReplyTranslationEntry | undefined) {
     Column({ space: Tokens.fine }) {
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
         if (this.offersInlineTranslateButton(message)) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: Tokens.spaceXs }) {
-              if (trEntry && trEntry.running) {
-                LoadingProgress().width(13).height(13).color(Colors.secondary)
-              } else {
-                SymbolGlyph($r('sys.symbol.translate'))
-                  .fontSize('13vp')
-                  .fontColor([trEntry && trEntry.visible ? Colors.link : Colors.secondary])
-                  .accessibilityLevel('no')
-              }
-              Text(this.translationButtonLabel(trEntry))
-                .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontColor(trEntry && trEntry.visible && !trEntry.running ? Colors.link : Colors.secondary)
-                .maxLines(1)
-            }
-            .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            .backgroundColor(trEntry && (trEntry.running || trEntry.visible) ? Colors.selection : Colors.control)
-            .borderRadius(Tokens.radiusCapsule)
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .accessibilityText(this.translationButtonLabel(trEntry))
-          .onClick(() => this.toggleMessageTranslation(message))
-          .id('chat.translate.' + message.id)
+              if (trEntry && trEntry.running) LoadingProgress().width(13).height(13).color(Colors.secondary)
+              else SymbolGlyph($r('sys.symbol.translate')).fontSize('13vp').fontColor([trEntry && trEntry.visible ? Colors.link : Colors.secondary]).accessibilityLevel('no')
+              this.footerLabel(this.translationButtonLabel(trEntry), trEntry && trEntry.visible && !trEntry.running ? Colors.link : Colors.secondary)
+            }.padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+              .backgroundColor(trEntry && (trEntry.running || trEntry.visible) ? Colors.selection : Colors.control).borderRadius(Tokens.radiusCapsule)
+          }.constraintSize({ minHeight: Tokens.controlBar }).responseRegion(ButtonStyles.barTouchRegion(Tokens.controlBar))
+            .backgroundColor(Color.Transparent).padding(0).accessibilityText(this.translationButtonLabel(trEntry))
+            .onClick(() => this.toggleMessageTranslation(message)).id('chat.translate.' + message.id)
         }
         if (trEntry && trEntry.shown && trEntry.switchable) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 3 }) {
-              Text(tr(trEntry.inPlace ? 'reply_translate_mode_translation' : 'reply_translate_mode_bilingual'))
-                .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontColor(Colors.secondary)
-                .maxLines(1)
-              SymbolGlyph($r('sys.symbol.chevron_down'))
-                .fontSize('11vp')
-                .fontColor([Colors.secondary])
-                .accessibilityLevel('no')
-            }
-            .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            .backgroundColor(Colors.control)
-            .borderRadius(Tokens.radiusCapsule)
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .accessibilityText(tr('reply_translate_mode_menu'))
-          .bindMenu(this.translationModeMenuBuilder(trEntry))
-          .id('chat.translate.mode.' + message.id)
+              this.footerLabel(tr(trEntry.inPlace ? 'reply_translate_mode_translation' : 'reply_translate_mode_bilingual'), Colors.secondary)
+              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize('11vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+            }.padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+              .backgroundColor(Colors.control).borderRadius(Tokens.radiusCapsule)
+          }.constraintSize({ minHeight: Tokens.controlBar }).responseRegion(ButtonStyles.barTouchRegion(Tokens.controlBar))
+            .backgroundColor(Color.Transparent).padding(0).accessibilityText(tr('reply_translate_mode_menu'))
+            .bindMenu(this.translationModeMenuBuilder(trEntry)).id('chat.translate.mode.' + message.id)
         }
         if (trEntry && trEntry.shown && trEntry.hasSpeakableText) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: Tokens.spaceXs }) {
-              SymbolGlyph($r('sys.symbol.speaker_wave_2'))
-                .fontSize('13vp')
-                .fontColor([this.isReadingTranslation(message) ? Colors.link : Colors.secondary])
-                .accessibilityLevel('no')
-              Text(tr(this.isReadingTranslation(message) ? 'reply_translate_stop_reading' : 'reply_translate_read_aloud'))
-                .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontColor(this.isReadingTranslation(message) ? Colors.link : Colors.secondary)
-                .maxLines(1)
-            }
-            .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            .backgroundColor(this.isReadingTranslation(message) ? Colors.selection : Colors.control)
-            .borderRadius(Tokens.radiusCapsule)
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .accessibilityText(tr(this.isReadingTranslation(message) ? 'reply_translate_stop_reading' : 'reply_translate_read_aloud'))
-          .onClick(() => this.readAloudTranslation(message))
-          .id('chat.translate.read.' + message.id)
+              SymbolGlyph($r('sys.symbol.speaker_wave_2')).fontSize('13vp').fontColor([this.isReadingTranslation(message) ? Colors.link : Colors.secondary]).accessibilityLevel('no')
+              this.footerLabel(tr(this.isReadingTranslation(message) ? 'reply_translate_stop_reading' : 'reply_translate_read_aloud'), this.isReadingTranslation(message) ? Colors.link : Colors.secondary)
+            }.padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+              .backgroundColor(this.isReadingTranslation(message) ? Colors.selection : Colors.control).borderRadius(Tokens.radiusCapsule)
+          }.constraintSize({ minHeight: Tokens.controlBar }).backgroundColor(Color.Transparent).padding(0)
+            .accessibilityText(tr(this.isReadingTranslation(message) ? 'reply_translate_stop_reading' : 'reply_translate_read_aloud'))
+            .onClick(() => this.readAloudTranslation(message)).id('chat.translate.read.' + message.id)
         }
         if (this.effectiveReplyUsage(message) !== null) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Text(this.replyUsagePillLabel(message))
-              .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('label'))
-              .maxFontScale(Tokens.typeMaxScale('label'))
-              .fontFeature(Tokens.tabularNumerals)
-              .fontColor(Colors.secondary)
+            Text(this.replyUsagePillLabel(message)).fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+              .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
               .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
-              .backgroundColor(Colors.control)
-              .borderRadius(Tokens.radiusCapsule)
-              .maxLines(1)
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .responseRegion(ButtonStyles.touchRegion(Tokens.touch))
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .accessibilityText(this.replyUsagePillLabel(message) + ' · ' + tr('reply_cost_title'))
-          .onClick(() => this.openReplyCost(message))
-          .id('chat.reply.usage.' + message.id)
+              .backgroundColor(Colors.control).borderRadius(Tokens.radiusCapsule).maxLines(1)
+          }.constraintSize({ minHeight: Tokens.controlBar }).responseRegion(ButtonStyles.touchRegion(Tokens.touch))
+            .backgroundColor(Color.Transparent).padding(0).accessibilityText(this.replyUsagePillLabel(message) + ' · ' + tr('reply_cost_title'))
+            .onClick(() => this.openReplyCost(message)).id('chat.reply.usage.' + message.id)
         }
       }.width('100%')
-
       if (trEntry && trEntry.notice) {
-        Text(this.translationErrorText(trEntry.notice))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .id('chat.translate.notice.' + message.id)
+        Text(this.translationErrorText(trEntry.notice)).fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
+          .width('100%').id('chat.translate.notice.' + message.id)
       }
       if (trEntry && trEntry.shown && trEntry.nothingToTranslate) {
-        Text(tr('reply_translate_nothing'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .id('chat.translate.nothing.' + message.id)
+        Text(tr('reply_translate_nothing')).fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
+          .width('100%').id('chat.translate.nothing.' + message.id)
       }
       if (trEntry && trEntry.error) {
         Row({ space: Tokens.spaceS }) {
@@ -5011,27 +4987,27 @@ export struct Conversation {
             .id('chat.translate.retry.' + message.id)
         }.width('100%').alignItems(VerticalAlign.Center).id('chat.translate.error.' + message.id)
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: Tokens.spaceM })
   }
 
   @Builder heldStatus(message: ChatMessage) {
     Column({ space: Tokens.fine }) {
-      Row({ space: Tokens.spaceXs }) {
-        if (message.held!.queued && message.held!.state !== 'failed') {
-          SymbolGlyph($r('sys.symbol.clock'))
-            .fontSize('13vp')
-            .fontColor([Colors.secondary])
-            .accessibilityLevel('no')
-        }
-        Text(message.held!.line || tr(message.held!.state === 'failed'
-          ? 'agent_delivery_failed'
-          : (message.held!.queued ? 'chat_undelivered_queued_default' : 'agent_delivery_waiting')).replace('{computer}', () => message.held!.computer))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(message.held!.state === 'failed' ? Colors.danger : (message.held!.queued ? Colors.secondary : Colors.working))
-          .constraintSize({ maxWidth: '100%' }).id('chat.held.status.' + message.held!.id)
-      }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.End).constraintSize({ maxWidth: '100%' })
+      if (this.model.heldBlockerFor(message)?.blocker === 'background_tasks') {
+        HeldBackgroundBlockerRow({ model: this.model, message, blocker: this.model.heldBlockerFor(message)! })
+      } else {
+        Row({ space: Tokens.spaceXs }) {
+          if (message.held!.queued && message.held!.state !== 'failed') {
+            SymbolGlyph($r('sys.symbol.clock')).fontSize('13vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+          }
+          Text(message.held!.line || tr(message.held!.state === 'failed'
+            ? 'agent_delivery_failed'
+            : (message.held!.queued ? 'chat_undelivered_queued_default' : 'agent_delivery_waiting')).replace('{computer}', () => message.held!.computer))
+            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(message.held!.state === 'failed' ? Colors.danger : (message.held!.queued ? Colors.secondary : Colors.working))
+            .constraintSize({ maxWidth: '100%' }).id('chat.held.status.' + message.held!.id)
+        }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.End).constraintSize({ maxWidth: '100%' })
+      }
       if (this.model.heldRetryPending(message)) Text(tr('agent_delivery_updating'))
         .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary'))
@@ -6763,6 +6739,8 @@ export struct Conversation {
             })
           }
           if (!this.model.demo) ConversationCompactionPill({ model: this.model, active: this.active && this.mounted })
+          if (!this.model.demo) BackgroundTasksBlockerBanner({ model: this.model, active: this.active && this.mounted })
+          if (!this.model.demo) PromptCacheExpiryBanner({ model: this.model, sessionData: this.currentSessionData as Object as Record<string, Object> | undefined, catalogPrices: this.replyCostPrices, pricesRevision: this.replyCostPricesRevision, canCompact: this.sendCurrent() && this.model.canSend(), active: this.active && this.mounted, onCompact: async (): Promise<boolean> => await this.model.send(() => this.sendCurrent(), '/compact') })
           this.composer()
         } else if (!this.model.canSend() && !this.model.decision) {
           if (this.model.takeoverOffered()) Row({space:Tokens.gap}) {

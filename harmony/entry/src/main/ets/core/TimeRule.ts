@@ -281,3 +281,118 @@ export function formatWhenExact(
     return date.toISOString();
   }
 }
+
+export interface WhenAheadForm {
+  readonly unit: 'seconds' | 'minutes' | 'hours' | 'days';
+  readonly count: number;
+}
+
+/** Future countdown classification matching iOS `WhenText.ahead` (#25127). Returns `null` when missing or past. */
+export function whenAheadForm(
+  atIsoOrMs: string | number | undefined | null,
+  nowIsoOrMs: string | number = Date.now()
+): WhenAheadForm | null {
+  if (atIsoOrMs === undefined || atIsoOrMs === null || atIsoOrMs === '') return null;
+  const atMs = parseTimeMs(atIsoOrMs);
+  const nowMs = parseTimeMs(nowIsoOrMs);
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs) || atMs <= nowMs) return null;
+  const seconds = Math.max(1, Math.round((atMs - nowMs) / 1000));
+  if (seconds < 60) return { unit: 'seconds', count: seconds };
+  if (seconds < 3600) return { unit: 'minutes', count: Math.max(1, Math.round(seconds / 60)) };
+  if (seconds < 86400) return { unit: 'hours', count: Math.max(1, Math.round(seconds / 3600)) };
+  return { unit: 'days', count: Math.max(1, Math.round(seconds / 86400)) };
+}
+
+/** Formats a future deadline / reset timestamp as short countdown ("in 3 hr."), empty if not ahead. */
+export function formatWhenAhead(
+  atIsoOrMs: string | number | undefined | null,
+  locale: string = 'en',
+  nowIsoOrMs: string | number = Date.now()
+): string {
+  const form = whenAheadForm(atIsoOrMs, nowIsoOrMs);
+  if (!form) return '';
+  const lang = supportedInterfaceLocale(locale);
+  if (lang === 'zh-Hans') {
+    const unitText = form.unit === 'seconds' ? '秒' : form.unit === 'minutes' ? '分钟' : form.unit === 'hours' ? '小时' : '天';
+    return `${form.count} ${unitText}后`;
+  }
+  if (lang === 'ja') {
+    const unitText = form.unit === 'seconds' ? '秒' : form.unit === 'minutes' ? '分' : form.unit === 'hours' ? '時間' : '日';
+    return `${form.count}${unitText}後`;
+  }
+  if (form.unit === 'seconds') return `in ${form.count} sec.`;
+  if (form.unit === 'minutes') return `in ${form.count} min.`;
+  if (form.unit === 'hours') return `in ${form.count} hr.`;
+  return form.count === 1 ? 'in 1 day' : `in ${form.count} days`;
+}
+
+export type PromptCacheTtl = 'five_minutes' | 'one_hour' | 'unreported';
+
+export interface PromptCacheInfo {
+  readonly expiresAt: string;
+  readonly expiresAtMs: number;
+  readonly rewriteTokens: number;
+  readonly ttl: PromptCacheTtl;
+}
+
+export interface PromptCachePriceRates {
+  readonly cacheReadPerMillion?: number | null;
+  readonly cacheWritePerMillion?: number | null;
+  readonly cacheWrite1hPerMillion?: number | null;
+}
+
+/** Parses `session.prompt_cache` into validated fields; unparseable `expires_at` returns `null` (#24577). */
+export function parsePromptCache(sessionData: Record<string, Object> | undefined | null): PromptCacheInfo | null {
+  if (!sessionData || typeof sessionData !== 'object') return null;
+  const raw = sessionData['prompt_cache'];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, Object>;
+  const expiresAt = typeof rec['expires_at'] === 'string' ? (rec['expires_at'] as string).trim() : '';
+  if (!expiresAt) return null;
+  const expiresAtMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresAtMs)) return null;
+  const tokensRaw = rec['rewrite_tokens'];
+  const rewriteTokens = typeof tokensRaw === 'number' && Number.isFinite(tokensRaw) && tokensRaw > 0
+    ? Math.floor(tokensRaw)
+    : 0;
+  if (rewriteTokens <= 0) return null;
+  const ttlRaw = typeof rec['ttl'] === 'string' ? (rec['ttl'] as string).trim() : '';
+  const ttl: PromptCacheTtl = ttlRaw === 'five_minutes' || ttlRaw === 'one_hour' ? ttlRaw : 'unreported';
+  return { expiresAt, expiresAtMs, rewriteTokens, ttl };
+}
+
+/** Returns true strictly at or after `cache.expiresAtMs` (`#24577`: never before). */
+export function isPromptCacheExpired(cache: PromptCacheInfo | null | undefined, nowMs: number = Date.now()): boolean {
+  if (!cache || !Number.isFinite(cache.expiresAtMs) || !Number.isFinite(nowMs)) return false;
+  return nowMs >= cache.expiresAtMs;
+}
+
+export function promptCacheExtraUsd(cache: PromptCacheInfo, rates: PromptCachePriceRates | undefined | null): number | null {
+  if (!rates || cache.rewriteTokens <= 0) return null;
+  const readRate = rates.cacheReadPerMillion;
+  const writeRate = cache.ttl === 'one_hour'
+    ? (rates.cacheWrite1hPerMillion ?? rates.cacheWritePerMillion)
+    : rates.cacheWritePerMillion;
+  if (typeof readRate !== 'number' || !Number.isFinite(readRate) || readRate < 0) return null;
+  if (typeof writeRate !== 'number' || !Number.isFinite(writeRate) || writeRate < 0) return null;
+  const m = cache.rewriteTokens / 1_000_000;
+  return Math.max(0, writeRate * m - readRate * m);
+}
+
+export function formatPromptCacheTokens(tokens: number): string {
+  const n = Math.max(0, Math.round(tokens));
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
+
+export function promptCacheLeadKey(ttl: PromptCacheTtl): string {
+  if (ttl === 'five_minutes') return 'chat_prompt_cache_five_minutes';
+  if (ttl === 'one_hour') return 'chat_prompt_cache_one_hour';
+  return 'chat_prompt_cache_unreported';
+}
+
+export function promptCacheDismissStorageKey(target: string): string {
+  return 'prompt-cache-dismissed:' + target;
+}

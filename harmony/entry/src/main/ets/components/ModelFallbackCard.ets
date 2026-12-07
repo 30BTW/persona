@@ -1,5 +1,5 @@
 import { pasteboard } from '@kit.BasicServicesKit';
-import { FallbackView } from '../core/ModelFallback';
+import { FallbackView, resolveModelFallbackPresentation } from '../core/ModelFallback';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { Motion } from '../design/Motion';
@@ -24,6 +24,7 @@ export struct ModelFallbackCard {
   @Param working: boolean = false;
   @Param errorMessage: string = '';
   @Param canSwitchBack: boolean = true;
+  @Param terminalSession: boolean = false;
   @Event onSwitchBack: () => void = () => {};
   @Event onDismiss: () => void = () => {};
   @Local private detailsOpen: boolean = false;
@@ -174,7 +175,7 @@ export struct ModelFallbackCard {
           .id('chat.fallback.error')
       }
 
-      if (!this.fallback.pending && !this.fallback.returning && this.canSwitchBack && (this.fallback.originalLabel || this.fallback.original)) {
+      if (!this.fallback.returning && resolveModelFallbackPresentation(this.fallback, this.canSwitchBack, false, this.terminalSession).showSwitchBack) {
         Row({ space: Tokens.spaceS }) {
           Button(
             tr('model_fallback_switch_back')
@@ -197,6 +198,18 @@ export struct ModelFallbackCard {
             .id('chat.fallback.switch_back')
         }
         .width('100%')
+      } else if (resolveModelFallbackPresentation(this.fallback, this.canSwitchBack, false, this.terminalSession).showTerminalManualStep) {
+        Text(
+          tr('model_fallback_terminal_step')
+            .replace('{model}', this.fallback.originalLabel || this.fallback.original)
+        )
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .wordBreak(WordBreak.BREAK_WORD)
+          .width('100%')
+          .id('chat.fallback.terminal_step')
       }
 
       Disclosure({

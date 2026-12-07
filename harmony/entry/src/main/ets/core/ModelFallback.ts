@@ -132,3 +132,25 @@ export function restoreModelErrorKey(code: string | undefined): string {
       return 'failed';
   }
 }
+
+export interface ModelFallbackPresentationPolicy {
+  readonly showSwitchBack: boolean;
+  readonly showTerminalManualStep: boolean;
+  readonly terminalTargetLabel: string;
+}
+
+/** Terminal sessions disallow one-tap model restore; show `/model` instruction step unless returning (#24276). */
+export function resolveModelFallbackPresentation(
+  fallback: FallbackView,
+  connected: boolean,
+  demo: boolean,
+  isTerminalSession: boolean
+): ModelFallbackPresentationPolicy {
+  const targetLabel = fallback.originalLabel || fallback.original;
+  const eligible = !fallback.pending && !fallback.returning && !!targetLabel;
+  return {
+    showSwitchBack: eligible && !isTerminalSession && connected && !demo,
+    showTerminalManualStep: eligible && isTerminalSession,
+    terminalTargetLabel: targetLabel
+  };
+}

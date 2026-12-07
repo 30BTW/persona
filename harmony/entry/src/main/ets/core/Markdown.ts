@@ -353,7 +353,7 @@ export function markdownCodeSelection(nodes: readonly MarkdownInline[], start: n
       if (node.kind === 'code') code(node, node.text);
       else if (node.kind === 'text') prose(node.text);
       else if (node.kind === 'math') prose(node.text);
-      else if (node.kind === 'image') prose(markdownInlineText(node.children));
+      else if (node.kind === 'image') prose(safeHttpUrl(node.url) ? node.source : markdownInlineText(node.children));
       else if (node.kind === 'file') {
         const label = markdownInlineText(node.children);
         if (hasMediaOwner && chatImagePath(node.url, workspaceRoot)) { pad(); pad(); append(label); }
@@ -425,7 +425,7 @@ export function structuredBubble(text: string): boolean {
   return text.includes('\n') || /^ {0,3}(?:>|#{1,6}\s|[-+*]\s|\d+[.)]\s|~~~|```)/.test(text);
 }
 
-function safeHttpUrl(value: string): boolean {
+export function safeHttpUrl(value: string): boolean {
   if (!/^https?:\/\//i.test(value)) return false;
   if (/[\u0000-\u0020\u007f<>"'\\]/.test(value)) return false;
   const authority = value.replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0];
@@ -754,6 +754,7 @@ export function parseInlineMarkdown(value: string): MarkdownInline[] {
         const mathTex = imagePrefix ? decodePersonaMathUri(candidate.url) : undefined;
         if (mathTex !== undefined) nodes.push(new MarkdownInline('math', mathTex, candidate.url, parseInlineMarkdown(candidate.label), source));
         else if (imagePrefix && localImageDestination(candidate.url)) nodes.push(new MarkdownInline('image', '', candidate.url, parseInlineMarkdown(candidate.label), source));
+        else if (imagePrefix && safeHttpUrl(candidate.url)) nodes.push(new MarkdownInline('image', '', candidate.url, parseInlineMarkdown(candidate.label), source));
         else if (!imagePrefix && safeHttpUrl(candidate.url)) nodes.push(new MarkdownInline('link', '', candidate.url, parseInlineMarkdown(candidate.label), source));
         else if (!imagePrefix && (markdownFilePath(candidate.url) || localImageDestination(candidate.url))) nodes.push(new MarkdownInline('file', '', candidate.url, parseInlineMarkdown(candidate.label), source));
         else appendPlain(nodes, source);
@@ -1005,6 +1006,7 @@ export function markdownInlineText(nodes: MarkdownInline[]): string {
   let result = '';
   for (const node of nodes) {
     if (node.kind === 'text' || node.kind === 'code' || node.kind === 'math') result += node.text;
+    else if (node.kind === 'image' && safeHttpUrl(node.url)) result += node.source;
     else result += markdownInlineText(node.children);
   }
   return result;
@@ -1212,4 +1214,72 @@ export function shortenedFileLinkLabel(
   if (!shortened) return rawLabel;
   const suffix = splitFilePathSuffix(trimmed).suffix || splitFilePathSuffix(node.url).suffix;
   return shortened + suffix;
+}
+
+/** Host (plus non-default port) for http/https links, else raw destination (#24195). */
+export function outwardPlace(href: string | undefined): string {
+  if (!href) return '';
+  const raw = href.trim();
+  if (!raw) return '';
+  const match = /^(https?):\/\/([^/?#]+)/i.exec(raw);
+  if (!match) return raw;
+  const authority = match[2];
+  const atIdx = authority.lastIndexOf('@');
+  return atIdx >= 0 ? authority.slice(atIdx + 1) : authority;
+}
+
+/** Returns ` (host)` suffix for outward Markdown links unless visible label already names it. */
+export function outwardLinkHostSuffix(label: string, href: string | undefined): string {
+  if (!href) return '';
+  const place = outwardPlace(href);
+  if (!place) return '';
+  const cleanLabel = (label || '').trim();
+  if (cleanLabel === href.trim() || cleanLabel === place) return '';
+  return ` (${place})`;
+}
+
+/** Label for an outward Markdown image that must never be fetched automatically (#24195). */
+export function outwardImageLabel(baseText: string, alt: string, href: string | undefined): string {
+  const host = outwardPlace(href);
+  const head = baseText.replace('{host}', host);
+  const cleanAlt = (alt || '').trim();
+  return cleanAlt ? `${head} · ${cleanAlt}` : head;
+}
+
+const ASSISTANT_FILE_TAG_RE = /<persona-file\b([^>]*?)\/?>(?:\s*<\/persona-file>)?/gi;
+const ASSISTANT_FILE_PATH_ATTR_RE = /\bpath\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const ASSISTANT_REPLY_PATH_RE = new RegExp(
+  '(?:^|[\\s`\'\"(（「:：])((?:~/|/(?!/))[^\\s`\'"()（）<>「」，。；！？]*\\.(?:mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|flac|ogg|opus|pdf|docx|doc|pptx|ppt|xlsx|xls|rtf|csv|ipynb|html|zip|key|pages|numbers))(?=$|[\\s`\'\")）」，。；！？.,:;!?])',
+  'gim'
+);
+
+/**
+ * Extracts `<persona-file path="...">` tags and media/document paths named in assistant replies (#25585),
+ * preserving order and deduplicating up to 8 paths so replies with `>= 2` files fold via Disclosure.
+ */
+export function extractAssistantReplyFiles(text: string): string[] {
+  if (!text) return [];
+  const out: string[] = [];
+  const add = (candidate: string): void => {
+    const clean = candidate.trim();
+    if (!clean || clean.startsWith('//') || clean.split('/').includes('..')) return;
+    if (!out.includes(clean) && out.length < 8) out.push(clean);
+  };
+  if (text.includes('<persona-file')) {
+    ASSISTANT_FILE_TAG_RE.lastIndex = 0;
+    let m: RegExpExecArray | null = ASSISTANT_FILE_TAG_RE.exec(text);
+    while (m !== null) {
+      const pa = ASSISTANT_FILE_PATH_ATTR_RE.exec(m[1] || '');
+      if (pa) add(pa[1] !== undefined ? pa[1] : (pa[2] || ''));
+      m = ASSISTANT_FILE_TAG_RE.exec(text);
+    }
+  }
+  ASSISTANT_REPLY_PATH_RE.lastIndex = 0;
+  let pm: RegExpExecArray | null = ASSISTANT_REPLY_PATH_RE.exec(text);
+  while (pm !== null) {
+    add(pm[1] || '');
+    if (out.length >= 8) break;
+    pm = ASSISTANT_REPLY_PATH_RE.exec(text);
+  }
+  return out;
 }

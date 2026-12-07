@@ -156,3 +156,30 @@ export function agentFamilySummary(sides: number, tasks: number, needs: number, 
   if (running) parts.push(words('relation_running_count').replace('{n}', String(running)));
   return parts.join(' · ');
 }
+
+export interface DirectoryHubErrorEntry {
+  readonly profileId: string;
+  readonly hubName: string;
+  readonly reasonKey: string;
+}
+
+/** Sort key mapping aligning `priority` / `state` -> "Priority" (`#24408`). */
+export function agentSortLabelKey(sort: string): string {
+  const norm = (sort || '').trim().toLowerCase();
+  if (norm === 'updated') return 'agent_sort_updated';
+  if (norm === 'structural') return 'agent_sort_structural';
+  return 'agent_sort_priority';
+}
+
+/** Formats multi-hub error row with the hub prefix when more than one hub is paired (`#25537`). */
+export function formatDirectoryHubErrorRow(
+  entry: DirectoryHubErrorEntry,
+  totalHubCount: number,
+  translate: (key: string) => string
+): string {
+  const message = translate(entry.reasonKey || 'directory_partly_unavailable');
+  if (totalHubCount > 1 && entry.hubName.trim().length > 0) {
+    return `${entry.hubName.trim()}: ${message}`;
+  }
+  return message;
+}

@@ -1040,6 +1040,7 @@ export class SessionRevision {
       sourceKind: transcriptItemSourceKind(item),
       beforeCompact: item['before_compact'] === true,
       retiredSegment: item['retired_segment'] === true,
+      withdrawn: (item as Object as Record<string, Object>)['withdrawn'] === true,
     };
   }
 

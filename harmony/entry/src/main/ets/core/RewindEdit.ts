@@ -61,6 +61,7 @@ export interface RewindEligibilityItem {
   readonly sourceKind: string;
   readonly beforeCompact: boolean;
   readonly retiredSegment: boolean;
+  readonly withdrawn?: boolean;
 }
 
 export interface RewindEligibility {
@@ -111,6 +112,8 @@ export interface BranchPayload {
   readonly replaced_item_id: string;
   readonly superseded_by_item_id?: string;
   readonly version_index: number;
+  readonly total?: number;
+  readonly return_version_index?: number;
   readonly kind?: string;
   readonly source?: string;
   readonly read_only: boolean;
@@ -220,6 +223,7 @@ export function evaluateRewindEligibility(
   }
   const isUser =
     item.role === 'user' &&
+    !item.withdrawn &&
     !item.queued &&
     !item.wake &&
     item.from === '' &&
@@ -475,6 +479,8 @@ export function parseBranchPayload(raw: JsonValue | Object | undefined | null): 
     }
   }
   const versionIndex = numField(obj, 'version_index', 1);
+  const rawTotal = numField(obj, 'total', 0);
+  const rawReturnIndex = numField(obj, 'return_version_index', 0);
   return {
     branch_id: branchId,
     group_id: groupId,
@@ -482,6 +488,8 @@ export function parseBranchPayload(raw: JsonValue | Object | undefined | null): 
     replaced_item_id: strField(obj, 'replaced_item_id'),
     superseded_by_item_id: strField(obj, 'superseded_by_item_id') || undefined,
     version_index: versionIndex > 0 ? versionIndex : 1,
+    total: rawTotal > 0 ? rawTotal : undefined,
+    return_version_index: rawReturnIndex > 0 ? rawReturnIndex : undefined,
     kind: strField(obj, 'kind') || undefined,
     source: strField(obj, 'source') || undefined,
     read_only: boolField(obj, 'read_only', true),
@@ -624,7 +632,7 @@ export function projectBranchView(input: BranchViewInput): BranchViewProjection 
   }
 
   const switchers: Record<string, BranchSwitcherState> = activeSwitchers(prefix);
-  let banner: BranchBannerState;
+  let banner: BranchBannerState | null = null;
   if (matchedGroup !== undefined) {
     const matchedVersion = matchedGroup.versions.find((entry: BranchVersionEntry) => entry.branch_id === selected.branch_id);
     const currentVersion = matchedGroup.versions.find((entry: BranchVersionEntry) => entry.current === true);
@@ -646,14 +654,16 @@ export function projectBranchView(input: BranchViewInput): BranchViewProjection 
         can_next: versionIndex < total,
       };
     }
-  } else {
-    const sameGroupTails = tailBranches.filter((branch: TailBranchSummary) => branch.group_id === selected.group_id);
+  } else if (typeof payload.total === 'number' && payload.total > 0) {
     const versionIndex = payload.version_index > 0 ? payload.version_index : 1;
-    const total = Math.max(2, sameGroupTails.length + 1, versionIndex + 1);
+    const total = payload.total;
+    const returnIndex = typeof payload.return_version_index === 'number' && payload.return_version_index > 0
+      ? payload.return_version_index
+      : total;
     banner = {
       version_index: versionIndex,
       total,
-      return_version_index: total,
+      return_version_index: returnIndex,
     };
   }
 
