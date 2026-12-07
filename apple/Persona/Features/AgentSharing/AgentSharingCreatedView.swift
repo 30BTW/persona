@@ -3,8 +3,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Displays the one-time bearer share link immediately after creation with Copy and system Share actions.
-/// The link is held only in memory for this screen and cleared when navigating away or dismissing the sheet.
+/// Displays the newly created share link with Copy, system Share, and Existing links actions.
 struct AgentSharingCreatedView: View {
     let model: AgentSharingModel
 
@@ -19,11 +18,10 @@ struct AgentSharingCreatedView: View {
                         .font(Theme.Font.title)
                 }
 
-                NoticeBanner(
-                    text: String(localized: "Copy this link now. It's shown only once and can't be recovered. If you lose it, revoke it and create a new one. [Agent Sharing]"),
-                    tone: .caution,
-                    lineLimit: nil
-                )
+                Text("Copy this link now or anytime later from Existing links until it expires or is revoked. [Agent Sharing]")
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("agentSharing.created.help")
 
                 if let urlString = model.publicURL {
                     Text(verbatim: urlString)

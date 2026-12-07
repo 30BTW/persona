@@ -3,10 +3,7 @@ import SwiftUI
 /// Create and edit form aligned with `web/src/sharing/SharingDialog.tsx`.
 struct AgentSharingFormView: View {
     let model: AgentSharingModel
-    let onRequestSaveConfirmation: () -> Void
     let onRequestRevokeConfirmation: () -> Void
-
-    @State private var catalogExpanded = false
 
     private var isEditing: Bool { model.stage == .edit }
     private var blocked: Bool { model.busy || !model.isActiveTarget }
@@ -32,15 +29,13 @@ struct AgentSharingFormView: View {
 
             if showsPolicyControls {
                 policySection
+                openAtSection
                 lifetimeSection
-                previewSection
+                transportWarningSection
                 actionButtons
             } else {
                 secondaryNavigationButtons
             }
-        }
-        .onChange(of: model.selection.mode) { _, mode in
-            catalogExpanded = mode != .all
         }
     }
 
@@ -54,25 +49,29 @@ struct AgentSharingFormView: View {
     // MARK: - Target Status (Edit)
 
     private func targetStatusCard(_ target: AgentShareMetadata) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text(AgentSharingCopy.status(target.status))
-                .font(Theme.Font.heading)
-                .foregroundStyle(target.status == .revoked ? Theme.danger : .primary)
-            Text(AgentSharingCopy.publicationStatus(target.publicationStatus))
-                .font(Theme.Font.secondary)
-                .foregroundStyle(.secondary)
-            if target.publicationStatus == .paused {
-                Text(AgentSharingGuidance.pauseReasonResource(for: target.pauseReason))
-                    .font(Theme.Font.caption)
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Text(AgentSharingCopy.status(target.status))
+                    .font(Theme.Font.heading)
+                    .foregroundStyle(target.status == .revoked ? Theme.danger : .primary)
+                Text(AgentSharingCopy.publicationStatus(target.publicationStatus))
+                    .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
+                if target.publicationStatus == .paused {
+                    Text(AgentSharingGuidance.pauseReasonResource(for: target.pauseReason))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+
+            AgentSharingLinkControl(share: target, model: model)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Theme.Space.l)
         .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 
-    // MARK: - Catalog Selection (Create / Replace)
+    // MARK: - Compact Summary & Catalog Selection (Create / Replace)
 
     @ViewBuilder private var catalogSection: some View {
         if let catalog = model.catalog {
@@ -141,114 +140,139 @@ struct AgentSharingFormView: View {
                     .disabled(blocked)
                     .accessibilityIdentifier("agentSharing.selectionMode")
 
-                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        Text(verbatim: "\(String(localized: "\(catalog.totalMessages) messages in the complete catalog [Agent Sharing]")) · \(String(localized: "\(catalog.omittedMessages) messages omitted [Agent Sharing]"))")
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                        if let count = model.selectedCount {
-                            Text("\(count) messages selected [Agent Sharing]")
-                                .font(Theme.Font.captionStrong)
-                                .foregroundStyle(.primary)
-                                .accessibilityIdentifier("agentSharing.selectedCount")
-                        }
-                    }
+                    compactSummaryCard(catalog)
 
-                    if !catalog.omissions.isEmpty {
-                        AgentSharingOmissionsBreakdownView(
-                            omissions: catalog.omissions,
-                            counts: catalog.omissionCounts
-                        )
+                    if model.selection.mode != .all {
+                        catalogMessagePicker(catalog)
                     }
-
-                    if !catalog.complete {
-                        NoticeBanner(
-                            text: String(localized: "The source couldn't be covered completely. Refresh the catalog before sharing. [Agent Sharing]"),
-                            tone: .caution,
-                            lineLimit: nil
-                        ) {
-                            Button("Refresh [Agent Sharing]") {
-                                Task { await model.refreshCatalog() }
-                            }
-                            .disabled(model.busy)
-                        }
-                    }
-
-                    catalogDisclosure(catalog)
                 }
             }
         }
     }
 
-    private func catalogDisclosure(_ catalog: AgentShareCatalog) -> some View {
+    private func compactSummaryCard(_ catalog: AgentShareCatalog) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Button {
-                withAnimation(Theme.Motion.standard) { catalogExpanded.toggle() }
-            } label: {
-                HStack(spacing: Theme.Space.s) {
-                    DisclosureChevron(open: catalogExpanded)
-                        .font(Theme.Font.secondaryStrong)
-                        .foregroundStyle(Theme.accent)
-                    Text("Browse messages [Agent Sharing]")
-                        .font(Theme.Font.secondaryStrong)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: Theme.Space.flush)
-                }
-                .padding(.vertical, Theme.Space.s)
-                .padding(.horizontal, Theme.Space.m)
-                .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            Text(verbatim: summaryMetadataLine(catalog))
+                .font(Theme.Font.captionStrong)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("agentSharing.summaryMeta")
+
+            if model.selection.mode != .all, let count = model.selectedCount {
+                Text("\(count) messages selected [Agent Sharing]")
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("agentSharing.selectedCount")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("agentSharing.catalog.toggle")
 
-            if catalogExpanded {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    ForEach(catalog.messages) { message in
-                        if model.selection == .all {
-                            AgentSharingMessageCard(
-                                message: AgentSharePublicMessage(
-                                    messageID: message.messageID,
-                                    role: message.role,
-                                    text: message.text,
-                                    execution: nil
-                                )
-                            )
-                        } else {
-                            let isSelected = isCatalogMessageSelected(message.messageID)
-                            let atLimit: Bool = {
-                                if case .individual(let ids) = model.selection {
-                                    return ids.count >= 1000 && !isSelected
-                                }
-                                return false
-                            }()
-                            AgentSharingSelectableRow(
-                                id: message.messageID,
-                                role: message.role,
-                                text: message.text,
-                                control: model.selection.mode == .from ? .radio : .checkbox,
-                                selected: isSelected,
-                                disabled: blocked || !message.selectable || atLimit
-                            ) {
-                                model.toggleIndividualMessage(message.messageID)
-                            }
-                            .equatable()
+            if !catalog.omissions.isEmpty {
+                AgentSharingOmissionsBreakdownView(
+                    omissions: catalog.omissions,
+                    counts: catalog.omissionCounts,
+                    nested: true
+                )
+            }
+
+            if !catalog.complete {
+                NoticeBanner(
+                    text: String(localized: "The source couldn't be covered completely. Refresh the catalog before sharing. [Agent Sharing]"),
+                    tone: .caution,
+                    lineLimit: nil
+                ) {
+                    Button("Refresh [Agent Sharing]") {
+                        Task { await model.refreshCatalog() }
+                    }
+                    .disabled(model.busy)
+                }
+            }
+
+            if model.selection.mode == .all, !model.recentMessageSummaries.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text("Latest messages [Agent Sharing]")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(model.recentMessageSummaries) { item in
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                            Text(AgentSharingCopy.role(item.role))
+                                .font(Theme.Font.captionStrong)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text(verbatim: item.snippet)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                }
+                .padding(.top, Theme.Space.xxs)
+                .accessibilityIdentifier("agentSharing.recentMessages")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Space.l)
+        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agentSharing.summaryCard")
+    }
 
-                    if catalog.nextCursor != nil {
-                        Button {
-                            Task { await model.moreCatalog() }
-                        } label: {
-                            Text("Load more [Agent Sharing]").lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .themedButton()
-                        .disabled(model.busy)
-                        .accessibilityIdentifier("agentSharing.catalog.more")
+    private func summaryMetadataLine(_ catalog: AgentShareCatalog) -> String {
+        var parts: [String] = [String(localized: "\(model.catalogTotalCount) messages [Agent Sharing]")]
+        if let timeRange = model.catalogTimeRange, !timeRange.isEmpty {
+            parts.append(timeRange)
+        }
+        if catalog.omittedMessages > 0 {
+            parts.append(String(localized: "\(catalog.omittedMessages) messages omitted [Agent Sharing]"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func catalogMessagePicker(_ catalog: AgentShareCatalog) -> some View {
+        LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
+            ForEach(catalog.messages) { message in
+                let isSelected = isCatalogMessageSelected(message.messageID)
+                let atLimit: Bool = {
+                    if case .individual(let ids) = model.selection {
+                        return ids.count >= 1000 && !isSelected
                     }
+                    return false
+                }()
+                AgentSharingSelectableRow(
+                    id: message.messageID,
+                    role: message.role,
+                    text: message.text,
+                    control: model.selection.mode == .from ? .radio : .checkbox,
+                    selected: isSelected,
+                    disabled: blocked || !message.selectable || atLimit
+                ) {
+                    model.toggleIndividualMessage(message.messageID)
+                }
+                .equatable()
+            }
+
+            if catalog.nextCursor != nil {
+                if model.loadingMoreCatalog {
+                    HStack(spacing: Theme.Space.s) {
+                        ProgressView()
+                        Text("Loading… [Agent Sharing]")
+                            .font(Theme.Font.secondary)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, Theme.Space.s)
+                } else {
+                    Button {
+                        Task { await model.moreCatalog() }
+                    } label: {
+                        Text("Load more [Agent Sharing]").lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .themedButton()
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("agentSharing.catalog.more")
                 }
             }
         }
+        .accessibilityIdentifier("agentSharing.catalog.picker")
     }
 
     private func isCatalogMessageSelected(_ id: String) -> Bool {
@@ -274,7 +298,7 @@ struct AgentSharingFormView: View {
                 .foregroundStyle(.secondary)
 
             if let sealed = model.sealed {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
                     ForEach(sealed.messages) { message in
                         let marked = model.removedIDs.contains(message.messageID)
                         let atLimit = model.removedIDs.count >= 1000 && !marked
@@ -291,15 +315,26 @@ struct AgentSharingFormView: View {
                         .equatable()
                     }
                     if sealed.nextCursor != nil {
-                        Button {
-                            Task { await model.moreSealed() }
-                        } label: {
-                            Text("Load more [Agent Sharing]").lineLimit(1)
-                                .frame(maxWidth: .infinity)
+                        if model.loadingMoreSealed {
+                            HStack(spacing: Theme.Space.s) {
+                                ProgressView()
+                                Text("Loading… [Agent Sharing]")
+                                    .font(Theme.Font.secondary)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, Theme.Space.s)
+                        } else {
+                            Button {
+                                Task { await model.moreSealed() }
+                            } label: {
+                                Text("Load more [Agent Sharing]").lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .themedButton()
+                            .disabled(blocked)
+                            .accessibilityIdentifier("agentSharing.sealed.more")
                         }
-                        .themedButton()
-                        .disabled(blocked)
-                        .accessibilityIdentifier("agentSharing.sealed.more")
                     }
                 }
             }
@@ -381,6 +416,36 @@ struct AgentSharingFormView: View {
         .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 
+    // MARK: - Opening Position (`open_at`)
+
+    private var openAtSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            Text("Open at [Agent Sharing]")
+                .font(Theme.Font.sectionHeader)
+                .foregroundStyle(.secondary)
+
+            Picker(
+                String(localized: "Open at [Agent Sharing]"),
+                selection: Binding(
+                    get: { model.openAt },
+                    set: { model.setOpenAt($0) }
+                )
+            ) {
+                ForEach(AgentShareOpenAt.allCases) { option in
+                    Text(AgentSharingCopy.openAt(option)).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(blocked)
+            .accessibilityIdentifier("agentSharing.openAtPicker")
+
+            Text("Choose where the shared page opens for readers. [Agent Sharing]")
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+        }
+        .id("agentSharing.openAtAnchor")
+    }
+
     // MARK: - Lifetime / Expiry
 
     private var lifetimeSection: some View {
@@ -426,143 +491,42 @@ struct AgentSharingFormView: View {
                 .font(Theme.Font.caption)
                 .foregroundStyle(.secondary)
         }
+        .id("agentSharing.lifetimeAnchor")
     }
 
-    // MARK: - Sanitized Preview & Acknowledgements
+    // MARK: - Plain-HTTP Transport Warning (Shown only when hub requires insecure transport ack)
 
-    @ViewBuilder private var previewSection: some View {
-        if model.needsPreview {
+    @ViewBuilder private var transportWarningSection: some View {
+        if model.requiresTransportAck {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
-                Button {
-                    Task { await model.loadPreview() }
-                } label: {
-                    Label { Text("Preview [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.view) }
-                        .frame(maxWidth: .infinity)
+                NoticeBanner(
+                    text: AgentSharingGuidance.transportWarning(model.effectiveTransportWarning),
+                    tone: .caution,
+                    lineLimit: nil
+                )
+                Toggle(
+                    isOn: Binding(
+                        get: { model.transportAcknowledged },
+                        set: { model.setTransportAcknowledged($0) }
+                    )
+                ) {
+                    Text("I understand the HTTP transport risk and want to create or update this link. [Agent Sharing]")
+                        .font(Theme.Font.secondary)
                 }
-                .themedButton()
-                .disabled(!model.canRequestPreview)
-                .accessibilityIdentifier("agentSharing.previewButton")
-
-                if let preview = model.preview {
-                    VStack(alignment: .leading, spacing: Theme.Space.m) {
-                        Text("Sanitized preview [Agent Sharing]")
-                            .font(Theme.Font.heading)
-                            .id("agentSharing.previewAnchor")
-
-                        if preview.automatedSummaryWarning {
-                            NoticeBanner(
-                                text: String(localized: "This is an automated scheduled summary and may include private facts, schedules, or workspace notes. Review every line carefully before sharing. [Agent Sharing]"),
-                                tone: .caution,
-                                lineLimit: nil
-                            )
-                            .accessibilityIdentifier("agentSharing.preview.automatedSummaryWarning")
-                        }
-
-                        if model.isPreviewEmptyAfterFilter {
-                            AgentSharingEmptyAfterFilterCard(
-                                omittedCount: preview.omittedCount,
-                                omissions: preview.omissions,
-                                omissionCounts: preview.omissionCounts
-                            )
-                        } else {
-                            NoticeBanner(
-                                text: model.isAssistant
-                                    ? String(localized: "Only your own typed messages and each turn's final assistant reply are included. Redaction can still miss sensitive facts—review the entire preview carefully before sharing. [Agent Sharing]")
-                                    : String(localized: "Redaction can miss sensitive facts. Review the entire preview before sharing. Images, attachments, active cards, thinking and identifying runtime details are omitted. Unproven automated or child messages are excluded. [Agent Sharing]"),
-                                tone: .caution,
-                                lineLimit: nil
-                            )
-
-                            Text(verbatim: "\(String(localized: "\(preview.selectedCount) messages selected [Agent Sharing]")) · \(String(localized: "\(preview.omittedCount) messages omitted [Agent Sharing]"))")
-                                .font(Theme.Font.caption)
-                                .foregroundStyle(.secondary)
-
-                            if !preview.omissions.isEmpty {
-                                AgentSharingOmissionsBreakdownView(
-                                    omissions: preview.omissions,
-                                    counts: preview.omissionCounts
-                                )
-                            }
-
-                            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                                ForEach(preview.messages) { message in
-                                    AgentSharingMessageCard(message: message)
-                                }
-                            }
-
-                            if preview.nextCursor != nil {
-                                Button {
-                                    Task { await model.morePreview() }
-                                } label: {
-                                    Text("Load more [Agent Sharing]").lineLimit(1)
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .themedButton()
-                                .disabled(blocked)
-                                .accessibilityIdentifier("agentSharing.preview.more")
-                            }
-
-                            Toggle(
-                                isOn: Binding(
-                                    get: { model.acknowledged },
-                                    set: { model.setAcknowledged($0) }
-                                )
-                            ) {
-                                Text("I've reviewed this preview and want to share this exact content and policy. [Agent Sharing]")
-                                    .font(Theme.Font.secondary)
-                            }
-                            .disabled(blocked || !model.previewValid)
-                            .accessibilityIdentifier("agentSharing.ackSensitive")
-
-                            if preview.requiresInsecureTransportAck {
-                                NoticeBanner(
-                                    text: AgentSharingGuidance.transportWarning(preview.transportWarning),
-                                    tone: .caution,
-                                    lineLimit: nil
-                                )
-                                Toggle(
-                                    isOn: Binding(
-                                        get: { model.transportAcknowledged },
-                                        set: { model.setTransportAcknowledged($0) }
-                                    )
-                                ) {
-                                    Text("I understand the HTTP transport risk and want to create or update this link. [Agent Sharing]")
-                                        .font(Theme.Font.secondary)
-                                }
-                                .disabled(blocked || !model.previewValid)
-                                .accessibilityIdentifier("agentSharing.ackTransport")
-                            }
-                        }
-                    }
-                    .padding(Theme.Space.l)
-                    .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                    .accessibilityIdentifier("agentSharing.previewCard")
-                }
+                .disabled(blocked)
+                .accessibilityIdentifier("agentSharing.ackTransport")
             }
+            .padding(Theme.Space.l)
+            .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("agentSharing.httpWarning")
         }
     }
 
-    // MARK: - Actions
+    // MARK: - Secondary Actions (Primary Create / Save / Preview live in the pinned sheet footer)
 
     private var actionButtons: some View {
         VStack(spacing: Theme.Space.s) {
-            Button {
-                if isEditing {
-                    onRequestSaveConfirmation()
-                } else {
-                    Task { await model.save() }
-                }
-            } label: {
-                Text(isEditing
-                     ? String(localized: "Save changes [Agent Sharing]")
-                     : String(localized: "Create link [Agent Sharing]"))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-            }
-            .themedButton(prominent: true)
-            .disabled(!model.canSave)
-            .accessibilityIdentifier(isEditing ? "agentSharing.saveButton" : "agentSharing.createButton")
-
             if isEditing, let target = model.target {
                 Button(role: .destructive) {
                     onRequestRevokeConfirmation()

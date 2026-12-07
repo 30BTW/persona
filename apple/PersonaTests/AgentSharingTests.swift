@@ -11,8 +11,10 @@ struct AgentSharingTests {
         .deletingLastPathComponent()
 
     private static let validToken = String(repeating: "a", count: 64)
-    private static let validHTTPSURL = "https://share.example.test/share/\(validToken)"
-    private static let validHTTPURL = "http://share.example.test:18081/share/\(validToken)"
+    private static let validTokenB = String(repeating: "b", count: 64)
+    private static let validHTTPSURL = "https://share.example.com/share/\(validToken)"
+    private static let validHTTPSURLB = "https://share.example.com/share/\(validTokenB)"
+    private static let validHTTPURL = "http://share.example.com:18081/share/\(validToken)"
 
     // MARK: - Fixture Parity & Redaction
 
@@ -62,6 +64,9 @@ struct AgentSharingTests {
         #expect(share.status == .active)
         #expect(share.publicationStatus == .frozen)
         #expect(share.pauseReason == nil)
+        #expect(share.openAt == nil)
+        #expect(share.effectiveOpenAt == .start)
+        #expect(share.publicURL == nil)
 
         let toolMessage = try JSON.decoder.decode(AgentSharePublicMessage.self, from: try reencode("tool_message"))
         #expect(toolMessage.execution == [
@@ -87,11 +92,147 @@ struct AgentSharingTests {
         #expect(indObj["message_ids"] as? [String] == ["m-1", "m-2"])
         #expect(indObj["from_message_id"] == nil)
 
-        // Create response never leaks the bearer URL/token via String(describing:) or debugDescription.
+        // Create, issue-link, and metadata responses never leak bearer URLs/tokens via description or debugDescription.
         let created = AgentShareCreateResponse(share: share, publicURL: Self.validHTTPSURL)
         #expect(!String(describing: created).contains(Self.validToken))
         #expect(!String(reflecting: created).contains(Self.validToken))
-        #expect(!String(describing: created).contains("share.example.test"))
+        #expect(!String(describing: created).contains("share.example.com"))
+
+        var shareWithLink = share
+        shareWithLink.publicURL = Self.validHTTPSURL
+        #expect(!String(describing: shareWithLink).contains(Self.validToken))
+        #expect(!String(reflecting: shareWithLink).contains(Self.validToken))
+        #expect(!String(describing: shareWithLink).contains("share.example.com"))
+
+        let issued = AgentShareIssueLinkResponse(share: shareWithLink, publicURL: Self.validHTTPSURL, preservedPrevious: true)
+        #expect(!String(describing: issued).contains(Self.validToken))
+        #expect(!String(reflecting: issued).contains(Self.validToken))
+    }
+
+    // MARK: - Optional Decoding Against Older Hub Payloads
+
+    @Test func optionalDecodingWorksAgainstOlderHubPayloadsAndFallsBackCleanly() async throws {
+        // Older hub catalog without claim_kind, first_message_at, last_message_at, recent_messages,
+        // omission_counts, requires_insecure_transport_ack, or transport_warning.
+        let oldCatalogJSON = """
+        {
+          "can_share": true,
+          "reason": null,
+          "can_include_future": true,
+          "snapshot_id": "old-snap",
+          "snapshot_version": "old-ver",
+          "expires_at": "2026-12-06T12:15:00Z",
+          "complete": true,
+          "total_messages": 4,
+          "omitted_messages": 0,
+          "messages": [
+            {"message_id": "m-1", "role": "user", "text": "Message 1", "selectable": true},
+            {"message_id": "m-2", "role": "assistant", "text": "Message 2", "selectable": true},
+            {"message_id": "m-3", "role": "user", "text": "Message 3", "selectable": true},
+            {"message_id": "m-4", "role": "assistant", "text": "**Message 4** with `code`", "selectable": true}
+          ],
+          "next_cursor": null
+        }
+        """
+        let oldCatalog = try JSON.decoder.decode(AgentShareCatalog.self, from: Data(oldCatalogJSON.utf8))
+        #expect(oldCatalog.claimKind == nil)
+        #expect(oldCatalog.firstMessageAt == nil)
+        #expect(oldCatalog.lastMessageAt == nil)
+        #expect(oldCatalog.recentMessages == nil)
+        #expect(oldCatalog.omissionCounts.isEmpty)
+        #expect(!oldCatalog.requiresInsecureTransportAck)
+        #expect(oldCatalog.transportWarning == nil)
+
+        // Older hub share metadata without open_at or public_url.
+        let oldShareJSON = """
+        {
+          "share_id": "old-sh",
+          "revision": 1,
+          "content_version": 1,
+          "selection": {"mode": "all", "count": 4},
+          "include_future": false,
+          "show_tools": false,
+          "created_at": "2026-12-06T10:00:00Z",
+          "updated_at": "2026-12-06T10:00:00Z",
+          "expires_at": "2026-12-09T10:00:00Z",
+          "status": "active",
+          "publication_status": "frozen",
+          "pause_reason": null
+        }
+        """
+        let oldShare = try JSON.decoder.decode(AgentShareMetadata.self, from: Data(oldShareJSON.utf8))
+        #expect(oldShare.openAt == nil)
+        #expect(oldShare.effectiveOpenAt == .start)
+        #expect(oldShare.publicURL == nil)
+
+        // Unknown future open_at value degrades cleanly to nil / .start instead of failing decode.
+        let futureOpenAtJSON = oldShareJSON.replacingOccurrences(of: "\"status\"", with: "\"open_at\":\"middle\",\"status\"")
+        let futureShare = try JSON.decoder.decode(AgentShareMetadata.self, from: Data(futureOpenAtJSON.utf8))
+        #expect(futureShare.openAt == nil)
+        #expect(futureShare.effectiveOpenAt == .start)
+
+        // Older hub detail response without transport warning fields.
+        let oldDetailJSON = #"{"share":\#(oldShareJSON),"can_widen":true,"reason":null}"#
+        let oldDetail = try JSON.decoder.decode(AgentShareDetailResponse.self, from: Data(oldDetailJSON.utf8))
+        #expect(!oldDetail.requiresInsecureTransportAck)
+        #expect(oldDetail.transportWarning == nil)
+
+        // Model falls back to last 3 items of catalog.messages when recent_messages is absent.
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        transport.catalogResponse = oldCatalog
+        let model = AgentSharingModel()
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
+        await model.beginCreate()
+        #expect(model.catalogTimeRange == nil)
+        #expect(model.recentMessageSummaries.map(\.id) == ["m-2", "m-3", "m-4"])
+        #expect(model.recentMessageSummaries.last?.snippet == "Message 4 with code")
+        #expect(model.errorCode == nil)
+
+        // Newer hub catalog with first_message_at, last_message_at, recent_messages, omission_counts, transport fields.
+        let newCatalogJSON = """
+        {
+          "can_share": true,
+          "reason": null,
+          "can_include_future": true,
+          "snapshot_id": "new-snap",
+          "snapshot_version": "new-ver",
+          "expires_at": "2026-12-06T12:15:00Z",
+          "complete": true,
+          "total_messages": 220,
+          "omitted_messages": 3,
+          "omissions": ["unsupported_content"],
+          "omission_counts": {"unsupported_content": 3},
+          "first_message_at": "2026-12-05T09:00:00Z",
+          "last_message_at": "2026-12-06T11:45:00Z",
+          "recent_messages": [
+            {"message_id": "m-218", "role": "user", "text": "Latest question", "selectable": true},
+            {"message_id": "m-219", "role": "assistant", "text": "### Summary\\nAll checks passed.", "selectable": true},
+            {"message_id": "m-220", "role": "user", "text": "Thanks!", "selectable": true}
+          ],
+          "requires_insecure_transport_ack": true,
+          "transport_warning": "Plain HTTP site.",
+          "messages": [
+            {"message_id": "m-1", "role": "user", "text": "Oldest message", "selectable": true}
+          ],
+          "next_cursor": "cur-2"
+        }
+        """
+        let newCatalog = try JSON.decoder.decode(AgentShareCatalog.self, from: Data(newCatalogJSON.utf8))
+        #expect(newCatalog.omissionCounts["unsupported_content"] == 3)
+        #expect(newCatalog.firstMessageAt == "2026-12-05T09:00:00Z")
+        #expect(newCatalog.lastMessageAt == "2026-12-06T11:45:00Z")
+        #expect(newCatalog.recentMessages?.count == 3)
+        #expect(newCatalog.requiresInsecureTransportAck)
+        #expect(newCatalog.transportWarning == "Plain HTTP site.")
+
+        transport.catalogResponse = newCatalog
+        await model.refreshCatalog()
+        #expect(model.catalogTimeRange != nil)
+        #expect(model.recentMessageSummaries.map(\.id) == ["m-218", "m-219", "m-220"])
+        #expect(model.recentMessageSummaries[1].snippet == "Summary All checks passed.")
+        #expect(model.requiresTransportAck)
+        #expect(model.effectiveTransportWarning == "Plain HTTP site.")
     }
 
     // MARK: - Manager Resolution & Scope Fencing
@@ -100,17 +241,12 @@ struct AgentSharingTests {
         #expect(AgentSharingScope.resolveManager(sessionManager: "m-sess", machineManager: nil, rosterDefaultID: "assistant", rosterConfirmed: true) == "m-sess")
         #expect(AgentSharingScope.resolveManager(sessionManager: nil, machineManager: "m-mach", rosterDefaultID: "assistant", rosterConfirmed: true) == "m-mach")
         #expect(AgentSharingScope.resolveManager(sessionManager: "m-same", machineManager: "m-same", rosterDefaultID: "assistant", rosterConfirmed: true) == "m-same")
-        // Disagreement between session and machine fails closed.
         #expect(AgentSharingScope.resolveManager(sessionManager: "m-a", machineManager: "m-b", rosterDefaultID: "assistant", rosterConfirmed: true) == nil)
-        // Confirmed roster default works when single-manager hub omits per-item stamps.
         #expect(AgentSharingScope.resolveManager(sessionManager: nil, machineManager: nil, rosterDefaultID: "assistant", rosterConfirmed: true) == "assistant")
-        // Unconfirmed/cached roster or missing roster must not silently guess.
         #expect(AgentSharingScope.resolveManager(sessionManager: nil, machineManager: nil, rosterDefaultID: "assistant", rosterConfirmed: false) == nil)
         #expect(AgentSharingScope.resolveManager(sessionManager: nil, machineManager: nil, rosterDefaultID: nil, rosterConfirmed: true) == nil)
 
-        // Confirming the roster after opening with an explicit session manager keeps the scope valid,
-        // while changing credential digest, hub URL, machine UID, or manager retires the scope.
-        let hubURL = URL(string: "https://hub.example.test")!
+        let hubURL = URL(string: "https://hub.example.com")!
         let digest = AgentSharingScope.tokenHash("tok-1")
         let snapshot = AgentSharingScopeSnapshot(
             hubURL: hubURL, tokenDigest: digest, group: "", manager: "mgr-1",
@@ -144,23 +280,22 @@ struct AgentSharingTests {
     }
 
     @Test func publicURLValidationMatchesContract() {
-        let hub = URL(string: "https://hub.example.test:8443")!
+        let hub = URL(string: "https://hub.example.com:8443")!
         #expect(AgentSharePublicURLValidator.isValid(Self.validHTTPSURL, hubOrigin: hub, insecureTransportAcknowledged: false))
         #expect(!AgentSharePublicURLValidator.isValid(Self.validHTTPURL, hubOrigin: hub, insecureTransportAcknowledged: false))
         #expect(AgentSharePublicURLValidator.isValid(Self.validHTTPURL, hubOrigin: hub, insecureTransportAcknowledged: true))
-        // Reject same-origin as hub, short tokens, queries, fragments, userinfo, and non-http schemes.
-        #expect(!AgentSharePublicURLValidator.isValid("https://hub.example.test:8443/share/\(Self.validToken)", hubOrigin: hub, insecureTransportAcknowledged: true))
-        #expect(!AgentSharePublicURLValidator.isValid("https://share.example.test/share/short", hubOrigin: hub, insecureTransportAcknowledged: true))
+        #expect(!AgentSharePublicURLValidator.isValid("https://hub.example.com:8443/share/\(Self.validToken)", hubOrigin: hub, insecureTransportAcknowledged: true))
+        #expect(!AgentSharePublicURLValidator.isValid("https://share.example.com/share/short", hubOrigin: hub, insecureTransportAcknowledged: true))
         #expect(!AgentSharePublicURLValidator.isValid("\(Self.validHTTPSURL)?x=1", hubOrigin: hub, insecureTransportAcknowledged: true))
         #expect(!AgentSharePublicURLValidator.isValid("\(Self.validHTTPSURL)#frag", hubOrigin: hub, insecureTransportAcknowledged: true))
-        #expect(!AgentSharePublicURLValidator.isValid("https://user:pass@share.example.test/share/\(Self.validToken)", hubOrigin: hub, insecureTransportAcknowledged: true))
-        #expect(!AgentSharePublicURLValidator.isValid("javascript://share.example.test/share/\(Self.validToken)", hubOrigin: hub, insecureTransportAcknowledged: true))
+        #expect(!AgentSharePublicURLValidator.isValid("https://user:pass@share.example.com/share/\(Self.validToken)", hubOrigin: hub, insecureTransportAcknowledged: true))
+        #expect(!AgentSharePublicURLValidator.isValid("javascript://share.example.com/share/\(Self.validToken)", hubOrigin: hub, insecureTransportAcknowledged: true))
     }
 
     // MARK: - HTTP Client Routes, Headers, Bounds & Error Sanitization
 
     @Test func httpClientCallsExactShareRoutesWithExplicitManagerAndBounds() async throws {
-        let hub = FakeHub(url: "https://hub.example.test")
+        let hub = FakeHub(url: "https://hub.example.com")
         let valid = LockedFlag(true)
         let client = HTTPAgentSharingClient(
             api: hub.client,
@@ -183,7 +318,7 @@ struct AgentSharingTests {
         let sessionPath = "/api/v1/sessions/mac%2F1/sess%201"
         hub.on("GET", "\(sessionPath)/share-catalog") { req in
             #expect(req.headers["X-Persona-Manager"] == "mgr-1")
-            #expect(req.query["limit"] == "100")
+            #expect(req.query["limit"] == "25")
             #expect(req.query["snapshot_id"] == "snap-1")
             #expect(req.query["cursor"] == "cur-1")
             return Data(#"{"can_share":false,"reason":"ownership_unbound","can_include_future":false,"messages":[]}"#.utf8)
@@ -194,16 +329,67 @@ struct AgentSharingTests {
 
         hub.on("POST", "\(sessionPath)/share-preview") { req in
             #expect(req.headers["X-Persona-Manager"] == "mgr-1")
+            #expect(req.query["limit"] == "25")
+            #expect(req.query["order"] == "desc")
             let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
             #expect(body["operation"] as? String == "create")
             #expect(body["expires_in_days"] as? Int == 3)
-            return Data(#"{"preview_id":"p1","expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":0,"messages":[],"next_cursor":null}"#.utf8)
+            #expect(body["open_at"] == nil, "share-preview must strip open_at")
+            return Data(#"{"preview_id":"p1","expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":0,"messages":[],"next_cursor":"cur-older"}"#.utf8)
         }
         let preview = try await client.previewCreate(AgentShareCreatePolicy(
             snapshotID: "snap-1", snapshotVersion: "v1", selection: .all,
-            includeFuture: false, showTools: false, expiresInDays: .threeDays
+            includeFuture: false, showTools: false, openAt: .latest, expiresInDays: .threeDays
         ))
         #expect(preview.previewID == "p1")
+
+        hub.on("GET", "\(sessionPath)/share-preview/p1") { req in
+            #expect(req.query["cursor"] == "cur-older")
+            #expect(req.query["limit"] == "25")
+            #expect(req.query["order"] == "desc")
+            return Data(#"{"preview_id":"p1","expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":0,"messages":[],"next_cursor":null}"#.utf8)
+        }
+        let page = try await client.previewPage(previewID: "p1", cursor: "cur-older")
+        #expect(page.nextCursor == nil)
+
+        // Create omits acknowledgement when nil and includes open_at.
+        hub.on("POST", "/api/v1/agent-shares") { req in
+            let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            #expect(body["acknowledgement"] == nil)
+            #expect(body["open_at"] as? String == "latest")
+            return Data("""
+            {"share":{"share_id":"sh-1","revision":1,"content_version":1,"selection":{"mode":"all","count":1},"include_future":false,"show_tools":false,"open_at":"latest","created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:00:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"frozen","pause_reason":null,"public_url":"\(Self.validHTTPSURL)"},"public_url":"\(Self.validHTTPSURL)"}
+            """.utf8)
+        }
+        let created = try await client.create(
+            AgentShareCreatePolicy(
+                snapshotID: "snap-1", snapshotVersion: "v1", selection: .all,
+                includeFuture: false, showTools: false, openAt: .latest, expiresInDays: .threeDays
+            ),
+            acknowledgement: nil,
+            clientRequestID: "req-1"
+        )
+        #expect(created.share.openAt == .latest)
+        #expect(created.share.publicURL == Self.validHTTPSURL)
+
+        // POST /api/v1/agent-shares/{share_id}/link issues copyable link for legacy share.
+        hub.on("POST", "/api/v1/agent-shares/sh-legacy/link") { req in
+            #expect(req.headers["X-Persona-Manager"] == "mgr-1")
+            return Data("""
+            {"share":{"share_id":"sh-legacy","revision":1,"content_version":1,"selection":{"mode":"all","count":1},"include_future":false,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:00:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"frozen","pause_reason":null,"public_url":"\(Self.validHTTPSURLB)"},"public_url":"\(Self.validHTTPSURLB)","preserved_previous":true}
+            """.utf8)
+        }
+        let issued = try await client.issueLink(shareID: "sh-legacy")
+        #expect(issued.publicURL == Self.validHTTPSURLB)
+        #expect(issued.preservedPrevious == true)
+
+        // Older hub missing POST .../link maps to route_not_found so UI stays quiet without an error banner.
+        hub.on("POST", "/api/v1/agent-shares/sh-old/link") { _ in
+            throw APIError(status: 404, message: "Not Found", fields: ["code": "not_found"], rawBody: Data(#"{"code":"not_found","error":"Not Found","retryable":false}"#.utf8))
+        }
+        await #expect(throws: AgentShareError(code: "route_not_found", status: 404)) {
+            _ = try await client.issueLink(shareID: "sh-old")
+        }
 
         hub.on("DELETE", "/api/v1/agent-shares/sh-1") { req in
             #expect(req.headers["X-Persona-Manager"] == "mgr-1")
@@ -238,79 +424,140 @@ struct AgentSharingTests {
         }
     }
 
-    // MARK: - State Machine (Create, Preview, Ack, HTTP Risk, Edit, Revoke, Dispose)
+    // MARK: - One-Tap Create Without Preview/Ack & HTTP-Only Transport Warning
 
-    @Test func createFlowRequiresBoundPreviewAndSensitiveAndTransportAcknowledgements() async throws {
+    @Test func oneTapCreateWorksWithoutPreviewOrAcknowledgementOnHTTPS() async throws {
         let clock = FixedClock("2026-12-06T12:00:00Z")
         let transport = MockSharingTransport()
-        transport.catalogResponse = makeCatalog(canIncludeFuture: true)
-        transport.previewResponse = makePreview(requiresInsecureTransport: true)
-        transport.createResponse = AgentShareCreateResponse(share: makeShare(), publicURL: Self.validHTTPURL)
+        transport.catalogResponse = makeCatalog(canIncludeFuture: true, requiresInsecureTransport: false)
+        let createdShare = makeShare(publicURL: Self.validHTTPSURL)
+        transport.createResponse = AgentShareCreateResponse(share: createdShare, publicURL: Self.validHTTPSURL)
+        transport.listResponse = AgentShareListResponse(shares: [createdShare])
+        transport.detailResponse = AgentShareDetailResponse(share: createdShare, canWiden: true, reason: nil)
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 1, contentVersion: 1,
+            messages: [AgentSharePublicMessage(messageID: "m-1", role: "user", text: "First", execution: nil)],
+            nextCursor: nil
+        )
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
 
         await model.beginCreate()
         #expect(model.stage == .create)
         #expect(model.selection == .all)
         #expect(!model.includeFuture)
         #expect(!model.showTools)
+        #expect(model.openAt == .start)
         #expect(model.lifetime == .threeDays)
         #expect(model.selectedCount == 3)
-        #expect(model.needsPreview)
-        #expect(!model.canSave)
+        #expect(!model.requiresTransportAck)
+        #expect(model.canSave, "HTTPS create must be immediately enabled with defaults without preview or checkbox")
 
-        // Switching to "from" updates selectedCount against the full catalog.
-        model.setSelection(.from("m-2"))
-        #expect(model.selectedCount == 2)
-        model.setIncludeFuture(true)
-        #expect(model.includeFuture)
-
-        await model.loadPreview()
-        #expect(model.preview != nil)
-        #expect(model.previewValid)
-        #expect(!model.canSave, "requires sensitive_content acknowledgement")
-
-        model.setAcknowledged(true)
-        #expect(!model.canSave, "HTTP preview also requires insecure_transport acknowledgement")
-
-        model.setTransportAcknowledged(true)
-        #expect(model.canSave)
-
-        // Changing any policy invalidates the bound preview and both acknowledgements.
-        model.setShowTools(true)
-        #expect(model.preview == nil)
-        #expect(!model.acknowledged)
-        #expect(!model.transportAcknowledged)
-        #expect(!model.canSave)
-
-        // Preview again and create.
-        await model.loadPreview()
-        model.setAcknowledged(true)
-        model.setTransportAcknowledged(true)
+        // Create immediately in one tap without calling loadPreview().
         await model.save()
-
         #expect(model.stage == .created)
-        #expect(model.publicURL == Self.validHTTPURL)
+        #expect(model.publicURL == Self.validHTTPSURL)
+        #expect(model.target?.publicURL == Self.validHTTPSURL)
+        #expect(model.shares.first?.publicURL == Self.validHTTPSURL)
         #expect(transport.createCalls.count == 1)
-        #expect(transport.createCalls.first?.acknowledgement.sensitiveContent == true)
-        #expect(transport.createCalls.first?.acknowledgement.insecureTransport == true)
+        #expect(transport.createCalls.first?.acknowledgement == nil)
 
         var copied: String?
         #expect(model.copyPublicURL { copied = $0 })
-        #expect(copied == Self.validHTTPURL)
+        #expect(copied == Self.validHTTPSURL)
 
-        // Leaving created stage or disposing wipes the one-time token URL from memory.
+        // Returning to list() and opening edit(shareID:) preserve active public URLs.
+        await model.list()
+        #expect(model.stage == .list)
+        #expect(model.publicURL == Self.validHTTPSURL)
+        #expect(model.shares.first?.publicURL == Self.validHTTPSURL)
+
+        await model.edit(shareID: createdShare.shareID)
+        #expect(model.stage == .edit)
+        #expect(model.publicURL == Self.validHTTPSURL)
+        #expect(model.target?.publicURL == Self.validHTTPSURL)
+
+        // Disposing clears transient state.
         model.dispose()
         #expect(model.publicURL == nil)
         #expect(model.preview == nil)
         #expect(model.catalog == nil)
     }
 
-    @Test func editFlowAllowsOfflineNarrowingWithoutPreviewAndRequiresPreviewForWidening() async throws {
+    @Test func transportWarningAppearsOnlyOnHTTPAndGatesCreateAndWideningEditWithoutPreview() async throws {
         let clock = FixedClock("2026-12-06T12:00:00Z")
         let transport = MockSharingTransport()
-        let share = makeShare(includeFuture: true, showTools: true, expiresAt: "2026-12-10T12:00:00Z")
+        transport.catalogResponse = makeCatalog(
+            canIncludeFuture: true,
+            requiresInsecureTransport: true,
+            transportWarning: "HTTP origin warning from hub."
+        )
+        transport.createResponse = AgentShareCreateResponse(share: makeShare(), publicURL: Self.validHTTPURL)
+
+        let model = AgentSharingModel()
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
+
+        await model.beginCreate()
+        #expect(model.requiresTransportAck)
+        #expect(model.effectiveTransportWarning == "HTTP origin warning from hub.")
+        #expect(!model.canSave, "HTTP origin requires insecure_transport acknowledgement before create")
+
+        // Checking transport ack works directly from the form without needing loadPreview().
+        model.setTransportAcknowledged(true)
+        #expect(model.transportAcknowledged)
+        #expect(model.canSave)
+
+        // Changing policy resets transportAcknowledged so user re-confirms.
+        model.setIncludeFuture(true)
+        #expect(!model.transportAcknowledged)
+        #expect(!model.canSave)
+
+        model.setTransportAcknowledged(true)
+        await model.save()
+        #expect(model.stage == .created)
+        #expect(model.publicURL == Self.validHTTPURL)
+        #expect(transport.createCalls.count == 1)
+        #expect(transport.createCalls.first?.acknowledgement == AgentShareAcknowledgement(insecureTransport: true))
+
+        // On edit over HTTP: narrowing needs no transport ack; widening requires it from detail metadata.
+        let share = makeShare(includeFuture: false, showTools: false, expiresAt: "2026-12-10T12:00:00Z", publicURL: Self.validHTTPURL)
+        transport.detailResponse = AgentShareDetailResponse(
+            share: share,
+            canWiden: true,
+            reason: nil,
+            requiresInsecureTransportAck: true,
+            transportWarning: "HTTP edit warning."
+        )
+        transport.messagesResponse = AgentShareMessagePage(
+            revision: 1, contentVersion: 1,
+            messages: [AgentSharePublicMessage(messageID: "e-1", role: "user", text: "Hi", execution: nil)],
+            nextCursor: nil
+        )
+        await model.edit(shareID: share.shareID)
+        #expect(!model.requiresTransportAck, "no change yet -> not widening")
+
+        // Narrowing (removing a message) does not require HTTP transport ack.
+        model.toggleRemovedMessage("e-1")
+        #expect(!model.isWidening)
+        #expect(!model.requiresTransportAck)
+        #expect(model.canSave)
+
+        // Widening (showTools = true) requires HTTP transport ack directly from detail metadata.
+        model.clearRemoved()
+        model.setShowTools(true)
+        #expect(model.isWidening)
+        #expect(model.requiresTransportAck)
+        #expect(model.effectiveTransportWarning == "HTTP edit warning.")
+        #expect(!model.canSave)
+        model.setTransportAcknowledged(true)
+        #expect(model.canSave)
+    }
+
+    @Test func editFlowAllowsOfflineNarrowingAndWideningWithoutMandatoryPreview() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+        let share = makeShare(includeFuture: true, showTools: true, expiresAt: "2026-12-10T12:00:00Z", publicURL: Self.validHTTPSURL)
         transport.detailResponse = AgentShareDetailResponse(share: share, canWiden: false, reason: "authority_unavailable")
         transport.messagesResponse = AgentShareMessagePage(
             revision: 1, contentVersion: 1,
@@ -320,24 +567,22 @@ struct AgentSharingTests {
             ],
             nextCursor: nil
         )
-        transport.updateResponse = AgentShareUpdateResponse(share: makeShare(revision: 2, contentVersion: 2, includeFuture: false, showTools: false, expiresAt: "2026-12-10T12:00:00Z"))
+        transport.updateResponse = AgentShareUpdateResponse(share: makeShare(revision: 2, contentVersion: 2, includeFuture: false, showTools: false, expiresAt: "2026-12-10T12:00:00Z", publicURL: Self.validHTTPSURL))
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
 
         await model.edit(shareID: share.shareID)
         #expect(model.stage == .edit)
         #expect(!model.canWiden)
-        #expect(!model.needsPreview)
+        #expect(!model.isWidening)
 
-        // Offline narrowing (remove message + turn off tools/future) needs no preview and works even when canWiden == false.
         model.toggleRemovedMessage("e-1")
         model.setShowTools(false)
         model.setIncludeFuture(false)
-        #expect(!model.needsPreview)
+        #expect(!model.isWidening)
         #expect(model.canSave)
 
-        // After save, revision/messages reload.
         transport.messagesResponse = AgentShareMessagePage(revision: 2, contentVersion: 2, messages: [
             AgentSharePublicMessage(messageID: "e-2", role: "assistant", text: "Hello", execution: nil),
         ], nextCursor: nil)
@@ -345,12 +590,14 @@ struct AgentSharingTests {
         #expect(transport.updateCalls.count == 1)
         #expect(transport.updateCalls.first?.policy.removeMessageIDs == ["e-1"])
         #expect(transport.updateCalls.first?.acknowledgement == nil)
+        #expect(model.target?.publicURL == Self.validHTTPSURL)
 
-        // Revoke verifies revision + 1 and status == revoked.
         transport.revokeResponse = AgentShareRevokeResponse(shareID: share.shareID, revision: 3, status: .revoked)
         await model.revoke()
         #expect(model.target?.status == .revoked)
         #expect(model.target?.revision == 3)
+        #expect(model.target?.publicURL == nil)
+        #expect(model.publicURL == nil)
         #expect(model.sealed == nil)
     }
 
@@ -358,15 +605,12 @@ struct AgentSharingTests {
         let clock = FixedClock("2026-12-06T12:00:00Z")
         let transport = MockSharingTransport()
         transport.catalogResponse = makeCatalog(canIncludeFuture: false)
-        transport.previewResponse = makePreview(requiresInsecureTransport: false)
         transport.createError = AgentShareError(code: "request_failed", status: 500)
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
 
         await model.beginCreate()
-        await model.loadPreview()
-        model.setAcknowledged(true)
         await model.save()
 
         #expect(transport.createCalls.count == 1)
@@ -374,6 +618,190 @@ struct AgentSharingTests {
         #expect(model.publicURL == nil)
         #expect(model.errorCode == "lost")
         #expect(model.preview == nil)
+    }
+
+    // MARK: - Copyable Existing Links & Legacy Issue Link (#25558)
+
+    @Test func issueLinkRecoversLegacyShareAndHandlesMissingEndpointQuietly() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let transport = MockSharingTransport()
+
+        let activeShare = makeShare(shareID: "active-1", publicURL: Self.validHTTPSURL)
+        let legacyShare = makeShare(shareID: "legacy-1", publicURL: nil)
+        let revokedWithLeakyURL = makeShare(shareID: "revoked-1", status: .revoked, publicURL: Self.validHTTPSURL)
+        transport.listResponse = AgentShareListResponse(shares: [activeShare, legacyShare, revokedWithLeakyURL])
+
+        let model = AgentSharingModel()
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
+
+        await model.list()
+        #expect(model.shares.count == 3)
+        #expect(model.shares[0].publicURL == Self.validHTTPSURL)
+        #expect(model.shares[1].publicURL == nil)
+        #expect(model.shares[2].publicURL == nil, "revoked shares must never expose public_url")
+
+        // Copying an active link from the list records copiedShareID.
+        var pasted: String?
+        #expect(model.copyShareURL(Self.validHTTPSURL, shareID: "active-1") { pasted = $0 })
+        #expect(pasted == Self.validHTTPSURL)
+        #expect(model.copiedShareID == "active-1")
+
+        // Issuing a copyable link for the legacy share updates both list and edit target.
+        let updatedLegacy = makeShare(shareID: "legacy-1", publicURL: Self.validHTTPSURLB)
+        transport.issueLinkResponse = AgentShareIssueLinkResponse(share: updatedLegacy, publicURL: Self.validHTTPSURLB, preservedPrevious: true)
+        await model.issueLink(shareID: "legacy-1")
+        #expect(transport.issueLinkCalls == ["legacy-1"])
+        #expect(model.errorCode == nil)
+        #expect(model.shares.first(where: { $0.shareID == "legacy-1" })?.publicURL == Self.validHTTPSURLB)
+        #expect(model.issuedLinkIDs.contains("legacy-1"))
+
+        // Missing optional /link endpoint on older hub degrades quietly without an error banner.
+        transport.issueLinkError = AgentShareError(code: "route_not_found", status: 404)
+        await model.issueLink(shareID: "legacy-1")
+        #expect(model.errorCode == nil, "missing optional endpoint must not show an error banner")
+        #expect(model.linkRecoveryUnavailable)
+
+        // Same-origin / invalid URL returned by /link is rejected cleanly.
+        transport.issueLinkError = nil
+        transport.issueLinkResponse = AgentShareIssueLinkResponse(
+            share: makeShare(shareID: "legacy-1"),
+            publicURL: "https://hub.example.com/share/\(Self.validToken)",
+            preservedPrevious: true
+        )
+        await model.issueLink(shareID: "legacy-1")
+        #expect(model.errorCode == "invalid_response")
+    }
+
+    // MARK: - Opening Position (`open_at`) Local Memory (#25568)
+
+    @Test func openAtDefaultsToStartRemembersChoiceLocallyAndDoesNotClobberOnOldShareEdit() async throws {
+        let clock = FixedClock("2026-12-06T12:00:00Z")
+        let defaults = isolatedDefaults()
+
+        let transport1 = MockSharingTransport()
+        transport1.catalogResponse = makeCatalog(canIncludeFuture: true)
+        transport1.createResponse = AgentShareCreateResponse(share: makeShare(openAt: .latest, publicURL: Self.validHTTPSURL), publicURL: Self.validHTTPSURL)
+
+        let model1 = AgentSharingModel()
+        model1.configure(transport: transport1, now: { clock.now }, openAtDefaults: defaults)
+        await model1.beginCreate()
+        #expect(model1.openAt == .start)
+
+        model1.setOpenAt(.latest)
+        #expect(model1.openAt == .latest)
+        #expect(defaults.string(forKey: AgentSharingModel.openAtStorageKey) == "latest")
+
+        await model1.save()
+        #expect(transport1.createCalls.first?.policy.openAt == .latest)
+        model1.dispose()
+
+        // New sheet instance remembers "latest" as default for new links.
+        let transport2 = MockSharingTransport()
+        transport2.catalogResponse = makeCatalog(canIncludeFuture: true)
+        let oldShare = makeShare(shareID: "old-share", includeFuture: true, openAt: nil, expiresAt: "2026-12-10T12:00:00Z", publicURL: Self.validHTTPSURL)
+        transport2.detailResponse = AgentShareDetailResponse(share: oldShare, canWiden: false, reason: "authority_unavailable")
+        transport2.messagesResponse = AgentShareMessagePage(revision: 1, contentVersion: 1, messages: [], nextCursor: nil)
+        transport2.updateResponse = AgentShareUpdateResponse(share: makeShare(shareID: "old-share", revision: 2, contentVersion: 1, includeFuture: false, openAt: nil, expiresAt: "2026-12-10T12:00:00Z", publicURL: Self.validHTTPSURL))
+
+        let model2 = AgentSharingModel()
+        model2.configure(transport: transport2, now: { clock.now }, openAtDefaults: defaults)
+        await model2.beginCreate()
+        #expect(model2.openAt == .latest)
+
+        // Opening an older share without open_at shows .start without overwriting remembered "latest".
+        await model2.edit(shareID: "old-share")
+        #expect(model2.openAt == .start)
+        #expect(defaults.string(forKey: AgentSharingModel.openAtStorageKey) == "latest")
+
+        // Editing an unrelated field on that older share preserves remembered "latest" and omits open_at from PATCH.
+        model2.setIncludeFuture(false)
+        transport2.messagesResponse = AgentShareMessagePage(revision: 2, contentVersion: 1, messages: [], nextCursor: nil)
+        await model2.save()
+        #expect(transport2.updateCalls.last?.policy.openAt == nil)
+        #expect(defaults.string(forKey: AgentSharingModel.openAtStorageKey) == "latest")
+
+        // Explicitly changing open_at on edit is non-widening (allowed even when canWiden == false).
+        model2.setOpenAt(.latest)
+        #expect(!model2.isWidening)
+        #expect(model2.canSave)
+        transport2.updateResponse = AgentShareUpdateResponse(share: makeShare(shareID: "old-share", revision: 3, contentVersion: 1, includeFuture: false, openAt: .latest, expiresAt: "2026-12-10T12:00:00Z", publicURL: Self.validHTTPSURL))
+        transport2.messagesResponse = AgentShareMessagePage(revision: 3, contentVersion: 1, messages: [], nextCursor: nil)
+        await model2.save()
+        #expect(transport2.updateCalls.last?.policy.openAt == .latest)
+        #expect(transport2.updateCalls.last?.policy.expectedContentVersion == nil)
+    }
+
+    // MARK: - Safe Markdown Link Filtering & Sanitization
+
+    @Test func markdownSafeLinkFilteringAndSanitization() throws {
+        // Allowed http/https links.
+        #expect(AgentSharingMarkdown.isSafeLink(try #require(URL(string: "https://example.com/docs"))))
+        #expect(AgentSharingMarkdown.isSafeLink(try #require(URL(string: "http://example.com/path?a=1#frag"))))
+        #expect(AgentSharingMarkdown.isSafeLink("https://example.com/wiki/Foo_(bar)"))
+
+        // Disallowed schemes, credentials, and relative paths.
+        for unsafe in [
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "persona://session/m1/s1",
+            "mailto:user@example.com",
+            "tel:+15551234567",
+            "https://user:pass@example.com/secret",
+            "/relative/path",
+            "https://",
+            "",
+        ] {
+            #expect(!AgentSharingMarkdown.isSafeLink(unsafe), "must reject unsafe URL \(unsafe)")
+        }
+
+        // Sanitizer preserves http/https links, strips unsafe links to plain labels, drops unsafe refs & images,
+        // and leaves code spans and fenced code blocks untouched.
+        let raw = """
+        See [Docs](https://example.com/docs) and <https://example.com/auto>.
+        Never [Click](javascript:alert(1)), [Open](persona://session/m/s), [Mail](mailto:a@example.com), or [Rel](/etc/passwd).
+        Autolinks: <javascript:alert(1)> and <persona://open/file> and <user@example.com>.
+        Image: ![Architecture](https://evil.example/track.png) and ![](https://evil.example/pixel.gif).
+        Inline code: `[keep](javascript:alert(1))`
+
+        [bad]: javascript:alert(1)
+        [good]: https://example.com/ref
+
+        ```swift
+        let s = "[code](javascript:alert(1)) ![img](https://evil.example/a.png)"
+        ```
+        """
+        let sanitized = AgentSharingMarkdown.sanitize(raw)
+        #expect(sanitized.contains("[Docs](https://example.com/docs)"))
+        #expect(sanitized.contains("<https://example.com/auto>"))
+        #expect(!sanitized.contains("[Click](javascript:alert(1))"))
+        #expect(sanitized.contains("Never Click, Open, Mail, or Rel."))
+        #expect(!sanitized.contains("<javascript:alert(1)>"))
+        #expect(!sanitized.contains("<persona://open/file>"))
+        #expect(!sanitized.contains("<user@example.com>"))
+        #expect(!sanitized.contains("![Architecture]"))
+        #expect(sanitized.contains("Image: [Architecture] and ."))
+        #expect(!sanitized.contains("[bad]: javascript:alert(1)"))
+        #expect(sanitized.contains("[good]: https://example.com/ref"))
+        #expect(sanitized.contains("`[keep](javascript:alert(1))`"))
+        #expect(sanitized.contains("let s = \"[code](javascript:alert(1)) ![img](https://evil.example/a.png)\""))
+
+        // Compact snippet strips block fences and markdown tokens for the one-screen summary.
+        let snippet = AgentSharingMarkdown.compactSnippet("""
+        ## Heading
+        - **Bold** item with [a link](https://example.com) and `inline`
+        ```bash
+        echo hidden
+        ```
+        """)
+        #expect(snippet == "Heading Bold item with a link and inline")
+
+        // Compact excerpt strips block prefixes so line-1 headings don't turn line-2 paragraphs into headings,
+        // while keeping inline formatting intact.
+        let excerpt = AgentSharingMarkdown.compactExcerpt("### Caching Review\n\nEverything looks solid for `example.com` with **94%** hit ratio.")
+        #expect(excerpt == "Caching Review Everything looks solid for `example.com` with **94%** hit ratio.")
+        #expect(!excerpt.hasPrefix("#"))
     }
 
     // MARK: - Plain-Language Ownership Guidance Across en / zh-Hans / ja
@@ -394,7 +822,6 @@ struct AgentSharingTests {
         let unboundWhy = text(unbound.why)
         let unboundNext = text(unbound.nextStep)
         let enrollTitle = text(enroll.title)
-        let enrollWhy = text(enroll.why)
         let enrollNext = text(enroll.nextStep)
         let notOwner = text(AgentSharingGuidance.errorResource(for: "not_owner"))
         let unboundFlat = text(AgentSharingGuidance.errorResource(for: "ownership_unbound"))
@@ -425,7 +852,6 @@ struct AgentSharingTests {
             Issue.record("Unexpected locale \(localeID)")
         }
 
-        // Structural snake_case error codes never echo raw protocol identifiers.
         for code in ["source_unsupported", "source_incomplete", "source_limit", "authority_unavailable",
                      "manager_unsupported", "public_origin_unavailable", "revision_conflict", "preview_changed",
                      "snapshot_changed", "scope_changed", "creation_already_committed", "idempotency_conflict"] {
@@ -451,7 +877,7 @@ struct AgentSharingTests {
         #expect(!assistantFacts.items.contains { $0.id == .share })
     }
 
-    @Test func editWideningRequiresPreviewAndEnforcesThirtyDayCap() async throws {
+    @Test func editWideningEnforcesThirtyDayCapAndPrependsOlderPreviewPages() async throws {
         let clock = FixedClock("2026-12-06T12:00:00Z")
         let transport = MockSharingTransport()
         let share = makeShare(includeFuture: false, showTools: false, expiresAt: "2026-12-09T12:00:00Z")
@@ -461,51 +887,48 @@ struct AgentSharingTests {
             messages: [AgentSharePublicMessage(messageID: "e-1", role: "user", text: "Hello", execution: nil)],
             nextCursor: nil
         )
-        // Paged preview: first page has nextCursor, second page completes it.
-        let page1 = AgentSharePreview(
+        // Newest-first (order=desc) preview: first page is newest batch, second page is older batch prepended above.
+        let newestBatch = AgentSharePreview(
             previewID: "prev-widen", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1,
             selectedCount: 2, omittedCount: 0,
-            messages: [AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Hello", execution: nil)],
-            nextCursor: "cur-2", requiresInsecureTransportAck: false, transportWarning: nil
+            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Newest", execution: nil)],
+            nextCursor: "cur-older", requiresInsecureTransportAck: false, transportWarning: nil
         )
-        let page2 = AgentSharePreview(
+        let olderBatch = AgentSharePreview(
             previewID: "prev-widen", expiresAt: "2026-12-06T12:15:00Z", policyVersion: 1,
             selectedCount: 2, omittedCount: 0,
-            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "World", execution: nil)],
+            messages: [AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Older", execution: nil)],
             nextCursor: nil, requiresInsecureTransportAck: false, transportWarning: nil
         )
-        transport.previewResponse = page1
-        transport.previewPageResponse = page2
+        transport.previewResponse = newestBatch
+        transport.previewPageResponse = olderBatch
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
 
         await model.edit(shareID: share.shareID)
-        // Turning on showTools is widening and requires preview.
         model.setShowTools(true)
-        #expect(model.needsPreview)
-        #expect(!model.canSave)
+        #expect(model.isWidening)
+        #expect(model.canSave, "HTTPS widening no longer forces preview before saving")
 
         // Extending past created_at + 30 days (2027-01-06 > 2027-01-05) yields nil policy.
         model.setExpiresAt("2027-01-06T12:00:00Z")
         #expect(model.currentPolicy == nil)
         #expect(!model.canRequestPreview)
+        #expect(!model.canSave)
 
-        // Valid extension within 30 days succeeds.
+        // Valid extension within 30 days succeeds and allows optional newest-first preview.
         model.setExpiresAt("2026-12-20T12:00:00Z")
         #expect(model.canRequestPreview)
+        #expect(model.canSave)
 
         await model.loadPreview()
-        #expect(model.preview?.nextCursor == "cur-2")
-        #expect(!model.previewValid, "must inspect remaining preview pages before acknowledging")
-        model.setAcknowledged(true)
-        #expect(!model.acknowledged)
+        #expect(model.preview?.messages.map(\.messageID) == ["p-2"])
+        #expect(model.preview?.nextCursor == "cur-older")
 
         await model.morePreview()
-        #expect(model.preview?.messages.count == 2)
-        #expect(model.previewValid)
-        model.setAcknowledged(true)
-        #expect(model.canSave)
+        #expect(model.preview?.messages.map(\.messageID) == ["p-1", "p-2"], "older page must prepend above newer page")
+        #expect(model.preview?.nextCursor == nil)
 
         // Denied catalog surfaces ownership_unbound cleanly.
         transport.catalogResponse = AgentShareCatalog(
@@ -518,44 +941,20 @@ struct AgentSharingTests {
         #expect(!model.canSave)
     }
 
-    // MARK: - Pending-Claim Ownership Confirmation & Newer Failure Codes (#24816)
+    // MARK: - Simplified Multi-Member Candidate Ownership Claim
 
-    @Test func decodesCanClaimAndOwnershipClaimDTOs() throws {
-        let candidateJSON = #"{"can_share":false,"reason":"ownership_unbound","can_include_future":false,"can_claim":true,"messages":[]}"#
+    @Test func decodesCanClaimAndOwnershipClaimResultDTOs() throws {
+        let candidateJSON = #"{"can_share":false,"reason":"ownership_unbound","can_include_future":false,"can_claim":true,"claim_kind":"candidate","messages":[]}"#
         let candidateCatalog = try JSON.decoder.decode(AgentShareCatalog.self, from: Data(candidateJSON.utf8))
         #expect(!candidateCatalog.canShare)
         #expect(candidateCatalog.reason == "ownership_unbound")
         #expect(candidateCatalog.canClaim)
+        #expect(candidateCatalog.claimKind == "candidate")
 
         let nonCandidateJSON = #"{"can_share":false,"reason":"ownership_unbound","can_include_future":false,"messages":[]}"#
         let nonCandidateCatalog = try JSON.decoder.decode(AgentShareCatalog.self, from: Data(nonCandidateJSON.utf8))
         #expect(!nonCandidateCatalog.canClaim)
-
-        let previewJSON = """
-        {
-          "verification_id": "ver-1",
-          "verification_version": "vv-1",
-          "incarnation": "inc-1",
-          "source_kind": "claude",
-          "complete": true,
-          "message_count": 2,
-          "preview": [
-            {"message_id": "p1", "role": "user", "text": "Fix login bug"},
-            {"message_id": "p2", "role": "assistant", "text": "Patched login handler."}
-          ],
-          "next_cursor": null,
-          "expires_at": "2026-12-06T12:15:00Z"
-        }
-        """
-        let preview = try JSON.decoder.decode(AgentShareOwnershipClaimPreview.self, from: Data(previewJSON.utf8))
-        #expect(preview.verificationID == "ver-1")
-        #expect(preview.verificationVersion == "vv-1")
-        #expect(preview.incarnation == "inc-1")
-        #expect(preview.sourceKind == "claude")
-        #expect(preview.complete)
-        #expect(preview.messageCount == 2)
-        #expect(preview.preview.count == 2)
-        #expect(preview.nextCursor == nil)
+        #expect(nonCandidateCatalog.claimKind == nil)
 
         let resultJSON = #"{"owner_subject":"sub-1","owner_revision":1,"incarnation":"inc-1","audit_id":"aud-1"}"#
         let result = try JSON.decoder.decode(AgentShareOwnershipClaimResult.self, from: Data(resultJSON.utf8))
@@ -565,8 +964,8 @@ struct AgentSharingTests {
         #expect(result.auditID == "aud-1")
     }
 
-    @Test func httpClientCallsOwnershipClaimRoutesAndBlocksAssistantSessions() async throws {
-        let hub = FakeHub(url: "https://hub.example.test")
+    @Test func httpClientPostsSimplifiedOwnershipClaimConfirmAndBlocksAssistantSessions() async throws {
+        let hub = FakeHub(url: "https://hub.example.com")
         let valid = LockedFlag(true)
         let client = HTTPAgentSharingClient(
             api: hub.client,
@@ -577,47 +976,22 @@ struct AgentSharingTests {
         )
 
         let sessionPath = "/api/v1/sessions/mac%2F1/sess%201"
-        hub.on("GET", "\(sessionPath)/ownership-claim") { req in
-            #expect(req.headers["X-Persona-Manager"] == "mgr-1")
-            #expect(req.headers["Cache-Control"] == "no-store")
-            #expect(req.query["limit"] == "100")
-            if req.query["cursor"] == "cur-2" {
-                #expect(req.query["verification_id"] == "ver-1")
-                return Data(#"{"verification_id":"ver-1","verification_version":"vv-1","incarnation":"inc-1","source_kind":"claude","complete":true,"message_count":2,"preview":[{"message_id":"p2","role":"assistant","text":"Done."}],"next_cursor":null,"expires_at":"2099-01-01T00:00:00Z"}"#.utf8)
-            }
-            #expect(req.query["verification_id"] == nil)
-            #expect(req.query["cursor"] == nil)
-            return Data(#"{"verification_id":"ver-1","verification_version":"vv-1","incarnation":"inc-1","source_kind":"claude","complete":true,"message_count":2,"preview":[{"message_id":"p1","role":"user","text":"Fix bug"}],"next_cursor":"cur-2","expires_at":"2099-01-01T00:00:00Z"}"#.utf8)
-        }
-
-        let firstPage = try await client.claimPreview(verificationID: nil, cursor: nil)
-        #expect(firstPage.verificationID == "ver-1")
-        #expect(firstPage.nextCursor == "cur-2")
-
-        let secondPage = try await client.claimPreview(verificationID: "ver-1", cursor: "cur-2")
-        #expect(secondPage.nextCursor == nil)
-        #expect(secondPage.preview.first?.messageID == "p2")
-
         hub.on("POST", "\(sessionPath)/ownership-claim") { req in
             #expect(req.headers["X-Persona-Manager"] == "mgr-1")
             let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
-            #expect(body["verification_id"] as? String == "ver-1")
-            #expect(body["verification_version"] as? String == "vv-1")
             #expect(body["confirmed"] as? Bool == true)
+            #expect(body["verification_id"] == nil)
+            #expect(body["verification_version"] == nil)
             #expect(body["owner_subject"] == nil)
             return Data(#"{"owner_subject":"sub-1","owner_revision":1,"incarnation":"inc-1","audit_id":"aud-1"}"#.utf8)
         }
-        let confirmed = try await client.claimConfirm(verificationID: "ver-1", verificationVersion: "vv-1")
+        let confirmed = try await client.claimConfirm()
         #expect(confirmed.ownerRevision == 1)
         #expect(confirmed.auditID == "aud-1")
 
         // Assistant conversations never hit ownership-claim endpoints.
-        let assistantHub = FakeHub(url: "https://hub.example.test")
+        let assistantHub = FakeHub(url: "https://hub.example.com")
         let assistantRequests = LockedFlag(false)
-        assistantHub.on("GET", "\(sessionPath)/ownership-claim") { _ in
-            assistantRequests.value = true
-            return Data()
-        }
         assistantHub.on("POST", "\(sessionPath)/ownership-claim") { _ in
             assistantRequests.value = true
             return Data()
@@ -631,121 +1005,42 @@ struct AgentSharingTests {
             scopeValid: { true }
         )
         await #expect(throws: AgentShareError(code: "source_unsupported", status: nil)) {
-            _ = try await assistantClient.claimPreview(verificationID: nil, cursor: nil)
-        }
-        await #expect(throws: AgentShareError(code: "source_unsupported", status: nil)) {
-            _ = try await assistantClient.claimConfirm(verificationID: "ver-1", verificationVersion: "vv-1")
+            _ = try await assistantClient.claimConfirm()
         }
         #expect(!assistantRequests.value)
     }
 
-    @Test func candidateSeesPreviewConfirmsOwnershipAndProceedsToCreateShare() async throws {
+    @Test func candidateConfirmsOwnershipInOneButtonAndProceedsToCreateShare() async throws {
         let clock = FixedClock("2026-12-06T12:00:00Z")
         let transport = MockSharingTransport()
         transport.catalogResponse = AgentShareCatalog(
-            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, messages: []
+            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, claimKind: "candidate", messages: []
         )
-        let page1 = makeClaimPreview(
-            messages: [AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Fix login bug", execution: nil)],
-            nextCursor: "cur-2"
-        )
-        let page2 = makeClaimPreview(
-            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Patched login handler.", execution: nil)],
-            nextCursor: nil
-        )
-        transport.claimPreviewResponse = page1
-        transport.claimPreviewPageResponse = page2
         transport.claimConfirmResponse = AgentShareOwnershipClaimResult(
             ownerSubject: "sub-a", ownerRevision: 1, incarnation: "inc-1", auditID: "aud-1"
         )
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
 
         await model.beginCreate()
         #expect(model.stage == .create)
         #expect(model.ownershipExtensionSlot == .candidateClaim)
         #expect(model.isClaimingCandidate)
+        #expect(model.canConfirmClaim)
         #expect(model.currentPolicy == nil)
         #expect(!model.canSave)
-        #expect(model.claimPreview == nil)
 
-        // Load sealed preview (paginated): must load remaining pages before acknowledging.
-        await model.loadClaimPreview()
-        #expect(model.claimPreview?.sourceKind == "claude")
-        #expect(model.claimPreview?.messageCount == 2)
-        #expect(model.claimPreview?.nextCursor == "cur-2")
-        #expect(!model.claimPreviewValid)
-        model.setClaimAcknowledged(true)
-        #expect(!model.claimAcknowledged)
-        #expect(!model.canConfirmClaim)
-
-        // Mismatched page version invalidates the preview with inspection_changed.
-        transport.claimPreviewPageResponse = makeClaimPreview(
-            verificationVersion: "vv-stale",
-            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Stale", execution: nil)],
-            nextCursor: nil
-        )
-        await model.moreClaimPreview()
-        #expect(model.claimPreview == nil)
-        #expect(model.errorCode == "inspection_changed")
-
-        // Reload cleanly and finish pagination.
-        transport.claimPreviewPageResponse = page2
-        await model.loadClaimPreview()
-        await model.moreClaimPreview()
-        #expect(model.claimPreview?.preview.count == 2)
-        #expect(model.claimPreview?.nextCursor == nil)
-        #expect(model.claimPreviewValid)
-        #expect(!model.canConfirmClaim, "explicit acknowledgement checkbox is required")
-
-        // Incomplete preview cannot be confirmed.
-        transport.claimPreviewResponse = makeClaimPreview(complete: false)
-        await model.loadClaimPreview()
-        #expect(!model.claimPreviewValid)
-        model.setClaimAcknowledged(true)
-        #expect(!model.canConfirmClaim)
-        await model.confirmClaim()
-        #expect(transport.claimConfirmCalls.isEmpty)
-
-        // Expired preview cannot be confirmed.
-        transport.claimPreviewResponse = makeClaimPreview(expiresAt: "2026-12-06T11:59:00Z")
-        await model.loadClaimPreview()
-        #expect(model.isClaimPreviewExpired)
-        #expect(!model.claimPreviewValid)
-        model.setClaimAcknowledged(true)
-        #expect(!model.canConfirmClaim)
-        await model.confirmClaim()
-        #expect(transport.claimConfirmCalls.isEmpty)
-
-        // Complete, unexpired preview -> acknowledge -> confirm -> transitions straight to share creation.
-        transport.claimPreviewResponse = makeClaimPreview(
-            messages: [
-                AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Fix login bug", execution: nil),
-                AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Patched login handler.", execution: nil),
-            ],
-            nextCursor: nil
-        )
-        await model.loadClaimPreview()
-        #expect(model.claimPreviewValid)
-        #expect(model.nextExpiryDeadline != nil)
-        model.setClaimAcknowledged(true)
-        #expect(model.claimAcknowledged)
-        #expect(model.canConfirmClaim)
-
+        // Single-tap confirm transitions directly into share creation.
         transport.catalogResponse = makeCatalog(canIncludeFuture: true)
         await model.confirmClaim()
 
-        #expect(transport.claimConfirmCalls.count == 1)
-        #expect(transport.claimConfirmCalls.first?.verificationID == "ver-1")
-        #expect(transport.claimConfirmCalls.first?.verificationVersion == "vv-1")
+        #expect(transport.claimConfirmCount == 1)
         #expect(model.errorCode == nil)
-        #expect(model.claimPreview == nil)
-        #expect(!model.claimAcknowledged)
         #expect(model.ownershipExtensionSlot == .none)
         #expect(!model.isClaimingCandidate)
         #expect(model.catalog?.canShare == true)
-        #expect(model.currentPolicy != nil)
+        #expect(model.canSave)
     }
 
     @Test func nonCandidateAndUnenrolledKeepAdminGuidanceWithoutClaiming() async {
@@ -756,18 +1051,17 @@ struct AgentSharingTests {
         )
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
         await model.beginCreate()
 
         #expect(model.ownershipExtensionSlot == .none)
         #expect(!model.isClaimingCandidate)
+        #expect(!model.canConfirmClaim)
         #expect(AgentSharingGuidance.forCode(model.catalog?.reason)?.code == .ownershipUnbound)
 
-        await model.loadClaimPreview()
-        #expect(transport.claimPreviewCalls.isEmpty)
-        #expect(model.claimPreview == nil)
+        await model.confirmClaim()
+        #expect(transport.claimConfirmCount == 0)
 
-        // Unenrolled devices must never enter candidate claim even if a malformed payload set can_claim: true.
         transport.catalogResponse = AgentShareCatalog(
             canShare: false, reason: "owner_enrollment_required", canIncludeFuture: false, canClaim: true, messages: []
         )
@@ -775,8 +1069,8 @@ struct AgentSharingTests {
         #expect(model.ownershipExtensionSlot == .none)
         #expect(!model.isClaimingCandidate)
         #expect(AgentSharingGuidance.forCode(model.catalog?.reason)?.code == .ownerEnrollmentRequired)
-        await model.loadClaimPreview()
-        #expect(transport.claimPreviewCalls.isEmpty)
+        await model.confirmClaim()
+        #expect(transport.claimConfirmCount == 0)
     }
 
     @Test func assistantConversationNeverEntersCandidateClaimFlow() async {
@@ -785,66 +1079,43 @@ struct AgentSharingTests {
         transport.catalogResponse = AgentShareCatalog(
             canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, messages: []
         )
-        transport.claimPreviewResponse = makeClaimPreview()
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, isAssistant: true, now: { clock.now })
+        model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
         await model.beginCreate()
 
         #expect(model.ownershipExtensionSlot == .none)
         #expect(!model.isClaimingCandidate)
 
-        await model.loadClaimPreview()
-        #expect(model.errorCode == "source_unsupported")
-        #expect(model.claimPreview == nil)
-        #expect(transport.claimPreviewCalls.isEmpty)
-
         await model.confirmClaim()
-        #expect(transport.claimConfirmCalls.isEmpty)
+        #expect(model.errorCode == "source_unsupported")
+        #expect(transport.claimConfirmCount == 0)
     }
 
-    @Test func claimErrorsClearStalePreviewAndSupportRecovery() async {
+    @Test func claimErrorsSurfaceCleanlyAndSupportRecovery() async {
         let clock = FixedClock("2026-12-06T12:00:00Z")
         let transport = MockSharingTransport()
         transport.catalogResponse = AgentShareCatalog(
-            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, messages: []
+            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, claimKind: "candidate", messages: []
         )
-        transport.claimPreviewResponse = makeClaimPreview()
         transport.claimConfirmResponse = AgentShareOwnershipClaimResult(
             ownerSubject: "sub-a", ownerRevision: 1, incarnation: "inc-1", auditID: "aud-1"
         )
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, now: { clock.now })
+        model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
         await model.beginCreate()
 
-        // 1. source_changed -> clears stale preview, surfaces error, reloads preview cleanly.
-        await model.loadClaimPreview()
-        model.setClaimAcknowledged(true)
+        // 1. source_changed
         transport.claimConfirmError = AgentShareError(code: "source_changed", status: 409)
         await model.confirmClaim()
         #expect(model.errorCode == "source_changed")
-        #expect(model.claimPreview == nil)
-        #expect(!model.claimAcknowledged)
         #expect(model.ownershipExtensionSlot == .candidateClaim)
 
-        // 2. inspection_changed -> clears stale preview, surfaces error, reloads preview cleanly.
-        transport.claimConfirmError = AgentShareError(code: "inspection_changed", status: 409)
-        await model.loadClaimPreview()
-        model.setClaimAcknowledged(true)
-        await model.confirmClaim()
-        #expect(model.errorCode == "inspection_changed")
-        #expect(model.claimPreview == nil)
-        #expect(!model.claimAcknowledged)
-
-        // 3. ownership_conflict -> clears stale preview, refreshCatalog transitions to current owner state.
+        // 2. ownership_conflict -> refresh transitions to current owner state.
         transport.claimConfirmError = AgentShareError(code: "ownership_conflict", status: 409)
-        await model.loadClaimPreview()
-        model.setClaimAcknowledged(true)
         await model.confirmClaim()
         #expect(model.errorCode == "ownership_conflict")
-        #expect(model.claimPreview == nil)
-        #expect(!model.claimAcknowledged)
 
         transport.catalogResponse = AgentShareCatalog(
             canShare: false, reason: "not_owner", canIncludeFuture: false, canClaim: false, messages: []
@@ -854,48 +1125,42 @@ struct AgentSharingTests {
         #expect(model.catalog?.reason == "not_owner")
         #expect(model.ownershipExtensionSlot == .none)
 
-        // 4. member_hub -> surfaces member hub guidance cleanly.
+        // 3. member_hub
         transport.catalogResponse = AgentShareCatalog(
-            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, messages: []
+            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, claimKind: "candidate", messages: []
         )
         await model.refreshCatalog()
         transport.claimConfirmError = AgentShareError(code: "member_hub", status: 409)
-        await model.loadClaimPreview()
-        model.setClaimAcknowledged(true)
         await model.confirmClaim()
         #expect(model.errorCode == "member_hub")
-        #expect(model.claimPreview == nil)
 
-        // 5. Recovery after clearing error succeeds and loads shareable catalog.
+        // 4. Recovery succeeds and loads shareable catalog.
         transport.claimConfirmError = nil
-        await model.loadClaimPreview()
-        model.setClaimAcknowledged(true)
         transport.catalogResponse = makeCatalog(canIncludeFuture: true)
         await model.confirmClaim()
         #expect(model.errorCode == nil)
         #expect(model.catalog?.canShare == true)
         #expect(model.ownershipExtensionSlot == .none)
 
-        // 6. scope_changed during claim preview clears claim state.
+        // 5. scope_changed during claim fails closed.
         transport.catalogResponse = AgentShareCatalog(
-            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, messages: []
+            canShare: false, reason: "ownership_unbound", canIncludeFuture: false, canClaim: true, claimKind: "candidate", messages: []
         )
         await model.refreshCatalog()
-        await model.loadClaimPreview()
-        model.setClaimAcknowledged(true)
         transport.scopeValid = false
         await model.confirmClaim()
         #expect(model.errorCode == "scope_changed")
-        #expect(model.claimPreview == nil)
-        #expect(!model.claimAcknowledged)
     }
 
     @Test(arguments: ["en", "zh-Hans", "ja"])
-    func mapsNewerFailureCodesAndClaimErrorsInAllLocales(_ localeID: String) {
+    func mapsNewerFailureCodesClaimErrorsAndRecoverableCopyInAllLocales(_ localeID: String) {
+        func localized(_ resource: LocalizedStringResource) -> String {
+            var copy = resource
+            copy.locale = Locale(identifier: localeID)
+            return String(localized: copy)
+        }
         func text(_ code: String) -> String {
-            var resource = AgentSharingGuidance.errorResource(for: code)
-            resource.locale = Locale(identifier: localeID)
-            return String(localized: resource)
+            localized(AgentSharingGuidance.errorResource(for: code))
         }
 
         let unsupported = text("source_unsupported")
@@ -904,7 +1169,6 @@ struct AgentSharingTests {
         let offline = text("machine_offline")
         let mesh = text("mesh_machine_unsupported")
         let sourceChanged = text("source_changed")
-        let inspectionChanged = text("inspection_changed")
         let conflict = text("ownership_conflict")
         let memberHub = text("member_hub")
         let genericFailure = text("failure")
@@ -912,7 +1176,13 @@ struct AgentSharingTests {
 
         #expect(unsupported == incomplete)
         #expect(notFound == genericFailure, "not_found must not reveal session existence")
-        #expect(Set([unsupported, outdated, offline, mesh, sourceChanged, inspectionChanged, conflict, memberHub, genericFailure]).count == 9)
+        #expect(Set([unsupported, outdated, offline, mesh, sourceChanged, conflict, memberHub, genericFailure]).count == 8)
+
+        let createdHelp = localized("Copy this link now or anytime later from Existing links until it expires or is revoked. [Agent Sharing]")
+        let legacyGetLink = localized("Get copyable link [Agent Sharing]")
+        let openAtStart = localized("Start of conversation [Agent Sharing]")
+        let openAtLatest = localized("Latest message [Agent Sharing]")
+        let unsupportedContentOmission = localized(AgentSharingGuidance.omissionResource(for: "unsupported_content"))
 
         switch localeID {
         case "en":
@@ -920,35 +1190,49 @@ struct AgentSharingTests {
             #expect(outdated == "Persona on this computer needs an update.")
             #expect(offline == "This computer is currently unavailable.")
             #expect(mesh == "Sharing isn't available yet for computers connected through another hub.")
-            #expect(sourceChanged == "The conversation changed while confirming ownership. Reload the preview and try again.")
-            #expect(inspectionChanged == "The confirmation preview expired or changed. Reload the preview before confirming.")
+            #expect(sourceChanged == "The conversation changed while claiming ownership. Try again.")
             #expect(conflict == "This conversation already has a verified owner. Refresh to continue.")
-            #expect(memberHub == "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership.")
+            #expect(memberHub == "Ownership claiming is only available on the primary hub. Open this conversation on the primary hub to claim it.")
+            #expect(createdHelp.contains("Existing links"))
+            #expect(!createdHelp.localizedCaseInsensitiveContains("only once"))
+            #expect(legacyGetLink == "Get copyable link")
+            #expect(openAtStart == "Start of conversation")
+            #expect(openAtLatest == "Latest message")
+            #expect(unsupportedContentOmission.contains("Unsupported item types"))
         case "zh-Hans":
             #expect(unsupported == "这类会话不支持分享。")
             #expect(outdated == "这台电脑上的 Persona 需要更新。")
             #expect(offline == "电脑当前不可用。")
             #expect(mesh == "通过其他 hub 连接的电脑暂不支持分享。")
-            #expect(sourceChanged == "确认归属期间会话已发生变化，请重新加载预览后再试。")
-            #expect(inspectionChanged == "归属确认预览已过期或发生变化，请重新加载预览后再确认。")
+            #expect(sourceChanged == "认领期间会话已发生变化，请重试。")
             #expect(conflict == "此会话已有已核验的所有者，请刷新后继续。")
-            #expect(memberHub == "仅中心 hub 支持确认会话归属，请前往中心 hub 确认后再分享。")
+            #expect(memberHub == "仅中心 hub 支持认领会话，请前往中心 hub 认领后再分享。")
+            #expect(createdHelp.contains("已有链接"))
+            #expect(!createdHelp.contains("仅显示一次"))
+            #expect(legacyGetLink == "获取可复制链接")
+            #expect(openAtStart == "从头开始")
+            #expect(openAtLatest == "最新消息")
+            #expect(unsupportedContentOmission.contains("暂不支持的记录类型"))
         case "ja":
             #expect(unsupported == "この種類の会話は共有できません。")
             #expect(outdated == "このコンピューターの Persona の更新が必要です。")
             #expect(offline == "コンピューターは現在利用できません。")
             #expect(mesh == "別のハブ経由で接続されたコンピューターはまだ共有に対応していません。")
-            #expect(sourceChanged == "所有権の確認中に会話が変更されました。プレビューを再読み込みしてからやり直してください。")
-            #expect(inspectionChanged == "確認プレビューが期限切れか変更されました。確定する前にプレビューを再読み込みしてください。")
+            #expect(sourceChanged == "帰属処理中に会話が変更されました。もう一度お試しください。")
             #expect(conflict == "この会話にはすでに確認済みの所有者がいます。更新して続行してください。")
-            #expect(memberHub == "所有権の確認はメインハブでのみ利用できます。メインハブでこの会話を開いて所有権を確認してください。")
+            #expect(memberHub == "会話の帰属はメインハブでのみ利用できます。メインハブでこの会話を開いて帰属してください。")
+            #expect(createdHelp.contains("既存のリンク"))
+            #expect(!createdHelp.contains("一度しか"))
+            #expect(legacyGetLink == "コピー用リンクを取得")
+            #expect(openAtStart == "会話の最初から")
+            #expect(openAtLatest == "最新のメッセージから")
+            #expect(unsupportedContentOmission.contains("未対応の記録形式"))
         default:
             Issue.record("Unexpected locale \(localeID)")
         }
 
         for code in ["source_unsupported", "source_incomplete", "node_outdated", "machine_offline",
-                     "mesh_machine_unsupported", "source_changed", "inspection_changed",
-                     "ownership_conflict", "member_hub"] {
+                     "mesh_machine_unsupported", "source_changed", "ownership_conflict", "member_hub"] {
             #expect(!text(code).contains(code))
         }
     }
@@ -956,20 +1240,18 @@ struct AgentSharingTests {
     @Test func createPreservesDeterministicPreCommitFailureCodes() async {
         let codes = [
             "source_unsupported", "source_incomplete", "source_limit",
-            "node_outdated", "machine_offline", "mesh_machine_unsupported", "manager_unsupported",
+            "node_outdated", "machine_offline", "mesh_machine_unsupported",
+            "manager_unsupported", "insecure_transport_ack_required",
         ]
         for code in codes {
             let clock = FixedClock("2026-12-06T12:00:00Z")
             let transport = MockSharingTransport()
             transport.catalogResponse = makeCatalog(canIncludeFuture: false)
-            transport.previewResponse = makePreview(requiresInsecureTransport: false)
             transport.createError = AgentShareError(code: code, status: code == "machine_offline" ? 503 : 409)
 
             let model = AgentSharingModel()
-            model.configure(transport: transport, now: { clock.now })
+            model.configure(transport: transport, now: { clock.now }, openAtDefaults: isolatedDefaults())
             await model.beginCreate()
-            await model.loadPreview()
-            model.setAcknowledged(true)
             await model.save()
 
             #expect(model.errorCode == code, "create() should preserve \(code) instead of turning it into lost")
@@ -998,7 +1280,7 @@ struct AgentSharingTests {
         )
 
         let model = AgentSharingModel()
-        model.configure(transport: transport, isAssistant: true, now: { clock.now })
+        model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
         await model.beginCreate()
 
         model.setShowTools(true)
@@ -1030,14 +1312,11 @@ struct AgentSharingTests {
             let clock = FixedClock("2026-12-06T12:00:00Z")
             let transport = MockSharingTransport()
             transport.catalogResponse = makeCatalog(canIncludeFuture: false)
-            transport.previewResponse = makePreview(requiresInsecureTransport: false)
             transport.createError = AgentShareError(code: code, status: code == "hub_outdated" ? 404 : 409)
 
             let model = AgentSharingModel()
-            model.configure(transport: transport, isAssistant: true, now: { clock.now })
+            model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
             await model.beginCreate()
-            await model.loadPreview()
-            model.setAcknowledged(true)
             await model.save()
 
             #expect(model.errorCode == code, "create() should preserve \(code) instead of turning it into lost")
@@ -1060,14 +1339,12 @@ struct AgentSharingTests {
             localized(AgentSharingGuidance.omissionResource(for: code))
         }
 
-        // Structured guidance cards exist for manager_owner_unbound and hub_outdated.
         let unbound = try #require(AgentSharingGuidance.forCode("manager_owner_unbound"))
         let outdated = try #require(AgentSharingGuidance.forCode("hub_outdated"))
         #expect(localized(unbound.title) != localized(outdated.title))
         #expect(!localized(unbound.why).isEmpty && !localized(unbound.nextStep).isEmpty)
         #expect(!localized(outdated.why).isEmpty && !localized(outdated.nextStep).isEmpty)
 
-        // Flat error mappings match Web across en, zh-Hans, ja.
         let emptyErr = errorText("empty_after_filter")
         let managerUnboundErr = errorText("manager_owner_unbound")
         let clearedErr = errorText("conversation_cleared")
@@ -1106,21 +1383,23 @@ struct AgentSharingTests {
             Issue.record("Unexpected locale \(localeID)")
         }
 
-        // All 10 assistant omission categories map to distinct non-fallback localized text.
+        // All 15 agent + assistant omission categories (including unsupported_content) map to distinct localized copy.
         let otherText = omissionText("some_unknown_future_category")
-        let assistantOmissions = [
+        let allOmissions = [
+            "unknown_provenance", "unfinished_turn", "unassociated_execution",
+            "component_incomplete", "component_limit", "unsupported_content",
             "context_snapshot", "forwarded_content", "relayed_turn", "tool_output",
             "unattended_turn", "compaction_summary", "card_or_approval",
-            "delegation_brief", "incomplete_or_unclosed", "unfinished_turn",
+            "delegation_brief", "incomplete_or_unclosed",
         ]
         var seen: Set<String> = []
-        for code in assistantOmissions {
+        for code in allOmissions {
             let value = omissionText(code)
             #expect(value != otherText, "omission \(code) should have dedicated copy in \(localeID)")
             #expect(!value.contains(code), "omission \(code) must not leak raw code")
             seen.insert(value)
         }
-        #expect(seen.count == assistantOmissions.count)
+        #expect(seen.count == allOmissions.count)
     }
 
     @Test func assistantTopBarExposesShareConversationEntryAndChatViewKeepsAgentGuard() throws {
@@ -1214,7 +1493,7 @@ struct AgentSharingTests {
     }
 
     @Test func httpAssistantClientRoutesToAssistantEndpointsNeverSendsShowToolsTrueAndMapsMissingRouteToHubOutdated() async throws {
-        let hub = FakeHub(url: "https://hub.example.test")
+        let hub = FakeHub(url: "https://hub.example.com")
         let client = HTTPAssistantSharingClient(
             api: hub.client,
             manager: "assistant-mgr",
@@ -1236,32 +1515,38 @@ struct AgentSharingTests {
         }
         hub.on("GET", "\(convPath)/share-catalog") { req in
             seenPaths.append("\(req.method) \(req.path)")
-            #expect(req.query["limit"] == "100")
+            #expect(req.query["limit"] == "25")
             return Data(#"{"can_share":true,"reason":null,"can_include_future":true,"snapshot_id":"s1","snapshot_version":"v1","expires_at":"2099-01-01T00:00:00Z","complete":true,"total_messages":2,"omitted_messages":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"m1","role":"user","text":"Hi","selectable":true}],"next_cursor":null}"#.utf8)
         }
         hub.on("POST", "\(convPath)/share-preview") { req in
             seenPaths.append("\(req.method) \(req.path)")
+            #expect(req.query["limit"] == "25")
+            #expect(req.query["order"] == "desc")
             let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
             #expect(body["show_tools"] as? Bool != true, "assistant share-preview must never send show_tools: true")
+            #expect(body["open_at"] == nil, "assistant share-preview must omit open_at")
             if body["operation"] as? String == "create" {
                 #expect(body["show_tools"] as? Bool == false)
             }
-            return Data(#"{"preview_id":"pv-1","can_create":true,"reason":null,"expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"p1","role":"user","text":"Hi"}],"next_cursor":"cur-2"}"#.utf8)
+            return Data(#"{"preview_id":"pv-1","can_create":true,"reason":null,"expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"p2","role":"assistant","text":"Hello"}],"next_cursor":"cur-2"}"#.utf8)
         }
         hub.on("GET", "\(convPath)/share-preview/pv-1") { req in
             seenPaths.append("\(req.method) \(req.path)")
             #expect(req.query["cursor"] == "cur-2")
-            #expect(req.query["limit"] == "100")
-            return Data(#"{"preview_id":"pv-1","can_create":true,"reason":null,"expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"p2","role":"assistant","text":"Hello"}],"next_cursor":null}"#.utf8)
+            #expect(req.query["limit"] == "25")
+            #expect(req.query["order"] == "desc")
+            return Data(#"{"preview_id":"pv-1","can_create":true,"reason":null,"expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":2,"omissions":["tool_output"],"omission_counts":{"tool_output":2},"automated_summary_warning":true,"messages":[{"message_id":"p1","role":"user","text":"Hi"}],"next_cursor":null}"#.utf8)
         }
         hub.on("POST", "/api/v1/assistant-shares") { req in
             seenPaths.append("\(req.method) \(req.path)")
             let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
             #expect(body["show_tools"] as? Bool == false, "assistant create must force show_tools: false")
+            #expect(body["open_at"] as? String == "latest")
+            #expect(body["acknowledgement"] == nil)
             #expect(body["machine"] as? String == "hub/1")
             #expect(body["session_id"] as? String == "conv 1")
             return Data("""
-            {"share":{"share_id":"asst-sh-1","revision":1,"content_version":1,"selection":{"mode":"all","count":2},"include_future":false,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:00:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"frozen","pause_reason":null},"public_url":"\(Self.validHTTPSURL)"}
+            {"share":{"share_id":"asst-sh-1","revision":1,"content_version":1,"selection":{"mode":"all","count":2},"include_future":false,"show_tools":false,"open_at":"latest","created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:00:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"frozen","pause_reason":null,"public_url":"\(Self.validHTTPSURL)"},"public_url":"\(Self.validHTTPSURL)"}
             """.utf8)
         }
         hub.on("GET", "/api/v1/assistant-shares/asst-sh-1") { req in
@@ -1276,7 +1561,14 @@ struct AgentSharingTests {
             seenPaths.append("\(req.method) \(req.path)")
             let body = try #require(req.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
             #expect(body["show_tools"] as? Bool != true, "assistant PATCH must never send show_tools: true")
-            return Data(#"{"share":{"share_id":"asst-sh-1","revision":2,"content_version":2,"selection":{"mode":"all","count":1},"include_future":true,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:01:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"live","pause_reason":null}}"#.utf8)
+            #expect(body["open_at"] as? String == "latest")
+            return Data(#"{"share":{"share_id":"asst-sh-1","revision":2,"content_version":2,"selection":{"mode":"all","count":1},"include_future":true,"show_tools":false,"open_at":"latest","created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:01:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"live","pause_reason":null}}"#.utf8)
+        }
+        hub.on("POST", "/api/v1/assistant-shares/asst-sh-1/link") { req in
+            seenPaths.append("\(req.method) \(req.path)")
+            return Data("""
+            {"share":{"share_id":"asst-sh-1","revision":2,"content_version":2,"selection":{"mode":"all","count":1},"include_future":true,"show_tools":false,"created_at":"2026-12-06T12:00:00Z","updated_at":"2026-12-06T12:01:00Z","expires_at":"2026-12-09T12:00:00Z","status":"active","publication_status":"live","pause_reason":null,"public_url":"\(Self.validHTTPSURLB)"},"public_url":"\(Self.validHTTPSURLB)","preserved_previous":true}
+            """.utf8)
         }
         hub.on("DELETE", "/api/v1/assistant-shares/asst-sh-1") { req in
             seenPaths.append("\(req.method) \(req.path)")
@@ -1290,21 +1582,16 @@ struct AgentSharingTests {
         #expect(cat.omissionCounts["tool_output"] == 2)
         #expect(cat.automatedSummaryWarning)
 
-        // Even if a caller passes showTools: true in policy DTOs, HTTPAssistantSharingClient never emits show_tools: true.
         let forcedCreate = AgentShareCreatePolicy(
             snapshotID: "s1", snapshotVersion: "v1", selection: .all,
-            includeFuture: false, showTools: true, expiresInDays: .threeDays
+            includeFuture: false, showTools: true, openAt: .latest, expiresInDays: .threeDays
         )
         let pv1 = try await client.previewCreate(forcedCreate)
         #expect(pv1.nextCursor == "cur-2")
         let pv2 = try await client.previewPage(previewID: "pv-1", cursor: "cur-2")
         #expect(pv2.nextCursor == nil)
 
-        let created = try await client.create(
-            forcedCreate,
-            acknowledgement: AgentShareAcknowledgement(policyVersion: 1, previewID: "pv-1"),
-            clientRequestID: "req-1"
-        )
+        let created = try await client.create(forcedCreate, acknowledgement: nil, clientRequestID: "req-1")
         #expect(created.share.shareID == "asst-sh-1")
 
         _ = try await client.get(shareID: "asst-sh-1")
@@ -1313,26 +1600,26 @@ struct AgentSharingTests {
         var forcedUpdate = AgentShareUpdatePolicy(expectedRevision: 1)
         forcedUpdate.includeFuture = true
         forcedUpdate.showTools = true
+        forcedUpdate.openAt = .latest
         _ = try await client.previewUpdate(forcedUpdate, shareID: "asst-sh-1")
         _ = try await client.update(shareID: "asst-sh-1", policy: forcedUpdate, acknowledgement: nil)
+        let issued = try await client.issueLink(shareID: "asst-sh-1")
+        #expect(issued.publicURL == Self.validHTTPSURLB)
         let revoked = try await client.revoke(shareID: "asst-sh-1", expectedRevision: 2)
         #expect(revoked.status == .revoked)
 
-        // Claim routes always fail closed without touching the network.
+        // Claim route fails closed without touching the network.
         await #expect(throws: AgentShareError(code: "source_unsupported", status: nil)) {
-            _ = try await client.claimPreview(verificationID: nil, cursor: nil)
-        }
-        await #expect(throws: AgentShareError(code: "source_unsupported", status: nil)) {
-            _ = try await client.claimConfirm(verificationID: "v", verificationVersion: "vv")
+            _ = try await client.claimConfirm()
         }
 
         let paths = seenPaths.values
-        #expect(paths.count == 10)
+        #expect(paths.count == 11)
         #expect(paths.allSatisfy { !$0.contains("/agent-shares") && !$0.contains("/sessions/") })
 
         // Older hub returning 404/405/501 without a sharing code maps to hub_outdated.
         for status in [404, 405, 501] {
-            let oldHub = FakeHub(url: "https://hub.example.test")
+            let oldHub = FakeHub(url: "https://hub.example.com")
             oldHub.on("GET", "/api/v1/assistant-shares") { _ in
                 throw APIError(status: status, message: "Not Found")
             }
@@ -1344,8 +1631,8 @@ struct AgentSharingTests {
             }
         }
 
-        // Uniform 404 with code "not_found" (and no retryable flag, matching shareTransportError) stays "not_found".
-        let otherOwnerHub = FakeHub(url: "https://hub.example.test")
+        // Uniform 404 with code "not_found" (no retryable flag) stays "not_found".
+        let otherOwnerHub = FakeHub(url: "https://hub.example.com")
         otherOwnerHub.on("GET", "/api/v1/assistant-shares") { _ in
             throw APIError(status: 404, message: "Not found", fields: ["code": "not_found"])
         }
@@ -1356,8 +1643,8 @@ struct AgentSharingTests {
             _ = try await otherOwnerClient.list()
         }
 
-        // Older hub jsonRouteErrors 404 (`{"code":"not_found","error":"Not Found","retryable":false}`) and 405 method_not_allowed map to hub_outdated.
-        let jsonRoute404Hub = FakeHub(url: "https://hub.example.test")
+        // Older hub jsonRouteErrors 404 and 405 map to hub_outdated.
+        let jsonRoute404Hub = FakeHub(url: "https://hub.example.com")
         jsonRoute404Hub.on("GET", "/api/v1/assistant-shares") { _ in
             throw APIError(
                 status: 404,
@@ -1376,15 +1663,11 @@ struct AgentSharingTests {
             _ = try await jsonRoute404Client.list()
         }
         await #expect(throws: AgentShareError(code: "hub_outdated", status: 405)) {
-            _ = try await jsonRoute404Client.create(
-                forcedCreate,
-                acknowledgement: AgentShareAcknowledgement(sensitiveContent: true, policyVersion: 1, previewID: "pv-1"),
-                clientRequestID: "req-405"
-            )
+            _ = try await jsonRoute404Client.create(forcedCreate, acknowledgement: nil, clientRequestID: "req-405")
         }
 
         // Health-space 409 source_unsupported stays source_unsupported.
-        let healthHub = FakeHub(url: "https://hub.example.test")
+        let healthHub = FakeHub(url: "https://hub.example.com")
         healthHub.on("POST", "/api/v1/assistant-shares/conversations/hub/health-1/share-preview") { _ in
             throw APIError(status: 409, message: "Unsupported", fields: ["code": "source_unsupported"])
         }
@@ -1416,13 +1699,13 @@ struct AgentSharingTests {
             messages: []
         )
         let model = AgentSharingModel()
-        model.configure(transport: transport, isAssistant: true, now: { clock.now })
+        model.configure(transport: transport, isAssistant: true, now: { clock.now }, openAtDefaults: isolatedDefaults())
         await model.beginCreate()
         #expect(model.isCatalogEmptyAfterFilter)
         #expect(model.currentPolicy == nil)
         #expect(!model.canSave)
 
-        // 2. Preview empty_after_filter (can_create: false, preview_id: "") refuses creation.
+        // 2. Preview empty_after_filter refuses creation when loaded.
         transport.catalogResponse = makeCatalog(canIncludeFuture: true)
         transport.previewResponse = AgentSharePreview(
             previewID: "",
@@ -1439,9 +1722,6 @@ struct AgentSharingTests {
         await model.refreshCatalog()
         await model.loadPreview()
         #expect(model.isPreviewEmptyAfterFilter)
-        #expect(!model.previewValid)
-        model.setAcknowledged(true)
-        #expect(!model.acknowledged)
         #expect(!model.canSave)
         await model.save()
         #expect(transport.createCalls.isEmpty)
@@ -1456,7 +1736,7 @@ struct AgentSharingTests {
         #expect(model.currentPolicy == nil)
         #expect(!model.canSave)
 
-        // 4. Full assistant create (with paginated preview preserving omissions & warning), narrow edit, extend + include_future, revoke.
+        // 4. Optional newest-first preview prepends older batch, preserves omissions & warning, then saves cleanly.
         transport.catalogResponse = makeCatalog(canIncludeFuture: true)
         transport.previewResponse = AgentSharePreview(
             previewID: "asst-pv-1",
@@ -1469,7 +1749,7 @@ struct AgentSharingTests {
             omissions: ["tool_output", "delegation_brief"],
             omissionCounts: ["tool_output": 2, "delegation_brief": 1],
             automatedSummaryWarning: true,
-            messages: [AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Owner note", execution: nil)],
+            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)],
             nextCursor: "cur-2"
         )
         transport.previewPageResponse = AgentSharePreview(
@@ -1483,28 +1763,27 @@ struct AgentSharingTests {
             omissions: [],
             omissionCounts: [:],
             automatedSummaryWarning: false,
-            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)],
+            messages: [AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Owner note", execution: nil)],
             nextCursor: nil
         )
-        let createdShare = makeShare(revision: 1, contentVersion: 1, includeFuture: false, showTools: false)
+        let createdShare = makeShare(revision: 1, contentVersion: 1, includeFuture: false, showTools: false, publicURL: Self.validHTTPSURL)
         transport.createResponse = AgentShareCreateResponse(share: createdShare, publicURL: Self.validHTTPSURL)
 
         await model.refreshCatalog()
         await model.loadPreview()
         await model.morePreview()
-        #expect(model.preview?.messages.count == 2)
+        #expect(model.preview?.messages.map(\.messageID) == ["p-1", "p-2"])
         #expect(model.preview?.omissions == ["tool_output", "delegation_brief"])
         #expect(model.preview?.omissionCounts == ["tool_output": 2, "delegation_brief": 1])
         #expect(model.preview?.automatedSummaryWarning == true)
-        #expect(model.previewValid)
+        #expect(model.canSave)
 
-        model.setAcknowledged(true)
         await model.save()
         #expect(model.stage == .created)
         #expect(transport.createCalls.count == 1)
         #expect(transport.createCalls.first?.policy.showTools == false)
 
-        // Edit: narrow by removing one sealed message (no preview needed).
+        // Edit: narrow by removing one sealed message.
         transport.detailResponse = AgentShareDetailResponse(share: createdShare, canWiden: true, reason: nil)
         transport.messagesResponse = AgentShareMessagePage(
             revision: 1,
@@ -1517,8 +1796,8 @@ struct AgentSharingTests {
         )
         await model.edit(shareID: "share-1")
         model.toggleRemovedMessage("p-1")
-        #expect(!model.needsPreview)
-        let narrowedShare = makeShare(revision: 2, contentVersion: 2, includeFuture: false, showTools: false)
+        #expect(!model.isWidening)
+        let narrowedShare = makeShare(revision: 2, contentVersion: 2, includeFuture: false, showTools: false, publicURL: Self.validHTTPSURL)
         transport.updateResponse = AgentShareUpdateResponse(share: narrowedShare)
         transport.messagesResponse = AgentShareMessagePage(
             revision: 2,
@@ -1530,22 +1809,12 @@ struct AgentSharingTests {
         #expect(transport.updateCalls.last?.policy.removeMessageIDs == ["p-1"])
         #expect(transport.updateCalls.last?.policy.showTools == nil)
 
-        // Edit: enable include_future and extend expiry (requires fresh preview).
+        // Edit: enable include_future and extend expiry directly on HTTPS without forced preview.
         model.setIncludeFuture(true)
         model.setExpiresAt("2026-12-12T12:00:00Z")
-        #expect(model.needsPreview)
-        transport.previewResponse = AgentSharePreview(
-            previewID: "asst-pv-2",
-            expiresAt: "2026-12-06T12:15:00Z",
-            policyVersion: 1,
-            canCreate: true,
-            selectedCount: 1,
-            omittedCount: 0,
-            messages: [AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Summary", execution: nil)]
-        )
-        await model.loadPreview()
-        model.setAcknowledged(true)
-        let widenedShare = makeShare(revision: 3, contentVersion: 3, includeFuture: true, showTools: false, expiresAt: "2026-12-12T12:00:00Z")
+        #expect(model.isWidening)
+        #expect(model.canSave)
+        let widenedShare = makeShare(revision: 3, contentVersion: 3, includeFuture: true, showTools: false, expiresAt: "2026-12-12T12:00:00Z", publicURL: Self.validHTTPSURL)
         transport.updateResponse = AgentShareUpdateResponse(share: widenedShare)
         transport.messagesResponse = AgentShareMessagePage(
             revision: 3,
@@ -1562,6 +1831,7 @@ struct AgentSharingTests {
         transport.revokeResponse = AgentShareRevokeResponse(shareID: "share-1", revision: 4, status: .revoked)
         await model.revoke()
         #expect(model.target?.status == .revoked)
+        #expect(model.target?.publicURL == nil)
     }
 
     @Test func resolvesAssistantManagerAndMatchesZeroMachineScope() {
@@ -1581,21 +1851,17 @@ struct AgentSharingTests {
             sessionManager: nil, itemManager: nil, shownManager: nil, rosterDefaultID: "assistant", rosterConfirmed: false
         ) == nil)
 
-        let hubURL = URL(string: "https://hub.example.test")!
+        let hubURL = URL(string: "https://hub.example.com")!
         let digest = AgentSharingScope.tokenHash("tok-1")
         let snapshot = AgentSharingScopeSnapshot(
-            targetKind: .assistant, hubURL: hubURL, tokenDigest: digest, group: "g1",
-            manager: "assistant", machineID: "hub", machineUID: nil, machineHubID: nil,
+            targetKind: .assistant,
+            hubURL: hubURL, tokenDigest: digest, group: "", manager: "assistant-mgr",
+            machineID: "", machineUID: nil, machineHubID: nil,
             sessionID: "conv-1", sourceInstanceID: nil
         )
         #expect(AgentSharingScopeSnapshot.matchesAssistant(
             snapshot: snapshot, hubURL: hubURL, tokenDigest: digest,
-            sessionManager: nil, itemManager: nil, shownManager: "assistant",
-            rosterDefaultID: "assistant", rosterConfirmed: true
-        ))
-        #expect(!AgentSharingScopeSnapshot.matchesAssistant(
-            snapshot: snapshot, hubURL: hubURL, tokenDigest: AgentSharingScope.tokenHash("tok-2"),
-            sessionManager: nil, itemManager: nil, shownManager: "assistant",
+            sessionManager: nil, itemManager: nil, shownManager: "assistant-mgr",
             rosterDefaultID: "assistant", rosterConfirmed: true
         ))
         #expect(!AgentSharingScopeSnapshot.matchesAssistant(
@@ -1622,6 +1888,7 @@ struct AgentSharingTests {
         case "en":
             #expect(archived.localizedCaseInsensitiveContains("archived"))
             #expect(changed.localizedCaseInsensitiveContains("edited"))
+            #expect(!changed.localizedCaseInsensitiveContains("review a fresh preview"))
         case "zh-Hans":
             #expect(archived.contains("归档"))
             #expect(changed.contains("编辑"))
@@ -1635,16 +1902,29 @@ struct AgentSharingTests {
 
     // MARK: - Helpers
 
+    private func isolatedDefaults() -> UserDefaults {
+        let suite = "AgentSharingTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
     private func encodeObject<T: Encodable>(_ value: T) throws -> [String: Any] {
         let data = try JSON.encoder.encode(value)
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    private func makeCatalog(canIncludeFuture: Bool) -> AgentShareCatalog {
+    private func makeCatalog(
+        canIncludeFuture: Bool,
+        requiresInsecureTransport: Bool = false,
+        transportWarning: String? = nil
+    ) -> AgentShareCatalog {
         AgentShareCatalog(
             canShare: true, reason: nil, canIncludeFuture: canIncludeFuture,
             snapshotID: "snap-1", snapshotVersion: "v1", expiresAt: "2026-12-06T12:15:00Z",
             complete: true, totalMessages: 3, omittedMessages: 0, omissions: [],
+            requiresInsecureTransportAck: requiresInsecureTransport,
+            transportWarning: transportWarning,
             messages: [
                 AgentShareCatalogMessage(messageID: "m-1", role: "user", text: "First", selectable: true),
                 AgentShareCatalogMessage(messageID: "m-2", role: "assistant", text: "Second", selectable: true),
@@ -1667,41 +1947,24 @@ struct AgentSharingTests {
         )
     }
 
-    private func makeClaimPreview(
-        verificationID: String = "ver-1",
-        verificationVersion: String = "vv-1",
-        incarnation: String = "inc-1",
-        sourceKind: String = "claude",
-        complete: Bool = true,
-        messageCount: Int = 2,
-        messages: [AgentSharePublicMessage] = [
-            AgentSharePublicMessage(messageID: "p-1", role: "user", text: "Fix login bug", execution: nil),
-            AgentSharePublicMessage(messageID: "p-2", role: "assistant", text: "Patched login handler.", execution: nil),
-        ],
-        nextCursor: String? = nil,
-        expiresAt: String = "2026-12-06T12:15:00Z"
-    ) -> AgentShareOwnershipClaimPreview {
-        AgentShareOwnershipClaimPreview(
-            verificationID: verificationID,
-            verificationVersion: verificationVersion,
-            incarnation: incarnation,
-            sourceKind: sourceKind,
-            complete: complete,
-            messageCount: messageCount,
-            preview: messages,
-            nextCursor: nextCursor,
-            expiresAt: expiresAt
-        )
-    }
-
-    private func makeShare(revision: Int64 = 1, contentVersion: Int64 = 1, includeFuture: Bool = false,
-                           showTools: Bool = false, expiresAt: String = "2026-12-09T12:00:00Z") -> AgentShareMetadata {
+    private func makeShare(
+        shareID: String = "share-1",
+        revision: Int64 = 1,
+        contentVersion: Int64 = 1,
+        includeFuture: Bool = false,
+        showTools: Bool = false,
+        openAt: AgentShareOpenAt? = nil,
+        expiresAt: String = "2026-12-09T12:00:00Z",
+        status: AgentShareMetadata.Status = .active,
+        publicURL: String? = nil
+    ) -> AgentShareMetadata {
         AgentShareMetadata(
-            shareID: "share-1", revision: revision, contentVersion: contentVersion,
+            shareID: shareID, revision: revision, contentVersion: contentVersion,
             selection: AgentShareSelectionSummary(mode: .all, count: 2),
-            includeFuture: includeFuture, showTools: showTools,
+            includeFuture: includeFuture, showTools: showTools, openAt: openAt,
             createdAt: "2026-12-06T12:00:00Z", updatedAt: "2026-12-06T12:00:00Z", expiresAt: expiresAt,
-            status: .active, publicationStatus: includeFuture ? .live : .frozen, pauseReason: nil
+            status: status, publicationStatus: includeFuture ? .live : .frozen, pauseReason: nil,
+            publicURL: publicURL
         )
     }
 }
@@ -1731,13 +1994,10 @@ private final class FixedClock: @unchecked Sendable {
 }
 
 private final class MockSharingTransport: AgentSharingTransport, @unchecked Sendable {
-    var hubOrigin: URL? = URL(string: "https://hub.example.test")
+    var hubOrigin: URL? = URL(string: "https://hub.example.com")
     var scopeValid = true
     var listResponse = AgentShareListResponse(shares: [])
     var catalogResponse: AgentShareCatalog?
-    var claimPreviewResponse: AgentShareOwnershipClaimPreview?
-    var claimPreviewPageResponse: AgentShareOwnershipClaimPreview?
-    var claimPreviewError: Error?
     var claimConfirmResponse: AgentShareOwnershipClaimResult?
     var claimConfirmError: Error?
     var previewResponse: AgentSharePreview?
@@ -1747,32 +2007,25 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
     var detailResponse: AgentShareDetailResponse?
     var messagesResponse: AgentShareMessagePage?
     var updateResponse: AgentShareUpdateResponse?
+    var issueLinkResponse: AgentShareIssueLinkResponse?
+    var issueLinkError: Error?
     var revokeResponse: AgentShareRevokeResponse?
 
-    struct CreateCall { let policy: AgentShareCreatePolicy; let acknowledgement: AgentShareAcknowledgement; let requestID: String }
+    struct CreateCall { let policy: AgentShareCreatePolicy; let acknowledgement: AgentShareAcknowledgement?; let requestID: String }
     struct UpdateCall { let shareID: String; let policy: AgentShareUpdatePolicy; let acknowledgement: AgentShareAcknowledgement? }
-    struct ClaimPreviewCall { let verificationID: String?; let cursor: String? }
-    struct ClaimConfirmCall { let verificationID: String; let verificationVersion: String }
 
     private(set) var createCalls: [CreateCall] = []
     private(set) var updateCalls: [UpdateCall] = []
-    private(set) var claimPreviewCalls: [ClaimPreviewCall] = []
-    private(set) var claimConfirmCalls: [ClaimConfirmCall] = []
+    private(set) var issueLinkCalls: [String] = []
+    private(set) var claimConfirmCount = 0
 
     func isScopeValid() -> Bool { scopeValid }
     func catalog(snapshotID: String?, cursor: String?) async throws -> AgentShareCatalog {
         guard let catalogResponse else { throw AgentShareError(code: "failure") }
         return catalogResponse
     }
-    func claimPreview(verificationID: String?, cursor: String?) async throws -> AgentShareOwnershipClaimPreview {
-        claimPreviewCalls.append(ClaimPreviewCall(verificationID: verificationID, cursor: cursor))
-        if let claimPreviewError { throw claimPreviewError }
-        if cursor != nil, let claimPreviewPageResponse { return claimPreviewPageResponse }
-        guard let claimPreviewResponse else { throw AgentShareError(code: "failure") }
-        return claimPreviewResponse
-    }
-    func claimConfirm(verificationID: String, verificationVersion: String) async throws -> AgentShareOwnershipClaimResult {
-        claimConfirmCalls.append(ClaimConfirmCall(verificationID: verificationID, verificationVersion: verificationVersion))
+    func claimConfirm() async throws -> AgentShareOwnershipClaimResult {
+        claimConfirmCount += 1
         if let claimConfirmError { throw claimConfirmError }
         guard let claimConfirmResponse else { throw AgentShareError(code: "failure") }
         return claimConfirmResponse
@@ -1790,7 +2043,7 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
         guard let previewResponse else { throw AgentShareError(code: "failure") }
         return previewResponse
     }
-    func create(_ policy: AgentShareCreatePolicy, acknowledgement: AgentShareAcknowledgement, clientRequestID: String) async throws -> AgentShareCreateResponse {
+    func create(_ policy: AgentShareCreatePolicy, acknowledgement: AgentShareAcknowledgement?, clientRequestID: String) async throws -> AgentShareCreateResponse {
         createCalls.append(CreateCall(policy: policy, acknowledgement: acknowledgement, requestID: clientRequestID))
         if let createError { throw createError }
         guard let createResponse else { throw AgentShareError(code: "failure") }
@@ -1809,6 +2062,12 @@ private final class MockSharingTransport: AgentSharingTransport, @unchecked Send
         updateCalls.append(UpdateCall(shareID: shareID, policy: policy, acknowledgement: acknowledgement))
         guard let updateResponse else { throw AgentShareError(code: "failure") }
         return updateResponse
+    }
+    func issueLink(shareID: String) async throws -> AgentShareIssueLinkResponse {
+        issueLinkCalls.append(shareID)
+        if let issueLinkError { throw issueLinkError }
+        guard let issueLinkResponse else { throw AgentShareError(code: "failure") }
+        return issueLinkResponse
     }
     func revoke(shareID: String, expectedRevision: Int64) async throws -> AgentShareRevokeResponse {
         guard let revokeResponse else { throw AgentShareError(code: "failure") }

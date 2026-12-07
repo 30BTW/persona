@@ -82,13 +82,11 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
         case "mesh_machine_unsupported":
             return "Sharing isn't available yet for computers connected through another hub. [Agent Sharing]"
         case "source_changed":
-            return "The conversation changed while confirming ownership. Reload the preview and try again. [Agent Sharing]"
-        case "inspection_changed":
-            return "The confirmation preview expired or changed. Reload the preview before confirming. [Agent Sharing]"
+            return "The conversation changed while claiming ownership. Try again. [Agent Sharing]"
         case "ownership_conflict":
             return "This conversation already has a verified owner. Refresh to continue. [Agent Sharing]"
         case "member_hub":
-            return "Ownership confirmation is only available on the primary hub. Open this conversation on the primary hub to confirm ownership. [Agent Sharing]"
+            return "Ownership claiming is only available on the primary hub. Open this conversation on the primary hub to claim it. [Agent Sharing]"
         case "authority_unavailable":
             return "The authoritative assistant is unavailable. Existing links can still be narrowed or revoked when their original assistant is reachable. [Agent Sharing]"
         case "manager_unsupported":
@@ -103,7 +101,7 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
             return "Sharing isn't available for this conversation. [Agent Sharing]"
         default:
             if code.contains("conflict") || code.contains("expired") || code.contains("changed") || code.contains("stale") {
-                return "Sharing changed elsewhere or the preview expired. Refresh and review a new preview before saving. [Agent Sharing]"
+                return "Sharing changed elsewhere or this snapshot expired. Refresh and try again. [Agent Sharing]"
             }
             return "Couldn't load or save sharing. Check the connection and retry. [Agent Sharing]"
         }
@@ -116,15 +114,17 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
     static func omissionResource(for code: String) -> LocalizedStringResource {
         switch code {
         case "unknown_provenance":
-            return "Authorship couldn't be verified [Agent Sharing]"
+            return "Messages whose source couldn't be verified [Agent Sharing]"
         case "unfinished_turn":
-            return "The turn hadn't finished [Agent Sharing]"
+            return "Reply still in progress (wait for it to finish, then refresh) [Agent Sharing]"
         case "unassociated_execution":
-            return "Work not linked to a message [Agent Sharing]"
+            return "Tool output not linked to a message [Agent Sharing]"
         case "component_incomplete":
-            return "Part of the record was incomplete [Agent Sharing]"
+            return "External or incomplete tool records not stored inline [Agent Sharing]"
         case "component_limit":
-            return "Part of the record was too large [Agent Sharing]"
+            return "Records exceeding the 1 MB per-item limit [Agent Sharing]"
+        case "unsupported_content":
+            return "Unsupported item types (such as search cards or subagent events) [Agent Sharing]"
         case "context_snapshot":
             return "Context snapshots and injected system context [Agent Sharing]"
         case "forwarded_content":
@@ -163,13 +163,13 @@ nonisolated struct AgentSharingGuidance: Equatable, Sendable {
     static func pauseReasonResource(for reason: String?) -> LocalizedStringResource {
         switch reason {
         case "conversation_cleared":
-            return "Future sharing paused because the conversation was cleared with /clear. Sealed history is kept; review a fresh preview to enable future sharing again. [Agent Sharing]"
+            return "Future sharing paused because the conversation was cleared with /clear. Sealed history is kept; save with future messages on to resume. [Agent Sharing]"
         case "conversation_archived":
             return "Future sharing paused because the conversation was archived. Sealed history is kept. [Agent Sharing]"
         case "source_changed":
-            return "Future sharing paused because the conversation was edited, rewound, or changed. Sealed history is kept; review a fresh preview to enable future sharing again. [Agent Sharing]"
+            return "Future sharing paused because the conversation was edited, rewound, or changed. Sealed history is kept; save with future messages on to resume. [Agent Sharing]"
         default:
-            return "The source changed or its limits were reached. Sealed history is kept; review a fresh preview to enable future sharing again. [Agent Sharing]"
+            return "The source changed or its limits were reached. Sealed history is kept; save with future messages on to resume. [Agent Sharing]"
         }
     }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Lists existing sharing links for the current Agent conversation and provides the New link entry point.
+/// Lists existing sharing links for the current conversation and provides the New link entry point.
 struct AgentSharingListView: View {
     let model: AgentSharingModel
 
@@ -24,7 +24,12 @@ struct AgentSharingListView: View {
                             .accessibilityIdentifier("agentSharing.list.empty")
                     } else {
                         ForEach(model.shares) { share in
-                            AgentSharingListRow(share: share, showsToolsState: !model.isAssistant, disabled: model.busy) {
+                            AgentSharingListRow(
+                                share: share,
+                                model: model,
+                                showsToolsState: !model.isAssistant,
+                                disabled: model.busy
+                            ) {
                                 Task { await model.edit(shareID: share.shareID) }
                             }
                         }
@@ -59,39 +64,44 @@ struct AgentSharingListView: View {
 
 private struct AgentSharingListRow: View {
     let share: AgentShareMetadata
+    let model: AgentSharingModel
     let showsToolsState: Bool
     let disabled: Bool
     let onEdit: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: Theme.Space.m) {
-            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(AgentSharingCopy.status(share.status))
-                    .font(Theme.Font.bodyStrong)
-                    .foregroundStyle(statusColor)
-                Text(verbatim: "\(AgentSharingCopy.publicationStatus(share.publicationStatus)) · \(String(localized: "Expires [Agent Sharing]")) \(AgentShareDates.displayTime(share.expiresAt))")
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(.secondary)
-                if showsToolsState {
-                    Text(verbatim: "\(String(localized: "\(share.selection.count) messages shared [Agent Sharing]")) · \(AgentSharingCopy.toolsState(share.showTools))")
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(alignment: .center, spacing: Theme.Space.m) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(AgentSharingCopy.status(share.status))
+                        .font(Theme.Font.bodyStrong)
+                        .foregroundStyle(statusColor)
+                    Text(verbatim: "\(AgentSharingCopy.publicationStatus(share.publicationStatus)) · \(String(localized: "Expires [Agent Sharing]")) \(AgentShareDates.displayTime(share.expiresAt))")
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
-                } else {
-                    Text("\(share.selection.count) messages shared [Agent Sharing]")
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
+                    if showsToolsState {
+                        Text(verbatim: "\(String(localized: "\(share.selection.count) messages shared [Agent Sharing]")) · \(AgentSharingCopy.toolsState(share.showTools))")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(share.selection.count) messages shared [Agent Sharing]")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
-                onEdit()
-            } label: {
-                Text("Edit [Agent Sharing]").lineLimit(1)
+                Button {
+                    onEdit()
+                } label: {
+                    Text("Edit [Agent Sharing]").lineLimit(1)
+                }
+                .themedButton()
+                .disabled(disabled)
+                .accessibilityIdentifier("agentSharing.edit.\(share.shareID)")
             }
-            .themedButton()
-            .disabled(disabled)
-            .accessibilityIdentifier("agentSharing.edit.\(share.shareID)")
+
+            AgentSharingLinkControl(share: share, model: model)
         }
         .padding(Theme.Space.l)
         .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))

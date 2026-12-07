@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Localized display strings for Agent sharing enums and metadata.
 enum AgentSharingCopy {
@@ -32,6 +35,13 @@ enum AgentSharingCopy {
         }
     }
 
+    static func openAt(_ value: AgentShareOpenAt) -> String {
+        switch value {
+        case .start: String(localized: "Start of conversation [Agent Sharing]")
+        case .latest: String(localized: "Latest message [Agent Sharing]")
+        }
+    }
+
     static func lifetime(_ value: AgentShareLifetime) -> String {
         if value == .oneDay {
             return String(localized: "1 day [Agent Sharing]")
@@ -47,8 +57,110 @@ enum AgentSharingCopy {
     }
 }
 
-/// Plain-language guidance card for `ownership_unbound` and `owner_enrollment_required`,
-/// matching Web (#24369) and reserving an explicit slot for upcoming delegated-session claim confirmation.
+/// Active-share link display with Copy / ShareLink actions and one-tap legacy link recovery.
+/// Never renders for revoked or expired shares.
+struct AgentSharingLinkControl: View {
+    let share: AgentShareMetadata
+    let model: AgentSharingModel
+
+    var body: some View {
+        if share.status == .active {
+            if let urlString = share.publicURL {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Text(verbatim: urlString)
+                        .font(Theme.Font.code)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Theme.Space.s)
+                        .background(Theme.Fill.well, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                        .accessibilityIdentifier("agentSharing.link.\(share.shareID)")
+
+                    HStack(spacing: Theme.Space.s) {
+                        Button {
+                            copyLink(urlString)
+                        } label: {
+                            Label { Text("Copy link [Agent Sharing]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.copy) }
+                                .frame(maxWidth: .infinity)
+                        }
+                        .themedButton()
+                        .disabled(model.busy)
+                        .accessibilityIdentifier("agentSharing.copy.\(share.shareID)")
+
+                        if let shareURL = URL(string: urlString) {
+                            ShareLink(item: shareURL) {
+                                Label { Text("Share").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.share) }
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .themedButton()
+                            .disabled(model.busy)
+                            .accessibilityIdentifier("agentSharing.share.\(share.shareID)")
+                        }
+                    }
+
+                    if model.copiedShareID == share.shareID {
+                        HStack(spacing: Theme.Space.xs) {
+                            ThemedIcon(Theme.Icon.success)
+                                .font(Theme.Font.captionStrong)
+                                .foregroundStyle(Theme.accent)
+                            Text("Link copied [Agent Sharing]")
+                                .font(Theme.Font.captionStrong)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("agentSharing.copied.\(share.shareID)")
+                    }
+
+                    if model.issuedLinkIDs.contains(share.shareID) {
+                        Text("Copyable link ready. Your previous link keeps working until this share expires or is revoked. [Agent Sharing]")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("agentSharing.legacyIssued.\(share.shareID)")
+                    }
+                }
+            } else if !model.linkRecoveryUnavailable {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Text("Created before link recovery was added. Get a copyable link—your existing link keeps working until this share expires or is revoked. [Agent Sharing]")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("agentSharing.legacyHelp.\(share.shareID)")
+
+                    Button {
+                        Task { await model.issueLink(shareID: share.shareID) }
+                    } label: {
+                        HStack(spacing: Theme.Space.xs) {
+                            if model.issuingLinkID == share.shareID {
+                                ProgressView()
+                            } else {
+                                ThemedIcon(Theme.Icon.link)
+                            }
+                            Text("Get copyable link [Agent Sharing]")
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .themedButton()
+                    .disabled(model.busy || model.issuingLinkID != nil)
+                    .accessibilityIdentifier("agentSharing.issueLink.\(share.shareID)")
+                }
+            }
+        }
+    }
+
+    private func copyLink(_ urlString: String) {
+        #if canImport(UIKit)
+        let ok = model.copyShareURL(urlString, shareID: share.shareID) { UIPasteboard.general.string = $0 }
+        #else
+        let ok = model.copyShareURL(urlString, shareID: share.shareID) { _ in }
+        #endif
+        #if os(iOS)
+        if ok { Haptics.success() } else { Haptics.error() }
+        #else
+        _ = ok
+        #endif
+    }
+}
+
+/// Plain-language guidance card for `ownership_unbound`, `owner_enrollment_required`, `manager_owner_unbound`, and `hub_outdated`.
 struct AgentSharingOwnershipGuidanceCard: View {
     let guidance: AgentSharingGuidance
     var isAlert = false
@@ -105,6 +217,7 @@ struct AgentSharingOwnershipGuidanceCard: View {
 struct AgentSharingOmissionsBreakdownView: View {
     let omissions: [String]
     let counts: [String: Int]
+    var nested = false
 
     private var uniqueOmissions: [String] {
         var seen: Set<String> = []
@@ -114,8 +227,8 @@ struct AgentSharingOmissionsBreakdownView: View {
     var body: some View {
         let items = uniqueOmissions
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text("Some content is omitted because its format or authorship can't be verified. Only verified messages can be selected. [Agent Sharing]")
+            let content = VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Text("Some records aren't included in shared links: [Agent Sharing]")
                     .font(Theme.Font.caption)
                     .foregroundStyle(.secondary)
                 ForEach(items, id: \.self) { code in
@@ -125,8 +238,18 @@ struct AgentSharingOmissionsBreakdownView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Theme.Space.m)
-            .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+
+            Group {
+                if nested {
+                    content
+                        .padding(Theme.Space.s)
+                        .background(Theme.Fill.well, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                } else {
+                    content
+                        .padding(Theme.Space.m)
+                        .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("agentSharing.omissions")
         }
@@ -160,7 +283,7 @@ struct AgentSharingEmptyAfterFilterCard: View {
                 .font(Theme.Font.caption)
                 .foregroundStyle(.secondary)
 
-            AgentSharingOmissionsBreakdownView(omissions: omissions, counts: omissionCounts)
+            AgentSharingOmissionsBreakdownView(omissions: omissions, counts: omissionCounts, nested: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Theme.Space.l)
@@ -170,8 +293,8 @@ struct AgentSharingEmptyAfterFilterCard: View {
     }
 }
 
-/// Candidate pending-claim preview and explicit one-step ownership confirmation card,
-/// mounted via `AgentSharingOwnershipExtensionSlot.candidateClaim` and aligned with Web's `CandidateClaimPanel`.
+/// Multi-member candidate ownership claim card with a single confirm button (`POST /ownership-claim` with `{ confirmed: true }`),
+/// aligned with Web's `CandidateClaimPanel`. Single-owner sessions auto-bind on `GET /share-catalog`.
 struct AgentSharingCandidateClaimCard: View {
     let model: AgentSharingModel
 
@@ -182,33 +305,25 @@ struct AgentSharingCandidateClaimCard: View {
                     .font(Theme.Font.bodyStrong)
                     .foregroundStyle(Theme.accent)
                     .accessibilityHidden(true)
-                Text("Confirm ownership before sharing [Agent Sharing]")
+                Text("Claim this conversation to share [Agent Sharing]")
                     .font(Theme.Font.heading)
                     .foregroundStyle(.primary)
             }
 
-            Text("This conversation was started on your behalf by an assistant. Review its sanitized preview and confirm it belongs to you before creating a sharing link. [Agent Sharing]")
+            Text("This conversation was started on your behalf by an assistant. Claim it under your account to create a sharing link. [Agent Sharing]")
                 .font(Theme.Font.secondary)
                 .foregroundStyle(.secondary)
 
-            if let claimPreview = model.claimPreview {
-                claimPreviewBody(claimPreview)
-            } else {
-                Button {
-                    Task { await model.loadClaimPreview() }
-                } label: {
-                    Label {
-                        Text("Review & confirm ownership [Agent Sharing]")
-                            .multilineTextAlignment(.center)
-                    } icon: {
-                        ThemedIcon(Theme.Icon.view)
-                    }
+            Button {
+                Task { await model.confirmClaim() }
+            } label: {
+                Text("Claim conversation [Agent Sharing]")
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
-                }
-                .themedButton(prominent: true)
-                .disabled(model.busy)
-                .accessibilityIdentifier("agentSharing.claim.review")
             }
+            .themedButton(prominent: true)
+            .disabled(!model.canConfirmClaim)
+            .accessibilityIdentifier("agentSharing.claim.confirm")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Theme.Space.l)
@@ -216,124 +331,9 @@ struct AgentSharingCandidateClaimCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agentSharing.claim.card")
     }
-
-    @ViewBuilder
-    private func claimPreviewBody(_ claimPreview: AgentShareOwnershipClaimPreview) -> some View {
-        let expired = model.isClaimPreviewExpired
-        let sourceLabel = claimPreview.sourceKind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "—"
-            : claimPreview.sourceKind
-        let count = claimPreview.messageCount
-        let expiresDisplay = AgentShareDates.displayTime(claimPreview.expiresAt)
-
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            Text("Ownership confirmation preview [Agent Sharing]")
-                .font(Theme.Font.bodyStrong)
-                .foregroundStyle(.primary)
-
-            Text("Source: \(sourceLabel) · \(count) messages · Valid until \(expiresDisplay) [Agent Sharing]")
-                .font(Theme.Font.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("agentSharing.claim.meta")
-
-            if !claimPreview.complete {
-                NoticeBanner(
-                    text: String(localized: "This source is incomplete and cannot be confirmed until its complete transcript can be verified. [Agent Sharing]"),
-                    tone: .danger,
-                    lineLimit: nil
-                )
-                .accessibilityIdentifier("agentSharing.claim.incomplete")
-            }
-
-            if expired {
-                NoticeBanner(
-                    text: String(localized: "This preview expired. Refresh the preview before confirming ownership. [Agent Sharing]"),
-                    tone: .danger,
-                    lineLimit: nil
-                )
-                .accessibilityIdentifier("agentSharing.claim.expired")
-            }
-
-            if claimPreview.preview.isEmpty {
-                Text("No displayable messages were found in this preview. [Agent Sharing]")
-                    .font(Theme.Font.secondary)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("agentSharing.claim.empty")
-            } else {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    ForEach(claimPreview.preview) { message in
-                        AgentSharingMessageCard(message: message)
-                    }
-                }
-                .accessibilityIdentifier("agentSharing.claim.messages")
-            }
-
-            if claimPreview.nextCursor != nil {
-                Button {
-                    Task { await model.moreClaimPreview() }
-                } label: {
-                    Text("Load more [Agent Sharing]")
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                }
-                .themedButton()
-                .disabled(model.busy)
-                .accessibilityIdentifier("agentSharing.claim.more")
-            }
-
-            if claimPreview.complete && !expired {
-                Toggle(
-                    isOn: Binding(
-                        get: { model.claimAcknowledged },
-                        set: { model.setClaimAcknowledged($0) }
-                    )
-                ) {
-                    Text("I've reviewed this preview and confirm this conversation belongs to me. [Agent Sharing]")
-                        .font(Theme.Font.secondary)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .toggleStyle(.tickBox)
-                .frame(maxWidth: .infinity, minHeight: Theme.Size.tapTarget, alignment: .leading)
-                .padding(Theme.Space.m)
-                .surface(in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-                .disabled(model.busy || !model.claimPreviewValid)
-                .accessibilityIdentifier("agentSharing.claim.ack")
-            }
-
-            VStack(spacing: Theme.Space.s) {
-                Button {
-                    Task { await model.confirmClaim() }
-                } label: {
-                    Text("Confirm ownership [Agent Sharing]")
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                }
-                .themedButton(prominent: true)
-                .disabled(!model.canConfirmClaim)
-                .accessibilityIdentifier("agentSharing.claim.confirm")
-
-                Button {
-                    Task { await model.loadClaimPreview() }
-                } label: {
-                    Label {
-                        Text("Refresh preview [Agent Sharing]")
-                            .multilineTextAlignment(.center)
-                    } icon: {
-                        ThemedIcon(Theme.Icon.retry)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .themedButton()
-                .disabled(model.busy)
-                .accessibilityIdentifier("agentSharing.claim.refresh")
-            }
-        }
-    }
 }
 
-/// Read-only preview card for one sanitized shared message; work details stay collapsed by default (Super Rule 2).
+/// Read-only preview card for one sanitized shared message; renders Markdown safely and keeps work details collapsed by default (Super Rule 2).
 struct AgentSharingMessageCard: View {
     let message: AgentSharePublicMessage
     @State private var workExpanded = false
@@ -343,10 +343,7 @@ struct AgentSharingMessageCard: View {
             Text(AgentSharingCopy.role(message.role))
                 .font(Theme.Font.captionStrong)
                 .foregroundStyle(.secondary)
-            Text(verbatim: message.text)
-                .font(Theme.Font.secondary)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            AgentSharingMarkdown(text: message.text)
             if let execution = message.execution, !execution.isEmpty {
                 DisclosureButton(
                     kind: .details,
@@ -377,16 +374,12 @@ private struct AgentSharingExecutionRow: View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             switch item {
             case .text(let text):
-                Text(verbatim: text)
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(.secondary)
+                AgentSharingMarkdown(text: text)
             case .agent(_, let text):
                 Text("Agent report [Agent Sharing]")
                     .font(Theme.Font.captionStrong)
                     .foregroundStyle(.primary)
-                Text(verbatim: text)
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(.secondary)
+                AgentSharingMarkdown(text: text)
             case .tool(_, let name, let arguments, let results):
                 Text(verbatim: name)
                     .font(Theme.Font.captionStrong)
@@ -418,6 +411,7 @@ private struct AgentSharingExecutionRow: View {
 }
 
 /// Selectable row for picking messages from the catalog or marking sealed messages for removal.
+/// Renders Markdown safely in compact mode so tapping selects the row reliably.
 struct AgentSharingSelectableRow: View, Equatable {
     enum ControlStyle: Equatable { case radio, checkbox }
 
@@ -447,11 +441,7 @@ struct AgentSharingSelectableRow: View, Equatable {
                     Text(AgentSharingCopy.role(role))
                         .font(Theme.Font.captionStrong)
                         .foregroundStyle(.secondary)
-                    Text(verbatim: text)
-                        .font(Theme.Font.secondary)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    AgentSharingMarkdown(text: text, compact: true)
                 }
             }
             .padding(Theme.Space.m)

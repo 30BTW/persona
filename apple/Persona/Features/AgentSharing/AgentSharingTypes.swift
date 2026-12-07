@@ -9,6 +9,13 @@ nonisolated enum AgentShareTargetKind: String, Codable, Equatable, Sendable {
     case assistant
 }
 
+/// Where the public share page opens for readers (`start` | `latest`, default `start`).
+nonisolated enum AgentShareOpenAt: String, CaseIterable, Identifiable, Codable, Equatable, Sendable {
+    case start
+    case latest
+    var id: String { rawValue }
+}
+
 /// Mutually exclusive message selection shapes sent to preview, create, and update endpoints.
 nonisolated enum AgentShareSelection: Codable, Equatable, Sendable {
     case all
@@ -152,6 +159,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
     var reason: String?
     var canIncludeFuture: Bool
     var canClaim: Bool
+    var claimKind: String?
     var snapshotID: String?
     var snapshotVersion: String?
     var expiresAt: String?
@@ -160,7 +168,12 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
     var omittedMessages: Int
     var omissions: [String]
     var omissionCounts: [String: Int]
+    var firstMessageAt: String?
+    var lastMessageAt: String?
+    var recentMessages: [AgentSharePublicMessage]?
     var automatedSummaryWarning: Bool
+    var requiresInsecureTransportAck: Bool
+    var transportWarning: String?
     var messages: [AgentShareCatalogMessage]
     var nextCursor: String?
 
@@ -169,6 +182,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         case reason
         case canIncludeFuture = "can_include_future"
         case canClaim = "can_claim"
+        case claimKind = "claim_kind"
         case snapshotID = "snapshot_id"
         case snapshotVersion = "snapshot_version"
         case expiresAt = "expires_at"
@@ -177,20 +191,29 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         case omittedMessages = "omitted_messages"
         case omissions
         case omissionCounts = "omission_counts"
+        case firstMessageAt = "first_message_at"
+        case lastMessageAt = "last_message_at"
+        case recentMessages = "recent_messages"
         case automatedSummaryWarning = "automated_summary_warning"
+        case requiresInsecureTransportAck = "requires_insecure_transport_ack"
+        case transportWarning = "transport_warning"
         case messages
         case nextCursor = "next_cursor"
     }
 
-    init(canShare: Bool, reason: String? = nil, canIncludeFuture: Bool = false, canClaim: Bool = false, snapshotID: String? = nil,
+    init(canShare: Bool, reason: String? = nil, canIncludeFuture: Bool = false, canClaim: Bool = false,
+         claimKind: String? = nil, snapshotID: String? = nil,
          snapshotVersion: String? = nil, expiresAt: String? = nil, complete: Bool = false,
          totalMessages: Int = 0, omittedMessages: Int = 0, omissions: [String] = [],
-         omissionCounts: [String: Int] = [:], automatedSummaryWarning: Bool = false,
+         omissionCounts: [String: Int] = [:], firstMessageAt: String? = nil, lastMessageAt: String? = nil,
+         recentMessages: [AgentSharePublicMessage]? = nil, automatedSummaryWarning: Bool = false,
+         requiresInsecureTransportAck: Bool = false, transportWarning: String? = nil,
          messages: [AgentShareCatalogMessage] = [], nextCursor: String? = nil) {
         self.canShare = canShare
         self.reason = reason
         self.canIncludeFuture = canIncludeFuture
         self.canClaim = canClaim
+        self.claimKind = claimKind
         self.snapshotID = snapshotID
         self.snapshotVersion = snapshotVersion
         self.expiresAt = expiresAt
@@ -199,7 +222,12 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         self.omittedMessages = omittedMessages
         self.omissions = omissions
         self.omissionCounts = omissionCounts
+        self.firstMessageAt = firstMessageAt
+        self.lastMessageAt = lastMessageAt
+        self.recentMessages = recentMessages
         self.automatedSummaryWarning = automatedSummaryWarning
+        self.requiresInsecureTransportAck = requiresInsecureTransportAck
+        self.transportWarning = transportWarning
         self.messages = messages
         self.nextCursor = nextCursor
     }
@@ -210,6 +238,7 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         canIncludeFuture = try c.decodeIfPresent(Bool.self, forKey: .canIncludeFuture) ?? false
         canClaim = try c.decodeIfPresent(Bool.self, forKey: .canClaim) ?? false
+        claimKind = try c.decodeIfPresent(String.self, forKey: .claimKind)
         snapshotID = try c.decodeIfPresent(String.self, forKey: .snapshotID)
         snapshotVersion = try c.decodeIfPresent(String.self, forKey: .snapshotVersion)
         expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
@@ -218,69 +247,14 @@ nonisolated struct AgentShareCatalog: Codable, Equatable, Sendable {
         omittedMessages = try c.decodeIfPresent(Int.self, forKey: .omittedMessages) ?? 0
         omissions = try c.decodeIfPresent([String].self, forKey: .omissions) ?? []
         omissionCounts = try c.decodeIfPresent([String: Int].self, forKey: .omissionCounts) ?? [:]
+        firstMessageAt = try c.decodeIfPresent(String.self, forKey: .firstMessageAt)
+        lastMessageAt = try c.decodeIfPresent(String.self, forKey: .lastMessageAt)
+        recentMessages = try c.decodeIfPresent([AgentSharePublicMessage].self, forKey: .recentMessages)
         automatedSummaryWarning = try c.decodeIfPresent(Bool.self, forKey: .automatedSummaryWarning) ?? false
+        requiresInsecureTransportAck = try c.decodeIfPresent(Bool.self, forKey: .requiresInsecureTransportAck) ?? false
+        transportWarning = try c.decodeIfPresent(String.self, forKey: .transportWarning)
         messages = try c.decodeIfPresent([AgentShareCatalogMessage].self, forKey: .messages) ?? []
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
-    }
-}
-
-/// Sealed ownership-claim preview checkpoint returned by `GET /api/v1/sessions/{mid}/{sid}/ownership-claim`.
-nonisolated struct AgentShareOwnershipClaimPreview: Codable, Equatable, Sendable {
-    var verificationID: String
-    var verificationVersion: String
-    var incarnation: String
-    var sourceKind: String
-    var complete: Bool
-    var messageCount: Int
-    var preview: [AgentSharePublicMessage]
-    var nextCursor: String?
-    var expiresAt: String
-
-    enum CodingKeys: String, CodingKey {
-        case verificationID = "verification_id"
-        case verificationVersion = "verification_version"
-        case incarnation
-        case sourceKind = "source_kind"
-        case complete
-        case messageCount = "message_count"
-        case preview
-        case nextCursor = "next_cursor"
-        case expiresAt = "expires_at"
-    }
-
-    init(
-        verificationID: String,
-        verificationVersion: String,
-        incarnation: String,
-        sourceKind: String,
-        complete: Bool,
-        messageCount: Int,
-        preview: [AgentSharePublicMessage],
-        nextCursor: String? = nil,
-        expiresAt: String
-    ) {
-        self.verificationID = verificationID
-        self.verificationVersion = verificationVersion
-        self.incarnation = incarnation
-        self.sourceKind = sourceKind
-        self.complete = complete
-        self.messageCount = messageCount
-        self.preview = preview
-        self.nextCursor = nextCursor
-        self.expiresAt = expiresAt
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        verificationID = try c.decode(String.self, forKey: .verificationID)
-        verificationVersion = try c.decode(String.self, forKey: .verificationVersion)
-        incarnation = try c.decodeIfPresent(String.self, forKey: .incarnation) ?? ""
-        sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind) ?? ""
-        complete = try c.decodeIfPresent(Bool.self, forKey: .complete) ?? false
-        messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
-        preview = try c.decodeIfPresent([AgentSharePublicMessage].self, forKey: .preview) ?? []
-        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
-        expiresAt = try c.decode(String.self, forKey: .expiresAt)
     }
 }
 
@@ -304,7 +278,8 @@ nonisolated struct AgentShareSelectionSummary: Codable, Equatable, Sendable {
     var count: Int
 }
 
-nonisolated struct AgentShareMetadata: Codable, Equatable, Identifiable, Sendable {
+/// Metadata for a conversation share. Never emits `publicURL` in `description` / `debugDescription`.
+nonisolated struct AgentShareMetadata: Codable, Equatable, Identifiable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     enum Status: String, Codable, Equatable, Sendable { case active, revoked, expired }
     enum PublicationStatus: String, Codable, Equatable, Sendable { case frozen, live, paused }
 
@@ -314,13 +289,22 @@ nonisolated struct AgentShareMetadata: Codable, Equatable, Identifiable, Sendabl
     var selection: AgentShareSelectionSummary
     var includeFuture: Bool
     var showTools: Bool
+    var openAt: AgentShareOpenAt?
     var createdAt: String
     var updatedAt: String
     var expiresAt: String
     var status: Status
     var publicationStatus: PublicationStatus
     var pauseReason: String?
+    var publicURL: String?
     var id: String { shareID }
+
+    var effectiveOpenAt: AgentShareOpenAt { openAt ?? .start }
+
+    var description: String {
+        "AgentShareMetadata(shareID: \(shareID), status: \(status.rawValue), revision: \(revision))"
+    }
+    var debugDescription: String { description }
 
     enum CodingKeys: String, CodingKey {
         case shareID = "share_id"
@@ -329,12 +313,68 @@ nonisolated struct AgentShareMetadata: Codable, Equatable, Identifiable, Sendabl
         case selection
         case includeFuture = "include_future"
         case showTools = "show_tools"
+        case openAt = "open_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case expiresAt = "expires_at"
         case status
         case publicationStatus = "publication_status"
         case pauseReason = "pause_reason"
+        case publicURL = "public_url"
+    }
+
+    init(
+        shareID: String,
+        revision: Int64,
+        contentVersion: Int64,
+        selection: AgentShareSelectionSummary,
+        includeFuture: Bool,
+        showTools: Bool,
+        openAt: AgentShareOpenAt? = nil,
+        createdAt: String,
+        updatedAt: String,
+        expiresAt: String,
+        status: Status,
+        publicationStatus: PublicationStatus,
+        pauseReason: String? = nil,
+        publicURL: String? = nil
+    ) {
+        self.shareID = shareID
+        self.revision = revision
+        self.contentVersion = contentVersion
+        self.selection = selection
+        self.includeFuture = includeFuture
+        self.showTools = showTools
+        self.openAt = openAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.expiresAt = expiresAt
+        self.status = status
+        self.publicationStatus = publicationStatus
+        self.pauseReason = pauseReason
+        self.publicURL = publicURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shareID = try c.decode(String.self, forKey: .shareID)
+        revision = try c.decode(Int64.self, forKey: .revision)
+        contentVersion = try c.decode(Int64.self, forKey: .contentVersion)
+        selection = try c.decode(AgentShareSelectionSummary.self, forKey: .selection)
+        includeFuture = try c.decode(Bool.self, forKey: .includeFuture)
+        showTools = try c.decode(Bool.self, forKey: .showTools)
+        if let rawOpenAt = try c.decodeIfPresent(String.self, forKey: .openAt) {
+            openAt = AgentShareOpenAt(rawValue: rawOpenAt)
+        } else {
+            openAt = nil
+        }
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        updatedAt = try c.decode(String.self, forKey: .updatedAt)
+        expiresAt = try c.decode(String.self, forKey: .expiresAt)
+        status = try c.decode(Status.self, forKey: .status)
+        publicationStatus = try c.decode(PublicationStatus.self, forKey: .publicationStatus)
+        pauseReason = try c.decodeIfPresent(String.self, forKey: .pauseReason)
+        publicURL = try c.decodeIfPresent(String.self, forKey: .publicURL)
     }
 }
 
@@ -352,6 +392,7 @@ nonisolated struct AgentShareCreatePolicy: Encodable, Equatable, Sendable {
     var selection: AgentShareSelection
     var includeFuture: Bool
     var showTools: Bool
+    var openAt: AgentShareOpenAt = .start
     var expiresInDays: AgentShareLifetime
 
     enum CodingKeys: String, CodingKey {
@@ -360,6 +401,7 @@ nonisolated struct AgentShareCreatePolicy: Encodable, Equatable, Sendable {
         case selection
         case includeFuture = "include_future"
         case showTools = "show_tools"
+        case openAt = "open_at"
         case expiresInDays = "expires_in_days"
     }
 }
@@ -373,6 +415,7 @@ nonisolated struct AgentShareUpdatePolicy: Encodable, Equatable, Sendable {
     var removeMessageIDs: [String]?
     var includeFuture: Bool?
     var showTools: Bool?
+    var openAt: AgentShareOpenAt?
     var expiresAt: String?
 
     enum CodingKeys: String, CodingKey {
@@ -384,15 +427,28 @@ nonisolated struct AgentShareUpdatePolicy: Encodable, Equatable, Sendable {
         case removeMessageIDs = "remove_message_ids"
         case includeFuture = "include_future"
         case showTools = "show_tools"
+        case openAt = "open_at"
         case expiresAt = "expires_at"
     }
 }
 
 nonisolated struct AgentShareAcknowledgement: Codable, Equatable, Sendable {
-    var sensitiveContent: Bool = true
-    var policyVersion: Int
-    var previewID: String
+    var sensitiveContent: Bool?
+    var policyVersion: Int?
+    var previewID: String?
     var insecureTransport: Bool?
+
+    init(
+        sensitiveContent: Bool? = nil,
+        policyVersion: Int? = nil,
+        previewID: String? = nil,
+        insecureTransport: Bool? = nil
+    ) {
+        self.sensitiveContent = sensitiveContent
+        self.policyVersion = policyVersion
+        self.previewID = previewID
+        self.insecureTransport = insecureTransport
+    }
 
     enum CodingKeys: String, CodingKey {
         case sensitiveContent = "sensitive_content"
@@ -474,7 +530,7 @@ nonisolated struct AgentSharePreview: Codable, Equatable, Sendable {
     }
 }
 
-/// Never emit the one-time bearer link or token in `description` / `debugDescription`.
+/// Never emit the bearer link or token in `description` / `debugDescription`.
 nonisolated struct AgentShareCreateResponse: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     var share: AgentShareMetadata
     var publicURL: String
@@ -486,6 +542,23 @@ nonisolated struct AgentShareCreateResponse: Codable, Equatable, Sendable, Custo
 
     var description: String { "AgentShareCreateResponse(redacted)" }
     var debugDescription: String { "AgentShareCreateResponse(redacted)" }
+}
+
+/// Returned by `POST .../{share_id}/link` when issuing a recoverable copyable link for a legacy hash-only share.
+/// Never emits the bearer link or token in `description` / `debugDescription`.
+nonisolated struct AgentShareIssueLinkResponse: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    var share: AgentShareMetadata
+    var publicURL: String
+    var preservedPrevious: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case share
+        case publicURL = "public_url"
+        case preservedPrevious = "preserved_previous"
+    }
+
+    var description: String { "AgentShareIssueLinkResponse(redacted)" }
+    var debugDescription: String { "AgentShareIssueLinkResponse(redacted)" }
 }
 
 nonisolated struct AgentShareListResponse: Codable, Equatable, Sendable {
@@ -505,11 +578,38 @@ nonisolated struct AgentShareDetailResponse: Codable, Equatable, Sendable {
     var share: AgentShareMetadata
     var canWiden: Bool
     var reason: String?
+    var requiresInsecureTransportAck: Bool
+    var transportWarning: String?
 
     enum CodingKeys: String, CodingKey {
         case share
         case canWiden = "can_widen"
         case reason
+        case requiresInsecureTransportAck = "requires_insecure_transport_ack"
+        case transportWarning = "transport_warning"
+    }
+
+    init(
+        share: AgentShareMetadata,
+        canWiden: Bool,
+        reason: String? = nil,
+        requiresInsecureTransportAck: Bool = false,
+        transportWarning: String? = nil
+    ) {
+        self.share = share
+        self.canWiden = canWiden
+        self.reason = reason
+        self.requiresInsecureTransportAck = requiresInsecureTransportAck
+        self.transportWarning = transportWarning
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        share = try c.decode(AgentShareMetadata.self, forKey: .share)
+        canWiden = try c.decode(Bool.self, forKey: .canWiden)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        requiresInsecureTransportAck = try c.decodeIfPresent(Bool.self, forKey: .requiresInsecureTransportAck) ?? false
+        transportWarning = try c.decodeIfPresent(String.self, forKey: .transportWarning)
     }
 }
 
@@ -628,5 +728,29 @@ nonisolated enum AgentShareDates {
     static func displayTime(_ iso: String) -> String {
         guard let date = parseISO(iso) else { return "—" }
         return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    static func displayTimeRange(first: String?, last: String?) -> String? {
+        let firstDate = first.flatMap(parseISO)
+        let lastDate = last.flatMap(parseISO)
+        guard firstDate != nil || lastDate != nil else { return nil }
+        guard let startDate = firstDate, let endDate = lastDate else {
+            let single = (firstDate ?? lastDate)!
+            return single.formatted(date: .abbreviated, time: .shortened)
+        }
+        if Calendar.current.isDate(startDate, inSameDayAs: endDate) {
+            let start = startDate.formatted(date: .abbreviated, time: .shortened)
+            let end = endDate.formatted(date: .omitted, time: .shortened)
+            if start.isEmpty || end.isEmpty || start.hasSuffix(end) {
+                return start.isEmpty ? end : start
+            }
+            return String(localized: "\(start) – \(end) [Agent Sharing]")
+        }
+        let start = startDate.formatted(date: .abbreviated, time: .omitted)
+        let end = endDate.formatted(date: .abbreviated, time: .omitted)
+        if start.isEmpty || end.isEmpty || start == end {
+            return start.isEmpty ? end : start
+        }
+        return String(localized: "\(start) – \(end) [Agent Sharing]")
     }
 }
