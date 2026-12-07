@@ -612,7 +612,8 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 			if proto.IsExternalLauncher(launcher) {
 				return nil, externalAdapterError(startCtx, err)
 			}
-			return nil, err
+			// As a direct start said it, with why the runner could not start the child (noderunner Launch).
+			return nil, fmt.Errorf("start %s: %w", launcher, err)
 		}
 		stdin, stdout, stderr = runner, runner.stdout, runner.stderr
 		cmd.Process, _ = os.FindProcess(runner.childPID)

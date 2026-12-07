@@ -80,6 +80,13 @@ type host struct {
 
 func (h *host) requestStop() { h.stopOnce.Do(func() { close(h.stop) }) }
 
+// childStartError is Run's failure to start the child itself, as opposed to its own set-up (the launch handshake
+// tells the two apart, runnerproto.LaunchFailureCode). Its text is the start's own.
+type childStartError struct{ err error }
+
+func (e *childStartError) Error() string { return e.err.Error() }
+func (e *childStartError) Unwrap() error { return e.err }
+
 // stopChild stops the child. The CLI a shell runs is not necessarily in the shell's group: with job control, an
 // interactive zsh or bash starts it in a group of its own. A stop that signalled the shell's group alone and left stdin
 // open let that CLI run on, holding the output pipes the runner reads to EOF before it waits for the child: the runner
@@ -177,7 +184,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	defer stderr.Close()
 	if err = h.child.Start(); err != nil {
-		return err
+		return &childStartError{err: err}
 	}
 	h.meta.ChildPID = h.child.Process.Pid
 	h.meta.ChildStartTime = osproc.Identify(h.child.Process.Pid).Start
