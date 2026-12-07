@@ -534,4 +534,193 @@ struct HubUpdateTests {
         await cancelled.load()
         #expect(!cancelled.loaded && cancelled.error == nil)
     }
+
+    @Test func sourcePickerOptionsRespectDevelopmentAvailabilityAndOlderHubs() throws {
+        let configured = try status(#"""
+        {"version":"v1","channel":"release","source":"release","can_update":true,"state":"idle",
+         "development":{"configured":true,"branch":"main"}}
+        """#)
+        #expect(HubUpdatePresentation.showsSourcePicker(configured))
+        #expect(HubUpdatePresentation.sourceOptions(for: configured) == [
+            .init(source: .release, title: String(localized: "Release"), isSelected: true, isEnabled: true),
+            .init(source: .beta, title: String(localized: "Beta (prereleases)"), isSelected: false, isEnabled: true),
+            .init(source: .webDev, title: String(localized: "Web development"), isSelected: false, isEnabled: true),
+        ])
+        #expect(HubUpdatePresentation.developmentUnavailableReason(configured) == nil)
+
+        let unconfigured = try status(#"""
+        {"version":"web-dev-1","channel":"release","source":"web-dev","can_update":false,"state":"idle",
+         "development":{"configured":false,"branch":"main","why":"Backup settings are required"}}
+        """#)
+        #expect(HubUpdatePresentation.showsSourcePicker(unconfigured))
+        #expect(HubUpdatePresentation.sourceOptions(for: unconfigured) == [
+            .init(source: .release, title: String(localized: "Release"), isSelected: false, isEnabled: true),
+            .init(source: .beta, title: String(localized: "Beta (prereleases)"), isSelected: false, isEnabled: true),
+            .init(source: .webDev, title: String(localized: "Web development"), isSelected: true, isEnabled: false),
+        ])
+        #expect(HubUpdatePresentation.developmentUnavailableReason(unconfigured) == "Backup settings are required")
+
+        var fallbackWhy = unconfigured
+        fallbackWhy.development?.why = "   "
+        #expect(HubUpdatePresentation.developmentUnavailableReason(fallbackWhy)
+            == String(localized: "Web development updates need a Linux or macOS hub that starts the built-in assistant."))
+
+        let olderHub = try status(#"{"version":"0.6.2","channel":"release","source":"beta","can_update":true,"state":"idle"}"#)
+        #expect(HubUpdatePresentation.showsSourcePicker(olderHub))
+        #expect(HubUpdatePresentation.sourceOptions(for: olderHub) == [
+            .init(source: .release, title: String(localized: "Release"), isSelected: false, isEnabled: true),
+            .init(source: .beta, title: String(localized: "Beta (prereleases)"), isSelected: true, isEnabled: true),
+        ])
+        #expect(HubUpdatePresentation.developmentUnavailableReason(olderHub) == nil)
+
+        let legacy = try status(Self.available)
+        #expect(!HubUpdatePresentation.showsSourcePicker(legacy))
+        let docker = try status(Self.docker)
+        #expect(!HubUpdatePresentation.showsSourcePicker(docker))
+    }
+
+    @Test func sourceSwitchingAndActionDisablementAndFooters() throws {
+        var idle = try status(#"{"version":"v1","channel":"release","source":"release","can_update":true,"state":"idle"}"#)
+        #expect(!HubUpdatePresentation.isSourceSwitchDisabled(idle, savingSource: false))
+        #expect(HubUpdatePresentation.isSourceSwitchDisabled(idle, savingSource: true))
+        #expect(!HubUpdatePresentation.isCheckDisabled(idle, checking: false, savingSource: false))
+        #expect(HubUpdatePresentation.isCheckDisabled(idle, checking: true, savingSource: false))
+        #expect(HubUpdatePresentation.isCheckDisabled(idle, checking: false, savingSource: true))
+        #expect(!HubUpdatePresentation.isUpdateDisabled(idle, savingSource: false))
+        #expect(HubUpdatePresentation.isUpdateDisabled(idle, savingSource: true))
+
+        let building = try status(Self.webDevBuilding)
+        #expect(HubUpdatePresentation.isSourceSwitchDisabled(building, savingSource: false))
+        #expect(HubUpdatePresentation.isCheckDisabled(building, checking: false, savingSource: false))
+        #expect(HubUpdatePresentation.isUpdateDisabled(building, savingSource: false))
+
+        let releaseFooter = HubUpdatePresentation.autoSectionFooter(idle)
+        idle.source = "beta"
+        let betaFooter = HubUpdatePresentation.autoSectionFooter(idle)
+        idle.source = "web-dev"
+        let webDevFooter = HubUpdatePresentation.autoSectionFooter(idle)
+        idle.source = nil
+        let legacyFooter = HubUpdatePresentation.autoSectionFooter(idle)
+        #expect(Set([releaseFooter, betaFooter, webDevFooter, legacyFooter]).count == 4)
+    }
+
+    @Test func webDevMetadataAndLatestSubtitleStayCleanForStandardReleases() throws {
+        let now = try #require(JSON.parseDate("2026-12-07T10:00:20Z"))
+        let standardRelease = try status(#"""
+        {"version":"v1-202611021500","channel":"release","source":"release","can_update":true,"state":"available",
+         "development":{"configured":true,"branch":"main"},
+         "latest":{"version":"v2-202611021700","build":2,"newer":true,"bad":false}}
+        """#)
+        #expect(HubUpdatePresentation.versionMetadata(for: standardRelease, now: now) == nil)
+        #expect(HubUpdatePresentation.latestSubtitle(for: try #require(standardRelease.latest), now: now) == nil)
+
+        let webDev = try status(#"""
+        {"version":"web-dev-202612061000","channel":"release","source":"web-dev","can_update":true,"state":"available",
+         "development":{"configured":true,"branch":"main","current_commit":"abcdef0123456789","current_updated_at":"2026-12-07T10:00:00Z"},
+         "latest":{"version":"web-dev-202612071000","build":202612071000,"newer":true,"bad":false,
+                   "branch":"main","commit":"fedcba9876543210","updated_at":"2026-12-07T10:00:00Z"}}
+        """#)
+        let meta = try #require(HubUpdatePresentation.versionMetadata(for: webDev, now: now))
+        #expect(meta.branch == "main")
+        #expect(meta.commit == "abcdef012345")
+        #expect(meta.updatedText == String(localized: "Just now"))
+
+        let latest = try #require(webDev.latest)
+        let subtitle = try #require(HubUpdatePresentation.latestSubtitle(for: latest, now: now))
+        #expect(subtitle == "main · fedcba987654 · \(String(localized: "Just now"))")
+    }
+
+    @Test func structuredDevelopmentProgressFormatsDeterminateIndeterminateAndTelemetry() throws {
+        let backingUp = try status(#"""
+        {
+          "version":"web-dev-1","channel":"release","source":"web-dev","state":"backing_up","can_update":true,
+          "can_cancel":true,"cancelling":false,
+          "development_progress":{"phase":"backing_up","step":"archive_files","step_index":4,"step_total":7,
+                                  "elapsed_seconds":12,"item_label":"files","item_done":2,"item_total":5,
+                                  "bytes_done":0,"bytes_total":9000000000,"bytes_per_second":3000000000,"percent":45}
+        }
+        """#)
+        let summary = try #require(HubUpdatePresentation.progressSummary(for: backingUp, cancelling: false))
+        #expect(summary.phaseTitle == String(localized: "Backing up…"))
+        #expect(summary.stepTitle == String(localized: "Archive history files"))
+        #expect(summary.stepCounter == "4/7")
+        #expect(summary.fraction == 0.45)
+        #expect(summary.percentText == "45%")
+        let detail = try #require(summary.detailLine)
+        #expect(detail.contains("files"))
+        #expect(detail.contains("0 B / 8.38 GB"))
+        #expect(detail.contains("2.79 GB/s"))
+        #expect(detail.contains(String(localized: "Files \(2)/\(5)")))
+        #expect(summary.elapsedText == String(localized: "Elapsed \(String(localized: "\(12) s"))"))
+
+        let cancellingBackup = try #require(HubUpdatePresentation.progressSummary(for: backingUp, cancelling: true))
+        #expect(cancellingBackup.phaseTitle == String(localized: "Will stop after backup finishes…"))
+
+        let preflight = try status(#"""
+        {"version":"web-dev-1","channel":"release","source":"web-dev","state":"backing_up","can_update":true,
+         "development_progress":{"phase":"backing_up","step":"preflight","step_index":1,"step_total":1,"elapsed_seconds":2}}
+        """#)
+        let cancellingPreflight = try #require(HubUpdatePresentation.progressSummary(for: preflight, cancelling: true))
+        #expect(cancellingPreflight.phaseTitle == String(localized: "Cancelling…"))
+        #expect(cancellingPreflight.fraction == nil && cancellingPreflight.percentText == nil)
+
+        var sparse = try status(#"""
+        {"version":"web-dev-1","channel":"release","source":"web-dev","state":"building","can_update":true,
+         "development_progress":{"phase":"building","step":"database_dump","step_index":2,"step_total":6,"elapsed_seconds":125,
+                                 "item_done":1,"item_total":3,"bytes_done":1048576,"percent":150}}
+        """#)
+        let clamped = try #require(HubUpdatePresentation.progressSummary(for: sparse))
+        #expect(clamped.fraction == 1.0 && clamped.percentText == "100%")
+        #expect(clamped.detailLine == "1.00 MB · \(String(localized: "Databases \(1)/\(3)"))")
+        #expect(clamped.elapsedText == String(localized: "Elapsed \(String(localized: "\(2)m \(5)s"))"))
+
+        sparse.developmentProgress?.percent = -10
+        sparse.developmentProgress?.step = "custom_hook_step"
+        sparse.developmentProgress?.bytesDone = nil
+        sparse.developmentProgress?.elapsedSeconds = 3665
+        let custom = try #require(HubUpdatePresentation.progressSummary(for: sparse))
+        #expect(custom.fraction == 0.0 && custom.percentText == "0%")
+        #expect(custom.stepTitle == "custom hook step")
+        #expect(custom.detailLine == String(localized: "Items \(1)/\(3)"))
+        #expect(custom.elapsedText == String(localized: "Elapsed \(String(localized: "\(1) hr \(1) min"))"))
+
+        sparse.state = "waiting_idle"
+        #expect(HubUpdatePresentation.progressSummary(for: sparse) == nil)
+        #expect(HubUpdatePresentation.stepTitle("") == String(localized: "Current step"))
+        #expect(HubUpdatePresentation.formatDuration(seconds: 120) == String(localized: "\(2) min [Chat View a38788]"))
+    }
+
+    @Test func cancelActionAndHistoryMetadataFormatting() throws {
+        let idle = try status(Self.webDevIdle)
+        #expect(HubUpdatePresentation.cancelAction(for: idle, cancelling: false) == nil)
+
+        let building = try status(Self.webDevBuilding)
+        #expect(HubUpdatePresentation.cancelAction(for: building, cancelling: false)
+            == .init(title: String(localized: "Cancel Update"), isDisabled: false))
+        #expect(HubUpdatePresentation.cancelAction(for: building, cancelling: true)
+            == .init(title: String(localized: "Cancelling…"), isDisabled: true))
+
+        var serverCancelling = building
+        serverCancelling.cancelling = true
+        #expect(HubUpdatePresentation.cancelAction(for: serverCancelling, cancelling: false)
+            == .init(title: String(localized: "Cancelling…"), isDisabled: true))
+
+        let webDevRecord = try JSON.decoder.decode(HubUpdateRecord.self, from: Data(Self.cancelledRecord.utf8))
+        #expect(HubUpdatePresentation.historySourceBadge(for: webDevRecord) == String(localized: "Web development"))
+        #expect(HubUpdatePresentation.historyCommit(for: webDevRecord) == "abcdef012345")
+
+        let duplicateCommit = try JSON.decoder.decode(
+            HubUpdateRecord.self,
+            from: Data(#"{"from_version":"v1","to_version":"web-dev-abcdef012345","to_build":2,"result":"updated","auto":false,"source":"beta","commit":"abcdef0123456789"}"#.utf8)
+        )
+        #expect(HubUpdatePresentation.historySourceBadge(for: duplicateCommit) == String(localized: "Beta (prereleases)"))
+        #expect(HubUpdatePresentation.historyCommit(for: duplicateCommit) == nil)
+
+        let releaseRecord = try JSON.decoder.decode(
+            HubUpdateRecord.self,
+            from: Data(#"{"from_version":"v1","to_version":"v2","to_build":2,"result":"updated","auto":true,"source":"release"}"#.utf8)
+        )
+        #expect(HubUpdatePresentation.historySourceBadge(for: releaseRecord) == nil)
+        #expect(HubUpdatePresentation.historyCommit(for: releaseRecord) == nil)
+    }
 }

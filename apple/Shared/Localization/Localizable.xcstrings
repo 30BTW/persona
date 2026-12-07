@@ -34309,6 +34309,29 @@
         }
       }
     },
+    "Archive history files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive history files"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "履歴ファイルをアーカイブ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档历史文件"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Archive Is Too Large to Preview": {
       "localizations": {
         "en": {
@@ -34353,6 +34376,29 @@
           }
         }
       }
+    },
+    "Archive programs and computer packages": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive programs and computer packages"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プログラムとコンピュータ用パッケージを保存"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档程序与电脑安装包"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Archive.zip": {
       "extractionState": "manual",
@@ -41648,6 +41694,52 @@
         }
       }
     },
+    "Build Updated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build Updated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルド日時"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "构建时间"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Build Web app and public sharing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build Web app and public sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web と公開共有をビルド"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "构建网页与公开分享"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Building…": {
       "localizations": {
         "en": {
@@ -42664,6 +42756,75 @@
       },
       "extractionState": "manual"
     },
+    "Cancel Update": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップデートをキャンセル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消更新"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Cancelling…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelling…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在取消…"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Check backup settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check backup settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップ設定を確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查备份设置"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "CI": {
       "extractionState": "manual",
       "localizations": {
@@ -42774,6 +42935,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认分支和你自己开着的 PR 的 CI 失败算「需要你」，其他分支的算「知悉即可」。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Compile programs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compile programs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プログラムをコンパイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编译程序"
           }
         }
       },
@@ -73679,6 +73863,29 @@
         }
       }
     },
+    "Databases %lld/%lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Databases %1$lld/%2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "データベース %1$lld/%2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数据库 %1$lld/%2$lld"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Did not start [Digest]": {
       "comment": "How a task that did not start ended, on a Today card or briefing row",
       "localizations": {
@@ -84737,6 +84944,29 @@
         }
       }
     },
+    "Dump databases": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dump databases"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "データベースをダンプ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出数据库"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Duplicate": {
       "extractionState": "manual",
       "localizations": {
@@ -86586,6 +86816,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "不管哪一种，现在主对话都还要在你的一台电脑上运行：只粘贴 API Key、不接电脑，还开始不了。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Elapsed %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elapsed %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "経過 %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用时 %1$@"
           }
         }
       },
@@ -92359,6 +92612,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个版本的 node 多报的项"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Fetch commit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetch commit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コミットを取得"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "获取提交"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Files %lld/%lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files %1$lld/%2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル %1$lld/%2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件 %1$lld/%2$lld"
           }
         }
       },
@@ -109657,6 +109956,29 @@
       },
       "extractionState": "manual"
     },
+    "Install Web dependencies": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Web dependencies"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web の依存関係をインストール"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Web 依赖"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Install “%@”": {
       "localizations": {
         "en": {
@@ -112733,6 +113055,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "第 %1$lld 条：%2$@，随下一轮消息送达"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Items %lld/%lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items %1$lld/%2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "項目 %1$lld/%2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "条目 %1$lld/%2$lld"
           }
         }
       },
@@ -162880,6 +163225,52 @@
         }
       }
     },
+    "Package runtime assets": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Package runtime assets"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ランタイムをパッケージ化"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打包运行时资源"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Pause writers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause writers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き込みを一時停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停写入"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "PDF document": {
       "localizations": {
         "en": {
@@ -177125,6 +177516,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "提醒 · %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Resume writers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume writers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き込みを再開"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复写入"
           }
         }
       },
@@ -210769,6 +211183,29 @@
           }
         }
       }
+    },
+    "Stage programs and computer packages": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage programs and computer packages"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブとノードのプログラムを準備"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "准备程序与电脑安装包"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Stage: %@ (step %lld of %lld)": {
       "localizations": {
@@ -251844,6 +252281,75 @@
       },
       "extractionState": "manual"
     },
+    "Tracks Web development builds from the configured branch. Auto-update checks hourly, backs up before installing, and turns off if you switch sources. An update in progress must finish before switching sources.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracks Web development builds from the configured branch. Auto-update checks hourly, backs up before installing, and turns off if you switch sources. An update in progress must finish before switching sources."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定されたブランチの Web開発版ビルドを追跡します。自動アップデートは毎時確認してインストール前にバックアップを作成し、更新元を切り替えるとオフになります。進行中のアップデートが完了するまで更新元は切り替えられません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟踪已配置分支上的 Web 开发版构建。开启自动更新后会每小时检查并在安装前备份，切换来源时会自动关闭。正在进行的更新完成后才能切换来源。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Tracks prereleases from the beta channel. Choose Release to return to stable updates. An update in progress must finish before switching sources.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracks prereleases from the beta channel. Choose Release to return to stable updates. An update in progress must finish before switching sources."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beta チャンネルのプレリリースを追跡します。安定版に戻すには「リリース版」を選択してください。進行中のアップデートが完了するまで更新元は切り替えられません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟踪 Beta 渠道的预发布版本。选择「发布版」即可切回稳定更新。正在进行的更新完成后才能切换来源。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Tracks stable releases. When auto-update is on, new versions install once the assistant and all agents are idle. An update in progress must finish before switching sources.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracks stable releases. When auto-update is on, new versions install once the assistant and all agents are idle. An update in progress must finish before switching sources."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安定リリースを追跡します。自動アップデートがオンのとき、新しいバージョンはアシスタントとすべてのエージェントがアイドルになるとインストールされます。進行中のアップデートが完了するまで更新元は切り替えられません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟踪稳定发布版。开启自动更新后，有新版本会在助手和所有 Agent 空闲时自动安装。正在进行的更新完成后才能切换来源。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Transcribe Meetings": {
       "extractionState": "manual",
       "localizations": {
@@ -259359,6 +259865,29 @@
         }
       }
     },
+    "Update Source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Source"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新来源"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Update This Computer to Preview": {
       "localizations": {
         "en": {
@@ -262857,6 +263386,52 @@
           }
         }
       }
+    },
+    "Verify package checksums": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify package checksums"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パッケージのチェックサムを検証"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "校验软件包"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Verify snapshot": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify snapshot"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スナップショットを検証"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "校验快照"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "VNC": {
       "shouldTranslate": true,
@@ -268002,6 +268577,29 @@
         }
       }
     },
+    "Web development updates need a Linux or macOS hub that starts the built-in assistant.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web development updates need a Linux or macOS hub that starts the built-in assistant."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web開発版の更新には、内蔵アシスタントを起動する Linux または macOS のハブが必要です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web 开发版更新需要运行内置助手的 Linux 或 macOS 服务端。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Web Pages": {
       "localizations": {
         "en": {
@@ -272542,6 +273140,29 @@
           }
         }
       }
+    },
+    "Will stop after backup finishes…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will stop after backup finishes…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップが完了したら停止します…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将在备份完成后停止…"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Window Size": {
       "localizations": {
