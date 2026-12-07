@@ -16,6 +16,7 @@ and nothing else (`server/internal/assistant/ownerwords`, wired in `server/inter
 | --- | --- | --- | --- |
 | A user line of a Persona conversation | when the chat search index reads it (`searchRead`, within seconds of the line for a working conversation), right after the index stores the page and under the same write fence | `chatsearch.IndexText`: not another session's (`From`), not a message Persona wrote for the model (`prompts.ParseInjected`), not one it delivered for someone else (`prompts.ItemSource`, `prompts.DeliveredSource`; #22046, #22100); then `source.NotOwnerWords` (`ownerwords/source`), which the weekly review's `OwnerWords` and `owner_messages` use too: no command, nothing injected; and nothing from a conversation an extension opened (`source.ExtensionOpened`: origin `extension` or `lark_agent`, or any `opened_by`, read from the origins book, `db.ConversationOrigins`, once a page has a line to keep, #24949), whose user lines are the extension's prompt and relays, not the owner's | `persona`, `owner_app` |
 | A message the owner's app sent an Agent | when the hub reports it (`session.user_spoke`), before it is delivered | `noteOwnerAgentInput` with `source.OwnerInput` (#22076): the app's own message route from one of the owner's paired devices (`OwnerInputApp`), no command, nothing carrying someone else's provenance | `persona`, `owner_app` |
+| A line typed into an Agent's session at a computer | when the computer's node reports it (`agents.owner_lines`, #22405: the node reads each user line its Agents' transcripts gain, with the marks it carries and the session whose tool call carried its words before it), once the manager asked that node for them on its connection (`ownerwords.Words.NodeConfigureCall`: a partial `node.configure` naming `owner_lines_v1`, only to a node that announced `nodeproto.OwnerLines`) | `source.ReportedLine`, owner_messages' rule for an Agent's line: no mark of another sender, a typed turn, none of the manager's own templates, not the send route (an app send is kept by the row above), no session's earlier tool call, and every transcript searched; only that is `owner_typed`, kept with the evidence rule `node_report` (`ownerwords.Words.NodeLines`, #25219) | `terminal`, `owner_typed` |
 
 Lines left out:
 
@@ -23,8 +24,8 @@ Lines left out:
   review's opening, Persona's own messages to the model, and sends through the Agent-message route (`personad agent
   send`), which cannot prove who wrote them (#22055);
 - the health space: the search index never reads it, and an app send to a health-space session is skipped;
-- Agent sessions' own transcripts: lines typed at a computer are step 3, reported by the node (`terminal`,
-  `owner_typed`);
+- Agent sessions' lines that are not the owner's typing: an Agent's, a relay, the system's, the send route's, and one
+  whose sender the node could not look for everywhere (`unverified`);
 - a conversation line without a time, and one older than the retention (the index reads a new conversation's whole
   history).
 
