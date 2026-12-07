@@ -783,7 +783,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
             // the open entry is the selected segment of the site's segmented control (the raised surface and its
             // hairline, #24551); what waits on you stands out by its mark and its count, on the same field as the rest
             className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" || key === "summary" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover",
-              fresh && !open && "shadow-[inset_0_0_0_1.5px_var(--hue-purple)]")}
+              fresh && !open && "shadow-ring-new")}
           >
             {/* In progress is the sidebar's Working mark (shape and color), so the same state reads the same in both */}
             {key === "running" && !quiet ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}

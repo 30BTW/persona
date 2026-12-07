@@ -198,6 +198,9 @@
   --switch-on: #34c759;
   --switch-off: #78788033;
   --shadow-knob: 0 2px 4px #00000026, 0 1px 1px #0000000f;
+  /* A ring inside an entry that is new and waits for the owner's look (the task tray's Summary, #24076): the AI's purple,
+     which turns with the theme, so one value serves light and dark. */
+  --shadow-ring-new: inset 0 0 0 1.5px var(--hue-purple);
 }
 
 [data-terminal-scheme="dark"], .dark {
@@ -346,6 +349,7 @@
   --shadow-overlay: var(--shadow-overlay);
   --shadow-nav-preview: var(--shadow-nav-preview);
   --shadow-inset-field: var(--shadow-inset-field);
+  --shadow-ring-new: var(--shadow-ring-new);
 
   --radius-chip: 6px;
   --radius-control: 8px;
