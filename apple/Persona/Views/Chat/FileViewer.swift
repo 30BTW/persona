@@ -92,6 +92,11 @@ nonisolated enum FilePaths {
         return PathRefs.unique(kept, limit: limit)
     }
 
+    /// A picture (`ViewedImages.pictureExtensions`): a thumbnail under an answer rather than a chip (`ReplyFileRows`, #25541).
+    static func isPicture(_ path: String) -> Bool {
+        ViewedImages.pictureExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
     /// A picture, a video or a sound: keeps its chip under the message even when its words link it (#1706).
     static func isMedia(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent

@@ -350,6 +350,9 @@ struct LinkBadge: View {
     var text: String
     var detail: String? = nil
     var dimmed = false
+    /// A chip that folds what follows it (`ReplyFileRows`' "N Files"): the shared fold's chevron at its end
+    /// (`DisclosureChevron`, 3.10.1), turned down while open. Nil for a chip that only opens.
+    var disclosure: Bool? = nil
 
     var body: some View {
         HStack(spacing: Theme.Space.xs) {
@@ -358,6 +361,7 @@ struct LinkBadge: View {
             if let detail, !detail.isEmpty {
                 Text(detail).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
             }
+            if let disclosure { DisclosureChevron(open: disclosure).font(Theme.Font.label) }
         }
         .padding(.horizontal, Theme.Space.s)
         .padding(.vertical, Theme.Space.sm)

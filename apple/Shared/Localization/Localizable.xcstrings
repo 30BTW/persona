@@ -7760,6 +7760,42 @@
       },
       "extractionState": "manual"
     },
+    "%lld Files [Reply Files]": {
+      "comment": "A chip under an answer that opens the files it names other than its pictures (#25541); always two or more.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld File"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Files"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld個のファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个文件"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "%lld Forwarded Messages": {
       "localizations": {
         "en": {

@@ -236,11 +236,14 @@ struct ViewedImagesRow: View, Equatable {
 
 /// One image the turn looked at, filling a rounded tile `height` tall (as wide as its shape allows): its bytes from the
 /// hub (scaled down, cached by `ChatImageLoader`), or the file's thumbnail (`FileThumbnails`) when only its path is
-/// known. `badge`: a small mark for a screenshot or a web page.
+/// known. `badge`: a small mark for a screenshot or a web page. `square`: a square tile whatever its shape (a reply's
+/// pictures, `ReplyFileRows`), and `missing` is told when a file's thumbnail does not come.
 struct ViewedImageThumb: View {
     var image: ViewedImage
     var height: CGFloat
     var badge = false
+    var square = false
+    var missing: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.fileScope) private var scope
     @Environment(\.displayScale) private var displayScale
@@ -269,7 +272,7 @@ struct ViewedImageThumb: View {
                 ThemedIcon(symbol).font(Theme.Font.secondary).foregroundStyle(.tertiary)
             }
         }
-        .scaledFrame(width: tileWidth(aspect, height: height), height: height)
+        .scaledFrame(width: square ? height : tileWidth(aspect, height: height), height: height)
         .clipShape(shape)
         .overlay(shape.stroke(Theme.cardStroke, lineWidth: Theme.Size.hairline))
         .overlay(alignment: .bottomLeading) {
@@ -289,6 +292,7 @@ struct ViewedImageThumb: View {
             let loaded = await load()
             picture = loaded
             if let p = image.payload, !Task.isCancelled { retries.loaded(p, ok: loaded != nil) }
+            if loaded == nil, image.payload == nil, !Task.isCancelled { missing?() }
         }
     }
 

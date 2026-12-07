@@ -1118,9 +1118,9 @@ struct AssistantText: View, Equatable {
                 // A boxed answer is lifted in its own box, a bare one on a card.
                 .messageLongPress(id: item.id, card: !boxed) { answer(d) }
             if let openFile {
-                // Documents as cards with their first page (#1543), the rest as chips.
-                FileChips(paths: d.chips, open: openFile.open)
-                DocumentCards(paths: d.files.filter(DocumentCards.isDocument), open: openFile.open)
+                // Pictures as thumbnails, documents as cards with their first page (#1543), the rest as chips; the files
+                // other than pictures folded past one (#25541).
+                ReplyFileRows(chips: d.chips, documents: d.files.filter(DocumentCards.isDocument), open: openFile.open)
             }
             PortChips(text: item.text ?? "")
         }
