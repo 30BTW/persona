@@ -1356,6 +1356,12 @@ The prior defaults could compact the main chat during an ordinary pause after th
 (#17260). Turning off `assistant.agy_idle_auto_compact` stops both groups. The node records which chats it runs as
 assistant conversations so that a restart preserves their policy even when they run from a project directory.
 
+Proactive sweeps also enforce a maximum idle age of 24 hours (or `idle_minutes + 1h` when `idle_minutes` is near the
+1440-minute maximum) and skip rows with a missing or future `updated_at`. Lowering a token threshold or restarting the
+node therefore does not wake multi-day-old finished sessions or refresh their timestamps into the top of the runtime's
+bounded recent session list. Explicitly resuming a dormant session with a new message still runs the pre-input
+compaction check.
+
 For every Assistant conversation (the main conversation and direction leads since #18825, any other since #24940;
 task Agents keep their own thresholds), the proactive sweep can also send a silent
 `/compact` at `assistant.main_compact_window` (400,000 tokens by default), after one minute of continuous observed
