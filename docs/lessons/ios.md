@@ -3525,3 +3525,55 @@ room. Two ways to give that room both failed, and the test that was meant to cat
 - The UI test held `app.textViews.firstMatch` for the composer, which matched nothing, so its "the bar clears the
   composer" check never ran while the bar stood over it. Hold a control by its own id (`shell-composer-field`), and
   assert the geometry (`XCTAssertGreaterThanOrEqual(bar.frame.minY, input.frame.maxY - 1)`), not just that both exist.
+
+## The Swift token ratchet is not covered by the Apple guards (2026-12-07, #25087)
+
+`PersonaTests/TokenRatchetTests.literalDesignValuesOnlyGoDown` counts literal design values per file
+(padding, `HStack(spacing:)`, corner radii, hex colors, raw animations, font-level weights, fixed frames,
+`Image(systemName:)`) against `apple/PersonaTests/TokenBaseline.json`, and lets a count only fall. It is a
+**Swift** test, so none of the `scripts/test/test_apple*.py` guards run before a merge cover it: #25003
+added two literal `HStack` spacings to a file whose baseline had none, every python guard passed, and main
+stayed red until another lane noticed.
+
+- Run it before merging any Swift change. The whole `PersonaTests` bundle costs a heavy-lock ticket, so for
+  a pre-merge check replicate the test instead: its regexes are `TokenRatchetTests.metrics` and its counts
+  are `TokenBaseline.json` beside it — run each regex over the files the branch changed under
+  `apple/{Persona,Modules,PersonaWatch,Shared}` and compare with the baseline.
+- Land **exactly** on the baseline. A count above it fails with "use Theme tokens"; a count *below* it fails
+  too and asks for `TokenBaseline.json` to be deleted, regenerated and committed in the same PR, so a
+  cleanup that happens to remove one more literal than planned turns into extra work.
+- A token usually already holds the value: `Theme.Space.xxs` is 2 and `Theme.Space.flush` is 0, so the fix
+  is the same layout written in the file's own vocabulary, not a redesign.
+
+## Resting-frame screenshots miss every fault that lives in a transition (2026-12-07, #24480)
+
+The iPhone's Tab Bar layout (#24480) was reviewed and approved from screenshots of screens at rest, light
+and dark, on every page. Three reports came back from the first beta on a real phone, and all three were
+invisible in such a shot:
+
+- The old Assistant | Agents switch was drawn over the new bottom bar — but only while the strip slid
+  (`ShellMovingBar` draws on `pager.moving || pager.lingering`), so a tester saw two navigations at once
+  for the length of every switch and a resting shot never had both.
+- A chat pushed over a place came up over a white band at the foot: the page's frame was `screen -
+  tabBarHeight` at a place's root and full height on a pushed page, and for the length of the push the
+  strip's own foot was uncovered. At rest, before and after, the page was exactly right.
+- The strip kept the switch's order (Assistant, Agents) while the bar read Agents, Assistant, Messages, so
+  tapping the leftmost place brought it in from the right. Both resting screens were correct; only the
+  direction between them was wrong.
+
+- **Shoot the frames between two resting screens.** `app.screenshot()` in a tight loop right after the tap
+  is enough (ten frames cover a 0.3 s spring); keep them with `TEST_RUNNER_PERSONA_SHOTS` and look at them.
+  A screenshot taken after `waitForExistence` is a resting frame by construction.
+- **Assert the direction as a number, not as a picture.** `probe.shell`'s `position` is the slot the strip
+  rests in, so "the leftmost place rests to the left of the one beside it" is one `XCTAssertLessThan` and it
+  fails on the mapping itself rather than on a pixel.
+- **A layout's order belongs in one place.** The strip is measured in slots and `ShellState.slot(for:)` is
+  the only thing that knows the bar's order differs from the switch's; everything that slides, drags, draws
+  or measures reads it, and `page` / `AppTab` / the routes never changed.
+- **A frame that gives a bar its room may not change while something moves.** Animated from `height -
+  tabBarHeight` to the full height as a chat was pushed, the page's content laid out for the height it was
+  heading to while the frame was still short, so the composer hung below the screen's foot behind a bare
+  band. Take the room and give it back in a `Transaction` with `disablesAnimations` (`ShellView.room`).
+  A bottom safe-area inset on the strip is the obvious alternative and does not work here: each page hangs
+  its own composer in a safe-area inset inside its own stack, which an inset applied outside that stack does
+  not reach — measured, the bar sat at 788…840 over a composer at 813…834.
