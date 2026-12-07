@@ -224,11 +224,7 @@ nonisolated enum MeetingGuardPush {
 
     /// The device's name on its row.
     nonisolated static func device(_ device: String) -> String {
-        switch device {
-        case "watch": String(localized: "Apple Watch [Meeting Device]")
-        case "computer": String(localized: "Computer [Meeting Device]")
-        default: String(localized: "Phone [Meeting Device]")
-        }
+        RecordingDeviceLabel.title(for: device)
     }
 
     #if DEBUG

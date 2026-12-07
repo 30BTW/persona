@@ -138,6 +138,12 @@ struct KnowledgeView: View {
                 let e = KBEntry(kind: String(ref[..<slash]), id: id, name: id, relevance: 0)
                 debugEntry = e
             }
+            #if os(iOS)
+            if let artifactMode = UserDefaults.standard.string(forKey: "showArtifactSample"), artifactMode.hasPrefix("readonly") {
+                let id = RecordingSamples.artifactReadOnlyMeeting.uuidString.lowercased()
+                debugEntry = KBEntry(kind: KBKind.recordings.rawValue, id: id, name: "Q3 Launch Readiness Review", relevance: 0)
+            }
+            #endif
         }
         #endif
     }
@@ -771,6 +777,19 @@ struct KnowledgeDetailView: View {
     @State private var detail: KBDetailResponse?
     /// A chat's Inbox items as the page draws them (#15356), worked out once per read.
     @State private var chatInbox: KBChatInbox.Page?
+    /// Precomputed read-only recording minutes and transcript sentences (`kind == "recordings"`, P4).
+    @State private var recordingSummary: RecordingMinutesCards.Summary?
+    @State private var recordingSentences: [RecordingSentence] = []
+    @State private var litSentence: Int?
+    #if os(iOS)
+    @State private var safariTarget: ArtifactSafariTarget?
+    @State private var viewingArtifact: RecordingArtifact?
+    @State private var viewingPhoto: MeetingPhotoItem?
+    @State private var litArtifact: Int?
+    @State private var artifactWatchOwner = UUID()
+    @State private var watchedRecording: UUID?
+    #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var error: String?
     @State private var allMatches = false
     @State private var allMoments = false
@@ -816,6 +835,12 @@ struct KnowledgeDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            listBody(proxy: proxy)
+        }
+    }
+
+    private func listBody(proxy: ScrollViewProxy) -> some View {
         List {
             if !Self.debugLower {
                 Section { header }
@@ -829,6 +854,9 @@ struct KnowledgeDetailView: View {
                 if d.kind == KBKind.recordings.rawValue, d.paused?.isModuleOff == true {
                     Section { RecordingPausedNote() }
                 }
+                if let recMeta = d.recordingMeta {
+                    KBRecordingMetaSection(meta: recMeta)
+                }
                 // A recording that stands for an imported meeting too (#8872): its notes in the app, opened in this one.
                 if let imported = d.importedMeeting {
                     Section {
@@ -837,6 +865,30 @@ struct KnowledgeDetailView: View {
                         }
                     }
                 }
+                #if os(iOS)
+                if d.kind == KBKind.recordings.rawValue, let recID = recordingUUID {
+                    if let recordingSummary {
+                        RecordingMinutesReadOnlySummary(
+                            recording: recID,
+                            entryTitle: shown.name,
+                            summary: recordingSummary,
+                            trimmed: d.recordingMeta?.isTrimmed == true,
+                            show: { jumpToSentence($0, proxy: proxy) },
+                            onJumpArtifact: { jumpToArtifact($0, proxy: proxy) },
+                            onOpenArtifactURL: openArtifactURL
+                        )
+                    }
+                    RecordingPhotosListSection(recording: recID, api: recordingMediaAPI) { viewingPhoto = $0 }
+                    RecordingArtifactsListSection(
+                        recording: recID,
+                        highlightedArtifact: litArtifact,
+                        trimmed: d.recordingMeta?.isTrimmed == true,
+                        api: recordingMediaAPI,
+                        onOpenURL: openArtifactURL
+                    ) { viewingArtifact = $0 }
+                    KBRecordingTranscriptSection(sentences: recordingSentences, lit: litSentence)
+                }
+                #endif
                 if !Self.debugLower, let agents = detail?.agents, !agents.isEmpty {
                     Section {
                         ForEach(agents) { s in
@@ -857,7 +909,7 @@ struct KnowledgeDetailView: View {
                     KBTopicPointsSections(detail: d) { p in
                         openPoint = KBOpenPoint(point: p, links: d.links ?? [], crumbs: [shown.name] + (p.path ?? []))
                     }
-                } else if let sum = d.summary, case let profile = Self.profile(sum, oneLine: shown.oneLine), !profile.isEmpty {
+                } else if !showsStructuredRecordingMinutes(d), let sum = d.summary, case let profile = Self.profile(sum, oneLine: shown.oneLine), !profile.isEmpty {
                     Section("Profile") {
                         Markdown(SingleTildeEscape.apply(Links.markdown(MathMarkdown.rewrite(profile)))).markdownTheme(.persona).readingContent().textSelection(.enabled)
                             .textLookupSurface("knowledge")
@@ -946,6 +998,21 @@ struct KnowledgeDetailView: View {
         }
         .task { await load() }
         .environment(\.knowledgeSettingsAPI, capturedAPI)
+        #if os(iOS)
+        .environment(\.recordingMediaAPI, recordingMediaAPI)
+        .sheet(item: $safariTarget) { target in ArtifactSafariSheet(url: target.url) }
+        .fullScreenCover(item: $viewingArtifact) { artifact in
+            if let recID = recordingUUID {
+                MeetingArtifactViewer(recording: recID, artifact: artifact, api: recordingMediaAPI)
+            }
+        }
+        .fullScreenCover(item: $viewingPhoto) { item in
+            if let recID = recordingUUID {
+                MeetingPhotoViewer(recording: recID, item: item, api: recordingMediaAPI)
+            }
+        }
+        .onDisappear { stopWatchingRecording() }
+        #endif
         .refreshable { await load() }
     }
 
@@ -1363,9 +1430,83 @@ struct KnowledgeDetailView: View {
         let name = Self.shown(entry, detail: response).name
         removedLinks = KBRemovedLink.rows(in: response.detail, name: name)
         chatInbox = KBChatInbox.Page(response)
+        if response.detail.kind == KBKind.recordings.rawValue {
+            let sentences = response.detail.recordingSentences
+            recordingSentences = sentences
+            recordingSummary = response.detail.minutes.map { RecordingMinutesCards.summary($0, sentences: sentences) }
+        } else {
+            recordingSentences = []
+            recordingSummary = nil
+        }
         detail = response
         error = nil
     }
+
+    private var recordingUUID: UUID? {
+        guard entry.kind == KBKind.recordings.rawValue else { return nil }
+        return UUID(uuidString: entry.id)
+    }
+
+    /// Full-credential hub API for recording artifact and photo routes on this recording detail (omits
+    /// `X-Persona-Manager` while preserving the recording detail's exact hub config and credentials).
+    private var recordingMediaAPI: APIClient? {
+        capturedAPI?.manager(nil)
+    }
+
+    private func showsStructuredRecordingMinutes(_ detail: KBDetail) -> Bool {
+        #if os(iOS)
+        return detail.kind == KBKind.recordings.rawValue && recordingUUID != nil && recordingSummary != nil
+        #else
+        return false
+        #endif
+    }
+
+    #if os(iOS)
+    private func startWatchingRecording() {
+        guard let recID = recordingUUID else { return }
+        let mediaAPI = recordingMediaAPI
+        if watchedRecording != recID {
+            stopWatchingRecording()
+            watchedRecording = recID
+        }
+        MeetingArtifacts.shared.watch(recID, by: artifactWatchOwner, api: mediaAPI)
+        Task { _ = await MeetingPhotos.shared.refresh(recID, api: mediaAPI) }
+    }
+
+    private func stopWatchingRecording() {
+        guard let recID = watchedRecording else { return }
+        watchedRecording = nil
+        MeetingArtifacts.shared.unwatch(recID, by: artifactWatchOwner)
+    }
+
+    private func openArtifactURL(_ url: URL) {
+        if let target = ArtifactSafariTarget(url: url) { safariTarget = target }
+    }
+
+    private func jumpToArtifact(_ n: Int, proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : Theme.Motion.layout) {
+            proxy.scrollTo(RecordingArtifactAnchor.id(n), anchor: .center)
+        }
+        litArtifact = n
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if litArtifact == n { withAnimation(Theme.Motion.standard) { litArtifact = nil } }
+        }
+    }
+
+    private func jumpToSentence(_ seconds: Double, proxy: ScrollViewProxy) {
+        guard let index = RecordingMinutes.sentenceIndex(at: seconds, in: recordingSentences) else { return }
+        let ids = RecordingDetailView.stableIDs(recordingSentences)
+        withAnimation(reduceMotion ? nil : Theme.Motion.layout) {
+            proxy.scrollTo(ids[index], anchor: .center)
+        }
+        litSentence = index
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if litSentence == index { withAnimation(Theme.Motion.standard) { litSentence = nil } }
+        }
+    }
+    #endif
 
     /// Whether this phone opens Inbox items: not while the hub's navigation hides the Inbox page, where a link to one
     /// goes back to the start (`returnToStartIfHidden`).
@@ -1386,7 +1527,16 @@ struct KnowledgeDetailView: View {
 
     private func load() async {
         if capturedAPI == nil { capturedAPI = inheritedAPI ?? model.api?.currentAssistantSettings() }
+        #if DEBUG && os(iOS)
+        if let sample = RecordingSamples.readOnlyDetailIfAsked(entry: entry) {
+            showDetail(sample)
+            return
+        }
+        #endif
         guard let api = capturedAPI, changingLink == nil else { return }
+        #if os(iOS)
+        startWatchingRecording()
+        #endif
         let revision = relationshipRevision
         do {
             let response = try await api.kbDetail(entry.kind, id: entry.id, query: query)

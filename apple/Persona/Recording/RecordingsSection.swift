@@ -923,6 +923,14 @@ struct RecordingsPage: View {
                     debugPage = .recording(RecordingSamples.untitledMeeting)
                 }
                 #if os(iOS)
+                if let artifactMode = defaults.string(forKey: "showArtifactSample"), !artifactMode.isEmpty, !artifactMode.hasPrefix("readonly") {
+                    Self.sampleOpened = true
+                    debugPage = artifactMode == "after"
+                        ? .after(RecordingSamples.artifactFullMeeting)
+                        : .recording(RecordingSamples.artifactFullMeeting)
+                }
+                #endif
+                #if os(iOS)
                 // `-openDayRecap YES` with `-showDaySample …`: the made-up past day's page, once it is in place.
                 if defaults.bool(forKey: "openDayRecap") {
                     Self.sampleOpened = true
@@ -1040,6 +1048,13 @@ struct RecordingDetailView: View {
     @State private var summary: RecordingMinutesCards.Summary?
     /// A time tapped in the Summary: shown, lit, once the transcript has taken the Summary's place.
     @State private var pendingJump: Double?
+    /// Safe `http`/`https` shared material link opened in `SFSafariViewController`.
+    @State private var safariTarget: ArtifactSafariTarget?
+    /// Shared material image or meeting photo open in the full-screen image viewer.
+    @State private var viewingArtifact: RecordingArtifact?
+    @State private var viewingPhoto: MeetingPhotoItem?
+    /// Shared material row highlighted briefly after jumping from an inline minutes citation.
+    @State private var litArtifact: Int?
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1064,6 +1079,14 @@ struct RecordingDetailView: View {
         }
         #if os(iOS)
         .onTabVisibility(appear: { watchMeeting() }, disappear: { unwatchMeeting() })
+        .tabActiveTask(id: id) {
+            async let artifacts = MeetingArtifacts.shared.refresh(id)
+            async let photos = MeetingPhotos.shared.refresh(id)
+            _ = await (artifacts, photos)
+        }
+        .sheet(item: $safariTarget) { target in ArtifactSafariSheet(url: target.url) }
+        .fullScreenCover(item: $viewingArtifact) { artifact in MeetingArtifactViewer(recording: id, artifact: artifact) }
+        .fullScreenCover(item: $viewingPhoto) { item in MeetingPhotoViewer(recording: id, item: item) }
         .onChange(of: library.entry(id)?.revision, initial: true) {
             let next = library.entry(id).map(MeetingTalk.hasText) ?? false
             if hasText != next { hasText = next }
@@ -1091,11 +1114,12 @@ struct RecordingDetailView: View {
             Section {
                 Text(entry.displayTitle).font(Theme.Font.heading)
                 if let meeting = entry.meeting { RecordingMeetingFacts(meeting: meeting) }
+                let sourceLabel = minutes.device == "lark" ? RecordingDeviceLabel.title(for: "lark") : entry.sourceTitle
                 HStack(spacing: Theme.Space.xs) {
                     if entry.isRolling {
-                        Text("\(entry.sourceTitle) · keeps \(Int(RecordingRolling.keepHours))h · \(retainedMinutes(entry)) min now ·")
+                        Text("\(sourceLabel) · keeps \(Int(RecordingRolling.keepHours))h · \(retainedMinutes(entry)) min now ·")
                     } else {
-                        Text("\(entry.sourceTitle) · \(RecordingFormat.clock(entry.duration)) ·")
+                        Text("\(sourceLabel) · \(RecordingFormat.clock(entry.duration)) ·")
                     }
                     RecordingStatusText(entry: entry)
                 }
@@ -1128,15 +1152,24 @@ struct RecordingDetailView: View {
                     minutesSwitch(entry, ready, pane)
                     if pane == .summary {
                         if let summary {
-                            RecordingMinutesSummary(entry: entry, model: minutes, synced: synced, summary: summary) { showInTranscript($0) }
+                            RecordingMinutesSummary(entry: entry, model: minutes, synced: synced, summary: summary,
+                                                    show: { showInTranscript($0) },
+                                                    onJumpArtifact: { jumpToArtifact($0, proxy: proxy) },
+                                                    onOpenArtifactURL: openArtifactURL)
                         }
                     } else {
                         transcriptSection(entry)
                     }
                 } else {
-                    RecordingMinutesSections(entry: entry, model: minutes, synced: synced) { jump(to: $0, in: entry, proxy: proxy) }
+                    RecordingMinutesSections(entry: entry, model: minutes, synced: synced,
+                                             jump: { jump(to: $0, in: entry, proxy: proxy) },
+                                             onJumpArtifact: { jumpToArtifact($0, proxy: proxy) },
+                                             onOpenArtifactURL: openArtifactURL)
                     transcriptSection(entry)
                 }
+                RecordingPhotosListSection(recording: id) { viewingPhoto = $0 }
+                RecordingArtifactsListSection(recording: id, highlightedArtifact: litArtifact, trimmed: minutes.trimmed,
+                                              onOpenURL: openArtifactURL) { viewingArtifact = $0 }
                 #else
                 RecordingMinutesSections(entry: entry, model: minutes, synced: synced) { jump(to: $0, in: entry, proxy: proxy) }
                 transcriptSection(entry)
@@ -1262,6 +1295,21 @@ struct RecordingDetailView: View {
     private func showInTranscript(_ seconds: Double) {
         pendingJump = seconds
         picked = .transcript
+    }
+
+    private func openArtifactURL(_ url: URL) {
+        if let target = ArtifactSafariTarget(url: url) { safariTarget = target }
+    }
+
+    private func jumpToArtifact(_ n: Int, proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : Theme.Motion.layout) {
+            proxy.scrollTo(RecordingArtifactAnchor.id(n), anchor: .center)
+        }
+        litArtifact = n
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if litArtifact == n { withAnimation(Theme.Motion.standard) { litArtifact = nil } }
+        }
     }
 
     /// The Summary's cards from the minutes and the transcript as they are now; read in an action, not in `body`.

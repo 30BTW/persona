@@ -4560,7 +4560,10 @@ final class AppModel {
             #if os(iOS)
             if isHub { HomeWidgetData.shared.intakeChanged() }
             // `meeting_live` events sent while the socket was down are gone: the meetings on screen are read again (#3862).
-            if isHub { MeetingConversation.shared.reconnected() }
+            if isHub {
+                MeetingConversation.shared.reconnected()
+                MeetingArtifacts.shared.reconnected()
+            }
             // The meeting flags a start without the app in front reads follow every hello, not only the Recordings page.
             if isHub, !hello.features.isEmpty {
                 MeetingAttendanceDefaults.remember(hello: Set(hello.features), role: MeetingAttendees.hubDefault(self))
@@ -4787,7 +4790,10 @@ final class AppModel {
         #if os(iOS)
         case .meetingLive(let recordingID, let changed, let revs):
             // Recordings sync with the hub-level group's hub: another group's meetings are none of this phone's.
-            if isHub { MeetingConversation.shared.event(recordingID: recordingID, changed: changed, revs: revs) }
+            if isHub {
+                MeetingConversation.shared.event(recordingID: recordingID, changed: changed, revs: revs)
+                MeetingArtifacts.shared.handleLiveEvent(recordingID: recordingID, changed: changed, revs: revs)
+            }
         #else
         case .meetingLive:
             break // the meeting conversation is the iPhone's (#3862)

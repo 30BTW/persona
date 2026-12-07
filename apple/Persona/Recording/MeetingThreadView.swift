@@ -901,6 +901,7 @@ struct MeetingPhotoThumb: View {
     var photoID: String
     var n: Int?
     var ready: Bool
+    var api: APIClient? = nil
 
     @Environment(\.displayScale) private var scale
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -922,7 +923,7 @@ struct MeetingPhotoThumb: View {
         .contentShape(.rect(cornerRadius: Theme.Radius.control, style: .continuous))
         .task(id: "\(photoID)|\(n ?? 0)|\(ready)|\(side)") {
             guard ready else { return }
-            if let loaded = await MeetingPhotos.shared.thumbnail(recording, photoID: photoID, n: n, side: side) { image = loaded }
+            if let loaded = await MeetingPhotos.shared.thumbnail(recording, photoID: photoID, n: n, side: side, api: api) { image = loaded }
         }
     }
 }
@@ -952,6 +953,7 @@ private struct MeetingPhotoReading: View {
 struct MeetingPhotoViewer: View {
     var recording: UUID
     var item: MeetingPhotoItem
+    var api: APIClient? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var image: ViewerImage?
@@ -988,7 +990,7 @@ struct MeetingPhotoViewer: View {
     }
 
     private func load() async {
-        guard let data = await MeetingPhotos.shared.data(recording, photoID: item.photoID, n: item.n) else {
+        guard let data = await MeetingPhotos.shared.data(recording, photoID: item.photoID, n: item.n, api: api) else {
             failed = true
             return
         }

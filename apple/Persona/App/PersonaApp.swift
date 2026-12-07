@@ -445,6 +445,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         #if DEBUG
         RecordingSamples.showMeetingIfAsked() // `-showMeetingSample recording|paused|interrupted|minutes|pending|overview`
         #if os(iOS)
+        RecordingSamples.installArtifactSampleIfAsked() // `-showArtifactSample full|legacy|after|readonly|readonly-overview`
+        #endif
+        #if os(iOS)
         MeetingReminders.showIfAsked() // `-showMeetingReminder start|open`, after the made-up meetings are cleared
         #endif
         #if os(iOS)
