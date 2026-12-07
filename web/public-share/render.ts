@@ -207,13 +207,13 @@ function truncatedCodeBlock(raw: string, t: Translator): HTMLElement {
 
   if (truncated) {
     let expanded = false;
-    const toggle = element("button", t("public-share.show_more"), "share-tool-toggle");
+    const toggle = element("button", t("ui-disclosure.full_text"), "share-tool-toggle");
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", "false");
     toggle.addEventListener("click", () => {
       expanded = !expanded;
       code.textContent = expanded ? raw : preview;
-      toggle.textContent = expanded ? t("public-share.show_less") : t("public-share.show_more");
+      toggle.textContent = expanded ? t("ui-disclosure.show_less") : t("ui-disclosure.full_text");
       toggle.setAttribute("aria-expanded", String(expanded));
       wrap.classList.toggle("is-expanded", expanded);
     });

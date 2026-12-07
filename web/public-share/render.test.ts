@@ -65,7 +65,7 @@ describe("public message rendering", () => {
     expect(assistantEl.textContent).not.toMatch(/interrupted|omitted/i);
   });
 
-  it("collapses tool calls by default, formats counts across locales, and truncates long results with Show more", () => {
+  it("collapses tool calls by default, formats counts across locales, and truncates long results with the shared fold's Show full text", () => {
     const longOutput = Array.from({ length: 15 }, (_, i) => `line-${i + 1}: synthetic output payload`).join("\n");
     const execution = [
       { kind: "text" as const, text: "Inspecting files first." },
@@ -92,9 +92,9 @@ describe("public message rendering", () => {
     // Pretty-printed JSON arguments
     expect(expanded.querySelector(".share-tool-pre")?.textContent).toContain('  "path": "main.go"');
 
-    // Truncated output with Show more / Show less toggle
+    // Truncated output with the shared fold's Show full text / Show less toggle
     const toggle = expanded.querySelector<HTMLButtonElement>(".share-tool-toggle")!;
-    expect(toggle.textContent).toBe("Show more");
+    expect(toggle.textContent).toBe("Show full text");
     const codeEl = toggle.previousElementSibling!.querySelector("code")!;
     expect(codeEl.textContent).not.toContain("line-15");
 
@@ -103,7 +103,7 @@ describe("public message rendering", () => {
     expect(codeEl.textContent).toContain("line-15");
 
     toggle.click();
-    expect(toggle.textContent).toBe("Show more");
+    expect(toggle.textContent).toBe("Show full text");
     expect(codeEl.textContent).not.toContain("line-15");
   });
 });

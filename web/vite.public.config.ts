@@ -126,7 +126,7 @@ const isolation: Plugin = {
         const allowed =
           id.startsWith(`${root}/`) ||
           id === `${source}/ui/share-tokens.css` ||
-          /^.*\/src\/i18n\/locales\/(en|zh-Hans|ja)\/public-share\.json$/.test(id) ||
+          /^.*\/src\/i18n\/locales\/(en|zh-Hans|ja)\/(public-share|ui-disclosure)\.json$/.test(id) ||
           id.startsWith(paletteID) ||
           id === "\0vite/modulepreload-polyfill.js" ||
           id === "\0vite/preload-helper.js" ||

@@ -44,7 +44,7 @@ export function HtmlFileView({ mid, path, onToggleSidebar }: { mid: string; path
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <header className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
         <IconButton icon="sidebar" label={t("machines-machinedetail.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-meta font-semibold text-ink">{title}</h1>
