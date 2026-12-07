@@ -2,6 +2,7 @@ import type {
   ShellNeedsYouInputItem,
   ShellNeedsYouSummary
 } from '../core/OnboardingReadiness';
+import { resolveQuestionHeading } from '../core/CardActions';
 import { selectShellNeedsYouItems } from '../core/OnboardingReadiness';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
@@ -57,11 +58,19 @@ export struct ShellNeedsYou {
     const map = new Map<string, ResolvedNeedsItem>();
     for (const entry of this.model.needsYouQuestionEvidence()) {
       const id = 'question:' + entry.card.id;
+      const rowData = entry.row.data();
+      const qHeading = resolveQuestionHeading({
+        kind: 'question',
+        agent: Wire.text(rowData, 'agent') || Wire.text(rowData, 'engine') || Wire.text(rowData, 'agent_engine'),
+        agentLabel: Wire.text(rowData, 'agent_name'),
+        toolName: Wire.text(rowData, 'tool_name'),
+        sessionLauncher: Wire.text(rowData, 'launcher')
+      });
       map.set(id, {
         input: {
           id: id,
           kind: 'assistant',
-          title: entry.row.title || tr('assistant'),
+          title: entry.row.title || (qHeading.isClaude ? tr('card_action_claude_question') : tr('assistant')),
           summary: cleanSingleLine(entry.card.contextQuestion),
           updatedAtMs: entry.card.contextCreatedAt,
           requestKind: 'question'
@@ -88,15 +97,23 @@ export struct ShellNeedsYou {
       const stamp = parseTimestampMs(
         Wire.text(data, 'updated_at') || Wire.text(data, 'last_activity_at') || Wire.text(data, 'created_at')
       );
+      const reqKind = Wire.text(data, 'inbox_request_kind');
+      const agentQHeading = reqKind === 'question' ? resolveQuestionHeading({
+        kind: 'question',
+        agent: Wire.text(data, 'agent') || Wire.text(data, 'engine') || Wire.text(data, 'agent_engine'),
+        agentLabel: Wire.text(data, 'agent_name'),
+        toolName: Wire.text(data, 'tool_name'),
+        sessionLauncher: Wire.text(data, 'launcher')
+      }) : undefined;
       map.set(id, {
         input: {
           id,
           kind: 'agent',
-          title: session.title || this.model.machineName(session.machine) || tr('agent'),
+          title: session.title || (agentQHeading?.isClaude ? tr('card_action_claude_question') : (this.model.machineName(session.machine) || tr('agent'))),
           summary,
           updatedAtMs: stamp,
           muted: Wire.bool(data, 'muted'),
-          requestKind: Wire.text(data, 'inbox_request_kind')
+          requestKind: reqKind
         },
         row: session
       });
@@ -341,7 +358,7 @@ export struct ShellNeedsYou {
                   .accessibilityLevel('no')
               }
               .width('100%')
-              .constraintSize({ minHeight: Tokens.controlBar })
+              .constraintSize({ minHeight: Tokens.controlTouch })
               .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
             }
             .width('100%')

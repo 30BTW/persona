@@ -23,6 +23,27 @@ import { TaskStartFailureSheet } from './TaskStartFailureSheet';
 import { TaskStartRecovery } from '../models/TaskStartRecovery';
 import { AssistantViewCard } from './AssistantViewCard';
 import { AssistantBriefCard } from './AssistantBriefCard';
+import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
+import { CardLinksView } from './CardLinksView';
+import { Disclosure, DisclosureChevron } from './Disclosure';
+import { VerifyDrawerSheet } from './VerifyDrawerSheet';
+import type { CardDeliverableLink } from '../core/CardLinks';
+import { extractBriefRowDeliverables } from '../core/CardLinks';
+import type {
+  CardActionState,
+  DecisionCardActions,
+  ReplyDraftCardActions,
+  WriteBackCardActions
+} from '../core/CardActions';
+import {
+  classifyRecordedDelivery,
+  foldCardText,
+  outwardSafeMarkdown,
+  resolveBlockedDecisionRound,
+  resolveDecisionCardActions,
+  resolveReplyDraftCardActions,
+  resolveWriteBackCardActions
+} from '../core/CardActions';
 import { assistantCardResource } from '../models/AssistantCardLinks';
 import { ComposeListItemV2, ContentItemV2, OperateItemV2, OperateCheckV2, LengthMetrics } from '@kit.ArkUI';
 import { ClientModel } from '../models/ClientModel';
@@ -121,6 +142,25 @@ export struct AssistantCards {
   private readonly trayScroller: Scroller = new Scroller();
   private planScrollKey: string = '';
   @Local private planActionsHeight: number = 0;
+  @Local private markDoneArmedId: string = '';
+  @Local private cardDetailsOpen: boolean = false;
+  @Local private cardDetailsTitle: string = '';
+  @Local private cardDetailsBody: string = '';
+  @Local private cardDetailsFormat: CardDetailsFormat = 'text';
+  @Local private cardDetailsOutward: boolean = false;
+  @Local private cardDetailsRaw: string = '';
+  @Local private trayVerifyDrawerOpen: boolean = false;
+  @Local private trayVerifyDrawerItem: Record<string, Object> | undefined = undefined;
+  @Local private trayVerifyDrawerRow: Record<string, Object> | undefined = undefined;
+  @Local private boardBucketFilter: string = '';
+  @Local private waveTrayInputFocused: boolean = false;
+
+  private setWaveTrayInputFocus(focused: boolean): void {
+    if (focused === this.waveTrayInputFocused) return;
+    this.waveTrayInputFocused = focused;
+    if (focused) nativeEnvironment.enterTextInput();
+    else nativeEnvironment.leaveTextInput();
+  }
   @Local private requests: AgentDecisionQueue = new AgentDecisionQueue();
   private offRequests: (() => void) | undefined;
   private subscribedOwner: string = '';
@@ -220,7 +260,22 @@ export struct AssistantCards {
   }
   private trayScope(): string { return JSON.stringify([this.model.scope(), this.model.connectionGeneration(), this.model.target()]); }
   @Monitor('active', 'model.selected', 'model.profile', 'model.connected', 'feed.conversationId')
-  trayOwnerChanged(): void { if (!this.active || this.trayOwner !== this.trayScope()) { this.trayOpen = false; this.boardOpen=false; this.hideFailure(); } this.syncRequests(); }
+  trayOwnerChanged(): void {
+    if (!this.active || this.trayOwner !== this.trayScope()) {
+      this.trayOpen = false;
+      this.boardOpen = false;
+      this.boardBucketFilter = '';
+      this.trayVerifyDrawerOpen = false;
+      this.trayVerifyDrawerItem = undefined;
+      this.trayVerifyDrawerRow = undefined;
+      this.cardDetailsOpen = false;
+      this.markDoneArmedId = '';
+      this.expandedEntry = '';
+      this.setWaveTrayInputFocus(false);
+      this.hideFailure();
+    }
+    this.syncRequests();
+  }
   private openTray(bucket: string): void {
     if (!this.active) return;
     this.planScrollKey='';
@@ -289,6 +344,7 @@ export struct AssistantCards {
   }
   private boardClosed():void {
     this.boardOpen=false;
+    this.boardBucketFilter = '';
     if (this.showFailureAfterBoard && this.active && this.trayScope()===this.trayOwner) {
       this.failureOpen=true; this.showFailureAfterBoard=false;
     }
@@ -346,7 +402,240 @@ export struct AssistantCards {
     if (tone === 'soon') return Colors.working;
     return Colors.secondary;
   }
-  private rowNote(entry: TaskTrayRow): string { return entry.waitingForOwner ? tr('tray_waiting_answer') : entry.note; }
+  private todoIsHeldDelivery(todo: Record<string, Object>): boolean {
+    const delivery = Wire.object(todo, 'delivery');
+    const done = !!Wire.text(todo, 'done_at') || Wire.bool(todo, 'done');
+    return !done && Wire.text(delivery, 'unblock') === 'user' && ['pr', 'merged', 'off'].includes(Wire.text(delivery, 'state'));
+  }
+
+  private todoDecisionHeadline(todo: Record<string, Object>): string {
+    const ask = Wire.object(todo, 'ask');
+    if (Wire.text(ask, 'delivery') === 'blocked' && Wire.text(ask, 'chosen')) {
+      return tr('card_action_recorded_refused');
+    }
+    return Wire.text(ask, 'headline') || Wire.text(ask, 'verdict') || Wire.text(ask, 'question');
+  }
+
+  private todoIsUserCheck(todo: Record<string, Object>): boolean {
+    const sup = Wire.object(todo, 'supervision');
+    const ask = Wire.object(todo, 'ask');
+    const outcome = Wire.text(ask, 'outcome');
+    const opts = Wire.rows(ask, 'options');
+    return Wire.text(sup, 'state') === 'user_check' && !Wire.text(ask, 'question') && opts.length === 0 && (!outcome || outcome !== 'decide');
+  }
+
+  private todoDecisionOptions(todo: Record<string, Object>): Record<string, Object>[] {
+    const ask = Wire.object(todo, 'ask');
+    return Wire.rows(ask, 'options').filter((opt: Record<string, Object>) => !!Wire.text(opt, 'label').trim());
+  }
+
+  private todoFixedResponses(todo: Record<string, Object>): string[] {
+    const ask = Wire.object(todo, 'ask');
+    return Wire.strings(ask, 'fixed_responses');
+  }
+
+  private fixedResponseLabel(code: string): string {
+    if (code === 'decide_yourself') return tr('card_action_fixed_decide_yourself');
+    if (code === 'not_what_i_asked') return tr('card_action_fixed_not_asked');
+    if (code === 'explain_first') return tr('card_action_fixed_explain_first');
+    return code;
+  }
+
+  private fixedResponseDetail(code: string): string {
+    if (code === 'decide_yourself') return tr('card_action_fixed_decide_yourself_detail');
+    if (code === 'not_what_i_asked') return tr('card_action_fixed_not_asked_detail');
+    if (code === 'explain_first') return tr('card_action_fixed_explain_first_detail');
+    return '';
+  }
+
+  private decisionActionsFor(todo: Record<string, Object>, inTray: boolean): DecisionCardActions {
+    const ask = Wire.object(todo, 'ask');
+    const review = Wire.object(todo, 'decision_review');
+    const opts = this.todoDecisionOptions(todo);
+    const askedAt = Wire.text(ask, 'asked_at');
+    const reviewAt = Wire.text(review, 'review_at');
+    const dismissalId = Wire.text(review, 'dismissal_id');
+    const sameRoundDismissed = !!dismissalId && (!askedAt || reviewAt === askedAt);
+    const isVerify = this.todoIsUserCheck(todo);
+    const hasAsk = !!Wire.text(ask, 'asked_at') || !!Wire.text(ask, 'verdict') || opts.length > 0;
+    return resolveDecisionCardActions({
+      card: ask['card'],
+      inTray,
+      offeredBefore: true,
+      hasOptions: opts.length >= 2,
+      hasDecisionReview: !!reviewAt,
+      dismissalId,
+      sameRoundDismissed,
+      isVerification: isVerify,
+      isWithoutAsk: !hasAsk,
+      expired: false,
+      done: !!Wire.text(todo, 'done_at') || Wire.bool(todo, 'done'),
+      canApprove: this.model.canApprove(),
+      delivery: Wire.text(ask, 'delivery'),
+      chosen: Wire.text(ask, 'chosen')
+    });
+  }
+
+  private todoVerifyRow(todo: Record<string, Object>): Record<string, Object> {
+    const ask = Wire.object(todo, 'ask');
+    const sup = Wire.object(todo, 'supervision');
+    const latest = Wire.object(sup, 'latest_review');
+    const artifacts = Wire.rows(todo, 'artifacts');
+    return Wire.payload(
+      ['id', 'title', 'verdict', 'detail', 'asked_at', 'recommend', 'outcome', 'artifacts'],
+      [
+        Wire.text(todo, 'id'),
+        Wire.text(todo, 'title'),
+        Wire.text(ask, 'summary') || Wire.text(latest, 'summary') || Wire.text(ask, 'verdict'),
+        Wire.text(ask, 'detail') || Wire.text(latest, 'note'),
+        Wire.text(ask, 'asked_at'),
+        Wire.text(ask, 'recommend'),
+        Wire.text(ask, 'outcome'),
+        artifacts
+      ]
+    );
+  }
+
+  private todoReturnCriteria(todo: Record<string, Object>): Record<string, string>[] {
+    const sup = Wire.object(todo, 'supervision');
+    const criteria = Wire.rows(sup, 'criteria');
+    const out: Record<string, string>[] = [];
+    for (let i = 0; i < criteria.length; i++) {
+      const c = Wire.text(criteria[i], 'criterion').trim();
+      const rev = Wire.text(criteria[i], 'revision').trim();
+      if (c && rev) {
+        const rec: Record<string, string> = {};
+        rec['criterion'] = c;
+        rec['revision'] = rev;
+        out.push(rec);
+      }
+    }
+    return out;
+  }
+
+  private isTrayRowExpandableInPlace(entry: TaskTrayRow): boolean {
+    return (entry.bucket === 'needs' && entry.kind === 'todo' && entry.status !== 'failed') ||
+      entry.kind === 'message' ||
+      entry.kind === 'plan';
+  }
+
+  private todoIsDecisionInteractive(todo: Record<string, Object>): boolean {
+    if (this.todoIsUserCheck(todo)) return false;
+    const ask = Wire.object(todo, 'ask');
+    const opts = this.todoDecisionOptions(todo);
+    const fixed = this.todoFixedResponses(todo);
+    const blocked = resolveBlockedDecisionRound(Wire.text(ask, 'delivery'), Wire.text(ask, 'chosen')).blocked;
+    return opts.length > 0 ||
+      Wire.text(ask, 'outcome') === 'decide' ||
+      fixed.length > 0 ||
+      blocked ||
+      (!!Wire.text(ask, 'asked_at') && !!this.decisionActionsFor(todo, true).writeOther);
+  }
+
+  private openAssistantMainChat(todo: Record<string, Object>): void {
+    const targetId = this.model.mainId || this.feed.conversationId;
+    if (!targetId) return;
+    const conv = this.model.conversations.find((r: ResourceRow) =>
+      r.id === targetId && r.manager === this.feed.owner
+    );
+    this.trayOpen = false;
+    if (conv) {
+      this.onOpenResource(conv);
+      return;
+    }
+    const row = new ResourceRow(targetId, tr('main_chat'), 'conversation');
+    row.manager = this.feed.owner;
+    row.group = this.model.profile.id;
+    const title = Wire.text(todo, 'title');
+    if (title) row.detail = title;
+    this.onOpenResource(row);
+  }
+
+  private openTrayVerifySheet(todo: Record<string, Object>): void {
+    Haptics.selection();
+    const todoId = Wire.text(todo, 'id');
+    const askedAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
+    let matchedItem: Record<string, Object> | undefined = undefined;
+    let matchedRow: Record<string, Object> | undefined = undefined;
+    for (const item of this.feed.items) {
+      if (Wire.text(item, 'kind') !== 'brief') continue;
+      const body = Wire.object(item, 'body');
+      const found = Wire.rows(body, 'accept').find((row: Record<string, Object>) =>
+        Wire.text(row, 'id') === todoId && (!askedAt || Wire.text(row, 'asked_at') === askedAt)
+      );
+      if (found) {
+        matchedItem = item;
+        matchedRow = found;
+        break;
+      }
+    }
+    this.trayVerifyDrawerRow = matchedRow || this.todoVerifyRow(todo);
+    this.trayVerifyDrawerItem = matchedItem || Wire.payload(['id', 'conversation', 'manager'], [
+      todoId,
+      Wire.text(todo, 'origin') || this.feed.conversationId,
+      Wire.text(todo, 'manager') || this.feed.owner
+    ]);
+    this.trayVerifyDrawerOpen = true;
+  }
+
+  private openFeedCardDetails(title: string, body: string, format: CardDetailsFormat, outward: boolean, raw: Object): void {
+    Haptics.selection();
+    this.cardDetailsTitle = title || tr('disclosure_details');
+    this.cardDetailsBody = body;
+    this.cardDetailsFormat = format;
+    this.cardDetailsOutward = outward;
+    try {
+      this.cardDetailsRaw = JSON.stringify(raw, null, 2);
+    } catch (_) {
+      this.cardDetailsRaw = '';
+    }
+    this.cardDetailsOpen = true;
+  }
+
+  private markDoneButtonText(todo: Record<string, Object>): string {
+    const id = Wire.text(todo, 'id');
+    if (this.markDoneArmedId !== id) return tr('card_action_mark_done');
+    const state = Wire.text(Wire.object(todo, 'delivery'), 'state');
+    return state === 'pr' ? tr('card_action_close_without_shipping') : tr('card_action_confirm_mark_done');
+  }
+
+  private tapTrayMarkDone(todo: Record<string, Object>): void {
+    const id = Wire.text(todo, 'id');
+    const title = Wire.text(todo, 'title');
+    if (!id) return;
+    if (this.markDoneArmedId !== id) {
+      Haptics.tap();
+      this.markDoneArmedId = id;
+      return;
+    }
+    this.markDoneArmedId = '';
+    void this.feed.setTodoDoneFromTray(id, true).then((ok: boolean) => {
+      if (ok) {
+        Haptics.success();
+        toastCenter.show(
+          tr('card_action_marked_done_toast').replace('{title}', title),
+          'success',
+          tr('card_action_undo'),
+          () => {
+            void this.feed.setTodoDoneFromTray(id, false).then((reopened: boolean) => {
+              if (reopened) toastCenter.success(tr('card_action_reopened_toast'));
+            });
+          }
+        );
+      }
+    });
+  }
+
+  private rowNote(entry: TaskTrayRow): string {
+    if (entry.kind === 'todo' && this.todoIsHeldDelivery(entry.data) && entry.note) {
+      return entry.note;
+    }
+    if (entry.kind === 'todo') {
+      const headline = this.todoDecisionHeadline(entry.data);
+      if (headline) return headline;
+    }
+    return entry.waitingForOwner ? tr('tray_waiting_answer') : entry.note;
+  }
   private trayDetail(entry: TaskTrayRow): string {
     const state=entry.kind==='message' ? tr('tray_draft_reply') : entry.status==='needs_you' ? tr('needs_you') : this.rowState(entry);
     return state+(entry.agentCount>1 ? ' · '+tr('project_agent_count').replace('{count}',String(entry.agentCount)) : '');
@@ -397,8 +686,10 @@ export struct AssistantCards {
     if (!this.active || !this.trayOpen || this.trayScope()!==this.trayOwner) return;
     const actual=this.trayRows.find((r:TaskTrayRow) => r.key()===entry.key());
     if (!actual) return;
-    if (actual.kind==='message' || actual.kind==='plan') {
+    if (actual.kind==='todo' && actual.status==='failed' && actual.resource && this.openFailedTask(actual.resource,false)) return;
+    if (actual.kind==='message' || actual.kind==='plan' || (actual.kind === 'todo' && actual.bucket === 'needs')) {
       this.expandedEntry=this.expandedEntry===actual.key() ? '' : actual.key();
+      this.markDoneArmedId = '';
       this.planScrollKey=this.expandedEntry && actual.kind==='plan' ? actual.key() : '';
       if (this.expandedEntry && actual.kind==='plan') {
         const id=this.planId(actual.data);
@@ -406,7 +697,6 @@ export struct AssistantCards {
       }
       return;
     }
-    if (actual.kind==='todo' && actual.status==='failed' && actual.resource && this.openFailedTask(actual.resource,false)) return;
     this.trayOpen=false;
     if (actual.kind === 'question') {
       const at = this.decisionIds.indexOf(actual.id);
@@ -517,6 +807,7 @@ export struct AssistantCards {
   }
   aboutToDisappear():void {
     if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; }
+    this.setWaveTrayInputFocus(false);
     this.hideFailure(); if (this.dockOnly) this.onDockVisibility(false); this.offRequests?.(); this.offRequests=undefined; this.requests.clear(); this.subscribedOwner=''; this.requestModel=undefined;
   }
   @Monitor('item', 'feed.items', 'feed.todos', 'feed.todosReady', 'feed.todoError', 'feed.busyKeys', 'feed.uncertainKeys', 'model.sessions', 'model.machines', 'model.unresolvedWrites', 'model.selected', 'model.profile', 'model.pendingDecisions', 'model.decision', 'model.connected')
@@ -970,6 +1261,696 @@ export struct AssistantCards {
     }.width(14).accessibilityLevel('no')
   }
 
+  @Builder trayDecisionMenu(todo: Record<string, Object>, actions: DecisionCardActions) {
+    Menu() {
+      if (actions.later || actions.dismiss) {
+        MenuItemGroup({ header: tr('card_action_put_it_aside') }) {
+          if (actions.later) {
+            MenuItem({ content: tr('card_action_later') })
+              .onClick(() => {
+                this.feed.putDecisionAsideLater(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                if (this.expandedEntry === 'todo:' + Wire.text(todo, 'id')) this.expandedEntry = '';
+              })
+          }
+          if (actions.dismiss) {
+            MenuItem({ content: tr('card_action_dismiss') })
+              .enabled(!actions.dismiss.disabled && this.feed.decisionOutcome(
+                this.feed.decisionRoundKey(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'))
+              ) !== 'busy')
+              .onClick(() => {
+                if (actions.dismiss && actions.dismiss.disabled) return;
+                const ask = Wire.object(todo, 'ask');
+                void this.feed.dismissTodoDecision(
+                  Wire.text(todo, 'id'),
+                  Wire.text(ask, 'asked_at'),
+                  '',
+                  actions.isBlockedRound
+                );
+              })
+          }
+        }
+      }
+      if (!actions.isBlockedRound && (actions.askInMain || this.todoFixedResponses(todo).length > 0 || this.todoDecisionOptions(todo).length > 2)) {
+        MenuItemGroup({ header: tr('card_action_answer_another_way') }) {
+          if (actions.askInMain) {
+            MenuItem({ content: tr('card_action_ask_in_main') })
+              .onClick(() => this.openAssistantMainChat(todo))
+          }
+          ForEach(this.todoFixedResponses(todo), (code: string) => {
+            MenuItem({ content: this.fixedResponseLabel(code) })
+              .onClick(() => {
+                void this.feed.answerTodoDecision(
+                  Wire.text(todo, 'id'),
+                  Wire.text(Wire.object(todo, 'ask'), 'asked_at'),
+                  '',
+                  code
+                );
+              })
+          }, (code: string) => code)
+          ForEach(this.todoDecisionOptions(todo).slice(2), (opt: Record<string, Object>, idx: number) => {
+            MenuItem({ content: Wire.text(opt, 'label') })
+              .onClick(() => {
+                void this.feed.answerTodoDecision(
+                  Wire.text(todo, 'id'),
+                  Wire.text(Wire.object(todo, 'ask'), 'asked_at'),
+                  Wire.text(opt, 'label')
+                );
+              })
+          }, (opt: Record<string, Object>, idx: number) => String(idx) + ':' + Wire.text(opt, 'label'))
+        }
+      }
+    }
+  }
+
+  @Builder trayTodoDecisionBody(entry: TaskTrayRow, todo: Record<string, Object>) {
+    Column({ space: Tokens.spaceS }) {
+      if (this.feed.isDecisionPutAside(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center,
+          justifyContent: FlexAlign.SpaceBetween,
+          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+        }) {
+          Text(tr('card_action_later'))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.secondary)
+          Button(tr('card_action_undo'), { type: ButtonType.Capsule })
+            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .onClick(() => {
+              this.feed.restoreDecisionAsideLater(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+            })
+            .id('tray.decision.restore.' + entry.id)
+        }.width('100%')
+      } else if (this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'pending' ||
+        this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'pending') {
+        Text(tr('card_action_recorded_pending'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.secondary)
+          .width('100%')
+          .id('tray.decision.pending.' + entry.id)
+      } else if (
+        this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'recorded' ||
+        this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'recorded'
+      ) {
+        Text(tr('card_action_recorded_supervisor'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+          .id('tray.decision.outcome.' + entry.id)
+      } else if (
+        ['accepted', 'handled', 'already_handled', 'dismissed'].includes(
+          this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
+        ) ||
+        this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'done'
+      ) {
+        Text(tr('card_action_answer_recorded'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+          .id('tray.decision.outcome.' + entry.id)
+      } else {
+        if (Wire.text(Wire.object(todo, 'ask'), 'verdict')) {
+          Text(foldCardText(Wire.text(Wire.object(todo, 'ask'), 'verdict'), { maxLines: 4 }).text)
+            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.ink)
+            .maxLines(4)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+        if (this.feed.decisionBlocker(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+          Column({ space: Tokens.spaceXxs }) {
+            Text(tr('card_action_recorded_refused'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+          }
+          .width('100%')
+          .padding(Tokens.spaceS)
+          .backgroundColor(Colors.subtle)
+          .borderRadius(Tokens.radiusControl)
+          .id('tray.decision.blocker.' + entry.id)
+        }
+        if (resolveBlockedDecisionRound(Wire.text(Wire.object(todo, 'ask'), 'delivery'), Wire.text(Wire.object(todo, 'ask'), 'chosen')).blocked) {
+          Column({ space: Tokens.spaceXs }) {
+            Text(tr('card_action_recorded_refused'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.secondary)
+              .width('100%')
+            Text(tr('card_action_blocked_dismiss_note'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+            Flex({
+              wrap: FlexWrap.Wrap,
+              alignItems: ItemAlign.Center,
+              alignContent: FlexAlign.Center,
+              space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+            }) {
+              Button(tr('card_action_blocked_resend').replace('{choice}', Wire.text(Wire.object(todo, 'ask'), 'chosen')), { type: ButtonType.Capsule })
+                .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+                .onClick(() => {
+                  const ask = Wire.object(todo, 'ask');
+                  void this.feed.answerTodoDecision(entry.id, Wire.text(ask, 'asked_at'), Wire.text(ask, 'chosen'));
+                })
+                .id('tray.decision.blocked_resend.' + entry.id)
+              Button({ type: ButtonType.Circle }) { this.moreDotsGlyph(Colors.secondary) }
+                .attributeModifier(ButtonStyles.chrome)
+                .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
+                .accessibilityText(tr('more'))
+                .bindMenu(this.trayDecisionMenu(todo, this.decisionActionsFor(todo, true)))
+                .id('tray.decision.more.' + entry.id)
+            }.width('100%')
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        } else {
+          Flex({
+            wrap: FlexWrap.Wrap,
+            alignItems: ItemAlign.Center,
+            alignContent: FlexAlign.Center,
+            space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+          }) {
+            ForEach(this.todoDecisionOptions(todo).slice(0, 2), (opt: Record<string, Object>, idx: number) => {
+              Button(
+                this.feed.isDecisionArmed(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')), idx)
+                  ? tr('confirm') + ': ' + Wire.text(opt, 'label')
+                  : Wire.text(opt, 'label'),
+                { type: ButtonType.Capsule }
+              )
+                .attributeModifier(idx === 0 ? ButtonStyles.primaryFor(this.environment.isCompactSlab) : ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+                .onClick(() => {
+                  const ask = Wire.object(todo, 'ask');
+                  const roundKey = this.feed.decisionRoundKey(entry.id, Wire.text(ask, 'asked_at'));
+                  if (this.feed.armDecisionOption(roundKey, idx)) {
+                    void this.feed.answerTodoDecision(entry.id, Wire.text(ask, 'asked_at'), Wire.text(opt, 'label'));
+                  }
+                })
+                .id('tray.decision.option.' + String(idx) + '.' + entry.id)
+            }, (opt: Record<string, Object>, idx: number) => String(idx) + ':' + Wire.text(opt, 'label'))
+
+            if (this.decisionActionsFor(todo, true).writeOther &&
+              !this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+              Button(tr('card_action_other'), { type: ButtonType.Capsule })
+                .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .accessibilityText(tr('card_action_other_a11y').replace('{title}', entry.title))
+                .onClick(() => {
+                  Haptics.tap();
+                  const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                  this.feed.openDecisionReply(key);
+                })
+                .id('tray.decision.other.' + entry.id)
+            }
+
+            if (this.decisionActionsFor(todo, true).later || this.decisionActionsFor(todo, true).dismiss ||
+              this.decisionActionsFor(todo, true).askInMain || this.todoFixedResponses(todo).length > 0 ||
+              this.todoDecisionOptions(todo).length > 2) {
+              Button({ type: ButtonType.Circle }) { this.moreDotsGlyph(Colors.secondary) }
+                .attributeModifier(ButtonStyles.chrome)
+                .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
+                .accessibilityText(tr('more'))
+                .bindMenu(this.trayDecisionMenu(todo, this.decisionActionsFor(todo, true)))
+                .id('tray.decision.more.' + entry.id)
+            }
+          }.width('100%')
+
+          if (this.decisionActionsFor(todo, true).writeOther &&
+            this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+            Column({ space: Tokens.spaceXs }) {
+              TextInput({
+                text: this.feed.decisionReplyDraft(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))),
+                placeholder: tr('card_action_reply_placeholder')
+              })
+                .width('100%')
+                .constraintSize({ minHeight: Tokens.touch })
+                .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyReading'))
+                .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+                .backgroundColor(Colors.subtle)
+                .borderRadius(Tokens.radiusControl)
+                .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+                .enabled(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'sending')
+                .onFocus(() => this.setWaveTrayInputFocus(true))
+                .onBlur(() => this.setWaveTrayInputFocus(false))
+                .onChange((val: string) => {
+                  const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                  this.feed.setDecisionReplyDraft(key, val);
+                })
+                .id('tray.decision.reply_input.' + entry.id)
+
+              if (this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'unsure') {
+                Text(tr('card_action_reply_unsure'))
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.needsMark)
+                  .width('100%')
+                  .id('tray.decision.reply_unsure.' + entry.id)
+              } else if (this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+                Text(
+                  this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'card_action_recorded_refused'
+                    ? tr('card_action_recorded_refused')
+                    : this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
+                )
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(
+                    this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'card_action_recorded_refused'
+                      ? Colors.secondary
+                      : Colors.danger
+                  )
+                  .width('100%')
+              }
+
+              Flex({
+                wrap: FlexWrap.Wrap,
+                justifyContent: FlexAlign.End,
+                alignItems: ItemAlign.Center,
+                alignContent: FlexAlign.Center,
+                space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+              }) {
+                Button(tr('cancel'), { type: ButtonType.Capsule })
+                  .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .accessibilityText(tr('cancel'))
+                  .enabled(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'sending')
+                  .onClick(() => {
+                    const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                    this.feed.closeDecisionReply(key);
+                  })
+                  .id('tray.decision.reply_cancel.' + entry.id)
+                if (this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'unsure') {
+                  Button(tr('card_action_reply_check'), { type: ButtonType.Capsule })
+                    .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+                    .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .accessibilityText(tr('card_action_reply_check'))
+                    .onClick(() => {
+                      const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                      void this.feed.refreshDecisionReplyStatus(key);
+                    })
+                    .id('tray.decision.reply_check.' + entry.id)
+                }
+                Button(
+                  tr(
+                    this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'sending'
+                      ? 'card_action_reply_sending'
+                      : 'card_action_reply_send'
+                  ),
+                  { type: ButtonType.Capsule }
+                )
+                  .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .accessibilityText(tr('card_action_reply_send'))
+                  .enabled(
+                    !!this.feed.decisionReplyDraft(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))).trim() &&
+                    !['sending', 'unsure'].includes(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
+                  )
+                  .onClick(() => {
+                    const ask = Wire.object(todo, 'ask');
+                    const askId = Wire.text(ask, 'id') || Wire.text(ask, 'ask_id');
+                    const key = this.feed.decisionRoundKey(entry.id, Wire.text(ask, 'asked_at'));
+                    void this.feed.sendTodoDecisionWords(
+                      entry.id,
+                      Wire.text(ask, 'asked_at'),
+                      askId,
+                      Wire.text(todo, 'origin') || this.feed.conversationId,
+                      this.feed.decisionReplyDraft(key)
+                    );
+                  })
+                  .id('tray.decision.reply_send.' + entry.id)
+              }.width('100%')
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }
+        }
+        if (this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+          Text(this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.danger)
+            .width('100%')
+        }
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder trayTodoVerifyBody(entry: TaskTrayRow, todo: Record<string, Object>) {
+    Column({ space: Tokens.spaceS }) {
+      if (this.todoVerifyRow(todo)['verdict']) {
+        Text(foldCardText(Wire.text(this.todoVerifyRow(todo), 'verdict'), { maxLines: 3 }).text)
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.ink)
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .id('tray.verify.summary.' + entry.id)
+      }
+      if (extractBriefRowDeliverables(this.todoVerifyRow(todo), entry.id).length > 0) {
+        CardLinksView({
+          links: extractBriefRowDeliverables(this.todoVerifyRow(todo), entry.id),
+          todoId: entry.id,
+          idPrefix: 'tray.verify.link.' + entry.id,
+          compact: true,
+          onLink: (address: string) => this.onLink(address)
+        })
+      }
+      if (['returned', 'pending', 'already'].includes(
+        this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
+      )) {
+        Text(tr(
+          this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'pending'
+            ? 'card_action_verify_returned_delivering'
+            : this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'already'
+              ? 'brief_row_already'
+              : 'card_action_verify_returned'
+        ))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      } else if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+        Column({ space: Tokens.spaceXs }) {
+          if (this.todoReturnCriteria(todo).length > 1) {
+            Flex({
+              wrap: FlexWrap.Wrap,
+              alignItems: ItemAlign.Center,
+              alignContent: FlexAlign.Center,
+              space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) }
+            }) {
+              ForEach(this.todoReturnCriteria(todo), (opt: Record<string, string>) => {
+                Button(opt['criterion'], { type: ButtonType.Capsule })
+                  .constraintSize({ minHeight: Tokens.touch })
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .backgroundColor(
+                    this.feed.selectedVerifyReturnCriterion(
+                      this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
+                      this.todoReturnCriteria(todo)[0]['criterion']
+                    ) === opt['criterion']
+                      ? Colors.action
+                      : Colors.control
+                  )
+                  .fontColor(
+                    this.feed.selectedVerifyReturnCriterion(
+                      this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
+                      this.todoReturnCriteria(todo)[0]['criterion']
+                    ) === opt['criterion']
+                      ? Colors.onAction
+                      : Colors.ink
+                  )
+                  .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+                  .accessibilityText(opt['criterion'])
+                  .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+                  .onClick(() => {
+                    const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                    this.feed.selectVerifyReturnCriterion(key, opt['criterion']);
+                  })
+                  .id('tray.verify.criterion.' + entry.id + '.' + opt['criterion'])
+              }, (opt: Record<string, string>, idx: number) => String(idx) + ':' + (opt['criterion'] || ''))
+            }.width('100%')
+          }
+          TextArea({
+            text: this.feed.verifyReturnDraft(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))),
+            placeholder: tr('card_action_verify_return_placeholder')
+          })
+            .width('100%')
+            .constraintSize({ minHeight: 68 })
+            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyReading'))
+            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+            .backgroundColor(Colors.subtle)
+            .borderRadius(Tokens.radiusControl)
+            .padding(Tokens.spaceS)
+            .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+            .onFocus(() => this.setWaveTrayInputFocus(true))
+            .onBlur(() => this.setWaveTrayInputFocus(false))
+            .onChange((v: string) => {
+              const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+              this.feed.setVerifyReturnDraft(key, v);
+            })
+            .id('tray.verify.return_input.' + entry.id)
+          if (this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'stale') {
+            Text(tr('card_action_verify_stale'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.needsMark)
+              .width('100%')
+          } else if (this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'failed') {
+            Text(
+              this.feed.verifyReturnError(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) ||
+              tr('failed')
+            )
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.danger)
+              .width('100%')
+          }
+          Flex({
+            wrap: FlexWrap.Wrap,
+            justifyContent: FlexAlign.End,
+            alignItems: ItemAlign.Center,
+            alignContent: FlexAlign.Center,
+            space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+          }) {
+            Button(tr('cancel'), { type: ButtonType.Capsule })
+              .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .accessibilityText(tr('cancel'))
+              .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+              .onClick(() => {
+                const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+                this.feed.cancelVerifyReturn(key);
+              })
+              .id('tray.verify.return_cancel.' + entry.id)
+            Button(tr('card_action_verify_return_submit'), { type: ButtonType.Capsule })
+              .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .accessibilityText(tr('card_action_verify_return_submit'))
+              .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+              .onClick(() => {
+                const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
+                const key = this.feed.verifyReturnKey(entry.id, askAt);
+                const criteria = this.todoReturnCriteria(todo);
+                const selectedName = this.feed.selectedVerifyReturnCriterion(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
+                const picked = criteria.find((c: Record<string, string>) => c['criterion'] === selectedName) || (criteria.length > 0 ? criteria[0] : undefined);
+                void this.feed.submitVerifyReturn(
+                  entry.id,
+                  askAt,
+                  picked ? picked['criterion'] : '',
+                  picked ? picked['revision'] : '',
+                  Wire.text(todo, 'origin') || this.feed.conversationId,
+                  this.feed.verifyReturnDraft(key),
+                  tr('card_action_verify_returned')
+                );
+              })
+              .id('tray.verify.return_submit.' + entry.id)
+          }.width('100%')
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      } else if (this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'pending') {
+        Text(tr('card_action_recorded_pending'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      } else if (this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'recorded') {
+        Text(tr('card_action_recorded_supervisor'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      } else if (['accepted', 'handled', 'already_handled'].includes(
+        this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
+      )) {
+        Text(tr('card_action_answer_recorded'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      } else {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center,
+          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+        }) {
+          Button(tr('verify_drawer_open_action'), { type: ButtonType.Capsule })
+            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .accessibilityText(tr('verify_drawer_open_action') + ' ' + entry.title)
+            .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+            .onClick(() => this.openTrayVerifySheet(todo))
+            .id('tray.verify.details.' + entry.id)
+          Button(tr('card_action_verify_return'), { type: ButtonType.Capsule })
+            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .accessibilityText(tr('card_action_verify_return') + ' ' + entry.title)
+            .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+            .onClick(() => {
+              const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
+              const key = this.feed.verifyReturnKey(entry.id, askAt);
+              const criteria = this.todoReturnCriteria(todo);
+              this.feed.openVerifyReturn(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
+            })
+            .id('tray.verify.return.' + entry.id)
+          Button(tr('card_action_verify_pass'), { type: ButtonType.Capsule })
+            .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .accessibilityText(tr('card_action_verify_pass') + ' ' + entry.title)
+            .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+            .onClick(() => {
+              const ask = Wire.object(todo, 'ask');
+              void this.feed.answerTodoDecision(entry.id, Wire.text(ask, 'asked_at'), '');
+            })
+            .id('tray.verify.pass.' + entry.id)
+        }.width('100%')
+        if (this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+          Text(this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.danger)
+            .width('100%')
+        }
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder trayTodoExpanded(entry: TaskTrayRow) {
+    Column({ space: Tokens.spaceS }) {
+      if (entry.status === 'failed' && entry.resource) {
+        TaskTrayStartActions({
+          model: this.model,
+          feed: this.feed,
+          row: entry.resource!,
+          visible: (): boolean => this.trayOpen && this.active && this.trayScope() === this.trayOwner
+        })
+      }
+      if (this.todoIsDecisionInteractive(entry.data)) {
+        this.trayTodoDecisionBody(entry, entry.data)
+      } else if (this.todoIsUserCheck(entry.data)) {
+        this.trayTodoVerifyBody(entry, entry.data)
+      } else if (entry.note && entry.note !== this.rowNote(entry)) {
+        Text(entry.note)
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
+      if (this.todoHasNeedsUserDecision(entry.data) && supportsSecondOpinion(this.model.features)) {
+        SecondOpinionPanel({
+          model: this.model,
+          kind: 'decision',
+          todoId: entry.id,
+          decisionTitle: entry.title || Wire.text(entry.data, 'title'),
+          decisionAsk: Wire.object(entry.data, 'ask'),
+          askedAt: Wire.text(Wire.object(entry.data, 'ask'), 'asked_at'),
+          currentHash: this.decisionHashFor(
+            entry.id,
+            entry.title || Wire.text(entry.data, 'title'),
+            Wire.object(entry.data, 'ask'),
+            Wire.text(Wire.object(entry.data, 'ask'), 'asked_at')
+          ),
+          manager: Wire.text(entry.data, 'manager') || this.feed.owner,
+          readOnly: !this.active || !this.model.canApprove(),
+          idPrefix: 'assistant.tray.second_opinion.' + entry.id
+        })
+      }
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+      }) {
+        if (this.todoIsHeldDelivery(entry.data)) {
+          Button(this.markDoneButtonText(entry.data), { type: ButtonType.Capsule })
+            .attributeModifier(
+              this.markDoneArmedId === entry.id
+                ? ButtonStyles.primaryFor(this.environment.isCompactSlab)
+                : ButtonStyles.secondaryFor(this.environment.isCompactSlab)
+            )
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .onClick(() => this.tapTrayMarkDone(entry.data))
+            .id(this.markDoneArmedId === entry.id ? 'action-tray.mark-done.confirm' : 'action-tray.mark-done')
+        }
+        if (entry.resource) {
+          Button(tr('card_action_open_task'), { type: ButtonType.Capsule })
+            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .onClick(() => {
+              this.trayOpen = false;
+              this.onOpenTodo(entry.resource!);
+            })
+            .id('action-tray.open-task.' + entry.id)
+        }
+      }.width('100%')
+    }
+    .width('100%')
+    .padding({ left: 34, right: 12, top: 4, bottom: 10 })
+    .alignItems(HorizontalAlign.Start)
+    .id('action-tray.todo-expanded.' + entry.id)
+  }
+
   @Builder taskRow(entry: TaskTrayRow) {
     Column() {
       Button({type:ButtonType.Normal}) {
@@ -1008,34 +1989,20 @@ export struct AssistantCards {
                 .id('chat.tasks.time.' + entry.kind + '.' + entry.id)
             }
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          SymbolGlyph(this.expandedEntry===entry.key() ? Symbols.down : Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary])
+          if (this.isTrayRowExpandableInPlace(entry)) {
+            DisclosureChevron({
+              open: this.expandedEntry === entry.key(),
+              tint: Colors.tertiary,
+              chevronSize: '12vp'
+            })
+          } else {
+            SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
+          }
         }.width('100%').padding({left:12,right:12,top:7,bottom:7}).constraintSize({minHeight:this.rowNote(entry) ? 54 : 40})
       }.width('100%').padding(0).backgroundColor(Color.Transparent)
         .id('chat.tasks.'+entry.kind+'.'+entry.id).accessibilityText([entry.title,this.trayDetail(entry),this.rowNote(entry)].filter((v:string) => !!v).join('、'))
         .onClick(() => { Haptics.tap(); this.activateTray(entry); })
-      if (entry.kind==='todo' && entry.status==='failed' && entry.resource) TaskTrayStartActions({model:this.model,feed:this.feed,row:entry.resource!,
-        visible:():boolean=>this.trayOpen && this.active && this.trayScope()===this.trayOwner})
-      if (entry.kind === 'todo' && this.todoHasNeedsUserDecision(entry.data) && supportsSecondOpinion(this.model.features)) {
-        Column() {
-          SecondOpinionPanel({
-            model: this.model,
-            kind: 'decision',
-            todoId: entry.id,
-            decisionTitle: entry.title || Wire.text(entry.data, 'title'),
-            decisionAsk: Wire.object(entry.data, 'ask'),
-            askedAt: Wire.text(Wire.object(entry.data, 'ask'), 'asked_at'),
-            currentHash: this.decisionHashFor(
-              entry.id,
-              entry.title || Wire.text(entry.data, 'title'),
-              Wire.object(entry.data, 'ask'),
-              Wire.text(Wire.object(entry.data, 'ask'), 'asked_at')
-            ),
-            manager: Wire.text(entry.data, 'manager') || this.feed.owner,
-            readOnly: !this.active || !this.model.canApprove(),
-            idPrefix: 'assistant.tray.second_opinion.' + entry.id
-          })
-        }.width('100%').padding({ left: 12, right: 12, bottom: 6 })
-      }
+      if (this.expandedEntry === entry.key() && entry.kind === 'todo' && entry.bucket === 'needs') this.trayTodoExpanded(entry)
       if (this.expandedEntry===entry.key() && entry.kind==='message') this.message(entry.data)
       if (this.expandedEntry===entry.key() && entry.kind==='plan') this.planCard(entry.data,this.pinnedTrayPlan?.id===entry.id)
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1051,6 +2018,13 @@ export struct AssistantCards {
         Circle().width(9).height(9).fill(row.bucket==='needs' ? Colors.needsMark : row.bucket==='working' ? Colors.workingMark : Colors.tertiary)
       }
     }.width(16).accessibilityLevel('no')
+  }
+
+  private boardBucketsOrder(): string[] {
+    if (this.boardBucketFilter === 'progress' && this.boardRows.some((row: TaskTrayRow) => row.bucket === 'working')) {
+      return ['working'];
+    }
+    return ['needs', 'working', 'unread', 'followup', 'done', 'failed'];
   }
 
   @Builder taskBoard() {
@@ -1084,7 +2058,7 @@ export struct AssistantCards {
       } else {
         Scroll() {
           Column({space:18}) {
-            ForEach(['needs','working','unread','followup','done','failed'],(bucket:string) => {
+            ForEach(this.boardBucketsOrder(),(bucket:string) => {
               if (this.boardRows.some((row:TaskTrayRow) => row.bucket===bucket)) {
                 Column() {
                   Text(this.boardSectionTitle(bucket)+' · '+this.boardRows.filter((row:TaskTrayRow) => row.bucket===bucket).length)
@@ -1128,7 +2102,7 @@ export struct AssistantCards {
                           SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary])
                         }.width('100%').padding({left:20,right:20,top:14,bottom:14}).constraintSize({minHeight:row.note ? 67.5 : 66})
                       }.width('100%').padding(0).backgroundColor(Color.Transparent).onClick(() => this.openBoardRow(row)).id('tasks-board.'+row.kind+'.'+row.id)
-                    },(row:TaskTrayRow,index:number) => JSON.stringify([index,row.key(),row.title,row.note,row.status]))
+                    },(row:TaskTrayRow,index:number) => String(index) + ':' + row.key() + ':' + row.title + ':' + row.note + ':' + row.status)
                   }.width('100%').backgroundColor(Colors.sheetCard).borderRadius(Tokens.radiusCard).clip(true)
                 }.width('100%').alignItems(HorizontalAlign.Start)
               }
@@ -1167,14 +2141,20 @@ export struct AssistantCards {
         alignContent: FlexAlign.Center,
         space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) }
       }) {
-        Text(this.trayLabel(this.trayBucket))
+        Text(
+          tr('card_action_section_count')
+            .replace('{title}', this.trayLabel(this.trayBucket))
+            .replace('{count}', String(this.trayCount(this.trayBucket)))
+        )
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontFeature(Tokens.tabularNumerals)
           .fontWeight(FontWeight.Medium)
           .fontColor(Colors.secondary)
           .flexGrow(1)
           .flexShrink(1)
+          .id('action-tray.title')
         if (this.trayBucket === 'needs' && isAcceptAllEligibleCount(this.acceptAllCandidates().length)) {
           Button({ type: ButtonType.Capsule }) {
             if (this.feed.acceptingVerifications) {
@@ -1199,13 +2179,22 @@ export struct AssistantCards {
             .id('tray-accept-all')
         }
         Button({type:ButtonType.Normal}) {
-          Text(tr('all'))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.secondary)
-            .padding({left:12,right:12,top:3,bottom:3}).backgroundColor(Colors.control).borderRadius(Tokens.radiusCard)
-        }.constraintSize({minWidth:50,minHeight:44}).padding(0).backgroundColor(Color.Transparent)
+          Row({ space: Tokens.spaceXxs }) {
+            Text(tr('card_action_all_tasks'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.secondary)
+              .maxLines(1)
+            SymbolGlyph(Symbols.expand)
+              .fontSize('11vp')
+              .fontColor([Colors.tertiary])
+              .accessibilityLevel('no')
+          }
+          .padding({ left: Tokens.spaceS, right: Tokens.spaceXs })
+        }.constraintSize({ minWidth: Tokens.touch, minHeight: Tokens.touch }).padding(0).backgroundColor(Color.Transparent)
+          .accessibilityText(tr('card_action_all_tasks'))
           .onClick(() => { this.trayOpen=false; this.boardOpen=true; }).id('action-tray.board')
         Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('15vp').fontColor([Colors.secondary]) }
           .width(44).height(44).padding(0).backgroundColor(Color.Transparent).accessibilityText(tr('close')).onClick(() => this.trayOpen=false).id('action-tray.close')
@@ -1324,12 +2313,6 @@ export struct AssistantCards {
   }
   @Builder decisionNavigation() {
     Row({space:8}) {
-      Row({space:4}) {
-        ForEach(this.decisionPager!.dots(this.decisionIds),(at:number) => {
-          Blank().width(this.metric(at===this.decisionPager!.position(this.decisionIds) ? 18 : 9)).height(this.metric(9)).borderRadius(this.metric(9)/2)
-            .backgroundColor(at===this.decisionPager!.position(this.decisionIds) ? Colors.link : Colors.control).accessibilityLevel('no')
-        },(at:number) => String(at))
-      }
       Text(String(this.decisionPager!.position(this.decisionIds)+1)+' / '+String(this.decisionIds.length))
         .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('caption'))
@@ -1716,6 +2699,106 @@ export struct AssistantCards {
       .backgroundColor($r('sys.color.comp_background_tertiary'))
   }
 
+  private messageIsWriteBack(item: Record<string, Object>): boolean {
+    const body = this.itemBody(item);
+    return Wire.text(item, 'kind') === 'write_back' || Wire.text(body, 'kind') === 'write_back' || Wire.has(body, 'offers');
+  }
+
+  private messageReplyActions(item: Record<string, Object>): ReplyDraftCardActions {
+    const body = this.itemBody(item);
+    return resolveReplyDraftCardActions({ card: body['card'] });
+  }
+
+  private messageWriteBackActions(item: Record<string, Object>): WriteBackCardActions {
+    const body = this.itemBody(item);
+    const offerKind = Wire.text(body, 'offer_kind') || Wire.text(Wire.object(body, 'offers'), 'kind');
+    return resolveWriteBackCardActions({
+      card: body['card'],
+      offers: body['offers'],
+      kind: offerKind,
+      handback: Wire.bool(body, 'handback')
+    });
+  }
+
+  private messageAsideLater(item: Record<string, Object>): boolean {
+    if (this.messageIsWriteBack(item)) return !!this.messageWriteBackActions(item).later;
+    return !!this.messageReplyActions(item).later;
+  }
+
+  private messageAsideDismiss(item: Record<string, Object>): CardActionState | undefined {
+    if (this.messageIsWriteBack(item)) return this.messageWriteBackActions(item).dismiss;
+    return this.messageReplyActions(item).dismiss;
+  }
+
+  private messageCanEdit(item: Record<string, Object>): boolean {
+    if (!this.messageIsWriteBack(item)) return true;
+    return this.messageWriteBackActions(item).canEdit;
+  }
+
+  private formatFeedMarkdown(text: string, outward: boolean): string {
+    if (!text || !outward) return text;
+    return outwardSafeMarkdown(text, (host: string): string =>
+      tr('card_action_outward_picture').replace('{host}', host)
+    );
+  }
+
+  @Builder messageAsideMenu(item: Record<string, Object>) {
+    Menu() {
+      if (this.messageAsideLater(item) || this.messageAsideDismiss(item)) {
+        MenuItemGroup({ header: tr('card_action_put_it_aside') }) {
+          if (this.messageAsideLater(item)) {
+            MenuItem({ content: tr('card_action_later') })
+              .onClick(() => {
+                Haptics.tap();
+                this.feed.putWriteBackAsideLater(this.messageId(item));
+              })
+          }
+          if (this.messageAsideDismiss(item)) {
+            MenuItem({ content: tr('card_action_dismiss') })
+              .enabled(!this.messageAsideDismiss(item)!.disabled && this.feed.messageCanDismiss(item))
+              .onClick(() => {
+                if (this.messageAsideDismiss(item)!.disabled) return;
+                void this.feed.dismissMessage(this.messageId(item));
+              })
+          }
+        }
+      }
+    }
+  }
+
+  @Builder cardDetailsSheetBuilder() {
+    CardDetailsSheet({
+      title: this.cardDetailsTitle || tr('disclosure_details'),
+      bodyText: this.cardDetailsBody,
+      bodyFormat: this.cardDetailsFormat,
+      outwardWrite: this.cardDetailsOutward,
+      rawLabel: tr('disclosure_original'),
+      rawText: this.cardDetailsRaw,
+      onLink: (address: string) => this.onLink(address),
+      onClose: () => { this.cardDetailsOpen = false; }
+    })
+  }
+
+  @Builder trayVerifySheetBuilder() {
+    if (this.trayVerifyDrawerRow && this.trayVerifyDrawerItem) {
+      VerifyDrawerSheet({
+        model: this.model,
+        feed: this.feed,
+        item: this.trayVerifyDrawerItem!,
+        row: this.trayVerifyDrawerRow!,
+        active: this.active && this.model.connected,
+        showsOpen: true,
+        onLink: (address: string) => this.onLink(address),
+        onOpen: () => {
+          const id = Wire.text(this.trayVerifyDrawerRow!, 'id');
+          const todo = id ? this.feed.openTodo(id) : undefined;
+          if (todo) this.onOpenTodo(todo);
+        },
+        onClose: () => { this.trayVerifyDrawerOpen = false; }
+      })
+    }
+  }
+
   @Builder review(item: Record<string, Object>) {
     Column({ space: Tokens.gap }) {
       Text(Wire.text(this.itemBody(item), 'title', tr('assistant_feed_review')))
@@ -1728,7 +2811,29 @@ export struct AssistantCards {
         .minFontScale(Tokens.typeMinScale('secondary'))
         .maxFontScale(Tokens.typeMaxScale('secondary'))
         .fontColor($r('sys.color.font_secondary'))
-      if (Wire.text(this.itemBody(item), 'note')) MarkdownText({ text: Wire.text(this.itemBody(item), 'note'), onLink: (address: string) => this.onLink(address) })
+      if (Wire.text(this.itemBody(item), 'note')) {
+        MarkdownText({
+          text: foldCardText(this.formatFeedMarkdown(Wire.text(this.itemBody(item), 'note'), Wire.bool(this.itemBody(item), 'outward_write')), { maxLines: 6 }).text,
+          onLink: (address: string) => this.onLink(address)
+        })
+        if (foldCardText(Wire.text(this.itemBody(item), 'note'), { maxLines: 6 }).truncated || Wire.text(this.itemBody(item), 'note').length > 320) {
+          Disclosure({
+            open: false,
+            kind: 'details',
+            label: tr('disclosure_details'),
+            viewId: 'assistant.review.details.' + Wire.text(item, 'id'),
+            onToggle: () => {
+              this.openFeedCardDetails(
+                Wire.text(this.itemBody(item), 'title', tr('assistant_feed_review')),
+                Wire.text(this.itemBody(item), 'note'),
+                'markdown',
+                Wire.bool(this.itemBody(item), 'outward_write'),
+                this.itemBody(item)
+              );
+            }
+          })
+        }
+      }
       ForEach(Wire.rows(this.itemBody(item), 'checks'), (check: Record<string, Object>, index: number) => {
         Row({ space: Tokens.gap }) {
           Text(Wire.text(check, 'criterion'))
@@ -1794,7 +2899,29 @@ export struct AssistantCards {
         .minFontScale(Tokens.typeMinScale('cardTitle'))
         .maxFontScale(Tokens.typeMaxScale('cardTitle'))
         .fontWeight(FontWeight.Medium)
-      if (this.reportText(item)) MarkdownText({ text: this.reportText(item), onLink: (address: string) => this.onLink(address) })
+      if (this.reportText(item)) {
+        MarkdownText({
+          text: foldCardText(this.formatFeedMarkdown(this.reportText(item), Wire.bool(this.itemBody(item), 'outward_write')), { maxLines: 6 }).text,
+          onLink: (address: string) => this.onLink(address)
+        })
+        if (foldCardText(this.reportText(item), { maxLines: 6 }).truncated || this.reportText(item).length > 320) {
+          Disclosure({
+            open: false,
+            kind: 'details',
+            label: tr('disclosure_details'),
+            viewId: 'assistant.report.details.' + Wire.text(item, 'id'),
+            onToggle: () => {
+              this.openFeedCardDetails(
+                tr('assistant_feed_report'),
+                this.reportText(item),
+                'markdown',
+                Wire.bool(this.itemBody(item), 'outward_write'),
+                this.itemBody(item)
+              );
+            }
+          })
+        }
+      }
       else Text(tr('assistant_feed_report_unavailable'))
         .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary'))
@@ -1805,74 +2932,133 @@ export struct AssistantCards {
   }
 
   @Builder message(item: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text([Wire.text(this.itemBody(item), 'sender'), Wire.text(this.itemBody(item), 'chat')].filter((value: string) => !!value).join(' · ') || tr('assistant_feed_message'))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary')).width('100%')
-      if (Wire.text(this.itemBody(item), 'text')) MarkdownText({ text: Wire.text(this.itemBody(item), 'text'), onLink: (address: string) => this.onLink(address) })
-      if (this.messageTodoId(item) && Object.keys(this.messageTodo(item)).length > 0) {
-        ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: Wire.text(this.messageTodo(item), 'title'),
-          secondaryText: this.stateLabel(this.todoState(this.messageTodoId(item))) }) }).onClick(() => this.openMessageTodo(item))
-      }
-      Text(tr('assistant_feed_message_' + this.messageState(item)))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary'))
-      if (this.messageState(item) === 'sent') {
-        Text(Wire.text(this.itemBody(item), 'sent', Wire.text(this.itemBody(item), 'draft')))
-          .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyReading'))
-          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-          .width('100%')
-      } else {
-        TextArea({ text: this.feed.messageDraft(item), placeholder: tr('assistant_feed_draft') })
-          .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyReading'))
-          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-          .height(Tokens.inputExpanded).enabled(this.messageState(item) === 'open' && !this.feed.busyKeys.includes('message:' + this.messageId(item)))
-          .onChange((value: string) => this.feed.setMessageDraft(this.messageId(item), value)).id('assistant-feed.draft.' + this.messageId(item))
-      }
-      if (this.messageState(item) === 'open') {
-        if (this.feed.messageSenderState(item).hasOptions || this.feed.messageSenderState(item).loading || this.feed.messageSenderState(item).loadFailed) {
-          OutboundSenderPicker({
-            state: this.feed.messageSenderState(item),
-            forApproval: false,
-            disabled: this.feed.busyKeys.includes('message:' + this.messageId(item)),
-            compact: this.environment.isCompactSlab,
-            canRetry: true,
-            identityPrefix: 'assistant.message.sender.' + this.messageId(item),
-            onSelect: (key: string) => this.feed.selectMessageSender(this.messageId(item), key),
-            onRetry: () => { void this.feed.loadMessageSenders(item, true); }
-          })
+    if (this.feed.isWriteBackAside(this.messageId(item))) {
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: Tokens.spaceXs }) {
+          SymbolGlyph(Symbols.inbox).fontSize('14vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+          Text(tr('card_action_write_back_aside') + ' · ' + tr('card_action_undo'))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.secondary)
+            .maxLines(1)
         }
-        Row({ space: Tokens.gap }) {
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_send')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_send', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_feed_send')).bindTips(tr('assistant_feed_send')).enabled(this.feed.messageCanSend(item)).onClick(() => this.confirmSend(item))
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_dismiss')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_dismiss', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_feed_dismiss')).bindTips(tr('assistant_feed_dismiss')).enabled(this.feed.messageCanDismiss(item))
-            .onClick(() => this.feed.dismissMessage(this.messageId(item)))
-        }.width('100%')
-      } else if (this.messageState(item) === 'pending') {
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick(() => this.feed.refresh())
-      } else if (this.messageState(item) === 'dismissed' && this.feed.messageCanUndo(item)) {
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_undo_dismiss')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_undo_dismiss', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_feed_undo_dismiss')).bindTips(tr('assistant_feed_undo_dismiss')).onClick(() => this.feed.undoDismissMessage(this.messageId(item)))
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
       }
-      if (Wire.text(this.itemBody(item), 'filed_at')) Text(tr('assistant_feed_filed_elsewhere'))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary'))
-      if (Wire.text(item, 'ref')) Button({ type: ButtonType.Normal }) { Row({ space: Tokens.inset }) {
-        Text(tr('assistant_feed_open_inbox'))
-          .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyUi'))
-          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-          .fontColor(Colors.ink).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary])
-      }.width('100%').constraintSize({ minHeight: Tokens.touch }) }.buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor(Color.Transparent).width('100%').padding({ left: Tokens.page, right: Tokens.page }).onClick(() => this.openInbox(item))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor($r('sys.color.comp_background_tertiary'))
+      .constraintSize({ minHeight: Tokens.touch })
+      .backgroundColor(Colors.control)
+      .onClick(() => {
+        Haptics.tap();
+        this.feed.restoreWriteBackAsideLater(this.messageId(item));
+      })
+      .id('assistant.message.aside_pill.' + this.messageId(item))
+    } else {
+      Column({ space: Tokens.gap }) {
+        Text([Wire.text(this.itemBody(item), 'sender'), Wire.text(this.itemBody(item), 'chat')].filter((value: string) => !!value).join(' · ') || tr('assistant_feed_message'))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor($r('sys.color.font_secondary')).width('100%')
+        if (Wire.text(this.itemBody(item), 'text')) {
+          MarkdownText({
+            text: foldCardText(this.formatFeedMarkdown(Wire.text(this.itemBody(item), 'text'), Wire.bool(this.itemBody(item), 'outward_write')), { maxLines: 5 }).text,
+            onLink: (address: string) => this.onLink(address)
+          })
+          if (foldCardText(Wire.text(this.itemBody(item), 'text'), { maxLines: 5 }).truncated || Wire.text(this.itemBody(item), 'text').length > 280) {
+            Disclosure({
+              open: false,
+              kind: 'details',
+              label: tr('disclosure_details'),
+              viewId: 'assistant.message.details.' + this.messageId(item),
+              onToggle: () => {
+                this.openFeedCardDetails(
+                  [Wire.text(this.itemBody(item), 'sender'), Wire.text(this.itemBody(item), 'chat')].filter((value: string) => !!value).join(' · ') || tr('assistant_feed_message'),
+                  Wire.text(this.itemBody(item), 'text'),
+                  'markdown',
+                  Wire.bool(this.itemBody(item), 'outward_write'),
+                  this.itemBody(item)
+                );
+              }
+            })
+          }
+        }
+        if (this.messageTodoId(item) && Object.keys(this.messageTodo(item)).length > 0) {
+          ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: Wire.text(this.messageTodo(item), 'title'),
+            secondaryText: this.stateLabel(this.todoState(this.messageTodoId(item))) }) }).onClick(() => this.openMessageTodo(item))
+        }
+        Text(tr('assistant_feed_message_' + this.messageState(item)))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor($r('sys.color.font_secondary'))
+        if (this.messageState(item) === 'sent') {
+          Text(Wire.text(this.itemBody(item), 'sent', Wire.text(this.itemBody(item), 'draft')))
+            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyReading'))
+            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+            .width('100%')
+        } else if (this.messageCanEdit(item)) {
+          TextArea({ text: this.feed.messageDraft(item), placeholder: tr('assistant_feed_draft') })
+            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyReading'))
+            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+            .height(Tokens.inputExpanded).enabled(this.messageState(item) === 'open' && !this.feed.busyKeys.includes('message:' + this.messageId(item)))
+            .onFocus(() => this.setWaveTrayInputFocus(true))
+            .onBlur(() => this.setWaveTrayInputFocus(false))
+            .onChange((value: string) => this.feed.setMessageDraft(this.messageId(item), value)).id('assistant-feed.draft.' + this.messageId(item))
+        } else if (this.feed.messageDraft(item)) {
+          Text(this.feed.messageDraft(item))
+            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyReading'))
+            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+            .fontColor(Colors.ink)
+            .width('100%')
+        }
+        if (this.messageState(item) === 'open') {
+          if (this.feed.messageSenderState(item).hasOptions || this.feed.messageSenderState(item).loading || this.feed.messageSenderState(item).loadFailed) {
+            OutboundSenderPicker({
+              state: this.feed.messageSenderState(item),
+              forApproval: false,
+              disabled: this.feed.busyKeys.includes('message:' + this.messageId(item)),
+              compact: this.environment.isCompactSlab,
+              canRetry: true,
+              identityPrefix: 'assistant.message.sender.' + this.messageId(item),
+              onSelect: (key: string) => this.feed.selectMessageSender(this.messageId(item), key),
+              onRetry: () => { void this.feed.loadMessageSenders(item, true); }
+            })
+          }
+          Row({ space: Tokens.gap }) {
+            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_send')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_send', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_feed_send')).bindTips(tr('assistant_feed_send')).enabled(this.feed.messageCanSend(item)).onClick(() => this.confirmSend(item))
+            if (this.messageAsideLater(item) || this.messageAsideDismiss(item)) {
+              Button({ type: ButtonType.Circle }) { this.moreDotsGlyph(Colors.secondary) }
+                .attributeModifier(ButtonStyles.chrome)
+                .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
+                .accessibilityText(tr('more'))
+                .bindMenu(this.messageAsideMenu(item))
+                .id('assistant-feed.more.' + this.messageId(item))
+            }
+          }.width('100%')
+        } else if (this.messageState(item) === 'pending') {
+          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick(() => this.feed.refresh())
+        } else if (this.messageState(item) === 'dismissed' && this.feed.messageCanUndo(item)) {
+          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_undo_dismiss')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_undo_dismiss', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_feed_undo_dismiss')).bindTips(tr('assistant_feed_undo_dismiss')).onClick(() => this.feed.undoDismissMessage(this.messageId(item)))
+        }
+        if (Wire.text(this.itemBody(item), 'filed_at')) Text(tr('assistant_feed_filed_elsewhere'))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor($r('sys.color.font_secondary'))
+        if (Wire.text(item, 'ref')) Button({ type: ButtonType.Normal }) { Row({ space: Tokens.inset }) {
+          Text(tr('assistant_feed_open_inbox'))
+            .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyUi'))
+            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontColor(Colors.ink).layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary])
+        }.width('100%').constraintSize({ minHeight: Tokens.touch }) }.buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor(Color.Transparent).width('100%').padding({ left: Tokens.page, right: Tokens.page }).onClick(() => this.openInbox(item))
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+    }
   }
 
   private todoState(todoId: string): string {
@@ -2032,13 +3218,33 @@ export struct AssistantCards {
     else if (Wire.text(item, 'kind') === 'task') this.taskCarryover(item)
     else if (Wire.text(item, 'kind') === 'plan') { if (this.detailOnly) this.planCard(item); else this.planSummary(item) }
     else if (Wire.text(item, 'kind') === 'receipt') { if (this.detailOnly) this.receipt(item); else this.receiptSummary(item) }
-    else if (Wire.text(item,'kind')==='brief') AssistantBriefCard({model:this.model,feed:this.feed,item:item,active:this.active,onOpenTriage:() => this.onOpenTriage(),onOpen:(row:ResourceRow) => this.onOpenResource(row),onLink:(address:string) => { if (address.startsWith('persona://') && assistantCardResource(address, this.model.profile.id, this.feed.owner, this.model.sessions.concat(this.model.conversations))) this.openCardResource(address); else if (this.onScopedLink) this.onScopedLink(address, this.feed.owner); else this.onLink(address); }})
+    else if (Wire.text(item,'kind')==='brief' || Wire.text(item,'kind')==='today') AssistantBriefCard({model:this.model,feed:this.feed,item:item,active:this.active,onOpenTriage:() => this.onOpenTriage(),onOpen:(row:ResourceRow) => this.onOpenResource(row),onOpenRunningTray:() => this.openTodayRunningTray(),onPreparePrompt:(promptText:string) => this.prepareTodayPrompt(promptText),onLink:(address:string) => { if (address.startsWith('persona://') && assistantCardResource(address, this.model.profile.id, this.feed.owner, this.model.sessions.concat(this.model.conversations))) this.openCardResource(address); else if (this.onScopedLink) this.onScopedLink(address, this.feed.owner); else this.onLink(address); }})
     else if (Wire.text(item, 'kind') === 'answered') this.answered(item)
     else if (Wire.text(item, 'kind') === 'review') this.review(item)
     else if (Wire.text(item, 'kind') === 'routed') this.routed(item)
     else if (Wire.text(item, 'kind') === 'report') this.report(item)
-    else if (Wire.text(item, 'kind') === 'message') this.message(item)
+    else if (Wire.text(item, 'kind') === 'message' || Wire.text(item, 'kind') === 'write_back') this.message(item)
     else this.unsupported(item)
+  }
+
+  private openTodayRunningTray(): void {
+    if (!this.active) return;
+    this.trayOwner = this.trayScope();
+    if (this.dockOnly) {
+      this.trayBucket = 'progress';
+      this.trayOpen = true;
+    } else {
+      this.boardBucketFilter = 'progress';
+      this.boardOpen = true;
+    }
+  }
+
+  private prepareTodayPrompt(promptText: string): void {
+    if (!this.active || !promptText) return;
+    const existing = this.model.draft.trim();
+    const nextDraft = !existing ? promptText : (existing.includes(promptText) ? this.model.draft : this.model.draft.trimEnd() + '\n\n' + promptText);
+    this.model.updateDraft(nextDraft);
+    toastCenter.info(tr('card_action_draft_prepared'));
   }
 
   private planEditMachineIds(): string[] {
@@ -2139,28 +3345,44 @@ export struct AssistantCards {
   }
 
   build() {
-    if (this.dockOnly) {
-      Column() {
-        this.taskDock()
-        Column().width(0).height(0).bindSheet($$this.boardOpen,this.taskBoard(),{height:'97.4%',preferType:SheetType.BOTTOM,
-          dragBar:false,showClose:false,onDisappear:()=>this.boardClosed()})
-        Column().width(0).height(0).bindSheet($$this.failureOpen,this.failureDetail(),{height:'97.4%',detents:['60%','97.4%'],detentSelection:'97.4%',
-          preferType:SheetType.BOTTOM,dragBar:false,showClose:false,onDisappear:()=>this.hideFailure()})
-      }.width('100%')
-        .bindSheet($$this.feed.editing, this.planEditor(), {
-          title: { title: tr('assistant_feed_edit_plan') }, height: SheetSize.LARGE, showClose: true,
-          onAppear: () => { this.editorReady = true; this.measureEditor(); }, onDisappear: () => this.editorReady = false,
-          onWillDismiss: () => this.feed.cancelPlanEdit()
-        })
-    } else if (this.item) {
-      if (this.detailOnly) {
-        Column() { this.activity(this.item) }.width('100%')
+    Column({ space: 0 }) {
+      if (this.dockOnly) {
+        Column() {
+          this.taskDock()
+          Column().width(0).height(0).bindSheet($$this.trayVerifyDrawerOpen, this.trayVerifySheetBuilder(), {
+            height: SheetSize.LARGE,
+            showClose: false,
+            dragBar: true,
+            backgroundColor: Colors.sheetBackground,
+            onDisappear: () => { this.trayVerifyDrawerOpen = false; }
+          })
+        }.width('100%')
           .bindSheet($$this.feed.editing, this.planEditor(), {
             title: { title: tr('assistant_feed_edit_plan') }, height: SheetSize.LARGE, showClose: true,
             onAppear: () => { this.editorReady = true; this.measureEditor(); }, onDisappear: () => this.editorReady = false,
-          onWillDismiss: () => this.feed.cancelPlanEdit()
+            onWillDismiss: () => this.feed.cancelPlanEdit()
           })
-      } else this.activity(this.item)
-    }
+      } else if (this.item) {
+        if (this.detailOnly) {
+          Column() { this.activity(this.item) }.width('100%')
+            .bindSheet($$this.feed.editing, this.planEditor(), {
+              title: { title: tr('assistant_feed_edit_plan') }, height: SheetSize.LARGE, showClose: true,
+              onAppear: () => { this.editorReady = true; this.measureEditor(); }, onDisappear: () => this.editorReady = false,
+            onWillDismiss: () => this.feed.cancelPlanEdit()
+            })
+        } else this.activity(this.item)
+      }
+      Column().width(0).height(0).bindSheet($$this.boardOpen,this.taskBoard(),{height:'97.4%',preferType:SheetType.BOTTOM,
+        dragBar:false,showClose:false,onDisappear:()=>this.boardClosed()})
+      Column().width(0).height(0).bindSheet($$this.failureOpen,this.failureDetail(),{height:'97.4%',detents:['60%','97.4%'],detentSelection:'97.4%',
+        preferType:SheetType.BOTTOM,dragBar:false,showClose:false,onDisappear:()=>this.hideFailure()})
+      Column().width(0).height(0).bindSheet($$this.cardDetailsOpen, this.cardDetailsSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground,
+        onDisappear: () => { this.cardDetailsOpen = false; }
+      })
+    }.width('100%')
   }
 }

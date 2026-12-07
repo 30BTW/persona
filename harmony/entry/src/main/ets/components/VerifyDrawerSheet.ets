@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import {
   buildVerifyDrawerContent,
   VerifyDrawerCheckItem,
@@ -5,6 +6,7 @@ import {
   VerifyDrawerDeliverable
 } from '../core/VerifyDrawer';
 import { Colors } from '../design/Colors';
+import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
@@ -15,7 +17,7 @@ import { ClientModel } from '../models/ClientModel';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
-import { BriefRowActions } from './BriefRowActions';
+import { BriefOpenButton, BriefRowActions } from './BriefRowActions';
 import { CardLinksView } from './CardLinksView';
 import { sanitizeCardDeliverableUrl } from '../core/CardLinks';
 
@@ -33,6 +35,22 @@ export struct VerifyDrawerSheet {
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private checksExpanded: boolean = false;
+  @Local private returnInputFocused: boolean = false;
+
+  aboutToDisappear(): void {
+    if (this.returnInputFocused) {
+      this.returnInputFocused = false;
+      nativeEnvironment.leaveTextInput();
+    }
+  }
+
+  private hasLiveBriefRoute(): boolean {
+    if (Wire.text(this.item, 'kind') !== 'brief' || !Array.isArray(this.feed.items)) return false;
+    const itemId = Wire.text(this.item, 'id');
+    return !!itemId && this.feed.items.some((entry: Record<string, Object>) =>
+      Wire.text(entry, 'kind') === 'brief' && Wire.text(entry, 'id') === itemId
+    );
+  }
 
   private remainingFileDeliverables(content: VerifyDrawerContent): VerifyDrawerDeliverable[] {
     const todoId = Wire.text(this.row, 'id');
@@ -73,6 +91,65 @@ export struct VerifyDrawerSheet {
     if (kind === 'image') return $r('sys.symbol.picture');
     if (kind === 'link') return Symbols.expand;
     return Symbols.document;
+  }
+
+  private verifyTodoId(): string {
+    return Wire.text(this.row, 'id');
+  }
+
+  private verifyAskedAt(): string {
+    const todo = this.resolveLinkedTodo();
+    return Wire.text(this.row, 'asked_at') || (todo ? Wire.text(Wire.object(todo, 'ask'), 'asked_at') : '');
+  }
+
+  private verifyReturnKey(): string {
+    return this.feed.verifyReturnKey(this.verifyTodoId(), this.verifyAskedAt());
+  }
+
+  private returnCriterionOptions(): Record<string, string>[] {
+    const todo = this.resolveLinkedTodo();
+    if (!todo) return [];
+    const sup = Wire.object(todo, 'supervision');
+    const raw = Wire.rows(sup, 'criteria');
+    const out: Record<string, string>[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const criterion = Wire.text(raw[i], 'criterion').trim();
+      const revision = Wire.text(raw[i], 'revision').trim();
+      if (criterion && revision) {
+        const entry: Record<string, string> = {};
+        entry['criterion'] = criterion;
+        entry['revision'] = revision;
+        out.push(entry);
+      }
+    }
+    return out;
+  }
+
+  private canReturn(): boolean {
+    if (!this.active || !this.verifyTodoId()) return false;
+    const state = this.feed.verifyReturnState(this.verifyReturnKey());
+    if (state === 'busy' || state === 'returned' || state === 'pending' || state === 'already') return false;
+    const criteria = this.returnCriterionOptions();
+    const conv = Wire.text(this.item, 'conversation') || (this.resolveLinkedTodo() ? Wire.text(this.resolveLinkedTodo()!, 'origin') : '');
+    return criteria.length > 0 || !!conv;
+  }
+
+  private submitReturn(): void {
+    const key = this.verifyReturnKey();
+    const options = this.returnCriterionOptions();
+    const pickedName = this.feed.selectedVerifyReturnCriterion(key, options.length > 0 ? options[0]['criterion'] : '');
+    const picked = options.find((opt: Record<string, string>) => opt['criterion'] === pickedName) || options[0];
+    const todo = this.resolveLinkedTodo();
+    const conv = Wire.text(this.item, 'conversation') || (todo ? Wire.text(todo, 'origin') : '');
+    void this.feed.submitVerifyReturn(
+      this.verifyTodoId(),
+      this.verifyAskedAt(),
+      picked ? picked['criterion'] : '',
+      picked ? picked['revision'] : '',
+      conv,
+      this.feed.verifyReturnDraft(key),
+      tr('card_action_verify_returned')
+    );
   }
 
   build() {
@@ -324,19 +401,250 @@ export struct VerifyDrawerSheet {
       .backgroundColor(Colors.sheetBackground)
 
       Divider().strokeWidth(Tokens.divider).color(Colors.divider)
-      Column() {
-        BriefRowActions({
-          feed: this.feed,
-          item: this.item,
-          row: this.row,
-          section: 'accept',
-          active: this.active,
-          showsOpen: this.showsOpen,
-          onOpen: () => {
-            this.onClose();
-            this.onOpen();
+      Column({ space: Tokens.spaceS }) {
+        if (['returned', 'pending', 'already'].includes(this.feed.verifyReturnState(this.verifyReturnKey()))) {
+          Text(tr(
+            this.feed.verifyReturnState(this.verifyReturnKey()) === 'pending'
+              ? 'card_action_verify_returned_delivering'
+              : this.feed.verifyReturnState(this.verifyReturnKey()) === 'already'
+                ? 'brief_row_already'
+                : 'card_action_verify_returned'
+          ))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.secondary)
+            .width('100%')
+            .id('verify.drawer.return.outcome')
+        } else if (this.feed.isVerifyReturnOpen(this.verifyReturnKey())) {
+          Column({ space: Tokens.spaceS }) {
+            if (this.returnCriterionOptions().length > 1) {
+              Text(tr('card_action_verify_criterion_label'))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.secondary)
+                .width('100%')
+              Flex({
+                wrap: FlexWrap.Wrap,
+                alignItems: ItemAlign.Center,
+                alignContent: FlexAlign.Center,
+                space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) }
+              }) {
+                ForEach(this.returnCriterionOptions(), (opt: Record<string, string>) => {
+                  Button(opt['criterion'], { type: ButtonType.Capsule })
+                    .constraintSize({ minHeight: Tokens.touch })
+                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
+                    .backgroundColor(
+                      this.feed.selectedVerifyReturnCriterion(this.verifyReturnKey(), this.returnCriterionOptions()[0]['criterion']) === opt['criterion']
+                        ? Colors.action
+                        : Colors.control
+                    )
+                    .fontColor(
+                      this.feed.selectedVerifyReturnCriterion(this.verifyReturnKey(), this.returnCriterionOptions()[0]['criterion']) === opt['criterion']
+                        ? Colors.onAction
+                        : Colors.ink
+                    )
+                    .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+                    .accessibilityText(opt['criterion'])
+                    .onClick(() => {
+                      Haptics.selection();
+                      this.feed.selectVerifyReturnCriterion(this.verifyReturnKey(), opt['criterion']);
+                    })
+                    .id('verify.drawer.criterion.' + opt['criterion'])
+                }, (opt: Record<string, string>, idx: number) => String(idx) + ':' + (opt['criterion'] || ''))
+              }.width('100%')
+            }
+
+            TextArea({
+              text: this.feed.verifyReturnDraft(this.verifyReturnKey()),
+              placeholder: tr('card_action_verify_return_placeholder')
+            })
+              .width('100%')
+              .constraintSize({ minHeight: 72 })
+              .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('bodyReading'))
+              .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+              .fontColor(Colors.ink)
+              .placeholderColor(Colors.secondary)
+              .backgroundColor(Colors.subtle)
+              .borderRadius(Tokens.radiusControl)
+              .padding(Tokens.spaceS)
+              .enabled(this.feed.verifyReturnState(this.verifyReturnKey()) !== 'busy')
+              .onFocus(() => {
+                if (!this.returnInputFocused) {
+                  this.returnInputFocused = true;
+                  nativeEnvironment.enterTextInput();
+                }
+              })
+              .onBlur(() => {
+                if (this.returnInputFocused) {
+                  this.returnInputFocused = false;
+                  nativeEnvironment.leaveTextInput();
+                }
+              })
+              .onChange((val: string) => this.feed.setVerifyReturnDraft(this.verifyReturnKey(), val))
+              .id('verify.drawer.return.input')
+
+            if (this.feed.verifyReturnState(this.verifyReturnKey()) === 'stale') {
+              Text(tr('card_action_verify_stale'))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.needsMark)
+                .width('100%')
+                .id('verify.drawer.return.stale')
+            } else if (this.feed.verifyReturnState(this.verifyReturnKey()) === 'failed') {
+              Text(this.feed.verifyReturnError(this.verifyReturnKey()) || tr('failed'))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.danger)
+                .width('100%')
+                .id('verify.drawer.return.error')
+            }
+
+            Flex({
+              wrap: FlexWrap.Wrap,
+              justifyContent: FlexAlign.End,
+              alignItems: ItemAlign.Center,
+              alignContent: FlexAlign.Center,
+              space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+            }) {
+              Button(tr('cancel'), { type: ButtonType.Capsule })
+                .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .accessibilityText(tr('cancel'))
+                .enabled(this.feed.verifyReturnState(this.verifyReturnKey()) !== 'busy')
+                .onClick(() => {
+                  Haptics.tap();
+                  this.feed.cancelVerifyReturn(this.verifyReturnKey());
+                })
+                .id('verify.drawer.return.cancel')
+
+              Button(tr('card_action_verify_return_submit'), { type: ButtonType.Capsule })
+                .attributeModifier(ButtonStyles.primaryFor(this.env.isCompactSlab))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .accessibilityText(tr('card_action_verify_return_submit'))
+                .enabled(this.canReturn())
+                .onClick(() => {
+                  Haptics.tap();
+                  this.submitReturn();
+                })
+                .id('verify.drawer.return.submit')
+            }.width('100%')
           }
-        })
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        } else {
+          Row({ space: Tokens.spaceS }) {
+            if (this.canReturn()) {
+              Button(tr('card_action_verify_return'), { type: ButtonType.Capsule })
+                .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .accessibilityText(tr('card_action_verify_return'))
+                .flexShrink(0)
+                .onClick(() => {
+                  Haptics.tap();
+                  const opts = this.returnCriterionOptions();
+                  this.feed.openVerifyReturn(this.verifyReturnKey(), opts.length > 0 ? opts[0]['criterion'] : '');
+                })
+                .id('verify.drawer.return')
+            }
+            if (this.hasLiveBriefRoute()) {
+              Column() {
+                BriefRowActions({
+                  feed: this.feed,
+                  item: this.item,
+                  row: this.row,
+                  section: 'accept',
+                  active: this.active,
+                  showsOpen: this.showsOpen,
+                  onOpen: () => {
+                    this.onClose();
+                    this.onOpen();
+                  }
+                })
+              }.layoutWeight(1)
+            } else {
+              Column({ space: Tokens.spaceXs }) {
+                Flex({
+                  wrap: FlexWrap.Wrap,
+                  justifyContent: FlexAlign.End,
+                  alignItems: ItemAlign.Center,
+                  alignContent: FlexAlign.Center,
+                  space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+                }) {
+                  if (this.showsOpen) {
+                    BriefOpenButton({
+                      title: Wire.text(this.row, 'title'),
+                      identity: 'verify.drawer.open.' + this.verifyTodoId(),
+                      tall: true,
+                      onOpen: () => {
+                        this.onClose();
+                        this.onOpen();
+                      }
+                    })
+                  }
+                  if (this.feed.decisionOutcome(this.verifyReturnKey()) === 'pending') {
+                    Text(tr('card_action_recorded_pending'))
+                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontColor(Colors.secondary)
+                      .id('verify.drawer.pass.pending')
+                  } else if (this.feed.decisionOutcome(this.verifyReturnKey()) === 'recorded') {
+                    Text(tr('card_action_recorded_supervisor'))
+                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontColor(Colors.secondary)
+                      .id('verify.drawer.pass.recorded')
+                  } else if (['accepted', 'handled', 'already_handled'].includes(this.feed.decisionOutcome(this.verifyReturnKey()))) {
+                    Text(tr('card_action_answer_recorded'))
+                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontColor(Colors.secondary)
+                      .id('verify.drawer.pass.accepted')
+                  } else {
+                    Button(tr('card_action_verify_pass'), { type: ButtonType.Capsule })
+                      .attributeModifier(ButtonStyles.primaryFor(this.env.isCompactSlab))
+                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .accessibilityText(tr('card_action_verify_pass') + ' ' + Wire.text(this.row, 'title'))
+                      .enabled(this.active && this.model.connected && this.feed.decisionOutcome(this.verifyReturnKey()) !== 'busy')
+                      .onClick(() => {
+                        Haptics.tap();
+                        void this.feed.answerTodoDecision(this.verifyTodoId(), this.verifyAskedAt(), '');
+                      })
+                      .id('verify.drawer.pass')
+                  }
+                }.width('100%')
+                if (this.feed.decisionError(this.verifyReturnKey())) {
+                  Text(this.feed.decisionError(this.verifyReturnKey()))
+                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontColor(Colors.danger)
+                    .id('verify.drawer.pass.error')
+                }
+              }.layoutWeight(1).alignItems(HorizontalAlign.End)
+            }
+          }.width('100%').alignItems(VerticalAlign.Center)
+        }
       }
       .width('100%')
       .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceM, bottom: Tokens.spaceL })

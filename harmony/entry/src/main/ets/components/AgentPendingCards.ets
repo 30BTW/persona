@@ -11,6 +11,10 @@ import { DecisionDrafts } from '../models/QuestionWorkspace';
 import { Decision } from '../models/Wire';
 import { InteractionDecisionForm } from './InteractionDecisionForm';
 
+/**
+ * Composer-slot pending agent cards for the active conversation (`inTray = false`).
+ * Card actions follow `InteractionDecisionForm`'s non-tray contract (no task `later`/`dismiss` put-aside actions).
+ */
 @ComponentV2
 export struct AgentPendingCards {
   @Require @Param model: ClientModel;

@@ -2,6 +2,7 @@ import { i18n } from '@kit.LocalizationKit';
 import { LengthMetrics } from '@kit.ArkUI';
 import { interactionIsDelegated } from '../models/InteractionDecision';
 import { briefWaitDuration } from '../core/PhoneBrief';
+import { relativeActivityDate } from '../core/PhoneDate';
 import {
   NeedsYouTimePart,
   NeedsYouTimeStrings,
@@ -40,6 +41,12 @@ import {
 import { VerifyDrawerSheet } from './VerifyDrawerSheet';
 
 const STAGES: string[] = ['plan', 'develop', 'review', 'merge', 'deploy', 'verify'];
+const TODAY_SECTION_LIMIT: number = 3;
+
+interface TodayDigestEntry {
+  kind: string;
+  row: Record<string, Object>;
+}
 
 @ComponentV2
 export struct AssistantBriefCard {
@@ -49,6 +56,8 @@ export struct AssistantBriefCard {
   @Param active: boolean = false;
   @Event onOpen: (row: ResourceRow) => void = () => {};
   @Event onOpenTriage: () => void = () => {};
+  @Event onOpenRunningTray: () => void = () => {};
+  @Event onPreparePrompt: (promptText: string) => void = (_promptText: string) => {};
   @Event onLink: (address: string) => void = (_address: string) => {};
 
   private rowDeliverables(row: Record<string, Object>): CardDeliverableLink[] {
@@ -133,6 +142,7 @@ export struct AssistantBriefCard {
   }
 
   @Computed get body(): Record<string, Object> { return Wire.object(this.item, 'body'); }
+  @Computed get isTodayCard(): boolean { return Wire.text(this.item, 'kind') === 'today'; }
   @Computed get hasPastRows(): boolean { return this.rows('failed').length + this.rows('done').length > 0; }
   @Computed get stageNamesFit(): boolean {
     if (this.stageWidth <= 0) return true;
@@ -392,19 +402,96 @@ export struct AssistantBriefCard {
     if (count > 0) this.note(tr('session_brief_more').replace('{count}', String(count)))
   }
 
-  @Builder heading(label: string, icon: Resource, tint: ResourceColor) {
-    Row({ space: 8 }) {
-      Stack() {
-        Rect().fill(tint).opacity(0.14).radius(6).width('100%').height('100%')
-        SymbolGlyph(icon).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([tint])
-      }.width(PhoneStyle.formSize(24, 32, this.env.fontScale)).aspectRatio(1)
+  @Builder heading(label: string, empty: boolean = false) {
+    Row({ space: 6 }) {
       Text(label)
         .fontSize(Tokens.typeSize('sectionHeader', this.env.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('sectionHeader'))
         .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
         .fontFeature(Tokens.tabularNumerals)
-        .fontWeight(600).fontColor(Colors.secondary)
-    }.padding({top: 4}).accessibilityGroup(true)
+        .fontWeight(empty ? FontWeight.Normal : 600)
+        .fontColor(empty ? Colors.tertiary : Colors.secondary)
+    }.padding({ top: 4 }).accessibilityGroup(true)
+  }
+
+  private cardTimestampLabel(): string {
+    const raw = Wire.text(this.item, 'at') || Wire.text(this.item, 'created_at');
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) return '';
+    return relativeActivityDate(
+      ms,
+      this.needsTimeNow,
+      this.language(),
+      tr('agent_time_just_now'),
+      tr('kb_minutes_ago'),
+      tr('kb_yesterday')
+    );
+  }
+
+  private todayClockTime(raw: string): string {
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) return '';
+    return new Date(ms).toLocaleTimeString(this.language(), {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    });
+  }
+
+  private todayNeedEntries(): TodayDigestEntry[] {
+    const out: TodayDigestEntry[] = [];
+    for (const r of this.rows('waiting')) out.push({ kind: 'waiting', row: r });
+    for (const r of this.rows('pending_review')) out.push({ kind: 'review', row: r });
+    return out;
+  }
+
+  private todayPastEntries(): TodayDigestEntry[] {
+    const out: TodayDigestEntry[] = [];
+    for (const r of this.rows('failed')) out.push({ kind: 'failed', row: r });
+    for (const r of this.rows('done')) out.push({ kind: 'done', row: r });
+    return out;
+  }
+
+  private todayAtMePreview(): string {
+    const chats = this.rows('at_me').slice(0, 2);
+    const lines: string[] = [];
+    for (const chat of chats) {
+      const name = Wire.text(chat, 'name').trim();
+      const preview = Wire.text(chat, 'preview').trim();
+      if (name && preview) lines.push(name + ': ' + preview);
+      else if (name || preview) lines.push(name || preview);
+    }
+    return lines.join('\n');
+  }
+
+  private openTodoId(row: Record<string, Object>): void {
+    if (!this.owned()) return;
+    const id = Wire.text(row, 'id');
+    if (!id) return;
+    const todo = new ResourceRow(id, Wire.text(row, 'title'), 'todo');
+    todo.group = this.model.profile.id;
+    todo.manager = this.model.profile.manager;
+    this.onOpen(todo);
+  }
+
+  private todayWaitingDetail(row: Record<string, Object>): string {
+    const explicitAsk = Wire.text(row, 'ask').trim();
+    if (explicitAsk) return explicitAsk;
+    const id = Wire.text(row, 'id');
+    if (!id) return '';
+    const decisions = this.model.pendingDecisions.length
+      ? this.model.pendingDecisions
+      : (this.model.decision ? [this.model.decision] : []);
+    for (const d of decisions) {
+      if (interactionIsDelegated(d)) continue;
+      const parsed = Wire.parse(d.raw);
+      const todoId = Wire.text(Wire.object(parsed, 'todo'), 'id') || Wire.text(parsed, 'todo_id');
+      if (todoId === id) {
+        const prompt = (Wire.text(parsed, 'question') || d.prompt || Wire.text(parsed, 'title')).trim();
+        if (prompt) return prompt;
+      }
+    }
+    return '';
   }
 
   @Builder stageDot(index: number, current: number) {
@@ -544,15 +631,37 @@ export struct AssistantBriefCard {
             .fontFeature(Tokens.tabularNumerals)
             .fontColor(this.briefDeadlineTint(this.briefDeadlineInfo(row).tone))
         }
-        BriefRowActions({feed: this.feed, item: this.item, row: row, section: section, active: this.owned(),
-          showsOpen: !!this.destination(section, row), onOpen: () => this.openRow(section, row)})
+        Flex({
+          direction: FlexDirection.Row,
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.End,
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) }
+        }) {
+          if (section === 'accept' && this.owned() && !this.feed.briefOutcome(section, row)) {
+            Button(tr('card_action_verify_return'), { type: ButtonType.Capsule })
+              .constraintSize({ minHeight: Tokens.controlTouch })
+              .padding({ left: 12, right: 12 })
+              .backgroundColor(Colors.control)
+              .fontColor(Colors.link)
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .accessibilityText(tr('card_action_verify_return') + ' ' + Wire.text(row, 'title'))
+              .onClick(() => { this.openVerifyDrawer(row); })
+              .id('assistant.brief.return.' + Wire.text(row, 'id'))
+          }
+          BriefRowActions({feed: this.feed, item: this.item, row: row, section: section, active: this.owned(),
+            showsOpen: !!this.destination(section, row), onOpen: () => this.openRow(section, row)})
+        }.width('100%')
       }
       if (section === 'progress' && STAGES.includes(this.shownStage(row))) this.stages(this.shownStage(row))
       else if (section === 'progress' && this.shownStage(row)) this.note(this.shownStage(row))
     }.width('100%').alignItems(HorizontalAlign.Start).padding({top: 4, bottom: 4})
   }
 
-  @Builder section(section: string, icon: Resource, tint: ResourceColor) {
+  @Builder section(section: string) {
     Column({ space: 4 }) {
       Flex({
         wrap: FlexWrap.Wrap,
@@ -562,26 +671,28 @@ export struct AssistantBriefCard {
         space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) }
       }) {
         Row() {
-          this.heading(tr('session_brief_' + section + '_count').replace('{count}', String(this.count(section))), icon, tint)
+          this.heading(
+            tr('session_brief_' + section + '_count').replace('{count}', String(this.count(section))),
+            this.count(section) === 0
+          )
         }
         .flexShrink(1)
         if (section === 'accept' && isAcceptAllEligibleCount(this.briefAcceptAllCandidates().length)) {
           Button(tr('accept_all_button').replace('{count}', String(this.briefAcceptAllCandidates().length)), { type: ButtonType.Capsule })
-            .constraintSize({ minHeight: 32 })
-            .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
+            .constraintSize({ minHeight: Tokens.controlTouch })
             .padding({ left: 10, right: 10 })
             .backgroundColor(Colors.action)
             .fontColor(Colors.onAction)
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
+            .accessibilityText(tr('accept_all_button').replace('{count}', String(this.briefAcceptAllCandidates().length)))
             .enabled(!this.feed.acceptingVerifications && this.model.connected)
             .onClick(() => { this.promptBriefAcceptAll(this.briefAcceptAllCandidates()); })
             .id('assistant.brief.accept_all')
         }
       }
       .width('100%')
-      if (!this.rows(section).length && (section === 'waiting' || section === 'accept')) this.note(tr('session_brief_empty'))
       ForEach(this.rows(section), (row: Record<string, Object>) => {
         if (section !== 'accept' || this.feed.briefOutcome(section, row) !== 'completed') this.itemRow(section, row)
       },
@@ -594,17 +705,16 @@ export struct AssistantBriefCard {
     Column({ space: 4 }) {
       if (this.hasPastRows) {
         Row({ space: 8 }) {
-          this.heading(this.pastTitle(), $r('sys.symbol.clock'), Colors.link)
+          this.heading(this.pastTitle(), false)
           Blank()
           SymbolGlyph(this.pastOpen ? Symbols.up : Symbols.down).fontSize(Tokens.interfaceFontVp(14, nativeEnvironment.fontScale)).fontColor([Colors.tertiary])
-        }.width('100%').accessibilityGroup(true).accessibilityRole(AccessibilityRoleType.BUTTON)
+        }.width('100%').constraintSize({ minHeight: Tokens.controlTouch }).accessibilityGroup(true).accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityDescription(tr(this.pastOpen ? 'control_expanded' : 'control_collapsed'))
           .onClick(() => { this.pastOpen = !this.pastOpen; }).id('assistant.brief.past')
       } else {
-        this.heading(this.pastTitle(), $r('sys.symbol.clock'), Colors.link)
-        this.note(tr('session_brief_empty'))
+        this.heading(this.pastTitle(), true)
       }
-      if (!this.hasPastRows || this.pastOpen) {
+      if (this.hasPastRows && this.pastOpen) {
         ForEach(this.rows('failed'), (row: Record<string, Object>) => { this.pastRow('failed', row) },
           (row: Record<string, Object>, index: number) => String(index) + ':' + Wire.text(row, 'id') + ':' + Wire.text(row, 'title') + ':' + Wire.text(row, 'detail'))
         ForEach(this.rows('done'), (row: Record<string, Object>) => { this.pastRow('done', row) },
@@ -616,7 +726,7 @@ export struct AssistantBriefCard {
 
   @Builder setup() {
     Column({ space: 4 }) {
-      this.heading(tr('session_brief_setup'), Symbols.gear, Colors.secondary)
+      this.heading(tr('session_brief_setup'), false)
       this.note(tr('session_brief_setup_note'))
       ForEach(this.setupRows, (line: Record<string, Object>) => {
         Row({ space: 12 }) {
@@ -631,38 +741,305 @@ export struct AssistantBriefCard {
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
               .labelStyle({maxLines: 1, overflow: TextOverflow.Ellipsis})
-              .constraintSize({minHeight: Tokens.controlBar})
+              .constraintSize({minHeight: Tokens.controlTouch})
               .fontWeight(600).padding({left: 12, right: 12}).backgroundColor(Colors.control).fontColor(Colors.link)
+              .accessibilityText(tr('open_settings') + ' ' + Wire.text(line, 'text'))
               .onClick(() => { if (this.owned()) this.onOpenTriage(); }).id('assistant.brief.setup.' + Wire.text(line, 'id'))
           }
         }.width('100%').padding({top: 4, bottom: 4})
-      }, (line: Record<string, Object>) => JSON.stringify(line))
+      }, (line: Record<string, Object>, index: number) => Wire.text(line, 'id') + ':' + String(index))
     }.width('100%').alignItems(HorizontalAlign.Start).id('assistant.brief.setup')
+  }
+
+  @Builder todayDigestRow(dotColor: ResourceColor, icon: Resource | undefined, iconColor: ResourceColor, titleText: string, detailText: string, timeText: string, showsChevron: boolean, rowId: string, onTap: (() => void) | undefined) {
+    Row({ space: 10 }) {
+      if (icon !== undefined) {
+        SymbolGlyph(icon)
+          .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
+          .fontColor([iconColor])
+      } else {
+        Circle().width(8).height(8).fill(dotColor)
+      }
+      Column({ space: 2 }) {
+        Text(titleText)
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(Colors.ink)
+        if (detailText) {
+          Text(detailText)
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(Colors.secondary)
+        }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      if (timeText) {
+        Text(timeText)
+          .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontColor(Colors.tertiary)
+      }
+      if (showsChevron) {
+        SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.tertiary])
+      }
+    }
+    .width('100%')
+    .constraintSize({ minHeight: Tokens.controlTouch })
+    .padding({ top: 4, bottom: 4 })
+    .accessibilityGroup(true)
+    .onClick(onTap)
+    .id(rowId)
+  }
+
+  @Builder todayBody() {
+    if (
+      this.todayNeedEntries().length === 0 &&
+      this.rows('done').length === 0 &&
+      Math.max(Wire.number(this.body, 'failed_total', 0), this.rows('failed').length) === 0 &&
+      Wire.number(this.body, 'working', 0) <= 0 &&
+      this.rows('meetings').length === 0 &&
+      this.rows('at_me').length === 0
+    ) {
+      this.note(tr('card_action_today_empty'))
+    } else {
+      Column({ space: 8 }) {
+        if (this.todayNeedEntries().length > 0) {
+          Column({ space: 2 }) {
+            this.heading(
+              tr('card_action_section_count')
+                .replace('{title}', tr('card_action_today_needs_you'))
+                .replace('{count}', String(this.todayNeedEntries().length)),
+              false
+            )
+            ForEach(
+              this.todayNeedEntries().slice(0, TODAY_SECTION_LIMIT),
+              (entry: TodayDigestEntry) => {
+                this.todayDigestRow(
+                  entry.kind === 'review' ? Colors.working : Colors.needs,
+                  undefined,
+                  Colors.secondary,
+                  Wire.text(entry.row, 'title'),
+                  entry.kind === 'review' ? tr('card_action_today_review_detail') : this.todayWaitingDetail(entry.row),
+                  this.todayClockTime(Wire.text(entry.row, 'at')),
+                  this.owned(),
+                  'assistant.today.' + entry.kind + '.' + Wire.text(entry.row, 'id'),
+                  this.owned() ? () => { Haptics.tap(); this.openTodoId(entry.row); } : undefined
+                )
+              },
+              (entry: TodayDigestEntry, index: number) => 'today:need:' + entry.kind + ':' + Wire.text(entry.row, 'id') + ':' + String(index)
+            )
+            if (this.todayNeedEntries().length > TODAY_SECTION_LIMIT) {
+              this.note(tr('card_action_more_count').replace('{count}', String(this.todayNeedEntries().length - TODAY_SECTION_LIMIT)))
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start).id('assistant.today.needs')
+        }
+        if (this.rows('done').length > 0 || Math.max(Wire.number(this.body, 'failed_total', 0), this.rows('failed').length) > 0) {
+          Column({ space: 2 }) {
+            this.heading(
+              tr('card_action_section_count')
+                .replace('{title}', tr('card_action_today_since_last_night'))
+                .replace('{count}', String(this.rows('done').length + Math.max(Wire.number(this.body, 'failed_total', 0), this.rows('failed').length))),
+              false
+            )
+            ForEach(
+              this.todayPastEntries().slice(0, TODAY_SECTION_LIMIT),
+              (entry: TodayDigestEntry) => {
+                this.todayDigestRow(
+                  Colors.positive,
+                  entry.kind === 'done' ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.exclamationmark_circle_fill'),
+                  entry.kind === 'done' ? Colors.positive : Colors.danger,
+                  Wire.text(entry.row, 'title'),
+                  entry.kind === 'failed' ? this.pastDetail('failed', entry.row) : '',
+                  this.todayClockTime(Wire.text(entry.row, 'at')),
+                  this.owned(),
+                  'assistant.today.' + entry.kind + '.' + Wire.text(entry.row, 'id'),
+                  this.owned() ? () => {
+                    Haptics.tap();
+                    if (entry.kind === 'failed' && Wire.text(entry.row, 'kind') === 'routine') {
+                      const machineId = Wire.text(entry.row, 'machine_id');
+                      const sessionId = Wire.text(entry.row, 'session_id');
+                      if (machineId && sessionId) {
+                        const listed = this.model.sessions.find((s: ResourceRow) =>
+                          s.machine === machineId && (s.session || s.id) === sessionId
+                        );
+                        if (listed) {
+                          this.onOpen(listed);
+                          return;
+                        }
+                      }
+                      const linkedTodoId = Wire.text(entry.row, 'todo_id');
+                      if (linkedTodoId || this.feed.directoryTodos.some((t: Record<string, Object>) => Wire.text(t, 'id') === Wire.text(entry.row, 'id'))) {
+                        const todoRow = linkedTodoId
+                          ? Wire.payload(['id', 'title'], [linkedTodoId, Wire.text(entry.row, 'title')])
+                          : entry.row;
+                        this.openTodoId(todoRow);
+                        return;
+                      }
+                      this.onLink('persona://open?dest=todos');
+                    } else {
+                      this.openTodoId(entry.row);
+                    }
+                  } : undefined
+                )
+              },
+              (entry: TodayDigestEntry, index: number) => 'today:past:' + entry.kind + ':' + Wire.text(entry.row, 'id') + ':' + String(index)
+            )
+            if ((this.rows('done').length + Math.max(Wire.number(this.body, 'failed_total', 0), this.rows('failed').length)) > Math.min(this.todayPastEntries().length, TODAY_SECTION_LIMIT)) {
+              this.note(tr('card_action_more_count').replace('{count}', String((this.rows('done').length + Math.max(Wire.number(this.body, 'failed_total', 0), this.rows('failed').length)) - Math.min(this.todayPastEntries().length, TODAY_SECTION_LIMIT))))
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start).id('assistant.today.past')
+        }
+        if (Wire.number(this.body, 'working', 0) > 0 || this.rows('meetings').length > 0) {
+          Column({ space: 2 }) {
+            this.heading(tr('card_action_today_title'), false)
+            if (Wire.number(this.body, 'working', 0) > 0) {
+              this.todayDigestRow(
+                Colors.working,
+                undefined,
+                Colors.working,
+                tr('card_action_today_tasks_in_progress').replace('{count}', String(Wire.number(this.body, 'working', 0))),
+                '',
+                '',
+                true,
+                'assistant.today.working',
+                () => { Haptics.tap(); this.onOpenRunningTray(); }
+              )
+            }
+            ForEach(
+              this.rows('meetings').slice(0, TODAY_SECTION_LIMIT),
+              (meeting: Record<string, Object>, index: number) => {
+                Row({ space: 10 }) {
+                  SymbolGlyph($r('sys.symbol.clock'))
+                    .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                    .fontColor([Colors.link])
+                  Column({ space: 2 }) {
+                    Text(Wire.text(meeting, 'title'))
+                      .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('secondary'))
+                      .maxFontScale(Tokens.typeMaxScale('secondary'))
+                      .fontWeight(FontWeight.Medium)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .fontColor(Colors.ink)
+                    if (this.todayClockTime(Wire.text(meeting, 'start'))) {
+                      this.note(this.todayClockTime(Wire.text(meeting, 'start')))
+                    }
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                  Button(tr('card_action_today_prepare'), { type: ButtonType.Capsule })
+                    .constraintSize({ minHeight: Tokens.controlTouch })
+                    .padding({ left: 12, right: 12 })
+                    .backgroundColor(Colors.control)
+                    .fontColor(Colors.link)
+                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .accessibilityText(tr('card_action_today_prepare') + ' ' + Wire.text(meeting, 'title'))
+                    .onClick(() => {
+                      Haptics.tap();
+                      const clock = this.todayClockTime(Wire.text(meeting, 'start'));
+                      this.onPreparePrompt(
+                        tr('card_action_today_prepare_prompt')
+                          .replace('{title}', Wire.text(meeting, 'title'))
+                          .replace('{time}', clock)
+                      );
+                    })
+                    .id('assistant.today.prepare.' + String(index))
+                }.width('100%').constraintSize({ minHeight: Tokens.controlTouch }).padding({ top: 4, bottom: 4 })
+              },
+              (meeting: Record<string, Object>, index: number) => 'today:meeting:' + Wire.text(meeting, 'start') + ':' + String(index)
+            )
+          }.width('100%').alignItems(HorizontalAlign.Start).id('assistant.today.today')
+        }
+        if (this.rows('at_me').length > 0) {
+          Column({ space: 4 }) {
+            this.heading(tr('card_action_today_messages'), false)
+            Row({ space: 10 }) {
+              SymbolGlyph(Symbols.persona)
+                .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor([Colors.link])
+              Column({ space: 2 }) {
+                Text(
+                  Wire.number(this.body, 'unread', 0) > 0
+                    ? tr('card_action_today_at_me_unread')
+                        .replace('{count}', String(this.rows('at_me').length))
+                        .replace('{unread}', String(Wire.number(this.body, 'unread', 0)))
+                    : tr('card_action_today_at_me').replace('{count}', String(this.rows('at_me').length))
+                )
+                  .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('secondary'))
+                  .maxFontScale(Tokens.typeMaxScale('secondary'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.ink)
+                if (this.todayAtMePreview()) this.note(this.todayAtMePreview())
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+              Button(tr('card_action_today_go_through'), { type: ButtonType.Capsule })
+                .constraintSize({ minHeight: Tokens.controlTouch })
+                .padding({ left: 12, right: 12 })
+                .backgroundColor(Colors.control)
+                .fontColor(Colors.link)
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .accessibilityText(tr('card_action_today_go_through'))
+                .onClick(() => {
+                  Haptics.tap();
+                  this.onPreparePrompt(tr('card_action_today_go_through_prompt'));
+                })
+                .id('assistant.today.go_through')
+            }.width('100%').constraintSize({ minHeight: Tokens.controlTouch }).padding({ top: 4, bottom: 4 })
+          }.width('100%').alignItems(HorizontalAlign.Start).id('assistant.today.messages')
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }
   }
 
   build() {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.sun_max_fill')).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.secondary])
-        Text(Wire.text(this.body, 'title') || tr('assistant_detail_brief'))
+        Text(this.isTodayCard ? tr('card_action_today_title') : (Wire.text(this.body, 'title') || tr('assistant_detail_brief')))
           .fontSize(Tokens.typeSize('sectionHeader', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('sectionHeader'))
           .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
-          .maxLines(1).fontWeight(600).fontColor(Colors.secondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontWeight(600)
+          .fontColor(Colors.secondary)
+          .layoutWeight(1)
+        if (this.cardTimestampLabel()) {
+          Text(this.cardTimestampLabel())
+            .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('label'))
+            .maxFontScale(Tokens.typeMaxScale('label'))
+            .fontFeature(Tokens.tabularNumerals)
+            .fontColor(Colors.tertiary)
+        }
+      }.width('100%')
+      if (this.isTodayCard) {
+        this.todayBody()
+      } else {
+        if (Wire.bool(this.body, 'waiting_unknown')) {
+          this.heading(tr('session_brief_waiting_unknown'), false)
+          this.note(tr('session_brief_waiting_note'))
+        } else { this.section('waiting') }
+        Divider().color(Colors.divider)
+        this.past()
+        Divider().color(Colors.divider)
+        this.section('accept')
+        if (this.count('later')) { Divider().color(Colors.divider); this.section('later') }
+        if (this.count('progress')) { Divider().color(Colors.divider); this.section('progress') }
+        if (this.setupRows.length) { Divider().color(Colors.divider); this.setup() }
       }
-      if (Wire.bool(this.body, 'waiting_unknown')) {
-        this.heading(tr('session_brief_waiting_unknown'), $r('sys.symbol.hand_raised_fingers_spread'), Colors.needs)
-        this.note(tr('session_brief_waiting_note'))
-      } else { this.section('waiting', $r('sys.symbol.hand_raised_fingers_spread'), Colors.needs) }
-      Divider().color(Colors.divider)
-      this.past()
-      Divider().color(Colors.divider)
-      this.section('accept', $r('sys.symbol.checkmark_circle'), Colors.positive)
-      if (this.count('later')) { Divider().color(Colors.divider); this.section('later', $r('sys.symbol.questionmark_circle'), Colors.secondary) }
-      if (this.count('progress')) { Divider().color(Colors.divider); this.section('progress', $r('sys.symbol.gearshape_fill'), Colors.working) }
-      if (this.setupRows.length) { Divider().color(Colors.divider); this.setup() }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(PhoneStyle.page).backgroundColor(Colors.surface)
-      .border({width: Tokens.divider, color: Colors.divider, radius: Tokens.card}).borderRadius(Tokens.card).id('assistant.brief.card')
+      .border({width: Tokens.divider, color: Colors.divider, radius: Tokens.card}).borderRadius(Tokens.card).id(this.isTodayCard ? 'assistant.today.card' : 'assistant.brief.card')
       .bindSheet($$this.verifyDrawerOpen, this.verifyDrawerSheetBuilder(), {
         height: SheetSize.LARGE,
         showClose: false,
