@@ -314,5 +314,8 @@
   "inbox_forward_summary_failed_one": "{count} failed",
   "inbox_forward_summary_failed_other": "{count} failed",
   "inbox_forward_open_message": "Original message",
-  "inbox_forward_open_link": "View link"
+  "inbox_forward_open_link": "View link",
+  "tray_wrapup": "Wrap up",
+  "tray_empty_wrapup": "Nothing to wrap up",
+  "tray_inbox": "Inbox"
 }

@@ -291,5 +291,8 @@
   "inbox_forward_summary_fallback_other": "{count} 件を監督へ引き継ぎ",
   "inbox_forward_summary_failed_other": "{count} 件転送失敗",
   "inbox_forward_open_message": "元のメッセージ",
-  "inbox_forward_open_link": "リンクを開く"
+  "inbox_forward_open_link": "リンクを開く",
+  "tray_wrapup": "仕上げ",
+  "tray_empty_wrapup": "仕上げるものはありません",
+  "tray_inbox": "受信トレイ"
 }

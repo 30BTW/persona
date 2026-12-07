@@ -68,6 +68,7 @@
   "assistant-tasks.tray_review",
   "assistant-tasks.tray_running",
   "assistant-tasks.tray_verify",
+  "assistant-tasks.tray_wrapup",
   "chat-actionrow",
   "chat-chatview",
   "chat-comments.preparing_images",

@@ -291,5 +291,8 @@
   "inbox_forward_summary_fallback_other": "{count} 条已转交督办",
   "inbox_forward_summary_failed_other": "{count} 条转发失败",
   "inbox_forward_open_message": "查看原消息",
-  "inbox_forward_open_link": "查看链接"
+  "inbox_forward_open_link": "查看链接",
+  "tray_wrapup": "收尾",
+  "tray_empty_wrapup": "暂无要收尾的事",
+  "tray_inbox": "收件箱"
 }

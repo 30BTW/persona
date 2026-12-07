@@ -57,6 +57,9 @@ const TaskBoard = lazyPage(() => import("./TaskBoard").then((m) => m.TaskBoard))
 export const ParkedTasks = lazyPage(() => import("./ParkedTaskRow").then((m) => m.ParkedTaskRows));
 // the Finished tray's rows, seeing one and its empty line come with its first opening, in the Parked rows' chunk (#10922)
 export const FinishedTasks = lazyPage(() => import("./ParkedTaskRow").then((m) => m.FinishedTaskRows));
+// The Wrap up tray's rows (#24989), in the hand-off card's own chunk: the capsule row counts the items from the
+// Inbox store (views/assistant/Tasks.tsx), so the entry and its number cost the first screen nothing of this.
+export const WrapUpTasks = lazyPage(() => import("./HandoffCard").then((m) => m.WrapUpRows));
 
 // ── a task's actions ──
 
