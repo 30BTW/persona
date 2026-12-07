@@ -14,7 +14,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -146,6 +148,43 @@ func TestAssistantSnapshotIsKeptAndShown(t *testing.T) {
 	if _, err := link.Snapshot(ctx, snap); err != nil || pushes() != 0 {
 		t.Fatalf("nothing changed, nothing pushed: %v", err)
 	}
+}
+
+func TestAssistantPartialSnapshotPreservesExtensionMode(t *testing.T) {
+	h := &Hub{}
+	link := assistantLink{h}
+	c := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}
+	send := func(s assistantwire.Snapshot) {
+		t.Helper()
+		s.Epoch = "test-epoch"
+		if got, err := link.keepSnapshot(c, s); err != nil || !got.OK || got.Seq != s.Seq {
+			t.Fatalf("snapshot %d: got %+v, %v", s.Seq, got, err)
+		}
+	}
+	p := principal{Extension: "calendar", Manager: assistantwire.AssistantID, Scopes: []string{extwire.ScopeAgentsPermissionMode}}
+	checkMode := func(sid, want string) {
+		t.Helper()
+		if got := h.extensionModeRefused(p, "server", sid, map[string]any{"permission_mode": "default"}); got != want {
+			t.Fatalf("permission mode for %s: got refusal %q, want %q", sid, got, want)
+		}
+	}
+	opened := assistantwire.SessionView{SessionID: "opened", MachineID: "server", OpenedBy: p.Extension}
+	main := assistantwire.SessionView{SessionID: "main", MachineID: "server", OpenedBy: p.Extension}
+	send(assistantwire.Snapshot{Seq: 1, Partial: true, Sessions: []assistantwire.SessionView{opened}})
+	checkMode(opened.SessionID, "")
+	send(assistantwire.Snapshot{Seq: 2, Sessions: []assistantwire.SessionView{opened, main}})
+	send(assistantwire.Snapshot{Seq: 3, Partial: true,
+		Sessions: []assistantwire.SessionView{{SessionID: opened.SessionID, MachineID: "server"}},
+		Profile:  &assistantwire.Profile{Main: main.SessionID, MachineID: "server"},
+	})
+	checkMode(opened.SessionID, "")
+	checkMode(main.SessionID, modeRefusedNotOpened)
+	if _, err := link.keepSnapshot(c, assistantwire.Snapshot{Epoch: "test-epoch", Seq: 2}); !errors.Is(err, assistantwire.ErrStaleSnapshot) {
+		t.Fatalf("stale snapshot: %v", err)
+	}
+	checkMode(opened.SessionID, "")
+	send(assistantwire.Snapshot{Seq: 4})
+	checkMode(opened.SessionID, modeRefusedNotOpened)
 }
 
 // The hub answers the assistant's device.call from the machine (its node's methods as they are) or from what it

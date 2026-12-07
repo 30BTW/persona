@@ -153,7 +153,7 @@ type fleetBook struct {
 	hideAgentIntro   atomic.Uint64
 	hideAgentIntroAt atomic.Int64
 
-	// rep is the last snapshot's parts the session lists show (fleetTakeSnapshot).
+	// rep is the last snapshot's parts the session lists show (fleetKeepSnapshot).
 	rep fleetReport
 
 	mutesMu sync.Mutex

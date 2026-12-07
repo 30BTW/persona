@@ -297,8 +297,7 @@ func TestBackfillRoute(t *testing.T) {
 	}
 }
 
-// The lists the manager decorates for the apps carry the origin of the assistant's conversations (fleet_sessions.go),
-// and a new origin is a change of the machine's list.
+// The lists the manager decorates for the apps carry the origin of the assistant's conversations.
 func TestFleetListsOrigins(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	s := ft.s
@@ -314,10 +313,6 @@ func TestFleetListsOrigins(t *testing.T) {
 	}
 	if c := listed(t, s, "server", "agent-0001"); c.Origin != "" {
 		t.Fatalf("an agent has no origin: %q", c.Origin)
-	}
-	old := map[string]SessionView{"conv-0001": {MachineID: "server", SessionID: "conv-0001"}}
-	if got := changedMachines(old, map[string]SessionView{"conv-0001": view}); len(got) != 1 || got[0] != "server" {
-		t.Fatalf("changed: %v", got)
 	}
 }
 

@@ -522,17 +522,19 @@ func (l assistantLink) keepSnapshot(c *busConn, s assistantwire.Snapshot) (assis
 	h := l.h
 	from := c.managerID()
 	a := h.assistantOf(from)
-	views := make(map[string]assistantwire.SessionView, len(s.Sessions))
-	for _, v := range s.Sessions {
-		views[v.SessionID] = v
-	}
 	a.mu.Lock()
 	if a.got && s.Epoch == a.epoch && s.Seq <= a.seq {
 		a.mu.Unlock()
 		return assistantwire.SnapshotResult{}, assistantwire.ErrStaleSnapshot
 	}
 	oldProfile := a.profile
-	a.got, a.epoch, a.seq, a.sessions = true, s.Epoch, s.Seq, views
+	if !s.Partial || !a.got {
+		a.sessions = make(map[string]assistantwire.SessionView, len(s.Sessions))
+		for _, v := range s.Sessions {
+			a.sessions[v.SessionID] = v
+		}
+	}
+	a.got, a.epoch, a.seq = true, s.Epoch, s.Seq
 	if s.Profile != nil {
 		a.profile = s.Profile
 		a.profileReported = true
