@@ -1561,6 +1561,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				p.forgetTaskInventory()
 				p.stop()
 				n.rememberTasks(id, nil)
+				if restartForRecovery {
+					// The next model starts under the same conversation id, and the stopped runner holds its launch
+					// slot until it is reaped: wait for it, as the restart below does, or the recovery is refused as a
+					// conversation still running.
+					waitRunnerRetiredForRestart(p)
+				}
 			} else {
 				old := p
 				n.stopAssistantProcessAndForgetTasks(id)
