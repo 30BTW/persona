@@ -1644,7 +1644,10 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
 
 - **In-page tabs (web, #24539)**: a row of tabs that switches which panel of a page is shown (the Tasks workspace's
   Overview / Decisions / Conflicts / Merge train / Bulk tidy, a task's Hierarchy / Split / Merge / Trace, Settings ›
-  Integrations › Data flow) is `Tabs` (`web/src/ui/Tabs.tsx`) with `TabPanel` for the panel it shows. It serves everyone
+  Integrations › Data flow, Settings › Agents' engines and CLI skills' launchers, an extension view's tabs, a computer's
+  Ports / Processes, the Hub backup's Next update / Saved snapshot) is `Tabs` (`web/src/ui/Tabs.tsx`) with `TabPanel` for
+  the panel it shows; a page whose tabs already have ids that links go to (`#settings-claude`) keeps them
+  (`elementIds`). It serves everyone
   who reads a page in parts. A tab is its words in one line, an optional 14 px icon before them and an optional count
   (`CountBadge`: `needs` for what waits for the user, else `neutral`; nothing at zero). The chosen one is in `--ink`
   with a 2 px `--ink` bar on the row's hairline, the others `--ink-3`; 36 px tall, 44 px on a touch screen. The row
@@ -1655,7 +1658,8 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   visit).
   A tab bar is only for panels of one page. Choosing a value (a view such as List / Board, a filter, a mode) is
   `Segmented`, a radio group; going to another page is a link marked `aria-current`. No page writes its own
-  `role="tablist"`: `web/src/ui/Tabs.guard.test.ts` refuses one, and its list of places still to move only shrinks.
+  `role="tablist"`: `web/src/ui/Tabs.guard.test.ts` refuses one, and its list of places still to move only shrinks (three
+  left: the slides' dots, the Team panel's strip with its scroll buttons, a spreadsheet's sheets docked at the bottom).
 
 ### 3.6 Sheets
 
@@ -1740,7 +1744,7 @@ field for these sessions.
 ### 3.7.1.1 Segmented choices (web, #24539)
 
 A row that picks one value (a view such as Workspace / List, a filter such as one computer or all, a mode such as
-Preview / Tail, a route on a map, the assistant whose settings show) is a radio group, never a tab list: `Segmented`
+Preview / Tail, a route on a map, which knowledge map shows, the assistant whose settings show) is a radio group, never a tab list: `Segmented`
 (`web/src/views/assistant/parts.tsx`), or, where a segment holds more than words (a status mark, a count, an avatar),
 the page's own buttons on `SegmentedTrack` with `role="radio"` and `aria-checked`. One keyboard stop: the chosen
 segment has `tabIndex` 0, and `onSegmentKey` (`web/src/ui/Segmented.tsx`) makes Arrow keys, Home and End choose the
