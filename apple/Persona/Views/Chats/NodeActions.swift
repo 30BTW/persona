@@ -52,17 +52,42 @@ nonisolated struct TerminalPanes: Decodable, Sendable, Equatable {
 
         /// What it can do: its node's word, else what such a node did (`HostAbilities.fallback`).
         var abilities: HostAbilities { reported ?? .fallback(kind) }
+
+        /// Workspaces for the regular terminal listing and workspace picker.
+        var ordinaryWorkspaces: [Workspace] { workspaces.filter { $0.role != .home } }
     }
 
     nonisolated struct Workspace: Decodable, Sendable, Equatable {
+        enum Role: Equatable, Sendable {
+            case ordinary, home, unknown
+        }
+
         var id: String
         var label: String
-        enum CodingKeys: String, CodingKey { case id, label }
-        init(id: String, label: String = "") { self.id = id; self.label = label }
+        var role: Role
+        enum CodingKeys: String, CodingKey { case id, label, role }
+        init(id: String, label: String = "", role: Role = .ordinary) {
+            self.id = id
+            self.label = label
+            self.role = role
+        }
+
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
             label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+            switch try c.decodeIfPresent(String.self, forKey: .role) {
+            case "home": role = .home
+            case nil, "": role = .ordinary
+            default: role = .unknown
+            }
+        }
+
+        var displayName: String {
+            if role == .home {
+                return String(localized: "My terminals", comment: "Name of the computer's space for personal shell terminals")
+            }
+            return label.isEmpty ? id : label
         }
     }
 
@@ -70,7 +95,8 @@ nonisolated struct TerminalPanes: Decodable, Sendable, Equatable {
         var id: String
         var workspaceID: String
         var label: String
-        enum CodingKeys: String, CodingKey { case id, label, workspaceID = "workspace_id" }
+        var number: Int? = nil
+        enum CodingKeys: String, CodingKey { case id, label, number, workspaceID = "workspace_id" }
     }
 
     nonisolated struct Pane: Decodable, Sendable, Equatable, Identifiable {
@@ -154,16 +180,22 @@ nonisolated struct HostAbilities: Decodable, Sendable, Equatable {
     var git = false
     /// Start an agent in a plain shell pane (`panes/agent`, Run Agent Here).
     var runHere = false
+    /// The node keeps a home space on this host. This ability requires an explicit announcement.
+    var homeSpace = false
 
-    enum CodingKeys: String, CodingKey { case rename, split, git, closePane = "close_pane", closeTab = "close_tab", runHere = "run_here" }
+    enum CodingKeys: String, CodingKey {
+        case rename, split, git, closePane = "close_pane", closeTab = "close_tab", runHere = "run_here", homeSpace = "home_space"
+    }
 
-    init(rename: Bool = false, closePane: Bool = false, split: Bool = false, closeTab: Bool = false, git: Bool = false, runHere: Bool = false) {
+    init(rename: Bool = false, closePane: Bool = false, split: Bool = false, closeTab: Bool = false, git: Bool = false,
+         runHere: Bool = false, homeSpace: Bool = false) {
         self.rename = rename
         self.closePane = closePane
         self.split = split
         self.closeTab = closeTab
         self.git = git
         self.runHere = runHere
+        self.homeSpace = homeSpace
     }
 
     init(from decoder: Decoder) throws {
@@ -174,12 +206,13 @@ nonisolated struct HostAbilities: Decodable, Sendable, Equatable {
         closeTab = (try? c.decodeIfPresent(Bool.self, forKey: .closeTab)) ?? false
         git = (try? c.decodeIfPresent(Bool.self, forKey: .git)) ?? false
         runHere = (try? c.decodeIfPresent(Bool.self, forKey: .runHere)) ?? false
+        homeSpace = (try? c.decodeIfPresent(Bool.self, forKey: .homeSpace)) ?? false
     }
 
     static let all = Self(rename: true, closePane: true, split: true, closeTab: true, git: true, runHere: true)
 
     /// What a node that does not report abilities does, by host kind ("" is herdr, from a node that does not say):
-    /// classic herdr everything; Orca rename, close pane and Git; Tern and Rex rename; any other host nothing.
+    /// classic herdr's original menu actions; Orca rename, close pane and Git; Tern and Rex rename; any other host nothing.
     static func fallback(_ host: String?) -> Self {
         switch host ?? "" {
         case "", MachineEngine.herdr.rawValue: .all

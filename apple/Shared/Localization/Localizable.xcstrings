@@ -123454,6 +123454,29 @@
         }
       }
     },
+    "My terminals": {
+      "comment": "Name of the computer's space for personal shell terminals",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイターミナル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的终端"
+          }
+        }
+      }
+    },
     "Name": {
       "localizations": {
         "en": {
