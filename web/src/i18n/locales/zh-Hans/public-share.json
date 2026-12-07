@@ -18,7 +18,12 @@
   "copy_code": "复制代码",
   "copy_link": "复制消息链接",
   "link_copied": "已复制链接",
-  "back_to_top": "回到顶部",
+  "jump_to_start": "跳到开头",
+  "jump_to_latest": "跳到最新",
+  "load_older": "加载更早的消息",
+  "loading_older": "正在加载更早的消息…",
+  "load_newer": "加载更新的消息",
+  "loading_newer": "正在加载更新的消息…",
   "image_link": "图片",
   "plain_text": "纯文本",
   "loading": "正在加载分享的对话…",
@@ -27,6 +32,5 @@
   "error": "无法加载此分享页面",
   "error_help": "请检查网络连接后重试。",
   "retry": "重试",
-  "more": "加载更多消息",
   "empty": "此分享对话暂无消息。"
 }

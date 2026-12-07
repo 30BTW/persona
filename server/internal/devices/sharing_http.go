@@ -289,6 +289,7 @@ type shareCreateRequest struct {
 	Machine         string                    `json:"machine"`
 	Session         string                    `json:"session_id"`
 	Title           string                    `json:"title,omitempty"`
+	OpenAt          string                    `json:"open_at,omitempty"`
 	SnapshotID      string                    `json:"snapshot_id"`
 	SnapshotVersion string                    `json:"snapshot_version"`
 	Selection       devicewire.ShareSelection `json:"selection"`
@@ -313,6 +314,10 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !shareRequestUUID(req.RequestID) {
 		return shareFault{400, "invalid_request"}
+	}
+	openAt, err := parseShareOpenAt(req.OpenAt, false)
+	if err != nil {
+		return err
 	}
 	if devicewire.CallerOf(r.Context()).SingleOwnerSelfClaim && !d.isAssistantSession(req.Machine, req.Session) {
 		if _, err := d.owned(r.Context(), req.Machine, req.Session); isShareFaultCode(err, "ownership_unbound") {
@@ -374,7 +379,7 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	var body any
 	status := 201
-	err := d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
+	err = d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
 		if replay, err := shareCreationReplay(r.Context(), t, actor, req.RequestID, digest); err != nil {
 			return err
 		} else if replay != nil {
@@ -436,7 +441,7 @@ func (d *Devices) shareCreate(w http.ResponseWriter, r *http.Request) error {
 			s.AgentLabel = sanitizeShareText(sess.AgentLabel, 128)
 			s.Model = sessionShareModel(sess)
 		}
-		s.Meta = shareMetadata{ID: rand.Text(), Title: title, Revision: 1, ContentVersion: 1, Future: req.Future, Tools: req.Tools, Created: now, Updated: now, Expires: now.Add(time.Duration(p.Days) * 24 * time.Hour), Status: "active", Publication: "frozen"}
+		s.Meta = shareMetadata{ID: rand.Text(), Title: title, OpenAt: openAt, Revision: 1, ContentVersion: 1, Future: req.Future, Tools: req.Tools, Created: now, Updated: now, Expires: now.Add(time.Duration(p.Days) * 24 * time.Hour), Status: "active", Publication: "frozen"}
 		s.Meta.Selection.Mode = req.Selection.Mode
 		s.Meta.Selection.Count = len(s.Messages)
 		if req.Future {
@@ -529,6 +534,7 @@ func (d *Devices) shareList(w http.ResponseWriter, r *http.Request) error {
 				s.Meta.Status = "expired"
 				s.Meta.Publication = "frozen"
 			}
+			s.Meta.OpenAt = normalizeShareOpenAt(s.Meta.OpenAt)
 			items = append(items, d.withOwnerURL(row, s.Meta))
 		}
 		return nil
@@ -606,6 +612,7 @@ type sharePatchRequest struct {
 	Selection       *devicewire.ShareSelection `json:"selection,omitempty"`
 	Future          *bool                      `json:"include_future,omitempty"`
 	Tools           *bool                      `json:"show_tools,omitempty"`
+	OpenAt          *string                    `json:"open_at,omitempty"`
 	Expires         *time.Time                 `json:"expires_at,omitempty"`
 	Ack             *shareAck                  `json:"acknowledgement,omitempty"`
 }
@@ -617,6 +624,14 @@ func (d *Devices) sharePatch(w http.ResponseWriter, r *http.Request) error {
 	}
 	if len(req.Remove) > 1000 || (req.Selection != nil && req.Remove != nil) {
 		return shareFault{400, "invalid_selection"}
+	}
+	var nextOpenAt string
+	if req.OpenAt != nil {
+		var err error
+		nextOpenAt, err = parseShareOpenAt(*req.OpenAt, true)
+		if err != nil {
+			return err
+		}
 	}
 	// A re-enable needs a fresh frontier; capture it before the writer fence.
 	var futureOwner db.SessionShareOwnership
@@ -752,6 +767,9 @@ func (d *Devices) sharePatch(w http.ResponseWriter, r *http.Request) error {
 		if req.Tools != nil {
 			contentChanged = contentChanged || s.Meta.Tools != *req.Tools
 			s.Meta.Tools = *req.Tools
+		}
+		if req.OpenAt != nil {
+			s.Meta.OpenAt = nextOpenAt
 		}
 		if req.Expires != nil {
 			s.Meta.Expires = *req.Expires
@@ -914,44 +932,17 @@ func (d *Devices) shareReadPublic(w http.ResponseWriter, r *http.Request) error 
 		if d.isAssistantSession(s.Owner.Machine, s.Owner.SessionID) {
 			return shareMissing()
 		}
-		title, agent, agentLabel, model := sharePublicMetadata(s)
+		title, _, _, _ := sharePublicMetadata(s)
 		if r.URL.Query().Get("meta") == "1" {
 			body = publicShareMetaResponse{Title: title}
 			shareReport(w, s.Authority)
 			return nil
 		}
-		page, next, err := sharePage(t, r, "public:"+tokenHash, s.Meta.ID, shareVersion(s), sharePublic(s.Messages, s.Meta.Tools, "public:"+s.Meta.ID))
+		res, err := publicSharePage(t, r, "public:"+tokenHash, s.Meta.ID, s.Meta.Revision, s.Meta.ContentVersion, s.Meta.OpenAt, sharePublic(s.Messages, s.Meta.Tools, "public:"+s.Meta.ID))
 		if err != nil {
 			return err
 		}
-		poll := 30
-		if s.Meta.Publication == "live" {
-			poll = 15
-		}
-		out := map[string]any{
-			"revision":           s.Meta.Revision,
-			"content_version":    s.Meta.ContentVersion,
-			"created_at":         s.Meta.Created,
-			"expires_at":         s.Meta.Expires,
-			"total_messages":     len(s.Messages),
-			"publication_status": s.Meta.Publication,
-			"poll_after_seconds": poll,
-			"messages":           page,
-			"next_cursor":        next,
-		}
-		if title != "" {
-			out["title"] = title
-		}
-		if agent != "" {
-			out["agent"] = agent
-		}
-		if agentLabel != "" {
-			out["agent_label"] = agentLabel
-		}
-		if model != "" {
-			out["model"] = model
-		}
-		body = out
+		body = buildPublicShareResponse(s, res, len(s.Messages))
 		shareReport(w, s.Authority)
 		return nil
 	})

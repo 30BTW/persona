@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { createTranslator, resolveLanguage } from "./i18n";
-import { footerView, headerView, messageAnchorId, messageView, workSummaryLabel } from "./render";
+import { edgeLoaderView, footerView, headerView, jumpControlsView, messageAnchorId, messageView, parseMessageHash, workSummaryLabel } from "./render";
 import type { PublicSharePage } from "./types";
 
 const en = createTranslator("en");
@@ -119,10 +119,15 @@ describe("public header and footer content", () => {
     created_at: "2026-12-07T09:30:00Z",
     expires_at: "2026-12-14T09:30:00Z",
     total_messages: 12,
+    open_at: "start",
     publication_status: "live",
     poll_after_seconds: 15,
     messages: [{ message_id: "m-1", role: "user", text: "Hi" }],
     next_cursor: null,
+    before_cursor: null,
+    after_cursor: null,
+    has_older: false,
+    has_newer: false,
   };
 
   it("shows display title, agent/model, shared date, and message count without warnings or internal jargon", () => {
@@ -171,5 +176,38 @@ describe("public-share language selection", () => {
     expect(en("public-share.messages", { count: 5 })).toBe("5 messages");
     expect(zh("public-share.messages", { count: 5 })).toBe("5 条消息");
     expect(ja("public-share.messages", { count: 5 })).toBe("5 件のメッセージ");
+    expect(en("public-share.jump_to_start")).toBe("Jump to start");
+    expect(zh("public-share.jump_to_start")).toBe("跳到开头");
+    expect(ja("public-share.jump_to_start")).toBe("最初へ");
+    expect(en("public-share.jump_to_latest")).toBe("Jump to latest");
+    expect(zh("public-share.jump_to_latest")).toBe("跳到最新");
+    expect(ja("public-share.jump_to_latest")).toBe("最新へ");
+  });
+
+  it("parses #msg-* deep links and builds jump controls and edge loaders without inline styles", () => {
+    expect(parseMessageHash("#msg-abc_123")).toBe("abc_123");
+    expect(parseMessageHash("msg-m-42")).toBe("m-42");
+    expect(parseMessageHash("#other")).toBeNull();
+    expect(parseMessageHash("#msg-")).toBeNull();
+
+    const onStart = vi.fn();
+    const onLatest = vi.fn();
+    const controls = jumpControlsView(en, onStart, onLatest);
+    controls.startBtn.click();
+    controls.latestBtn.click();
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onLatest).toHaveBeenCalledTimes(1);
+    expect(controls.nav.querySelector("[style]")).toBeNull();
+
+    const onLoadOlder = vi.fn();
+    const loader = edgeLoaderView("older", false, false, en, onLoadOlder);
+    const btn = loader.querySelector("button")!;
+    expect(btn.textContent).toBe("Load earlier messages");
+    btn.click();
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    const busyLoader = edgeLoaderView("newer", true, true, zh, vi.fn());
+    expect(busyLoader.querySelector("button")?.textContent).toBe("正在加载更新的消息…");
+    expect(busyLoader.querySelector("button")?.disabled).toBe(true);
   });
 });

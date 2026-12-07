@@ -3,14 +3,30 @@ import "../src/ui/share-tokens.css";
 import "./style.css";
 import { disconnectHighlighter } from "./highlight";
 import { createTranslator, resolveLanguage } from "./i18n";
-import { arrowUpIcon } from "./icons";
-import { element, footerView, headerView, messageAnchorId, messageView, stateView } from "./render";
-import type { PublicSharePage } from "./types";
+import {
+  edgeLoaderView,
+  element,
+  footerView,
+  headerView,
+  jumpControlsView,
+  messageAnchorId,
+  messageView,
+  parseMessageHash,
+  stateView,
+} from "./render";
+import {
+  captureScrollAnchor,
+  distanceFromBottom,
+  restoreScrollAnchor,
+  scrollToLatest,
+  scrollToMessage,
+  scrollToStart,
+} from "./scroll";
+import type { PublicShareMessage, PublicSharePage } from "./types";
 import { Viewer, type ViewerState } from "./viewer";
 
-const INITIAL_RENDER_BATCH = 24;
-const RENDER_BATCH_SIZE = 24;
-const TOP_BUTTON_SCROLL_THRESHOLD = 420;
+const EDGE_LOAD_MARGIN = 320;
+const JUMP_SCROLL_THRESHOLD = 240;
 
 const browserLanguages = navigator.languages?.length ? navigator.languages : [navigator.language];
 const lang = resolveLanguage(browserLanguages);
@@ -29,44 +45,30 @@ const openedWork = new Set<string>();
 
 let lastPage: PublicSharePage | null | undefined;
 let lastPhase = "";
+let headerEl: HTMLElement | null = null;
 let messagesHost: HTMLElement | null = null;
-let sentinel: HTMLElement | null = null;
-let moreButton: HTMLButtonElement | null = null;
-let loadObserver: IntersectionObserver | null = null;
-let currentMessages: PublicSharePage["messages"] = [];
-let renderedCount = 0;
+let olderSlot: HTMLElement | null = null;
+let newerSlot: HTMLElement | null = null;
+let autoLoadArmed = false;
+let armFrame = 0;
 
-// Floating back-to-top control (hidden until reader scrolls past the first screen).
-const backToTop = element("button", undefined, "share-top-btn");
-backToTop.type = "button";
-backToTop.setAttribute("aria-label", t("public-share.back_to_top"));
-backToTop.title = t("public-share.back_to_top");
-backToTop.append(arrowUpIcon());
-backToTop.addEventListener("click", () => {
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
-});
-document.body.append(backToTop);
-
-function updateBackToTop(): void {
-  backToTop.classList.toggle("is-visible", window.scrollY > TOP_BUTTON_SCROLL_THRESHOLD);
-}
-window.addEventListener("scroll", updateBackToTop, { passive: true });
-updateBackToTop();
-
-function teardownProgressiveObserver(): void {
-  loadObserver?.disconnect();
-  loadObserver = null;
+function reducedMotion(): boolean {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function appendMessageBatch(targetCount: number): void {
-  if (!messagesHost) return;
-  const end = Math.min(currentMessages.length, targetCount);
-  if (end <= renderedCount) return;
+function clearHash(): void {
+  if (location.hash && typeof history !== "undefined" && history.replaceState) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  }
+}
 
+function stickyHeaderBottom(): number {
+  return headerEl ? headerEl.getBoundingClientRect().bottom : 0;
+}
+
+function buildMessageFragment(messages: readonly PublicShareMessage[]): DocumentFragment {
   const frag = document.createDocumentFragment();
-  for (let i = renderedCount; i < end; i++) {
-    const msg = currentMessages[i];
+  for (const msg of messages) {
     frag.append(
       messageView(msg, t, {
         open: openedWork.has(msg.message_id),
@@ -77,117 +79,171 @@ function appendMessageBatch(targetCount: number): void {
       }),
     );
   }
-  if (sentinel && sentinel.parentElement === messagesHost) {
-    messagesHost.insertBefore(frag, sentinel);
-  } else {
-    messagesHost.append(frag);
-  }
-  renderedCount = end;
+  return frag;
+}
 
-  if (renderedCount >= currentMessages.length) {
-    sentinel?.remove();
-    teardownProgressiveObserver();
+function highlightTarget(el: HTMLElement, smooth: boolean): void {
+  scrollToMessage(el, smooth);
+  el.classList.add("is-targeted");
+  setTimeout(() => el.classList.remove("is-targeted"), 1800);
+}
+
+function syncEdgeLoaders(state: ViewerState): void {
+  const page = state.page;
+  if (olderSlot) {
+    if (page?.has_older && page.before_cursor) {
+      olderSlot.replaceChildren(
+        edgeLoaderView("older", state.loadingOlder, state.busy, t, () => viewer.loadOlder()),
+      );
+    } else {
+      olderSlot.replaceChildren();
+    }
+  }
+  if (newerSlot) {
+    if (page?.has_newer && (page.after_cursor || page.next_cursor)) {
+      newerSlot.replaceChildren(
+        edgeLoaderView("newer", state.loadingNewer, state.busy, t, () => viewer.loadNewer()),
+      );
+    } else {
+      newerSlot.replaceChildren();
+    }
   }
 }
 
-function ensureProgressiveSentinel(): void {
-  if (!messagesHost || renderedCount >= currentMessages.length) {
-    sentinel?.remove();
-    teardownProgressiveObserver();
+const jumpControls = jumpControlsView(
+  t,
+  () => {
+    const page = viewer.state.page;
+    if (!page || viewer.state.phase !== "ready") return;
+    clearHash();
+    if (!page.has_older) {
+      scrollToStart(!reducedMotion());
+      return;
+    }
+    viewer.jumpToStart();
+  },
+  () => {
+    const page = viewer.state.page;
+    if (!page || viewer.state.phase !== "ready") return;
+    clearHash();
+    if (!page.has_newer) {
+      const lastMsg = messagesHost?.lastElementChild as HTMLElement | null;
+      scrollToLatest(lastMsg, !reducedMotion());
+      return;
+    }
+    viewer.jumpToLatest();
+  },
+);
+document.body.append(jumpControls.nav);
+
+function updateJumpControls(): void {
+  const state = viewer.state;
+  const page = state.page;
+  const ready = state.phase === "ready" && Boolean(page) && (page?.messages.length ?? 0) > 0;
+  const showStart = ready && Boolean(page!.has_older || window.scrollY > JUMP_SCROLL_THRESHOLD);
+  const showLatest = ready && Boolean(page!.has_newer || distanceFromBottom() > JUMP_SCROLL_THRESHOLD);
+  jumpControls.startBtn.classList.toggle("is-visible", showStart);
+  jumpControls.latestBtn.classList.toggle("is-visible", showLatest);
+  jumpControls.startBtn.disabled = state.busy && Boolean(page?.has_older);
+  jumpControls.latestBtn.disabled = state.busy && Boolean(page?.has_newer);
+  jumpControls.nav.classList.toggle("is-visible", showStart || showLatest);
+}
+
+function maybeLoadOnScroll(): void {
+  if (!autoLoadArmed) return;
+  const state = viewer.state;
+  if (state.phase !== "ready" || state.busy || !state.page) return;
+  if (state.page.has_older && state.page.before_cursor && window.scrollY <= EDGE_LOAD_MARGIN) {
+    viewer.loadOlder();
     return;
   }
-  if (!sentinel) {
-    sentinel = element("div", undefined, "share-sentinel");
-    sentinel.setAttribute("aria-hidden", "true");
+  if (state.page.has_newer && (state.page.after_cursor || state.page.next_cursor) && distanceFromBottom() <= EDGE_LOAD_MARGIN) {
+    viewer.loadNewer();
   }
-  if (sentinel.parentElement !== messagesHost) {
-    messagesHost.append(sentinel);
-  }
-  if (typeof IntersectionObserver === "undefined") {
-    appendMessageBatch(currentMessages.length);
+}
+
+function handleScroll(): void {
+  updateJumpControls();
+  maybeLoadOnScroll();
+}
+window.addEventListener("scroll", handleScroll, { passive: true });
+window.addEventListener("resize", updateJumpControls, { passive: true });
+
+function handleHashChange(): void {
+  const targetId = parseMessageHash(location.hash);
+  if (!targetId || viewer.state.phase !== "ready") return;
+  const existing = document.getElementById(messageAnchorId(targetId));
+  if (existing) {
+    highlightTarget(existing, !reducedMotion());
     return;
   }
-  if (!loadObserver) {
-    loadObserver = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          appendMessageBatch(renderedCount + RENDER_BATCH_SIZE);
-        }
-      },
-      { rootMargin: "1200px 0px" },
-    );
-    loadObserver.observe(sentinel);
-  }
+  viewer.jumpAround(targetId);
 }
+window.addEventListener("hashchange", handleHashChange);
 
-function revealHashTarget(scroll = true): void {
-  const hash = location.hash.slice(1);
-  if (!hash || !currentMessages.length) return;
-  const index = currentMessages.findIndex((m) => messageAnchorId(m.message_id) === hash);
-  if (index < 0) return;
-  if (index >= renderedCount) {
-    appendMessageBatch(index + 4);
-    ensureProgressiveSentinel();
-  }
-  if (scroll) {
-    const target = document.getElementById(hash);
-    if (target) {
-      target.scrollIntoView({ behavior: "auto", block: "start" });
-      target.classList.add("is-targeted");
-      setTimeout(() => target.classList.remove("is-targeted"), 1800);
+function armAutoLoad(repositionLatest = false): void {
+  cancelAnimationFrame(armFrame);
+  autoLoadArmed = false;
+  armFrame = requestAnimationFrame(() => {
+    if (repositionLatest && viewer.state.phase === "ready") {
+      const lastMsg = messagesHost?.lastElementChild as HTMLElement | null;
+      scrollToLatest(lastMsg, false);
     }
-  }
-}
-window.addEventListener("hashchange", () => revealHashTarget(true));
-
-function syncMoreButton(page: PublicSharePage, busy: boolean): void {
-  if (!messagesHost) return;
-  if (page.next_cursor) {
-    if (!moreButton) {
-      moreButton = element("button", t("public-share.more"), "share-button share-more-btn");
-      moreButton.type = "button";
-      moreButton.addEventListener("click", () => viewer.more());
-    }
-    moreButton.disabled = busy;
-    if (moreButton.parentElement !== messagesHost.parentElement) {
-      messagesHost.after(moreButton);
-    }
-  } else {
-    moreButton?.remove();
-    moreButton = null;
-  }
+    autoLoadArmed = true;
+    updateJumpControls();
+  });
 }
 
 function render(state: ViewerState): void {
-  // Busy-only updates keep existing DOM and open disclosures untouched.
+  // Busy-only or equivalent revalidation updates preserve existing DOM and scroll position.
   if (state.page === lastPage && state.phase === lastPhase) {
-    if (moreButton) moreButton.disabled = state.busy;
+    syncEdgeLoaders(state);
     root.querySelectorAll<HTMLButtonElement>(".share-state button").forEach((b) => {
       b.disabled = state.busy;
     });
+    updateJumpControls();
     return;
   }
 
-  // Incremental append when Load more extends the same revision/content_version.
+  // Prepend older batch while preserving the reader's exact visual scroll anchor.
   if (
     state.phase === "ready" &&
     lastPhase === "ready" &&
+    state.transition === "prepend" &&
+    state.deltaCount > 0 &&
     state.page &&
-    lastPage &&
-    state.page.revision === lastPage.revision &&
-    state.page.content_version === lastPage.content_version &&
-    state.page.messages.length >= lastPage.messages.length &&
     messagesHost
   ) {
-    lastPage = state.page;
-    currentMessages = state.page.messages;
-    const prevHeader = root.querySelector(".share-header");
-    if (prevHeader) prevHeader.replaceWith(headerView(state.page, lang, t));
-    if (renderedCount < currentMessages.length) {
-      appendMessageBatch(Math.max(renderedCount + RENDER_BATCH_SIZE, INITIAL_RENDER_BATCH));
-      ensureProgressiveSentinel();
+    const anchor = captureScrollAnchor(messagesHost, stickyHeaderBottom());
+    const added = state.page.messages.slice(0, state.deltaCount);
+    const frag = buildMessageFragment(added);
+    const firstExisting = messagesHost.firstElementChild;
+    if (firstExisting) {
+      messagesHost.insertBefore(frag, firstExisting);
+    } else {
+      messagesHost.append(frag);
     }
-    syncMoreButton(state.page, state.busy);
+    lastPage = state.page;
+    syncEdgeLoaders(state);
+    restoreScrollAnchor(anchor);
+    updateJumpControls();
+    return;
+  }
+
+  // Append newer batch smoothly at the bottom of the thread.
+  if (
+    state.phase === "ready" &&
+    lastPhase === "ready" &&
+    state.transition === "append" &&
+    state.deltaCount > 0 &&
+    state.page &&
+    messagesHost
+  ) {
+    const added = state.page.messages.slice(state.page.messages.length - state.deltaCount);
+    messagesHost.append(buildMessageFragment(added));
+    lastPage = state.page;
+    syncEdgeLoaders(state);
+    updateJumpControls();
     return;
   }
 
@@ -204,51 +260,71 @@ function render(state: ViewerState): void {
 
   lastPage = state.page;
   lastPhase = state.phase;
-  teardownProgressiveObserver();
+  cancelAnimationFrame(armFrame);
+  autoLoadArmed = false;
   disconnectHighlighter();
-  sentinel = null;
-  moreButton = null;
+  headerEl = null;
   messagesHost = null;
-  currentMessages = [];
-  renderedCount = 0;
+  olderSlot = null;
+  newerSlot = null;
 
   if (state.page && state.phase === "ready") {
     const title = state.page.title?.trim() || t("public-share.title");
     document.title = `${title} — ${t("public-share.brand")}`;
 
     const header = headerView(state.page, lang, t);
+    headerEl = header;
+
+    const main = element("main", undefined, "share-main");
+    olderSlot = element("div", undefined, "share-edge-slot share-edge-slot-top");
     const content = element("section", undefined, "share-thread");
     content.setAttribute("aria-label", title);
-    content.classList.toggle("is-long", state.page.messages.length > 40);
     messagesHost = content;
-    currentMessages = state.page.messages;
 
-    const nodes: HTMLElement[] = [header, content];
-    if (!currentMessages.length) {
+    if (!state.page.messages.length) {
       content.append(element("p", t("public-share.empty"), "share-empty"));
     } else {
-      const hash = location.hash.slice(1);
-      const hashIdx = hash ? currentMessages.findIndex((m) => messageAnchorId(m.message_id) === hash) : -1;
-      const initialTarget = hashIdx >= 0 ? Math.max(INITIAL_RENDER_BATCH, hashIdx + 4) : INITIAL_RENDER_BATCH;
-      appendMessageBatch(initialTarget);
-      ensureProgressiveSentinel();
+      content.append(buildMessageFragment(state.page.messages));
     }
 
+    newerSlot = element("div", undefined, "share-edge-slot share-edge-slot-bottom");
     const footer = footerView(state.page, lang, t);
-    nodes.push(footer);
-    root.replaceChildren(...nodes);
-    syncMoreButton(state.page, state.busy);
-    revealHashTarget(true);
-    updateBackToTop();
+    main.append(olderSlot, content, newerSlot, footer);
+
+    root.replaceChildren(header, main);
+    syncEdgeLoaders(state);
+
+    let openedAtLatest = false;
+    if (state.transition === "replace-around" && state.targetMessageId) {
+      const targetEl = document.getElementById(messageAnchorId(state.targetMessageId));
+      if (targetEl) {
+        highlightTarget(targetEl, false);
+      } else if (state.page.open_at === "latest") {
+        scrollToLatest(content.lastElementChild as HTMLElement | null, false);
+        openedAtLatest = true;
+      } else {
+        scrollToStart(false);
+      }
+    } else if (state.transition === "replace-latest") {
+      scrollToLatest(content.lastElementChild as HTMLElement | null, false);
+      openedAtLatest = true;
+    } else {
+      scrollToStart(false);
+    }
+
+    updateJumpControls();
+    armAutoLoad(openedAtLatest);
     return;
   }
 
   document.title = `${t("public-share.title")} — ${t("public-share.brand")}`;
   const phase = state.phase === "unavailable" ? "unavailable" : state.phase === "error" ? "error" : "loading";
+  const main = element("main", undefined, "share-main");
   const box = stateView(phase, t, state.busy, phase === "error" ? () => viewer.retry() : undefined);
   const footer = footerView(null, lang, t);
-  root.replaceChildren(box, footer);
-  updateBackToTop();
+  main.append(box, footer);
+  root.replaceChildren(main);
+  updateJumpControls();
 }
 
 const match = /^\/share\/([A-Za-z0-9_-]{64})$/.exec(location.pathname);
@@ -256,9 +332,18 @@ const viewer = new Viewer(match?.[1] ?? "", render);
 if (match) {
   render(viewer.state);
   viewer.visibility(document.hidden);
-  viewer.start();
+  viewer.start(parseMessageHash(location.hash) ?? undefined);
 } else {
-  render({ phase: "unavailable", page: null, busy: false });
+  render({
+    phase: "unavailable",
+    page: null,
+    busy: false,
+    loadingOlder: false,
+    loadingNewer: false,
+    transition: "keep",
+    targetMessageId: null,
+    deltaCount: 0,
+  });
 }
 
 document.addEventListener("visibilitychange", () => viewer.visibility(document.hidden));

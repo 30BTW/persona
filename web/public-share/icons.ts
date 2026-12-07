@@ -81,12 +81,25 @@ export function imageLinkIcon(className = "share-icon md-image-icon"): SVGSVGEle
   );
 }
 
-export function arrowUpIcon(className = "share-icon"): SVGSVGElement {
+export function arrowToTopIcon(className = "share-icon"): SVGSVGElement {
   return svgIcon(
     "0 0 16 16",
     [
-      { tag: "line", x1: 8, y1: 12.5, x2: 8, y2: 3.5 },
-      { tag: "polyline", points: "4 7.5 8 3.5 12 7.5" },
+      { tag: "line", x1: 3.5, y1: 2.75, x2: 12.5, y2: 2.75 },
+      { tag: "line", x1: 8, y1: 13.25, x2: 8, y2: 5.25 },
+      { tag: "polyline", points: "4.5 8.5 8 5 11.5 8.5" },
+    ],
+    className,
+  );
+}
+
+export function arrowToBottomIcon(className = "share-icon"): SVGSVGElement {
+  return svgIcon(
+    "0 0 16 16",
+    [
+      { tag: "line", x1: 3.5, y1: 13.25, x2: 12.5, y2: 13.25 },
+      { tag: "line", x1: 8, y1: 2.75, x2: 8, y2: 10.75 },
+      { tag: "polyline", points: "4.5 7.5 8 11 11.5 7.5" },
     ],
     className,
   );

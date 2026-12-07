@@ -17,7 +17,7 @@ const share = (patch: Partial<ShareMetadata> = {}): ShareMetadata => ({ share_id
 function setup(fetch: typeof globalThis.fetch) { vi.stubGlobal("fetch", fetch); const client = new SharesClient("assistant-synthetic", "computer-synthetic", "session-synthetic", () => true); return new SharingModel(client, () => {}); }
 beforeAll(() => loadMarkdown());
 beforeEach(() => setToken("synthetic-credential-a"));
-afterEach(() => { vi.unstubAllGlobals(); setToken(""); });
+afterEach(() => { vi.unstubAllGlobals(); setToken(""); localStorage.removeItem("persona.share.open_at"); });
 describe("sharing uses the frozen HTTP contract", () => {
   it("pins explicit authority, never retries creation, and fences credential A/B/A", async () => {
     let finish!: (res: Response) => void; let current = true;
@@ -973,5 +973,65 @@ describe("sharing uses the frozen HTTP contract", () => {
       host.remove();
       await initI18n("zh-Hans");
     }
+  });
+
+  it("defaults open_at to start, remembers the sharer's last choice locally, and updates open_at on edit without widening", async () => {
+    const calls: { method: string; path: string; body: Record<string, unknown> | null }[] = [];
+    let rev = 1;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      const path = String(url);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      calls.push({ method, path, body });
+      if (path.includes("share-catalog")) return response(catalog);
+      if (path.includes("share-preview")) return response({ preview_id: "preview-1", policy_version: 1, expires_at: now(), selected_count: 1, omitted_count: 0, messages: [], next_cursor: null });
+      if (method === "POST" && path.endsWith("/agent-shares")) {
+        return response({ share: share({ open_at: (body?.open_at as "start" | "latest") ?? "start" }), public_url: `https://share.example.test/share/${"B".repeat(64)}` });
+      }
+      if (method === "GET" && path.endsWith("/agent-shares/share-old")) {
+        // Older share without open_at stored behaves as "start".
+        return response({ share: share({ share_id: "share-old", revision: rev }), can_widen: false, reason: "authority_unavailable" });
+      }
+      if (method === "GET" && path.endsWith("/agent-shares/share-old/messages")) {
+        return response({ revision: rev, content_version: 1, messages: [], next_cursor: null });
+      }
+      if (method === "PATCH" && path.endsWith("/agent-shares/share-old")) {
+        rev++;
+        return response({ share: share({ share_id: "share-old", revision: rev, open_at: (body?.open_at as "start" | "latest") ?? "start" }) });
+      }
+      return response({ shares: [] });
+    });
+
+    const model1 = setup(fetch);
+    await model1.beginCreate();
+    expect(model1.state.openAt).toBe("start");
+    model1.change({ openAt: "latest" });
+    expect(model1.state.openAt).toBe("latest");
+
+    // Preview omits open_at (content policy only), while create sends open_at: "latest".
+    await model1.preview();
+    expect(calls.at(-1)?.body?.open_at).toBeUndefined();
+    await model1.save();
+    expect(calls.at(-1)?.body).toMatchObject({ open_at: "latest" });
+    model1.dispose();
+
+    // Next dialog session remembers "latest" locally as the default for new links.
+    const model2 = setup(fetch);
+    await model2.beginCreate();
+    expect(model2.state.openAt).toBe("latest");
+
+    // Editing an older share without open_at shows "start" without clobbering the remembered default.
+    await model2.edit("share-old");
+    expect(model2.state.openAt).toBe("start");
+    expect(localStorage.getItem("persona.share.open_at")).toBe("latest");
+
+    // Changing open_at in edit is non-widening (allowed even when can_widen is false) and patches only open_at.
+    model2.change({ openAt: "latest" });
+    expect(model2.isWidening()).toBe(false);
+    expect(model2.canSave()).toBe(true);
+    await model2.save();
+    const patchCall = calls.find((c) => c.method === "PATCH");
+    expect(patchCall?.body).toEqual({ expected_revision: 1, open_at: "latest" });
+    model2.dispose();
   });
 });

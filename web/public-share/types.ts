@@ -1,6 +1,6 @@
-import type { Execution, PublicMessage, PublicPage as BasePublicPage } from "../src/sharing/types";
+import type { Execution, PublicMessage, PublicPage as BasePublicPage, ShareOpenAt } from "../src/sharing/types";
 
-export type { Execution };
+export type { Execution, ShareOpenAt };
 export type PublicShareMessage = PublicMessage;
 
 export interface PublicSharePage extends Omit<BasePublicPage, "expires_at" | "messages"> {
@@ -19,4 +19,14 @@ export interface PublicSharePage extends Omit<BasePublicPage, "expires_at" | "me
   created_at?: string;
   /** Total messages in the share across all pages. */
   total_messages?: number;
+  /** Configured opening position for this share ("start" or "latest"). */
+  open_at: ShareOpenAt;
+  /** Opaque cursor to load older messages strictly before this window. */
+  before_cursor: string | null;
+  /** Opaque cursor to load newer messages strictly after this window. */
+  after_cursor: string | null;
+  /** Whether older messages exist before the loaded window. */
+  has_older: boolean;
+  /** Whether newer messages exist after the loaded window. */
+  has_newer: boolean;
 }

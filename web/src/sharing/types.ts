@@ -1,5 +1,6 @@
 // Frozen sharing HTTP DTOs. These types deliberately have no authenticated application dependencies.
 export type ShareTargetKind = "agent" | "assistant";
+export type ShareOpenAt = "start" | "latest";
 export type Selection = { mode: "all" } | { mode: "from"; from_message_id: string } | { mode: "individual"; message_ids: string[] };
 export type Execution = { kind: "text"; text: string } | { kind: "tool"; tool_id: string; name: string; arguments: string; results: { text: string }[] } | { kind: "agent"; tool_id: string; text: string };
 export interface PublicMessage {
@@ -11,7 +12,7 @@ export interface PublicMessage {
 export interface ShareMetadata {
   share_id: string; revision: number; content_version: number;
   selection: { mode: Selection["mode"]; count: number };
-  include_future: boolean; show_tools: boolean;
+  include_future: boolean; show_tools: boolean; open_at?: ShareOpenAt;
   created_at: string; updated_at: string; expires_at: string;
   status: "active" | "revoked" | "expired";
   publication_status: "frozen" | "live" | "paused"; pause_reason: string | null;
@@ -37,13 +38,13 @@ export interface OwnershipClaimResult {
 }
 export interface CreatePolicy {
   snapshot_id: string; snapshot_version: string; selection: Selection;
-  include_future: boolean; show_tools: boolean; expires_in_days: 1 | 3 | 7 | 30;
+  include_future: boolean; show_tools: boolean; open_at?: ShareOpenAt; expires_in_days: 1 | 3 | 7 | 30;
 }
 export interface Acknowledgement { sensitive_content?: true; policy_version?: number; preview_id?: string; insecure_transport?: true }
 export interface UpdatePolicy {
   expected_revision: number; expected_content_version?: number;
   snapshot_id?: string; snapshot_version?: string; selection?: Selection;
-  remove_message_ids?: string[]; include_future?: boolean; show_tools?: boolean; expires_at?: string;
+  remove_message_ids?: string[]; include_future?: boolean; show_tools?: boolean; open_at?: ShareOpenAt; expires_at?: string;
 }
 export interface Preview {
   preview_id: string; expires_at: string; policy_version: number;

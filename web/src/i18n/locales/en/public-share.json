@@ -21,7 +21,12 @@
   "copy_code": "Copy code",
   "copy_link": "Copy link to message",
   "link_copied": "Link copied",
-  "back_to_top": "Back to top",
+  "jump_to_start": "Jump to start",
+  "jump_to_latest": "Jump to latest",
+  "load_older": "Load earlier messages",
+  "loading_older": "Loading earlier messages…",
+  "load_newer": "Load newer messages",
+  "loading_newer": "Loading newer messages…",
   "image_link": "Image",
   "plain_text": "text",
   "loading": "Loading shared conversation…",
@@ -30,6 +35,5 @@
   "error": "Couldn't load this shared conversation",
   "error_help": "Check your connection and try again.",
   "retry": "Retry",
-  "more": "Load more messages",
   "empty": "No messages in this shared conversation."
 }

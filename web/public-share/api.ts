@@ -1,4 +1,15 @@
-import type { Execution, PublicShareMessage, PublicSharePage } from "./types";
+import type { Execution, PublicShareMessage, PublicSharePage, ShareOpenAt } from "./types";
+
+export const PUBLIC_PAGE_LIMIT = 30;
+
+export type PublicReadQuery =
+  | { mode: "initial"; limit?: number }
+  | { mode: "start"; limit?: number }
+  | { mode: "latest"; limit?: number }
+  | { mode: "before"; cursor: string; limit?: number }
+  | { mode: "after"; cursor: string; limit?: number }
+  | { mode: "around"; messageId: string; limit?: number }
+  | { mode: "cursor"; cursor: string; limit?: number };
 
 export class PublicReadError extends Error {
   constructor(readonly status: number, readonly code: string, readonly retryAfter = 0) {
@@ -28,11 +39,29 @@ const optionalText = (x: unknown, max: number): string | undefined => {
   return value || undefined;
 };
 
+const optionalCursor = (x: unknown): string | null => {
+  if (x === undefined || x === null) return null;
+  const value = text(x, 256);
+  return value || null;
+};
+
+const optionalBool = (x: unknown, fallback: boolean): boolean => {
+  if (x === undefined || x === null) return fallback;
+  if (typeof x !== "boolean") throw new PublicReadError(0, "invalid_response");
+  return x;
+};
+
 const optionalDate = (x: unknown): string | undefined => {
   if (x === undefined || x === null) return undefined;
   const value = text(x, 64);
   if (!Number.isFinite(Date.parse(value))) throw new PublicReadError(0, "invalid_response");
   return value;
+};
+
+const optionalOpenAt = (x: unknown): ShareOpenAt => {
+  if (x === undefined || x === null) return "start";
+  if (x === "start" || x === "latest") return x;
+  throw new PublicReadError(0, "invalid_response");
 };
 
 const integer = (x: unknown, min = 1): number => {
@@ -72,6 +101,12 @@ export function publicPage(input: unknown): PublicSharePage {
   const agentLabel = optionalText(p.agent_label, 256);
   const model = optionalText(p.model, 256);
   const totalMessages = p.total_messages === undefined || p.total_messages === null ? undefined : integer(p.total_messages, 0);
+  const openAt = optionalOpenAt(p.open_at);
+  const nextCursor = p.next_cursor === null || p.next_cursor === undefined ? null : text(p.next_cursor, 256);
+  const beforeCursor = optionalCursor(p.before_cursor);
+  const afterCursor = optionalCursor(p.after_cursor);
+  const hasOlder = optionalBool(p.has_older, beforeCursor !== null);
+  const hasNewer = optionalBool(p.has_newer, afterCursor !== null || nextCursor !== null);
 
   const seen = new Set<string>();
   const messages: PublicShareMessage[] = p.messages.map((item) => {
@@ -102,16 +137,49 @@ export function publicPage(input: unknown): PublicSharePage {
     ...(agentLabel ? { agent_label: agentLabel } : {}),
     ...(model ? { model } : {}),
     ...(totalMessages !== undefined ? { total_messages: totalMessages } : {}),
+    open_at: openAt,
     publication_status: p.publication_status as PublicSharePage["publication_status"],
     poll_after_seconds: integer(p.poll_after_seconds),
     messages,
-    next_cursor: p.next_cursor === null ? null : text(p.next_cursor, 256),
+    next_cursor: nextCursor,
+    before_cursor: beforeCursor,
+    after_cursor: afterCursor,
+    has_older: hasOlder,
+    has_newer: hasNewer,
   };
 }
 
-export async function readPublic(token: string, cursor: string | undefined, signal: AbortSignal): Promise<PublicSharePage> {
-  const query = new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) });
-  const res = await fetch(`/api/public/agent-shares/${token}?${query}`, {
+export function buildPublicQuery(query?: PublicReadQuery | string): URLSearchParams {
+  if (typeof query === "string") {
+    return new URLSearchParams({ limit: "100", cursor: query });
+  }
+  const q: PublicReadQuery = query ?? { mode: "initial" };
+  const limit = String(q.limit ?? (q.mode === "cursor" ? 100 : PUBLIC_PAGE_LIMIT));
+  switch (q.mode) {
+    case "initial":
+      return new URLSearchParams({ from: "default", limit });
+    case "start":
+      return new URLSearchParams({ from: "start", limit });
+    case "latest":
+      return new URLSearchParams({ from: "latest", limit });
+    case "before":
+      return new URLSearchParams({ before: q.cursor, limit });
+    case "after":
+      return new URLSearchParams({ after: q.cursor, limit });
+    case "around":
+      return new URLSearchParams({ around: q.messageId, limit });
+    case "cursor":
+      return new URLSearchParams({ cursor: q.cursor, limit });
+  }
+}
+
+export async function readPublic(
+  token: string,
+  query: PublicReadQuery | string | undefined,
+  signal: AbortSignal,
+): Promise<PublicSharePage> {
+  const params = buildPublicQuery(query);
+  const res = await fetch(`/api/public/agent-shares/${token}?${params}`, {
     credentials: "omit",
     cache: "no-store",
     redirect: "error",

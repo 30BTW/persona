@@ -1,9 +1,25 @@
 import { ShareError, type SharesClient } from "./client";
-import type { Catalog, CreatePolicy, MessagePage, Preview, Selection, ShareMetadata, UpdatePolicy } from "./types";
+import type { Catalog, CreatePolicy, MessagePage, Preview, Selection, ShareMetadata, ShareOpenAt, UpdatePolicy } from "./types";
+const OPEN_AT_STORAGE_KEY = "persona.share.open_at";
+export function loadLastShareOpenAt(): ShareOpenAt {
+  try {
+    const value = typeof localStorage !== "undefined" ? localStorage.getItem(OPEN_AT_STORAGE_KEY) : null;
+    return value === "latest" ? "latest" : "start";
+  } catch {
+    return "start";
+  }
+}
+function saveLastShareOpenAt(value: ShareOpenAt) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(OPEN_AT_STORAGE_KEY, value);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
 export interface SharingState {
   stage: "list" | "create" | "edit" | "created"; busy: boolean; error: string | null;
   catalog: Catalog | null; shares: ShareMetadata[]; target: ShareMetadata | null; canWiden: boolean; widenReason: string | null;
-  selection: Selection; includeFuture: boolean; showTools: boolean; days: 1 | 3 | 7 | 30; expiresAt: string;
+  selection: Selection; includeFuture: boolean; showTools: boolean; openAt: ShareOpenAt; days: 1 | 3 | 7 | 30; expiresAt: string;
   replacing: boolean; sealed: MessagePage | null; removed: string[];
   preview: Preview | null; loadingOlderPreview: boolean; loadingMoreCatalog: boolean; loadingMoreSealed: boolean;
   requiresInsecureTransportAck: boolean; transportWarning: string | null; transportAcknowledged: boolean; publicURL: string | null;
@@ -39,7 +55,7 @@ function dedupeMessages<T extends { message_id: string }>(items: T[]): T[] {
 export class SharingModel {
   state: SharingState = {
     stage: "list", busy: false, error: null, catalog: null, shares: [], target: null, canWiden: false, widenReason: null,
-    selection: { mode: "all" }, includeFuture: false, showTools: false, days: 3, expiresAt: "", replacing: false, sealed: null, removed: [],
+    selection: { mode: "all" }, includeFuture: false, showTools: false, openAt: loadLastShareOpenAt(), days: 3, expiresAt: "", replacing: false, sealed: null, removed: [],
     preview: null, loadingOlderPreview: false, loadingMoreCatalog: false, loadingMoreSealed: false,
     requiresInsecureTransportAck: false, transportWarning: null, transportAcknowledged: false, publicURL: null,
     issuingLinkID: null, issuedLinks: {},
@@ -70,8 +86,9 @@ export class SharingModel {
       this.state.transportWarning = meta.transport_warning;
     }
   }
-  change(patch: Partial<Pick<SharingState, "selection" | "includeFuture" | "showTools" | "days" | "expiresAt" | "removed">>) {
+  change(patch: Partial<Pick<SharingState, "selection" | "includeFuture" | "showTools" | "openAt" | "days" | "expiresAt" | "removed">>) {
     if (this.state.busy || this.dead) return;
+    if (patch.openAt !== undefined) saveLastShareOpenAt(patch.openAt);
     const next = this.client.targetKind === "assistant" && patch.showTools ? { ...patch, showTools: false } : patch;
     Object.assign(this.state, next); this.invalidate(); this.emit();
   }
@@ -105,7 +122,7 @@ export class SharingModel {
   async beginCreate() {
     await this.run(async () => {
       this.state.stage = "create"; this.state.target = null; this.state.publicURL = null; this.state.catalog = null;
-      this.state.selection = { mode: "all" }; this.state.includeFuture = false; this.state.showTools = false; this.state.days = 3;
+      this.state.selection = { mode: "all" }; this.state.includeFuture = false; this.state.showTools = false; this.state.openAt = loadLastShareOpenAt(); this.state.days = 3;
       this.state.requiresInsecureTransportAck = false; this.state.transportWarning = null; this.invalidate(); this.emit();
       this.state.catalog = await this.client.catalog(); this.valid();
       this.applyTransportMeta(this.state.catalog);
@@ -156,7 +173,7 @@ export class SharingModel {
       const result = await this.client.get(id); this.valid();
       const share = sanitizeShare(result.share);
       this.state.stage = "edit"; this.state.target = share; this.state.canWiden = result.can_widen; this.state.widenReason = result.reason;
-      this.state.includeFuture = share.include_future; this.state.showTools = this.client.targetKind === "assistant" ? false : share.show_tools; this.state.expiresAt = share.expires_at;
+      this.state.includeFuture = share.include_future; this.state.showTools = this.client.targetKind === "assistant" ? false : share.show_tools; this.state.openAt = share.open_at === "latest" ? "latest" : "start"; this.state.expiresAt = share.expires_at;
       this.state.replacing = false; this.state.removed = []; this.state.catalog = null; this.state.sealed = null;
       this.state.requiresInsecureTransportAck = false; this.state.transportWarning = null; this.applyTransportMeta(result); this.invalidate(); this.emit();
       const messages = await this.client.messages(id); this.valid();
@@ -195,7 +212,7 @@ export class SharingModel {
     }
     if (s.stage === "create" && c?.snapshot_id && c.snapshot_version) return {
       snapshot_id: c.snapshot_id, snapshot_version: c.snapshot_version, selection: s.selection,
-      include_future: s.includeFuture, show_tools: this.client.targetKind === "assistant" ? false : s.showTools, expires_in_days: s.days,
+      include_future: s.includeFuture, show_tools: this.client.targetKind === "assistant" ? false : s.showTools, open_at: s.openAt, expires_in_days: s.days,
     };
     const target = s.target; if (!target || target.status !== "active") return null;
     const expiry = Date.parse(s.expiresAt);
@@ -203,6 +220,8 @@ export class SharingModel {
     const update: UpdatePolicy = { expected_revision: target.revision };
     if (s.includeFuture !== target.include_future || (s.includeFuture && target.publication_status === "paused")) update.include_future = s.includeFuture;
     if (this.client.targetKind !== "assistant" && s.showTools !== target.show_tools) update.show_tools = s.showTools;
+    const targetOpenAt: ShareOpenAt = target.open_at === "latest" ? "latest" : "start";
+    if (s.openAt !== targetOpenAt) update.open_at = s.openAt;
     if (expiry !== Date.parse(target.expires_at)) update.expires_at = new Date(expiry).toISOString();
     if (s.replacing && c?.snapshot_id && c.snapshot_version) Object.assign(update, { snapshot_id: c.snapshot_id, snapshot_version: c.snapshot_version, selection: s.selection });
     else if (s.removed.length) update.remove_message_ids = s.removed;
@@ -280,7 +299,7 @@ export class SharingModel {
         const updated = sanitizeShare(result.share);
         this.state.target = updated; this.state.shares = this.state.shares.map((s) => (s.share_id === updated.share_id ? updated : s));
         this.invalidate(); this.state.sealed = null; this.state.removed = []; this.state.replacing = false;
-        this.state.includeFuture = updated.include_future; this.state.showTools = this.client.targetKind === "assistant" ? false : updated.show_tools; this.state.expiresAt = updated.expires_at;
+        this.state.includeFuture = updated.include_future; this.state.showTools = this.client.targetKind === "assistant" ? false : updated.show_tools; this.state.openAt = updated.open_at === "latest" ? "latest" : "start"; this.state.expiresAt = updated.expires_at;
         const messages = await this.client.messages(updated.share_id); this.valid();
         if (messages.revision !== updated.revision || messages.content_version !== updated.content_version) throw new ShareError("revision_conflict");
         this.state.sealed = messages;

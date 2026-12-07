@@ -18,7 +18,12 @@
   "copy_code": "コードをコピー",
   "copy_link": "メッセージへのリンクをコピー",
   "link_copied": "リンクをコピーしました",
-  "back_to_top": "トップへ戻る",
+  "jump_to_start": "最初へ",
+  "jump_to_latest": "最新へ",
+  "load_older": "以前のメッセージを読み込む",
+  "loading_older": "以前のメッセージを読み込み中…",
+  "load_newer": "新しいメッセージを読み込む",
+  "loading_newer": "新しいメッセージを読み込み中…",
   "image_link": "画像",
   "plain_text": "テキスト",
   "loading": "共有された会話を読み込み中…",
@@ -27,6 +32,5 @@
   "error": "共有された会話を読み込めませんでした",
   "error_help": "接続を確認して再試行してください。",
   "retry": "再試行",
-  "more": "さらに読み込む",
   "empty": "この共有会話にはまだメッセージがありません。"
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +39,32 @@ import (
 
 const sharePolicyVersion = 1
 const sharePageBudget = 512 << 10
+
+const (
+	shareOpenAtStart  = "start"
+	shareOpenAtLatest = "latest"
+)
+
+func normalizeShareOpenAt(raw string) string {
+	if raw == shareOpenAtLatest {
+		return shareOpenAtLatest
+	}
+	return shareOpenAtStart
+}
+
+func parseShareOpenAt(raw string, required bool) (string, error) {
+	switch raw {
+	case "":
+		if required {
+			return "", shareFault{400, "invalid_request"}
+		}
+		return shareOpenAtStart, nil
+	case shareOpenAtStart, shareOpenAtLatest:
+		return raw, nil
+	default:
+		return "", shareFault{400, "invalid_request"}
+	}
+}
 
 type shareFault struct {
 	status int
@@ -148,6 +175,7 @@ type shareSnapshot struct {
 type shareMetadata struct {
 	ID             string `json:"share_id"`
 	Title          string `json:"title,omitempty"`
+	OpenAt         string `json:"open_at,omitempty"`
 	Revision       int64  `json:"revision"`
 	ContentVersion int64  `json:"content_version"`
 	Selection      struct {
@@ -264,6 +292,7 @@ type sharePolicy struct {
 	Selection       *devicewire.ShareSelection `json:"selection,omitempty"`
 	Future          *bool                      `json:"include_future,omitempty"`
 	Tools           *bool                      `json:"show_tools,omitempty"`
+	OpenAt          *string                    `json:"open_at,omitempty"`
 	Days            int                        `json:"expires_in_days,omitempty"`
 	Expires         *time.Time                 `json:"expires_at,omitempty"`
 }
@@ -887,6 +916,323 @@ func sharePage(t *db.ShareTx, r *http.Request, actor, resource, version string, 
 	}
 	return page, next, nil
 }
+
+type publicSharePageResult struct {
+	Messages     []devicewire.PublicShareMessage
+	NextCursor   *string
+	BeforeCursor *string
+	AfterCursor  *string
+	HasOlder     bool
+	HasNewer     bool
+	Windowed     bool
+}
+
+func publicShareCursorMAC(actor, resource string, rev, cver int64, ordinal int) string {
+	return shareHash([]byte(fmt.Sprintf("pubcur:%s/%s/%d/%d/%d", actor, resource, rev, cver, ordinal)))[:24]
+}
+
+func encodePublicShareCursor(actor, resource string, rev, cver int64, ordinal int) string {
+	mac := publicShareCursorMAC(actor, resource, rev, cver, ordinal)
+	payload := fmt.Sprintf("v1:%d:%d:%d:%s", rev, cver, ordinal, mac)
+	return base64.RawURLEncoding.EncodeToString([]byte(payload))
+}
+
+func decodePublicShareCursor(raw, actor, resource string, currentRev, currentCver int64) (int, error) {
+	if raw == "" || len(raw) > 256 {
+		return 0, shareFault{400, "invalid_request"}
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return 0, shareFault{400, "invalid_request"}
+	}
+	parts := strings.Split(string(decoded), ":")
+	if len(parts) != 5 || parts[0] != "v1" {
+		return 0, shareFault{400, "invalid_request"}
+	}
+	rev, err1 := strconv.ParseInt(parts[1], 10, 64)
+	cver, err2 := strconv.ParseInt(parts[2], 10, 64)
+	ordinal, err3 := strconv.Atoi(parts[3])
+	if err1 != nil || err2 != nil || err3 != nil || rev < 1 || cver < 1 || ordinal < 0 {
+		return 0, shareFault{400, "invalid_request"}
+	}
+	wantMAC := publicShareCursorMAC(actor, resource, rev, cver, ordinal)
+	if subtle.ConstantTimeCompare([]byte(parts[4]), []byte(wantMAC)) != 1 {
+		return 0, shareFault{400, "invalid_request"}
+	}
+	if rev != currentRev || cver != currentCver {
+		return 0, shareFail("share_changed")
+	}
+	return ordinal, nil
+}
+
+// publicSharePage supports both legacy forward pagination (no windowed params or ?cursor=)
+// and bidirectional chat-view pagination (?from=default|start|latest, ?before=, ?after=, ?around=).
+func publicSharePage(
+	t *db.ShareTx,
+	r *http.Request,
+	actor, resource string,
+	rev, cver int64,
+	openAt string,
+	messages []devicewire.PublicShareMessage,
+) (publicSharePageResult, error) {
+	q := r.URL.Query()
+	hasCursor := q.Has("cursor")
+	hasFrom := q.Has("from")
+	hasBefore := q.Has("before")
+	hasAfter := q.Has("after")
+	hasAround := q.Has("around")
+
+	modeCount := 0
+	for _, present := range []bool{hasCursor, hasFrom, hasBefore, hasAfter, hasAround} {
+		if present {
+			modeCount++
+		}
+	}
+	if modeCount > 1 {
+		return publicSharePageResult{}, shareFault{400, "invalid_request"}
+	}
+	if !hasFrom && !hasBefore && !hasAfter && !hasAround {
+		version := strconv.FormatInt(rev, 10) + "/" + strconv.FormatInt(cver, 10)
+		page, next, err := sharePage(t, r, actor, resource, version, messages)
+		if err != nil {
+			return publicSharePageResult{}, err
+		}
+		return publicSharePageResult{
+			Messages:   page,
+			NextCursor: next,
+			HasNewer:   next != nil,
+		}, nil
+	}
+
+	limit, err := pageLimit(r)
+	if err != nil {
+		return publicSharePageResult{}, err
+	}
+	const maxBytes = sharePageBudget - 1024
+	const envelopeBytes = 256
+	msgBytes := func(i int) (int, error) {
+		raw, _ := json.Marshal(messages[i])
+		if len(raw) > maxBytes-envelopeBytes {
+			return 0, shareFail("source_limit")
+		}
+		return len(raw), nil
+	}
+	sliceForward := func(start int) (int, int, error) {
+		bytes := envelopeBytes
+		end := start
+		for end < len(messages) && end-start < limit {
+			n, err := msgBytes(end)
+			if err != nil {
+				return 0, 0, err
+			}
+			if bytes+n > maxBytes {
+				break
+			}
+			bytes += n
+			end++
+		}
+		return start, end, nil
+	}
+	sliceBackward := func(end int) (int, int, error) {
+		bytes := envelopeBytes
+		start := end
+		for start > 0 && end-start < limit {
+			n, err := msgBytes(start - 1)
+			if err != nil {
+				return 0, 0, err
+			}
+			if bytes+n > maxBytes {
+				break
+			}
+			bytes += n
+			start--
+		}
+		return start, end, nil
+	}
+	sliceAround := func(idx int) (int, int, error) {
+		n, err := msgBytes(idx)
+		if err != nil {
+			return 0, 0, err
+		}
+		bytes := envelopeBytes + n
+		lo, hi := idx, idx+1
+		preferBefore := true
+		tryBefore := func() (bool, error) {
+			if lo <= 0 {
+				return false, nil
+			}
+			sz, err := msgBytes(lo - 1)
+			if err != nil {
+				return false, err
+			}
+			if bytes+sz > maxBytes {
+				return false, nil
+			}
+			bytes += sz
+			lo--
+			return true, nil
+		}
+		tryAfter := func() (bool, error) {
+			if hi >= len(messages) {
+				return false, nil
+			}
+			sz, err := msgBytes(hi)
+			if err != nil {
+				return false, err
+			}
+			if bytes+sz > maxBytes {
+				return false, nil
+			}
+			bytes += sz
+			hi++
+			return true, nil
+		}
+		for hi-lo < limit {
+			var added bool
+			var err error
+			if preferBefore {
+				added, err = tryBefore()
+				if err != nil {
+					return 0, 0, err
+				}
+				if !added {
+					added, err = tryAfter()
+				}
+			} else {
+				added, err = tryAfter()
+				if err != nil {
+					return 0, 0, err
+				}
+				if !added {
+					added, err = tryBefore()
+				}
+			}
+			if err != nil {
+				return 0, 0, err
+			}
+			if !added {
+				break
+			}
+			preferBefore = !preferBefore
+		}
+		return lo, hi, nil
+	}
+
+	var lo, hi int
+	switch {
+	case hasFrom:
+		from := q.Get("from")
+		switch from {
+		case "default":
+			from = normalizeShareOpenAt(openAt)
+		case shareOpenAtStart, shareOpenAtLatest:
+		default:
+			return publicSharePageResult{}, shareFault{400, "invalid_request"}
+		}
+		if from == shareOpenAtLatest {
+			lo, hi, err = sliceBackward(len(messages))
+		} else {
+			lo, hi, err = sliceForward(0)
+		}
+	case hasBefore:
+		ordinal, decErr := decodePublicShareCursor(q.Get("before"), actor, resource, rev, cver)
+		if decErr != nil {
+			return publicSharePageResult{}, decErr
+		}
+		if ordinal < 1 || ordinal > len(messages) {
+			return publicSharePageResult{}, shareFault{400, "invalid_request"}
+		}
+		lo, hi, err = sliceBackward(ordinal)
+	case hasAfter:
+		ordinal, decErr := decodePublicShareCursor(q.Get("after"), actor, resource, rev, cver)
+		if decErr != nil {
+			return publicSharePageResult{}, decErr
+		}
+		if ordinal < 0 || ordinal >= len(messages) {
+			return publicSharePageResult{}, shareFault{400, "invalid_request"}
+		}
+		lo, hi, err = sliceForward(ordinal)
+	case hasAround:
+		targetID := q.Get("around")
+		if targetID == "" || len(targetID) > 256 {
+			return publicSharePageResult{}, shareFault{400, "invalid_request"}
+		}
+		idx := -1
+		for i := range messages {
+			if string(messages[i].ID) == targetID {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			lo, hi, err = sliceAround(idx)
+		} else if normalizeShareOpenAt(openAt) == shareOpenAtLatest {
+			lo, hi, err = sliceBackward(len(messages))
+		} else {
+			lo, hi, err = sliceForward(0)
+		}
+	}
+	if err != nil {
+		return publicSharePageResult{}, err
+	}
+
+	page := make([]devicewire.PublicShareMessage, hi-lo)
+	copy(page, messages[lo:hi])
+	res := publicSharePageResult{
+		Messages: page,
+		HasOlder: lo > 0,
+		HasNewer: hi < len(messages),
+		Windowed: true,
+	}
+	if lo > 0 {
+		c := encodePublicShareCursor(actor, resource, rev, cver, lo)
+		res.BeforeCursor = &c
+	}
+	if hi < len(messages) {
+		c := encodePublicShareCursor(actor, resource, rev, cver, hi)
+		res.AfterCursor = &c
+	}
+	return res, nil
+}
+
+func buildPublicShareResponse(s sealedShare, res publicSharePageResult, total int) map[string]any {
+	title, agent, agentLabel, model := sharePublicMetadata(s)
+	poll := 30
+	if s.Meta.Publication == "live" {
+		poll = 15
+	}
+	out := map[string]any{
+		"revision":           s.Meta.Revision,
+		"content_version":    s.Meta.ContentVersion,
+		"created_at":         s.Meta.Created,
+		"expires_at":         s.Meta.Expires,
+		"total_messages":     total,
+		"open_at":            normalizeShareOpenAt(s.Meta.OpenAt),
+		"publication_status": s.Meta.Publication,
+		"poll_after_seconds": poll,
+		"messages":           res.Messages,
+		"next_cursor":        res.NextCursor,
+	}
+	if res.Windowed {
+		out["before_cursor"] = res.BeforeCursor
+		out["after_cursor"] = res.AfterCursor
+		out["has_older"] = res.HasOlder
+		out["has_newer"] = res.HasNewer
+	}
+	if title != "" {
+		out["title"] = title
+	}
+	if agent != "" {
+		out["agent"] = agent
+	}
+	if agentLabel != "" {
+		out["agent_label"] = agentLabel
+	}
+	if model != "" {
+		out["model"] = model
+	}
+	return out
+}
 func loadSealed(t *db.ShareTx, id string) (db.ShareRow, sealedShare, error) {
 	r, err := t.Share(id)
 	var s sealedShare
@@ -900,6 +1246,7 @@ func loadSealed(t *db.ShareTx, id string) (db.ShareRow, sealedShare, error) {
 		s.Meta.Status = "expired"
 		s.Meta.Publication = "frozen"
 	}
+	s.Meta.OpenAt = normalizeShareOpenAt(s.Meta.OpenAt)
 	return r, s, nil
 }
 func shareCreationReplay(ctx context.Context, t *db.ShareTx, actor, requestID, digest string) (*sealedShare, error) {
@@ -1011,6 +1358,12 @@ func targetPolicy(p sharePolicy, s *sealedShare) (sharePolicy, error) {
 		if !p.Expires.After(time.Now()) || p.Expires.After(s.Meta.Created.Add(30*24*time.Hour)) {
 			return p, shareFault{400, "invalid_expiry"}
 		}
+	}
+	if p.OpenAt != nil {
+		if _, err := parseShareOpenAt(*p.OpenAt, true); err != nil {
+			return p, err
+		}
+		p.OpenAt = nil
 	}
 	return p, nil
 }

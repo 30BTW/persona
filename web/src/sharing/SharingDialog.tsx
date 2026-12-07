@@ -257,7 +257,7 @@ function SharingForm({
   onCopy: (key: string, url: string) => void;
   onIssueLink: (id: string) => void;
 }) {
-  const s = model.state; const expiryID = useId(); const transportID = useId();
+  const s = model.state; const expiryID = useId(); const transportID = useId(); const openAtGroup = useId();
   const isAssistant = model.targetKind === "assistant";
   const active = !s.target || s.target.status === "active";
   const blocked = s.busy || !active;
@@ -301,6 +301,17 @@ function SharingForm({
     {!catalogBlocked && <>
     <div className="share-toggle"><div><strong>{label("future")}</strong><p className="share-label">{label("future_help")}</p></div><Switch label={label("future")} on={s.includeFuture} disabled={blocked || !s.includeFuture && (futureUnavailable || s.removed.length > 0)} onChange={(includeFuture) => model.change({ includeFuture })} /></div>
     {!isAssistant && <div className="share-toggle"><div><strong>{label("tools")}</strong><p className="share-label">{label("tools_help")}</p></div><Switch label={label("tools")} on={s.showTools} disabled={blocked || !s.showTools && s.stage === "edit" && (!s.canWiden || s.removed.length > 0)} onChange={(showTools) => model.change({ showTools })} /></div>}
+    <div className="share-stack" data-sharing-open-at>
+      <div><strong>{label("open_at")}</strong><p className="share-label">{label("open_at_help")}</p></div>
+      <div className="share-row" role="radiogroup" aria-label={label("open_at")}>
+        {(["start", "latest"] as const).map((pos) => (
+          <label key={pos} className="share-choice">
+            <input type="radio" name={openAtGroup} checked={s.openAt === pos} disabled={blocked} onChange={() => model.change({ openAt: pos })} />
+            {label(pos === "start" ? "open_at_start" : "open_at_latest")}
+          </label>
+        ))}
+      </div>
+    </div>
     <label className="share-stack" htmlFor={expiryID}><strong>{label(s.stage === "create" ? "lifetime" : "expiry")}</strong>
       {s.stage === "create" ? <select id={expiryID} className="share-field" value={s.days} disabled={blocked} onChange={(e) => model.change({ days: Number(e.target.value) as 1 | 3 | 7 | 30 })}>
         {[1, 3, 7, 30].map((days) => <option key={days} value={days}>{label(days === 1 ? "day" : "days", { count: days })}</option>)}

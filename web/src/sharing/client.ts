@@ -70,11 +70,11 @@ export class SharesClient {
     return this.request<OwnershipClaimResult>(`${this.sessionPath}/ownership-claim`, "POST", { confirmed: true });
   }
   preview(policy: CreatePolicy | UpdatePolicy, share?: string) {
-    const { remove_message_ids: _remove, ...update } = policy as UpdatePolicy;
+    const { remove_message_ids: _remove, open_at: _openAt, ...clean } = policy as UpdatePolicy & { open_at?: CreatePolicy["open_at"] };
     const body = share
-      ? { operation: "update", share_id: share, ...update, ...(this.targetKind === "assistant" && update.show_tools !== undefined ? { show_tools: false } : {}) }
-      : { operation: "create", ...policy, ...(this.targetKind === "assistant" ? { show_tools: false } : {}) };
-    // Offline removal is narrowing and never needs a preview; the preview endpoint accepts target policies only.
+      ? { operation: "update", share_id: share, ...clean, ...(this.targetKind === "assistant" && (clean as UpdatePolicy).show_tools !== undefined ? { show_tools: false } : {}) }
+      : { operation: "create", ...clean, ...(this.targetKind === "assistant" ? { show_tools: false } : {}) };
+    // Offline removal and open_at never change the sanitized message selection; the preview endpoint accepts content policies only.
     const q = new URLSearchParams({ limit: SHARE_PAGE_LIMIT, order: "desc" });
     return this.request<Preview>(`${this.sessionPath}/share-preview?${q}`, "POST", body);
   }

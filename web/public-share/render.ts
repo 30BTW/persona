@@ -1,7 +1,7 @@
 // DOM builders for the public read-only conversation share page.
 // Zero raw HTML strings, zero inline styles, fully CSP-compliant.
 import type { PublicLang, Translator } from "./i18n";
-import { brandMarkIcon, checkIcon, chevronIcon, linkIcon, toolsIcon } from "./icons";
+import { arrowToBottomIcon, arrowToTopIcon, brandMarkIcon, checkIcon, chevronIcon, linkIcon, toolsIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 import type { Execution, PublicShareMessage, PublicSharePage } from "./types";
 
@@ -27,6 +27,13 @@ export function messageAnchorId(messageId: string): string {
   return `msg-${messageId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 }
 
+export function parseMessageHash(hash: string): string | null {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!raw.startsWith("msg-")) return null;
+  const id = raw.slice(4).trim();
+  return id || null;
+}
+
 export function formatAgentDisplay(page: Pick<PublicSharePage, "agent" | "agent_label" | "model">): string | null {
   const label = page.agent_label?.trim() || (page.agent ? AGENT_LABELS[page.agent.trim().toLowerCase()] ?? page.agent.trim() : "");
   const model = page.model?.trim() || "";
@@ -44,8 +51,9 @@ function formatDate(iso: string, lang: PublicLang): string {
 
 export function headerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
   const header = element("header", undefined, "share-header");
+  const inner = element("div", undefined, "share-header-inner");
   const titleText = page?.title?.trim() || t("public-share.title");
-  header.append(element("h1", titleText, "share-title"));
+  inner.append(element("h1", titleText, "share-title"));
 
   if (page) {
     const meta = element("div", undefined, "share-header-meta");
@@ -71,10 +79,70 @@ export function headerView(page: PublicSharePage | null, lang: PublicLang, t: Tr
       }
       meta.append(item);
     });
-    header.append(meta);
+    inner.append(meta);
   }
 
+  header.append(inner);
   return header;
+}
+
+export function edgeLoaderView(
+  direction: "older" | "newer",
+  loading: boolean,
+  disabled: boolean,
+  t: Translator,
+  onClick: () => void,
+): HTMLElement {
+  const wrap = element("div", undefined, `share-edge-loader share-edge-${direction}`);
+  const labelKey =
+    direction === "older"
+      ? loading
+        ? "public-share.loading_older"
+        : "public-share.load_older"
+      : loading
+        ? "public-share.loading_newer"
+        : "public-share.load_newer";
+  const btn = element("button", t(labelKey), "share-edge-btn");
+  btn.type = "button";
+  btn.disabled = loading || disabled;
+  if (loading) {
+    btn.setAttribute("aria-busy", "true");
+  }
+  btn.addEventListener("click", onClick);
+  wrap.append(btn);
+  return wrap;
+}
+
+export interface JumpControls {
+  nav: HTMLElement;
+  startBtn: HTMLButtonElement;
+  latestBtn: HTMLButtonElement;
+}
+
+export function jumpControlsView(
+  t: Translator,
+  onJumpStart: () => void,
+  onJumpLatest: () => void,
+): JumpControls {
+  const nav = element("nav", undefined, "share-jump-nav");
+  nav.setAttribute("aria-label", `${t("public-share.jump_to_start")} / ${t("public-share.jump_to_latest")}`);
+
+  const startBtn = element("button", undefined, "share-jump-btn share-jump-start");
+  startBtn.type = "button";
+  startBtn.setAttribute("aria-label", t("public-share.jump_to_start"));
+  startBtn.title = t("public-share.jump_to_start");
+  startBtn.append(arrowToTopIcon(), element("span", t("public-share.jump_to_start"), "share-jump-label"));
+  startBtn.addEventListener("click", onJumpStart);
+
+  const latestBtn = element("button", undefined, "share-jump-btn share-jump-latest");
+  latestBtn.type = "button";
+  latestBtn.setAttribute("aria-label", t("public-share.jump_to_latest"));
+  latestBtn.title = t("public-share.jump_to_latest");
+  latestBtn.append(arrowToBottomIcon(), element("span", t("public-share.jump_to_latest"), "share-jump-label"));
+  latestBtn.addEventListener("click", onJumpLatest);
+
+  nav.append(startBtn, latestBtn);
+  return { nav, startBtn, latestBtn };
 }
 
 export function footerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
