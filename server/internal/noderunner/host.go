@@ -85,16 +85,20 @@ func (h *host) requestStop() { h.stopOnce.Do(func() { close(h.stop) }) }
 // open let that CLI run on, holding the output pipes the runner reads to EOF before it waits for the child: the runner
 // never reaped the shell, never reported the end and never exited, and the node kept the conversation running.
 //
-// So stdin always closes first, and a CLI waiting for input ends on EOF, as it does when a node stops a direct child.
-// Then term signals the shell's group (SIGTERM), as a node's stop does; kill, the fallback a stop sends when term was
-// not enough, signals every process group of the child's session (SIGKILL, osproc.StopSession), so a CLI that neither
-// read EOF nor ended is still reached. Term does not reach the other groups: a CLI killed by SIGTERM under an
-// interactive shell left the shell running until that kill, seconds later. Call it only before the child is reaped.
+// So term closes stdin first, and a CLI waiting for input ends on EOF, as it does when a node stops a direct child;
+// then it signals the shell's group (SIGTERM), as a node's stop does. Term does not reach the other groups: a CLI
+// killed by SIGTERM under an interactive shell left the shell running until the kill, seconds later. Kill, the
+// fallback a stop sends when term was not enough, signals every process group of the child's session first (SIGKILL,
+// osproc.StopSession), so a CLI that neither read EOF nor ended is reached, and closes stdin after: closed first, a
+// child that ends on EOF could exit cleanly before the signal and be reported as ended rather than killed. Call it only
+// before the child is reaped.
 func (h *host) stopChild(force bool) error {
-	_ = h.stdin.Close()
 	if force {
-		return osproc.StopSession(h.child.Process.Pid, true)
+		err := osproc.StopSession(h.child.Process.Pid, true)
+		_ = h.stdin.Close()
+		return err
 	}
+	_ = h.stdin.Close()
 	return osproc.StopGroup(h.child.Process.Pid, false)
 }
 
