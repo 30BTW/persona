@@ -114,19 +114,40 @@
 
 .sv2-sidebar-top {
   flex-shrink: 0;
-  padding: 10px 12px 6px;
+  padding: 20px 12px 6px;
+}
+
+.sv2-sidebar-head {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-left: 4px;
+}
+
+.sv2-sidebar-title {
+  flex-shrink: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: var(--ink);
 }
 
 .sv2-back-btn {
   display: inline-flex;
-  height: 28px;
+  height: 26px;
+  flex-shrink: 0;
   align-items: center;
-  gap: 6px;
-  margin-left: -4px;
-  padding: 0 8px;
+  gap: 3px;
+  margin-right: -6px;
+  padding: 0 6px;
   border-radius: var(--radius-chip);
-  font-size: var(--text-tree-row);
+  font-size: var(--text-label);
   font-weight: 500;
+  white-space: nowrap;
   color: var(--ink-2);
   transition: background-color 150ms ease, color 150ms ease;
 }
@@ -147,8 +168,8 @@
   box-shadow: var(--shadow-btn);
 }
 
-.sv2-back-btn + .sv2-search-box {
-  margin-top: 6px;
+.sv2-sidebar-head + .sv2-search-box {
+  margin-top: 10px;
 }
 
 .sv2-search-box:focus-within {
@@ -735,6 +756,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sv2-back-btn,
   .sv2-segment-btn {
     transition: none;
   }
