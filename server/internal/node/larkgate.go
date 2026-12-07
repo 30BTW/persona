@@ -239,6 +239,16 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	if v.deny != "" {
 		return larkCheckOutcome{decision: "deny", reason: v.deny}, nil
 	}
+	// Prepared CLI-only scripts defer to actual argv checks. Keep any identified
+	// explicit deny here; other shell-dependent validation belongs to execution.
+	if n.larkCLIRuntimeSession(session) && larkCLIOnlyCommand(cfg, v, command) {
+		for _, c := range v.calls {
+			if larkDecision(cfg, c) == "deny" {
+				return larkCheckOutcome{decision: "deny", reason: i18n.T(i18n.From(ctx), "node-larkgate.runtime_denied")}, nil
+			}
+		}
+		return larkCheckOutcome{}, nil
+	}
 	// classified: every call read off the command and nothing else in it that the gate cannot follow.
 	classified := !v.unparsed && !v.unknown && !v.unsure
 	canBypass := func(c larkCall) bool { return larkCallCanBypass(cfg.Gates, c) }

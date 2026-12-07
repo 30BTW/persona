@@ -484,6 +484,11 @@ The assistant and the L2 read-only connector are available; Inbox, knowledge bas
   Send / reply through the app bot (`--as bot`): user identity requires app permission `im:message.send_as_user`, absent in the default app (measured 2026-11-04); other reads / writes use user identity.
   In CLI-only setups, a leftover gateway skill (copied by old personad) doesn't count: no gateway is available, so CLAUDE.md must not mention its commands
   (encountered deploying to the hub machine 2026-11-03: instructions recommended gateway commands then said no gateway existed).
+- **Claude shell preparation** (#22473): restore the managed CLI directory after interactive shell startup. The managed
+  SessionStart hook appends only that directory to `CLAUDE_ENV_FILE`, which Claude sources after its Bash snapshot;
+  repeated sourcing preserves existing exports and does not duplicate the first PATH entry. If the managed session
+  cannot persist this environment, SessionStart stops it. Restart existing conversations after updating. Deliberately
+  replacing PATH or calling an absolute binary still bypasses this convenience shim; it is not credential isolation.
 - **Gate** (`node/larkcligate.go`, integrated with the `ol` gate in the same `larkCheck`, also used by Codex): lark-cli knows write commands; each `--help` prints
   `Risk: read / write / high-risk-write`. node asks once on first seeing a command (cached per command, about 50 ms):
   - `read` allowed directly; outside assistant bypass, `write`, `high-risk-write`, and unknown risk show a phone "Lark" card explaining actor (`--as bot`: "as the bot", otherwise "as you"), action (send, reply, react, recall…), and full command;
@@ -514,9 +519,8 @@ assistant instructions map old names in stored routines to `mcp__persona__*`. On
 the legacy `jarvis_settings` call is still normalized and runs. The shared `mcp.json` for ordinary Claude Code Agent
 launches and herdr resumes uses the same negotiation: each Agent start rewrites it from the node's current
 `persona_contracts_v1` snapshot and its `--allowedTools` uses the identical selection, so a capable hub registers one
-`persona` namespace while an old or unknown hub keeps the dual file and allow list (`persona` and the pre-rename
-namespace, `compat.MCPServer`). Node startup writes the dual file before negotiation. The standalone doctor accepts
-either generated form and uses the dual form if it needs to repair `mcp.json`.
+`persona` namespace while an old or unknown hub keeps the dual file and allow list (`persona` and the pre-rename namespace, `compat.MCPServer`); node startup
+and the standalone doctor still default to the dual file before a snapshot exists.
 See [rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md) ("MCP namespace / tools") for the
 negotiation boundary. Extension permissions, guest tool restrictions and tool-specific confirmation gates remain in force.
 
@@ -550,6 +554,21 @@ named denied tools are never callable; others request phone permission according
 ## Its own directory without a card (2026-11-23)
 
 An assistant conversation (the main one, a space's, a track's) reads and writes files in the directory it started in without a permission card, whatever its permission mode except plan: the node's `PermissionRequest` hook answers allow for Read, Edit, Write, MultiEdit, NotebookEdit, Glob and Grep on a path inside it (`node/assistant_workspace_allow.go`). Both sides are compared as they resolve (the longest existing ancestor, so a file not written yet compares too): the node starts the conversation in `~/.persona/assistant`, where `~/.persona` may be a link to an older install's state directory, and Claude Code names the files it writes by the resolved path. Still asked: the directory's own agent configuration (`.claude`, `.codex`, `.agents`, `.git`, `.mcp.json`), a link inside it that leads out, another space's files, a guest's conversation and the Inbox's. Deny rules (`node/healthdeny.go`) are Claude Code's and hold before the hook is asked. The health space's `reports/` allow rule names both spellings of the directory for the same reason.
+
+## Runtime Lark CLI approvals (#22473)
+
+Newly prepared Assistant processes with a configured lark-cli receive an argv-checking PATH shim. The script itself
+can run normally; each actual CLI invocation requests its own Lark decision. Reads run without a Lark card, while
+configured `allow` rules run without one. Every other write — ordinary document updates, bot and user sends,
+deletion, high-risk and unknown actions — still asks, including in bypass (#22539). Ordered
+explicit rules, space/remote mandatory write confirmation and Inbox restrictions remain. Runtime-native script
+permissions are separate. CLI-only commands in those prepared sessions defer their static Lark check; other command
+gates and unprepared processes retain the static behavior described above.
+
+This MVP is not credential isolation: absolute paths, changing PATH, same-user modifications and direct APIs can
+bypass the shim. Claude's shell snapshot may restore PATH; a remote shell need not inherit it. Inputs from files or
+stdin are not frozen by argv approval. The current limits and a future isolated execution-broker design are in
+`docs/plans/plan-lark-cli.md` ("Execution-time argv shim and future credential broker (#22473)").
 
 ## Always allow in this session (2026-11-06, #2202, #5867)
 
