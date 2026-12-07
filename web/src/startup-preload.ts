@@ -941,7 +941,16 @@ export function firstScreenOverBudget(bytes: [string, number][], budget = FIRST_
 // hashes across the two platforms, so the excess is platform output drift, not idle-tier growth (#24853's CardReplyNote
 // lives in the first-screen/intent chat closure and the Linux idle count did not rise). Raise to the measured Windows
 // maximum plus the standard 31 B room: 46,991 + 31 = 47,022.
-export const IDLE_TIER_BUDGET = 47_022;
+// And +43 B of recurring Windows chunk-hash gzip drift (#25001): between the
+// #24873 merge (583c20f) and the v0.11.0-beta.1 source fef5ada the idle closure
+// sources (Palette, the extensions ViewBody/ViewSections/ExtensionChart,
+// ImageViewer/ImageEditor, this file, vite.config, lazy-page) had zero commits
+// and no new idle sites, yet the windows-latest beta.1 run 47753890678 measures
+// 47,034 B and fails 47,022 by 12 B as shared chunk hashes shifted across the
+// ~37 intervening main commits. Raise to the measured Windows maximum plus the
+// standard 31 B room: 47,034 + 31 = 47,065. The repeated same-day Windows-only
+// trips are tracked for a platform-aware budget in #25001.
+export const IDLE_TIER_BUDGET = 47_065;
 
 const gzip = promisify(gzipCompress);
 
