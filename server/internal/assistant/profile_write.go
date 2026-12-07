@@ -810,7 +810,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if labsSeenChanged {
 		settings.PublishLabsSeen(ctx, settingsHost{s, s}, saved.LabsSeen)
 	}
-	settingsV2Changed := saved.SettingsV2.enabled() != beforeTodoSettings.SettingsV2.enabled()
+	settingsV2Changed := saved.settingsV2On() != beforeTodoSettings.settingsV2On()
 	todoProjectionChanged := todoRevisionPrefsOf(saved) != todoRevisionPrefsOf(beforeTodoSettings)
 	if todoProjectionChanged {
 		s.todoRevisionChanged()

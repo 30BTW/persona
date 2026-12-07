@@ -21,7 +21,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [assistant-view-v15](#assistant-view-v15) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
-| [settings-v2](#settings-v2) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
+| [settings-v2](#settings-v2) | `P2` | `feature` | `shipped` | `shipped` | `experiment` | `gap` | `experiment` |
 | [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `n/a` | `shipped` | `shipped` |
 | [integrations-v2](#integrations-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
@@ -98,17 +98,17 @@
 1. **Client changes** (`feature`):
    - Read the assistant-scoped `settings_v2` preference and save it from Labs with an explicit manager.
    - Group settings into Preferences, Intelligence, Capabilities, and System, with shared search across visible destinations.
-2. **Impact**: People who opt in can use the same settings categories across devices and switch back through Labs.
-3. **Rollout**: The preview is off by default. Hubs that omit `settings_v2` do not offer the experiment.
+2. **Impact**: People get the new settings categories on supporting clients and can switch back through Labs.
+3. **Rollout**: Settings v2 is on by default on supporting hubs. Turn it off in Settings › Labs to return to standard Settings. Older hubs that omit `settings_v2` keep standard Settings and hide the Labs entry.
 4. **Client status**:
-   - **Server** (`experiment`): Returns a boolean on the assistant profile and accepts a sparse manager-scoped write.
-   - **Web** (`experiment`): Labs enables the Settings v2 shell with category navigation and search.
+   - **Server** (`shipped`): Defaults to on and preserves explicit opt-outs in sparse manager-scoped writes.
+   - **Web** (`shipped`): Uses the Settings v2 shell by default on supporting hubs, with an opt-out in Labs.
    - **iOS** (`experiment`): Labs reads and writes `settings_v2`; when enabled, `SettingsV2Home` and `SettingsV2CategoryView` render the native 4-group shell with Hub status badge, assistant scope context, modified-only filter, and cross-category search, falling back unchanged to legacy Settings when off.
    - **Android** (`gap`): The Settings v2 preview is not available.
    - **Harmony** (`experiment`): `SettingsV2Registry.ts`, `SettingsV2View.ets`, `SettingsV2State.ets`, `SettingsPage.ets`, `LabsSettingsPage.ets`, `PhoneSettingsNavigation.ts`, and `ShellRouteState.ts` wire the manager-scoped `settings_v2` switch (#24260, #24293) with Preferences, Intelligence, Capabilities, and System categories, status badges, and cross-category search, falling back cleanly to legacy Settings when `settings_v2` is false, absent, offline, or demo.
 5. **Exit bar**: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
 6. **Evidence**:
-   - Issues: [#24134](https://github.com/nwverse/persona/issues/24134), [#24260](https://github.com/nwverse/persona/issues/24260)
+   - Issues: [#24134](https://github.com/nwverse/persona/issues/24134), [#24260](https://github.com/nwverse/persona/issues/24260), [#24941](https://github.com/nwverse/persona/issues/24941)
    - Paths: `server/internal/assistant/profile_write.go`, `web/src/views/settings-v2/registry.ts`, `apple/Persona/Views/Settings/LabsSettingsView.swift`, `apple/Persona/Views/Settings/SettingsV2Registry.swift`, `apple/Persona/Views/Settings/SettingsV2View.swift`, `apple/Persona/Views/Settings/SettingsView.swift`
 
 ### tasks-kernel

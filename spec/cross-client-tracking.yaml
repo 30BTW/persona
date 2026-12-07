@@ -77,15 +77,15 @@ items:
     client_changes:
       - Read the assistant-scoped `settings_v2` preference and save it from Labs with an explicit manager.
       - Group settings into Preferences, Intelligence, Capabilities, and System, with shared search across visible destinations.
-    impact: People who opt in can use the same settings categories across devices and switch back through Labs.
-    rollout: The preview is off by default. Hubs that omit `settings_v2` do not offer the experiment.
+    impact: People get the new settings categories on supporting clients and can switch back through Labs.
+    rollout: Settings v2 is on by default on supporting hubs. Turn it off in Settings › Labs to return to standard Settings. Older hubs that omit `settings_v2` keep standard Settings and hide the Labs entry.
     clients:
       server:
-        status: experiment
-        note: Returns a boolean on the assistant profile and accepts a sparse manager-scoped write.
+        status: shipped
+        note: Defaults to on and preserves explicit opt-outs in sparse manager-scoped writes.
       web:
-        status: experiment
-        note: Labs enables the Settings v2 shell with category navigation and search.
+        status: shipped
+        note: Uses the Settings v2 shell by default on supporting hubs, with an opt-out in Labs.
       ios:
         status: experiment
         note: Labs reads and writes `settings_v2`; when enabled, `SettingsV2Home` and `SettingsV2CategoryView` render the native 4-group shell with Hub status badge, assistant scope context, modified-only filter, and cross-category search, falling back unchanged to legacy Settings when off.
@@ -97,7 +97,7 @@ items:
         note: "`SettingsV2Registry.ts`, `SettingsV2View.ets`, `SettingsV2State.ets`, `SettingsPage.ets`, `LabsSettingsPage.ets`, `PhoneSettingsNavigation.ts`, and `ShellRouteState.ts` wire the manager-scoped `settings_v2` switch (#24260, #24293) with Preferences, Intelligence, Capabilities, and System categories, status badges, and cross-category search, falling back cleanly to legacy Settings when `settings_v2` is false, absent, offline, or demo."
     exit_bar: Native Settings v2 uses the assistant preference and exposes existing settings through categories and direct search.
     evidence:
-      issues: [24134, 24260]
+      issues: [24134, 24260, 24941]
       paths:
         - server/internal/assistant/profile_write.go
         - web/src/views/settings-v2/registry.ts

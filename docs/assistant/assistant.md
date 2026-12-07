@@ -575,7 +575,7 @@ Assistant-owned cards that can prepare their operation also offer **Have a quest
 
 ## Setting cards
 
-The Settings v2 Labs preference is off by default. When enabled, chats that support tool discovery load
+The Settings v2 Labs preference is on by default. When enabled, chats that support tool discovery load
 `persona_settings` when needed. The tool's `list` action accepts optional `category` and `query` strings and
 returns up to 24 concise entries within 8 KiB. Category names come from each owner's catalog and default to the
 setting key's namespace. Search matches words against keys, categories, titles, and descriptions.
@@ -587,8 +587,9 @@ the tool uses the original `settings.list` route and full descriptions. Setting 
 existing owner and its approval flow.
 
 The same Labs preference controls the built-in `persona-settings` skill in each prepared Assistant workspace.
-Its index points to one reference for the user's request. The node installs one managed copy and links it into
-the second native skill root. Turning off Settings v2 removes both on the next workspace sync.
+The short tool description points to the skill, whose index opens the reference for the user's request. The node
+installs one managed copy and links it into the second native skill root. Turning off Settings v2 removes both on the
+next workspace sync.
 
 A `persona_settings` change of one of the assistant's own settings (set, add, remove) is a card on the phone. Under the
 change itself (before → after) the card's text says which setting it is (title and key), why the assistant asks and the
