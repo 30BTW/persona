@@ -934,7 +934,14 @@ export function firstScreenOverBudget(bytes: [string, number][], budget = FIRST_
 // copy live strictly in intent-loaded AssistantPlanCard/PlanEdit and lazy assistant-tasks locales), while lazy chunk
 // updates shifted shared chunk hashes imported by idle chunks, measuring 46,415 B (normal) and 46,565 B (core-only);
 // 31 B of room on top of the measured 46,565 B.
-export const IDLE_TIER_BUDGET = 46_596;
+// And +426 B of Windows-hosted minify/gzip drift (#24868): at the identical source a51c291197 with Node v24.22.3 and
+// the same 4,720 transformed modules, the Linux build measures 46,463 B (133 B room, rc 0) and the ubuntu full-CI
+// build at the pre-#24853 commit 4bffca94ab measured 46,508 B, while the windows-latest desktop release run 47728108382
+// measures 46,991 B and fails the old 46,596 ceiling; 742 of 804 shared chunk base names carry different content
+// hashes across the two platforms, so the excess is platform output drift, not idle-tier growth (#24853's CardReplyNote
+// lives in the first-screen/intent chat closure and the Linux idle count did not rise). Raise to the measured Windows
+// maximum plus the standard 31 B room: 46,991 + 31 = 47,022.
+export const IDLE_TIER_BUDGET = 47_022;
 
 const gzip = promisify(gzipCompress);
 
