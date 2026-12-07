@@ -315,7 +315,7 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 			case "already told":
 				_, err = s.decisionTold(ctx, todo.ID, a.Recommend, "box", "conv1", "Use the recommended option.")
 			case "chat answer":
-				_, err = s.routeDecisionAnswer(ctx, "conv1", todo.ID, a.AskedAt.Format(timeKeyLayout), "Use the recommended option.")
+				_, _, err = s.routeDecisionAnswer(ctx, "conv1", todo.ID, a.AskedAt.Format(timeKeyLayout), "Use the recommended option.")
 			default:
 				result, err = s.acceptTry(ctx, todo.ID, "")
 			}

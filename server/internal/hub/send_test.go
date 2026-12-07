@@ -284,6 +284,9 @@ func (s *sendReceiptStore) ClientOp(ctx context.Context, id string) (*db.ClientO
 func (s *sendReceiptStore) FinishClientOp(ctx context.Context, id, state string, result json.RawMessage) error {
 	return s.ops.FinishClientOp(ctx, id, state, result)
 }
+func (s *sendReceiptStore) SettleClientOps(ctx context.Context, kinds []string, manager, ref, state string) ([]db.SettledOp, error) {
+	return s.ops.SettleClientOps(ctx, kinds, manager, ref, state)
+}
 func (s *sendReceiptStore) ForgetClientOp(_ context.Context, id string) error {
 	s.ops.mu.Lock()
 	defer s.ops.mu.Unlock()

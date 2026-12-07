@@ -255,9 +255,10 @@ func (l assistantLink) Hello(ctx context.Context) (assistantwire.Hello, error) {
 func (l assistantLink) helloBase() assistantwire.Hello {
 	h := l.h
 	// SecretHandoffGate: this hub checks who approves a hand-off card (secret_handoff.go). ArchivedApart: it takes a
-	// machine's archived rows apart from its list (fleet.archived, fleet_link.go).
+	// machine's archived rows apart from its list (fleet.archived, fleet_link.go). TodoAnswerDelivery: it settles the
+	// receipts of recorded answers (todo.answer_delivery, todo_receipts.go).
 	out := assistantwire.Hello{Locale: string(h.userLang()), SecretHandoffGate: true, ArchivedApart: true, ApprovalMirrors: true,
-		WebBundleReviewSelection: true, ContextViewPush: true, QuestionBodyPush: true}
+		WebBundleReviewSelection: true, ContextViewPush: true, QuestionBodyPush: true, TodoAnswerDelivery: true}
 	if m, ok := h.mutesEvent(); ok { // the hub's mutes, before the manager pushes anything (fleet_link.go)
 		out.Mutes = m.Mutes
 	}

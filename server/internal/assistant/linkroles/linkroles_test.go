@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_todo
-
-package assistant
+package linkroles
 
 import "testing"
 
@@ -88,7 +86,7 @@ func TestReferenceReportLinks(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := referenceReportLinks(tc.text, raws)
+			got := ReferenceReportLinks(tc.text, raws)
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}

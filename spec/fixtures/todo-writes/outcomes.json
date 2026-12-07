@@ -258,7 +258,7 @@
     },
     {
       "name": "answer_words_in_doubt",
-      "description": "The owner's words are recorded before delivery (#24952); the node's answer to the send never came back, so the asks route answers 200 with delivered pending.",
+      "description": "The answer is recorded before delivery (#24952); the node's answer to the send never came back, so the words may have been typed: answered, delivered pending, unknown on the hub until the manager settles it (todo.answer_delivery, #25289).",
       "source": [
         "server/internal/assistant/decision_answer_receipt.go deliverDecisionAnswerOnce",
         "server/internal/assistant/todo_asks_routes.go answerDecision"
@@ -273,13 +273,13 @@
       "expected": {
         "status": 200,
         "delivered": "pending",
-        "state": "delivered",
-        "receipt": "done"
+        "state": "unknown",
+        "receipt": "unknown"
       }
     },
     {
       "name": "answer_words_start_in_doubt",
-      "description": "Every Agent had stopped; the owner's words are recorded first (#24952), and the new Agent's start never answered, so the asks route answers 200 with delivered pending.",
+      "description": "The answer is recorded before delivery (#24952); every Agent had stopped and the new Agent the words start never answered its start: answered, delivered pending, unknown on the hub until the manager settles it (#25289).",
       "source": [
         "server/internal/assistant/decision_answer_receipt.go deliverDecisionAnswerOnce",
         "server/internal/assistant/tasks_successor.go startTaskSuccessor"
@@ -294,8 +294,8 @@
       "expected": {
         "status": 200,
         "delivered": "pending",
-        "state": "delivered",
-        "receipt": "done"
+        "state": "unknown",
+        "receipt": "unknown"
       }
     },
     {
@@ -342,10 +342,11 @@
     },
     {
       "name": "answer_words_refused",
-      "description": "The decision is recorded before delivery (#24952); the Agent's computer refused the words with a code of its own (input_draft), so the asks route answers 200 with delivered pending.",
+      "description": "The answer is recorded before delivery (#24952); the Agent's computer refused the words with a code of its own (input_draft) and typed nothing: the refusal with its code, delivered none, and recorded (the answer is kept; answering the same round again sends it), failed on the hub (#25289).",
       "source": [
         "server/internal/assistant/decision_answer_receipt.go deliverDecisionAnswerOnce",
-        "server/internal/assistant/todo_asks_routes.go answerDecision"
+        "server/internal/assistant/todo_asks_routes.go answered",
+        "server/internal/assistant/todo_write_outcome.go writeNodeRefusal"
       ],
       "input": {
         "route": "answer",
@@ -355,15 +356,17 @@
         }
       },
       "expected": {
-        "status": 200,
-        "delivered": "pending",
-        "state": "delivered",
-        "receipt": "done"
+        "status": 423,
+        "code": "input_draft",
+        "delivered": "none",
+        "recorded": true,
+        "state": "failed",
+        "receipt": "failed"
       }
     },
     {
       "name": "answer_option_in_doubt",
-      "description": "An option other than the recommended one is recorded before delivery (#24952); its send is in doubt, so the asks route answers 200 with delivered pending.",
+      "description": "An option other than the recommended one, recorded before delivery (#24952), its send in doubt: answered, delivered pending, unknown on the hub until the manager settles it (#25289).",
       "source": [
         "server/internal/assistant/decision.go chooseOption",
         "server/internal/assistant/decision_answer_receipt.go deliverDecisionAnswerOnce"
@@ -378,13 +381,13 @@
       "expected": {
         "status": 200,
         "delivered": "pending",
-        "state": "delivered",
-        "receipt": "done"
+        "state": "unknown",
+        "receipt": "unknown"
       }
     },
     {
       "name": "answer_recommendation_in_doubt",
-      "description": "The recommended option is recorded before delivery (#24952); its send is in doubt, so the asks route answers 200 with delivered pending.",
+      "description": "The recommended option, recorded before delivery (#24952), its send in doubt: answered, delivered pending, unknown on the hub until the manager settles it (#25289).",
       "source": [
         "server/internal/assistant/conclusion.go takeRecommendation",
         "server/internal/assistant/decision_answer_receipt.go deliverDecisionAnswerOnce"
@@ -399,8 +402,8 @@
       "expected": {
         "status": 200,
         "delivered": "pending",
-        "state": "delivered",
-        "receipt": "done"
+        "state": "unknown",
+        "receipt": "unknown"
       }
     },
     {
@@ -462,6 +465,54 @@
         "status": 404,
         "code": "todo_not_found",
         "delivered": "none",
+        "state": "failed",
+        "receipt": "failed"
+      }
+    }
+  ],
+  "settlements": [
+    {
+      "name": "pending_then_delivered",
+      "description": "An answer the manager answered as recorded but not yet delivered (delivered pending, with its delivery_ref) later reaches its Agent: the echo shows it arrived, or a later send goes through.",
+      "source": [
+        "server/internal/assistant/decision_answer_receipt.go updateDecisionAnswerDelivery",
+        "server/internal/hub/todo_receipts.go busTodoAnswerDelivery"
+      ],
+      "input": {
+        "delivered": "yes"
+      },
+      "expected": {
+        "state": "delivered",
+        "receipt": "done"
+      }
+    },
+    {
+      "name": "pending_then_handed_to_supervisor",
+      "description": "An answer the manager answered as recorded but not yet delivered later finds no Agent that can take it and is handed to the to-do's supervisor: delivered, as a 200 that says delivered none is.",
+      "source": [
+        "server/internal/assistant/decision_answer_receipt.go updateDecisionAnswerDelivery",
+        "server/internal/hub/todo_receipts.go busTodoAnswerDelivery"
+      ],
+      "input": {
+        "delivered": "none",
+        "handed": true
+      },
+      "expected": {
+        "state": "delivered",
+        "receipt": "done"
+      }
+    },
+    {
+      "name": "pending_then_refused",
+      "description": "An answer the manager answered as recorded but not yet delivered is later refused by the Agent's computer before anything was typed: failed, as a refusal that says delivered none is; the answer stays recorded and answering the same round again sends it.",
+      "source": [
+        "server/internal/assistant/decision_answer_receipt.go updateDecisionAnswerDelivery",
+        "server/internal/hub/todo_receipts.go busTodoAnswerDelivery"
+      ],
+      "input": {
+        "delivered": "none"
+      },
+      "expected": {
         "state": "failed",
         "receipt": "failed"
       }

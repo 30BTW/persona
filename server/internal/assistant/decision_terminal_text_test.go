@@ -167,7 +167,7 @@ func TestTerminalResumeTextAnswerKeepsDecisionOpen(t *testing.T) {
 		if err := json.Unmarshal(web.Body.Bytes(), &refused); err != nil || refused.Code != "accept_not_taken" || refused.Delivered != "none" {
 			t.Fatalf("to-do answer %q: %d %s", reply, web.Code, web.Body.String())
 		}
-		if _, err := s.routeDecisionAnswer(t.Context(), todo.Origin, todo.ID, round, reply); !manualResumeRefused(err) {
+		if _, _, err := s.routeDecisionAnswer(t.Context(), todo.Origin, todo.ID, round, reply); !manualResumeRefused(err) {
 			t.Fatalf("routed answer %q: %v", reply, err)
 		}
 		body, _ := json.Marshal(batchDecisionRequest{Items: []batchDecisionItem{{TodoID: todo.ID, Reply: reply}}})

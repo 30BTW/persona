@@ -253,6 +253,7 @@ type Store interface {
 	BeginClientOp(ctx context.Context, op db.ClientOp) (*db.ClientOp, bool, error)
 	ClientOp(ctx context.Context, id string) (*db.ClientOp, error)
 	FinishClientOp(ctx context.Context, id, state string, result json.RawMessage) error
+	SettleClientOps(ctx context.Context, kinds []string, manager, ref, state string) ([]db.SettledOp, error)
 	RecoverClientOps(ctx context.Context) error
 	CleanupClientOps(ctx context.Context, before time.Time) error
 	ReplacePhoneTools(ctx context.Context, registration db.PhoneToolRegistration) error

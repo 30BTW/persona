@@ -27,6 +27,9 @@ type clientOpResult struct {
 	Status      int    `json:"status"`
 	Body        []byte `json:"body"`
 	ContentType string `json:"content_type,omitempty"`
+	// Settle: a to-do write the manager answered as recorded but not yet with its Agent (delivered "pending", #25289),
+	// kept unknown until the manager settles it (todo_receipts.go). Never replayed to the apps.
+	Settle *todoSettle `json:"settle,omitempty"`
 }
 
 func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc {
@@ -232,10 +235,11 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 	next(capture, r)
 	capture.WriteHeader(http.StatusOK)
 	state = clientOpState(capture.status, capture.body.Bytes())
+	saved := clientOpResult{Status: capture.status, Body: capture.body.Bytes(), ContentType: capture.header.Get("Content-Type")}
 	if kind == todoAnswerOp || kind == todoRouteOp { // read as its final todo_send_state is (todo_receipts.go)
 		state = todoReceiptState(capture.status, capture.body.Bytes())
+		saved.Settle = todoSettleOf(r, capture.status, capture.body.Bytes())
 	}
-	saved := clientOpResult{Status: capture.status, Body: capture.body.Bytes(), ContentType: capture.header.Get("Content-Type")}
 	result, _ = json.Marshal(saved)
 	var err error
 	if f, ok := h.store.(clientOpForgetter); ok && clientOpRetry(kind, saved.Body) {

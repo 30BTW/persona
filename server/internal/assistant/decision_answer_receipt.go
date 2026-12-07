@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -471,6 +473,7 @@ func (s *Service) updateDecisionAnswerDelivery(ctx context.Context, id string, a
 		b.mu.Unlock()
 		return nil
 	}
+	settled := cur.Answer.Delivery == decisionAnswerPending // a write may have been answered pending: tell the hub (#25289)
 	cur.Answer = &receipt
 	switch receipt.Delivery {
 	case decisionAnswerSent:
@@ -488,12 +491,26 @@ func (s *Service) updateDecisionAnswerDelivery(ctx context.Context, id string, a
 	b.mu.Unlock()
 	s.askChanged(ctx)
 	s.updateAskCards(ctx, id, cp)
+	if settled {
+		s.tellAnswerDelivery(id, askedAt, receipt.Delivery)
+	}
 	return nil
 }
 
+// tellAnswerDelivery tells a hub whose hello takes it how the way to its Agent ended for the answer to task id's round
+// asked at askedAt (#25289), so it settles the receipts of the writes that were answered pending. Telling it again
+// changes nothing there.
+func (s *Service) tellAnswerDelivery(id string, askedAt time.Time, delivery string) {
+	if d, handed, ok := agentdelivery.AnswerDelivered(delivery); ok && s.hello(context.Background()).TodoAnswerDelivery {
+		_ = s.hub.Tell(assistantwire.EventTodoAnswerDelivery, assistantwire.TodoAnswerDelivery{Ref: decisionAnswerSendKey(id, askedAt), Delivered: d, Handed: handed})
+	}
+}
+
 // replayPendingDecisionAnswers resumes durable outbox entries after a manager restart. Only answered rounds with an
-// explicit receipt are eligible; historical asks and automatic defaults retain their old recovery paths.
-func (s *Service) replayPendingDecisionAnswers(ctx context.Context) {
+// explicit receipt are eligible; historical asks and automatic defaults retain their old recovery paths. The receipts
+// settled within retell are told to the hub again (#25289): one whose write it was still keeping as the delivery
+// settled, or that it missed while away (a reconnect tells the last day's), settles now.
+func (s *Service) replayPendingDecisionAnswers(ctx context.Context, retell time.Duration) {
 	b := &s.accept
 	b.mu.Lock()
 	if !s.loadAcceptLocked(ctx) {
@@ -501,13 +518,19 @@ func (s *Service) replayPendingDecisionAnswers(ctx context.Context) {
 		return
 	}
 	var pending [][2]any
+	var settled [][3]any
 	for id, a := range b.asks {
 		if a != nil && a.Answer != nil && a.Answer.Delivery == decisionAnswerPending {
 			pending = append(pending, [2]any{id, a.AskedAt})
+		} else if a != nil && a.Answer != nil && time.Since(a.Answer.UpdatedAt) < retell {
+			settled = append(settled, [3]any{id, a.AskedAt, a.Answer.Delivery})
 		}
 	}
 	b.mu.Unlock()
 	for _, item := range pending {
 		s.scheduleDecisionAnswer(item[0].(string), item[1].(time.Time))
+	}
+	for _, item := range settled {
+		s.tellAnswerDelivery(item[0].(string), item[1].(time.Time), item[2].(string))
 	}
 }

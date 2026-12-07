@@ -799,6 +799,10 @@ type TodoAskAnswered struct {
 	// pending: the answer is recorded but Agent delivery is not confirmed and may be retried after echo reconciliation.
 	// Absent when it reached the Agent or nothing had to be sent.
 	Delivered string `json:"delivered,omitempty"`
+	// With delivered pending: the reference of the answer's delivery receipt, by which the hub settles the receipts of
+	// the writes that were answered pending once the manager says how the delivery went (todo_answer_delivery, #25289).
+	// Apps need not read it.
+	DeliveryRef string `json:"delivery_ref,omitempty"`
 	// With outcome declined: the receipt outcome undo takes.
 	Receipt string `json:"receipt,omitempty"`
 	// The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do whose

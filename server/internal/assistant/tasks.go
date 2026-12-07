@@ -1700,11 +1700,12 @@ func (s *Service) taskRoutes() {
 			return
 		}
 		var it FeedItem
+		var answered assistantwire.TodoAskAnswered // a decision's answer recorded, not yet with its Agent: pending (#25289)
 		var err error
 		if in.Verification {
 			it, err = s.routeVerificationFeedback(withOwnerDecisionAnswer(r.Context()), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
 		} else if in.AskedAt != "" {
-			it, err = s.routeDecisionAnswer(r.Context(), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
+			it, answered, err = s.routeDecisionAnswer(r.Context(), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
 		} else {
 			it, err = s.routeToTask(r.Context(), r.PathValue("id"), in.TodoID, in.Text)
 		}
@@ -1714,6 +1715,9 @@ func (s *Service) taskRoutes() {
 				keys = answerInDoubtKeys
 			}
 			writeRouteError(w, err, keys)
+			return
+		} else if answered.Delivered == "pending" {
+			apierr.WriteJSON(w, map[string]any{"item": it, "delivered": "pending", "delivery_ref": answered.DeliveryRef})
 			return
 		}
 		apierr.WriteJSON(w, map[string]any{"item": it})

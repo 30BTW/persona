@@ -75,6 +75,9 @@ func (s *meshStore) ClientOp(context.Context, string) (*db.ClientOp, error) { re
 func (s *meshStore) FinishClientOp(context.Context, string, string, json.RawMessage) error {
 	return nil
 }
+func (s *meshStore) SettleClientOps(context.Context, []string, string, string, string) ([]db.SettledOp, error) {
+	return nil, nil
+}
 func (s *meshStore) RecoverClientOps(context.Context) error                            { return nil }
 func (s *meshStore) CleanupClientOps(context.Context, time.Time) error                 { return nil }
 func (s *meshStore) ReplacePhoneTools(context.Context, db.PhoneToolRegistration) error { return nil }

@@ -680,6 +680,12 @@ export interface TodoAskAnswered {
    * Absent when it reached the Agent or nothing had to be sent.
    */
   delivered?: string;
+  /**
+   * With delivered pending: the reference of the answer's delivery receipt, by which the hub settles the receipts of
+   * the writes that were answered pending once the manager says how the delivery went (todo_answer_delivery, #25289).
+   * Apps need not read it.
+   */
+  delivery_ref?: string;
   /** With outcome declined: the receipt outcome undo takes. */
   receipt?: string;
   /**

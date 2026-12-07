@@ -34,8 +34,8 @@ func TestAcceptRouteSaysTheTerminalDialogBlocksIt(t *testing.T) {
 		status, body := serveJSON(t, s, "POST", "/api/v1/todos/"+todo.ID+"/accept", string(lang), `{"asked_at":`+string(asked)+`}`)
 		want := i18n.T(lang, "rpc-errors.dialog_open")
 		if status != http.StatusLocked || body["code"] != "dialog_open" || body["error"] != want ||
-			body["delivered"] != "pending" || body["recorded"] != true {
-			t.Fatalf("%s: %d %v, want 423 dialog_open %q with recorded pending", lang, status, body, want)
+			body["delivered"] != "none" || body["recorded"] != true { // nothing typed, the answer kept (#25289)
+			t.Fatalf("%s: %d %v, want 423 dialog_open %q, recorded, delivered none", lang, status, body, want)
 		}
 		// what the card says and where it sends the owner: the dialog's own first line, read off a Codex screen whose node
 		// did not say it, and the agent whose terminal it is
@@ -60,7 +60,7 @@ func TestAcceptRouteKeepsDecisionWhenPromptIsNotDelivered(t *testing.T) {
 	f.failSend = &rpc.Error{Code: "not_delivered", Data: json.RawMessage(`{"delivered":"none","reason":"terminal_refused"}`)}
 	f.mu.Unlock()
 	status, body := serveJSON(t, s, "POST", "/api/v1/todos/"+todo.ID+"/accept", "en", answer)
-	if status != http.StatusLocked || body["code"] != "not_delivered" || body["delivered"] != "pending" || body["recorded"] != true {
+	if status != http.StatusLocked || body["code"] != "not_delivered" || body["delivered"] != "none" || body["recorded"] != true {
 		t.Fatalf("startup refusal = %d %v", status, body)
 	}
 	f.mu.Lock()

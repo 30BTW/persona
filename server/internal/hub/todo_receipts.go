@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -80,6 +81,9 @@ func (h *Hub) todoRelay(kind string, by ownerOf) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		if f, ok := r.Context().Value(todoFlightKey{}).(*todoFlight); ok {
+			f.manager = id // whose answer a later todo.answer_delivery may settle (todoSettleOf)
+		}
 		_, withImages := r.Context().Value(todoCreateImagesKey{}).(bool)
 		if (kind == todoRouteOp || kind == todoCreateOp) && (r.Header.Get("X-Persona-Op-Id") == "" || kind == todoCreateOp && !withImages) {
 			h.forwardHTTP(w, r, id)
@@ -90,11 +94,11 @@ func (h *Hub) todoRelay(kind string, by ownerOf) http.HandlerFunc {
 }
 
 // todoFlight is one claimed to-do write under an op id, as withTodoReceipt follows it: the to-do it names, the op id,
-// how the relay ended, and whether the receipt was stored.
+// the manager it went to (todoRelay), how the relay ended, and whether the receipt was stored.
 type todoFlight struct {
-	todo, op string
-	state    proto.MessageSendStatus
-	stored   bool
+	todo, op, manager string
+	state             proto.MessageSendStatus
+	stored            bool
 }
 
 // todoFlightKey carries a request's *todoFlight from withTodoReceipt's outer wrapper to the handler withClientOp runs.
@@ -168,7 +172,8 @@ func todoOfWrite(kind string, r *http.Request) string {
 
 // todoSendOutcome is how a to-do write's relay ended, for its final todo_send_state and its receipt alike. Delivered on
 // a 2xx: its Agent took the message, or the manager took the answer (one it recorded for the supervisor too, a 200 that
-// says delivered "none"). Failed only when the answer shows nothing was taken: it says delivered "none", it never
+// says delivered "none"), except an answer the manager recorded whose way to its Agent is not settled yet (a 2xx that
+// says delivered "pending", #25289): unknown until the manager says how it went (todo_answer_delivery). Failed only when the answer shows nothing was taken: it says delivered "none", it never
 // reached a manager (assistant_offline, whose receipt is let go, so the op id may go again), or the request was refused
 // before anything ran (400, 401, 403, 404 that say nothing of delivery). Anything else is unknown, since it may have
 // been taken: 502 assistant_in_doubt, a manager's send_in_doubt (delivered "unknown", or "yes" for words typed before
@@ -183,6 +188,8 @@ func todoSendOutcome(status int, body []byte) proto.MessageSendStatus {
 	}
 	_ = json.Unmarshal(body, &out)
 	switch {
+	case status >= 200 && status < 300 && out.Delivered == "pending": // recorded, not yet with its Agent (#25289)
+		return proto.MessageSendUnknown
 	case status == 0 || status >= 200 && status < 300:
 		return proto.MessageSendDelivered
 	case out.Delivered == "none" || out.Code == assistantwire.CodeAssistantOffline || out.Code == assistantwire.CodeTaskContractsUnavailable:
@@ -207,6 +214,60 @@ func todoReceiptState(status int, body []byte) string {
 		return "failed"
 	}
 	return "unknown"
+}
+
+// todoSettle is what the receipt of a to-do write keeps when its manager answered it as recorded but not yet with its
+// Agent (delivered "pending", #25289): that manager, the answer's delivery_ref and the to-do the write named. The
+// write stays unknown until the manager says how the delivery went (busTodoAnswerDelivery).
+type todoSettle struct {
+	Manager string `json:"manager"`
+	Ref     string `json:"ref"`
+	Todo    string `json:"todo"`
+}
+
+// todoSettleOf is the settle the receipt of r keeps for the manager's 2xx answer that says delivered "pending" with a
+// delivery_ref; nil for any other answer, and for a write that was not claimed under an op id.
+func todoSettleOf(r *http.Request, status int, body []byte) *todoSettle {
+	f, _ := r.Context().Value(todoFlightKey{}).(*todoFlight)
+	var out struct {
+		Delivered string `json:"delivered"`
+		Ref       string `json:"delivery_ref"`
+	}
+	if f == nil || f.todo == "" || f.manager == "" || status/100 != 2 || json.Unmarshal(body, &out) != nil || out.Delivered != "pending" || out.Ref == "" {
+		return nil
+	}
+	return &todoSettle{Manager: f.manager, Ref: out.Ref, Todo: f.todo}
+}
+
+func init() { handleBusEvent(assistantwire.EventTodoAnswerDelivery, (*Hub).busTodoAnswerDelivery) }
+
+// busTodoAnswerDelivery settles the receipts manager c answered with the delivery reference it names that are still
+// unknown, by the rule the answer to the write itself would have had: delivered when its Agent has it, or when the
+// supervisor has it (none, handed: a 200 that says delivered "none"); failed when the Agent's computer refused it
+// before anything was typed (none alone). It tells each one's final todo_send_state. Only a manager may; one told
+// again finds nothing left to settle. Off the bus's reader: it writes the receipts.
+func (h *Hub) busTodoAnswerDelivery(c *busConn, params json.RawMessage) {
+	var in assistantwire.TodoAnswerDelivery
+	if c.ident.Role != bus.RoleManager || json.Unmarshal(params, &in) != nil || in.Ref == "" || in.Delivered != "yes" && in.Delivered != "none" {
+		return
+	}
+	state, receipt := proto.MessageSendDelivered, "done"
+	if in.Delivered == "none" && !in.Handed {
+		state, receipt = proto.MessageSendFailed, "failed"
+	}
+	manager := c.ident.ID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		settled, err := h.store.SettleClientOps(ctx, []string{todoAnswerOp, todoRouteOp}, manager, in.Ref, receipt)
+		if err != nil {
+			h.logf("todo receipts: settle %s from %s: %v", in.Ref, manager, err)
+			return
+		}
+		for _, op := range settled {
+			h.todoSendState(op.Todo, op.ID, state)
+		}
+	}()
 }
 
 // todoSendState tells the full devices that asked for todo_send_state (client_hello or ?features=) where the write

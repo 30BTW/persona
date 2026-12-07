@@ -42,6 +42,7 @@ type writeOutcomeCase struct {
 		Status    int
 		Code      string
 		Delivered string
+		Recorded  bool // the answer kept though nothing reached the Agent (#25289)
 	}
 }
 
@@ -212,8 +213,9 @@ func TestTodoWriteOutcomeFixtures(t *testing.T) {
 				t.Fatalf("reply %d: %s", rec.Code, rec.Body)
 			}
 			got, _ := reply["delivered"].(string)
-			if rec.Code != c.Expected.Status || got != c.Expected.Delivered || c.Expected.Code != "" && reply["code"] != c.Expected.Code {
-				t.Fatalf("%d %s, want %d code %q delivered %q", rec.Code, rec.Body, c.Expected.Status, c.Expected.Code, c.Expected.Delivered)
+			if rec.Code != c.Expected.Status || got != c.Expected.Delivered || c.Expected.Code != "" && reply["code"] != c.Expected.Code ||
+				(reply["recorded"] == true) != c.Expected.Recorded || (got == "pending") != (reply["delivery_ref"] != nil && reply["delivery_ref"] != "") {
+				t.Fatalf("%d %s, want %d code %q delivered %q recorded %v", rec.Code, rec.Body, c.Expected.Status, c.Expected.Code, c.Expected.Delivered, c.Expected.Recorded)
 			}
 			if c.Expected.Code != codeSendInDoubt {
 				return
@@ -327,6 +329,50 @@ func TestWriteDeliveredReadsEachKind(t *testing.T) {
 		if got := writeDelivered(c.err); got != c.want {
 			t.Errorf("%v: %s, want %s", c.err, got, c.want)
 		}
+	}
+}
+
+// The conversation route answering a decision says what the asks route says of a recorded answer (#25289): one whose
+// send is in doubt is answered 200 with delivered pending and its delivery_ref, which the hub keeps unknown until the
+// manager settles it; one the Agent's computer refused, typing nothing, is this route's 409 with the node's code,
+// delivered none and recorded.
+func TestConversationRouteAnswerRecordedSaysPendingOrRefused(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		fail error
+		code int
+		want map[string]any
+	}{
+		{"in doubt", context.DeadlineExceeded, http.StatusOK, map[string]any{"delivered": "pending"}},
+		{"refused", &rpc.Error{Code: "dialog_open", Message: "a dialog is open"}, http.StatusConflict,
+			map[string]any{"code": "dialog_open", "delivered": "none", "recorded": true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, f, todo := newDecisionAnswerServiceOn(t, &writeFailStore{DB: todoTestDB(t)})
+			waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
+			if _, err := reviewErr(s, todo.ID, ryokanDecision()); err != nil {
+				t.Fatal(err)
+			}
+			round := viewRound(t, s, todo.ID, askDecisionPrefix)
+			failSends(f, c.fail)
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/assistant/conversations/conv1/route",
+				strings.NewReader(`{"todo_id":"`+todo.ID+`","text":"Ryokan Hanami, please","asked_at":"`+round+`"}`)))
+			s.waitWorkEvents()
+			var reply map[string]any
+			if json.Unmarshal(rec.Body.Bytes(), &reply) != nil || rec.Code != c.code {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			for key, want := range c.want {
+				if reply[key] != want {
+					t.Fatalf("%s = %v, want %v: %s", key, reply[key], want, rec.Body)
+				}
+			}
+			at, _ := time.Parse(timeKeyLayout, round)
+			if ref := decisionAnswerSendKey(todo.ID, at); c.want["delivered"] == "pending" && reply["delivery_ref"] != ref {
+				t.Fatalf("delivery_ref %v, want %q", reply["delivery_ref"], ref)
+			}
+		})
 	}
 }
 

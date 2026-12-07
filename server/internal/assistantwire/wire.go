@@ -73,6 +73,9 @@ type Hello struct {
 	ContextViewPush bool `json:"context_view_push,omitempty"`
 	// QuestionBodyPush means input notifications with a question body open the question for an answer.
 	QuestionBodyPush bool `json:"question_body_push,omitempty"`
+	// TodoAnswerDelivery means the hub takes EventTodoAnswerDelivery: it settles the receipts of answers the manager
+	// answered with delivered "pending" (#25289). An older hub never sends it, and drops the event.
+	TodoAnswerDelivery bool `json:"todo_answer_delivery,omitempty"`
 	// WebBundleReviewSelection means the Hub binds an optional reviewer choice
 	// to the owner request and supports jobs executed entirely by the manager.
 	WebBundleReviewSelection bool `json:"web_bundle_review_selection,omitempty"`

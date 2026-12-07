@@ -1132,6 +1132,12 @@ data class TodoAskAnswered(
      */
     val delivered: String? = null,
     /**
+     * With delivered pending: the reference of the answer's delivery receipt, by which the hub settles the receipts
+     * of the writes that were answered pending once the manager says how the delivery went (todo_answer_delivery,
+     * #25289). Apps need not read it.
+     */
+    @SerialName("delivery_ref") val deliveryRef: String? = null,
+    /**
      * With outcome declined: the receipt outcome undo takes.
      */
     val receipt: String? = null,

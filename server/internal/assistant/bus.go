@@ -433,6 +433,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		go func() {
 			if b.client.Wait(ctx) == nil {
 				svc.Resync(context.WithoutCancel(ctx))
+				svc.replayPendingDecisionAnswers(context.WithoutCancel(ctx), 24*time.Hour) // and the answers settled while the hub was away (#25289)
 			}
 		}()
 		// The modules' handshake hooks (kernel/seam: the Inbox's "Needs you" count, which the hub keeps of this

@@ -112,11 +112,21 @@ func TestRecordedDecisionUnknownKeepsReceiptAndRetryIsIdempotent(t *testing.T) {
 	f.answerNode(proto.MethodSessionEchoStatus, func(string, json.RawMessage) (any, error) {
 		return proto.SessionEchoStatus{State: proto.EchoKnownUnseen}, nil
 	})
+	f.mu.Lock()
+	f.hello.TodoAnswerDelivery = true // the hub settles the receipts of the writes answered pending (#25289)
+	f.mu.Unlock()
 	s.scheduleDecisionAnswer(todo.ID, a.AskedAt)
 	waitFor(t, "recorded decision delivery", func() bool {
 		got := askOf(s, todo.ID)
 		return got != nil && got.Answer != nil && got.Answer.Delivery == decisionAnswerSent
 	})
+	waitFor(t, "the hub told how the answer went", func() bool { return len(answerDeliveriesTold(f)) > 0 })
+	want := assistantwire.TodoAnswerDelivery{Ref: decisionAnswerSendKey(todo.ID, a.AskedAt), Delivered: "yes"}
+	for _, told := range answerDeliveriesTold(f) {
+		if told != want {
+			t.Fatalf("told the hub %+v, want %+v", told, want)
+		}
+	}
 	if sends := len(sentToAgent(f)); sends != before+1 {
 		t.Fatalf("retry sends: %d -> %d", before, sends)
 	}
@@ -137,12 +147,29 @@ func TestRecordedDecisionRecoveryAfterRestart(t *testing.T) {
 	}
 	failSends(f, nil)
 	restarted := newServiceOn(t, f, database)
-	restarted.replayPendingDecisionAnswers(context.Background())
+	restarted.replayPendingDecisionAnswers(context.Background(), 2*decisionSweepEvery)
 	waitFor(t, "restarted decision delivery", func() bool {
 		got := askOf(restarted, todo.ID)
 		return got != nil && got.Answer != nil && got.Answer.Delivery == decisionAnswerSent
 	})
 	assertDecisionRecorded(t, restarted, database, todo.ID, a)
+	if told := answerDeliveriesTold(f); len(told) != 0 { // a hub whose hello does not take it is told nothing
+		t.Fatalf("told an older hub %+v", told)
+	}
+}
+
+// answerDeliveriesTold is what f was told of recorded answers' deliveries (todo.answer_delivery), in order.
+func answerDeliveriesTold(f *fakeHub) []assistantwire.TodoAnswerDelivery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []assistantwire.TodoAnswerDelivery
+	for _, e := range f.told {
+		var d assistantwire.TodoAnswerDelivery
+		if e.event == assistantwire.EventTodoAnswerDelivery && json.Unmarshal(e.params, &d) == nil {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func TestRecordedFreeTextRecoveryStaysADirectOwnerMessage(t *testing.T) {
@@ -200,18 +227,28 @@ func TestRecordedRecoverySkipsASendAlreadyInFlight(t *testing.T) {
 	}
 }
 
-func TestBlockedAsksRouteReceiptStaysPendingOnFirstAnswerAndReplay(t *testing.T) {
+// A refusal by the Agent's computer that typed nothing is answered as that refusal, the answer kept (recorded), on the
+// first answer and on its replay: never as pending, which the hub would tell the app as on its way (#25289).
+func TestBlockedAsksRouteAnswerIsARecordedRefusal(t *testing.T) {
 	s, f, todo, _, a := recordedDecisionFixture(t)
 	failSends(f, &rpc.Error{Code: "dialog_open", Message: "a dialog is open"})
 	asked := ownAsk{todo: todo.ID, kind: assistantwire.OwnerAskKindDecision, round: a.AskedAt.Format(timeKeyLayout)}
 	for attempt := 0; attempt < 2; attempt++ {
 		out := assistantwire.TodoAskAnswered{}
-		if err := s.answerDecision(context.Background(), asked, assistantwire.TodoAskAnswer{Option: "Ryokan Hanami"}, &out); err != nil {
-			t.Fatalf("answer %d: %v", attempt+1, err)
+		err := s.answerDecision(context.Background(), asked, assistantwire.TodoAskAnswer{Option: "Ryokan Hanami"}, &out)
+		if !errors.As(err, new(recordedRefusal)) || out.Delivered != "" {
+			t.Fatalf("answer %d: %v, delivered %q; want a recorded refusal", attempt+1, err, out.Delivered)
 		}
-		if out.Delivered != "pending" {
-			t.Fatalf("answer %d delivered = %q, want pending", attempt+1, out.Delivered)
+		rec := httptest.NewRecorder()
+		s.writeAnswerError(rec, httptest.NewRequest("POST", "/", nil), todo.ID, err)
+		var reply map[string]any
+		if json.Unmarshal(rec.Body.Bytes(), &reply) != nil || rec.Code != http.StatusLocked || reply["code"] != "dialog_open" ||
+			reply["delivered"] != "none" || reply["recorded"] != true {
+			t.Fatalf("answer %d: %d %s", attempt+1, rec.Code, rec.Body)
 		}
+	}
+	if got := askOf(s, todo.ID).Answer; got == nil || got.Delivery != decisionAnswerBlocked {
+		t.Fatalf("the answer is not kept: %+v", got)
 	}
 }
 

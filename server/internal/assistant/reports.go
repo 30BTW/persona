@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/linkroles"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -21,6 +22,14 @@ import (
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// The report's link roles live in linkroles (#25289); the root keeps its names for them.
+var (
+	referenceReportLinks              = linkroles.ReferenceReportLinks
+	legacyReportPR                    = linkroles.LegacyReportPR
+	reportBindingsBlockLegacy         = linkroles.ReportBindingsBlockLegacy
+	reportBindingsBlockAcceptedLegacy = linkroles.ReportBindingsBlockAcceptedLegacy
 )
 
 // Task reports in Feishu (#2768, docs/extensions/bots.md "Task progress"): the user reads the bot's chat, not the app, so how the

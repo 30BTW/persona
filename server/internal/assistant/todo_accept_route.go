@@ -151,7 +151,7 @@ func (s *Service) todoAcceptRoute() {
 			// (apierr.Call): on this route the apps already installed (iOS, Android, older web pages) read any 409 as
 			// "this round is over" and lock the button, though nothing reached the agent. 423 Locked (the terminal is
 			// held by the dialog) is a failure to every one of them, which shows the hub's sentence and keeps the button.
-			writeNodeRefusal(w, err)
+			writeNodeRefusal(w, http.StatusLocked, err)
 			return
 		}
 		if err != nil { // another delivery failure: nothing typed or taken, the button works again
@@ -174,8 +174,7 @@ func (s *Service) todoAcceptRoute() {
 		reply := acceptRouteReply{OK: true}
 		if result.delivery == "blocked" && result.undelivered != nil {
 			body := apierr.CallStatusBody(w, http.StatusLocked, result.undelivered)
-			body["recorded"] = true
-			body["delivered"] = "pending"
+			body["recorded"], body["delivered"] = true, "none" // nothing typed; the answer kept (#25289)
 			apierr.WriteBody(w, http.StatusLocked, body)
 			return
 		}

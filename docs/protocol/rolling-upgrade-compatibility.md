@@ -571,6 +571,21 @@ capability.
 | New client, older manager | No `at`: the client shows the row without a time. |
 | New client, card made before the change | The day's card is kept as made: its rows have no `at` until the next day's card. |
 
+### A recorded answer's delivery (`delivered: "pending"`, `delivery_ref`, `todo.answer_delivery`, #25289)
+
+A manager records an owner's answer before its Agent has it (#24952). One whose send is in doubt is answered `200`
+`delivered: "pending"` with a `delivery_ref`; one the Agent's computer refused, typing nothing, is the refusal with
+`recorded: true`. The hub keeps a pending answer's op id `unknown` and settles it when the manager tells it how the
+delivery went (`todo.answer_delivery`, offered by the hub's hello as `todo_answer_delivery`). No route or column.
+
+| Pair | What happens |
+| --- | --- |
+| New hub, older manager (before #24952) | Answers are not recorded first: no `pending`, as before. |
+| New hub, #24952's manager | Its `pending` answers have no `delivery_ref`: `unknown` until the op id is asked again; a refusal says `pending` and stays `unknown` instead of `failed`. |
+| Older hub, new manager | The hub reads a `200` `pending` as delivered, as with #24952's manager; its hello has no `todo_answer_delivery`, so the manager tells it nothing. |
+| New hub, new manager | Pending is `unknown`, then `delivered` or `failed` once settled; a refusal is `failed`, the answer kept. A settlement the hub missed while the manager was away is told again when it connects (answers settled in the last day). |
+| Older app | It reads `todo_send_state` as before; `unknown` then a later final state for the same op id. |
+
 ### An activity's summary and the Agent's own words (`activity_summary`, `activity_original`, #24549)
 
 Two optional session fields the manager works out from the node's `activity` line, with words the hub already has in

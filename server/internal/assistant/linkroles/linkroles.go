@@ -1,4 +1,11 @@
-package assistant
+// Package linkroles tells the roles of the links in an Agent's report on its task: which pull or merge request is the
+// task's delivery and which are only references ("related work", "see also", background), from the report's own
+// wording where a task has no stored repository bindings (the legacy single-PR reading). It holds no state and runs
+// nothing; the assistant's root package reads reports and calls it (docs/server/architecture.md "The assistant root
+// package").
+//
+//persona:layer library
+package linkroles
 
 import (
 	"strings"
@@ -23,9 +30,9 @@ var (
 	citationBlockRe = lazyre.New(`(?s)<oai-mem-citation>.*?</oai-mem-citation>`)
 )
 
-// referenceReportLinks recognizes historical reference wording for unbound tasks using legacy single-PR extraction.
+// ReferenceReportLinks recognizes historical reference wording for unbound tasks using legacy single-PR extraction.
 // Links outside that fallback get their roles from stored bindings and structured closeout artifacts.
-func referenceReportLinks(text string, raws []string) map[string]bool {
+func ReferenceReportLinks(text string, raws []string) map[string]bool {
 	out := map[string]bool{}
 	if strings.TrimSpace(text) == "" || len(raws) == 0 {
 		return out
@@ -60,12 +67,12 @@ func referenceReportLinks(text string, raws []string) map[string]bool {
 	return out
 }
 
-// legacyReportPR accepts one distinct candidate. A lone prose reference counts as a mention and is never eligible
+// LegacyReportPR accepts one distinct candidate. A lone prose reference counts as a mention and is never eligible
 // for delivery. Runtime citations cannot select a PR.
-func legacyReportPR(text string) (pr string, seen, reference bool) {
+func LegacyReportPR(text string) (pr string, seen, reference bool) {
 	text = citationBlockRe.ReplaceAllString(text, "")
-	raws := prLink.FindAllString(text, -1)
-	references := referenceReportLinks(text, raws)
+	raws := PRLink.FindAllString(text, -1)
+	references := ReferenceReportLinks(text, raws)
 	first, firstKey, prKey := "", "", ""
 	multiple := false
 	for _, raw := range raws {
@@ -89,9 +96,9 @@ func legacyReportPR(text string) (pr string, seen, reference bool) {
 	return pr, first != "", false
 }
 
-// reportBindingsBlockLegacy allows the legacy fallback with reference-only repositories. A target repository
+// ReportBindingsBlockLegacy allows the legacy fallback with reference-only repositories. A target repository
 // awaiting its first delivery or an existing reference to the candidate requires an explicit report.
-func reportBindingsBlockLegacy(rows []repository.TaskRepository, pr string) bool {
+func ReportBindingsBlockLegacy(rows []repository.TaskRepository, pr string) bool {
 	key := reportLinkKey(pr)
 	for _, row := range rows {
 		if len(row.Links) == 0 {
@@ -106,12 +113,12 @@ func reportBindingsBlockLegacy(rows []repository.TaskRepository, pr string) bool
 	return false
 }
 
-// reportBindingsBlockAcceptedLegacy checks bindings at stage write time, after ownership verification has saved
+// ReportBindingsBlockAcceptedLegacy checks bindings at stage write time, after ownership verification has saved
 // pr itself as a delivery link: another delivery link, an unlinked target repository, or a reference for pr still blocks.
-func reportBindingsBlockAcceptedLegacy(rows []repository.TaskRepository, pr string) bool {
+func ReportBindingsBlockAcceptedLegacy(rows []repository.TaskRepository, pr string) bool {
 	key := reportLinkKey(pr)
 	if key == "" {
-		return reportBindingsBlockLegacy(rows, pr)
+		return ReportBindingsBlockLegacy(rows, pr)
 	}
 	for _, row := range rows {
 		if len(row.Links) == 0 {
@@ -198,3 +205,6 @@ func splitSentencesKeepingURLs(line string, raws []string) []string {
 	out = append(out, line[start:])
 	return out
 }
+
+// PRLink matches a GitHub pull request or a merge request address (each link a report names may be one).
+var PRLink = lazyre.New(`https?://github\.com/[\w.-]+/[\w.-]+/pull/\d+|https?://[^/\s<>"()]+/(?:[^/\s<>"()]+/)+merge_requests/\d+\b`)

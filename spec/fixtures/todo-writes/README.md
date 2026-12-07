@@ -15,7 +15,7 @@ never import each other (the hub's architecture guard), so this file is the seam
 
 ## Format
 
-`{"version": 1, "cases": [...]}`. A case is `{name, description, source, input, expected}`; `source` lists the code
+`{"version": 1, "cases": [...], "settlements": [...]}`. A case is `{name, description, source, input, expected}`; `source` lists the code
 that decides it (`<repository path> <function>`), the descriptions are English, and all data is made up (the
 prototype's trip to Kyoto, `docs/design/prototypes/todos/data/todos.js`).
 
@@ -25,9 +25,17 @@ prototype's trip to Kyoto, `docs/design/prototypes/todos/data/todos.js`).
 - `input.what`: what happens, one of the scenes below.
 - `expected.status`: the manager's HTTP status.
 - `expected.code` (optional): its error body's `code`.
-- `expected.delivered` (optional): its body's `delivered`; absent when the body has none.
+- `expected.delivered` (optional): its body's `delivered`; absent when the body has none. With `pending` the body also
+  carries `delivery_ref`, the reference the hub settles the write's receipt by.
+- `expected.recorded` (optional): the body says `recorded: true`, the answer kept though nothing reached the Agent.
 - `expected.state`: the final `todo_send_state` the hub sends for it (`delivered`, `failed` or `unknown`).
 - `expected.receipt`: the state the hub records for the op id (`done`, `failed` or `unknown`).
+
+A settlement (#25289) is `{name, description, source, input, expected}` too: an answer the manager answered `200` with
+`delivered: "pending"` and a `delivery_ref`, which the hub keeps `unknown`, then the manager's `todo.answer_delivery
+{ref, delivered, handed?}` for it. `input.delivered` and `input.handed` are what the manager tells: `yes`; `none` with
+`handed` (the supervisor has it); `none` alone (refused, nothing typed). `expected.state` and `expected.receipt` are the
+final `todo_send_state` the hub sends for that op id and the state it records then.
 
 ## Scenes
 
@@ -60,8 +68,18 @@ prototype's trip to Kyoto, `docs/design/prototypes/todos/data/todos.js`).
   and a phone checks the op id instead of sending again (and shows `yes` as delivered, with no run named). The
   conversation route answers them 409, as its other refusals; the asks route 502, since apps read its 409s as
   "answered elsewhere".
-- **Never a 2xx in doubt.** A 200 is delivered on the hub, `delivered: "none"` (recorded for the supervisor) and
-  `delivered: "pending"` (recorded before Agent delivery, #24952) included: answering again under a new op id would only
-  duplicate or be stale.
+- **Recorded is not delivered** (#25289). An answer the manager records before its Agent has it (#24952) is never told
+  as delivered while that is not settled: its `200` (`202` on the accept route) says `delivered: "pending"` with a
+  `delivery_ref`, `unknown` on the hub, and the app shows it as on its way, not as failed and not as delivered. One the
+  Agent's computer refused before anything was typed is `failed` like any refusal that typed nothing, with
+  `recorded: true`: the answer stays recorded and answering the same round again sends it. A `200` that says
+  `delivered: "none"` (recorded and handed to the supervisor) stays delivered: the owner's answer has gone where it
+  goes.
+- **Settled later, once, by the same rules.** When a pending answer's delivery settles, the manager tells the hub
+  (`todo.answer_delivery`, if the hub's hello says `todo_answer_delivery`) the way the answer to the write would have
+  said it, and the hub sends the op id's final `todo_send_state` and records it (the settlements below): the echo
+  shows it arrived or a later send goes through (`yes`), or no Agent can take it and the supervisor has it (`none`,
+  `handed`, as the `200` above), is delivered; refused before anything was typed (`none` alone) is failed. Telling it
+  again changes nothing; only a receipt still `unknown` settles.
 - **An older manager** answers 409 `conflict` or 502 `accept_not_taken` with no `delivered`; the hub reads those as
   `unknown` (`server/internal/hub/todo_receipts.go`, `todoSendOutcome`), the cautious reading these cases replace.
