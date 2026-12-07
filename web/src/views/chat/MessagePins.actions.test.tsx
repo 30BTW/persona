@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { getMessagePins, pinMessage, resetMessagePinsForTests } from "../../lib/message-pins";
+import { closePanel, getPanel } from "../../lib/panel";
 import { setStarredRows, starKey } from "../../lib/starred-rows";
 import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
@@ -38,6 +39,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  closePanel();
   resetMessagePinsForTests();
   setStarredRows(new Map());
   setStarredSummary(undefined, false);
@@ -160,5 +162,101 @@ describe("MessageActions & ReplyBar pin controls", () => {
     act(() => fourthPinBtn.click());
     expect(toastSpy).toHaveBeenCalledWith(t("chat-messagepins.limit_reached", { max: 3 }), "info");
     expect(getMessagePins("m", "s")).toHaveLength(3);
+  });
+
+  it("opens side-by-side reading from MessageMenu and upgrades folded text via loadFull", async () => {
+    let resolveFull!: (value: string) => void;
+    const loadFull = vi.fn(() => new Promise<string>((resolve) => {
+      resolveFull = resolve;
+    }));
+
+    act(() => {
+      root.render(
+        <ChatActionsContext.Provider value={chat}>
+          <LatestReplyId.Provider value="a9#0">
+            <MessageActions
+              text="Truncated preview..."
+              itemId="a9#0"
+              bar
+              loadFull={loadFull}
+              pinSource={{ mid: "m", sid: "s", id: "a9#0", lineId: "seg:u9#0", role: "assistant", ts: "2026-12-07T11:00:00Z" }}
+            >
+              <div data-answer="true">Truncated preview...</div>
+            </MessageActions>
+          </LatestReplyId.Provider>
+        </ChatActionsContext.Provider>,
+      );
+    });
+    await settle();
+
+    // Open ReplyBar's More menu and click "Read in side panel".
+    const moreBtn = host.querySelector<HTMLButtonElement>(`[data-reply-bar] button[aria-label="${t("chat-replybar.more_actions")}"]`)!;
+    act(() => moreBtn.click());
+    const sideReadItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes(t("chat-messagepins.open_side_panel")));
+    expect(sideReadItem).toBeTruthy();
+
+    act(() => sideReadItem!.click());
+    expect(getPanel()).toMatchObject({
+      kind: "message",
+      mid: "m",
+      sid: "s",
+      id: "a9#0",
+      role: "assistant",
+      text: "Truncated preview...",
+      speaker: "Persona",
+    });
+    // Opening directly without pinning first leaves pin store empty.
+    expect(getMessagePins("m", "s")).toHaveLength(0);
+
+    // Resolving loadFull upgrades the open side panel in place.
+    await act(async () => {
+      resolveFull("Complete loaded markdown body with full details.");
+      await Promise.resolve();
+    });
+    expect(getPanel()).toMatchObject({
+      kind: "message",
+      mid: "m",
+      sid: "s",
+      id: "a9#0",
+      text: "Complete loaded markdown body with full details.",
+    });
+
+    // User messages also expose "Read in side panel" in their context menu.
+    act(() => {
+      root.render(
+        <ChatActionsContext.Provider value={chat}>
+          <MessageActions
+            text="User specification message"
+            isUser
+            side
+            messageId="u10#0"
+            pinSource={{ mid: "m", sid: "s", id: "u10#0", lineId: "seg:u10#0", role: "user" }}
+          >
+            <div data-user-bubble>User specification message</div>
+          </MessageActions>
+        </ChatActionsContext.Provider>,
+      );
+    });
+    await settle();
+
+    const bubble = host.querySelector<HTMLElement>("[data-user-bubble]")!;
+    act(() => {
+      bubble.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 90, clientY: 90 }));
+    });
+    await settle();
+
+    const userSideReadItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes(t("chat-messagepins.open_side_panel")));
+    expect(userSideReadItem).toBeTruthy();
+    act(() => userSideReadItem!.click());
+    expect(getPanel()).toMatchObject({
+      kind: "message",
+      mid: "m",
+      sid: "s",
+      id: "u10#0",
+      role: "user",
+      text: "User specification message",
+    });
   });
 });

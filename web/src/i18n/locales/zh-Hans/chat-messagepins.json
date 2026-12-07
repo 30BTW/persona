@@ -7,5 +7,14 @@
   "jump_here": "回到此处",
   "jump_to_excerpt": "跳回固定消息：{excerpt}",
   "return_position": "返回刚才位置",
-  "switch_pin": "切换固定消息（第 {current} / {total} 条）"
+  "switch_pin": "切换固定消息（第 {current} / {total} 条）",
+  "panel_title": "对照阅读",
+  "open_side_panel": "在侧栏对照阅读",
+  "close_side_panel": "关闭对照阅读",
+  "locate_original": "定位原文",
+  "quote_to_ask": "引用追问",
+  "selection_actions": "划词操作",
+  "pinned_list": "已固定消息（{count} 条）",
+  "role_assistant": "回复",
+  "panel_empty": "暂无可展示的消息正文。"
 }

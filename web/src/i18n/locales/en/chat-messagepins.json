@@ -7,5 +7,14 @@
   "jump_here": "Jump",
   "jump_to_excerpt": "Jump to pinned message: {excerpt}",
   "return_position": "Return",
-  "switch_pin": "Switch pinned message ({current} of {total})"
+  "switch_pin": "Switch pinned message ({current} of {total})",
+  "panel_title": "Side reading",
+  "open_side_panel": "Read in side panel",
+  "close_side_panel": "Close side reading",
+  "locate_original": "Locate in chat",
+  "quote_to_ask": "Quote to ask",
+  "selection_actions": "Selection actions",
+  "pinned_list": "Pinned messages ({count})",
+  "role_assistant": "Reply",
+  "panel_empty": "No message text available."
 }

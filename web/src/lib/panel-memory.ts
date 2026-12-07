@@ -15,7 +15,7 @@ import { BASE } from "./base";
 import { clearPanelHistory, closePanel, directoryPanelKey, getPanel, openPanel, subscribePanel, type Panel } from "./panel";
 
 /** The panels that belong to the session the page shows (the ones App closes when the page moves on). */
-export type SessionPanel = Extract<Panel, { kind: "files" | "git" | "review" | "changes" | "file" | "preview" | "background" }>;
+export type SessionPanel = Extract<Panel, { kind: "files" | "git" | "review" | "changes" | "file" | "preview" | "background" | "message" }>;
 
 /** Where a Files panel is: the folder it shows and the file open in it (FilesPanel tells, `notePlace`). */
 export interface Place {
@@ -157,7 +157,7 @@ export function forgetPanels() {
 export function belongsTo(p: Panel | null, pane: { mid: string; sid: string } | null | undefined): p is SessionPanel {
   if (!p || !pane) return false;
   if (p.kind === "file") return true; // a file opened from this conversation (its links, its tool rows)
-  return (p.kind === "files" || p.kind === "git" || p.kind === "review" || p.kind === "changes" || p.kind === "preview" || p.kind === "background") && p.mid === pane.mid && p.sid === pane.sid;
+  return (p.kind === "files" || p.kind === "git" || p.kind === "review" || p.kind === "changes" || p.kind === "preview" || p.kind === "background" || p.kind === "message") && p.mid === pane.mid && p.sid === pane.sid;
 }
 
 /** Panels no conversation owns: they stay across pages and are never kept with one. */
@@ -230,7 +230,7 @@ function kept(p: Panel): Panel {
 function keepHere() {
   if (moving || !here) return;
   const own = ownPanel(getPanel(), here.pane);
-  keepPanel(here.key, own ? kept(own) : null);
+  keepPanel(here.key, own && KINDS.has(own.kind) ? kept(own) : null);
 }
 
 /** On each page: leaving a session or a Persona chat closes its panel (with the other session panels App closed
@@ -257,7 +257,7 @@ export function useSessionPanels(at: string, pane: { mid: string; sid: string } 
       if (left && left.at !== at) {
         // Drop any back-stack entries from the previous route, even when routes share a panel-memory key or have none.
         clearPanelHistory();
-        if (left.key && left.key !== key) keepPanel(left.key, own ? kept(own) : null);
+        if (left.key && left.key !== key) keepPanel(left.key, own && KINDS.has(own.kind) ? kept(own) : null);
       }
       // a session's terminal / files / Git belong to that conversation: moving to another page closes them (a link, a
       // task and an agent stay, unless a Persona chat being left owns them; a computer's screen stays too). An Inbox chat

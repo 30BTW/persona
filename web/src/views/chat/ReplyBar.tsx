@@ -19,7 +19,7 @@ import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../ui/motion";
 import { isNoHover } from "../../ui/media-query";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { addContext, newContext } from "../../lib/links";
-import { openPanel } from "../../lib/panel";
+import { getPanel, openPanel } from "../../lib/panel";
 import type { ForwardPick } from "../../lib/forward";
 import type { Action } from "./MessageActions";
 import { TurnUsage } from "./TurnUsage";
@@ -28,7 +28,7 @@ import { ReplyTranslationButton } from "./ReplyTranslationButton";
 import { useChatActions, type ChatActions } from "./chat-actions";
 import { starrable, useCanStar, useStarAccess, useStarMark, type StarOrigin, type StarSource } from "../../lib/starred-rows";
 import { addStar, removeStar } from "../../lib/starred";
-import { toggleMessagePin, updatePinnedMessageText, useIsMessagePinned, type MessagePinSource } from "../../lib/message-pins";
+import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, useIsMessagePinned, type MessagePinSource } from "../../lib/message-pins";
 import { starUserText } from "./star-user-text";
 import type { RewindRestore } from "../../lib/rewind";
 import { rewindBlockReasonText } from "../../lib/rewind-edit";
@@ -253,6 +253,47 @@ function usePinControl(pin: MessagePinSource | undefined, text: string, loadFull
   return { pinned, label, toggle, action };
 }
 
+function useSideReadAction(
+  pin: MessagePinSource | undefined,
+  text: string,
+  ts: string | undefined,
+  loadFull: (() => Promise<string>) | undefined,
+  chat: ChatActions | null,
+): Action | null {
+  if (!pin || !text.trim()) return null;
+  const label = t("chat-messagepins.open_side_panel");
+  const open = () => {
+    const targetTs = pin.ts ?? ts;
+    const speaker = pin.role === "assistant" ? chat?.speaker : undefined;
+    openPanel(
+      {
+        kind: "message",
+        mid: pin.mid,
+        sid: pin.sid,
+        id: pin.id,
+        lineId: pin.lineId,
+        role: pin.role,
+        text,
+        excerpt: makePinExcerpt(text),
+        ts: targetTs,
+        speaker,
+      },
+      { push: false },
+    );
+    if (loadFull) {
+      void loadFull().then((fullText) => {
+        if (!fullText) return;
+        updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText);
+        const cur = getPanel();
+        if (cur?.kind === "message" && cur.mid === pin.mid && cur.sid === pin.sid && cur.id === pin.id && cur.text !== fullText) {
+          openPanel({ ...cur, text: fullText, excerpt: makePinExcerpt(fullText) }, { replace: true });
+        }
+      }, () => {});
+    }
+  };
+  return { key: "side-read", label, icon: "sidebar", onSelect: open };
+}
+
 function useStarAction(origin: StarOrigin | undefined, text: string, ts: string | undefined, isUser: boolean, load: (() => Promise<string>) | undefined): Action[] {
   const chat = useChatActions();
   const source = starSource(origin, chat);
@@ -301,6 +342,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
 }) {
   const chat = useChatActions();
   const pinControl = usePinControl(pin, text, loadStar);
+  const sideReadAction = useSideReadAction(pin, text, ts, loadStar, chat);
   const rewind = isUser && !chat?.viewingHistory ? chat?.rewind : undefined;
   const liveBlock = useWhileOpen(rewind?.block, true, "");
   const rewindBlock = retiredSegment ? "retired_segment" : beforeCompact ? "before_compact" : liveBlock;
@@ -315,6 +357,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   });
   const extras = [
     ...(pinControl ? [pinControl.action] : []),
+    ...(sideReadAction ? [sideReadAction] : []),
     ...useStarAction(star, text, ts, Boolean(isUser), loadStar),
     ...moreActions(itemId, chat?.fork, chat?.assistant),
     ...(isUser ? [] : sendToParentActions(text, chat, loadStar)),
@@ -358,8 +401,9 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const pinControl = usePinControl(pin, text, loadStar);
+  const sideReadAction = useSideReadAction(pin, text, ts, loadStar, chat);
   const starActions = useStarAction(star, text, ts, false, loadStar);
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...sendToParentActions(text, chat, copy), ...starActions];
+  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...(sideReadAction ? [sideReadAction] : []), ...sendToParentActions(text, chat, copy), ...starActions];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);

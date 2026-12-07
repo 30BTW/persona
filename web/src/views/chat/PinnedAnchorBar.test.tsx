@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { getMessagePins, pinMessage, resetMessagePinsForTests } from "../../lib/message-pins";
-import PinnedAnchorBar, { type ReturnPosition } from "./PinnedAnchorBar";
+import { closePanel, getPanel } from "../../lib/panel";
+import PinnedAnchorBar, { PinnedSidePanelAction, type ReturnPosition } from "./PinnedAnchorBar";
 import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +50,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  closePanel();
   resetMessagePinsForTests();
   vi.restoreAllMocks();
 });
@@ -243,5 +245,38 @@ describe("PinnedAnchorBar", () => {
       );
     });
     expect(host.innerHTML).toBe("");
+  });
+
+  it("toggles kind: message side panel and reflects active state through extraActions", () => {
+    const { scroller, content } = makeScroller(1500);
+    appendMessage(content, "seg:u1#0", "a1#0", -900, -700);
+    pinMessage({ mid: "m", sid: "s", id: "a1#0", lineId: "seg:u1#0", role: "assistant" }, "Side panel pin");
+
+    act(() => {
+      root.render(
+        <PinnedAnchorBar
+          mid="m"
+          sid="s"
+          pins={getMessagePins("m", "s")}
+          scroller={scroller}
+          onJumpToPin={() => {}}
+          onReturnToEnd={() => {}}
+          onReturnToPosition={() => {}}
+          extraActions={(pin) => <PinnedSidePanelAction mid="m" sid="s" pin={pin} speaker="Persona" />}
+        />,
+      );
+    });
+
+    const btn = host.querySelector<HTMLButtonElement>("[data-pinned-anchor-side-panel]")!;
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.className).toContain("max-sm:hidden");
+
+    act(() => btn.click());
+    expect(getPanel()).toMatchObject({ kind: "message", mid: "m", sid: "s", id: "a1#0", speaker: "Persona" });
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+
+    act(() => btn.click());
+    expect(getPanel()).toBeNull();
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
   });
 });

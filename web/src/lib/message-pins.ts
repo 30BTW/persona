@@ -36,6 +36,11 @@ export interface MessagePinSource {
   ts?: string;
 }
 
+export interface PinJumpTarget {
+  id: string;
+  lineId?: string;
+}
+
 export type PinMessageResult =
   | { ok: true; pin: MessagePin; replaced: boolean }
   | { ok: false; reason: "limit"; max: number }
@@ -334,9 +339,55 @@ if (typeof window !== "undefined") {
   });
 }
 
+type PinJumper = (target: PinJumpTarget) => void | Promise<unknown>;
+const pinJumpers = new Map<string, PinJumper[]>();
+const pinJumperListeners = new Set<() => void>();
+
+function notifyPinJumpers(): void {
+  for (const listener of pinJumperListeners) listener();
+}
+
+/** Register the mounted chat view's scroll-and-highlight handler so the side panel can locate the original message. */
+export function registerPinJumper(mid: string, sid: string, jump: PinJumper): () => void {
+  if (!mid || !sid) return () => {};
+  const key = pinChatKey(mid, sid);
+  pinJumpers.set(key, [...(pinJumpers.get(key) ?? []), jump]);
+  notifyPinJumpers();
+  return () => {
+    const rest = (pinJumpers.get(key) ?? []).filter((fn) => fn !== jump);
+    if (rest.length > 0) pinJumpers.set(key, rest);
+    else pinJumpers.delete(key);
+    notifyPinJumpers();
+  };
+}
+
+/** Jump the active conversation view back to a pinned/referenced message; returns false if no chat view is mounted. */
+export function jumpToConversationMessage(mid: string, sid: string, target: PinJumpTarget): boolean {
+  if (!mid || !sid || !target.id) return false;
+  const list = pinJumpers.get(pinChatKey(mid, sid));
+  const jump = list?.[list.length - 1];
+  if (!jump) return false;
+  void jump(target);
+  return true;
+}
+
+export function useHasPinJumper(mid: string, sid: string): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      pinJumperListeners.add(listener);
+      return () => {
+        pinJumperListeners.delete(listener);
+      };
+    },
+    () => Boolean(mid && sid && pinJumpers.get(pinChatKey(mid, sid))?.length),
+    () => false,
+  );
+}
+
 /** Test-only helper to reset both in-memory cache and localStorage state. */
 export function resetMessagePinsForTests(): void {
   cache = new Map();
+  pinJumpers.clear();
   if (typeof localStorage !== "undefined") {
     try {
       localStorage.removeItem(MESSAGE_PINS_STORAGE_KEY);
@@ -345,4 +396,5 @@ export function resetMessagePinsForTests(): void {
     }
   }
   notify();
+  notifyPinJumpers();
 }

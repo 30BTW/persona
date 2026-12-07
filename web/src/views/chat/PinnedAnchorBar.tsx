@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { t } from "../../i18n";
 import { CHAT_PLACE_BOTTOM_GAP, firstLineInView } from "../../lib/handoff";
 import { unpinMessage, type MessagePin } from "../../lib/message-pins";
+import { togglePanel, usePanel } from "../../lib/panel";
 import { cx, Menu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
@@ -70,6 +71,56 @@ function measurePinPlacement(scroller: HTMLElement, el: HTMLElement | null): Pin
 function isNearBottom(scroller: HTMLElement): boolean {
   const gap = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
   return gap <= CHAT_PLACE_BOTTOM_GAP;
+}
+
+/** Desktop-only side-panel toggle rendered inside PinnedAnchorBar's `extraActions` slot (#25420). */
+export function PinnedSidePanelAction({
+  mid,
+  sid,
+  pin,
+  speaker,
+  panelDrawn = true,
+}: {
+  mid: string;
+  sid: string;
+  pin: MessagePin;
+  speaker?: string;
+  panelDrawn?: boolean;
+}) {
+  const panel = usePanel();
+  const isOpen = panelDrawn && panel?.kind === "message" && panel.mid === mid && panel.sid === sid && panel.id === pin.id;
+  const label = t(isOpen ? "chat-messagepins.close_side_panel" : "chat-messagepins.open_side_panel");
+  return (
+    <button
+      type="button"
+      data-pinned-anchor-side-panel=""
+      aria-pressed={isOpen}
+      aria-label={label}
+      title={label}
+      onClick={() =>
+        togglePanel({
+          kind: "message",
+          mid,
+          sid,
+          id: pin.id,
+          lineId: pin.lineId,
+          role: pin.role,
+          text: pin.text,
+          excerpt: pin.excerpt,
+          ts: pin.ts,
+          speaker: pin.role === "assistant" ? speaker : undefined,
+        })
+      }
+      className={cx(
+        "touch-hit inline-flex size-7 shrink-0 items-center justify-center rounded-control transition-colors max-sm:hidden motion-reduce:transition-none",
+        isOpen
+          ? "bg-accent-tint/70 text-accent-ink hover:bg-accent-tint"
+          : "text-ink-2 hover:bg-hover hover:text-ink",
+      )}
+    >
+      <Icon name="sidebar" size={13} />
+    </button>
+  );
 }
 
 export default function PinnedAnchorBar({

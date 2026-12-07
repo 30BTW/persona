@@ -382,4 +382,20 @@ describe("side panel navigation stack", () => {
     expect(getPanel()).toEqual({ kind: "usage" });
     expect(getPanelHistory()).toEqual([]);
   });
+
+  it("toggles a message reading panel by id and switches when another message id is requested (#25420)", () => {
+    const msgA: Panel = { kind: "message", mid: "m1", sid: "s1", id: "a1#0", text: "First" };
+    const msgB: Panel = { kind: "message", mid: "m1", sid: "s1", id: "a2#0", text: "Second" };
+
+    togglePanel(msgA);
+    expect(getPanel()).toEqual(msgA);
+
+    // Toggling a different message in the same conversation switches in place instead of closing.
+    togglePanel(msgB);
+    expect(getPanel()).toEqual(msgB);
+
+    // Toggling the same message id again closes the panel.
+    togglePanel(msgB);
+    expect(getPanel()).toBeNull();
+  });
 });
