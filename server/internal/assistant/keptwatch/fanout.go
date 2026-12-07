@@ -186,11 +186,19 @@ type Queued struct {
 	id, target string
 	at         time.Time
 	claimed    bool
+	// notBefore is non-zero for a caller wake_by deadline wait; zero for a fanout-cap queue slot. A far-future
+	// deadline must not order immediate cap slots behind it (NextSlot isolates the two kinds).
+	notBefore time.Time
 }
 
 // NewQueued is the deferred wake id of target at at; claimed: a delivery is waking it now.
 func NewQueued(id, target string, at time.Time, claimed bool) Queued {
 	return Queued{id: id, target: target, at: at, claimed: claimed}
+}
+
+// NewDeadlineQueued is a Queued backed by a caller wake_by deadline (notBefore equals the deadline).
+func NewDeadlineQueued(id, target string, at, notBefore time.Time, claimed bool) Queued {
+	return Queued{id: id, target: target, at: at, claimed: claimed, notBefore: notBefore}
 }
 
 // NextSlot is the earliest time >= now (and at or after every counted deferred wake of the sender, queued, so a new
@@ -202,6 +210,11 @@ func NextSlot(actual map[string]time.Time, queued []Queued, excludeID string, be
 	var ahead []Queued
 	for _, q := range queued {
 		if q.id == excludeID {
+			continue
+		}
+		// A caller wake_by deadline more than one window away belongs to the deadline queue, not the burst-cap
+		// ordering: it must never push a normal fanout slot (or a deadline due within the window) hours later.
+		if !q.notBefore.IsZero() && q.notBefore.After(now.Add(Window)) {
 			continue
 		}
 		if !beforeAt.IsZero() && (q.at.After(beforeAt) || (q.at.Equal(beforeAt) && q.id > excludeID)) {

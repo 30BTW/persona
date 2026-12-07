@@ -227,7 +227,7 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 	}
 	msg.QueuedAt = now
 	if msg.watchedKeptSend() && msg.LookBy.IsZero() {
-		msg.LookBy = msg.QueuedAt.Add(keptwatch.LookBy)
+		msg.LookBy = keptwatch.LookByFor(msg.QueuedAt, msg.WakeAt)
 	}
 	next, evictIDs, full := keptwatch.ApplyQuota(q, msg, relayLaterMax, relayLaterExternalMax, isExternalQuietMsg, relayMsgLaterID, func(dropped relayMsg) {
 		if dropped.watchedKeptSend() && dropped.From != to {

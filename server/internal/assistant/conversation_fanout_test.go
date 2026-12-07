@@ -684,8 +684,8 @@ func TestRefusedDeferredWakeIsToldToItsSender(t *testing.T) {
 	s.relays.mu.Lock()
 	s.relays.st.Hops = map[string]relayHop{"worker": {Hop: relayMaxHops, At: now}}
 	s.relays.mu.Unlock()
-	if promoted, retry, _, transient := s.promoteFanoutWake(ctx, "worker", "lead3", now); promoted || transient || !retry.IsZero() {
-		t.Fatalf("promote = %v, %v, transient %v; want a permanent refusal", promoted, retry, transient)
+	if promoted, retry, _, transient, rearm := s.promoteFanoutWake(ctx, "worker", "lead3", now); promoted || transient || !retry.IsZero() || !rearm.IsZero() {
+		t.Fatalf("promote = %v, %v, transient %v, rearm %v; want a permanent refusal", promoted, retry, transient, rearm)
 	}
 	if kept := keptFor(s, "lead3"); len(kept) != 1 || kept[0].DeferredWake || kept[0].LookBy.IsZero() {
 		t.Fatalf("the refused message is not kept with a look-by: %+v", kept)

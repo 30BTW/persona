@@ -48,6 +48,10 @@ type fanoutWake struct {
 	Sender    string `json:"sender"`
 	Target    string `json:"target"`
 	MachineID string `json:"machine_id,omitempty"`
+	// NotBefore is non-zero when this wait serves a caller conversation_send wake_by deadline rather than an
+	// immediate fanout-cap queue slot. The wait's At equals NotBefore for a deadline wait; zero keeps the legacy
+	// cap-slot semantics.
+	NotBefore time.Time `json:"not_before,omitzero"`
 }
 
 // receiptRecheck binds a delayed look to the exact task-agent association that needed it. A session later linked to
@@ -63,6 +67,23 @@ type receiptRecheck struct {
 // FanoutWakeFor is the payload of a fanout wake from sender to target on machine.
 func FanoutWakeFor(sender, target, machine string) *fanoutWake {
 	return &fanoutWake{Sender: sender, Target: target, MachineID: machine}
+}
+
+// FanoutDeadlineWakeFor is the payload of a caller wake_by deadline wake at notBefore.
+func FanoutDeadlineWakeFor(sender, target, machine string, notBefore time.Time) *fanoutWake {
+	return &fanoutWake{Sender: sender, Target: target, MachineID: machine, NotBefore: notBefore.UTC()}
+}
+
+// NewFanoutDelayedWait builds a DelayedWait for a fanout wake at at; zero notBefore is a burst-cap slot wake,
+// non-zero is a caller wake_by deadline.
+func NewFanoutDelayedWait(id, sender, target, machine string, at, notBefore time.Time) DelayedWait {
+	w := DelayedWait{ID: id, Kind: DelayedFanoutWake, At: at.UTC()}
+	if notBefore.IsZero() {
+		w.Fanout = FanoutWakeFor(sender, target, machine)
+	} else {
+		w.Fanout = FanoutDeadlineWakeFor(sender, target, machine, notBefore)
+	}
+	return w
 }
 
 // ReceiptRecheckFor is the payload of a receipt recheck of machine's session sid, bound to no to-do yet.
@@ -431,21 +452,57 @@ func (s *Component) requeueClaimedReceiptRechecks(ctx context.Context) error {
 // PersistFanoutWake keeps one unclaimed deferred wake per (sender, target), scheduling a new one at the back of
 // sender's wake queue so broadcasts stay spread out over time (#14352).
 func (s *Component) PersistFanoutWake(ctx context.Context, sender, target, machine string, now time.Time) (selected DelayedWait, err error) {
+	return s.PersistDeferredWake(ctx, sender, target, machine, time.Time{}, now)
+}
+
+// PersistDeferredWake is the unified durable wake binding for conversation_send: notBefore zero is the fanout-cap
+// queue slot (scheduled through NextFanoutSlot at the back of the sender's window); a non-zero notBefore is a
+// caller wake_by deadline scheduled exactly then. One unclaimed wait per (sender, target) is kept: a new earlier
+// deadline shortens the existing wait (and clears NotBefore when a cap slot wins), marking the returned wait
+// Replace so the caller re-arms its local timer. A later deadline never extends an earlier binding.
+func (s *Component) PersistDeferredWake(ctx context.Context, sender, target, machine string, notBefore, now time.Time) (selected DelayedWait, err error) {
+	now = now.UTC()
+	deadline := notBefore.UTC()
 	err = s.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
 		selected = DelayedWait{}
-		for _, existing := range doc.Waits {
-			if existing.Kind == DelayedFanoutWake && existing.Claim == "" && !existing.Unknown &&
-				existing.Fanout != nil && existing.Fanout.Sender == sender && existing.Fanout.Target == target {
-				selected = existing
-				return false, nil
+		var existing *DelayedWait
+		for i := range doc.Waits {
+			w := &doc.Waits[i]
+			if w.Kind == DelayedFanoutWake && w.Claim == "" && !w.Unknown &&
+				w.Fanout != nil && w.Fanout.Sender == sender && w.Fanout.Target == target {
+				existing = w
+				break
 			}
 		}
-		at := s.host.NextFanoutSlot(s.host.FanoutSenderWindow(sender, now), doc.Waits, sender, "", time.Time{}, now)
+		if existing != nil {
+			changed := false
+			switch {
+			case deadline.IsZero():
+				// Cap slot: shorten the binding to the back-of-queue slot when earlier (also converts a deadline binding).
+				slot := s.host.NextFanoutSlot(s.host.FanoutSenderWindow(sender, now), doc.Waits, sender, existing.ID, existing.At, now).UTC()
+				if existing.At.After(slot) {
+					existing.At, existing.Fanout.NotBefore, existing.Replace = slot, time.Time{}, true
+					changed = true
+				}
+			case existing.At.After(deadline):
+				// A new earlier caller deadline shortens the shared binding and re-arms its timer.
+				existing.At, existing.Fanout.NotBefore, existing.Replace = deadline, deadline, true
+				changed = true
+			}
+			selected = *existing
+			return changed, nil // no shortening: read-only reuse, do not bump the document revision
+		}
+		at := deadline
+		fanout := &fanoutWake{Sender: sender, Target: target, MachineID: machine, NotBefore: deadline}
+		if deadline.IsZero() {
+			at = s.host.NextFanoutSlot(s.host.FanoutSenderWindow(sender, now), doc.Waits, sender, "", time.Time{}, now).UTC()
+			fanout.NotBefore = time.Time{}
+		}
 		selected = DelayedWait{
 			ID:     "fanout_" + randomHex(12),
 			Kind:   DelayedFanoutWake,
-			At:     at.UTC(),
-			Fanout: &fanoutWake{Sender: sender, Target: target, MachineID: machine},
+			At:     at,
+			Fanout: fanout,
 		}
 		doc.Waits = append(doc.Waits, selected)
 		return true, nil
@@ -489,6 +546,16 @@ func (s *Component) ReleaseFanoutWakeWait(ctx context.Context, w DelayedWait, to
 					if slot.After(targetAt) {
 						targetAt = slot
 					}
+				}
+				// A caller deadline binding is never re-armed before its NotBefore, even when a retry hint is earlier.
+				if cur.Fanout != nil && cur.Fanout.NotBefore.After(targetAt) {
+					targetAt = cur.Fanout.NotBefore
+				}
+				// Re-arming past the old deadline (e.g. promoting the earliest message and re-arming at a later
+				// remaining WakeAt) must advance NotBefore too; otherwise NextSlot would treat the stale near
+				// NotBefore as a due cap queue entry and push unrelated burst slots hours later.
+				if cur.Fanout != nil && !cur.Fanout.NotBefore.IsZero() && targetAt.After(cur.Fanout.NotBefore) {
+					cur.Fanout.NotBefore = targetAt
 				}
 				cur.Claim, cur.At = "", targetAt
 				nextAt, released = targetAt, true
