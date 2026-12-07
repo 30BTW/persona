@@ -17,9 +17,8 @@ import java.time.Instant
  * Needs you lists everything waiting on the user, In progress everything running that does not. Each thing is one row
  * in exactly one of them, Needs you first; finished things are in neither: the handed-out ones that finished in the last
  * 24 hours are under Finished ([AssistantEntries.finished], #10922), every finished one on the board. Each entry's count
- * is its rows. A task waiting for its supervisor's review is In progress for the first hour of the wait
- * ([supervisorReviewing]), then Needs you. A task is one row whatever its agents: they are never rows of their own. In the main conversation an
- * Agent that belongs to no task (opened by hand) is a row of its own.
+ * is its rows. A task waiting only for its supervisor's review stays in In progress. A task is one row whatever its
+ * agents. In the main conversation, an Agent that belongs to no task (opened by hand) has a row of its own.
  */
 sealed interface NeedsYouEntry {
     val key: String
@@ -96,31 +95,19 @@ data class AssistantEntries(
     val parkedCount: Int = parked.size,
 )
 
-/** How long a task's review is its supervisor's alone (docs/assistant/unified-entry.md "Needs you and In progress"):
- *  past it the review is overdue and the task is the owner's, under Needs you. The web's `REVIEW_OVERDUE_MS`. */
+/** The one-hour interval used by earlier Android clients to escalate supervisor reviews. */
 const val REVIEW_OVERDUE_MS = 60 * 60 * 1000L
 
-/**
- * The task waits for its supervisor's review, which is not the owner's to do yet: open, in `pending_review` for less than
- * [REVIEW_OVERDUE_MS] at [now] (epoch ms). False past that, and when the hub does not say since when (an older hub): the
- * review is then the owner's, as it was. An open ask or an asking Agent is the owner's whatever this says. An owner hold
- * its Agent reported that the supervisor has not read yet (`unblock` supervisor, #13191) is the supervisor's however old.
- */
-fun Todo.supervisorReviewing(now: Long): Boolean {
-    if (hold?.unblock == HoldUnblock.Supervisor) return true // an owner hold its supervisor reads first (#13191)
-    if (isDone || supervision?.state != "pending_review") return false
-    val since = parseTime(supervision?.pendingSince)?.toEpochMilli() ?: return false
-    return now - since < REVIEW_OVERDUE_MS
-}
+/** A supervisor-first delivery hold or an open automatic review belongs to the supervisor at any age. */
+@Suppress("UNUSED_PARAMETER")
+fun Todo.supervisorReviewing(now: Long): Boolean =
+    hold?.unblock == HoldUnblock.Supervisor || (!isDone && supervision?.state == "pending_review")
 
-/** The task waits for the user's decision or review: an open task's ask, or its supervisor's `needs_user` on an open
- *  task, or a `pending_review` that is the owner's: one waiting an hour or more at [now], or one the hub gives no start
- *  for ([supervisorReviewing]). A younger review is its supervisor's to do. A finished task never waits, whatever ask
- *  it still carries: the hub's To-dos triage files it with the finished ones (#12974). */
+/** Whether the open task asks the owner to make a decision or verify the result. */
+@Suppress("UNUSED_PARAMETER")
 fun Todo.awaitsDecision(now: Long): Boolean {
     if (isDone) return false
-    if (openAsk != null) return true
-    return supervision?.state == "user_check" || supervision?.state == "needs_user" || (supervision?.state == "pending_review" && !supervisorReviewing(now))
+    return openAsk != null || supervision?.state == "needs_user" || supervision?.state == "user_check"
 }
 
 /** Nothing of the task runs or asks (the web's `awaitsReview` statuses). */
@@ -308,8 +295,6 @@ fun assistantEntries(
             else !todo.isDone && (status == TriageStatus.NeedsYou || status == TriageStatus.Interrupted)
         val decision = todo.awaitsDecision(now)
         val deliveryApproval = todo.hold?.unblock == HoldUnblock.User
-        // its supervisor's review is under way (not the owner's yet): in progress, whatever the To-dos page files it under
-        val reviewing = !decision && !deliveryApproval && todo.supervisorReviewing(now)
         when {
             asks.isNotEmpty() -> asking += NeedsYouEntry.Task(todo, status, asks)
             waits || decision || deliveryApproval -> {
@@ -317,7 +302,7 @@ fun assistantEntries(
                 val dismissed = status != TriageStatus.NeedsYou && decision && todo.decisionDismissed()
                 if (deliveryApproval || !dismissed) deciding += NeedsYouEntry.Task(todo, status, asks) to todo.entryRank(status)
             }
-            reviewing -> {
+            todo.supervisorReviewing(now) -> {
                 val activity = todo.backgroundWork(lookup)
                 val waiting = activity == null && todo.activeAgents.mapNotNull { lookup(it.key) }.any { it.waitsWithoutBackground() || it.waitsInBackground }
                 open += RunningEntry.Task(todo, status, activity, waiting, hasAgentsElsewhere,
