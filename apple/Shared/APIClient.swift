@@ -679,24 +679,30 @@ nonisolated struct APIClient: Sendable {
     }
 
     /// A bounded, staged attachment sent from disk. The fake transport reads it only in tests.
-    func uploadBytes(file: URL, path: String, query: [String: String], timeout: TimeInterval = 180) async throws -> Data {
+    func uploadBytes(file: URL, path: String, query: [String: String], timeout: TimeInterval = 180,
+                     contentType: String = "application/octet-stream") async throws -> Data {
         if requestRoute != nil {
             let routed = try await preparedForRequest()
-            return try await routed.uploadBytes(file: file, path: path, query: query, timeout: timeout)
+            return try await routed.uploadBytes(file: file, path: path, query: query, timeout: timeout, contentType: contentType)
         }
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
         if config.isDemo { throw APIError(status: 403, message: DemoText.notSent) }
         if let transport {
+            var headers = clientMetadata.headers.merging(routing(path, query)) { _, manager in manager }
+            headers["Content-Type"] = contentType
             return try await transport(LocalRequest(method: "POST", path: path, query: query, body: Data(contentsOf: file),
-                                                    headers: clientMetadata.headers.merging(routing(path, query)) { _, manager in manager }))
+                                                    headers: headers, timeout: timeout))
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
+        // Go's form query parser turns a bare plus into a space, including in titles and file names.
+        var uploadURL = URLComponents(url: url(path, query: query), resolvingAgainstBaseURL: false)!
+        uploadURL.percentEncodedQuery = uploadURL.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var req = URLRequest(url: uploadURL.url!, timeoutInterval: timeout)
         req.httpMethod = "POST"
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         clientMetadata.apply(to: &req)
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
