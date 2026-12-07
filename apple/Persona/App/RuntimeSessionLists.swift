@@ -182,7 +182,14 @@ import Observation
     var hasMore: Bool { visibleLists.contains(where: \.hasMore) }
     var loading: Bool { visibleLists.contains(where: \.loading) }
     var paged: Bool { visibleLists.contains(where: \.paged) }
-    var errors: [String] { visibleLists.compactMap(\.error) }
+    /// Each failed list's error with its group, in the hubs' order: with several hubs the Agents page names the hub (#25518).
+    var errors: [(group: String, message: String)] {
+        guard let model else { return [] }
+        return model.groupIDs.compactMap { group in
+            guard hubFilter == nil || group == hubFilter, let message = lists[group]?.error else { return nil }
+            return (group, message)
+        }
+    }
 
     func reload() async {
         sections.values.forEach { $0.cancel() }

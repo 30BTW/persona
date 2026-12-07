@@ -1615,8 +1615,10 @@ private struct AgentsList: View {
 
                 if !model.sessionLists.errors.isEmpty {
                     Section {
-                        ForEach(model.sessionLists.errors, id: \.self) { error in
-                            Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger)
+                        ForEach(model.sessionLists.errors, id: \.group) { error in
+                            // What failed, and why: with several hubs, the row names the hub whose list did not load.
+                            Label(model.isMultiHub ? String(localized: "\(model.groupName(error.group)): \(error.message)") : error.message,
+                                  systemImage: Theme.Icon.error).foregroundStyle(Theme.danger)
                         }
                     }
                 }
