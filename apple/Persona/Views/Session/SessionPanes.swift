@@ -966,7 +966,6 @@ struct TerminalLinkStatus: View {
 struct BackgroundStallLine: View {
     let since: Date
     var warning = true
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if warning {
@@ -982,7 +981,9 @@ struct BackgroundStallLine: View {
                 ThemedIcon(warning ? Theme.Icon.error : Theme.Icon.time)
                     .accessibilityHidden(true)
                 Text(BackgroundCommandTiming.quiet(since: since, now: now))
-                    .lineLimit(warning || typeSize.isAccessibilitySize ? nil : 1)
+                    // One line unless it warns: the interface stops growing at xxxLarge (DESIGN_SYSTEM "Dynamic Type"),
+                    // so no accessibility-size layout here.
+                    .lineLimit(warning ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(Theme.Font.caption)
