@@ -41,6 +41,10 @@ A2A. Personal Agents without structured replies and non-impersonating sends get 
 instead. A group budget (hops and tokens over a rolling day, tokens per run, a per-turn time limit) stops a run before
 it overspends. The owner's pause, takeover and end bump the group's epoch and cancel the member's work; an answer that
 still arrives is filed as `returned_after_takeover` and wakes nobody.
+The owner can annotate an Agent's answer (comment, critique, evidence or objection, pinned to its current revision)
+and send it back to its author in one step (`POST /api/v1/collab/groups/{id}/messages/{msg}/request-revision`): an
+explicit @ of the author as a reply to the message, so the author's turn names the message as `msg_id@revision` with
+its run and only that revision's annotations.
 
 ## 2. Manifest
 

@@ -61,16 +61,24 @@ func buildScopedTurnContext(group collabwire.Group, run collabwire.GroupRun, per
 	if len(visible) > maxContextMessages {
 		visible = visible[len(visible)-maxContextMessages:]
 	}
+	// The message the turn is about: what the latest message that handed this speaker the turn replied to (an owner's
+	// "send back to the author" replies to the annotated message), else what the latest message replied to.
+	var replyTo collabwire.GroupMessageID
+	for i := len(visible) - 1; i >= 0 && replyTo == ""; i-- {
+		if visible[i].ReplyTo != "" && slices.Contains(visible[i].Mentions, permit.SpeakerID) {
+			replyTo = visible[i].ReplyTo
+		}
+	}
+	if replyTo == "" && len(visible) > 0 {
+		replyTo = visible[len(visible)-1].ReplyTo
+	}
 	var referenced *collabwire.GroupMessage
-	if len(visible) > 0 {
-		last := visible[len(visible)-1]
-		if last.ReplyTo != "" {
-			for i := range messages {
-				if messages[i].ID == last.ReplyTo && !messages[i].ReturnedAfterTakeover {
-					cp := messages[i]
-					referenced = &cp
-					break
-				}
+	if replyTo != "" {
+		for i := range messages {
+			if messages[i].ID == replyTo && !messages[i].ReturnedAfterTakeover {
+				cp := messages[i]
+				referenced = &cp
+				break
 			}
 		}
 	}

@@ -161,3 +161,46 @@ describe("CollabGroupModal seats", () => {
       binding: { endpoint_kind: "persona_conversation", conversation_id: "c1" } });
   });
 });
+
+describe("CollabThread annotations", () => {
+  it("annotates an Agent's answer on its revision and sends it back to its author in one step", async () => {
+    const detail = groupDetail();
+    detail.active_run = undefined;
+    detail.group.active_run_id = undefined;
+    stubCollabFetch(detail);
+    await act(async () => { root.render(<CollabThread provider={collabProvider()} conversationId="grp_1" />); });
+    await flush();
+
+    const row = host.querySelector('[data-testid="collab-msg-msg_1"]')!;
+    const annotate = [...row.querySelectorAll("button")].find((b) => /Annotate|批注|注記/.test(b.textContent ?? ""))!;
+    await act(async () => annotate.click());
+    const form = host.querySelector<HTMLFormElement>('[data-testid="collab-annotate-msg_1"]')!;
+    const input = form.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Keep the old shortcut.");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { form.requestSubmit(); });
+    await flush();
+    const posted = collabCalls().find((c) => c.method === "POST" && c.url.endsWith("/collab/groups/grp_1/messages/msg_1/annotations"));
+    expect(posted && JSON.parse(posted.body ?? "{}")).toEqual({ kind: "critique", text: "Keep the old shortcut.", target_revision: 1 });
+
+    const back = [...host.querySelector('[data-testid="collab-msg-msg_1"]')!.querySelectorAll("button")]
+      .find((b) => /Send back to author|退回原作者修改|作成者に差し戻す/.test(b.textContent ?? ""))!;
+    await act(async () => back.click());
+    await flush();
+    expect(collabCalls().some((c) => c.method === "POST" && c.url.endsWith("/collab/groups/grp_1/messages/msg_1/request-revision"))).toBe(true);
+  });
+
+  it("offers no send-back while a run is in flight, and none on the owner's or a late message", async () => {
+    stubCollabFetch(groupDetail());
+    await act(async () => { root.render(<CollabThread provider={collabProvider()} conversationId="grp_1" />); });
+    await flush();
+    const backs = [...host.querySelectorAll("button")].filter((b) => /Send back to author|退回原作者修改|作成者に差し戻す/.test(b.textContent ?? ""));
+    expect(backs).toHaveLength(0);
+    const tray = host.querySelector<HTMLButtonElement>('[data-testid="collab-quarantine-tray"] button')!;
+    await act(async () => tray.click());
+    const late = host.querySelector('[data-testid="collab-msg-msg_late"]')!;
+    expect([...late.querySelectorAll("button")].some((b) => /Annotate|批注|注記/.test(b.textContent ?? ""))).toBe(false);
+  });
+});

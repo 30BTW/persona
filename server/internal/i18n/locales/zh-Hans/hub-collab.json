@@ -3,5 +3,6 @@
   "full_access": "群协作需要完整权限。",
   "off": "群协作未开启。请在「设置 → 消息」中开启。",
   "unavailable": "群协作暂时不可用，请稍后再试。",
-  "needs_device": "修改协作群需要使用你自己已登录的设备。"
+  "needs_device": "修改协作群需要使用你自己已登录的设备。",
+  "revision_request": "@{author} 请按上面的批注修改这条消息。"
 }

@@ -195,3 +195,90 @@ func TestCollabRoundtableRoute(t *testing.T) {
 	}
 	h.collab.executor.Wait()
 }
+
+// Annotate an Agent's answer, then send it back to its author in one step: the author's conversation gets the
+// message at its revision with the annotation, and nobody else is reached.
+func TestCollabAnnotateAndSendBackToAuthor(t *testing.T) {
+	h := newTestManager(t)
+	h.store = newMemStore()
+	h.collab.pollInterval = 10 * time.Millisecond
+	t.Cleanup(h.stopCollab)
+	tok := deviceToken("phone-collab-rev", roleFull)
+	var mu sync.Mutex
+	sends := map[string][]string{}
+	h.opts.Assistant = func(_ context.Context, _ string, raw json.RawMessage) (json.RawMessage, error) {
+		var tc assistantwire.ToolCall
+		_ = json.Unmarshal(raw, &tc)
+		var args map[string]any
+		_ = json.Unmarshal(tc.Arguments, &args)
+		mu.Lock()
+		defer mu.Unlock()
+		switch tc.Name {
+		case "conversation_send":
+			id := args["id"].(string)
+			sends[id] = append(sends[id], args["text"].(string))
+			return json.Marshal(proto.TextResult("sent", false))
+		case "conversation_read":
+			id := args["id"].(string)
+			if n := len(sends[id]); n > 0 {
+				prompt := sends[id][n-1]
+				return json.Marshal(proto.TextResult("Conversation\n\nMessage from Persona: "+prompt+"\n\nAgent: draft number "+string(rune('0'+n))+"\n\n", false))
+			}
+		}
+		return json.Marshal(proto.TextResult("{}", false))
+	}
+	mux := h.routes()
+	call(t, mux, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":true}`)
+	_, created := call(t, mux, http.MethodPost, "/api/v1/collab/groups", tok, `{"name":"Rev","members":[
+		{"participant_id":"implementer","display_name":"Implementer","kind":"persona_agent","role":"member","binding":{"endpoint_kind":"persona_conversation","conversation_id":"c-impl"}},
+		{"participant_id":"reviewer","display_name":"Reviewer","kind":"persona_agent","role":"reviewer","binding":{"endpoint_kind":"persona_conversation","conversation_id":"c-rev"}}]}`)
+	groupID := created["group"].(map[string]any)["id"].(string)
+	base := "/api/v1/collab/groups/" + groupID
+	call(t, mux, http.MethodPost, "/api/v1/messaging/collab/conversations/"+groupID+"/messages", tok, `{"client_id":"c1","text":"@implementer draft it"}`)
+	var draftID string
+	eventually(t, 5*time.Second, "the implementer's draft", func() bool {
+		_, d := call(t, mux, http.MethodGet, base, tok, "")
+		for _, raw := range d["messages"].([]any) {
+			if m := raw.(map[string]any); m["sender_id"] == "implementer" {
+				draftID = m["id"].(string)
+			}
+		}
+		return draftID != "" && d["active_run"] == nil
+	})
+	if code, out := call(t, mux, http.MethodPost, base+"/messages/"+draftID+"/annotations", tok, `{"kind":"shout","text":"x"}`); code != http.StatusBadRequest {
+		t.Fatalf("bad annotation kind: %d %v", code, out)
+	}
+	if code, out := call(t, mux, http.MethodPost, base+"/messages/"+draftID+"/annotations", tok, `{"kind":"critique","text":"Keep the rollback."}`); code != http.StatusOK {
+		t.Fatalf("annotate: %d %v", code, out)
+	}
+	code, out := call(t, mux, http.MethodPost, base+"/messages/"+draftID+"/request-revision", tok, `{"note":"Shorter, please."}`)
+	if code != http.StatusOK {
+		t.Fatalf("request revision: %d %v", code, out)
+	}
+	msg := out["message"].(map[string]any)
+	if msg["reply_to"] != draftID || !strings.Contains(msg["text"].(string), "@implementer") || !strings.Contains(msg["text"].(string), "Shorter, please.") {
+		t.Fatalf("revision request message = %v", msg)
+	}
+	eventually(t, 5*time.Second, "the revised draft", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(sends["c-impl"]) == 2
+	})
+	h.collab.executor.Wait()
+	mu.Lock()
+	prompt := sends["c-impl"][1]
+	reviewer := len(sends["c-rev"])
+	mu.Unlock()
+	if !strings.Contains(prompt, "["+draftID+"@1 ") || !strings.Contains(prompt, "critique (") || !strings.Contains(prompt, "Keep the rollback.") {
+		t.Fatalf("the author's prompt lacks the anchored message and its annotation:\n%s", prompt)
+	}
+	if reviewer != 0 {
+		t.Fatalf("the reviewer was reached %d times", reviewer)
+	}
+	// The owner's own message cannot be sent back.
+	_, d := call(t, mux, http.MethodGet, base, tok, "")
+	first := d["messages"].([]any)[0].(map[string]any)
+	if code, _ := call(t, mux, http.MethodPost, base+"/messages/"+first["id"].(string)+"/request-revision", tok, `{}`); code != http.StatusBadRequest {
+		t.Fatalf("sending back the owner's message: %d, want 400", code)
+	}
+}

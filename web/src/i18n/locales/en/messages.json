@@ -100,5 +100,9 @@
   "collab_seat_empty": "Leave empty",
   "collab_candidate_persona": "Persona chat · {name}",
   "collab_candidate_coding": "Coding Agent · {name}",
-  "collab_seats_hint": "Fill at least one seat. The group only sees its own messages, never anyone's private chats."
+  "collab_seats_hint": "Fill at least one seat. The group only sees its own messages, never anyone's private chats.",
+  "collab_annotate": "Annotate",
+  "collab_annotate_placeholder": "What should change",
+  "collab_annotate_save": "Add note",
+  "collab_send_back": "Send back to author"
 }

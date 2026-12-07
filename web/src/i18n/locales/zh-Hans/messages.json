@@ -100,5 +100,9 @@
   "collab_seat_empty": "空着",
   "collab_candidate_persona": "Persona 对话 · {name}",
   "collab_candidate_coding": "编程 Agent · {name}",
-  "collab_seats_hint": "至少填一个席位。群只看得到群里的消息，看不到任何人的私聊。"
+  "collab_seats_hint": "至少填一个席位。群只看得到群里的消息，看不到任何人的私聊。",
+  "collab_annotate": "批注",
+  "collab_annotate_placeholder": "哪里需要改",
+  "collab_annotate_save": "添加批注",
+  "collab_send_back": "退回原作者修改"
 }

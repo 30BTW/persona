@@ -100,5 +100,9 @@
   "collab_seat_empty": "空けておく",
   "collab_candidate_persona": "Persona チャット · {name}",
   "collab_candidate_coding": "コーディング Agent · {name}",
-  "collab_seats_hint": "少なくとも 1 席を埋めてください。グループに見えるのはグループ内のメッセージだけで、誰の個別チャットも見えません。"
+  "collab_seats_hint": "少なくとも 1 席を埋めてください。グループに見えるのはグループ内のメッセージだけで、誰の個別チャットも見えません。",
+  "collab_annotate": "注記",
+  "collab_annotate_placeholder": "何を直すべきか",
+  "collab_annotate_save": "注記を追加",
+  "collab_send_back": "作成者に差し戻す"
 }

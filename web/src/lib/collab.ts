@@ -160,6 +160,14 @@ export const takeOverCollabGroup = (groupId: string, reason = "") =>
 export const startCollabRoundtable = (groupId: string, input: { topic: string; agenda?: string[] }) =>
   api<{ run: CollabRun }>(`${groupPath(groupId)}/roundtable`, { method: "POST", json: input });
 
+export const annotateCollabMessage = (groupId: string, messageId: string, input: { kind: CollabAnnotation["kind"]; text: string; target_revision?: number }) =>
+  api<{ message: CollabMessage }>(`${groupPath(groupId)}/messages/${enc(messageId)}/annotations`, { method: "POST", json: input });
+
+/** Sends an annotated message back to the Agent that wrote it, with an optional note: the owner's explicit @ of the
+ *  author, anchored to the message's current revision. */
+export const requestCollabRevision = (groupId: string, messageId: string, note = "") =>
+  api<{ message: CollabMessage; run?: CollabRun }>(`${groupPath(groupId)}/messages/${enc(messageId)}/request-revision`, { method: "POST", json: { note } });
+
 export const relayCollabDraft = (groupId: string, messageId: string, text: string) =>
   api<unknown>(`${groupPath(groupId)}/messages/${enc(messageId)}/relay`, { method: "POST", json: { text } });
 

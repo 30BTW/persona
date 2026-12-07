@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Multi-agent group collaboration (#18605) as a first-party messaging source. The engine (internal/collab) runs here,
@@ -275,6 +276,8 @@ func (h *Manager) collabRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/runs/{run}/stop", h.collabAPI(h.collabRunControl("stop")))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/messages/{msg}/relay", h.collabAPI(h.postCollabRelay))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/roundtable", h.collabAPI(h.startCollabRoundtable))
+	api.HandleFunc("POST /api/v1/collab/groups/{id}/messages/{msg}/annotations", h.collabAPI(h.annotateCollabMessage))
+	api.HandleFunc("POST /api/v1/collab/groups/{id}/messages/{msg}/request-revision", h.collabAPI(h.requestCollabRevision))
 }
 
 func (h *Manager) collabSettingsHTTP(w http.ResponseWriter, r *http.Request) {
@@ -642,4 +645,63 @@ func (h *Manager) startCollabRoundtable(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	writeJSON(w, collabwire.RoundtableResult{Run: run})
+}
+
+// annotateCollabMessage pins the owner's comment, critique, evidence or objection to a message's current revision.
+// It wakes nobody: an annotation is read when the message goes back to its author (requestCollabRevision).
+func (h *Manager) annotateCollabMessage(w http.ResponseWriter, r *http.Request, eng *collab.Engine) {
+	var in struct {
+		Kind           collabwire.AnnotationKind `json:"kind"`
+		Text           string                    `json:"text"`
+		TargetRevision int                       `json:"target_revision"`
+	}
+	if !decodeCollabBody(w, r, &in) {
+		return
+	}
+	if !in.Kind.Valid() || strings.TrimSpace(in.Text) == "" || len(in.Text) > 4000 {
+		writeErr(w, http.StatusBadRequest, errCollabValue)
+		return
+	}
+	m, err := eng.AddAnnotation(r.Context(), collabwire.AddAnnotationRequest{GroupID: collabwire.GroupID(r.PathValue("id")),
+		MessageID: collabwire.GroupMessageID(r.PathValue("msg")), ActorID: collabOwnerID, Kind: in.Kind,
+		TargetRevision: in.TargetRevision, Text: in.Text})
+	if err != nil {
+		h.writeCollabErr(w, err)
+		return
+	}
+	writeJSON(w, collabwire.MessageResult{Message: m})
+}
+
+// requestCollabRevision sends an annotated message back to the Agent that wrote it, in one step: the owner's explicit
+// @ of the author, as a reply to the message, with an optional note. The author's turn gets the message at its current
+// revision and that revision's annotations, each with where it came from.
+func (h *Manager) requestCollabRevision(w http.ResponseWriter, r *http.Request, eng *collab.Engine) {
+	var in struct {
+		Note     string `json:"note"`
+		ClientID string `json:"client_id"`
+	}
+	if !decodeCollabBody(w, r, &in) {
+		return
+	}
+	if len(in.Note) > 4000 {
+		writeErr(w, http.StatusBadRequest, errCollabValue)
+		return
+	}
+	req := collabwire.AuthorRevisionRequest{GroupID: collabwire.GroupID(r.PathValue("id")),
+		MessageID: collabwire.GroupMessageID(r.PathValue("msg")), ActorID: collabOwnerID, ClientID: wireids.ClientMsgID(in.ClientID)}
+	author, err := eng.RevisionAuthor(r.Context(), req)
+	if err != nil {
+		h.writeCollabErr(w, err)
+		return
+	}
+	req.Text = i18n.T(h.requestLang(r), "hub-collab.revision_request", i18n.Args{"author": string(author.ParticipantID)})
+	if note := strings.TrimSpace(in.Note); note != "" {
+		req.Text += "\n\n" + note
+	}
+	res, err := eng.RequestAuthorRevision(r.Context(), req)
+	if err != nil {
+		h.writeCollabErr(w, err)
+		return
+	}
+	writeJSON(w, collabwire.RevisionResult{Message: res.Message, Run: res.Run})
 }

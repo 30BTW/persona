@@ -320,6 +320,16 @@ type AddAnnotationRequest struct {
 	Text           string
 }
 
+// AuthorRevisionRequest sends an annotated message back to the member who wrote it: Text is the owner's request as it
+// is posted to the group (it names the author with an explicit @), anchored to the message's current revision.
+type AuthorRevisionRequest struct {
+	GroupID   GroupID
+	MessageID GroupMessageID
+	ActorID   ParticipantID
+	Text      string
+	ClientID  wireids.ClientMsgID
+}
+
 // CreateOrgNodeRequest creates a formal organizational or direction node.
 type CreateOrgNodeRequest struct {
 	ID                 OrgNodeID

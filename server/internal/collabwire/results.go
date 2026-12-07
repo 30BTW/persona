@@ -33,3 +33,15 @@ type RelayResult struct {
 type RoundtableResult struct {
 	Run GroupRun `json:"run"`
 }
+
+// MessageResult answers the owner's annotation of a collaboration group's message: the message as it is now.
+type MessageResult struct {
+	Message GroupMessage `json:"message"`
+}
+
+// RevisionResult answers POST /api/v1/collab/groups/{id}/messages/{msg}/request-revision: the owner's request as
+// posted, and the run it started or joined.
+type RevisionResult struct {
+	Message GroupMessage `json:"message"`
+	Run     *GroupRun    `json:"run,omitempty"`
+}

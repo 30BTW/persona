@@ -6,14 +6,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import {
+  annotateCollabMessage,
   collabGroup,
   mentionableMembers,
   pauseCollabRun,
   relayCollabDraft,
+  requestCollabRevision,
   splitLateReplies,
   startCollabRoundtable,
   stopCollabRun,
   takeOverCollabGroup,
+  type CollabAnnotation,
   type CollabGroupDetail,
   type CollabMember,
   type CollabMessage,
@@ -229,7 +232,8 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
         <div className="mx-auto flex max-w-[760px] flex-col gap-3">
           {shown.length === 0 && <div className="py-12 text-center text-tree-row text-ink-3">{t("messages.collab_empty")}</div>}
           {shown.map((m) => (
-            <CollabRow key={m.id} message={m} member={byId.get(m.sender_id)} members={byId} groupId={conversationId} onChanged={load} />
+            <CollabRow key={m.id} message={m} member={byId.get(m.sender_id)} members={byId} groupId={conversationId} onChanged={load}
+              canRevise={!run || (run.status !== "running" && run.status !== "queued")} />
           ))}
           {late.length > 0 && (
             <div data-testid="collab-quarantine-tray" className="rounded-card bg-inset px-3 py-2">
@@ -296,15 +300,29 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
   );
 }
 
-function CollabRow({ message: m, member, members, groupId, onChanged }: {
+const NOTE_KINDS: CollabAnnotation["kind"][] = ["comment", "critique", "evidence", "objection"];
+
+function CollabRow({ message: m, member, members, groupId, onChanged, canRevise = false }: {
   message: CollabMessage;
   member?: CollabMember;
   members: Map<string, CollabMember>;
   groupId: string;
   onChanged: () => Promise<void>;
+  /** No run is in flight: an Agent's answer can be sent back to its author. */
+  canRevise?: boolean;
 }) {
   const [relay, setRelay] = useState<string | null>(null);
   const [relaying, setRelaying] = useState(false);
+  const [note, setNote] = useState<{ kind: CollabAnnotation["kind"]; text: string } | null>(null);
+  const [working, setWorking] = useState("");
+  const byAgent = Boolean(member && member.kind !== "human" && member.role !== "observer") && m.kind !== "relay_draft" && !m.returned_after_takeover;
+  const act = (name: string, fn: () => Promise<unknown>, after?: () => void) => {
+    setWorking(name);
+    fn()
+      .then(() => { after?.(); return onChanged(); })
+      .catch((err) => toast(errorText(err)))
+      .finally(() => setWorking(""));
+  };
   if (m.kind === "system") {
     return <div className="py-1 text-center text-submeta text-ink-3">{m.text}</div>;
   }
@@ -338,6 +356,50 @@ function CollabRow({ message: m, member, members, groupId, onChanged }: {
             </li>
           ))}
         </ul>
+      )}
+      {byAgent && note === null && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button tone="secondary" icon="pencil" onClick={() => setNote({ kind: "critique", text: "" })}>{t("messages.collab_annotate")}</Button>
+          {canRevise && (
+            <Button
+              tone="secondary"
+              icon="cornerUpLeft"
+              busy={working === "revise"}
+              onClick={() => act("revise", () => requestCollabRevision(groupId, m.id))}
+            >
+              {t("messages.collab_send_back")}
+            </Button>
+          )}
+        </div>
+      )}
+      {byAgent && note !== null && (
+        <form
+          data-testid={`collab-annotate-${m.id}`}
+          className="flex w-full flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!note.text.trim()) return;
+            act("note", () => annotateCollabMessage(groupId, m.id, { kind: note.kind, text: note.text.trim(), target_revision: m.revision }), () => setNote(null));
+          }}
+        >
+          <select
+            value={note.kind}
+            onChange={(e) => setNote({ ...note, kind: e.target.value as CollabAnnotation["kind"] })}
+            aria-label={t("messages.collab_annotate")}
+            className="rounded-control bg-field px-2 py-1.5 text-tree-row text-ink outline-none"
+          >
+            {NOTE_KINDS.map((k) => <option key={k} value={k}>{NOTE[k]()}</option>)}
+          </select>
+          <input
+            value={note.text}
+            onChange={(e) => setNote({ ...note, text: e.target.value })}
+            placeholder={t("messages.collab_annotate_placeholder")}
+            aria-label={t("messages.collab_annotate_placeholder")}
+            className="min-w-0 flex-1 rounded-control bg-field px-3 py-1.5 text-tree-row text-ink outline-none placeholder:text-ink-3"
+          />
+          <Button tone="secondary" onClick={() => setNote(null)}>{t("messages.collab_cancel")}</Button>
+          <Button tone="primary" type="submit" busy={working === "note"} disabled={!note.text.trim()}>{t("messages.collab_annotate_save")}</Button>
+        </form>
       )}
       {m.kind === "relay_draft" && !m.returned_after_takeover && (
         relay === null ? (
