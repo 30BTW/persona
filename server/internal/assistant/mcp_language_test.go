@@ -20,7 +20,8 @@ func TestGoldenMCPDiscoveryLanguages(t *testing.T) {
 	needsHealthModule(t)                                     // the goldens list health_intake, the Health module's tool
 	ft := newFleetTest(t, personalModuleID, taskWorkspaceID) // the shared catalog captures discovery with the optional task modules off
 	ft.f.hello.Assistant.MachineID = "mac"
-	ctx := i18n.With(context.Background(), i18n.En) // request locale must not replace the owner's
+	setSettings(t, ft.s, func(v *Settings) { v.ToolFolding = ptr(false) }) // legacy catalog golden fixture (#23568)
+	ctx := i18n.With(context.Background(), i18n.En)                        // request locale must not replace the owner's
 	var originalNames []string
 	for _, lang := range []string{"zh-Hans", "en", "ja", "zh-Hans"} {
 		ft.f.mu.Lock()

@@ -510,7 +510,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 				return nil, true, err
 			}
 		}
-		if err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name()); err != nil {
+		if err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name(), p.Assistant()); err != nil {
 			return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true), true, nil
 		}
 		ctx = s.mcpWaitContext(ctx, machine, p.CallIDString(), p.WaitUpdates())

@@ -49,6 +49,7 @@ func launcherImportToolService(t *testing.T, aliases []models.ZshrcAlias, discov
 		return aliases, discoverErr
 	}
 	t.Cleanup(func() { models.ZshrcAliases = old })
+	setSettings(t, s, func(v *Settings) { off := false; v.ToolFolding = &off }) // legacy S2 import-flow fixture (#23568)
 	return s
 }
 
@@ -339,6 +340,7 @@ func TestLauncherImportToolCommitHideOriginals(t *testing.T) {
 	s, _ := hideTestHub(t, []models.ZshrcAlias{hideAlias}, map[string][]proto.Launcher{
 		"m1": {{Name: "acc", BaseURL: "https://a.example.com", Model: "a1"}},
 	})
+	setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) }) // legacy S2 commit/approval fixture (#23568)
 	result := runManagedProfileTool(t, s, "launcher_import", map[string]any{
 		"action": "commit", "machine": "m1", "names": []string{"acc"}, "hide_originals": true,
 	}, true, nil, nil)

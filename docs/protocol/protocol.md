@@ -3222,22 +3222,33 @@ the extension manager's hello omits the policy document.
 ## MCP tool folding
 
 The unified cross-runtime MCP tool folding design is tracked in
-[nwverse/persona#23568](https://github.com/nwverse/persona/issues/23568) and implemented in stages. Stage ST1 adds
-the pure decision library `server/internal/toolfold` and the manager-side decision and settings; the `personad mcp`
-`tools/list` and `tools/call` output is unchanged in ST1 (the protocol meta-tools arrive in ST2).
+[nwverse/persona#23568](https://github.com/nwverse/persona/issues/23568) and shipped in stages ST1–ST4. ST1 adds the
+pure decision library `server/internal/toolfold` and the manager-side decision and settings; ST2 makes `personad mcp`
+advertise the stable scene core plus the `persona_tools_search` / `persona_tool_call` meta-tools (with
+`work_tools_search` / `persona_call` accepted as input aliases); ST3 unifies the single namespace registration and
+the approval/display equivalence for folded calls; ST4 adds the S2 high-sensitivity class, the manifest field
+`contributes.mcp_tools[].sensitivity` and the scene baseline exclusion, and flips `assistant.tool_folding` to on by
+default.
 
-The `mcp.tools` reply (`assistantwire.MCPToolsReply`) gains an optional `folding` boolean (`json:"folding,omitempty"`).
+The `mcp.tools` reply (`assistantwire.MCPToolsReply`) carries an optional `folding` boolean (`json:"folding,omitempty"`).
 Full catalog replies may also carry `tool_language`, the owner locale used to localize the definitions. The node forwards
 it to `personad mcp` so the watcher can distinguish a language change from incidental changes to tool descriptions.
 With an older peer that omits it, the watcher still compares descriptions when deciding whether to announce an update.
-It is absent (false) when `assistant.tool_folding` is off (the default), when `assistant.load_all_tools` is on, when
-the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the ST1 scene
+It is absent (false) when `assistant.tool_folding` is explicitly off (the byte-identical rollback to the legacy
+marks and full advertisement; an unset stored value reads as on since ST4), when `assistant.load_all_tools` is on,
+when the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the scene
 policy engages, the manager marks the scene core set direct and every other permitted tool `defer_loading` (coding
-Agents are marked too, unlike the legacy path) and sets `folding: true`. Older nodes and the ST1 MCP server ignore
+Agents are marked too, unlike the legacy path) and sets `folding: true`. Older nodes and older MCP servers ignore
 the unknown field; the legacy `defer_loading` marks on Agent replies are likewise ignored by older MCP servers that
 only read the flag for assistant callers. The switch and the orthogonal `assistant.tool_folding_sensitive`
 (`exclude` default / `fold`) are saved through `persona_settings` and wake the tool watch via the same
-`mcpChanges.Notify()` path as `assistant.load_all_tools`; S2 exclusion itself is wired in ST4.
+`mcpChanges.Notify()` path as `assistant.load_all_tools`. In ST4 the S2 baseline is wired at the shared list
+chokepoint and the call gate: with `exclude`, S2 tools are removed from `tools/list`, the fold search snapshot and
+the call chain by default in Ordinary/Space/Agent/AgentLeader/Aside unless the effective `assistant.tool_visibility`
+allowlist explicitly grants the name (the granted tool still never enters a fixed core); Main/Leader keep S2 folded
+and discoverable; `fold` makes S2 fold-only everywhere. The built-in S2 table is an exact reviewed name set in
+`server/internal/toolfold/sensitivity.go` (no name heuristics); extensions declare the class through
+`contributes.mcp_tools[].sensitivity` (`normal` default / `outward` / `high`, validated at install).
 
 ## External source bindings
 

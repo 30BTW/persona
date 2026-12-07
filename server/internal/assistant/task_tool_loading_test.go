@@ -23,6 +23,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main = "main0001"
 		v.Leaders = []string{"lead0001"}
+		v.ToolFolding = ptr(false) // exact legacy eager/deferred sets are asserted below
 	})
 	discover := func(ctx context.Context, session, revision string) ([]proto.Tool, string) {
 		t.Helper()

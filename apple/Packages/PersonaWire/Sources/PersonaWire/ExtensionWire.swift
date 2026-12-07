@@ -3701,6 +3701,21 @@ public nonisolated enum ExtensionMCPToolAccess {
     public static let all = ["read", "write"]
 }
 
+/// The tool's exposure class for the protocol-layer MCP folding policy (#23568). When the field is omitted the class
+/// is normal (the code default). normal is an ordinary tool. outward is a tool that sends or writes outside Persona
+/// (mail_send, message_send…); it may stay in a fixed core set. high is an S2 tool: privileged execution, credential
+/// stores, network/host operations, desktop or device control, or endpoint probing. High tools never enter a fixed
+/// core set and are excluded from tools/list, search and call by default in ordinary, Space and coding-Agent
+/// conversations unless the owner explicitly allowlists the name in MCP tool visibility; in the main conversation
+/// they stay folded and discoverable. Declare high for credential-manager, network-operations, remote-control and
+/// endpoint-probing tools; the hub keeps an exact built-in S2 table and never guesses from names.
+public nonisolated enum ExtensionMCPToolSensitivity {
+    public static let normal = "normal"
+    public static let outward = "outward"
+    public static let high = "high"
+    public static let all = ["normal", "outward", "high"]
+}
+
 /// The tool's parameters as a JSON Schema object (type object), at most 16 KB, with no enum the stricter model APIs
 /// refuse. Opaque JSON: A JSON Schema shown to the model; the hub checks its shape at install and never reads its
 /// values.
@@ -3715,15 +3730,17 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
     public var description: String
     public var inputSchema: ExtensionMCPToolInputSchema
     public var access: String
+    public var sensitivity: String?
     /// The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace
     /// or one under extension dev. Without it only the assistant's conversations get it.
     public var agents: Bool?
 
-    public init(id: ExtensionMCPToolName = ExtensionMCPToolName(""), description: String = "", inputSchema: ExtensionMCPToolInputSchema = .null, access: String = "", agents: Bool? = nil) {
+    public init(id: ExtensionMCPToolName = ExtensionMCPToolName(""), description: String = "", inputSchema: ExtensionMCPToolInputSchema = .null, access: String = "", sensitivity: String? = nil, agents: Bool? = nil) {
         self.id = id
         self.description = description
         self.inputSchema = inputSchema
         self.access = access
+        self.sensitivity = sensitivity
         self.agents = agents
     }
 
@@ -3732,6 +3749,7 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
         case description
         case inputSchema = "input_schema"
         case access
+        case sensitivity
         case agents
     }
 
@@ -3741,6 +3759,7 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
         self.description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? ""
         self.inputSchema = (try? c.decodeIfPresent(ExtensionMCPToolInputSchema.self, forKey: .inputSchema)) ?? .null
         self.access = (try? c.decodeIfPresent(String.self, forKey: .access)) ?? ""
+        self.sensitivity = try? c.decodeIfPresent(String.self, forKey: .sensitivity)
         self.agents = try? c.decodeIfPresent(Bool.self, forKey: .agents)
     }
 }

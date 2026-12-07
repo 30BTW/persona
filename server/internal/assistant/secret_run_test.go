@@ -20,13 +20,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// secret_run (secret_run.go) and the hardening of cards with secret fields that came with it (#1137). The password
-// is a made-up value; every test checks it never shows up where it must not.
+// secret_run (secret_run.go) and the hardening of cards with secret fields that came with it (#1137). The password is a made-up value; every test checks it never shows up where it must not.
 
 const testPassword = "hunter2-SECRET-xyz"
 
-// secretRig is a manager with the fleet on, the assistant's computer "server" and the target "mac" (named "Mac
-// mini"), a node there that answers secret.run, and everything the manager writes, logs or tells kept for a look.
+// secretRig is a manager with the fleet on, the assistant's computer "server" and the target "mac" (named "Mac mini"), a node there that answers secret.run, and everything the manager writes, logs or tells kept for a look.
 type secretRig struct {
 	t   *testing.T
 	s   *Service
@@ -65,6 +63,7 @@ func newSecretRig(t *testing.T, st Store) *secretRig {
 		st = r.mem
 	}
 	r.s = withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return st }, Logf: r.logf, Devices: d}))
+	setSettings(t, r.s, func(v *Settings) { off := false; v.ToolFolding = &off }) // legacy secret_run flow fixture (#23568)
 	r.s.fleetEnded = func(ix proto.Interaction, res *proto.Resolution) {
 		b, _ := json.Marshal(map[string]any{"ix": ix, "resolution": res})
 		r.mu.Lock()
@@ -434,6 +433,7 @@ func TestSecretRunDismissAfterTheDeadlineIsExpired(t *testing.T) {
 	f.devices = []Device{{ID: "server", Name: "Server", Online: true}, {ID: "mac", Name: "Mac mini", Online: true}}
 	f.answerNode(proto.MethodSecretRun, func(string, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil })
 	s := newTestService(t, f) // no fleet: the card waits for an answer through Action only
+	setSettings(t, s, func(v *Settings) { off := false; v.ToolFolding = &off })
 	done := make(chan proto.ToolResult, 1)
 	go func() {
 		done <- s.Tool(context.Background(), ToolCall{Name: "secret_run", MachineID: "server", SessionID: "s1", Arguments: json.RawMessage(secretArgs)})

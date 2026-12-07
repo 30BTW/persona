@@ -23,8 +23,9 @@ type ToolFoldingHost interface {
 	SaveToolFoldingSensitive(ctx context.Context, mode string) error
 }
 
-// SetToolFolding builds the change for assistant.tool_folding (boolean, default off). On a no-op it returns a
-// non-empty summary and nil card/apply.
+// SetToolFolding builds the change for assistant.tool_folding (boolean). Since ST4 the product default is on
+// (an unset value reads as on via toolfold.ToolFoldingEnabled); explicit false is the byte-identical rollback.
+// On a no-op it returns a non-empty summary and nil card/apply.
 func SetToolFolding(ctx context.Context, raw json.RawMessage, h ToolFoldingHost) (summary string, cardText func(l i18n.Lang) string, apply func(ctx context.Context) (string, error), err error) {
 	var on bool
 	if err = json.Unmarshal(raw, &on); err != nil {
