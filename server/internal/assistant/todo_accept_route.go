@@ -108,6 +108,9 @@ func (s *Service) todoAcceptRoute() {
 		if errors.Is(err, errDecisionOption) {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
+		} else if errors.As(err, new(answerRecorded)) { // a blocked round takes only its recorded answer (#25534)
+			writeTypedNothing(w, http.StatusConflict, "answer_recorded", err)
+			return
 		}
 		if errors.Is(err, db.ErrTodoDeliveryChanged) || errors.Is(err, db.ErrTodoRepositoryRevision) {
 			s.logf("task %s: acceptance delivery guard: %v", r.PathValue("id"), err)

@@ -75,7 +75,10 @@ final `todo_send_state` the hub sends for that op id and the state it records th
   `recorded: true`: the answer stays recorded and answering the same round again sends it. That round stays among the
   owner's asks (`todo.ask` and the view's `asks`, `delivery: "blocked"` with the recorded answer as `chosen`, counted
   in Needs you) until it is answered again or the owner lets it go (#25490); no reminder, board, briefing or deadline
-  default takes it up again, and nothing resends it unasked. A `200` that says
+  default takes it up again, and nothing resends it unasked. It takes only its recorded answer, sent again: any other
+  option, words or response is 409 `answer_recorded` (`delivered: "none"`), whose message names the recorded answer;
+  Don't handle (`outcome: "decline"`) hands that answer to the supervisor to pass on, a `200` that says
+  `delivered: "none"`, and the round leaves the asks (#25534). A `200` that says
   `delivered: "none"` (recorded and handed to the supervisor) stays delivered: the owner's answer has gone where it
   goes.
 - **Settled later, once, by the same rules.** When a pending answer's delivery settles, the manager tells the hub

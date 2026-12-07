@@ -800,7 +800,22 @@ func (s *Service) routeDecisionAnswer(ctx context.Context, conversation, id, ask
 	if !ok || t.Origin != conversation {
 		return FeedItem{}, out, i18n.Err("assistant-tasks.route_no_task")
 	}
-	item, result, err := s.answerDecisionTextLocked(withOwnerDecisionAnswer(ctx), st, t, asked, text, false)
+	var item FeedItem
+	var result acceptResult
+	b, err := s.blockedDecisionAnswer(ctx, id, asked)
+	switch {
+	case err != nil:
+		return FeedItem{}, out, err
+	case b != nil: // a blocked round takes only its recorded answer, sent again (#25534)
+		result, _, err = s.replayDecisionAnswer(ctx, id, asked, decisionText(text))
+		if a, _ := s.storedDecisionAnswer(ctx, id, asked); err == nil && a != nil && a.Answer.FeedItemID != "" {
+			if it, _ := s.feedItem(ctx, a.Answer.FeedItemID); it != nil {
+				item = *it
+			}
+		}
+	default:
+		item, result, err = s.answerDecisionTextLocked(withOwnerDecisionAnswer(ctx), st, t, asked, text, false)
+	}
 	if err == nil {
 		err = result.answered(&out, ownAsk{todo: id, round: asked})
 	}

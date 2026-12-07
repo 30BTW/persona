@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -487,7 +488,7 @@ type Service struct {
 	directions         directionBook                // directions.go: the leaders' records and what the extensions were told of them
 
 	lreports                 leaderReportBook  // leader_reports.go: what the leaders' tasks were reported as
-	outbound                 outboundOnce      // outbound_once.go: one card per hand-off the owner is asked about, none again once allowed
+	outbound                 outboundonce.Once // one card per hand-off the owner is asked about, none again once allowed
 	dtree                    directionTreeBook // direction_tree.go: the direction tree the apps were last told of
 	tview                    todoViewBook      // todo_view_push.go: what the apps were told each to-do is filed under
 	trevision                todoRevisionBook  // todo_revision.go: the pushed read's cheap validator

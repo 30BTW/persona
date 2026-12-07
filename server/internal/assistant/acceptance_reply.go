@@ -328,14 +328,18 @@ func acceptSucceeded() acceptResult { return acceptResult{taken: true} }
 // decisionNotDelivered finishes a recorded decision whose Agent could not take it. The supervisor gets one handoff per
 // ask round; the hub does not resend it. The caller owns the decision row and the ask's answered marker.
 func (s *Service) decisionNotDelivered(ctx context.Context, id string, askedAt time.Time, choice string, cause error) (acceptResult, error) {
-	l := s.botLang(ctx)
 	if err := s.userDecided(ctx, id, askedAt); err != nil {
 		return acceptResult{}, err
 	}
-	s.signal(superviseSignal{Todo: id, Kind: sigIdle, Key: "undelivered|" + askedAt.UTC().Format(time.RFC3339Nano), Handoff: true,
-		Detail: i18n.T(l, "assistant-reports.decision_not_delivered", i18n.Args{"decision": clip(oneLine(choice), 200),
-			"error": decisionNotDeliveredReason(cause, l)})})
+	s.handUndeliveredDecision(ctx, id, askedAt, choice, decisionNotDeliveredReason(cause, s.botLang(ctx)))
 	return acceptResult{taken: true, undelivered: cause}, nil
+}
+
+// handUndeliveredDecision tells task id's supervisor to pass on the owner's decision choice on round askedAt, which
+// did not reach the Agent (reason: why).
+func (s *Service) handUndeliveredDecision(ctx context.Context, id string, askedAt time.Time, choice, reason string) {
+	s.signal(superviseSignal{Todo: id, Kind: sigIdle, Key: "undelivered|" + askedAt.UTC().Format(time.RFC3339Nano), Handoff: true,
+		Detail: i18n.T(s.botLang(ctx), "assistant-reports.decision_not_delivered", i18n.Args{"decision": clip(oneLine(choice), 200), "error": reason})})
 }
 
 // acceptTry marks task id verified; result.taken is false when already handled, never asked, or asked before the latest

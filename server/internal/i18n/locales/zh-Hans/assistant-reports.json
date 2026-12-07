@@ -242,5 +242,6 @@
   "batch_all_clear": "当前没有更多待拍板事项。",
   "accept_delivery_changed": "交付记录在评审后发生了变化，请让主管复核最新交付后再通过。",
   "accept_round_changed": "验收轮次已变化，请刷新待办后使用最新的通过按钮。",
+  "answer_recorded": "已经记下了你的回答「{answer}」，只能重新发送它。",
   "accept_store_unavailable": "暂时无法保存验收结果，请稍后重试；若持续失败，请将此待办提供给服务管理员排查。"
 }

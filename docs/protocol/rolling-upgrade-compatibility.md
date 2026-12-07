@@ -591,7 +591,7 @@ Since #25490 the refused round also stays among the owner's asks, its ask (`todo
 
 | Pair | What happens |
 | --- | --- |
-| New manager, older client | The round shows as an ordinary open ask: the same answer sends the recorded one again; another option is refused 400, as a label that is none of the round's would be. |
+| New manager, older client | The round shows as an ordinary open ask: the same answer sends the recorded one again; any other answer is refused 409 `answer_recorded`, whose message names the recorded answer (#25534), and Don't handle hands that answer to the supervisor. |
 | New client, older manager | No refused round is listed: once refused it leaves the asks, as before. |
 
 ### An activity's summary and the Agent's own words (`activity_summary`, `activity_original`, #24549)

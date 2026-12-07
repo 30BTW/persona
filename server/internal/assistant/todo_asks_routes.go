@@ -218,6 +218,22 @@ func (s *Service) answerDecision(ctx context.Context, ask ownAsk, in assistantwi
 			return result.answered(out, ask)
 		}
 	}
+	switch b, err := s.blockedDecisionAnswer(ctx, ask.todo, ask.round); {
+	case err != nil:
+		return err
+	case b == nil:
+	case in.Outcome == answerLater:
+		out.Outcome = assistantwire.TodoAskOutcomeLater
+		return nil
+	case in.Outcome == answerDecline: // Don't handle: its supervisor passes the recorded answer on (#25534)
+		result, err := s.handBlockedAnswer(ctx, ask.todo, ask.round)
+		if err == nil {
+			err = result.answered(out, ask)
+		}
+		return err
+	default: // a blocked round takes only its recorded answer, sent again (#25534)
+		return errAnswerRecorded(b)
+	}
 	a, err := s.openOwnAsk(ctx, ask.todo, ask.round)
 	if err != nil {
 		return err
@@ -391,6 +407,8 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 		writeTypedNothing(w, http.StatusBadGateway, "accept_not_taken", err)
 	case errors.Is(err, errNotDeclinable):
 		writeTypedNothing(w, http.StatusConflict, "not_declinable", err)
+	case errors.As(err, new(answerRecorded)):
+		writeTypedNothing(w, http.StatusConflict, "answer_recorded", err)
 	case errors.Is(err, errDecisionOption), errors.Is(err, errAnswerNeeded), errors.Is(err, errAnswerNotForThis):
 		writeTypedNothing(w, http.StatusBadRequest, "", err)
 	case errors.Is(err, errAcceptStore):

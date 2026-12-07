@@ -4,7 +4,11 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +59,60 @@ func TestBlockedRoundStaysOpenUntilAnsweredAgain(t *testing.T) {
 	}
 	if got := askOf(s, todo.ID).Answer; got == nil || got.Delivery == decisionAnswerBlocked || listedAsk(t, s, todo.ID) != nil {
 		t.Fatalf("still open after the resend: %+v", got)
+	}
+	s.waitWorkEvents()
+}
+
+// A blocked round takes only its recorded answer, sent again; any other answer, on any route, is 409 answer_recorded,
+// which names it. Don't handle hands that answer to the supervisor (200, delivered none) and closes the round
+// (#25534). Nothing is typed meanwhile.
+func TestBlockedRoundTakesOnlyItsAnswerOrGoesToTheSupervisor(t *testing.T) {
+	s, f, todo, _, a := recordedDecisionFixture(t)
+	failSends(f, &rpc.Error{Code: "dialog_open", Message: "a dialog is open"})
+	round := a.AskedAt.Format(timeKeyLayout)
+	if err := s.answerDecision(context.Background(), ownAsk{todo: todo.ID, kind: assistantwire.OwnerAskKindDecision, round: round},
+		assistantwire.TodoAskAnswer{Option: "Ryokan Hanami"}, &assistantwire.TodoAskAnswered{}); !errors.As(err, new(recordedRefusal)) {
+		t.Fatalf("answer: %v, want a recorded refusal", err)
+	}
+	ask, asked := askDecisionPrefix+round, `"asked_at":"`+round+`"`
+	for _, w := range []struct{ path, body, code string }{
+		{"/api/v1/todos/" + todo.ID + "/asks/" + url.PathEscape(ask) + "/answer", `{"option":"Kaede"}`, "answer_recorded"},
+		{"/api/v1/todos/" + todo.ID + "/asks/" + url.PathEscape(ask) + "/answer", `{"response":"decide_yourself"}`, "answer_recorded"},
+		{"/api/v1/todos/" + todo.ID + "/accept", `{"option":"Kaede",` + asked + `}`, "answer_recorded"},
+		{"/api/v1/assistant/conversations/conv1/route", `{"todo_id":"` + todo.ID + `","text":"Kaede",` + asked + `}`, "answer_recorded"},
+		{"/api/v1/assistant/conversations/conv1/route", `{"todo_id":"` + todo.ID + `","text":"Ryokan Hanami",` + asked + `}`, "dialog_open"},
+	} {
+		status, body := serveJSON(t, s, "POST", w.path, "en", w.body)
+		if msg, _ := body["error"].(string); status != http.StatusConflict || body["code"] != w.code ||
+			w.code == "answer_recorded" && !strings.Contains(msg, "Ryokan Hanami") {
+			t.Fatalf("%s %s: %d %v, want 409 %s", w.path, w.body, status, body, w.code)
+		}
+	}
+	sends := len(sentToAgent(f))
+	answer := func(body string) map[string]any {
+		rec := answerTodoAsk(s, todo.ID, ask, body)
+		var out map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+		return out
+	}
+	if out := answer(`{"outcome":"later"}`); out["outcome"] != "later" || askOf(s, todo.ID).Answer.Delivery != decisionAnswerBlocked {
+		t.Fatalf("later: %v", out)
+	}
+	if out := answer(`{"outcome":"decline"}`); out["delivered"] != "none" || askOf(s, todo.ID).Answer.Delivery != decisionAnswerNone ||
+		listedAsk(t, s, todo.ID) != nil {
+		t.Fatalf("Don't handle: %v, receipt %+v", out, askOf(s, todo.ID).Answer)
+	}
+	key := "undelivered|" + a.AskedAt.UTC().Format(time.RFC3339Nano)
+	s.supervise.dedupMu.Lock()
+	s.supervise.mu.Lock()
+	g, pending := s.supervise.pending[todo.ID+"|"+sigIdle]
+	told := s.supervise.sent[todo.ID+"|"+sigIdle] == key
+	s.supervise.mu.Unlock()
+	s.supervise.dedupMu.Unlock()
+	if (!pending || g.Key != key || !strings.Contains(g.Detail, "Ryokan Hanami")) && !told || len(sentToAgent(f)) != sends {
+		t.Fatalf("supervisor not handed it: %+v (told %v), %d sends", g, told, len(sentToAgent(f))-sends)
 	}
 	s.waitWorkEvents()
 }

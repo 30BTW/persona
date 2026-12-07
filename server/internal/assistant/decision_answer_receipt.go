@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,6 +50,45 @@ type decisionAnswerReceipt struct {
 // answerBlocked: a's recorded answer was refused by the Agent's computer before anything was typed (#25490).
 func answerBlocked(a *acceptAsk) bool {
 	return a.Answer != nil && a.Answer.Delivery == decisionAnswerBlocked
+}
+
+// answerRecorded refuses any other answer to a blocked round (#25534): only its recorded answer can be sent again.
+type answerRecorded struct{ error }
+
+func (e answerRecorded) Unwrap() error { return e.error }
+
+func errAnswerRecorded(a *acceptAsk) error {
+	return answerRecorded{i18n.Err("assistant-reports.answer_recorded", i18n.Args{"answer": clip(oneLine(a.Answer.Choice), 80)})}
+}
+
+// blockedDecisionAnswer is round asked of task id when its recorded answer is blocked, else nil.
+func (s *Service) blockedDecisionAnswer(ctx context.Context, id, asked string) (*acceptAsk, error) {
+	a, err := s.storedDecisionAnswer(ctx, id, asked)
+	if err != nil || a == nil || !answerBlocked(a) {
+		return nil, err
+	}
+	return a, nil
+}
+
+// handBlockedAnswer is Don't handle on a blocked round (#25534): the supervisor passes its recorded answer on, as one
+// no Agent could take (delivered none), and the round leaves the owner's asks. errAskStale once it is not blocked.
+func (s *Service) handBlockedAnswer(ctx context.Context, id, asked string) (acceptResult, error) {
+	at, err := time.Parse(timeKeyLayout, asked)
+	if err != nil || !s.beginDecisionAnswerSend(decisionAnswerSendKey(id, at)) {
+		return acceptResult{}, errAskStale // a resend of it is on its way
+	}
+	defer s.endDecisionAnswerSend(decisionAnswerSendKey(id, at))
+	a, err := s.blockedDecisionAnswer(ctx, id, asked)
+	if err != nil || a == nil {
+		return acceptResult{}, cmp.Or(err, errAskStale)
+	}
+	receipt := *a.Answer
+	receipt.Delivery = decisionAnswerNone
+	if err := s.updateDecisionAnswerDelivery(ctx, id, a.AskedAt, receipt); err != nil {
+		return acceptResult{}, err
+	}
+	s.handUndeliveredDecision(ctx, id, a.AskedAt, receipt.Choice, receipt.LastError)
+	return acceptResult{taken: true, undelivered: errors.New(receipt.LastError)}, nil
 }
 
 func decisionReceiptKey(askedAt time.Time) string {
@@ -102,7 +142,9 @@ func (s *Service) replayDecisionAnswer(ctx context.Context, id, asked, choice st
 	if choice == "" {
 		choice = a.Recommend // the one-click accept omits option and means this round's recommendation
 	}
-	if a.Answer.Choice != choice {
+	if a.Answer.Choice != choice && answerBlocked(a) {
+		return acceptResult{}, true, errAnswerRecorded(a)
+	} else if a.Answer.Choice != choice {
 		return acceptResult{}, true, errDecisionOption
 	}
 	if a.Answer.Delivery == decisionAnswerPending || a.Answer.Delivery == decisionAnswerBlocked {

@@ -617,6 +617,7 @@ func TestTodoAskAnswerErrorCodes(t *testing.T) {
 		{fmt.Errorf("%w: %w", errAcceptStore, context.DeadlineExceeded), http.StatusServiceUnavailable, "", "none"},
 		{errAskStale, http.StatusConflict, "ask_stale", "none"},
 		{errNotDeclinable, http.StatusConflict, "not_declinable", "none"},
+		{errAnswerRecorded(&acceptAsk{Answer: &decisionAnswerReceipt{Choice: "Kaede"}}), http.StatusConflict, "answer_recorded", "none"},
 		{errAnswerNeeded, http.StatusBadRequest, "", "none"},
 		{db.ErrTodoNotFound, http.StatusNotFound, "todo_not_found", "none"},
 		{errors.New("the link dropped"), http.StatusBadGateway, "accept_not_taken", "none"},

@@ -181,6 +181,7 @@ go server/internal/assistant/modeleval core
 go server/internal/assistant/models core
 go server/internal/assistant/navprefs core
 go server/internal/assistant/nodeupdate core
+go server/internal/assistant/outboundonce core
 go server/internal/assistant/overviewdigest core
 go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
@@ -202,6 +203,7 @@ go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
+go server/internal/assistant/reqbody core
 go server/internal/assistant/requestrole core
 go server/internal/assistant/routinecheck core
 go server/internal/assistant/runtimebusy core

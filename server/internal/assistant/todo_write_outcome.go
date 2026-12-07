@@ -113,6 +113,9 @@ func writeRouteError(w http.ResponseWriter, err error, keys map[string]string) {
 	} else if delivered := writeDelivered(err); delivered != "none" {
 		writeInDoubt(w, http.StatusConflict, err, delivered, keys)
 		return
+	} else if errors.As(err, new(answerRecorded)) { // a blocked round takes only its recorded answer (#25534)
+		writeTypedNothing(w, http.StatusConflict, "answer_recorded", err)
+		return
 	}
 	writeTypedNothing(w, http.StatusConflict, "", err)
 }

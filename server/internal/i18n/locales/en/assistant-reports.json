@@ -242,5 +242,6 @@
   "batch_all_clear": "All pending decisions are clear.",
   "accept_delivery_changed": "The delivery record changed after review. Ask the supervisor to review the latest delivery, then try Pass again.",
   "accept_round_changed": "This verification round changed. Refresh the task and use its latest Pass button.",
+  "answer_recorded": "Your answer “{answer}” is already recorded; only it can be sent again.",
   "accept_store_unavailable": "Your approval could not be saved. Please try again shortly; if it keeps failing, share the task with the hub administrator."
 }
