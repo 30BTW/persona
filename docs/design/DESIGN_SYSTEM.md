@@ -825,9 +825,10 @@ on-demand model panel, not the everyday Assistant home (#6887).
   machine confirms the file. If different linked files in the same message share a filename, include only the trailing
   parent folders needed to distinguish them. Keep the complete reference in the hover title and accessible name, and
   keep the existing Files destination and link actions. Leave unverified text, command option values, code blocks and
-  authored links as written. While the reply streams in separate blocks, keep full references until the complete reply
-  can distinguish them. Use the existing link color and let the text wrap in prose and table cells; do not make it an
-  atomic pill.
+  authored labels as written. While the reply streams in separate blocks, keep full references until the complete reply
+  can distinguish them. Prefix a local link with a text-sized, decorative 24-unit file-type or folder glyph (#25265).
+  Keep it with the first letter and let the link wrap as inline text in prose, tables and user bubbles. Use the link
+  color with a stronger ink mix on tinted bubbles, and reveal the underline on hover or keyboard focus.
 - Web Markdown tables in replies: a column is as narrow as its words. Headers never wrap and have no minimum width; a
   cell whose words fit one line in about 5.5em stays on one line with no minimum; only longer cells keep 7em, so a
   squeezed table never stacks a sentence a word per line. The copy button (hover or keyboard focus; always on a screen
