@@ -281,7 +281,7 @@ func (w *agyTaskWords) over(ctx context.Context, p agyInputPane, task string, in
 	}
 	if w.tasks == nil {
 		w.tasks = &agyBackgroundTasks{}
-		if meta, ok := w.n.agyTranscriptMetaIn(w.root, w.conversation, w.now.UTC()); ok {
+		if meta, ok := w.n.agyTranscriptMetaIn(w.root, w.conversation, w.now.UTC(), agyTranscriptPath); ok {
 			w.tasks = &meta.background
 		}
 	}
