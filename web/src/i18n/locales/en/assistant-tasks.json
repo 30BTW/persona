@@ -262,8 +262,6 @@
   "overview_active_step": "Working on {title}",
   "overview_waiting_after": "Waiting for \"{title}\"",
   "overview_waiting_after_more": "Waiting for \"{title}\" +{count}",
-  "overview_open_agent": "Agent",
-  "overview_open_agent_label": "Open Agent for \"{title}\"",
   "overview_open_task_label": "Open task \"{title}\"",
   "overview_queued_group": "Queued · {count}",
   "overview_plan_status_done": "Done",

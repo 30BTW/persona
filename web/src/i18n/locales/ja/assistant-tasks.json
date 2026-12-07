@@ -245,8 +245,6 @@
   "overview_active_step": "進行中：{title}",
   "overview_waiting_after": "前提タスク待ち：{title}",
   "overview_waiting_after_more": "前提タスク待ち：{title} ほか {count} 件",
-  "overview_open_agent": "エージェント",
-  "overview_open_agent_label": "「{title}」のエージェント詳細を開く",
   "overview_open_task_label": "「{title}」のタスク詳細を開く",
   "overview_queued_group": "キュー待ち · {count} 件",
   "overview_plan_status_done": "完了",

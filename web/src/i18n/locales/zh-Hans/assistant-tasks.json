@@ -245,8 +245,6 @@
   "overview_active_step": "正在推进：{title}",
   "overview_waiting_after": "等待前置：{title}",
   "overview_waiting_after_more": "等待前置：{title} 等 {count} 项",
-  "overview_open_agent": "Agent 详情",
-  "overview_open_agent_label": "打开「{title}」对应的 Agent 详情",
   "overview_open_task_label": "打开「{title}」任务详情",
   "overview_queued_group": "排队中 · {count} 项",
   "overview_plan_status_done": "已完成",
