@@ -276,7 +276,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 func (s *Service) nodeRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
 	switch method {
 	case assistantwire.MethodOwnerLines: // its Agents' lines, for the owner's words (#25219)
-		out, err := s.ownerWords().NodeLines(ctx, machine, params)
+		out, err := s.ownerWords().NodeLines(ctx, machine, s.settings(ctx).MachineID, params)
 		return out, true, err
 	case assistantwire.NodeGoalWait:
 		var q assistantwire.GoalWaitQuery
