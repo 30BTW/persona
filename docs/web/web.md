@@ -438,7 +438,9 @@ gives Rolldown's `output.codeSplitting` three kinds of group, all worked out fro
 - `modules-standalone`, as `manualChunks` made it before.
 
 A group takes exactly its own modules (`includeDependenciesRecursively: false`), so an entry loads nothing more than
-before. `src/chunk-groups.test.ts` holds what goes where.
+before. `src/chunk-groups.test.ts` holds what goes where. The plan names its roots as module ids, with forward slashes
+on every platform (`vite.config.ts` `src()` goes through `normalizePath`), and a root the module graph does not hold
+stops the build: on Windows, backslash roots once matched nothing and put the idle pages on the first screen (#25293).
 
 **One large first-screen chunk, and the cache.** `app-first` is about 436 KB in brotli, nearly the whole first screen,
 and any change to one of its modules gives it a new name, so a returning visitor downloads it again. Under Vite 7 that

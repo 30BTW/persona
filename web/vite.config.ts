@@ -292,7 +292,8 @@ const katexFonts: Plugin = {
   },
 };
 
-const src = (path: string) => fileURLToPath(new URL(`./src/${path}`, import.meta.url));
+// A module id as the bundler writes it: fileURLToPath gives backslashes on Windows, module ids forward slashes (#25293).
+const src = (path: string) => normalizePath(fileURLToPath(new URL(`./src/${path}`, import.meta.url)));
 /** The files of the "modules-standalone" chunk (codeSplitting below); none in the core-only lane, which builds no module. */
 const STANDALONE_CHUNK: ReadonlySet<string> = new Set(CORE_ONLY ? [] : [
   src("modules/standalone.ts"), src("core/module-switch.ts"), src("core/module-flags.ts"),
