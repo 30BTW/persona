@@ -247,6 +247,7 @@ func (d *Devices) shareClaimInspect(w http.ResponseWriter, r *http.Request) erro
 			}
 			o.Incarnation = p.Frontier.Incarnation
 		}
+		assignShareMessageIDs(p.Messages)
 		id = rand.Text()
 		snap = shareSnapshot{
 			Machine:    machine,
@@ -472,7 +473,7 @@ func (d *Devices) shareClaimConfirm(w http.ResponseWriter, r *http.Request) erro
 	if p.Frontier.Incarnation != snap.Owner.Incarnation {
 		return shareFail("source_changed")
 	}
-	if shareValueHash(p) != shareValueHash(snap.Projection) {
+	if shareProjectionContentHash(p) != shareProjectionContentHash(snap.Projection) {
 		return shareFail("inspection_changed")
 	}
 	var o db.SessionShareOwnership

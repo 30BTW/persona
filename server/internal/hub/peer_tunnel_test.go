@@ -1316,13 +1316,21 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 		t.Fatalf("admin ownership-inspection: %d %s", code, inspRaw)
 	}
 	var insp struct {
-		VerificationID      string `json:"verification_id"`
-		VerificationVersion string `json:"verification_version"`
-		Complete            bool   `json:"complete"`
-		MessageCount        int    `json:"message_count"`
+		VerificationID      string                          `json:"verification_id"`
+		VerificationVersion string                          `json:"verification_version"`
+		Complete            bool                            `json:"complete"`
+		MessageCount        int                             `json:"message_count"`
+		Preview             []devicewire.PublicShareMessage `json:"preview"`
 	}
-	if err := json.Unmarshal(inspRaw, &insp); err != nil || !insp.Complete || insp.MessageCount != 1 {
+	if err := json.Unmarshal(inspRaw, &insp); err != nil || !insp.Complete || insp.MessageCount != 2 || len(insp.Preview) != 2 {
 		t.Fatalf("unexpected inspection: %v %s", err, inspRaw)
+	}
+	if insp.Preview[0].Role != devicewire.PublicShareRoleUser || insp.Preview[0].Text != "Direct question" ||
+		insp.Preview[1].Role != devicewire.PublicShareRoleAssistant || insp.Preview[1].Text != "Synthetic tunnel share reply" {
+		t.Fatalf("unexpected inspection preview order/content: %+v", insp.Preview)
+	}
+	if insp.Preview[0].ID == "" || insp.Preview[1].ID == "" || insp.Preview[0].ID == insp.Preview[1].ID {
+		t.Fatalf("expected distinct non-empty inspection preview message_ids, got %+v", insp.Preview)
 	}
 	claimBody := fmt.Sprintf(`{"verification_id":%q,"verification_version":%q,"owner_subject":%q,"expected_owner_revision":0,"confirmed":true,"reason":"Claim tunnel Mac session"}`,
 		insp.VerificationID, insp.VerificationVersion, sub.OwnerSubject)
@@ -1346,7 +1354,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 		SnapshotVersion string `json:"snapshot_version"`
 		TotalMessages   int    `json:"total_messages"`
 	}
-	if err := json.Unmarshal(catRaw, &cat); err != nil || !cat.CanShare || cat.TotalMessages != 1 {
+	if err := json.Unmarshal(catRaw, &cat); err != nil || !cat.CanShare || cat.TotalMessages != 2 {
 		t.Fatalf("unexpected share-catalog: %v %s", err, catRaw)
 	}
 
@@ -1358,9 +1366,10 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	}
 	var prev struct {
 		PreviewID                    string `json:"preview_id"`
+		SelectedCount                int    `json:"selected_count"`
 		RequiresInsecureTransportAck bool   `json:"requires_insecure_transport_ack"`
 	}
-	if err := json.Unmarshal(prevRaw, &prev); err != nil || prev.PreviewID == "" {
+	if err := json.Unmarshal(prevRaw, &prev); err != nil || prev.PreviewID == "" || prev.SelectedCount != 2 {
 		t.Fatalf("decode share-preview: %v %s", err, prevRaw)
 	}
 
@@ -1404,7 +1413,8 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	if code, b := fetchPublic("/share/" + shareToken); code != http.StatusOK || !strings.Contains(string(b), "share-viewer") {
 		t.Fatalf("public share page: %d %s", code, b)
 	}
-	if code, b := fetchPublic("/api/public/agent-shares/" + shareToken); code != http.StatusOK || !strings.Contains(string(b), "Synthetic tunnel share reply") {
+	if code, b := fetchPublic("/api/public/agent-shares/" + shareToken); code != http.StatusOK ||
+		!strings.Contains(string(b), "Direct question") || !strings.Contains(string(b), "Synthetic tunnel share reply") {
 		t.Fatalf("public share API: %d %s", code, b)
 	}
 

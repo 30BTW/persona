@@ -1218,3 +1218,182 @@ func TestShareOpenAtAndBidirectionalPaginationHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestShareInspectPreviewUniqueMessageIDsAndAttribute(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dsn := os.Getenv(dbtest.Env)
+	if dsn == "" {
+		t.Skip("test database is required")
+	}
+	store, err := db.Open(ctx, dsn, db.AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	suffix := rand.Text()
+	issuer := "issuer-insp-" + suffix
+	machine := "m-insp-" + suffix
+	adminSID := "sess-admin-" + suffix
+	claimSID := "sess-claim-" + suffix
+	gen := "gen-insp-" + suffix
+	subject := "10000000-0000-4000-8000-000000000401"
+	a := devicewire.ShareAuthority{Issuer: issuer, Machine: machine, Generation: gen}
+	admin := devicewire.Caller{Kind: devicewire.CallerKindAdmin, Issuer: issuer, OwnerSubject: subject, CredentialID: "admin-insp-" + devicewire.CredentialID(suffix), AdmissionID: "adm-insp-" + devicewire.AdmissionID(suffix)}
+	ownerCaller := devicewire.Caller{Kind: devicewire.CallerKindDevice, Issuer: issuer, OwnerSubject: subject, CredentialID: "dev-insp-" + devicewire.CredentialID(suffix), BindingRevision: 1, AdmissionID: "adm-dev-" + devicewire.AdmissionID(suffix), SingleOwnerSelfClaim: true}
+
+	var mu sync.Mutex
+	transcriptData := []byte(`{"type":"user","uuid":"u1","timestamp":"2026-02-01T00:00:00Z","message":{"role":"user","content":"First question"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-02-01T00:00:01Z","message":{"role":"assistant","content":"First answer"}}
+{"type":"system","subtype":"turn_duration","uuid":"a1-end","parentUuid":"a1","timestamp":"2026-02-01T00:00:02Z"}
+{"type":"user","uuid":"u2","parentUuid":"a1-end","timestamp":"2026-02-01T00:00:03Z","message":{"role":"user","content":"Follow-up question"}}
+{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-02-01T00:00:04Z","message":{"role":"assistant","content":"Follow-up answer"}}
+{"type":"system","subtype":"turn_duration","uuid":"a2-end","parentUuid":"a2","timestamp":"2026-02-01T00:00:05Z"}
+`)
+	nodeIncarnation := "inc-insp-" + suffix
+
+	mgrConn, nodeConn := net.Pipe()
+	node := rpc.New("node-insp", nodeConn)
+	manager := rpc.New("mgr-insp", mgrConn)
+	node.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		var req devicewire.ShareProjectionRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		captured := append([]byte(nil), transcriptData...)
+		inc := nodeIncarnation
+		mu.Unlock()
+		return transcript.ProjectShareBytes(ctx, captured, "src-"+string(req.SessionID), inc, req.Previous)
+	}
+	go node.Serve(ctx, nodeConn)
+	go manager.Serve(ctx, mgrConn)
+	t.Cleanup(func() {
+		node.Close(nil)
+		manager.Close(nil)
+		_ = nodeConn.Close()
+		_ = mgrConn.Close()
+	})
+
+	d := New(Options{Store: store})
+	d.cfg = devicewire.Config{ShareAuthorities: map[string]devicewire.ShareAuthority{machine: a}}
+	d.byID[machine] = &Machine{
+		cfg:    MachineConfig{ID: machine},
+		d:      d,
+		peer:   manager,
+		online: true,
+		info:   proto.NodeInfo{Protocol: 1, Capabilities: []string{"sessions", devicewire.ProjectionCapability}},
+	}
+
+	mux := d.Handler(http.NotFoundHandler())
+	call := func(c devicewire.Caller, method, path string, body any) (int, map[string]any) {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		r := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		rCtx := devicewire.WithCaller(r.Context(), c)
+		rCtx = devicewire.WithShareAuthority(rCtx, a)
+		r = r.WithContext(rCtx)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s %s invalid JSON (%d): %q", method, path, w.Code, w.Body.String())
+		}
+		return w.Code, out
+	}
+
+	assertUniquePreviewIDs := func(label string, preview []any, wantCount int) {
+		t.Helper()
+		if len(preview) != wantCount {
+			t.Fatalf("%s preview len = %d, want %d: %+v", label, len(preview), wantCount, preview)
+		}
+		seen := make(map[string]int, len(preview))
+		for i, item := range preview {
+			m := item.(map[string]any)
+			mid, _ := m["message_id"].(string)
+			if mid == "" {
+				t.Fatalf("%s preview[%d] has empty message_id: %+v", label, i, m)
+			}
+			if prevIdx, dup := seen[mid]; dup {
+				t.Fatalf("%s preview[%d] duplicated message_id %q from preview[%d]: %+v", label, i, mid, prevIdx, preview)
+			}
+			seen[mid] = i
+		}
+	}
+
+	// 1. Admin ownership-inspection assigns distinct preview message_ids on a fresh projection.
+	code, insp := call(admin, http.MethodGet, "/api/v1/admin/sessions/"+machine+"/"+adminSID+"/ownership-inspection", nil)
+	if code != http.StatusOK {
+		t.Fatalf("admin ownership-inspection = %d %+v", code, insp)
+	}
+	if int(insp["message_count"].(float64)) != 4 {
+		t.Fatalf("admin message_count = %v, want 4", insp["message_count"])
+	}
+	assertUniquePreviewIDs("admin ownership-inspection", insp["preview"].([]any), 4)
+
+	// 2. Transcript drift between inspect and attribute is still rejected as 409 inspection_changed.
+	mu.Lock()
+	origData := append([]byte(nil), transcriptData...)
+	transcriptData = append(transcriptData, []byte(`{"type":"user","uuid":"u3","parentUuid":"a2-end","timestamp":"2026-02-01T00:00:06Z","message":{"role":"user","content":"Late message"}}
+`)...)
+	mu.Unlock()
+	code, out := call(admin, http.MethodPost, "/api/v1/admin/sessions/"+machine+"/"+adminSID+"/owner", map[string]any{
+		"verification_id":         insp["verification_id"],
+		"verification_version":    insp["verification_version"],
+		"owner_subject":           subject,
+		"expected_owner_revision": 0,
+		"confirmed":               true,
+		"reason":                  "Verify drift rejection",
+	})
+	if code != http.StatusConflict || out["code"] != "inspection_changed" {
+		t.Fatalf("admin attribute after drift = %d %+v, want 409 inspection_changed", code, out)
+	}
+	mu.Lock()
+	transcriptData = origData
+	mu.Unlock()
+
+	// 3. Unchanged transcript attributes cleanly even though snap.Projection carries assigned Message.IDs.
+	code, out = call(admin, http.MethodPost, "/api/v1/admin/sessions/"+machine+"/"+adminSID+"/owner", map[string]any{
+		"verification_id":         insp["verification_id"],
+		"verification_version":    insp["verification_version"],
+		"owner_subject":           subject,
+		"expected_owner_revision": 0,
+		"confirmed":               true,
+		"reason":                  "Verify attribution succeeds",
+	})
+	if code != http.StatusOK || out["owner_subject"] != subject {
+		t.Fatalf("admin attribute unchanged = %d %+v, want 200", code, out)
+	}
+
+	// 4. Self-claim ownership-claim preview also assigns distinct message_ids across pages and confirms cleanly.
+	claimBase := "/api/v1/sessions/" + machine + "/" + claimSID + "/ownership-claim"
+	code, cInsp1 := call(ownerCaller, http.MethodGet, claimBase+"?limit=2", nil)
+	if code != http.StatusOK {
+		t.Fatalf("ownership-claim page 1 = %d %+v", code, cInsp1)
+	}
+	page1 := cInsp1["preview"].([]any)
+	assertUniquePreviewIDs("ownership-claim page 1", page1, 2)
+	nextCur, _ := cInsp1["next_cursor"].(string)
+	if nextCur == "" {
+		t.Fatalf("expected next_cursor on page 1: %+v", cInsp1)
+	}
+	code, cInsp2 := call(ownerCaller, http.MethodGet, claimBase+"?verification_id="+url.QueryEscape(cInsp1["verification_id"].(string))+"&cursor="+url.QueryEscape(nextCur)+"&limit=2", nil)
+	if code != http.StatusOK {
+		t.Fatalf("ownership-claim page 2 = %d %+v", code, cInsp2)
+	}
+	page2 := cInsp2["preview"].([]any)
+	assertUniquePreviewIDs("ownership-claim combined pages", append(append([]any(nil), page1...), page2...), 4)
+	code, cOut := call(ownerCaller, http.MethodPost, claimBase, map[string]any{
+		"verification_id":      cInsp1["verification_id"],
+		"verification_version": cInsp1["verification_version"],
+		"confirmed":            true,
+	})
+	if code != http.StatusOK || cOut["owner_subject"] != subject {
+		t.Fatalf("ownership-claim confirm = %d %+v, want 200", code, cOut)
+	}
+}

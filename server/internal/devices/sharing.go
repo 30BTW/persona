@@ -670,6 +670,27 @@ func deduplicateShareReceipts(p *devicewire.ShareProjection, receipts []db.Share
 		}
 	}
 }
+func assignShareMessageIDs(messages []devicewire.ShareProjectionMessage) {
+	for i := range messages {
+		messages[i].Message.ID = devicewire.PublicShareMessageID(rand.Text())
+	}
+}
+
+// shareProjectionContentHash hashes a projection while ignoring manager-assigned
+// per-snapshot Message.IDs so confirm paths can compare a fresh projection against
+// a stored inspection snapshot.
+func shareProjectionContentHash(p devicewire.ShareProjection) string {
+	if len(p.Messages) > 0 {
+		msgs := make([]devicewire.ShareProjectionMessage, len(p.Messages))
+		for i, m := range p.Messages {
+			m.Message.ID = ""
+			msgs[i] = m
+		}
+		p.Messages = msgs
+	}
+	return shareValueHash(p)
+}
+
 func (d *Devices) newSnapshot(ctx context.Context, machine, session string) (shareSnapshot, error) {
 	o, err := d.owned(ctx, machine, session)
 	if err != nil {
@@ -708,9 +729,7 @@ func (d *Devices) newSnapshot(ctx context.Context, machine, session string) (sha
 	if len(p.Messages) == 0 {
 		return shareSnapshot{}, shareFail("source_incomplete")
 	}
-	for i := range p.Messages {
-		p.Messages[i].Message.ID = devicewire.PublicShareMessageID(rand.Text())
-	}
+	assignShareMessageIDs(p.Messages)
 	s := shareSnapshot{Machine: machine, Session: session, Owner: o, Authority: a, Projection: p, Expires: time.Now().UTC().Add(5 * time.Minute)}
 	s.Version = shareValueHash(s)
 	return s, nil
