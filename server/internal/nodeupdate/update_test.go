@@ -1357,3 +1357,125 @@ func TestDeclaredSupervisorUpdateConfirmsOrRollsBack(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckEqualAndRuntimePackagesValidation(t *testing.T) {
+	a := Check{
+		Version:                 "v2",
+		OS:                      runtime.GOOS,
+		Arch:                    runtime.GOARCH,
+		Program:                 "personad",
+		ResidentHandover:        true,
+		RuntimePackages:         []string{"persona-antigravity-runtime", "persona-pi-runtime"},
+		RuntimePackagesReported: true,
+	}
+	b := a
+	b.RuntimePackages = append([]string(nil), a.RuntimePackages...)
+	if !a.Equal(b) {
+		t.Fatal("identical Checks compared unequal")
+	}
+	b.RuntimePackages = []string{"persona-antigravity-runtime"}
+	if a.Equal(b) {
+		t.Fatal("Checks with different RuntimePackages compared equal")
+	}
+
+	buildCheckBin := func(t *testing.T, withDistIndex bool, reportJSON string) string {
+		t.Helper()
+		src := t.TempDir()
+		if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte("module example.test/check\n\ngo 1.21\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmdDir := filepath.Join(src, "cmd", "personad")
+		distDir := filepath.Join(cmdDir, "dist")
+		if err := os.MkdirAll(distDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(distDir, "README.md"), []byte("Generated\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if withDistIndex {
+			const part = "antigravity-0123456789abcdef.tar.gz"
+			if err := os.WriteFile(filepath.Join(distDir, part), []byte("packed"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(distDir, "index.json"), []byte(`{"persona-antigravity-runtime":["`+part+`"]}`+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mainGo := `package main
+
+import (
+	"embed"
+	"fmt"
+	"os"
+)
+
+//go:embed all:dist
+var embedded embed.FS
+
+func main() {
+	_, _ = embedded.ReadDir("dist")
+	if len(os.Args) > 1 && os.Args[1] == "node-update-check" {
+		fmt.Println(` + "`" + reportJSON + "`" + `)
+	}
+}
+`
+		if err := os.WriteFile(filepath.Join(cmdDir, "main.go"), []byte(mainGo), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "personad")
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-ldflags", "-s -w", "-o", out, "./cmd/personad")
+		cmd.Dir = src
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off")
+		if raw, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go build fixture: %v\n%s", err, raw)
+		}
+		return out
+	}
+
+	makeSpec := func(t *testing.T, path string) proto.NodeUpdateBeginParams {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec(raw, "next")
+	}
+
+	reportedEmptyJSON, _ := json.Marshal(Check{
+		Version: "next", OS: runtime.GOOS, Arch: runtime.GOARCH, Program: "personad",
+		ResidentHandover: true, RuntimePackagesReported: true,
+	})
+	reportedValidJSON, _ := json.Marshal(Check{
+		Version: "next", OS: runtime.GOOS, Arch: runtime.GOARCH, Program: "personad",
+		ResidentHandover: true, RuntimePackagesReported: true,
+		RuntimePackages: []string{"persona-antigravity-runtime"},
+	})
+	legacyJSON, _ := json.Marshal(Check{
+		Version: "next", OS: runtime.GOOS, Arch: runtime.GOARCH, Program: "personad",
+		ResidentHandover: true,
+	})
+
+	emptyReported := buildCheckBin(t, false, string(reportedEmptyJSON))
+	validReported := buildCheckBin(t, true, string(reportedValidJSON))
+	legacyEmpty := buildCheckBin(t, false, string(legacyJSON))
+	legacyValid := buildCheckBin(t, true, string(legacyJSON))
+
+	if _, err := validateReplacement(t.Context(), emptyReported, makeSpec(t, emptyReported), true, true); err == nil ||
+		!strings.Contains(err.Error(), "built without go generate ./internal/runtimepkg") {
+		t.Fatalf("validateReplacement(emptyReported, required=true) = %v, want missing runtime packages error", err)
+	}
+	if _, err := validateReplacement(t.Context(), emptyReported, makeSpec(t, emptyReported), true, false); err != nil {
+		t.Fatalf("validateReplacement(emptyReported, required=false) = %v, want nil", err)
+	}
+	if got, err := validateReplacement(t.Context(), validReported, makeSpec(t, validReported), true, true); err != nil ||
+		!got.RuntimePackagesReported || len(got.RuntimePackages) != 1 {
+		t.Fatalf("validateReplacement(validReported, required=true) = %+v, %v", got, err)
+	}
+	if _, err := validateReplacement(t.Context(), legacyEmpty, makeSpec(t, legacyEmpty), true, true); err == nil ||
+		!strings.Contains(err.Error(), "built without go generate ./internal/runtimepkg") {
+		t.Fatalf("validateReplacement(legacyEmpty, required=true) = %v, want fallback rejection", err)
+	}
+	if _, err := validateReplacement(t.Context(), legacyValid, makeSpec(t, legacyValid), true, true); err != nil {
+		t.Fatalf("validateReplacement(legacyValid, required=true) = %v, want nil", err)
+	}
+}

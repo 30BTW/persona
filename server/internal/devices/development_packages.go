@@ -188,7 +188,8 @@ func developmentCached(p nodePackage, want string) (string, string, bool) {
 		return "", "", false
 	}
 	sum, err := fileSHA256(bin)
-	return bin, r.Source, err == nil && sum == r.SHA256 && (p.edition == "" || checkPackageEdition(bin, p.edition) == nil)
+	return bin, r.Source, err == nil && sum == r.SHA256 && (p.edition == "" || checkPackageEdition(bin, p.edition) == nil) &&
+		checkPackageRuntimePackages(bin, p.Program) == nil
 }
 
 func (d *Devices) fetchDevelopment(ctx context.Context, p nodePackage) (string, string, error) {

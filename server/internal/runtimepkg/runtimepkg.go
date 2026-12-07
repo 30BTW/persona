@@ -149,6 +149,13 @@ func Load(name string) (*Package, error) {
 	return &copy, nil
 }
 
+// Embedded returns the sorted names of the runtime packages and assets embedded in this build's dist/
+// (from dist/index.json, without unpacking any archive). It returns nil when this build carries none
+// (built without go generate ./internal/runtimepkg).
+func Embedded() []string {
+	return embeddedDist.embeddedNames()
+}
+
 // dist is a directory Generate wrote. Its index is read on the first load; each package, and each part, is unpacked
 // on its own first load and kept, so a node that serves one runtime never inflates another's code.
 type dist struct {
@@ -172,6 +179,25 @@ type distPart struct {
 	once  sync.Once
 	files []File
 	err   error
+}
+
+// embeddedNames returns the sorted package names listed in d's index (only entries with at least one part).
+func (d *dist) embeddedNames() []string {
+	d.once.Do(d.readIndex)
+	if d.err != nil || len(d.pkgs) == 0 {
+		return nil
+	}
+	var names []string
+	for name, pkg := range d.pkgs {
+		if len(pkg.parts) > 0 {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
 }
 
 // load is the package name (nil when the index has none), unpacked once.

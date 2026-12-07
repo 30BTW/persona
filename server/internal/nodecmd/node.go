@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodesign"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/runtimepkg"
 	"github.com/nwverse/persona/server/internal/sysmon"
 	"github.com/nwverse/persona/server/internal/tunnel"
 )
@@ -168,7 +169,12 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	updater = nodeupdate.New(b.Version, func(id string) {
 		reload.SetUpdateDraining(id, updater.PendingTarget(id))
 		updates <- id
-	}, nodeupdate.Options{Supervised: supervised, RequireResidentHandover: node.ResidentHandoverSupported, Signer: residentSigner(b.Program)})
+	}, nodeupdate.Options{
+		Supervised:              supervised,
+		RequireResidentHandover: node.ResidentHandoverSupported,
+		RequireRuntimePackages:  len(runtimepkg.Embedded()) > 0,
+		Signer:                  residentSigner(b.Program),
+	})
 	defer updater.Close()
 	askTailcatRestart := func() {
 		select {

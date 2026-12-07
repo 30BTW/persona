@@ -10,11 +10,15 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
+	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
 // residentCheckLimits bound the replacement's node-update-check before a reload or at startup. A new file gets a
 // first run long enough for endpoint protection to scan it (#12528); a file that already passed here gets 5 s.
 var residentCheckLimits = nodeupdate.CheckLimits{FirstRun: 60 * time.Second, Repeat: 5 * time.Second}
+
+// embeddedRuntimePackages returns this running build's embedded runtime packages; tests may override it.
+var embeddedRuntimePackages = runtimepkg.Embedded
 
 func checkResidentReplacement(ctx context.Context, path, program string) (*nodeupdate.Check, error) {
 	check, err := residentReplacementInfo(ctx, path, program)
@@ -24,6 +28,11 @@ func checkResidentReplacement(ctx context.Context, path, program string) (*nodeu
 	// Where there is no handover (Windows), the supervisor starts the replacement as a new process instead.
 	if !check.ResidentHandover && node.ResidentHandoverSupported {
 		return check, errors.New("resident replacement does not support listener handover")
+	}
+	if len(embeddedRuntimePackages()) > 0 {
+		if err := nodeupdate.CheckReplacementRuntimePackages(path, *check, true); err != nil {
+			return check, err
+		}
 	}
 	return check, nil
 }

@@ -305,7 +305,10 @@ func CheckBinary(ctx context.Context, bin string, m *Manifest) error {
 	if !ok {
 		return fmt.Errorf("the release names an unknown edition %q", m.Edition)
 	}
-	return CheckEdition(bin, edition, "the new personad")
+	if err := CheckEdition(bin, edition, "the new personad"); err != nil {
+		return err
+	}
+	return CheckRuntimePackages(bin, "the new personad")
 }
 
 // versionOf is what bin's `version -v` says, trimmed.

@@ -389,3 +389,41 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+func TestDistEmbeddedNames(t *testing.T) {
+	t.Run("empty dist returns nil", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("Generated\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := &dist{fsys: os.DirFS(dir), root: "."}
+		if got := d.embeddedNames(); got != nil {
+			t.Fatalf("empty dist embeddedNames() = %v, want nil", got)
+		}
+	})
+
+	t.Run("index with empty parts returns nil", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, indexFile), []byte(`{"persona-antigravity-runtime":[]}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := &dist{fsys: os.DirFS(dir), root: "."}
+		if got := d.embeddedNames(); got != nil {
+			t.Fatalf("empty-part index embeddedNames() = %v, want nil", got)
+		}
+	})
+
+	t.Run("populated dist returns sorted package names without unpacking", func(t *testing.T) {
+		dir := t.TempDir()
+		index := `{"persona-pi-runtime":["pi-0123456789abcdef.tar.gz"],"persona-antigravity-runtime":["antigravity-0123456789abcdef.tar.gz"]}` + "\n"
+		if err := os.WriteFile(filepath.Join(dir, indexFile), []byte(index), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := &dist{fsys: os.DirFS(dir), root: "."}
+		got := d.embeddedNames()
+		want := []string{"persona-antigravity-runtime", "persona-pi-runtime"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("embeddedNames() = %v, want %v", got, want)
+		}
+	})
+}

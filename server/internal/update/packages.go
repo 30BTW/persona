@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -119,9 +120,32 @@ func PublishPackages(staged, dir string, build Build, preflight json.RawMessage)
 			copies[canonical] = name
 		}
 	}
+	// Reject personad / persona-node binaries built without `go generate ./internal/runtimepkg`
+	// before publishing any file into dir (#24106).
+	names := make([]string, 0, len(copies))
+	for name := range copies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		parts := managedPackageName.FindStringSubmatch(name)
+		if parts == nil || (parts[1] != "personad" && parts[1] != "persona-node") {
+			continue
+		}
+		f, err := stage.Open(copies[name])
+		if err != nil {
+			return fmt.Errorf("publish %s: %w", name, err)
+		}
+		err = CheckRuntimePackagesFile(f, name)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("publish %s: %w", name, err)
+		}
+	}
 	aliases := make(map[string]string)
 	m := &Manifest{Version: build.Version, Build: build.Number, Commit: build.Commit, Edition: build.Edition.Marker(), HubPreflight: preflight}
-	for name, source := range copies {
+	for _, name := range names {
+		source := copies[name]
 		if tail, daemon := strings.CutPrefix(name, "personad-"); daemon {
 			alias := legacyDaemon + "-" + tail
 			if ownedPackageAlias(root, alias, name) {

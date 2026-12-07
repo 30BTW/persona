@@ -28,7 +28,7 @@ func (m *Manager) signedStage(ctx context.Context, u *upload) (string, string) {
 		return u.Path, u.Spec.SHA256
 	}
 	check := func(path string) error {
-		_, err := selfCheck(ctx, path, u.Spec, m.requireResidentHandover)
+		_, err := selfCheck(ctx, path, u.Spec, m.requireResidentHandover, m.requireRuntimePackages)
 		return err
 	}
 	for _, adhoc := range []bool{false, true} {
@@ -88,7 +88,7 @@ func (m *Manager) signInstalledLocked(ctx context.Context) (string, error) {
 	}
 	signed, err := m.signedCopy(ctx, m.exe, false, func(path string) error {
 		got, err := runCheck(ctx, path)
-		if err == nil && got != want {
+		if err == nil && !got.Equal(want) {
 			err = errors.New("the signed copy's node-update-check differs from the installed file's")
 		}
 		return err

@@ -5860,6 +5860,9 @@ The manager ↔ node protocol (the `node.*`, `sessions.*`, `session.*`… RPC ov
   It may also add `pty_handover: true`: such an image lists herdr panes in its persona.handover/v2 snapshots and verifies them
   when it takes a snapshot over. A hot exit writes panes only for a replacement that says so, and a node takes a snapshot's
   panes over only when the snapshot lists some, so neither side meets an entry it has no host for.
+  It also adds `runtime_packages_reported: true` and `runtime_packages` (the sorted embedded package names from `internal/runtimepkg`):
+  a node built with embedded runtime packages refuses a replacement that carries none (`built without go generate ./internal/runtimepkg`),
+  and falls back to checking the executable's embedded dist for older replacements that omit the field (#24106).
   This resident reload path retains the existing five-second reconnect grace; it is separate from slot blue-green promotion.
 - **Node update preflight failures (#10919).** The optional node-to-manager `node.update.preflight_failed` event
   carries `{id, error}` after a committed upload fails the installed executable's resident reload check. The manager

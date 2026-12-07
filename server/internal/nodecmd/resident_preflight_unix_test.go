@@ -212,3 +212,47 @@ func TestLegacyStartupRecoveryReleasesListenerAndRunLock(t *testing.T) {
 	}
 	release()
 }
+
+func TestResidentPreflightRuntimePackages(t *testing.T) {
+	writeCheckScript := func(t *testing.T, check nodeupdate.Check) string {
+		t.Helper()
+		payload, err := json.Marshal(check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "replacement")
+		script := "#!/bin/sh\nprintf '%s\\n' '" + string(payload) + "'\n"
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	emptyCandidate := writeCheckScript(t, nodeupdate.Check{
+		Version: "test", OS: runtime.GOOS, Arch: runtime.GOARCH, Program: "personad",
+		ResidentHandover: true, RuntimePackagesReported: true,
+	})
+	validCandidate := writeCheckScript(t, nodeupdate.Check{
+		Version: "test", OS: runtime.GOOS, Arch: runtime.GOARCH, Program: "personad",
+		ResidentHandover: true, RuntimePackagesReported: true,
+		RuntimePackages: []string{"persona-antigravity-runtime"},
+	})
+
+	orig := embeddedRuntimePackages
+	t.Cleanup(func() { embeddedRuntimePackages = orig })
+
+	embeddedRuntimePackages = func() []string { return []string{"persona-antigravity-runtime"} }
+	if _, err := checkResidentReplacement(t.Context(), emptyCandidate, "personad"); err == nil ||
+		!strings.Contains(err.Error(), "built without go generate ./internal/runtimepkg") {
+		t.Fatalf("checkResidentReplacement(empty candidate) = %v, want missing runtime packages error", err)
+	}
+	if _, err := checkResidentReplacement(t.Context(), validCandidate, "personad"); err != nil {
+		t.Fatalf("checkResidentReplacement(valid candidate) = %v, want nil", err)
+	}
+
+	// A running build without embedded runtime packages (dev checkout) does not block replacement.
+	embeddedRuntimePackages = func() []string { return nil }
+	if _, err := checkResidentReplacement(t.Context(), emptyCandidate, "personad"); err != nil {
+		t.Fatalf("checkResidentReplacement(dev build -> empty candidate) = %v, want nil", err)
+	}
+}

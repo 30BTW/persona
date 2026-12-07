@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,6 +53,26 @@ type Check struct {
 	PTYHandover bool `json:"pty_handover,omitempty"`
 	// AdoptionMarker says startup understands a confirmation record for an executable installed externally.
 	AdoptionMarker bool `json:"adoption_marker,omitempty"`
+	// RuntimePackages names the embedded runtime packages carried by this build (sorted, from internal/runtimepkg).
+	RuntimePackages []string `json:"runtime_packages,omitempty"`
+	// RuntimePackagesReported says this build checked its embedded runtime packages when emitting Check, so an
+	// empty RuntimePackages means none are embedded (built without go generate ./internal/runtimepkg) rather than
+	// an older build from before this field.
+	RuntimePackagesReported bool `json:"runtime_packages_reported,omitempty"`
+}
+
+// Equal reports whether c and other describe the same node-update-check response.
+func (c Check) Equal(other Check) bool {
+	return c.Version == other.Version &&
+		c.OS == other.OS &&
+		c.Arch == other.Arch &&
+		c.Program == other.Program &&
+		c.ResidentHandover == other.ResidentHandover &&
+		c.SocketHandover == other.SocketHandover &&
+		c.PTYHandover == other.PTYHandover &&
+		c.AdoptionMarker == other.AdoptionMarker &&
+		c.RuntimePackagesReported == other.RuntimePackagesReported &&
+		slices.Equal(c.RuntimePackages, other.RuntimePackages)
 }
 
 type upload struct {
@@ -77,6 +98,9 @@ type Options struct {
 	Supervised bool
 	// RequireResidentHandover rejects uploaded legacy images before installation, not after arming their watchdog.
 	RequireResidentHandover bool
+	// RequireRuntimePackages rejects replacement executables that carry no embedded runtime packages when this
+	// running build carries them (#24106).
+	RequireRuntimePackages bool
 	// Signer signs each build before it runs here (nodesign: a Mac whose node has a code signing certificate set up,
 	// docs/operations/mac-node-signing.md); nil installs builds as they come.
 	Signer Signer
@@ -122,6 +146,7 @@ type Manager struct {
 	sweep                   *time.Timer
 	closed                  atomic.Bool
 	requireResidentHandover bool
+	requireRuntimePackages  bool
 	signer                  Signer
 	logf                    func(format string, args ...any)
 	// Tests can shorten deadlines without modifying the production environment.
@@ -199,7 +224,7 @@ func newManager(version, exe string, restart func(string), opts Options) *Manage
 	xpc := os.Getenv("XPC_SERVICE_NAME")
 	systemd := runtime.GOOS == "linux" && os.Getenv("INVOCATION_ID") != ""
 	launchd := runtime.GOOS == "darwin" && xpc != "" && xpc != "0"
-	m := &Manager{version: version, launchd: launchd, restart: restart, timeout: ConfirmTimeout, startWatch: startWatchdog, requireResidentHandover: opts.RequireResidentHandover, signer: opts.Signer, logf: opts.Logf}
+	m := &Manager{version: version, launchd: launchd, restart: restart, timeout: ConfirmTimeout, startWatch: startWatchdog, requireResidentHandover: opts.RequireResidentHandover, requireRuntimePackages: opts.RequireRuntimePackages, signer: opts.Signer, logf: opts.Logf}
 	// Resolve the running executable upfront (best-effort) so manual SIGHUP reloads can still
 	// locate and exec the replacement even when no service manager enables remote updates.
 	exe, exeErr := resolveExecutable(exe)
@@ -403,7 +428,7 @@ func (m *Manager) Commit(ctx context.Context, id string, idle func() error) (pro
 	if err := update.CheckReplace(m.exe, u.Path); err != nil {
 		return proto.NodeUpdateCommitResult{}, err
 	}
-	check, err := validateReplacement(ctx, u.Path, u.Spec, m.requireResidentHandover)
+	check, err := validateReplacement(ctx, u.Path, u.Spec, m.requireResidentHandover, m.requireRuntimePackages)
 	if err != nil {
 		return proto.NodeUpdateCommitResult{}, err
 	}
@@ -964,11 +989,11 @@ func (m *Manager) armSweepLocked() {
 }
 
 func validate(ctx context.Context, path string, spec proto.NodeUpdateBeginParams) error {
-	_, err := validateReplacement(ctx, path, spec, false)
+	_, err := validateReplacement(ctx, path, spec, false, false)
 	return err
 }
 
-func validateReplacement(ctx context.Context, path string, spec proto.NodeUpdateBeginParams, requireHandover bool) (Check, error) {
+func validateReplacement(ctx context.Context, path string, spec proto.NodeUpdateBeginParams, requireHandover, requireRuntimePackages bool) (Check, error) {
 	if err := ctx.Err(); err != nil {
 		return Check{}, err
 	}
@@ -1000,12 +1025,32 @@ func validateReplacement(ctx context.Context, path string, spec proto.NodeUpdate
 	if err := os.Chmod(path, 0o755); err != nil {
 		return Check{}, err
 	}
-	return selfCheck(ctx, path, spec, requireHandover)
+	return selfCheck(ctx, path, spec, requireHandover, requireRuntimePackages)
+}
+
+// CheckReplacementRuntimePackages refuses a replacement executable that carries no embedded runtime packages when
+// required is true (the currently running build carries embedded runtime packages). Newer replacements declare
+// RuntimePackagesReported in node-update-check; older builds that omit the field are checked via update.CheckRuntimePackages
+// so valid older releases still pass while empty-dist builds are rejected (#24106).
+func CheckReplacementRuntimePackages(path string, check Check, required bool) error {
+	if !required {
+		return nil
+	}
+	if check.RuntimePackagesReported {
+		if len(check.RuntimePackages) == 0 {
+			return errors.New("node executable carries no embedded runtime packages (built without go generate ./internal/runtimepkg)")
+		}
+		return nil
+	}
+	if len(check.RuntimePackages) > 0 {
+		return nil
+	}
+	return update.CheckRuntimePackages(path, "node executable")
 }
 
 // selfCheck runs path's node-update-check: it must start here and say the target version, this platform and, when
-// required, the listener handover.
-func selfCheck(ctx context.Context, path string, spec proto.NodeUpdateBeginParams, requireHandover bool) (Check, error) {
+// required, the listener handover and embedded runtime packages.
+func selfCheck(ctx context.Context, path string, spec proto.NodeUpdateBeginParams, requireHandover, requireRuntimePackages bool) (Check, error) {
 	check, err := runCheck(ctx, path)
 	if err != nil {
 		return Check{}, err
@@ -1015,6 +1060,9 @@ func selfCheck(ctx context.Context, path string, spec proto.NodeUpdateBeginParam
 	}
 	if requireHandover && !check.ResidentHandover {
 		return Check{}, errors.New("node executable does not support resident listener handover")
+	}
+	if err := CheckReplacementRuntimePackages(path, check, requireRuntimePackages); err != nil {
+		return Check{}, err
 	}
 	return check, syncFile(path)
 }

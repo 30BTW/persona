@@ -546,6 +546,11 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 				d.logf("node package for %s: ignore local %s: %v", plat, local, err)
 				continue
 			}
+			// And carrying embedded runtime packages (refuse builds compiled without `go generate ./internal/runtimepkg`, #24106).
+			if err := checkPackageRuntimePackages(path, k.program); err != nil {
+				d.logf("node package for %s: ignore local %s: %v", plat, local, err)
+				continue
+			}
 			// A build without a version file is taken for the hub's own; one that cannot be it (an older build a hub
 			// update or a deploy left in place) would only fail the node's self-check (#12958).
 			if inferred {
@@ -564,6 +569,8 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 			if err := checkPackagePlatform(hostPath, k.goos, k.arch, k.program); err != nil {
 				d.logf("node package for %s: ignore hub binary %s: %v", plat, hostPath, err)
 			} else if err := checkPackageEdition(hostPath, k.edition); err != nil {
+				d.logf("node package for %s: ignore hub binary %s: %v", plat, hostPath, err)
+			} else if err := checkPackageRuntimePackages(hostPath, k.program); err != nil {
 				d.logf("node package for %s: ignore hub binary %s: %v", plat, hostPath, err)
 			} else if carries, err := d.packages.carriesVersion(hostPath, k.hub); err != nil || !carries {
 				d.logf("node package for %s: ignore hub binary %s: it is not build %s (%v)", plat, hostPath, k.hub, err)
@@ -916,6 +923,9 @@ func readCacheEntry(k packageKey, dir string) (nodePackage, packageCacheEntry, b
 	if got, ok := update.EditionOf(bin); ok && got != k.own.OrFull() {
 		return nodePackage{}, e, false
 	}
+	if checkPackageRuntimePackages(bin, e.Program) != nil {
+		return nodePackage{}, e, false
+	}
 	return nodePackage{Version: e.Version, Program: e.Program, goos: k.goos, arch: k.arch, path: bin,
 		file: update.File{Name: name + ".gz", BinarySHA256: e.BinarySHA256}, build: e.Build, nodeProtocol: e.NodeProtocol,
 		nodeProtocolMin: e.NodeProtocolMin, nodeCapabilities: e.NodeCapabilities}, e, true
@@ -986,7 +996,7 @@ func (d *Devices) fetchPackage(ctx context.Context, p nodePackage) (string, erro
 	}()
 	var e packageCacheEntry
 	if b, err := os.ReadFile(entryPath); err == nil && json.Unmarshal(b, &e) == nil && e.BinarySHA256 == p.file.BinarySHA256 &&
-		e.Version == p.Version && fileExists(bin) {
+		e.Version == p.Version && fileExists(bin) && checkPackageRuntimePackages(bin, p.Program) == nil {
 		return bin, nil
 	}
 	if err := d.downloadPackage(ctx, p, bin, entryPath); err != nil {
@@ -1164,6 +1174,15 @@ func checkPackageEdition(path string, want nodeproto.Edition) error {
 	return nil
 }
 
+// checkPackageRuntimePackages refuses personad / persona-node executables built without
+// `go generate ./internal/runtimepkg` (#24106), without running the file so cross-platform targets are checked too.
+func checkPackageRuntimePackages(path, program string) error {
+	if program != nodeproto.ProgramPersonad && program != nodeproto.ProgramPersonaNode {
+		return nil
+	}
+	return update.CheckRuntimePackages(path, filepath.Base(path))
+}
+
 // checkPackageBuild: the file is a build for p's OS and architecture of p's kind of program, and on this machine's
 // own platform it runs and says the release's version and build.
 func checkPackageBuild(ctx context.Context, path string, p nodePackage) error {
@@ -1174,6 +1193,9 @@ func checkPackageBuild(ctx context.Context, path string, p nodePackage) error {
 		if err := checkPackageEdition(path, p.edition); err != nil {
 			return err
 		}
+	}
+	if err := checkPackageRuntimePackages(path, p.Program); err != nil {
+		return err
 	}
 	if p.goos == runtime.GOOS && p.arch == runtime.GOARCH {
 		if err := os.Chmod(path, 0o755); err != nil {
