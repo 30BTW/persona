@@ -584,7 +584,7 @@ func (s notifyEvalSet) predict(id string, calls []modeleval.Call, output string)
 		if sc.Name != id {
 			continue
 		}
-		res, err := judgeDelegateWith(context.Background(), &cannedJSON{answer: output}, prompts.AgentDelegate{Owner: "Alex", Rules: sc.Rules}, sc.input(), sc.interaction())
+		res, err := judgeDelegateWith(context.Background(), &cannedJSON{answer: output}, prompts.AgentDelegate{Owner: "Alex", Rules: sc.Rules}, sc.input(), sc.interaction(), "；")
 		if err != nil {
 			return notifyEvalPrediction{ID: id, Invalid: []string{"delegate: " + err.Error()}}
 		}

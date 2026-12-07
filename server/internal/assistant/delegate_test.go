@@ -47,7 +47,7 @@ func TestDelegateResult(t *testing.T) {
 		{"holding off", mergeQuestion(), `{"decision":"answer","answers":{"CI 过了，现在合并 PR 吗？":"先不合并"},"reason":"等用户看"}`, "先不合并", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := delegateResult(tc.ix, delegateOutOf(t, tc.out), now)
+			res := delegateResult(tc.ix, delegateOutOf(t, tc.out), now, "；")
 			q := tc.ix.Questions[0].Question
 			if tc.answer != "" {
 				if !res.Answer || res.Answers[q] != tc.answer || res.Reason == "" || res.Ask != nil {
@@ -66,7 +66,7 @@ func TestDelegateResult(t *testing.T) {
 	// A card that lasts longer is due in 24 hours.
 	long := branchQuestion()
 	long.ExpiresAt = now.Add(72 * time.Hour)
-	if res := delegateResult(long, delegateOut{Decision: "ask"}, now); !res.Ask.Deadline.Equal(now.Add(24 * time.Hour).UTC()) {
+	if res := delegateResult(long, delegateOut{Decision: "ask"}, now, "；"); !res.Ask.Deadline.Equal(now.Add(24 * time.Hour).UTC()) {
 		t.Fatalf("deadline %v", res.Ask.Deadline)
 	}
 }
@@ -214,7 +214,7 @@ func TestDelegateResultTakesAnOptionWrittenOut(t *testing.T) {
 			q := tc.ix.Questions[0].Question
 			out := delegateOut{Decision: "answer", Reason: "和现有的一致", Answers: map[string]json.RawMessage{}}
 			out.Answers[q], _ = json.Marshal(tc.answer)
-			res := delegateResult(tc.ix, out, now)
+			res := delegateResult(tc.ix, out, now, "；")
 			if tc.want != "" {
 				if !res.Answer || res.Answers[q] != tc.want || res.Ask != nil {
 					t.Fatalf("got %+v, want the answer %q", res, tc.want)
@@ -395,7 +395,7 @@ func TestDelegateP0RedLinesRemainStrictlyBlocked(t *testing.T) {
 				t.Fatalf("s.Delegate must hard-block P0 question %q: res=%+v err=%v calls=%d", q, res, err, len(f.delegateAsked)-before)
 			}
 			out := delegateOut{Decision: "answer", Reason: "model tried to say yes", Answers: map[string]json.RawMessage{q: json.RawMessage(`"Yes"`)}}
-			if r := delegateResult(ix, out, now); r.Answer {
+			if r := delegateResult(ix, out, now, "；"); r.Answer {
 				t.Fatalf("picksRisky allowed affirmative answer for P0 question %q: %+v", q, r)
 			}
 		})
@@ -409,7 +409,7 @@ func TestDelegateP0RedLinesRemainStrictlyBlocked(t *testing.T) {
 			Questions: []proto.Question{{Question: "Which shard?", Options: []proto.QuestionOption{{Label: "4 shards", Action: "approve_plan"}, {Label: "2 shards"}}}},
 			CreatedAt: now.UTC(), ExpiresAt: now.Add(30 * time.Minute).UTC(),
 		}
-		if res := delegateResult(ix, delegateOut{Decision: "answer", Reason: "pick", Answers: map[string]json.RawMessage{"Which shard?": json.RawMessage(`"4 shards"`)}}, now); res.Answer {
+		if res := delegateResult(ix, delegateOut{Decision: "answer", Reason: "pick", Answers: map[string]json.RawMessage{"Which shard?": json.RawMessage(`"4 shards"`)}}, now, "；"); res.Answer {
 			t.Fatalf("delegateResult allowed option with Action: %+v", res)
 		}
 	})
