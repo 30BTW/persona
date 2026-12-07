@@ -65,14 +65,25 @@ def register(d):
 
     state = {"items": _items(), "enabled": MODE != "off", "up": MODE not in ("off", "restart"), "at": None}
 
+    def flag_managers():
+        """The roster's per-manager module flags, which the iPhone reads before the hello's (TasksDiscovery.module)."""
+        for m in d.hub.MANAGERS["list"]:
+            m["module_features"] = ["modules", "module.personal-todos"] if state["up"] else ["modules"]
+
     def up():
         if not state["up"] and state["at"] is not None and datetime.now().timestamp() >= state["at"]:
             state["up"] = True
+            flag_managers()
         return state["up"]
+
+    def reset():
+        state.update(items=_items(), enabled=MODE != "off", up=MODE not in ("off", "restart"), at=None)
+        flag_managers()
 
     d.feature("modules")
     d.feature("module.personal-todos", when=up)
-    d.on_reset(lambda: state.update(items=_items(), enabled=MODE != "off", up=MODE not in ("off", "restart"), at=None))
+    flag_managers()
+    d.on_reset(reset)
 
     def modules_view():
         loaded = ["personal-todos"] if up() else []

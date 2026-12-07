@@ -1467,6 +1467,7 @@ extension AssistantSidebar {
             hasMessages: openMessages != nil,
             hasStarred: openStarred != nil && StarredStore.shared.count != nil,
             hasTodos: TodoStore.shared.isSupported,
+            todosSplit: TodosSplit.isOn(features: model.hubFeatures),
             hasHealth: openHealth != nil && hasHealth,
             extensionPages: extensionPlaces
         )
@@ -1513,6 +1514,17 @@ extension AssistantSidebar {
             starredRow
         case SidebarNavigationCatalog.todos:
             todosRow { (openTodos ?? openInbox)() }
+        // To-dos split (#24893): each side of the To-dos place, lit while it is the one shown
+        case SidebarNavigationCatalog.personalTodos:
+            action(String(localized: "Personal To-dos [Tasks Kernel]"), Theme.Icon.todo, id: "sidebar-personal-todos",
+                   place: TodosSurfaceRequest.shared.surface == .personal ? .todos : nil) {
+                TodosSurfaceRequest.shared.open(.personal) { (openTodos ?? openInbox)() }
+            }
+        case SidebarNavigationCatalog.tasks:
+            action(String(localized: "Tasks [Tasks Kernel]"), Theme.Icon.goal, id: "sidebar-tasks", count: model.todoNavigationCount,
+                   badgeLook: .needs, place: TodosSurfaceRequest.shared.surface == .core ? .todos : nil) {
+                TodosSurfaceRequest.shared.open(.core) { (openTodos ?? openInbox)() }
+            }
         case SidebarNavigationCatalog.routines:
             action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, place: .routines, run: openRoutines)
         case SidebarNavigationCatalog.knowledge:

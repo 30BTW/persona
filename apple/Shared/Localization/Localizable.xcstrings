@@ -1850,6 +1850,29 @@
       },
       "extractionState": "manual"
     },
+    "Getting Personal To-dos ready… [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting Personal To-dos ready…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人 ToDo を準備しています…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备个人待办…"
+          }
+        }
+      }
+    },
     "Held [History]": {
       "comment": "Inbox History rows (#23228)",
       "localizations": {
@@ -2315,6 +2338,29 @@
       },
       "extractionState": "manual"
     },
+    "One step left: restart the assistant [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One step left: restart the assistant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あと一歩：アシスタントを再起動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还差一步：重启助手"
+          }
+        }
+      }
+    },
     "Open Conversation [History]": {
       "comment": "Inbox History: open where a line came from (#23025, the web's words)",
       "localizations": {
@@ -2496,6 +2542,98 @@
           "stringUnit": {
             "state": "translated",
             "value": "这台电脑上的 Persona 给每个终端、连接和日志各开着一个文件，有个上限。到了上限就开不了新的：新的 Agent 和终端都会失败。"
+          }
+        }
+      }
+    },
+    "Personal To-dos couldn't start [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal To-dos couldn't start"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人 ToDo を開始できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人待办没能打开"
+          }
+        }
+      }
+    },
+    "Personal To-dos is on and works once the assistant restarts, in about a minute. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal To-dos is on and works once the assistant restarts, in about a minute."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人 ToDo はオンです。アシスタントの再起動後（1分ほど）に使えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人待办已经打开，助手重启后就能用，大约一分钟。"
+          }
+        }
+      }
+    },
+    "Personal To-dos is ready, but this page hasn't caught up yet. Try again. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal To-dos is ready, but this page hasn't caught up yet. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人 ToDo は準備できましたが、このページがまだ追いついていません。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人待办已经好了，但这一页还没跟上，再试一次。"
+          }
+        }
+      }
+    },
+    "Personal To-dos isn't on yet [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal To-dos isn't on yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人 ToDo はまだオンになっていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人待办还没打开"
           }
         }
       }
@@ -2867,6 +3005,213 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Restart Assistant [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart Assistant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントを再起動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重启助手"
+          }
+        }
+      }
+    },
+    "Restarting the assistant. Personal To-dos will be ready in a moment… [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restarting the assistant. Personal To-dos will be ready in a moment…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントを再起動しています。まもなく個人 ToDo が使えます…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重启助手，个人待办马上就好…"
+          }
+        }
+      }
+    },
+    "The assistant isn't available right now. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assistant isn't available right now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントに今は接続できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手现在连不上。"
+          }
+        }
+      }
+    },
+    "The assistant restarted, but Personal To-dos still isn't running. You can try again. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assistant restarted, but Personal To-dos still isn't running. You can try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントは再起動しましたが、個人 ToDo はまだ動いていません。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手重启后，个人待办还是没起来。可以再试一次。"
+          }
+        }
+      }
+    },
+    "This assistant can't be restarted from here. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This assistant can't be restarted from here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントはここから再起動できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个助手没法从这里重启。"
+          }
+        }
+      }
+    },
+    "This assistant's version doesn't support Personal To-dos yet. Update the assistant, then try again. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This assistant's version doesn't support Personal To-dos yet. Update the assistant, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントのバージョンはまだ個人 ToDo に対応していません。アシスタントを更新してからお試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个助手的版本还不支持个人待办，更新助手后再试。"
+          }
+        }
+      }
+    },
+    "Try Again [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度試す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再试一次"
+          }
+        }
+      }
+    },
+    "Turn On Personal To-dos [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On Personal To-dos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人 ToDo をオンにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开个人待办"
+          }
+        }
+      }
+    },
+    "Turning it on restarts the assistant once, which takes about a minute. [To-dos Split]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning it on restarts the assistant once, which takes about a minute."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにするとアシスタントが一度再起動します（1分ほど）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开后助手会重启一次，大约一分钟。"
+          }
+        }
+      }
     },
     "agents.options": {
       "extractionState": "manual",
