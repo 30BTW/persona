@@ -16,6 +16,10 @@ const defaultStaleAfter = 72 * time.Hour
 
 func boardHandler(todos modapi.TodoPort, logf func(string, ...any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if todos == nil {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
 		query, ok := boardQuery(r.URL.Query())
 		if !ok {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)

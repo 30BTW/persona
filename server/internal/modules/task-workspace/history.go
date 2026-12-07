@@ -14,6 +14,10 @@ import (
 
 func historyHandler(todos modapi.TodoPort, logf func(string, ...any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if todos == nil {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
 		query, ok := historyQuery(r.URL.RawQuery)
 		if !ok {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
@@ -25,7 +29,7 @@ func historyHandler(todos modapi.TodoPort, logf func(string, ...any)) http.Handl
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
-		if more {
+		if more && len(page.Items) > 0 {
 			last := page.Items[len(page.Items)-1]
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(
 				[]byte(last.UpdatedAt.Format(time.RFC3339Nano) + "\n" + last.ID.String()))

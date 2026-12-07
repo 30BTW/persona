@@ -167,6 +167,8 @@ func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort, target wor
 	var p modapi.OwnerWordsProgressPort
 	if words != nil {
 		p = words.OwnerWordsProgress()
+	}
+	if p != nil {
 		if err := h.AddBackgroundJob(ownerWordsProgressJob, func(ctx context.Context) error { return p.Run(ctx, progressAwayAfter) }); err != nil {
 			return err
 		}

@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -34,9 +36,29 @@ type listResponse struct {
 	Items []modapi.PersonalTodo `json:"items"`
 }
 
+// fullRole reports whether the request carries either no caller role header (in-process callers) or a single
+// trimmed "full" role value across canonical and non-canonical header keys.
+func fullRole(r *http.Request) bool {
+	var total int
+	var value string
+	for k, vals := range r.Header {
+		if !strings.EqualFold(k, assistantwire.RoleHeader) {
+			continue
+		}
+		total += len(vals)
+		if total > 1 {
+			return false
+		}
+		if len(vals) == 1 {
+			value = vals[0]
+		}
+	}
+	return total == 0 || strings.TrimSpace(value) == "full"
+}
+
 func (s service) ownerRoute(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !modapi.FullDeviceRequest(r) {
+		if !fullRole(r) {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}

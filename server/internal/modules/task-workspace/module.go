@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -104,9 +105,33 @@ func (m Module) Register(h modapi.Host) error {
 // ownerWordsTriageJob is the background job that runs the triage of the owner's words.
 const ownerWordsTriageJob = "owner-words-triage"
 
+// roleHeader is the hub-relayed caller role header (matches assistantwire.RoleHeader;
+// task-workspace reaches Persona only through modapi).
+const roleHeader = "X-Persona-Role"
+
+// fullRole reports whether the request carries either no caller role header (in-process callers) or a single
+// trimmed "full" role value across canonical and non-canonical header keys.
+func fullRole(r *http.Request) bool {
+	var total int
+	var value string
+	for k, vals := range r.Header {
+		if !strings.EqualFold(k, roleHeader) {
+			continue
+		}
+		total += len(vals)
+		if total > 1 {
+			return false
+		}
+		if len(vals) == 1 {
+			value = vals[0]
+		}
+	}
+	return total == 0 || strings.TrimSpace(value) == "full"
+}
+
 func ownerRoute(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !modapi.FullDeviceRequest(r) {
+		if !fullRole(r) {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}

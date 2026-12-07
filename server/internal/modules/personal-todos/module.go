@@ -60,6 +60,9 @@ func (Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
+	if s.port == nil {
+		return nil
+	}
 	return h.AddBackgroundJob(modapi.TodoRemindersJob, func(ctx context.Context) error {
 		return s.port.RunReminders(ctx)
 	})
