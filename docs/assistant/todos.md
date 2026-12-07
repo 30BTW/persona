@@ -280,9 +280,9 @@ Link/release semantics:
 ## Core Task read API
 
 The Core Task reads serve people following individual tasks. They use the same
-Manager ledger as the existing to-do reads. Enable `tasks_kernel` on the target
-Manager to use the API. The Hub advertises `tasks_contracts_v1` for each Manager
-with the experiment enabled and the routes available. Its common feature
+Manager ledger as the existing to-do reads. The target Manager defaults `tasks_kernel` to on. An explicit
+`false` opts out and a `null` profile update restores the default. The Hub advertises `tasks_contracts_v1` for each
+Manager with the Task Kernel on and the routes available. Its common feature
 requires support from every Manager participating in the merged read.
 The Manager handshake advertises route support separately from wire decoding support.
 Core reads report saved execution gates even when `todos_v2` is disabled.
