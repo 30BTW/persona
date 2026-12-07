@@ -172,6 +172,7 @@ export function recordingDeviceLabelKey(device: string): string {
   const clean = device.trim().toLowerCase();
   if (clean === 'watch') return 'supervision_device_watch';
   if (clean === 'computer') return 'supervision_device_computer';
+  if (clean === 'lark') return 'supervision_device_lark';
   return 'supervision_device_phone';
 }
 

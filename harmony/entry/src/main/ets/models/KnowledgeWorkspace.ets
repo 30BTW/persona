@@ -112,6 +112,8 @@ export class KnowledgeWorkspace {
   @Trace query: string = '';
   @Trace selected: ResourceRow = new ResourceRow();
   @Trace detail: Record<string, Object> = {};
+  @Trace artifactsRaw: Record<string, Object> = {};
+  @Trace artifactsLoaded: boolean = false;
   @Trace inboxItems: Record<string, Object>[] = [];
   @Trace matches: Record<string, Object>[] = [];
   @Trace supportsExpectedPinned:boolean = false;
@@ -154,6 +156,8 @@ export class KnowledgeWorkspace {
   private editorRevision: number = 0;
   private detailEditorBaseline: number = 0;
   private detailInitialized: boolean = false;
+  private artifactsKnownRev: number = -1;
+  private artifactsReadSerial: number = 0;
 
   async open(client: ClientModel, row?: ResourceRow, seed: ResourceRow[] = [], initialKind: string = ''): Promise<void> {
     const revision = ++this.revision, readRevision = ++this.readRevision;
@@ -164,7 +168,8 @@ export class KnowledgeWorkspace {
     this.loading = true; this.busy = false; this.error = ''; this.writeState = ''; this.editOpen = false; this.editorDirty = false; this.editorRevision++;
     this.detailEditorBaseline = this.editorRevision;
     this.detailInitialized = false;
-    this.detail = {}; this.inboxItems = []; this.supportsExpectedPinned=false; this.matches = []; this.agents = []; this.momentText = ''; this.momentTarget = ''; this.results = []; this.entries = [];
+    this.detail = {}; this.artifactsRaw = {}; this.artifactsLoaded = false; this.artifactsKnownRev = -1; this.artifactsReadSerial++;
+    this.inboxItems = []; this.supportsExpectedPinned=false; this.matches = []; this.agents = []; this.momentText = ''; this.momentTarget = ''; this.results = []; this.entries = [];
     this.agentDraft = ''; this.agentLauncher = ''; this.directoryTargets = []; this.targetMachines = []; this.selectedDirectory = 0;
     this.tags = [];
     this.recordingPage = !row && initialKind === 'recordings';
@@ -207,7 +212,9 @@ export class KnowledgeWorkspace {
   }
 
   hide(): void {
-    this.revision++; this.readRevision++; this.client = undefined; this.editorClient = undefined; this.listRows = []; this.detail = {}; this.inboxItems = []; this.supportsExpectedPinned=false; this.matches = []; this.agents = [];
+    this.revision++; this.readRevision++; this.client = undefined; this.editorClient = undefined; this.listRows = []; this.detail = {};
+    this.artifactsRaw = {}; this.artifactsLoaded = false; this.artifactsKnownRev = -1; this.artifactsReadSerial++;
+    this.inboxItems = []; this.supportsExpectedPinned=false; this.matches = []; this.agents = [];
     this.detailInitialized = false;
     if (this.searchTimer !== -1) clearTimeout(this.searchTimer);
     this.searchTimer = -1;
@@ -736,6 +743,101 @@ export class KnowledgeWorkspace {
       this.editTags = Wire.strings(Wire.object(detail, 'meta'), 'tags').join(' ');
     }
     this.error = '';
+    if (row.path === 'recordings') {
+      await this.fetchRecordingArtifactsOnOwner(owner, revision, row, readRevision);
+    } else {
+      this.artifactsRaw = {};
+      this.artifactsLoaded = false;
+      this.artifactsKnownRev = -1;
+    }
+  }
+
+  hasKnownArtifactsRevision(rev: number | undefined): boolean {
+    return typeof rev === 'number' && Number.isFinite(rev) && rev >= 0 && this.artifactsKnownRev >= 0 && rev <= this.artifactsKnownRev;
+  }
+
+  async refreshRecordingArtifacts(recordingId: string = this.selected.id, nextRev?: number): Promise<boolean> {
+    const client = this.client, row = this.selected;
+    if (!client || row.path !== 'recordings' || !row.id) return false;
+    const targetId = recordingId.trim();
+    if (targetId && row.id.toLowerCase() !== targetId.toLowerCase()) return false;
+    if (this.hasKnownArtifactsRevision(nextRev)) return false;
+    const revision = this.revision, targetKey = row.key();
+    let owner: KnowledgeOwner | undefined;
+    try {
+      owner = await this.capture(client, row.manager || this.owner, targetKey);
+      if (!this.current(owner, revision) || this.selected.key() !== targetKey) return false;
+      return await this.fetchRecordingArtifactsOnOwner(owner, revision, row, undefined, nextRev);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async fetchRecordingArtifactImageBytes(recordingId: string, n: number): Promise<ArrayBuffer | undefined> {
+    const client = this.client, row = this.selected;
+    const cleanId = recordingId.trim();
+    if (!client || !cleanId || !Number.isInteger(n) || n < 1) return undefined;
+    if (row.path !== 'recordings' || row.id.toLowerCase() !== cleanId.toLowerCase()) return undefined;
+    const revision = this.revision, targetKey = row.key();
+    try {
+      const owner = await this.capture(client, row.manager || this.owner, targetKey);
+      if (!this.current(owner, revision) || this.selected.key() !== targetKey) return undefined;
+      const transport = owner.repository?.transport;
+      if (!transport) return undefined;
+      const response = await transport.requestBytes('/api/v1/recordings/' + segment(cleanId) + '/artifacts/' + String(n));
+      if (!this.current(owner, revision) || this.selected.key() !== targetKey) return undefined;
+      return response && response.data && response.data.byteLength > 0 ? response.data : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  private async fetchRecordingArtifactsOnOwner(
+    owner: KnowledgeOwner,
+    revision: number,
+    row: ResourceRow,
+    readRevision?: number,
+    nextRev?: number
+  ): Promise<boolean> {
+    const serial = ++this.artifactsReadSerial;
+    const path = '/api/v1/recordings/' + segment(row.id) + '/artifacts';
+    try {
+      const result = await owner.repository.call(path);
+      if (!this.current(owner, revision) || (readRevision !== undefined && !this.currentRead(revision, readRevision)) ||
+        this.selected.key() !== row.key() || serial !== this.artifactsReadSerial) {
+        return false;
+      }
+      this.artifactsRaw = Wire.has(result, 'artifacts') ? result : objectPayload(['artifacts'], [[]]);
+      this.artifactsLoaded = true;
+      if (typeof nextRev === 'number' && Number.isFinite(nextRev) && nextRev >= 0) {
+        this.artifactsKnownRev = Math.max(this.artifactsKnownRev, nextRev);
+      }
+      return true;
+    } catch (failure) {
+      if (!this.current(owner, revision) || (readRevision !== undefined && !this.currentRead(revision, readRevision)) ||
+        this.selected.key() !== row.key() || serial !== this.artifactsReadSerial) {
+        return false;
+      }
+      const err = failure as Error;
+      const errRec = err as Object as Record<string, Object>;
+      const status = Wire.number(errRec, 'status');
+      const code = Wire.text(errRec, 'code') || (err.message || '');
+      const goneOrUnsupported = status === 404 || status === 410 || status === 405 || status === 501 ||
+        code === 'recording_not_found' || code === 'recording_deleted' || code === 'demo_unsupported';
+      if (goneOrUnsupported) {
+        this.artifactsRaw = objectPayload(['artifacts'], [[]]);
+        this.artifactsLoaded = true;
+        if (typeof nextRev === 'number' && Number.isFinite(nextRev) && nextRev >= 0) {
+          this.artifactsKnownRev = Math.max(this.artifactsKnownRev, nextRev);
+        }
+        return true;
+      }
+      if (!this.artifactsLoaded) {
+        this.artifactsRaw = objectPayload(['artifacts'], [[]]);
+        this.artifactsLoaded = true;
+      }
+      return false;
+    }
   }
 
   private async reloadDetail(owner: KnowledgeOwner, revision: number, row: ResourceRow): Promise<void> {
