@@ -927,9 +927,8 @@ final class AppModel {
     #if DEBUG
     @ObservationIgnored var inboxHandOffDoneForTests: ((PendingMessage.InboxHandOff) -> Void)?
     #endif
-    /// Per group: the task asking whether a preferred candidate (the center, a hub's earlier address) answers again
-    /// while the socket is on a fallback (HubLinks.watchCenter).
-    @ObservationIgnored var centerWatch: [String: Task<Void, Never>] = [:]
+    /// A background wake can connect a socket without starting foreground route rechecks.
+    @ObservationIgnored var routesInForeground = false
     @ObservationIgnored let outboxWriter = Debouncer(.milliseconds(300))
     /// This device's own recent sends, and the withdrawn ones already handled (#24231, WithdrawnMessages.swift).
     @ObservationIgnored var ownSends = OwnSends()
@@ -1209,7 +1208,10 @@ final class AppModel {
             #endif
             out.append(link)
         }
-        for gone in links where !out.contains(where: { $0 === gone }) { gone.live.disconnect() }
+        for gone in links where !out.contains(where: { $0 === gone }) {
+            gone.stopRouteRechecks()
+            gone.live.disconnect()
+        }
         links = out
         for link in links where !link.isDemo { link.live.route = routePicker(link.group) }
         arrangeAddresses()
