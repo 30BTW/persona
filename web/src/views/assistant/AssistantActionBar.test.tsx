@@ -3,6 +3,7 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDate, t } from "../../i18n";
+import { requestRunningTray } from "../../lib/direct-waiting";
 import { getFeedState, loadFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
@@ -106,6 +107,15 @@ const opened = () => location.pathname + location.search;
 const trays = () => host.querySelector("[data-assistant-actionbar]")!.textContent;
 
 describe("Assistant Needs you / In progress trays", () => {
+  // the Today card's "N tasks in progress" (S16): this conversation's In progress tray opens, another conversation's does not
+  it("opens the In progress tray when the Today card asks for it", async () => {
+    expect(entry("running").getAttribute("aria-expanded")).toBe("false");
+    await act(async () => requestRunningTray("another-conversation"));
+    expect(entry("running").getAttribute("aria-expanded")).toBe("false");
+    await act(async () => requestRunningTray(conversation));
+    expect(entry("running").getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("shows the same held result and send outcome on the task card and In Progress row", async () => {
     const report = { id: "report-1", state: "waiting", can_send: true } as const;
     await act(async () => {

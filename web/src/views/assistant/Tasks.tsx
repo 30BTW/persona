@@ -236,7 +236,6 @@ export function taskAsk(ix: Interaction | undefined): string | undefined {
 // Keep the existing arbitrary font sizes in this baseline-covered file as the implementations move to new chunks.
 const PLAN_NUMBER_CLASS = "text-[11px]";
 const PLAN_REMEMBER_CLASS = "text-[12.5px]";
-const TODAY_ROW_TITLE_CLASS = "text-[13.5px] font-medium";
 
 export function PlanCard({ plan }: { plan: TaskPlan }) {
   const [remember, setRemember] = useState(false);
@@ -319,7 +318,7 @@ export const FeedLineView = memo(function FeedLineView({ item, simplified = fals
         </div>
       );
     case "today":
-      return <TodayCard body={item.body as unknown as TodayBody} conversation={item.conversation} />;
+      return <TodayCard body={item.body as unknown as TodayBody} conversation={item.conversation} at={item.at} />;
     case "brief":
       return <Suspense fallback={null}><BriefCard item={item} /></Suspense>;
     case "message":
@@ -435,41 +434,23 @@ export function QuickResultCard({ result }: { result: QuickResult }) {
 /** The "Today" card's "Needs you" row's lines under its title (#4478), one per task, each truncated on its own: what its task
  *  waits on ("Has a question: …"), or for several, up to three "<title>: <what it waits on>" (the title alone when the store
  *  has no card) and "N more" past them. A card just answered here is not one it waits on (answeredLookup). */
-const TODAY_WAITING_MAX = 3;
-function todayWaitingLines(s: State, waiting: { id: string; title: string }[]): string[] {
+/** Each waiting task's question, in order ("" where it has none): what the Today card says under each waiting row. */
+function todayWaitingAsks(s: State, waiting: { id: string; title: string }[]): string[] {
   const lookup = answeredLookup(taskSessionLookup(s), s.interactions, s.answered);
-  const askOf = (id: string) => {
-    const todo = s.todos.find((x) => x.id === id);
-    return todo ? taskAsk(taskInteraction(todo, s.interactions, mostUrgentAgent(todo, lookup)?.session)) : undefined;
-  };
-  if (waiting.length === 1) {
-    const ask = askOf(waiting[0].id);
-    return ask ? [ask] : [];
-  }
-  const out = waiting.slice(0, TODAY_WAITING_MAX).map((w) => {
-    const ask = askOf(w.id);
-    return ask ? t("assistant-tasks.dock_task_asks", { title: w.title, ask }) : w.title;
+  return waiting.map((w) => {
+    const todo = s.todos.find((x) => x.id === w.id);
+    return (todo ? taskAsk(taskInteraction(todo, s.interactions, mostUrgentAgent(todo, lookup)?.session)) : undefined) ?? "";
   });
-  if (waiting.length > TODAY_WAITING_MAX) out.push(t("assistant-tasks.more_asks", { count: waiting.length - TODAY_WAITING_MAX }));
-  return out;
 }
 
-function TodayCard({ body, conversation }: { body: TodayBody; conversation: string }) {
-  const [board, setBoard] = useState(false);
+function TodayCard({ body, conversation, at }: { body: TodayBody; conversation: string; at?: string }) {
   // one string, so useStore's compare keeps the card still while nothing it shows changes
-  const waitingText = useStore((s) => (body.waiting?.length ? todayWaitingLines(s, body.waiting).join("\n") : ""));
+  const asks = useStore((s) => (body.waiting?.length ? todayWaitingAsks(s, body.waiting).join(ASK_SEP) : ""));
   return <AssistantCardBoundary kind="today" id={`${conversation}:${body.date}`}><Suspense fallback={null}>
-    <LoadedTodayCard
-      body={body}
-      conversation={conversation}
-      waitingText={waitingText}
-      rowTitleClass={TODAY_ROW_TITLE_CLASS}
-      board={board}
-      setBoard={setBoard}
-      taskBoard={board ? <Suspense fallback={null}><TaskBoard open conversation={conversation} onClose={() => setBoard(false)} /></Suspense> : null}
-    />
+    <LoadedTodayCard body={body} conversation={conversation} at={at} waitingAsks={asks ? asks.split(ASK_SEP) : []} />
   </Suspense></AssistantCardBoundary>;
 }
+const ASK_SEP = "\u001f";
 
 // ── message cards ──
 
@@ -612,13 +593,19 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     const followUp = (event: Event) => {
       if ((event as CustomEvent).detail === conversation) setTray(null);
     };
+    // the Today card's "N tasks in progress" (S16): the In progress tray, the one list of running work
+    const running = (event: Event) => {
+      if ((event as CustomEvent).detail === conversation) setTray("running");
+    };
     window.addEventListener("persona:verification-follow-up", followUp);
     window.addEventListener("persona:task-pending", needs);
     window.addEventListener("persona:task-start", needs);
+    window.addEventListener("persona:task-running", running);
     return () => {
       window.removeEventListener("persona:verification-follow-up", followUp);
       window.removeEventListener("persona:task-pending", needs);
       window.removeEventListener("persona:task-start", needs);
+      window.removeEventListener("persona:task-running", running);
     };
   }, [conversation]);
   const clearerReview = useSyncExternalStore(subscribeReviewReportLab, reviewReportLab, () => false);
