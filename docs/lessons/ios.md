@@ -3507,3 +3507,21 @@ was drawn again at the expiry, so the line never came. A `.task(id: expiry)` tha
 state (as the web's timer does) shows it on time, and a later expiry restarts the task; `PersonaTests/PromptCacheNoteTests`
 hosts the note in a window and checks all three. A view that must change at a moment in time: sleep to it in a task
 keyed by that moment, and test the hosted view, since a check of the expiry logic alone passed throughout.
+
+## Room for a bar drawn on the window: the page's own frame, not padding around it (2026-12-07, #24480)
+
+The Tab Bar layout draws the bar on the shell (`ShellView`, an overlay on `AssistantDrawerLayout`) and the pages give it
+room. Two ways to give that room both failed, and the test that was meant to catch it looked for the wrong element:
+
+- `safeAreaInset(edge: .bottom)` on the page added the room inside a box that already reaches past the screen's foot, so
+  the room landed off screen and the composer went with it.
+- `.padding(.bottom, …)` around the page did the same from outside: the strip hands each page a frame of exactly its own
+  size (`.frame(width: g.size.width, height: g.size.height)`), and padding around a fixed frame makes the whole thing
+  taller than the room it is laid out in instead of making the page shorter — the page was pushed down past the screen
+  (measured: bar 754…840, composer at 860, screen 874). Take the room out of that frame's own height.
+- A bar drawn on the shell must not ask for the home indicator again: the shell's foot already stands clear of it, so a
+  `window.safeAreaInsets.bottom` padding inside the bar left its symbols a whole indicator's height too high, with a
+  dead strip under them. That padding belongs only to a bar whose own box reaches past the screen.
+- The UI test held `app.textViews.firstMatch` for the composer, which matched nothing, so its "the bar clears the
+  composer" check never ran while the bar stood over it. Hold a control by its own id (`shell-composer-field`), and
+  assert the geometry (`XCTAssertGreaterThanOrEqual(bar.frame.minY, input.frame.maxY - 1)`), not just that both exist.

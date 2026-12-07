@@ -276,13 +276,16 @@ struct ShellPageSlide: ViewModifier {
         let p = pager.position
         let delta: CGFloat = CGFloat(index) - p
         let distance: CGFloat = abs(delta)
-        let shown = pager.moving ? distance < 1 : index == pager.page
-        let inReach = (!pager.moving && index == pager.page && index == shell.page)
-            || (pager.restoresPageInput && index == pager.recoveryPage)
+        // More covers the strip (#24480): its page is over them, so they take no taps and VoiceOver does not read
+        // them. Without this a hidden page's rows still took the taps aimed at More's cards.
+        let covered = shell.moreShown
+        let shown = !covered && (pager.moving ? distance < 1 : index == pager.page)
+        let inReach = !covered && ((!pager.moving && index == pager.page && index == shell.page)
+            || (pager.restoresPageInput && index == pager.recoveryPage))
         let offset: CGFloat = pager.moving && railEdge == nil ? delta * pager.width : 0
-        let opacity: CGFloat = railEdge != nil && pager.moving
+        let opacity: CGFloat = covered ? 0 : (railEdge != nil && pager.moving
             ? max(CGFloat(0), CGFloat(1) - distance)
-            : (shown ? CGFloat(1) : CGFloat(0))
+            : (shown ? CGFloat(1) : CGFloat(0)))
         content
             // The page behind is never taken out of the window, so `onDisappear` does not fire for it: `tabIsActive`
             // tells its polling and read reports to stop (docs/apple/ios.md「只在前台做的事」). The page in front, so a drag

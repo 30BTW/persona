@@ -34,6 +34,13 @@ import SwiftUI
         get { messagesAtRoot }
         set { messagesAtRoot = newValue }
     }
+    /// The Tab Bar layout (#24480, `NavigationLayout.tabs`): the places lie along the foot and a tap switches them, so
+    /// the strip never pages between them. Off, the shell is the Separate layout's strip as it was.
+    var tabBar = false
+    /// How deep the More tab's own stack is: 0 at its cards, where the tab bar shows (#24480).
+    var moreDepth = 0
+    /// The More tab is in front (the Tab Bar layout's last place): its cards, or a page opened from them.
+    var moreShown = false
     /// What the drawer or the home page asked the Assistant page to show; `serial` makes the same request count twice.
     private(set) var request: (page: ShellPage, serial: Int)?
     /// Each page says whether it is at its root: the drawer's drag only opens there (pushed pages swipe back).
@@ -87,6 +94,18 @@ import SwiftUI
         if tab == .messages { return 2 }
         return tab == .chats ? 1 : 0
     }
+
+    /// The More tab (#24480): its cards over the place in front. Choosing it again, while it is in front, takes its
+    /// own stack back to the cards, as a tab bar does.
+    func showMore() {
+        if moreShown, moreDepth > 0 { moreBackToRoot += 1 } else { moreShown = true }
+    }
+
+    /// Away from More, back to the place the strip rests on.
+    func leaveMore() { moreShown = false }
+
+    /// Asks the More tab to go back to its cards; it watches the number (`MoreTab`).
+    private(set) var moreBackToRoot = 0
 
     func show(_ page: ShellPage) {
         request = (page, (request?.serial ?? 0) + 1)

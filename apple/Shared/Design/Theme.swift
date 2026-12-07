@@ -1231,6 +1231,9 @@ nonisolated enum Theme {
         /// more, so the names fit in every language (「メッセージ」 at the least scale).
         static let tabBarItemWidth: CGFloat = 56
         static let tabBarItemHeight: CGFloat = 56
+        /// The phone's tab bar along the foot (#24480, `ShellTabBar`): the row of symbols, with the home indicator's
+        /// room under it. A tap target tall and a little more, so a symbol is never against the screen's edge.
+        static let tabBarHeight: CGFloat = 52
         /// iPhone Duo's side column, where the system puts its bars down the side (both displays: an 84 pt safe-area
         /// inset): the strip at the screen's edge the system's bars keep clear of. The status bar is centred on the rest of
         /// the column (its clock 49 pt from the edge on both displays), and so is the side tab bar.

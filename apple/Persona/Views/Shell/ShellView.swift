@@ -19,6 +19,13 @@ struct ShellView: View {
     /// Where the system puts its bars down the side (iPhone Duo's outer display, the inner one on its side): the top
     /// bars are the side rail there (`ShellSideRail`); nil on every other iPhone.
     @State private var railEdge: HorizontalEdge?
+    /// Settings › Appearance › Sidebar (#24480): the Tab Bar layout lays the places along the foot. Nothing picked is
+    /// the Tab Bar at this width (`NavigationLayout.effective`).
+    @StoredValue(NavigationLayout.key) private var navigation = ""
+
+    /// The Tab Bar layout, and so the bar along the foot: never where the system draws its bars down the side (the
+    /// iPhone Duo keeps the rail it was given, #4231).
+    private var tabBar: Bool { railEdge == nil && NavigationLayout.effective(picked: navigation, regular: false) == .tabs }
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -27,6 +34,8 @@ struct ShellView: View {
         @Bindable var model = model
         AssistantDrawerLayout(drawer: shell.drawer, enabled: shell.atRoot,
                               backdrop: Theme.Shell.drawer, pager: shell.pager, sidebar: { sidebar }, page: pages)
+            // on the window, whose foot is the screen's: the bar keeps its own clearance above the home indicator
+            .overlay(alignment: .bottom) { footBar }
             .environment(\.shell, shell)
             .environment(\.shellRailEdge, railEdge)
             .readsVerticalBarEdge($railEdge)
@@ -40,6 +49,7 @@ struct ShellView: View {
             .onChange(of: MessagesPreference.shared.shows, initial: true) { _, enabled in
                 shell.setPageCount(enabled ? 3 : 2)
             }
+            .onChange(of: tabBar, initial: true) { _, on in shell.tabBar = on }
             // The shell takes the app's tab as it is set (`ShellState.route`): not an onChange here, which was skipped now
             // and then (docs/apple/shell.md).
             .onAppear {
@@ -94,14 +104,59 @@ struct ShellView: View {
                         .modifier(ShellPageSlide(shell: shell, index: 2))
                 }
             }
-            .frame(width: g.size.width, height: g.size.height)
-            .overlay(alignment: .top) { ShellMovingBar(pager: shell.pager) }
+            // The page stands that much shorter to give the bar its room, so the composer and the lists end above it.
+            // Its own height, not a safe-area inset and not padding around it: the page is given a frame of exactly
+            // the strip's size, and padding outside that frame only pushed the whole page down past the screen's foot
+            // — the composer went with it, under the bar (measured 12-07: the bar at 754…840 over a composer at 860).
+            .frame(width: g.size.width,
+                   height: max(0, g.size.height - (barShows ? Theme.Shell.tabBarHeight : 0)),
+                   alignment: .top)
+            // The Tab Bar layout's last place (#24480) lies over the strip, which keeps its own state and comes back
+            // as it was. An overlay, not another page of the strip: the Agents list is UIKit's, and inside the stack
+            // it drew over a later sibling, so the cards took its rows' taps.
+            .overlay { if shell.moreShown { MoreTab().transition(.opacity) } }
+            .overlay(alignment: .top) { if !shell.moreShown { ShellMovingBar(pager: shell.pager) } }
             #if DEBUG
             .overlay(alignment: .bottomTrailing) { ShellPagerProbe(shell: shell) }
             #endif
             .onAppear { shell.pager.width = g.size.width }
             .onChange(of: g.size.width) { _, w in shell.pager.width = w }
         }
+    }
+
+    /// The places along the foot in the Tab Bar layout (#24480): on each tab's own root only, and away while the
+    /// keyboard is up, so the composer keeps its room. A page pushed over a tab (an Agent's chat, an Inbox item) has
+    /// its own way back and no bar.
+    /// The bar is on screen: in this layout, on a place's own root — More keeps it through its own stack, whose pages
+    /// are lists with a Back — and never while the keyboard is up, so the composer keeps its room.
+    private var barShows: Bool { shell.tabBar && (shell.moreShown || shell.atRoot) && !KeyboardState.shared.isUp }
+
+    @ViewBuilder private var footBar: some View {
+        if barShows {
+            ShellTabBar(items: tabBarItems, chosen: tabBarChosen, moreWaits: moreWaits) { item in
+                switch item {
+                case .agents: shell.leaveMore(); shell.select(1)
+                case .assistant: shell.leaveMore(); shell.select(0)
+                case .messages: shell.leaveMore(); shell.select(2)
+                case .more: shell.showMore()
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// The dot on More: a page under it waits on the owner. Every card that draws a needs-you count is counted here,
+    /// or the dot told the owner about the Inbox and said nothing about the to-dos waiting one tap away (#24865's
+    /// review); `MorePage.card` is where a card's count is marked needs-you.
+    private var moreWaits: Bool { InboxStore.shared.unreadCount > 0 || (model.todoNavigationCount ?? 0) > 0 }
+
+    private var tabBarItems: [ShellTabBar.Item] {
+        MessagesPreference.shared.shows ? [.agents, .assistant, .messages, .more] : [.agents, .assistant, .more]
+    }
+
+    private var tabBarChosen: ShellTabBar.Item {
+        if shell.moreShown { return .more }
+        return shell.page == 1 ? .agents : shell.page == 2 ? .messages : .assistant
     }
 
     private var sidebar: some View {

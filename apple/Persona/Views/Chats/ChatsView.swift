@@ -6395,6 +6395,26 @@ struct AgentsTopBar: View, Equatable {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("agents-top-bar")
             .modifier(ShellBarAtRest(page: 1)) // ShellMovingBar stands in while the strip slides
+        } else if shell.tabBar {
+            // The Tab Bar layout (#24480): no switch, the places are along the foot. ⋯ and New Session stay.
+            HStack(alignment: .top, spacing: Theme.Space.s) {
+                ShellPersonaButton(id: "work-sidebar-button") { shell.drawer.open() }
+                Spacer(minLength: 0)
+                Menu { AgentsListMenu(actions: menuActions, inline: true) } label: {
+                    ShellCircleLabel(symbol: Theme.Icon.more)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "agents.options", defaultValue: "Display", comment: "The Agents list's options on the tab bar layout: grouping, what it shows, the computers"))
+                .accessibilityIdentifier("agents-options")
+                ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Session [Chats View 58e21b]"), id: "agents-new", action: newSession)
+            }
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.top, Theme.Space.xxs)
+            .shellTopBarScaled()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("agents-top-bar")
+            .modifier(ShellBarAtRest(page: 1))
         } else {
             row($model.selectedTab)
         }

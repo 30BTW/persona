@@ -172,7 +172,9 @@ struct AssistantTopBar: View {
 
     @ViewBuilder private var bar: some View {
         #if os(iOS)
-        if shell != nil { shellBar } else if drawerTitle { drawerRow } else { classicBar }
+        // The Tab Bar layout (#24480) has no switch: the places are along the foot, so the conversation's bar is the
+        // drawer row, as the Sidebar layout's on a phone.
+        if shell?.tabBar == true { drawerRow } else if shell != nil { shellBar } else if drawerTitle { drawerRow } else { classicBar }
         #else
         if shell != nil { shellBar } else { classicBar }
         #endif
