@@ -100,7 +100,7 @@ export function SpaceEntriesSection({ slug, spaceTitle, readOnly, captureTarget 
 
   return (
     <section className="mt-7" data-testid="space-entries-section" aria-label={t("space-entries.section_title")}>
-      <h2 className="mb-1.5 px-1 text-[12px] font-medium text-ink-3">{t("space-entries.section_title")}</h2>
+      <h2 className="mb-1.5 px-1 text-label font-medium text-ink-3">{t("space-entries.section_title")}</h2>
       <p className="mb-3 px-1 text-label leading-relaxed text-ink-3">{t("space-entries.section_hint")}</p>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {ENTRY_META.map((entry) => {
@@ -115,15 +115,15 @@ export function SpaceEntriesSection({ slug, spaceTitle, readOnly, captureTarget 
             onClick={() => setOpen(entry.kind)}
             className="group flex w-full items-start gap-3 rounded-card border border-line bg-surface p-4 text-left shadow-card transition-colors hover:border-accent/40 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-tint text-accent-ink">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-control bg-accent-tint text-accent-ink">
               <Icon name={entry.icon} size={17} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2">
-                <span className="truncate text-[13.5px] font-semibold text-ink">{t(entry.titleKey)}</span>
+                <span className="truncate text-card-title font-semibold text-ink">{t(entry.titleKey)}</span>
                 {badgeFor(entry.kind)}
               </span>
-              <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-3">{t(descKey)}</span>
+              <span className="mt-0.5 block text-label leading-relaxed text-ink-3">{t(descKey)}</span>
             </span>
             <Icon name="chevronRight" size={15} className="mt-1 shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5" />
           </button>
@@ -155,7 +155,7 @@ function CountBadge({ children, label }: { children: React.ReactNode; label: str
     <span
       aria-label={label}
       className={cx(
-        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent-tint px-1.5 text-[11px] font-semibold text-accent-ink",
+        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent-tint px-1.5 text-label font-semibold text-accent-ink",
       )}
     >
       {children}

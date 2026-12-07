@@ -196,8 +196,8 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
                     onClick={() => setIntervalMinutes(o.minutes)}
                     className={
                       intervalMinutes === o.minutes
-                        ? "h-8 rounded-control bg-ink px-3 text-[12.5px] font-medium text-surface"
-                        : "h-8 rounded-control bg-surface px-3 text-[12.5px] text-ink-2 shadow-btn hover:bg-hover"
+                        ? "h-8 rounded-control bg-ink px-3 text-tree-row font-medium text-surface"
+                        : "h-8 rounded-control bg-surface px-3 text-tree-row text-ink-2 shadow-btn hover:bg-hover"
                     }
                   >
                     {t(o.key)}
@@ -218,7 +218,7 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
                 { v: "new", label: t("space-entries.topic_new"), testId: "space-task-topic-new" },
               ]}
             />
-            <span className="mt-1 block text-[11.5px] leading-relaxed text-ink-3">
+            <span className="mt-1 block text-submeta leading-relaxed text-ink-3">
               {topic === "continue" ? t("space-entries.topic_continue_desc") : t("space-entries.topic_new_desc")}
             </span>
           </Field>
@@ -231,7 +231,7 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
       )}
 
       <section>
-        <h3 className="mb-1.5 px-1 text-[12px] font-medium text-ink-3">{t("space-entries.tasks_title")}</h3>
+        <h3 className="mb-1.5 px-1 text-label font-medium text-ink-3">{t("space-entries.tasks_title")}</h3>
         {tasks === null && !loadError && <PanelLoading />}
         {loadError && <PanelError onRetry={() => void load()} />}
         {tasks && tasks.length === 0 && <Empty icon="calendar" title={t("space-entries.task_empty")} />}
@@ -241,7 +241,7 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
               <li key={task.id} data-testid="space-task-row" className="flex items-start gap-3 rounded-card bg-surface p-3 shadow-card">
                 <IconTile icon="calendar" tone={task.enabled ? "accent" : "muted"} />
                 <div className="min-w-0 flex-1">
-                  <p className={task.enabled ? "truncate text-[13px] font-medium text-ink" : "truncate text-[13px] font-medium text-ink-3"}>{task.title}</p>
+                  <p className={task.enabled ? "truncate text-meta font-medium text-ink" : "truncate text-meta font-medium text-ink-3"}>{task.title}</p>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-submeta text-ink-3">
                     <span>{scheduleSummary(task)}</span>
                     <Tag tone={task.enabled ? "green" : "neutral"}>

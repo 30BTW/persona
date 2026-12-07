@@ -47,7 +47,7 @@ export function SpaceRecordingsEntryPanel({ slug, spaceTitle }: { slug: string; 
               <li key={r.id} data-testid="space-recording-row" className="flex items-start gap-3 rounded-card bg-surface p-3 shadow-card">
                 <IconTile icon="mic" tone="accent" />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-medium text-ink">{title}</p>
+                  <p className="truncate text-meta font-medium text-ink">{title}</p>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-submeta text-ink-3">
                     <Tag tone="neutral">{recordingKindLabel(r.kind)}</Tag>
                     {r.started_at && (

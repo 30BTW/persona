@@ -148,7 +148,7 @@ export function CaptureEntryPanel({ slug, spaceTitle, readOnly, captureTarget = 
       )}
 
       <section>
-        <h3 className="mb-1.5 px-1 text-[12px] font-medium text-ink-3">{t("space-entries.capture_list_title")}</h3>
+        <h3 className="mb-1.5 px-1 text-label font-medium text-ink-3">{t("space-entries.capture_list_title")}</h3>
         {captures === null && !loadError && <PanelLoading />}
         {loadError && <PanelError onRetry={() => void load()} />}
         {captures && captures.length === 0 && (
@@ -162,7 +162,7 @@ export function CaptureEntryPanel({ slug, spaceTitle, readOnly, captureTarget = 
                   <Icon name={c.kind === "url" ? "link" : "write"} size={13} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="break-words text-[13px] leading-relaxed text-ink">{c.text || c.url || c.id}</p>
+                  <p className="break-words text-meta leading-relaxed text-ink">{c.text || c.url || c.id}</p>
                   {c.sort?.title && c.sort.title !== c.text && (
                     <p className="mt-0.5 truncate text-label text-ink-3">{c.sort.title}</p>
                   )}

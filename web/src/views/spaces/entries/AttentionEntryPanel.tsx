@@ -143,8 +143,8 @@ export function AttentionEntryPanel({ slug, spaceTitle, readOnly, onMutated }: {
             >
               <Icon name={MODE_ICON[mode]} size={16} className={cx("mt-0.5 shrink-0", selected ? "text-accent-ink" : "text-ink-3")} />
               <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium text-ink">{attentionModeLabel(mode)}</span>
-                <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-3">{t(MODE_DESC_KEY[mode])}</span>
+                <span className="block text-meta font-medium text-ink">{attentionModeLabel(mode)}</span>
+                <span className="mt-0.5 block text-label leading-relaxed text-ink-3">{t(MODE_DESC_KEY[mode])}</span>
               </span>
               {selected && <Icon name="check" size={15} className="mt-1 shrink-0 text-accent-ink" />}
             </button>
@@ -154,7 +154,7 @@ export function AttentionEntryPanel({ slug, spaceTitle, readOnly, onMutated }: {
 
       {draft !== "normal" && (
         <div className="flex flex-col gap-2.5 rounded-card bg-inset p-3" data-testid="space-attention-duration-box">
-          <span className="text-[12px] font-medium text-ink-2">{t("space-entries.duration_label")}</span>
+          <span className="text-label font-medium text-ink-2">{t("space-entries.duration_label")}</span>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("space-entries.duration_label")}>
             {ATTENTION_DURATION_OPTIONS.map((d) => (
               <button
@@ -164,7 +164,7 @@ export function AttentionEntryPanel({ slug, spaceTitle, readOnly, onMutated }: {
                 data-testid={`space-attention-duration-${d.minutes}`}
                 onClick={() => setMinutes(d.minutes)}
                 className={cx(
-                  "h-8 rounded-control px-3 text-[12.5px] transition-colors",
+                  "h-8 rounded-control px-3 text-tree-row transition-colors",
                   minutes === d.minutes ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn hover:bg-hover",
                 )}
               >
@@ -175,8 +175,8 @@ export function AttentionEntryPanel({ slug, spaceTitle, readOnly, onMutated }: {
           {draft === "immersive" && (
             <div className="flex items-center justify-between gap-3 pt-0.5">
               <div className="min-w-0">
-                <p className="text-[12.5px] font-medium text-ink">{t("space-entries.focus_space_label", { space: spaceTitle || slug })}</p>
-                <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">{t("space-entries.focus_space_hint")}</p>
+                <p className="text-tree-row font-medium text-ink">{t("space-entries.focus_space_label", { space: spaceTitle || slug })}</p>
+                <p className="mt-0.5 text-submeta leading-relaxed text-ink-3">{t("space-entries.focus_space_hint")}</p>
               </div>
               <Switch checked={focusSpace} onChange={setFocusSpace} label={t("space-entries.focus_space_label", { space: spaceTitle || slug })} disabled={!canWrite} />
             </div>
