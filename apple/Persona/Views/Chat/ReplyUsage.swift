@@ -43,12 +43,13 @@ struct ReplyUsageFooter: View {
             }
             .font(Theme.Font.caption)
             .foregroundStyle(Theme.Reply.secondaryInk)
-            .padding(.top, Theme.Space.xs)
+            // 12 pt under the reply: at 4 pt a press on its last line went to Translate below it (#24011).
+            .padding(.top, Theme.Space.m)
         } else if let view {
             usageLine(view)
                 .font(Theme.Font.caption)
                 .foregroundStyle(Theme.Reply.secondaryInk)
-                .padding(.top, Theme.Space.xs)
+                .padding(.top, Theme.Space.m)
         }
     }
 
