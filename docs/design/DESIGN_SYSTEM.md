@@ -1642,6 +1642,21 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
 
 - Android Settings (#5233) keeps the current-assistant / this-device / Hub scopes and reuses `JSearchField`, `JListPage`, `JGroupItem`, `JRow`, `JSectionHeader` and the assistant switcher. Search narrows localized entry names and aliases, never account values; clearing it restores the same scopes, and no match uses `JEmptyState`. Models shows uses before a folded Advanced group. Agent groups runtime settings and session triage; Notifications and background groups mobile controls and one phone-check list; About and updates groups app update actions; Connection groups status, address, pairing and diagnostics. These groups reduce navigation choices without changing behavior defaults. Old destinations remain reachable. See `docs/android/android.md`, "Settings navigation and search" for the entry map and capability limits. This requested structure change is a large UI change requiring human screenshot review.
 
+- **In-page tabs (web, #24539)**: a row of tabs that switches which panel of a page is shown (the Tasks workspace's
+  Overview / Decisions / Conflicts / Merge train / Bulk tidy, a task's Hierarchy / Split / Merge / Trace, Settings ›
+  Integrations › Data flow) is `Tabs` (`web/src/ui/Tabs.tsx`) with `TabPanel` for the panel it shows. It serves everyone
+  who reads a page in parts. A tab is its words in one line, an optional 14 px icon before them and an optional count
+  (`CountBadge`: `needs` for what waits for the user, else `neutral`; nothing at zero). The chosen one is in `--ink`
+  with a 2 px `--ink` bar on the row's hairline, the others `--ink-3`; 36 px tall, 44 px on a touch screen. The row
+  never wraps: it scrolls sideways, without a scroll bar, and keeps the chosen tab in view; `end` holds the shown
+  panel's own controls on the same row, above the tabs when the row is too narrow. One keyboard stop: Arrow keys, Home
+  and End move along the row and show that panel at once, skipping a disabled tab; each tab names its panel and the
+  panel its tab; the row has a name. The page keeps which tab is chosen (in its route, in the browser, or for the
+  visit).
+  A tab bar is only for panels of one page. Choosing a value (a view such as List / Board, a filter, a mode) is
+  `Segmented`, a radio group; going to another page is a link marked `aria-current`. No page writes its own
+  `role="tablist"`: `web/src/ui/Tabs.guard.test.ts` refuses one, and its list of places still to move only shrinks.
+
 ### 3.6 Sheets
 
 - **Live recording sheet** (#4240, `RecordingLiveSheet`; full screen and dark while it records since #8731, "The meeting room" below): a screen with its own navigation stack for something that keeps running when it is dismissed. It opens by itself when the activity starts, **Hide** or a swipe leaves it, and a one-row card on the page is the way back. After the activity ends the same sheet cross-fades to a wrap-up of what happens next, so the user is not dropped on a list. Reason: a recording is the one task whose controls must stay under the thumb while the user looks at what is being heard, and whose end needs visible follow-through (saved, transcribed, synced, minutes) instead of a word in a list row. A room meeting's sheet (#3862, a phone meeting recording started while the hub listed `meeting_conversation`) shows the meeting page in place of the live view, and after Stop the same page goes on as the meeting's thread in place of the wrap-up ("Meeting page (#3862)" below); ordinary recordings and #3746 meetings keep this sheet's look.
