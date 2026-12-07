@@ -560,6 +560,17 @@ changes in it, and polling needs no new route, capability or event.
 | Older client, new manager | Without `stream` the route answers `{text}` exactly as before. |
 | Any hub | Unchanged: the route was already forwarded to the manager, and each poll is an ordinary request. |
 
+### A Today card row's time (`at` on `done`, `pending_review`, `waiting`, #25119)
+
+An optional time on each task row of the Today card's body, the key `failed` rows already have. No route, column or
+capability.
+
+| Pair | What happens |
+| --- | --- |
+| New manager, older client | The client ignores `at` and shows the rows as before. |
+| New client, older manager | No `at`: the client shows the row without a time. |
+| New client, card made before the change | The day's card is kept as made: its rows have no `at` until the next day's card. |
+
 ### An activity's summary and the Agent's own words (`activity_summary`, `activity_original`, #24549)
 
 Two optional session fields the manager works out from the node's `activity` line, with words the hub already has in

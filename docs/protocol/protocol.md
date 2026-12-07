@@ -7111,10 +7111,14 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 //         "account"?,"sender"?,"card"?}, a snapshot never updated; card (#24104) is {"card_class":"confirm_send"}, its buttons the entry's suggestion.actions. Clients read the entry for its state: the entry's suggestion still this version from
 //         this conversation offers Send / Got it (POST /api/v1/inbox/{id}/suggestion with that version); otherwise it was sent, filed or
 //         replaced. Not counted in Needs you (the entry is); clients that don't know it skip it
-// today: ref is the user's date for that day; {"date":"2026-11-03","done":[{"id","title"}],"waiting":[{"id","title"}],"pending_review":[{"id","title"}],"working":2,
+// today: ref is the user's date for that day; {"date":"2026-11-03","done":[{"id","title","at"?}],"waiting":[{"id","title","at"?}],"pending_review":[{"id","title","at"?}],"working":2,
 //         "meetings":[{"start","end","title"}],"at_me":[{"name","unread","preview"}],"unread":5} (fields Lark didn't answer for are omitted)
 //         pending_review: this chat's open supervised tasks whose supervision state is pending_review, oldest created first (#4889).
 //         They appear only here, not in waiting, working or done, regardless of their agents' state. Omitted when empty; older clients ignore it.
+//         at (#25119), the row's time, the same key as failed[].at: in done when the task finished (a task no longer listed: its done receipt's time),
+//         in pending_review when it began waiting for review (supervision pending_since, else its last update; the briefing says the same), in waiting
+//         the earliest state_since (else updated_at) of its agents that need the owner, else of those a turn error stopped (not a usage-limit wait).
+//         Omitted when unknown and on a card made before it; older clients ignore it.
 //         "failed":[{"kind":"task|routine","id","ref"?,"title","at","why"?,"skipped"?}],"failed_total":3: what hasn't succeeded since 18:00 yesterday (#4124):
 //         dispatched tasks from this chat that didn't start (kind task, id is the to-do) and failed / skipped scheduled-task runs (kind routine, id is the scheduled task, ref is that run),
 //         newest first, at most 8 entries; failed_total is the total count; why is a short one-line reason. Omitted when empty; old clients ignore it as unknown
