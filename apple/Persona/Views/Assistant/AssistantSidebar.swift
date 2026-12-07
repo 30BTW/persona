@@ -2354,7 +2354,8 @@ extension AssistantSidebar {
     /// (`under`) says Working too.
     private func stateWord(_ s: Session, under: Bool = false) -> String? {
         switch s.state {
-        case .working, .needsYou, .unread: s.state.label
+        case .working: s.isBackgroundWorking || s.waitsInBackground ? s.stateLabel : s.state.label
+        case .needsYou, .unread: s.state.label
         default: under ? AgentState.working.label : s.updatedAt.map { WhenText.text(of: $0) }
         }
     }
