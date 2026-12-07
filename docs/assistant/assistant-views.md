@@ -168,8 +168,8 @@ At most 64 KB per card, 200 cards per chat. Persist content first; push events a
 web draws it as the capsule row's last entry, Summary (`lib/summary-card.ts`, `views/assistant/Tasks.tsx`). The entry
 shows the card's `View.entry_count` (the one number a client folding the card into an entry shows, the hub's) and opens a
 tray holding the card. In the transcript it is one line of its title and counts (`View.counts`: at most four
-`{label, count, color}`, the hub's words and colors, on the card's root only) that opens the same tray. The iPhone still
-draws a count card under the top bar that opens in place (`PinnedCard`). Either way, its title and the text of its
+`{label, count, color}`, the hub's words and colors, on the card's root only) that opens the same tray. The iPhone does
+the same since #25581 (`SummaryCard.swift`, `ActionTray.summary`). Either way, its title and the text of its
 leading section keyed `status` (the progress card's update time) are said beside the card, so the card's first page
 leaves them out; its other pages keep their titles. No client counts the card's rows or reads its fallback for this. Only the manager pins a card: today the progress
 conversation's ([owner-utterances.md](owner-utterances.md) "Progress"); the model's `view_show` and `view_update` neither set

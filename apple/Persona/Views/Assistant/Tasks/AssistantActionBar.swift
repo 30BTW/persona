@@ -12,9 +12,10 @@ import SwiftUI
 // bar holds only what needs you or is under way.
 
 /// One of the bar's entries, and the tray it opens. To Verify appears while there are `user_check` items to verify
-/// (or its tray is open); Finished appears on the bar only while its tray is open (reachable from any open tray header).
+/// (or its tray is open); Finished appears on the bar only while its tray is open (reachable from any open tray header);
+/// Summary, last, while the conversation has a progress summary the hub pins (#25535, `SummaryCard`).
 nonisolated enum ActionTray: String, CaseIterable, Identifiable, Sendable {
-    case needsYou = "needs-you", running, verify, finished
+    case needsYou = "needs-you", running, verify, finished, summary
 
     var id: String { rawValue }
 }
@@ -512,6 +513,8 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     /// Needs You's rows grouped by supervising conversation (`grouped`); empty when the tray is one list, as it always
     /// was. Grouping never changes the rows or the count.
     var needsYouGroups: [NeedsYouGroup] = []
+    /// The progress summary the hub pins in this conversation (#25535): the Summary entry's card; nil without one.
+    var summary: ExtensionAssistantView?
 
     init() {}
 
@@ -531,27 +534,33 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         case .verify: verify
         case .running: running
         case .finished: finished.map { .entry($0.row) }
+        case .summary: []
         }
     }
 
-    /// The number its entry shows: its rows (shelved ones are not counted). Finished's is finished work, never open work.
-    func count(_ tray: ActionTray) -> Int { rows(tray).count }
+    /// The number its entry shows: its rows (shelved ones are not counted). Finished's is finished work, never open work;
+    /// Summary's the hub's `entry_count` (0, no number, from a hub without it).
+    func count(_ tray: ActionTray) -> Int {
+        tray == .summary ? SummaryCard.count(summary) : rows(tray).count
+    }
 
     /// The entries the bar shows: Needs You and In Progress always; To Verify while there are `user_check` items (or
-    /// its tray is open); Finished appears on the bar only while its tray is open (reachable from any open tray's header).
+    /// its tray is open); Finished appears on the bar only while its tray is open (reachable from any open tray's header);
+    /// Summary, last, while the conversation has a summary card (or its tray is open).
     func entries(open: ActionTray?) -> [ActionTray] {
         ActionTray.allCases.filter {
             switch $0 {
             case .needsYou, .running: true
             case .verify: !verify.isEmpty || open == .verify
             case .finished: open == .finished
+            case .summary: summary != nil || open == .summary
             }
         }
     }
 
-    /// Whether the open tray header offers a one-tap link into the 24-hour Finished list.
+    /// Whether the open tray header offers a one-tap link into the 24-hour Finished list (never the summary's).
     func offersFinishedLink(for tray: ActionTray) -> Bool {
-        tray != .finished && !finished.isEmpty
+        tray != .finished && tray != .summary && !finished.isEmpty
     }
 
     /// Groups Needs You (`grouped`) when `enabled` (the main conversation folding background rounds); otherwise one list.
@@ -591,6 +600,7 @@ extension ActionTray {
         case .running: String(localized: "In Progress [Action Bar]")
         case .verify: String(localized: "To Verify [Action Bar]")
         case .finished: String(localized: "Finished [Action Bar]")
+        case .summary: String(localized: "Summary [Action Bar]")
         }
     }
 
@@ -600,6 +610,7 @@ extension ActionTray {
         case .running: String(localized: "Nothing in progress right now")
         case .verify: String(localized: "Nothing waiting for your verification [Action Bar]")
         case .finished: String(localized: "Nothing finished in the last 24 hours")
+        case .summary: String(localized: "No summary yet. [Action Bar]")
         }
     }
 }
@@ -671,7 +682,8 @@ struct AssistantActionBar: View {
                             }
                         }
                     }
-                    ForEach(content.entries(open: open)) { entry($0, count: content.count($0)) }
+                    let entries = content.entries(open: open)
+                    ForEach(entries.filter { $0 != .summary }) { entry($0, count: content.count($0)) }
                     if inMain {
                         WrapUpEntry(conversation: conversation, open: wrapUpOpen) {
                             withAnimation(Theme.Motion.state) {
@@ -680,6 +692,8 @@ struct AssistantActionBar: View {
                             }
                         }
                     }
+                    // The progress summary, last, so the row's places never move for it (#25535).
+                    if entries.contains(.summary) { entry(.summary, count: content.count(.summary), new: SummaryCard.isNew(content.summary)) }
                     // A Mac the model operates (the screen-share module's pill), as the entries.
                     ForEach(Modules.registry.views(at: .chatFooter).filter { $0.shows(.init(activity: computer)) }) {
                         $0.view(.init(activity: computer)).background(Theme.pageBackground, in: .capsule)
@@ -695,6 +709,12 @@ struct AssistantActionBar: View {
         .onChange(of: conversation) { open = nil; wrapUpOpen = false; expanded = []; drawn = []; planChoices = [:] }
         // One tray at a time: Needs You's, In Progress' or Finished's opening closes Wrap Up.
         .onChange(of: open) { if open == nil { expanded = []; drawn = []; planChoices = [:] } else { wrapUpOpen = false } }
+        // The owner opened the summary (its entry, or its line in the transcript): what it shows no longer needs their look,
+        // on every device (#24076); sent only while the hub says it is new.
+        .onChange(of: open) { _, tray in
+            guard tray == .summary else { return }
+            SummaryCard.opened(Self.summary(conversation, key: key), scope: Self.summaryScope(conversation, key: key))
+        }
         // The pager steps aside while a tray is open (#12831).
         .onChange(of: open != nil || wrapUpOpen, initial: true) { _, tray in dock?.trayOpen = tray }
         // Keeps QuestionDockState synchronized for scroll-collapse and non-occlusion without making ChatView observe TasksStore (#22140).
@@ -770,13 +790,27 @@ struct AssistantActionBar: View {
                                   let title = model.assistantConfig?.conversations.first(where: { $0.sessionID == id })?.title
                                   return title == "Claude Code" ? nil : title
                               })
+        content.summary = summary(conversation, key: key)
         return content
     }
 
-    private func entry(_ tray: ActionTray, count: Int) -> some View {
+    /// Where the conversation's live cards are kept (`AssistantViewsStore`): its own hub group's.
+    static func summaryScope(_ conversation: String, key: SessionKey?) -> AssistantViewScope {
+        AssistantViewScope(group: key?.group ?? AppModel.shared.hub?.group ?? "", conversation: conversation)
+    }
+
+    /// The conversation's progress summary (#25535), the card the hub pins.
+    static func summary(_ conversation: String, key: SessionKey?) -> ExtensionAssistantView? {
+        SummaryCard.card(AssistantViewsStore.shared.snapshots[summaryScope(conversation, key: key)] ?? [:])
+    }
+
+    /// `new`: Summary's card still needs the owner's look (`needs_look`, #24076): a purple ring inside the capsule and a
+    /// dot after its number, nothing breathing; VoiceOver says New.
+    private func entry(_ tray: ActionTray, count: Int, new: Bool = false) -> some View {
         let selected = open == tray
         // Needs You with something in it takes the waiting pill's tint; To Verify keeps a calm plain capsule with a
-        // warm indicator dot (parity with Web, #23511); empty entries stay quiet.
+        // warm indicator dot (parity with Web, #23511); Summary a purple one, grey without a number (#25535); empty
+        // entries stay quiet.
         let look: DockCapsule.Look = selected ? .selected : (tray == .needsYou && count > 0 ? .waiting(.needsYou) : .plain)
         return Button {
             Haptics.tap()
@@ -789,10 +823,27 @@ struct AssistantActionBar: View {
                         .scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
                         .accessibilityHidden(true)
                 }
+                if tray == .summary, !selected {
+                    Circle()
+                        .fill(count > 0 ? Theme.Hue.purple : Theme.Hue.gray)
+                        .scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
+                        .accessibilityHidden(true)
+                }
                 Text(tray.title)
                 if let text = CountBadge.text(count) { Text(text).monospacedDigit() }
+                if new, !selected {
+                    Circle()
+                        .fill(Theme.accent)
+                        .scaledFrame(width: Theme.Size.dotXS, height: Theme.Size.dotXS)
+                        .accessibilityHidden(true)
+                }
             }
             .dockCapsule(look)
+            .overlay {
+                if new, !selected {
+                    Capsule().strokeBorder(Theme.Hue.purple, lineWidth: Theme.Size.lineMedium)
+                }
+            }
             // On the page under its see-through fill: the chat fading out behind the row does not read through the
             // words (#3696); with nothing behind, the same pixels as before.
             .background(Theme.pageBackground, in: .capsule)
@@ -800,16 +851,20 @@ struct AssistantActionBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(new ? String(localized: "New [Summary]") : "")
         .accessibilityIdentifier("action-bar.\(tray.rawValue)")
     }
 
     private func tray(_ tray: ActionTray, _ content: ActionTrayContent) -> some View {
         let rows = content.rows(tray)
+        // Summary's tray is named by its card (#25535): "While you were away · 3".
+        let title = tray == .summary ? content.summary?.view.title.flatMap { $0.isEmpty ? nil : $0 } ?? tray.title : tray.title
+        let empty = tray == .summary ? content.summary == nil : rows.isEmpty && (tray != .running || content.shelved.isEmpty)
         return VStack(alignment: .leading, spacing: 0) {
             // One header for every tray (the web's since #24591): the title and its entry's count, the tray's own action
-            // (Finished's link), All Tasks › and ×.
+            // (Finished's link), All Tasks › (not Summary's: it is no list of tasks) and ×.
             HStack(spacing: Theme.Space.s) {
-                (Text(tray.title).foregroundStyle(.secondary)
+                (Text(title).foregroundStyle(.secondary)
                     + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(.tertiary))
                     .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
                     .accessibilityIdentifier("action-tray.title")
@@ -836,20 +891,22 @@ struct AssistantActionBar: View {
                 }
                 // The board has everything; of what finished, the trays list only the last 24 hours' (Finished).
                 // A quiet word and its ›, not a capsule: the board, which has every task (#5392's finger height).
-                Button {
-                    open = nil
-                    store.showBoard = true
-                } label: {
-                    HStack(spacing: Theme.Space.xxs) {
-                        Text("All Tasks [Action Tray]").lineLimit(1)
-                        ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.caption)
+                if tray != .summary {
+                    Button {
+                        open = nil
+                        store.showBoard = true
+                    } label: {
+                        HStack(spacing: Theme.Space.xxs) {
+                            Text("All Tasks [Action Tray]").lineLimit(1)
+                            ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.caption)
+                        }
+                        .font(Theme.Font.captionMedium).foregroundStyle(.secondary).fixedSize()
+                        .tapTargetHeight()
+                        .contentShape(.rect)
                     }
-                    .font(Theme.Font.captionMedium).foregroundStyle(.secondary).fixedSize()
-                    .tapTargetHeight()
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("action-tray.board")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("action-tray.board")
                 // × as the fold's circle (the cards' fold), its middle on the rows' › column; a finger's size around it.
                 Button {
                     withAnimation(Theme.Motion.state) { open = nil }
@@ -867,13 +924,13 @@ struct AssistantActionBar: View {
             .tapTargetHeight()
             .padding(.leading, Theme.Space.m)
             .padding(.trailing, Theme.Space.s)
-            if rows.isEmpty && (tray != .running || content.shelved.isEmpty) {
+            if empty {
                 Text(tray.empty).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
                     .padding(.horizontal, Theme.Space.m)
                     .padding(.bottom, Theme.Space.m)
                     .accessibilityIdentifier("action-tray.empty")
             } else {
-                let cap = min(listHeight, listCap(pinned: tray == .needsYou && pinnedPlan(rows) != nil))
+                let cap = min(listHeight, tray == .summary ? Theme.Size.box380 : listCap(pinned: tray == .needsYou && pinnedPlan(rows) != nil))
                 // As tall as its rows; past the cap they scroll inside the tray, the bar stays where it is.
                 ScrollViewReader { proxy in
                 ScrollView {
@@ -892,6 +949,8 @@ struct AssistantActionBar: View {
                             }
                         } else if tray == .finished {
                             ForEach(content.finished) { finishedRow($0) }
+                        } else if tray == .summary, let card = content.summary {
+                            summaryBody(card)
                         } else {
                             ForEach(rows) { row($0, starting: content.starting, placementWaits: content.placementWaits) }
                         }
@@ -947,6 +1006,29 @@ struct AssistantActionBar: View {
         case .entry(let entry):
             self.entry(entry, starting: starting, placementWaits: placementWaits)
         }
+    }
+
+    /// Summary's tray under its header (#25535): the card's status line (its update time, "No new progress."), then the
+    /// card itself in its pinned look (`assistantCardPinned`: no title or status of its own, no frame), whose View and
+    /// confirm lead to the confirmation page as they always did.
+    private func summaryBody(_ card: ExtensionAssistantView) -> some View {
+        let scope = Self.summaryScope(conversation, key: key)
+        let location = AssistantCardLocation(key: card.id, scope: scope)
+        let status = SummaryCard.status(card.view)
+        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if !status.isEmpty {
+                Text(status).font(Theme.Font.label.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                    .accessibilityIdentifier("action-tray.summary-status")
+            }
+            InteractiveAssistantViewCard(view: card.view, version: card.version,
+                registered: AppModel.shared.features(scope.group).contains("assistant_views"),
+                location: location, deps: .live(location))
+                .environment(\.assistantCardPinned, true)
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.bottom, Theme.Space.s)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("action-tray.summary-card")
     }
 
     /// Folded rows get a short list; an opened card a taller one, and with the plan bar under it room for the next row whole.

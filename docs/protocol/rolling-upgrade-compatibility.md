@@ -678,7 +678,7 @@ pinned card takes it from the one before in the same write (the old card's next 
 
 | Pair | What happens |
 | --- | --- |
-| New client, new manager | The web draws the pinned card as the capsule row's Summary entry and one line in the transcript that opens it (#25535); the iPhone draws it under the conversation's top bar and leaves it out of the transcript. |
+| New client, new manager | The web (#25535) and the iPhone (#25581) draw the pinned card as the capsule row's Summary entry and one line in the transcript that opens it. |
 | New client, older manager | No card carries `pin`; every card stays where it was shown. |
 | Older client, new manager | The older client ignores the field and draws the card in the transcript, where it was shown, as before. |
 | Any client that does not draw the bar | The card stays in the transcript: that is the fallback, not an error. A `pin` value a client does not know is no pin. |
@@ -690,8 +690,8 @@ extension's View with the card's other fields.
 
 | Pair | What happens |
 | --- | --- |
-| New client, new manager | The pinned card shows the counts beside its title; the open card keeps them on top. |
-| New client, older manager | No card carries `counts`: the pinned card shows its title and status with no numbers. |
+| New client, new manager | The transcript's summary line shows the counts after the card's title. |
+| New client, older manager | No card carries `counts`: the summary line shows the card's title alone. |
 | Older client, new manager | The older client ignores the field (unknown fields decode as absent) and draws the card as before. |
 
 `needs_look` (#23246) is a new optional field of the card itself (`View.needs_look`, on the card's root only): the

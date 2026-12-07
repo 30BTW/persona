@@ -135970,6 +135970,30 @@
       },
       "extractionState": "manual"
     },
+    "New [Summary]": {
+      "comment": "Said on the Summary entry and its transcript line while the summary still needs the owner's look",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新着あり"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新情况"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "New Agent Chat…": {
       "localizations": {
         "en": {
@@ -140388,6 +140412,30 @@
           }
         }
       }
+    },
+    "No summary yet. [Action Bar]": {
+      "comment": "The Summary tray when the conversation has no summary card",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No summary yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まとめはまだありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有汇总。"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "No Tasks Yet [Tasks Kernel]": {
       "extractionState": "manual",
@@ -161459,6 +161507,30 @@
       },
       "extractionState": "manual"
     },
+    "Open “%@” [Summary]": {
+      "comment": "VoiceOver: the transcript line that opens the progress summary; the argument is its title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open “%1$@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开「%1$@」"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Open: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -172542,30 +172614,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Pinned": {
-      "comment": "The title of a card pinned to the top of a conversation when the card has none (#23000).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ピン留め"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "置顶"
-          }
-        }
-      }
     },
     "Pinned Messages": {
       "localizations": {
@@ -219419,6 +219467,30 @@
           }
         }
       }
+    },
+    "Summary [Action Bar]": {
+      "comment": "The capsule and tray for the progress summary the hub keeps current (the web's tray_summary)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まとめ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "汇总"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Summary [Hand-Off Card]": {
       "extractionState": "manual",

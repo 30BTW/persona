@@ -76,7 +76,8 @@ final class DigestCardsUITests: XCTestCase {
         }
         let waiting = card.buttons["today.row.waiting.todo_task_tests"]
         XCTAssertTrue(waiting.exists && waiting.label.contains("补齐网络层的单元测试"), waiting.debugDescription)
-        XCTAssertTrue(waiting.label.contains("分钟前"), "the waiting row's time: \(waiting.label)")
+        // its time by the one time rule: minutes or hours ago, or the date when that was yesterday (a run past midnight)
+        XCTAssertTrue(["分钟前", "小时前", "日"].contains { waiting.label.contains($0) }, "the waiting row's time: \(waiting.label)")
         let review = card.buttons["today.row.review.todo_task_release"]
         XCTAssertTrue(review.exists && review.label.contains("等你验收"), review.debugDescription)
         let failed = card.buttons["today.row.failed.todo_task_align"]

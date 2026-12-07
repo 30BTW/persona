@@ -9,14 +9,14 @@ nonisolated struct AssistantCardLocation: Hashable, Sendable {
 
 extension EnvironmentValues {
     @Entry var assistantCardConversation: SessionKey? = nil
-    /// The card is drawn open in its pinned card (#23000, `PinnedCard`), whose count row already shows its title and
-    /// status: on its first page it leaves out its title row and a leading section keyed `status`, and draws no card frame
-    /// of its own; the shared components take the pinned card's look (`ExtensionSectionHead`, `ExtensionComponentRowLabel`,
-    /// a button, `pinnedCardBreak()`).
+    /// The card is drawn in the Summary entry's tray (#25535, the pinned look of #23000), whose header and status line
+    /// already say its title and status: on its first page it leaves out its title row and a leading section keyed
+    /// `status`, and draws no card frame of its own; the shared components take the pinned look (`ExtensionSectionHead`,
+    /// `ExtensionComponentRowLabel`, a button's `pinnedCardButton()`).
     @Entry var assistantCardPinned = false
 }
 
-/// A card's page without its leading section keyed `status`, the line a pinned card's count row says instead (#23000);
+/// A card's page without its leading section keyed `status`, the line the Summary tray says over it instead (#25535);
 /// a `status` section anywhere else stays.
 func withoutLeadingStatus(_ view: ExtensionView) -> ExtensionView {
     guard view.sections.first?.key == "status" else { return view }
@@ -116,7 +116,8 @@ struct InteractiveAssistantViewCard: View {
     private var useEditorialV35: Bool { app.intelligentUIV1Enabled || hasRichVisuals || model.root.model != nil }
     private var standaloneHTML: Bool { AssistantRichMarkdown.supports(model.root) && isStandaloneSeamlessHTML }
 
-    /// On its first page in the pinned card, the count row says the title and the status (`assistantCardPinned`).
+    /// On its first page in the Summary tray, the tray's header and status line say the title and the status
+    /// (`assistantCardPinned`).
     private var headless: Bool { inPinnedBar && model.page == nil }
     /// What the sections draw: without a leading `status` section where the count row says it.
     private var shown: ExtensionView { headless ? withoutLeadingStatus(model.view) : model.view }
@@ -218,7 +219,7 @@ struct InteractiveAssistantViewCard: View {
         }
     }
 
-    /// The card in its frame, or, open in the pinned card, on the pinned card's own surface.
+    /// The card in its frame, or, in the Summary tray, on the tray's own surface.
     @ViewBuilder private var framed: some View {
         if inPinnedBar {
             content.frame(maxWidth: .infinity, alignment: .leading)

@@ -544,7 +544,6 @@ struct FeedLine: View {
     var item: FeedItem
     var group: String = ""
     @Environment(\.chatLayout) private var layout
-    @Environment(\.pinnedCardShown) private var pinnedCardShown
     private var store: TasksStore { .shared }
 
     var body: some View {
@@ -585,15 +584,20 @@ struct FeedLine: View {
                 routed
             }
         case .view:
-            // Until the shared interactive renderer is connected, show the current card's plain-text fallback. A card
-            // pinned to the top is drawn under the top bar instead, where the page has one (PinnedCard, #23000).
+            // A live card, drawn where it was first shown, at its current version. The progress summary the hub pins to
+            // the top is one line here, opening the Summary entry's tray (#25535); the cards it replaced, no longer
+            // pinned, keep their own drawing.
             if let id = item.ref,
                let view = AssistantViewsStore.shared.view(id, conversation: item.conversation, group: group) ?? item.assistantView,
-               view.id == id, view.conversation == item.conversation, !(pinnedCardShown && view.pin == .top) {
-                let location = AssistantCardLocation(key: id, scope: AssistantViewScope(group: group, conversation: item.conversation))
-                InteractiveAssistantViewCard(view: view.view, version: view.version,
-                    registered: AppModel.shared.features(group).contains("assistant_views"),
-                    location: location, deps: .live(location))
+               view.id == id, view.conversation == item.conversation {
+                if view.pin == .top {
+                    SummaryLine(card: view, conversation: item.conversation)
+                } else {
+                    let location = AssistantCardLocation(key: id, scope: AssistantViewScope(group: group, conversation: item.conversation))
+                    InteractiveAssistantViewCard(view: view.view, version: view.version,
+                        registered: AppModel.shared.features(group).contains("assistant_views"),
+                        location: location, deps: .live(location))
+                }
             }
         case .notice:
             // A line the hub wrote (a routine running again once the computer and model are ready, #4305).

@@ -299,15 +299,11 @@ struct ExtensionSectionItems: View {
                                     .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: itemPage, sectionIndex: entry.sectionIndex, itemIndex: entry.itemIndex))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    // In an open pinned card, its scroll may rest below this row (#23000).
-                                    .pinnedCardRowEnd()
                             }
                         }
                     }
                 }
                 .transition(.opacity)
-                // In an open pinned card, the card may end below this block (#23000).
-                .pinnedCardBreak()
             }
             if let more = section.more, let model { ExtensionMoreRow(more: more, model: model, link: $link) }
         }
