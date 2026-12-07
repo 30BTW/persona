@@ -743,6 +743,29 @@
       },
       "extractionState": "manual"
     },
+    "Closed [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クローズ済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭"
+          }
+        }
+      }
+    },
     "Computer [Meeting Device]": {
       "localizations": {
         "en": {
@@ -761,6 +784,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "电脑"
+          }
+        }
+      }
+    },
+    "Conflicts [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflicts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "競合"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有冲突"
           }
         }
       }
@@ -1205,6 +1251,29 @@
       },
       "extractionState": "manual"
     },
+    "Couldn't return: %@ [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't return: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差し戻せませんでした：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打回：%@"
+          }
+        }
+      }
+    },
     "Couldn't save the chat order: %@": {
       "comment": "Toast when moving a chat in the Assistant's list failed; the argument is why (#23285)",
       "localizations": {
@@ -1228,6 +1297,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Criteria checklist · %lld/%lld met [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criteria checklist · %1$lld/%2$lld met"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検収条件 · %1$lld/%2$lld 達成"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验收标准 · 已满足 %1$lld/%2$lld"
+          }
+        }
+      }
     },
     "Danger [Visual Answer Table]": {
       "localizations": {
@@ -1707,6 +1799,29 @@
         }
       }
     },
+    "Evidence changed. Check again before returning; your feedback is kept. [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evidence changed. Check again before returning; your feedback is kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "証拠が更新されました。再確認してから差し戻してください。入力した内容は保持されています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "证据已变化，请重新核对后再打回；已填写的意见已保留。"
+          }
+        }
+      }
+    },
     "Expired [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
       "localizations": {
@@ -1754,6 +1869,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Feedback for returning %@ [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feedback for returning %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を差し戻す理由"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打回「%@」的说明"
+          }
+        }
+      }
     },
     "Files Persona has open": {
       "extractionState": "manual",
@@ -1992,6 +2130,29 @@
       },
       "extractionState": "manual"
     },
+    "In review [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レビュー中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评审中"
+          }
+        }
+      }
+    },
     "Inbox or History [Inbox]": {
       "extractionState": "manual",
       "localizations": {
@@ -2082,6 +2243,29 @@
         }
       }
     },
+    "Live [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稼働中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已上线"
+          }
+        }
+      }
+    },
     "Manual Mark as Read": {
       "localizations": {
         "en": {
@@ -2146,6 +2330,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "标记已读"
+          }
+        }
+      }
+    },
+    "Merged [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merged"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マージ済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已合入"
           }
         }
       }
@@ -2242,6 +2449,29 @@
       },
       "extractionState": "manual"
     },
+    "Not live [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not live"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未稼働"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未上线"
+          }
+        }
+      }
+    },
     "Nothing of This Kind [History]": {
       "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
       "localizations": {
@@ -2289,6 +2519,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Nothing waiting for your verification [Action Bar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing waiting for your verification"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたの確認待ちのタスクはありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无待你验收的任务"
+          }
+        }
+      }
     },
     "Notifications [History]": {
       "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
@@ -2431,6 +2684,29 @@
         }
       }
     },
+    "Optional feedback for rework… [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional feedback for rework…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任意：やり直しの指摘を入力…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选：补充返工说明…"
+          }
+        }
+      }
+    },
     "Original Model [Model Fallback Card]": {
       "extractionState": "manual",
       "localizations": {
@@ -2499,6 +2775,52 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Pass [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pass"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过"
+          }
+        }
+      }
+    },
+    "Pass: %@ [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pass: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过：%@"
+          }
+        }
+      }
     },
     "Persona doesn't start new Agents here until this is resolved.": {
       "extractionState": "manual",
@@ -2683,6 +3005,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Please rework this task based on my feedback: %@ [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please rework this task based on my feedback: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次の指摘に従ってこのタスクをやり直してください：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打回这项任务，请按以下意见返工：%@"
+          }
+        }
+      }
     },
     "Previous Step": {
       "localizations": {
@@ -3593,6 +3938,121 @@
         }
       }
     },
+    "Return [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差戻し"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打回"
+          }
+        }
+      }
+    },
+    "Return recorded; Agent delivery failed. Open the main conversation to continue. [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return recorded; Agent delivery failed. Open the main conversation to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差戻しは記録されましたが Agent に届きませんでした。メイン会話を開いて続けてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已记录打回，但未成功送达 Agent。请打开主对话继续处理。"
+          }
+        }
+      }
+    },
+    "Return: %@ [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差戻し：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打回：%@"
+          }
+        }
+      }
+    },
+    "Returned for rework [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Returned for rework"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "やり直しのため差し戻しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打回返工"
+          }
+        }
+      }
+    },
+    "Returned for rework — please review and update. [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Returned for rework — please review and update."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "やり直しのため差し戻しました。確認して更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打回返工，请复核并更新。"
+          }
+        }
+      }
+    },
     "Saving Changed files setting…": {
       "comment": "Settings › Agent: shown while the Changed files switch is being saved on the hub",
       "extractionState": "manual",
@@ -3640,6 +4100,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Screenshot [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshot"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スクリーンショット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图"
+          }
+        }
+      }
     },
     "Send a message for you [Permission Title]": {
       "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
@@ -3689,6 +4172,29 @@
       },
       "extractionState": "manual"
     },
+    "Send Return [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Return"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差戻しを送信"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认打回"
+          }
+        }
+      }
+    },
     "Sending answer…": {
       "comment": "Under a task decision's typed answer while it goes",
       "localizations": {
@@ -3712,6 +4218,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Sending return… [To Verify]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending return…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差し戻しています…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打回…"
+          }
+        }
+      }
     },
     "Sent for rework [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
@@ -5495,6 +6024,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "要换回原来的模型，请在 Claude Code 里输入 /model 选择它。这可能同时改掉新会话的默认模型。"
+          }
+        }
+      }
+    },
+    "To Verify [Action Bar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To Verify"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待验收"
           }
         }
       }
