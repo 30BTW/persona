@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""mock_hub.py takes no new MOCK_* switch (#12737): every MOCK_* name it reads from the environment is on
+"""Check mock_hub.py's switch freeze and temporary directory lifecycle.
+
+mock_hub.py takes no new MOCK_* switch (#12737): every MOCK_* name it reads from the environment is on
 scripts/mock/mock_hub_switches.txt, and it reads none whose name cannot be seen. A new switch goes into a domain module
 (scripts/mock/mock_domains.py, docs/operations/testing.md "Mock hub domains"). A listed name mock_hub.py no longer reads
 is a notice, not a failure.
@@ -8,10 +10,17 @@ is a notice, not a failure.
 
 Named after mock_hub.py so check-fast runs it whenever mock_hub.py changes (test_<name>.py for a changed <name>.py).
 """
+import base64
+import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -133,6 +142,68 @@ class SwitchFreezeTests(unittest.TestCase):
         self.assertNotIn("MOCK_GONE", new)  # its PRs all closed unmerged
         self.assertEqual(mock_hub_switches.changes(text, new),
                          ["names mock_hub.py reads: 2", "pending: 1 -MOCK_GONE"])
+
+
+class TempDirectoryTests(unittest.TestCase):
+    def setUp(self):
+        temp_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.temp_dir = Path(temp_dir)
+        self.enterContext(patch.object(tempfile, "tempdir", temp_dir))
+
+    def load_hub(self, **switches):
+        spec = importlib.util.spec_from_file_location("mock_hub", HERE / "mock_hub.py")
+        hub = importlib.util.module_from_spec(spec)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_")}
+        with patch.dict(os.environ, {**env, **switches}, clear=True), patch.object(sys, "path", sys.path.copy()):
+            spec.loader.exec_module(hub)
+        return hub
+
+    def test_upload_creates_its_directory_on_demand_and_cleanup_removes_it(self):
+        hub = self.load_hub()
+        self.assertEqual(list(self.temp_dir.iterdir()), [])
+
+        handler = Mock()
+        uploads_url = "/api/v1/looks/uploads"
+        with patch.dict(os.environ, {"MOCK_LOOK_UPLOADS": ""}):
+            for method in ("PATCH", "DELETE"):
+                self.assertTrue(hub.look_uploads_route(handler, method, uploads_url + "/missing", b""))
+                self.assertEqual(handler.send_json.call_args.args[1], 404)
+            self.assertEqual(list(self.temp_dir.iterdir()), [])
+
+            image = hub._png_rgba(1, 1, lambda x, y: (255, 0, 0, 255))
+            body = json.dumps({"name": "Test Look", "image": base64.b64encode(image).decode()}).encode()
+            self.assertTrue(hub.look_uploads_route(handler, "POST", uploads_url, body))
+        look_id = handler.send_json.call_args.args[0]["look"]["id"]
+        upload_dir, = self.temp_dir.glob("mock-look-uploads-*")
+        self.assertEqual(Path(hub.persona_file(f"{look_id}/avatar/64.png")).read_bytes(), image)
+
+        hub._cleanup_persona_temp_dirs()
+        self.assertFalse(upload_dir.exists())
+
+    def test_demo_personas_are_generated_at_import_and_cleanup_keeps_custom_roots(self):
+        custom_root = self.temp_dir / "custom-personas"
+        custom_root.mkdir()
+        with patch("subprocess.run") as generate:
+            hub = self.load_hub(MOCK_PERSONAS=f"demo,{custom_root}")
+        demo_dir, = self.temp_dir.glob("mock-personas-*")
+        self.assertTrue(demo_dir.is_dir())
+        generate.assert_called_once_with(
+            [sys.executable, str(HERE / ".." / "assets" / "make_persona.py"), "demo", "--out", str(demo_dir)],
+            check=True, stdout=sys.stderr,
+        )
+
+        self.assertEqual(list(hub._persona_roots()), [str(demo_dir), str(custom_root)])
+
+        hub._cleanup_persona_temp_dirs()
+        self.assertFalse(demo_dir.exists())
+        self.assertTrue(custom_root.is_dir())
+
+    def test_demo_generation_failure_removes_the_directory_and_fails_import(self):
+        error = subprocess.CalledProcessError(1, "make_persona.py")
+        with patch("subprocess.run", side_effect=error), self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.load_hub(MOCK_PERSONAS="demo")
+        self.assertIs(raised.exception, error)
+        self.assertEqual(list(self.temp_dir.iterdir()), [])
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ It serves machines, agents, conversations, interactions and the inbox, enough fo
 does not know are logged to stderr as MISSING. Timestamps are relative to when it starts. See docs/operations/testing.md.
 """
 import base64, unicodedata
-import argparse, copy, hashlib, itertools, json, math, os, posixpath, re, shlex, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, uuid, zlib
+import argparse, atexit, copy, hashlib, itertools, json, math, os, posixpath, re, shlex, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, uuid, zlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18671,7 +18671,6 @@ PORT_LOG = []
 MOCK_PORT_INFO = {}
 MOCK_FAIL_PORTS = set()
 if os.environ.get("MOCK_PORTS") == "1":
-    import atexit
     import shutil
     import socket
     import ssl
@@ -20249,18 +20248,58 @@ def file_read(path, cwd, offset, stream=False):
 _PERSONA_ARGS = [x for x in os.environ.get("MOCK_PERSONAS", "").split(",") if x]
 BUILTIN_PERSONAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server", "internal", "hub", "personas")
 PERSONA_ROOTS = []  # directories of packages, the built-in one first
+_demo_personas_roots = []
+_uploaded_looks_lock = threading.Lock()
+_uploaded_looks_root = None
+
+
+def _cleanup_persona_temp_dirs():
+    global _uploaded_looks_root
+    with _uploaded_looks_lock:
+        for root in _demo_personas_roots:
+            shutil.rmtree(root, ignore_errors=True)
+            PERSONA_ROOTS.remove(root)
+        _demo_personas_roots.clear()
+        if _uploaded_looks_root is not None:
+            shutil.rmtree(_uploaded_looks_root, ignore_errors=True)
+            _uploaded_looks_root = None
+
+
 if "builtin" in _PERSONA_ARGS:
     PERSONA_ROOTS.append(os.path.realpath(BUILTIN_PERSONAS))
 for arg in _PERSONA_ARGS:
     if arg == "demo":
-        import subprocess, tempfile
-        d = tempfile.mkdtemp(prefix="mock-personas-")
-        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "make_persona.py"),
-                        "demo", "--out", d], check=True, stdout=sys.stderr)
-        PERSONA_ROOTS.append(d)
+        demo_root = tempfile.mkdtemp(prefix="mock-personas-")
+        try:
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "make_persona.py"),
+                            "demo", "--out", demo_root], check=True, stdout=sys.stderr)
+        except BaseException:
+            shutil.rmtree(demo_root, ignore_errors=True)
+            raise
+        PERSONA_ROOTS.append(demo_root)
+        _demo_personas_roots.append(demo_root)
+        if len(_demo_personas_roots) == 1:
+            atexit.register(_cleanup_persona_temp_dirs)
     elif arg != "builtin":
         PERSONA_ROOTS.append(arg)
 PERSONA_TIER = {"tier": os.environ.get("MOCK_PERSONA_TIER", "")}
+
+
+def _uploaded_looks_dir(*, create=False):
+    global _uploaded_looks_root
+    with _uploaded_looks_lock:
+        if create and _uploaded_looks_root is None:
+            _uploaded_looks_root = tempfile.mkdtemp(prefix="mock-look-uploads-")
+            if not _demo_personas_roots:
+                atexit.register(_cleanup_persona_temp_dirs)
+        return _uploaded_looks_root
+
+
+def _persona_roots():
+    yield from PERSONA_ROOTS
+    uploads = _uploaded_looks_dir()
+    if uploads is not None:
+        yield uploads
 
 
 def _persona_files(root):
@@ -20280,7 +20319,7 @@ def _persona_rev(root, files, salt=b""):
 
 def personas():
     out, seen = [], set()
-    for base in PERSONA_ROOTS:
+    for base in _persona_roots():
         if not os.path.isdir(base):
             continue
         for pid in sorted(os.listdir(base)):
@@ -20313,7 +20352,7 @@ def persona_file(rest):
     ext = _ext_looks().get(pid)
     if ext:
         return os.path.join(LOOKS_ROOT, f) if f in ext[1] else None
-    for base in PERSONA_ROOTS:
+    for base in _persona_roots():
         root = os.path.realpath(os.path.join(base, pid))
         p = os.path.realpath(os.path.join(root, f))
         rel = os.path.relpath(p, root) if p.startswith(root + os.sep) else ""
@@ -20389,9 +20428,7 @@ def ext_look_personas():
 # =demo: seeds u-demo0001 (legacy) and u-demo0002 (colors, animated marked working state, still unmarked offline state).
 # MOCK_LOOK_UPLOAD_FILES=fail: the looks POST makes are listed but their files answer 503, so the apps' "made but not
 # downloaded" path (Try Again) can be seen.
-UPLOADED_LOOKS = tempfile.mkdtemp(prefix="mock-look-uploads-")
 MADE_LOOKS = set()
-PERSONA_ROOTS.append(UPLOADED_LOOKS)
 UPLOAD_STATES = ("idle", "thinking", "working", "needs_you", "offline")
 
 
@@ -20713,7 +20750,7 @@ def _look_apng_meta(image_bytes):
 
 def make_uploaded_look(name, image, subtitle="", lid=None, color="auto", states=None, legacy=False):
     lid = lid or "u-" + uuid.uuid4().hex[:8]
-    root = os.path.join(UPLOADED_LOOKS, lid)
+    root = os.path.join(_uploaded_looks_dir(create=True), lid)
     os.makedirs(os.path.join(root, "avatar"), exist_ok=True)
     os.makedirs(os.path.join(root, "dot"), exist_ok=True)
     os.makedirs(os.path.join(root, ".edit"), exist_ok=True)
@@ -20852,12 +20889,13 @@ def look_uploads_route(handler, method, p, raw):
         handler.send_json(out)
         return True
     lid = p[len("/api/v1/looks/uploads/"):]
+    uploads = _uploaded_looks_dir()
+    root = os.path.join(uploads, lid) if uploads is not None else None
     if method == "PATCH" and lid and "/" not in lid:
         if mode == "basic":
             return _look_err(handler, 404, "not_found", "not found")
-        root = os.path.join(UPLOADED_LOOKS, lid)
-        mpath = os.path.join(root, "persona.json")
-        if not os.path.isfile(mpath) or lid.startswith("."):
+        mpath = os.path.join(root, "persona.json") if root is not None else None
+        if mpath is None or not os.path.isfile(mpath) or lid.startswith("."):
             if any(x["id"] == lid for x in personas()):
                 return _look_err(handler, 409, "not_uploaded", "Only avatars made from an uploaded image can be edited here")
             return _look_err(handler, 404, "not_found", "This avatar is no longer on the hub")
@@ -20997,8 +21035,7 @@ def look_uploads_route(handler, method, p, raw):
         handler.send_json({"look": next(l for l in looks if l["id"] == lid)})
         return True
     if method == "DELETE" and lid and "/" not in lid:
-        root = os.path.join(UPLOADED_LOOKS, lid)
-        if not os.path.isdir(root) or lid.startswith("."):
+        if root is None or not os.path.isdir(root) or lid.startswith("."):
             if any(x["id"] == lid for x in personas()):  # a package of the hub's not made from an upload
                 return _look_err(handler, 409, "not_uploaded", "这里只能删除用上传的图片做的形象")
             return _look_err(handler, 404, "not_found", "这个形象已经不在 hub 上了")
