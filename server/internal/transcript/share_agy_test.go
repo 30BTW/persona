@@ -116,7 +116,8 @@ func TestShareAgyInterruptedRelayedRunningAndIncompleteTools(t *testing.T) {
 		// Partial assistant output interrupted by ERROR_MESSAGE.
 		`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Partial before stream error","tool_calls":[{"name":"run_command","args":{"CommandLine":"echo hi"}}]}`,
 		`{"step_index":6,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-02-01T00:01:02Z","error":"stream interrupted"}`,
-		// Positively identified non-owner / automated USER_INPUT sources stay omitted.
+		// Relayed/delegated USER_INPUT sources (e.g. SUBAGENT, cross-session) are included as ordinary user messages;
+		// SYSTEM steps stay omitted as unattended_turn.
 		`{"step_index":7,"source":"SUBAGENT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:02:00Z","content":"Subagent report"}`,
 		`{"step_index":8,"source":"SYSTEM","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:02:01Z","content":"Scheduled wake"}`,
 		`{"step_index":9,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:02:02Z","content":"<USER_REQUEST>\n<cross-session-message from-name=\"peer\">Hello from peer</cross-session-message>\n</USER_REQUEST>"}`,
@@ -132,14 +133,16 @@ func TestShareAgyInterruptedRelayedRunningAndIncompleteTools(t *testing.T) {
 		t.Fatalf("projection failed: %+v %v", out, err)
 	}
 	// Expected messages:
-	// 0: user ("Check token=[REDACTED]", unverified)
-	// 1: assistant ("Partial reply before interrupt", interrupted=true, 1 surviving tool execution)
-	// 2: user ("Switch direction", unverified)
-	// 3: assistant ("Partial before stream error", interrupted=true)
-	// 4: assistant ("Finished normally", interrupted=false)
-	// 5: user ("Final active question", unverified)
-	if len(out.Messages) != 6 {
-		t.Fatalf("messages = %d, want 6: %+v", len(out.Messages), out.Messages)
+	// 0: user ("Check token=[REDACTED]")
+	// 1: assistant ("Partial reply before interrupt", 1 surviving tool execution)
+	// 2: user ("Switch direction")
+	// 3: assistant ("Partial before stream error")
+	// 4: user ("Subagent report", from SUBAGENT source)
+	// 5: user ("Hello from peer", unwrapped from cross-session-message)
+	// 6: assistant ("Finished normally")
+	// 7: user ("Final active question")
+	if len(out.Messages) != 8 {
+		t.Fatalf("messages = %d, want 8: %+v", len(out.Messages), out.Messages)
 	}
 	if out.Messages[0].Message.Role != devicewire.PublicShareRoleUser || out.Messages[0].Message.Text != "Check token=[REDACTED]" {
 		t.Fatalf("msg 0 mismatch: %+v", out.Messages[0].Message)
@@ -150,13 +153,18 @@ func TestShareAgyInterruptedRelayedRunningAndIncompleteTools(t *testing.T) {
 	if out.Messages[3].Message.Text != "Partial before stream error" {
 		t.Fatalf("msg 3 mismatch: %+v", out.Messages[3].Message)
 	}
-	if out.Messages[4].Message.Text != "Finished normally" {
+	if out.Messages[4].Message.Role != devicewire.PublicShareRoleUser || out.Messages[4].Message.Text != "Subagent report" {
 		t.Fatalf("msg 4 mismatch: %+v", out.Messages[4].Message)
+	}
+	if out.Messages[5].Message.Role != devicewire.PublicShareRoleUser || out.Messages[5].Message.Text != "Hello from peer" {
+		t.Fatalf("msg 5 mismatch: %+v", out.Messages[5].Message)
+	}
+	if out.Messages[6].Message.Text != "Finished normally" {
+		t.Fatalf("msg 6 mismatch: %+v", out.Messages[6].Message)
 	}
 	wantCounts := map[string]int{
 		"context_snapshot": 1,
 		"component_limit":  1,
-		"relayed_turn":     2,
 		"unattended_turn":  1,
 		"unfinished_turn":  1,
 	}
@@ -165,8 +173,11 @@ func TestShareAgyInterruptedRelayedRunningAndIncompleteTools(t *testing.T) {
 			t.Fatalf("omission_counts[%q] = %d, want %d (all=%v)", k, out.OmissionCounts[k], want, out.OmissionCounts)
 		}
 	}
+	if out.OmissionCounts["relayed_turn"] != 0 {
+		t.Fatalf("unexpected relayed_turn omissions: %v", out.OmissionCounts)
+	}
 	raw, _ := json.Marshal(out.Messages)
-	for _, forbidden := range []string{"private workspace note", "secret-user-token", "Subagent report", "Scheduled wake", "Hello from peer", "Still streaming"} {
+	for _, forbidden := range []string{"private workspace note", "secret-user-token", "Scheduled wake", "cross-session-message", "Still streaming"} {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("forbidden text %q leaked: %s", forbidden, raw)
 		}

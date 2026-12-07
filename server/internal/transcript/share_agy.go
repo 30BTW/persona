@@ -174,10 +174,12 @@ func cleanAgyShareToolOutput(content string) string {
 }
 
 // ProjectAgyShareBytes projects an untruncated Antigravity transcript_full.jsonl
-// byte snapshot (shared by agy CLI and Antigravity Desktop). Positively
-// identified non-owner envelopes (system/subagent/relayed/approval/compaction)
-// are omitted, Persona model-context blocks are stripped, credentials are
-// redacted, and remaining user inputs are published as ordinary user messages.
+// byte snapshot (shared by agy CLI and Antigravity Desktop). Genuinely automated
+// inputs (SYSTEM steps, task notifications, supervision rounds, heartbeats,
+// approval/action cards, compaction summaries) stay omitted, Persona model-context
+// blocks are stripped, credentials are redacted, and remaining user inputs
+// (including relayed/delegated requester messages) are published as ordinary
+// user messages.
 func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation string, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
 	out := devicewire.ShareProjection{Messages: []devicewire.ShareProjectionMessage{}, Omissions: []string{}}
 	deny := func(reason string) (devicewire.ShareProjection, error) {
@@ -417,12 +419,8 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 				}
 			}
 			src := strings.ToUpper(strings.TrimSpace(step.Source))
-			switch {
-			case src == "SYSTEM":
+			if src == "SYSTEM" {
 				omit("unattended_turn")
-				continue
-			case src != "" && src != "USER_EXPLICIT":
-				omit("relayed_turn")
 				continue
 			}
 			res := classifyAndCleanShareUserInput(step.Content, true)

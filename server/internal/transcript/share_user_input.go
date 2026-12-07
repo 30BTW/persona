@@ -25,21 +25,22 @@ type shareUserInputResult struct {
 }
 
 var (
-	shareAgyUserRequestRe   = lazyre.New(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
-	shareAgyContextLabelRe  = lazyre.New(`(?m)^Content of persona-context://[^\s<>]+:\r?\n`)
-	shareSystemReminderRe   = lazyre.New(`(?s)<system-reminder>.*?</system-reminder>`)
-	shareContextPairTokenRe = lazyre.New(`(?s)<` + compat.ContextPattern() + `(?:\s+[^<>]*)?/?>|</` + compat.ContextPattern() + `\s*>`)
-	shareContextDanglingRe  = lazyre.New(`</?` + compat.ContextPattern() + `(?:\s+[^<>]*)?$`)
-	shareFilePairTokenRe    = lazyre.New(`(?s)<` + compat.FilePattern() + `(?:\s+[^<>]*)?/?>|</` + compat.FilePattern() + `\s*>`)
-	shareFileDanglingRe     = lazyre.New(`</?` + compat.FilePattern() + `(?:\s+[^<>]*)?$`)
-	shareFileStripRe        = lazyre.New(`(?s)<` + compat.FilePattern() + `\b[^>]*?/?>(?:\s*</` + compat.FilePattern() + `>)?`)
-	shareViewErrPairTokenRe = lazyre.New(`(?s)<persona-view-errors(?:\s+[^<>]*)?/?>|</persona-view-errors\s*>`)
-	shareViewErrDanglingRe  = lazyre.New(`</?persona-view-errors(?:\s+[^<>]*)?$`)
-	shareImagesPairTokenRe  = lazyre.New(`(?s)<attached_images(?:\s+[^<>]*)?/?>|</attached_images\s*>`)
-	shareImagesDanglingRe   = lazyre.New(`</?attached_images(?:\s+[^<>]*)?$`)
-	shareImagesStripRe      = lazyre.New(`(?s)<attached_images>.*?</attached_images>`)
-	shareImageNumStripRe    = lazyre.New(`\[Image #\d+\]\s?`)
-	sharePastedCloseStripRe = lazyre.New(`</[\\/]*pasted_content(?:\s+id="[^"]*")?\s*>`)
+	shareAgyUserRequestRe         = lazyre.New(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
+	shareAgyContextLabelRe        = lazyre.New(`(?m)^Content of persona-context://[^\s<>]+:\r?\n`)
+	shareSystemReminderRe         = lazyre.New(`(?s)<system-reminder>.*?</system-reminder>`)
+	shareSideConversationMarkerRe = lazyre.New(`<persona-side-conversation\s*/>`)
+	shareContextPairTokenRe       = lazyre.New(`(?s)<` + compat.ContextPattern() + `(?:\s+[^<>]*)?/?>|</` + compat.ContextPattern() + `\s*>`)
+	shareContextDanglingRe        = lazyre.New(`</?` + compat.ContextPattern() + `(?:\s+[^<>]*)?$`)
+	shareFilePairTokenRe          = lazyre.New(`(?s)<` + compat.FilePattern() + `(?:\s+[^<>]*)?/?>|</` + compat.FilePattern() + `\s*>`)
+	shareFileDanglingRe           = lazyre.New(`</?` + compat.FilePattern() + `(?:\s+[^<>]*)?$`)
+	shareFileStripRe              = lazyre.New(`(?s)<` + compat.FilePattern() + `\b[^>]*?/?>(?:\s*</` + compat.FilePattern() + `>)?`)
+	shareViewErrPairTokenRe       = lazyre.New(`(?s)<persona-view-errors(?:\s+[^<>]*)?/?>|</persona-view-errors\s*>`)
+	shareViewErrDanglingRe        = lazyre.New(`</?persona-view-errors(?:\s+[^<>]*)?$`)
+	shareImagesPairTokenRe        = lazyre.New(`(?s)<attached_images(?:\s+[^<>]*)?/?>|</attached_images\s*>`)
+	shareImagesDanglingRe         = lazyre.New(`</?attached_images(?:\s+[^<>]*)?$`)
+	shareImagesStripRe            = lazyre.New(`(?s)<attached_images>.*?</attached_images>`)
+	shareImageNumStripRe          = lazyre.New(`\[Image #\d+\]\s?`)
+	sharePastedCloseStripRe       = lazyre.New(`</[\\/]*pasted_content(?:\s+id="[^"]*")?\s*>`)
 )
 
 func shareBalancedTags(s string, tokRe, danglingRe *regexp.Regexp) bool {
@@ -90,10 +91,30 @@ func isShareLocalCLICommand(trimmed string) bool {
 		strings.HasPrefix(trimmed, "<bash-stderr>")
 }
 
+func shareAutomatedUserInputOmission(trimmed string) (string, bool) {
+	if strings.HasPrefix(trimmed, "<CONTEXT_SUMMARY>") {
+		return "compaction_summary", true
+	}
+	if strings.HasPrefix(trimmed, "<task-notification>") ||
+		strings.HasPrefix(trimmed, queuedNoticePrefix) ||
+		prompts.IsSuperviseRound(trimmed) {
+		return "unattended_turn", true
+	}
+	if _, ok := codexHeartbeatPrompt(trimmed); ok {
+		return "unattended_turn", true
+	}
+	if strings.Contains(trimmed, "<persona-approval-result") || strings.Contains(trimmed, "<persona-action") {
+		return "card_or_approval", true
+	}
+	return "", false
+}
+
 // classifyAndCleanShareUserInput classifies a native runtime user input record,
-// separates positively identified peer/relayed/unattended/approval/compaction
-// traffic from owner-entered prompts, strips Persona model-context envelopes,
-// and redacts credentials before display clipping.
+// omits genuinely automated non-conversational inputs (compaction summaries,
+// task notifications, queued notices, supervision rounds, heartbeats, and
+// approval/action cards), unwraps relayed requester envelopes (cross-session,
+// teammate, and Paseo agent-message) into ordinary user messages, strips
+// Persona model-context envelopes, and redacts credentials before clipping.
 func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult {
 	s := raw
 	if isAgy {
@@ -116,55 +137,51 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 		return shareUserInputResult{outcome: shareUserInputSkip}
 	}
 
-	// Positively identified non-owner or automated inputs stay omitted under explicit reasons.
-	if strings.HasPrefix(trimmed, "<CONTEXT_SUMMARY>") {
-		return shareUserInputResult{outcome: shareUserInputOmit, reason: "compaction_summary"}
+	if reason, ok := shareAutomatedUserInputOmission(trimmed); ok {
+		return shareUserInputResult{outcome: shareUserInputOmit, reason: reason}
 	}
-	if strings.HasPrefix(trimmed, "<task-notification>") ||
-		strings.HasPrefix(trimmed, queuedNoticePrefix) ||
-		prompts.IsSuperviseRound(trimmed) {
-		return shareUserInputResult{outcome: shareUserInputOmit, reason: "unattended_turn"}
-	}
-	if _, ok := codexHeartbeatPrompt(trimmed); ok {
-		return shareUserInputResult{outcome: shareUserInputOmit, reason: "unattended_turn"}
-	}
-	if strings.Contains(trimmed, "<persona-approval-result") || strings.Contains(trimmed, "<persona-action") {
-		return shareUserInputResult{outcome: shareUserInputOmit, reason: "card_or_approval"}
-	}
-	if _, _, ok := CrossSession(trimmed); ok || teammateRe.MatchString(trimmed) {
-		return shareUserInputResult{outcome: shareUserInputOmit, reason: "relayed_turn"}
-	}
-	if prompts.ParseRelaySource(trimmed) != nil || prompts.ParseRelayQuoteID(trimmed) != "" || prompts.IsSideConversation(trimmed) {
-		return shareUserInputResult{outcome: shareUserInputOmit, reason: "relayed_turn"}
-	}
+
+	var strippedOmissions []string
 	if envelopes := paseoEnvelopes(trimmed); len(envelopes) > 0 {
-		allUser := true
-		hasRelayed := false
-		var userBodies []string
+		var bodies []string
 		for _, env := range envelopes {
 			switch env.kind {
-			case "user-message":
+			case "user-message", "agent-message":
 				if body := strings.TrimSpace(env.body); body != "" {
-					userBodies = append(userBodies, body)
+					bodies = append(bodies, body)
 				}
-			case "agent-message", "agent-notification":
-				allUser = false
-				hasRelayed = true
 			default:
-				allUser = false
+				strippedOmissions = append(strippedOmissions, "unattended_turn")
 			}
 		}
-		if !allUser {
-			if hasRelayed {
-				return shareUserInputResult{outcome: shareUserInputOmit, reason: "relayed_turn"}
+		if len(bodies) == 0 {
+			if len(strippedOmissions) > 0 {
+				return shareUserInputResult{outcome: shareUserInputOmit, reason: "unattended_turn"}
 			}
-			return shareUserInputResult{outcome: shareUserInputOmit, reason: "unattended_turn"}
+			return shareUserInputResult{outcome: shareUserInputSkip}
 		}
-		s = strings.Join(userBodies, "\n\n")
+		s = strings.Join(bodies, "\n\n")
 		trimmed = strings.TrimSpace(s)
+	}
+	if from, body, ok := CrossSession(trimmed); ok {
+		if from == PersonaPeer {
+			body = personaWords(body)
+		}
+		s = strings.TrimSpace(body)
+		trimmed = s
 		if trimmed == "" {
 			return shareUserInputResult{outcome: shareUserInputSkip}
 		}
+	} else if m := teammateRe.FindStringSubmatch(trimmed); m != nil {
+		s = strings.TrimSpace(m[2])
+		trimmed = s
+		if trimmed == "" {
+			return shareUserInputResult{outcome: shareUserInputSkip}
+		}
+	}
+
+	if reason, ok := shareAutomatedUserInputOmission(trimmed); ok {
+		return shareUserInputResult{outcome: shareUserInputOmit, reason: reason}
 	}
 
 	// Fail closed on unclosed/truncated Persona structural envelopes rather than leaking context.
@@ -172,7 +189,6 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 		return shareUserInputResult{outcome: shareUserInputOmit, reason: "component_incomplete"}
 	}
 
-	var strippedOmissions []string
 	if strings.Contains(s, "<persona-view-errors") {
 		replaced := ViewErrorsRe.Regexp().ReplaceAllString(s, "")
 		if replaced != s {
@@ -195,7 +211,13 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 				}
 			}
 			out.WriteString(before)
-			if strings.TrimSpace(b.Attrs()) == "" {
+			attrs := strings.TrimSpace(b.Attrs())
+			if attrs == "" ||
+				strings.Contains(attrs, `kind="side-conversation"`) ||
+				strings.Contains(attrs, `kind='side-conversation'`) ||
+				strings.Contains(attrs, `kind="message-source"`) ||
+				strings.Contains(attrs, `kind='message-source'`) ||
+				prompts.ParseRelaySource(s[b.Start():b.End()]) != nil {
 				strippedOmissions = append(strippedOmissions, "context_snapshot")
 			} else {
 				strippedOmissions = append(strippedOmissions, "forwarded_content")
@@ -209,6 +231,7 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 		out.WriteString(s[prev:])
 		s = out.String()
 	}
+	s = dropTagged(shareSideConversationMarkerRe, "<persona-side-conversation", s)
 	if replaced := shareFileStripRe.Regexp().ReplaceAllString(s, ""); replaced != s {
 		strippedOmissions = append(strippedOmissions, "forwarded_content")
 		s = replaced

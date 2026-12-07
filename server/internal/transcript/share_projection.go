@@ -68,11 +68,36 @@ func CaptureShareProjection(ctx context.Context, path, incarnation string, previ
 }
 
 type shareRecord struct {
-	entry      entry
-	start, end int64
-	id         string
-	blocks     []block
-	human      bool
+	entry          entry
+	start, end     int64
+	id             string
+	blocks         []block
+	human          bool
+	originKind     string
+	originName     string
+	originBody     string
+	originHandback bool
+}
+
+func claudeShareOrigin(e entry, raw []byte) (kind, name, body string, handback bool) {
+	var o struct {
+		Kind     string `json:"kind"`
+		Name     string `json:"name"`
+		Body     string `json:"body"`
+		Handback bool   `json:"handback"`
+	}
+	if len(e.Origin) > 0 && json.Unmarshal(e.Origin, &o) == nil && o.Kind != "" {
+		return o.Kind, o.Name, o.Body, o.Handback
+	}
+	if e.Attachment != nil && e.Attachment.Type == "queued_command" {
+		if attOrigin := attachmentOrigin(raw); len(attOrigin) > 0 && json.Unmarshal(attOrigin, &o) == nil && o.Kind != "" {
+			return o.Kind, o.Name, o.Body, o.Handback
+		}
+		if e.Attachment.Origin != nil && e.Attachment.Origin.Kind != "" {
+			return e.Attachment.Origin.Kind, e.Attachment.Origin.Name, e.Attachment.Origin.Body, false
+		}
+	}
+	return "", "", "", false
 }
 
 func shareBlocks(raw json.RawMessage) ([]block, bool) {
@@ -113,9 +138,9 @@ func shareHuman(e entry) bool {
 }
 
 // ProjectShareBytes bypasses the ordinary Item cache and all parser clipping.
-// Positively identified peer/relayed and automated inputs are omitted; native
-// user prompts are published as ordinary user messages after context stripping
-// and credential redaction.
+// Automated non-conversational inputs stay omitted; native and relayed requester
+// prompts are published as ordinary user messages after context stripping and
+// credential redaction.
 func ProjectShareBytes(ctx context.Context, data []byte, source, incarnation string, previous *devicewire.ShareFrontier) (devicewire.ShareProjection, error) {
 	first := firstNonEmptyLine(data)
 	if isCodexLine(first) {
@@ -223,7 +248,19 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 			round = round || prompt && b.Type == "text" && prompts.IsSuperviseRound(b.Text)
 		}
 		tree.add(treeRec{uuid: id, parent: e.ParentUUID, prompt: prompt, reply: e.Type == "assistant" && !e.IsSidechain, system: e.Type == "system", turnEnd: e.Type == "system" && e.Subtype == "turn_duration", round: round})
-		records = append(records, shareRecord{entry: e, start: int64(start), end: int64(end), id: id, blocks: blocks, human: human})
+		oKind, oName, oBody, oHandback := claudeShareOrigin(e, raw)
+		records = append(records, shareRecord{
+			entry:          e,
+			start:          int64(start),
+			end:            int64(end),
+			id:             id,
+			blocks:         blocks,
+			human:          human,
+			originKind:     oKind,
+			originName:     oName,
+			originBody:     oBody,
+			originHandback: oHandback,
+		})
 		start = end
 		if len(records) > 100000 {
 			return deny("source_limit")
@@ -355,32 +392,79 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 				current.execution[index].Results = append(current.execution[index].Results, devicewire.ShareResult{Text: ShareDisplayText(text)})
 			}
 		}
-		if r.human || e.Type == "user" {
+		isQueuedPrompt := e.Type == "attachment" && e.Attachment != nil && e.Attachment.Type == "queued_command" && e.Attachment.CommandMode == "prompt" && !e.IsSidechain
+		if r.human || e.Type == "user" || isQueuedPrompt {
 			onlyResults := len(r.blocks) > 0
 			for _, b := range r.blocks {
 				onlyResults = onlyResults && b.Type == "tool_result"
 			}
-			if r.human || !onlyResults {
-				originKind := claudeOriginKind(e)
+			if r.human || isQueuedPrompt || !onlyResults {
+				emitUserInput := func(rawText string, idPrefix string) bool {
+					res := classifyAndCleanShareUserInput(rawText, false)
+					switch res.outcome {
+					case shareUserInputInterrupt:
+						return finish(true)
+					case shareUserInputSkip:
+						// Local CLI wrappers (e.g. /clear, /model, stdout) are not conversation turns.
+						return true
+					case shareUserInputOmit:
+						if !finish(true) {
+							return false
+						}
+						omission(res.reason)
+						return true
+					case shareUserInputInclude:
+						if !finish(true) {
+							return false
+						}
+						for _, reason := range res.omissions {
+							omission(reason)
+						}
+						return add(idPrefix+r.id, r.start, e.Timestamp, devicewire.PublicShareMessage{
+							Role: devicewire.PublicShareRoleUser,
+							Text: res.text,
+						})
+					}
+					return true
+				}
 				switch {
 				case e.IsCompactSummary:
 					if !finish(true) {
 						return deny("source_limit")
 					}
 					omission("compaction_summary")
-				case originKind == "peer":
-					if !finish(true) {
+				case r.originKind == "peer":
+					if r.originHandback {
+						if !finish(true) {
+							return deny("source_limit")
+						}
+						omission("unattended_turn")
+						break
+					}
+					var texts []string
+					for _, b := range r.blocks {
+						if b.Type == "text" {
+							texts = append(texts, b.Text)
+						}
+					}
+					rawText := strings.Join(texts, "\n")
+					if strings.TrimSpace(r.originBody) != "" {
+						rawText = r.originBody
+					}
+					if r.originName == PersonaPeer {
+						rawText = personaWords(rawText)
+					}
+					if !emitUserInput(rawText, "user:") {
 						return deny("source_limit")
 					}
-					omission("relayed_turn")
 				case e.IsMeta:
 					// Hidden internal context lines (e.g. local-command-caveat, image source notes).
-				case originKind == "task-notification":
+				case r.originKind == "task-notification":
 					if !finish(true) {
 						return deny("source_limit")
 					}
 					omission("unattended_turn")
-				case originKind != "" && originKind != "human":
+				case r.originKind != "" && r.originKind != "human":
 					if !finish(true) {
 						return deny("source_limit")
 					}
@@ -392,36 +476,12 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 							texts = append(texts, b.Text)
 						}
 					}
-					res := classifyAndCleanShareUserInput(strings.Join(texts, "\n"), false)
-					switch res.outcome {
-					case shareUserInputInterrupt:
-						if !finish(true) {
-							return deny("source_limit")
-						}
-					case shareUserInputSkip:
-						// Local CLI wrappers (e.g. /clear, /model, stdout) are not conversation turns.
-					case shareUserInputOmit:
-						if !finish(true) {
-							return deny("source_limit")
-						}
-						omission(res.reason)
-					case shareUserInputInclude:
-						if !finish(true) {
-							return deny("source_limit")
-						}
-						for _, reason := range res.omissions {
-							omission(reason)
-						}
-						idPrefix := "user:"
-						if r.human {
-							idPrefix = "human:"
-						}
-						if !add(idPrefix+r.id, r.start, e.Timestamp, devicewire.PublicShareMessage{
-							Role: devicewire.PublicShareRoleUser,
-							Text: res.text,
-						}) {
-							return deny("source_limit")
-						}
+					idPrefix := "user:"
+					if r.human {
+						idPrefix = "human:"
+					}
+					if !emitUserInput(strings.Join(texts, "\n"), idPrefix) {
+						return deny("source_limit")
 					}
 				}
 			}
