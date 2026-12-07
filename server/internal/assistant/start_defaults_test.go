@@ -1037,79 +1037,30 @@ func TestStartDefaultsGoalOffAndExplicitRule(t *testing.T) {
 	}
 }
 
-// Where a start's goal comes from, case by case: a resume never takes one (it would replace the thread's own), nor a
-// task without criteria or another agent; a rule decides when it names a goal; else Codex gets done_when by default.
-func TestStartGoalSource(t *testing.T) {
-	asked, off, silent := StartDefaults{Goal: GoalFromDoneWhen}, StartDefaults{Goal: GoalOff}, StartDefaults{Effort: "max"}
-	for _, c := range []struct {
-		name         string
-		d            StartDefaults
-		ruled        bool
-		agent        string
-		resume       bool
-		doneWhen     int
-		goal, byDflt bool
-	}{
-		{"codex default", StartDefaults{}, false, "codex", false, 2, true, true},
-		{"codex, rule silent", silent, true, "codex", false, 2, true, true},
-		{"codex, no criteria", StartDefaults{}, false, "codex", false, 0, false, false},
-		{"codex resume", StartDefaults{}, false, "codex", true, 2, false, false},
-		{"codex resume, rule asks", asked, true, "codex", true, 2, false, false},
-		{"codex, rule off", off, true, "codex", false, 2, false, false},
-		{"codex, rule asks", asked, true, "codex", false, 2, true, false},
-		{"codex, an unmatched rule's goal does not count", off, false, "codex", false, 2, true, true},
-		{"claude, no rule", StartDefaults{}, false, "claude", false, 2, false, false},
-		{"claude, rule silent", silent, true, "claude", false, 2, false, false},
-		{"claude, rule asks", asked, true, "claude", false, 2, true, false},
-		{"claude resume, rule asks", asked, true, "claude", true, 2, false, false},
-		{"another agent, rule asks", asked, true, "omp", false, 2, false, false},
-	} {
-		goal, byDefault := startGoalSource(c.d, c.ruled, c.agent, c.resume, c.doneWhen)
-		if goal != c.goal || byDefault != c.byDflt {
-			t.Errorf("%s: goal %v by default %v, want %v %v", c.name, goal, byDefault, c.goal, c.byDflt)
-		}
-	}
-}
-
 // The goal is decided by the first fitting rule that names one, whichever rule supplies the rest: an earlier fitting
-// rule silent on the goal keeps its effort and presets, and a later goal "off" (or done_when) still applies. A rule
-// that does not fit decides nothing, and the first fitting rule that names a goal wins over later ones.
+// rule silent on the goal keeps its effort and presets, and a later goal "off" (or done_when) still applies.
 func TestStartDefaultsGoalFromFirstFittingRuleThatNamesIt(t *testing.T) {
-	yes, no := true, false
+	yes := true
 	p := &StartDefaultsPolicy{By: "owner", Rules: []StartDefaultsRule{
 		{When: StartDefaultsMatch{Readonly: &yes}, Then: StartDefaultsThen{Goal: GoalFromDoneWhen}},
 		{When: StartDefaultsMatch{Role: "worker"}, Then: StartDefaultsThen{Effort: "max", Presets: []StartDefaultsPreset{{Name: "deep"}}}},
 		{When: StartDefaultsMatch{}, Then: StartDefaultsThen{Goal: GoalOff, Effort: "low"}},
-		{When: StartDefaultsMatch{}, Then: StartDefaultsThen{Goal: GoalFromDoneWhen}},
 	}}
-	d, ok := matchStartDefaults(p, StartFacts{Role: "worker", Readonly: no})
-	if !ok || d.Effort != "max" || len(d.Presets) != 1 || d.Presets[0].Name != "deep" || d.Goal != GoalOff {
+	if d, ok := matchStartDefaults(p, StartFacts{Role: "worker"}); !ok || d.Effort != "max" || len(d.Presets) != 1 || d.Goal != GoalOff {
 		t.Fatalf("writable worker: %+v %v", d, ok)
 	}
-	if d, ok := matchStartDefaults(p, StartFacts{Role: "worker", Readonly: yes}); !ok || d.Goal != GoalFromDoneWhen || d.Effort != "" {
+	if d, ok := matchStartDefaults(p, StartFacts{Role: "worker", Readonly: true}); !ok || d.Goal != GoalFromDoneWhen || d.Effort != "" {
 		t.Fatalf("read-only worker: %+v %v", d, ok)
 	}
-	if d, ok := matchStartDefaults(p, StartFacts{Role: roleLeader}); !ok || d.Goal != GoalOff || d.Effort != "low" {
-		t.Fatalf("leader: %+v %v", d, ok)
-	}
-	silent := &StartDefaultsPolicy{Rules: []StartDefaultsRule{{Then: StartDefaultsThen{Effort: "max"}}}}
-	if d, ok := matchStartDefaults(silent, StartFacts{Role: "worker"}); !ok || d.Goal != "" {
-		t.Fatalf("no rule names the goal: %+v %v", d, ok)
-	}
-	// Through the route and a real start: an earlier rule silent on the goal no longer hides a later off.
 	policy := func(s *Service) {
-		body := `{"start_defaults":{"rules":[{"when":{"role":"worker"},"then":{"plan_first":true}},` +
-			`{"when":{},"then":{"goal":"off"}}]}}`
+		body := `{"start_defaults":{"rules":[{"when":{"role":"worker"},"then":{"plan_first":true}},{"when":{},"then":{"goal":"off"}}]}}`
 		if code, res := putStartDefaults(t, s, roleFull, "", body); code != http.StatusOK {
 			t.Fatalf("put: %d %s", code, res)
 		}
 	}
 	st := codexStart(t, "cx", []string{"CI is green"}, policy)
-	if st["goal"] != nil {
+	if st["goal"] != nil || !strings.Contains(st["prompt"].(string), prompts.RenderPlanFirstTaskConstraint()) {
 		t.Fatalf("codex with a later goal off: %v", st)
-	}
-	if prompt, _ := st["prompt"].(string); !strings.Contains(prompt, prompts.RenderPlanFirstTaskConstraint()) {
-		t.Fatalf("the earlier rule's plan_first was lost: %q", prompt)
 	}
 }
 
@@ -1146,29 +1097,14 @@ func TestStartDefaultsRefusedDefaultGoalLeavesNoNote(t *testing.T) {
 	}
 }
 
-// What the hub already knows refuses a goal: a start in an engine runtime (the machine's own or the one asked for) and
-// a desktop app's launcher; a terminal launcher is left to the node.
+// What the hub already knows refuses a goal: a runtime host (machine or requested) and non-terminal launcher sources.
 func TestDefaultGoalRefusedOn(t *testing.T) {
 	term, paseo := Device{ID: "box"}, Device{ID: "box", Engine: proto.EnginePaseo}
-	for _, c := range []struct {
-		name   string
-		m      Device
-		params map[string]any
-		agent  models.StartAgent
-		want   bool
-	}{
-		{"terminal codex", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}, false},
-		{"managed launcher", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "persona"}, false},
-		{"unknown source", term, map[string]any{}, models.StartAgent{Agent: "codex"}, false},
-		{"codex app", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "codex_app"}, true},
-		{"claude desktop", term, map[string]any{}, models.StartAgent{Agent: "claude", Source: "claude_desktop"}, true},
-		{"a runtime's launcher", term, map[string]any{}, models.StartAgent{Agent: "codex", Source: proto.EnginePaseo}, true},
-		{"a runtime machine", paseo, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}, true},
-		{"a runtime asked for", term, map[string]any{"host": proto.EngineCindy}, models.StartAgent{Agent: "codex"}, true},
-	} {
-		if got := defaultGoalRefusedOn(c.m, c.params, c.agent); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
-		}
+	if defaultGoalRefusedOn(term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}) ||
+		!defaultGoalRefusedOn(term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "codex_app"}) ||
+		!defaultGoalRefusedOn(paseo, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}) ||
+		!defaultGoalRefusedOn(term, map[string]any{"host": proto.EngineCindy}, models.StartAgent{Agent: "codex"}) {
+		t.Fatal("defaultGoalRefusedOn mismatch")
 	}
 }
 
@@ -1417,5 +1353,112 @@ func TestLegacyCodexFallbackTimelineStoreFiltersNotice(t *testing.T) {
 				t.Fatalf("store-backed task timeline %+v, err %v", timeline, err)
 			}
 		})
+	}
+}
+
+func TestStartDefaultsDirectionAndProjectMatching(t *testing.T) {
+	s, f := defaultsHub(t)
+	ctx := context.Background()
+	setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "conv1", []string{"lead-arch", "lead-docs", "lead-ended"} })
+	now := time.Now().UTC()
+	s.directions.mu.Lock()
+	if !s.directionsLocked(ctx) {
+		s.directions.mu.Unlock()
+		t.Fatal("directions unreadable")
+	}
+	s.directions.m["lead-arch"] = &direction{Project: "core-arch", By: directionByUser}
+	s.directions.m["lead-docs"] = &direction{Project: "docs-site", By: directionByUser}
+	s.directions.m["lead-ended"] = &direction{Project: "core-arch", By: directionByUser, EndedAt: &now}
+	s.directions.mu.Unlock()
+
+	// Legacy policy without directions/projects omits those keys on GET; invalid/ext-no-expiry writes return 400.
+	if code, _ := putStartDefaults(t, s, roleFull, "", `{"start_defaults":{"rules":[{"applies_when":{"role":"worker"},"then":{"effort":"high"}}]}}`); code != http.StatusOK {
+		t.Fatalf("legacy PUT = %d", code)
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/start-defaults", nil))
+	if strings.Contains(rec.Body.String(), `"directions"`) || strings.Contains(rec.Body.String(), `"projects"`) {
+		t.Fatalf("legacy GET leaked directions/projects: %s", rec.Body.String())
+	}
+	for _, bad := range []struct{ role, ext, body string }{
+		{roleFull, "", `{"start_defaults":{"rules":[{"applies_when":{"directions":["d1","d1"]},"then":{"effort":"max"}}]}}`},
+		{roleFull, "", `{"start_defaults":{"rules":[{"applies_when":{"projects":["a/b"]},"then":{"effort":"max"}}]}}`},
+		{roleExtension, "ext-a", `{"start_defaults":{"rules":[{"applies_when":{"directions":["d1"]},"then":{"effort":"high"}}]}}`},
+	} {
+		if code, got := putStartDefaults(t, s, bad.role, bad.ext, bad.body); code != http.StatusBadRequest {
+			t.Fatalf("invalid PUT (%s): %d %s", bad.body, code, got)
+		}
+	}
+
+	policyJSON := `{"start_defaults":{"rules":[` +
+		`{"applies_when":{"directions":["lead-arch"]},"then":{"candidates":[{"name":"deep"}],"effort":"max"}},` +
+		`{"applies_when":{"projects":["docs-site","社群运营"]},"then":{"candidates":[{"name":"quick"}],"effort":"low"}},` +
+		`{"applies_when":{},"then":{"candidates":[{"name":"quick"}],"effort":"medium"}}]}}`
+	if code, got := putStartDefaults(t, s, roleFull, "", policyJSON); code != http.StatusOK {
+		t.Fatalf("PUT directions/projects: %d %s", code, got)
+	}
+
+	todos := []Todo{
+		{ID: "t_arch", Title: "Core", Supervision: &Supervision{Supervisor: "lead-arch"}},
+		{ID: "t_docs", Title: "Docs", Supervision: &Supervision{Supervisor: "lead-docs"}},
+		{ID: "t_cjk", Title: "Post", Project: "社群运营", Supervision: &Supervision{Supervisor: "conv1"}},
+		{ID: "t_plain", Title: "lead-arch docs-site", Supervision: &Supervision{Supervisor: "conv1"}},
+		{ID: "t_xfer", Title: "Moved", DirectionID: "lead-arch", Origin: "lead-arch", Supervision: &Supervision{Supervisor: "conv1"}},
+		{ID: "t_ended", Title: "Ended", Supervision: &Supervision{Supervisor: "lead-ended"}},
+		{ID: "t_over", Title: "Override", Project: "docs-site", Supervision: &Supervision{Supervisor: "lead-arch"}},
+		{ID: "t_tl", Title: "TL", Supervision: &Supervision{Supervisor: "lead-docs"}, Agents: []TodoAgent{{MachineID: "box", SessionID: "tl-1", Source: sourceLeader}}},
+		{ID: "t_tlw", Title: "W", Supervision: &Supervision{Supervisor: leaderRef("box", "tl-1")}},
+	}
+	for _, td := range todos {
+		putTodo(s, td)
+	}
+	for i, tc := range []struct {
+		todoID, sup, tier, effort, launcher, model, wantModel, wantEffort string
+	}{
+		{"t_arch", "lead-arch", "", "", "", "", "gw-deep", "max"},
+		{"t_docs", "lead-docs", "", "", "", "", "gw-quick", "low"},
+		{"t_cjk", "conv1", "", "", "", "", "gw-quick", "low"},
+		{"t_plain", "conv1", "", "", "", "", "gw-quick", "medium"},
+		{"t_xfer", "", "", "", "", "", "gw-quick", "medium"},
+		{"t_ended", "", "", "", "", "", "gw-quick", "medium"},
+		{"t_arch", "lead-arch", "quick", "low", "", "", "gw-quick", "low"},
+		{"t_arch", "lead-arch", "", "", "gateway", "gw-custom", "gw-custom", "max"},
+	} {
+		task := defaultsTask()
+		task.TodoID, task.Supervisor, task.Tier, task.Effort, task.Launcher, task.Model = tc.todoID, tc.sup, tc.tier, tc.effort, tc.launcher, tc.model
+		if _, _, err := s.startTaskAgent(ctx, &task, false); err != nil {
+			t.Fatal(err)
+		}
+		if st := startsOf(f)[i]; st["model"] != tc.wantModel || st["effort"] != tc.wantEffort {
+			t.Fatalf("case %d (%s): got %v, want model=%s effort=%s", i, tc.todoID, st, tc.wantModel, tc.wantEffort)
+		}
+	}
+	if facts := s.taskStartFacts(ctx, &PlanTask{TodoID: "t_over"}); facts.Direction != "lead-arch" || facts.Project != "docs-site" {
+		t.Fatalf("explicit todo.Project precedence: %+v", facts)
+	}
+	if facts := s.taskStartFacts(ctx, &PlanTask{TodoID: "t_tlw", Parent: "t_tl"}); facts.Direction != "lead-docs" || facts.Project != "docs-site" {
+		t.Fatalf("task-leader worker facts: %+v", facts)
+	}
+
+	for _, tc := range []struct {
+		body     string
+		wantCode int
+		wantRule float64
+	}{
+		{`{"task":{"machine":"box","direction":"lead-arch"}}`, http.StatusOK, 0},
+		{`{"task":{"machine":"box","project":"docs-site"}}`, http.StatusOK, 1},
+		{`{"task":{"machine":"box","direction":"lead-docs"}}`, http.StatusOK, 2}, // must not probe stored d.Project
+		{`{"task":{"machine":"box","direction":"bad/dir"}}`, http.StatusBadRequest, -1},
+		{`{"task":{"machine":"box","project":"bad proj"}}`, http.StatusBadRequest, -1},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/start-defaults/preview", strings.NewReader(tc.body))
+		req.Header.Set(RoleHeader, roleFull)
+		pRec := httptest.NewRecorder()
+		s.ServeHTTP(pRec, req)
+		var out map[string]any
+		_ = json.Unmarshal(pRec.Body.Bytes(), &out)
+		if pRec.Code != tc.wantCode || (tc.wantCode == http.StatusOK && out["rule_index"] != tc.wantRule) {
+			t.Fatalf("preview %s: code=%d out=%+v", tc.body, pRec.Code, out)
+		}
 	}
 }

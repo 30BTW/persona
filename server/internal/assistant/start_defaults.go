@@ -1,23 +1,20 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -56,11 +53,27 @@ type StartDefaults struct {
 	PlanFirst bool
 }
 
-// The goal sources a rule can name. GoalFromDoneWhen: build the start's goal from the task's done_when. GoalOff: no
-// goal for the tasks the rule matches, which turns the Codex default off (startGoalSource).
+// Policy bounds and shared wire constants (defined in startdefaults).
 const (
-	GoalFromDoneWhen = "done_when"
-	GoalOff          = "off"
+	GoalFromDoneWhen = startdefaults.GoalFromDoneWhen
+	GoalOff          = startdefaults.GoalOff
+
+	startDefaultsMaxRules          = startdefaults.MaxRules
+	startDefaultsMaxPresets        = startdefaults.MaxPresets
+	startDefaultsMaxDirections     = startdefaults.MaxDirections
+	startDefaultsMaxProjects       = startdefaults.MaxProjects
+	startDefaultsMaxMatcherIDBytes = startdefaults.MaxMatcherIDBytes
+	startDefaultsMaxWeight         = startdefaults.MaxWeight
+	startDefaultsMaxPriority       = startdefaults.MaxPriority
+	startDefaultsMaxExpiry         = startdefaults.MaxExpiry
+	startDefaultsBodyLimit         = startdefaults.BodyLimit
+
+	agyModeIgnoredInvalid      = startdefaults.AgyModeIgnoredInvalid
+	agyModeIgnoredNonAgy       = startdefaults.AgyModeIgnoredNonAgy
+	agyModeIgnoredOriginInbox  = startdefaults.AgyModeIgnoredOriginInbox
+	agyModeIgnoredGuestSession = startdefaults.AgyModeIgnoredGuestSession
+	agyModeIgnoredReadonly     = startdefaults.AgyModeIgnoredReadonly
+	agyModeIgnoredLightweight  = startdefaults.AgyModeIgnoredLightweight
 )
 
 // PresetChoice is one preset of StartDefaults: its name is a model profile tier, Priority orders the usable ones
@@ -90,21 +103,11 @@ type StartFacts struct {
 	Permission string
 	// WorkMode: optional task brief work mode ("execute", "research", "coordinate", or "").
 	WorkMode string
+	// Direction: authoritative direction ID above the task (from directionForTodo or active leader), "" when none.
+	Direction string
+	// Project: authoritative KB project slug for the task (explicit task/todo project, else direction's bound project), "" when none.
+	Project string
 }
-
-// Policy bounds.
-const (
-	startDefaultsMaxRules    = 16
-	startDefaultsMaxPresets  = 16
-	startDefaultsMaxWeight   = 1000
-	startDefaultsMaxPriority = 1000
-	startDefaultsMaxExpiry   = time.Hour
-	// startDefaultsBodyLimit bounds a policy write and a preview. Reads answer both the current and the legacy field
-	// names, so a round-tripped body can hold every rule and candidate twice: the worst case (16 rules × 16 candidates
-	// of 64 runes each, at the highest weight and priority) stays comfortably under 256 KiB, while a single-name body
-	// of the same policy is roughly half that. A client may always write just one name; both are accepted.
-	startDefaultsBodyLimit = 256 << 10
-)
 
 // The task roles a rule can name.
 var startDefaultsRoles = []string{"worker", roleLeader}
@@ -139,22 +142,20 @@ func (r *StartDefaultsRule) UnmarshalJSON(data []byte) error {
 		AppliesWhen json.RawMessage   `json:"applies_when"`
 		Then        StartDefaultsThen `json:"then"`
 	}
-	if err := strictJSON(data, &raw); err != nil {
+	if err := startdefaults.StrictJSON(data, &raw); err != nil {
 		return err
 	}
 	*r = StartDefaultsRule{Then: raw.Then}
 	switch hasWhen, hasApplies := len(raw.When) > 0, len(raw.AppliesWhen) > 0; {
 	case hasWhen && hasApplies:
-		// Both names are normal: the GET answer and a stored policy carry both, and they must read back unchanged.
-		// Null is not the same wire value as an empty object, even though both decode to the zero match.
-		if rawJSONNull(raw.When) != rawJSONNull(raw.AppliesWhen) {
+		if startdefaults.RawJSONNull(raw.When) != startdefaults.RawJSONNull(raw.AppliesWhen) {
 			return i18n.ErrEnglish("assistant-start_defaults.alias_match_conflict")
 		}
 		var w, aw StartDefaultsMatch
-		if err := strictJSON(raw.When, &w); err != nil {
+		if err := startdefaults.StrictJSON(raw.When, &w); err != nil {
 			return err
 		}
-		if err := strictJSON(raw.AppliesWhen, &aw); err != nil {
+		if err := startdefaults.StrictJSON(raw.AppliesWhen, &aw); err != nil {
 			return err
 		}
 		if !reflect.DeepEqual(w, aw) {
@@ -162,11 +163,11 @@ func (r *StartDefaultsRule) UnmarshalJSON(data []byte) error {
 		}
 		r.When = aw
 	case hasApplies:
-		if err := strictJSON(raw.AppliesWhen, &r.When); err != nil {
+		if err := startdefaults.StrictJSON(raw.AppliesWhen, &r.When); err != nil {
 			return err
 		}
 	case hasWhen:
-		if err := strictJSON(raw.When, &r.When); err != nil {
+		if err := startdefaults.StrictJSON(raw.When, &r.When); err != nil {
 			return err
 		}
 	}
@@ -187,6 +188,8 @@ type StartDefaultsMatch struct {
 	Supervisor []string `json:"supervisor,omitempty"`
 	Role       string   `json:"role,omitempty"`
 	Readonly   *bool    `json:"readonly,omitempty"`
+	Directions []string `json:"directions,omitempty"`
+	Projects   []string `json:"projects,omitempty"`
 }
 
 // UnmarshalJSON validates the match strictly and normalizes supervisor to its distinct classes, first-seen order
@@ -195,28 +198,12 @@ type StartDefaultsMatch struct {
 func (m *StartDefaultsMatch) UnmarshalJSON(data []byte) error {
 	type plain StartDefaultsMatch
 	var raw plain
-	if err := strictJSON(data, &raw); err != nil {
+	if err := startdefaults.StrictJSON(data, &raw); err != nil {
 		return err
 	}
 	*m = StartDefaultsMatch(raw)
-	m.Supervisor = distinctStrings(m.Supervisor)
+	m.Supervisor = startdefaults.DistinctStrings(m.Supervisor)
 	return nil
-}
-
-// distinctStrings returns the values with duplicates dropped, first-seen order kept.
-func distinctStrings(in []string) []string {
-	if len(in) == 0 {
-		return in
-	}
-	seen := make(map[string]bool, len(in))
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 // StartDefaultsThen is what a matching task starts with; every field is opt-in.
@@ -244,20 +231,20 @@ func (t *StartDefaultsThen) UnmarshalJSON(data []byte) error {
 		Goal       string          `json:"goal,omitempty"`
 		PlanFirst  bool            `json:"plan_first,omitempty"`
 	}
-	if err := strictJSON(data, &raw); err != nil {
+	if err := startdefaults.StrictJSON(data, &raw); err != nil {
 		return err
 	}
 	*t = StartDefaultsThen{Effort: raw.Effort, Ultracode: raw.Ultracode, AgyMode: raw.AgyMode, Goal: raw.Goal, PlanFirst: raw.PlanFirst}
 	switch hasPresets, hasCandidates := len(raw.Presets) > 0, len(raw.Candidates) > 0; {
 	case hasPresets && hasCandidates:
-		if rawJSONNull(raw.Presets) != rawJSONNull(raw.Candidates) {
+		if startdefaults.RawJSONNull(raw.Presets) != startdefaults.RawJSONNull(raw.Candidates) {
 			return i18n.ErrEnglish("assistant-start_defaults.alias_candidates_conflict")
 		}
 		var p, c []StartDefaultsPreset
-		if err := strictJSON(raw.Presets, &p); err != nil {
+		if err := startdefaults.StrictJSON(raw.Presets, &p); err != nil {
 			return err
 		}
-		if err := strictJSON(raw.Candidates, &c); err != nil {
+		if err := startdefaults.StrictJSON(raw.Candidates, &c); err != nil {
 			return err
 		}
 		if !reflect.DeepEqual(p, c) {
@@ -265,11 +252,11 @@ func (t *StartDefaultsThen) UnmarshalJSON(data []byte) error {
 		}
 		t.Presets = c
 	case hasCandidates:
-		if err := strictJSON(raw.Candidates, &t.Presets); err != nil {
+		if err := startdefaults.StrictJSON(raw.Candidates, &t.Presets); err != nil {
 			return err
 		}
 	case hasPresets:
-		if err := strictJSON(raw.Presets, &t.Presets); err != nil {
+		if err := startdefaults.StrictJSON(raw.Presets, &t.Presets); err != nil {
 			return err
 		}
 	}
@@ -294,19 +281,6 @@ func (t StartDefaultsThen) MarshalJSON() ([]byte, error) {
 	}{t.Presets, t.Presets, t.Effort, t.Ultracode, t.AgyMode, t.Goal, t.PlanFirst})
 }
 
-// rawJSONNull distinguishes an explicit JSON null from every non-null value before decoded equality is considered.
-func rawJSONNull(raw json.RawMessage) bool {
-	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
-}
-
-// strictJSON decodes data into out refusing unknown fields, for the custom unmarshalers above (a decoder's
-// DisallowUnknownFields stops at their boundary).
-func strictJSON(data []byte, out any) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	return dec.Decode(out)
-}
-
 // StartDefaultsPreset is an Agent preset to try: Priority orders the usable ones (larger wins, 0 when omitted) and
 // Weight is its share within that priority's group (0 counts as 1).
 type StartDefaultsPreset struct {
@@ -325,60 +299,18 @@ func (p *StartDefaultsPolicy) validate(allowNoExpiry bool, now time.Time) error 
 	}
 	for i, r := range p.Rules {
 		at := fmt.Sprintf("start_defaults.rules[%d]", i)
-		if len(r.Then.Presets) == 0 && r.Then.Effort == "" && r.Then.Ultracode == nil && r.Then.AgyMode == "" && r.Then.Goal == "" && !r.Then.PlanFirst {
-			return fmt.Errorf("%s.then must name at least one of candidates, effort, ultracode, agy_mode, goal or plan_first", at)
-		}
-		if len(r.When.Supervisor) > len(dispatchClasses) {
-			// UnmarshalJSON already dedupes, so this is a defensive bound on the distinct classes a rule may name.
-			return fmt.Errorf("%s.applies_when.supervisor has %d entries; at most the %d distinct classes", at, len(r.When.Supervisor), len(dispatchClasses))
-		}
-		for _, c := range r.When.Supervisor {
-			if !slices.Contains(dispatchClasses, c) {
-				return fmt.Errorf("%s.applies_when.supervisor has %q; allowed: %v", at, c, dispatchClasses)
-			}
-		}
-		if r.When.Role != "" && !slices.Contains(startDefaultsRoles, r.When.Role) {
-			return fmt.Errorf("%s.applies_when.role must be one of %v", at, startDefaultsRoles)
-		}
-		if r.Then.Effort != "" && !slices.Contains(proto.EffortLevels, r.Then.Effort) {
-			return fmt.Errorf("%s.then.effort must be one of %v", at, proto.EffortLevels)
-		}
-		if r.Then.AgyMode != "" && !agentprompt.ValidAgyMode(r.Then.AgyMode) {
-			return fmt.Errorf("%s.then.agy_mode must be one of %v", at, agentprompt.AgyModes)
-		}
-		if r.Then.Goal != "" && r.Then.Goal != GoalFromDoneWhen && r.Then.Goal != GoalOff {
-			return fmt.Errorf("%s.then.goal must be %q or %q", at, GoalFromDoneWhen, GoalOff)
-		}
-		if len(r.Then.Presets) > startDefaultsMaxPresets {
-			return fmt.Errorf("%s.then.candidates has %d entries; at most %d", at, len(r.Then.Presets), startDefaultsMaxPresets)
+		hasThen := len(r.Then.Presets) > 0 || r.Then.Effort != "" || r.Then.Ultracode != nil || r.Then.AgyMode != "" || r.Then.Goal != "" || r.Then.PlanFirst
+		if err := startdefaults.ValidateRuleFields(at, hasThen, r.When.Supervisor, dispatchClasses, r.When.Role, startDefaultsRoles,
+			r.When.Directions, r.When.Projects, r.Then.Effort, r.Then.AgyMode, r.Then.Goal, len(r.Then.Presets)); err != nil {
+			return err
 		}
 		for j, pr := range r.Then.Presets {
-			if n := utf8.RuneCountInString(strings.TrimSpace(pr.Name)); n == 0 || n > 64 || strings.ContainsRune(pr.Name, '\x00') {
-				return fmt.Errorf("%s.then.candidates[%d].name must be 1 to 64 characters", at, j)
-			}
-			if pr.Weight < 0 || pr.Weight > startDefaultsMaxWeight {
-				return fmt.Errorf("%s.then.candidates[%d].weight must be 0 to %d", at, j, startDefaultsMaxWeight)
-			}
-			if pr.Priority < 0 || pr.Priority > startDefaultsMaxPriority {
-				return fmt.Errorf("%s.then.candidates[%d].priority must be 0 to %d", at, j, startDefaultsMaxPriority)
+			if err := startdefaults.ValidatePreset(at, j, pr.Name, pr.Weight, pr.Priority); err != nil {
+				return err
 			}
 		}
 	}
-	if p.ExpiresAt == nil {
-		if !allowNoExpiry {
-			return errors.New("start_defaults.expires_at is required on this route")
-		}
-		return nil
-	}
-	if !p.ExpiresAt.After(now) {
-		return errors.New("start_defaults.expires_at must be in the future")
-	}
-	if !allowNoExpiry {
-		if limit := now.Add(startDefaultsMaxExpiry); p.ExpiresAt.After(limit) {
-			return fmt.Errorf("start_defaults.expires_at must be at most %s ahead", startDefaultsMaxExpiry)
-		}
-	}
-	return nil
+	return startdefaults.ValidateExpiry(p.ExpiresAt, allowNoExpiry, now)
 }
 
 // activeStartDefaults is the stored policy while it is in force; absent or expired is none.
@@ -434,32 +366,15 @@ func matchStartDefaults(p *StartDefaultsPolicy, facts StartFacts) (StartDefaults
 
 // startDefaultsMatch says whether a rule's when fits a task's facts; every set field has to fit.
 func startDefaultsMatch(m StartDefaultsMatch, f StartFacts) bool {
-	if len(m.Supervisor) > 0 && !slices.Contains(m.Supervisor, f.Supervisor) {
-		return false
-	}
-	if m.Role != "" && m.Role != f.Role {
-		return false
-	}
-	if m.Readonly != nil && *m.Readonly != f.Readonly {
-		return false
-	}
-	return true
+	return startdefaults.Matches(m.Supervisor, m.Role, m.Readonly, m.Directions, m.Projects,
+		f.Supervisor, f.Role, f.Readonly, f.Direction, f.Project)
 }
 
-// presetEntropy is the trusted source the weight roll reads: crypto/rand in production, swappable in a test so the
-// test can prove the roll really draws from it rather than from a predictable generator.
+// presetEntropy is the trusted source the weight roll reads (swappable in tests).
 var presetEntropy io.Reader = crand.Reader
 
-// presetIntN is the roll over the usable presets' weights, from a crypto-grade source; a var so tests are
-// deterministic. It keeps the func(int) int shape (session_adopt.go's precedent for an entropy failure: panic with
-// the cause, never a silent zero).
-var presetIntN = func(n int) int {
-	v, err := crand.Int(presetEntropy, big.NewInt(int64(n)))
-	if err != nil {
-		panic(fmt.Sprintf("assistant: cannot roll a start preset's weight: %v", err))
-	}
-	return int(v.Int64())
-}
+// presetIntN rolls over the usable presets' weights from presetEntropy; injectable for tests.
+var presetIntN = func(n int) int { return startdefaults.RollWeight(presetEntropy, n) }
 
 // taskSupervisorClass is the class (dispatch policy's) of the conversation that follows a task up: the one its
 // supervision ledger names (written when the plan started, before the agent), else the leader conversation the plan
@@ -529,45 +444,9 @@ func roleOf(t *PlanTask) string {
 	return "worker"
 }
 
-// Reasons a matched start-defaults rule's agy_mode is not applied.
-const (
-	agyModeIgnoredInvalid      = "invalid_agy_mode"
-	agyModeIgnoredNonAgy       = "non_agy_agent"
-	agyModeIgnoredOriginInbox  = "origin_inbox_forbidden"
-	agyModeIgnoredGuestSession = "guest_session_forbidden"
-	agyModeIgnoredReadonly     = "teamwork_readonly_forbidden"
-	agyModeIgnoredLightweight  = "teamwork_lightweight_forbidden"
-)
-
-// resolveStartDefaultsAgyMode returns the effective agy_mode from a matched start-defaults rule
-// for the resolved agent and task facts, or ("", reason) when blocked by engine isolation or
-// fail-closed safety guardrails. Both startTaskAgent (applyStartExtras) and
-// POST /api/v1/assistant/start-defaults/preview use this function so previews and starts agree.
+// resolveStartDefaultsAgyMode returns the effective agy_mode from a matched start-defaults rule.
 func resolveStartDefaultsAgyMode(mode string, facts StartFacts, agent string) (effective, ignoredReason string) {
-	if mode == "" {
-		return "", ""
-	}
-	if !agentprompt.ValidAgyMode(mode) {
-		return "", agyModeIgnoredInvalid
-	}
-	if facts.Guest {
-		return "", agyModeIgnoredGuestSession
-	}
-	if facts.Origin == OriginInbox {
-		return "", agyModeIgnoredOriginInbox
-	}
-	if agent != agentprompt.Antigravity {
-		return "", agyModeIgnoredNonAgy
-	}
-	if mode == agentprompt.AgyModeTeamwork {
-		if facts.Readonly || strings.TrimSpace(facts.Permission) == "plan" || strings.TrimSpace(facts.WorkMode) == "research" {
-			return "", agyModeIgnoredReadonly
-		}
-		if strings.EqualFold(strings.TrimSpace(facts.Workload), "light") {
-			return "", agyModeIgnoredLightweight
-		}
-	}
-	return mode, ""
+	return startdefaults.ResolveAgyMode(mode, facts.Guest, facts.Origin, OriginInbox, agent, facts.Readonly, facts.Permission, facts.WorkMode, facts.Workload)
 }
 
 // conversationAgyRestriction reports whether session belongs to an origin:inbox or guest
@@ -671,9 +550,56 @@ func (s *Service) taskOriginAndGuest(ctx context.Context, t *PlanTask) (origin s
 	return s.taskOriginAndGuestFor(ctx, t)
 }
 
+// taskDirectionAndProject resolves the task's authoritative direction ID and project slug for
+// start-defaults matching, never inferred from free-text titles or working directories.
+func (s *Service) taskDirectionAndProject(ctx context.Context, t *PlanTask) (dirID, project string) {
+	if t == nil {
+		return "", ""
+	}
+	todos := make(map[string]Todo, 3)
+	return startdefaults.ResolveDirectionAndProject(
+		t.Project,
+		[]string{t.TodoID, t.ReuseTodo, t.Parent},
+		func(id string) (string, string, string, bool) {
+			todo, ok := s.todoNow(id)
+			if !ok {
+				return "", "", "", false
+			}
+			todos[id] = todo
+			sup := ""
+			if todo.Supervision != nil {
+				sup = todo.Supervision.Supervisor
+			}
+			return todo.Project, sup, todo.DirectionID, true
+		},
+		func(id string) (string, string, bool) {
+			dID, d, found := s.directionForTodo(ctx, todos[id])
+			if !found {
+				return "", "", false
+			}
+			bound := ""
+			if d != nil {
+				bound = d.Project
+			}
+			return dID, bound, true
+		},
+		func(id string) bool { return s.agentSupervised(todos[id]) },
+		func(id string) bool { return s.isLeader(ctx, id) },
+		func(id string) (bool, bool, string) {
+			d := s.directionOf(id)
+			if d == nil {
+				return false, false, ""
+			}
+			return true, d.EndedAt != nil, d.Project
+		},
+		func() string { return s.taskDirectionOf(ctx, t) },
+	)
+}
+
 // taskStartFacts collects the task's immutable work facts for start-defaults matching and safety guardrails.
 func (s *Service) taskStartFacts(ctx context.Context, t *PlanTask) StartFacts {
 	origin, guest := s.taskOriginAndGuest(ctx, t)
+	direction, project := s.taskDirectionAndProject(ctx, t)
 	workload := ""
 	if t.PlacementConstraints != nil {
 		workload = strings.ToLower(strings.TrimSpace(t.PlacementConstraints.Workload))
@@ -701,6 +627,8 @@ func (s *Service) taskStartFacts(ctx context.Context, t *PlanTask) StartFacts {
 		Workload:   workload,
 		Permission: perm,
 		WorkMode:   workMode,
+		Direction:  direction,
+		Project:    project,
 	}
 }
 
@@ -791,30 +719,9 @@ func (s *Service) applyStartExtras(ctx context.Context, t *PlanTask, caller mode
 	}
 }
 
-// startGoalSource says whether a task start takes a goal from its done_when, and whether that goal is the built-in
-// default rather than a rule's. ruled says a policy rule fits the task (d is its defaults, whose Goal is the first
-// fitting rule's that names one: matchStartDefaults). Only a new Claude Code or Codex start (not a resume) whose task
-// has done_when criteria takes a goal at all. A rule that names a goal decides: done_when sets it on both agents, off
-// on neither. Otherwise (no policy, an expired one, no rule that fits, or none that fits naming the goal) a Codex start
-// takes its done_when by default: Codex has no Stop hook, so its goal is the only thing that keeps it working toward
-// the criteria between the supervisor's reviews. Claude Code keeps starting without one.
+// startGoalSource delegates to startdefaults.GoalSource.
 func startGoalSource(d StartDefaults, ruled bool, agent string, resume bool, doneWhen int) (goal, byDefault bool) {
-	if resume || doneWhen == 0 || agent != "claude" && agent != "codex" {
-		return false, false
-	}
-	rule := ""
-	if ruled {
-		rule = d.Goal
-	}
-	switch {
-	case rule == GoalFromDoneWhen:
-		return true, false
-	case rule == GoalOff:
-		return false, false
-	case agent == "codex":
-		return true, true // the default
-	}
-	return false, false
+	return startdefaults.GoalSource(d.Goal, ruled, agent, resume, doneWhen)
 }
 
 // applyStartGoal adds the task's goal to its start when startGoalSource says so: Claude Code's /goal and Codex's
@@ -842,19 +749,10 @@ func (s *Service) applyStartGoal(t *PlanTask, d StartDefaults, ruled bool, agent
 	return byDefault
 }
 
-// defaultGoalRefusedOn says, from what the hub already knows, that m's node refuses a goal for this start: one in an
-// engine runtime (Paseo, Cindy) or a desktop app's launcher (claude-desktop, codex-app), which have no screen to type
-// /goal at (node/startgoal.go). Other refusals (an old node, a screenless terminal host) show only when it answers.
+// defaultGoalRefusedOn reports whether the hub already knows m's node refuses a /goal start.
 func defaultGoalRefusedOn(m Device, params map[string]any, agent models.StartAgent) bool {
 	host, _ := params["host"].(string)
-	if models.AgentStartHost(m, host) != "" {
-		return true
-	}
-	switch source := compat.Source(agent.Source); {
-	case source == "codex_app", source == "claude_desktop", proto.RuntimeEngine(source):
-		return true
-	}
-	return false
+	return models.AgentStartHost(m, host) != "" || startdefaults.DefaultGoalRefusedSource(agent.Source)
 }
 
 // chooseStartPreset picks among the usable presets: the highest priority with at least one usable wins, and within
@@ -919,45 +817,33 @@ func usablePresets(choices []PresetChoice, source map[string]startCandidate) (us
 
 // topPriorityGroup is the usable presets of the highest priority that has any, order and weights kept.
 func topPriorityGroup(usable []PresetChoice) []PresetChoice {
-	if len(usable) == 0 {
+	priorities := make([]int, len(usable))
+	for i, c := range usable {
+		priorities[i] = c.Priority
+	}
+	idxs := startdefaults.TopPriorityIndices(priorities)
+	if len(idxs) == 0 {
 		return nil
 	}
-	top := usable[0].Priority
-	for _, c := range usable[1:] {
-		top = max(top, c.Priority)
-	}
-	group := make([]PresetChoice, 0, len(usable))
-	for _, c := range usable {
-		if c.Priority == top {
-			group = append(group, c)
-		}
+	group := make([]PresetChoice, len(idxs))
+	for i, idx := range idxs {
+		group[i] = usable[idx]
 	}
 	return group
 }
 
-// weightedPreset picks one of the usable presets of the winning priority group: the first when the group's weights
-// are equal, else a roll over the weights (roll is injected so tests are deterministic; presetIntN in production).
+// weightedPreset picks one of the usable presets of the winning priority group.
 func weightedPreset(roll func(int) int, usable []PresetChoice) PresetChoice {
-	group := topPriorityGroup(usable)
-	if len(group) == 0 {
-		return PresetChoice{} // nothing usable: the callers report no preset rather than picking one
+	priorities := make([]int, len(usable))
+	weights := make([]int, len(usable))
+	for i, c := range usable {
+		priorities[i], weights[i] = c.Priority, c.Weight
 	}
-	pick := group[0]
-	if len(group) > 1 && slices.ContainsFunc(group, func(c PresetChoice) bool { return c.Weight != group[0].Weight }) {
-		total := 0
-		for _, c := range group {
-			total += c.Weight
-		}
-		left := roll(total)
-		for _, c := range group {
-			if left < c.Weight {
-				return c
-			}
-			left -= c.Weight
-		}
-		return group[len(group)-1]
+	idx := startdefaults.PickWeightedIndex(roll, priorities, weights)
+	if idx < 0 {
+		return PresetChoice{}
 	}
-	return pick
+	return usable[idx]
 }
 
 // goalRefusal: a session.start that carried a goal was refused for it (an old node, an agent other than Claude Code or

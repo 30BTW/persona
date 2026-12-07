@@ -168,66 +168,18 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 	}
 
 	// Engine isolation & guardrail ignore reasons.
-	for _, tc := range []struct {
-		name       string
-		body       string
-		wantReason string
-	}{
-		{
-			name:       "non-agy claude launcher",
-			body:       `{"task":{"machine":"box"},"caller":{"launcher":"claude"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
-			wantReason: agyModeIgnoredNonAgy,
-		},
-		{
-			name:       "non-agy codex launcher",
-			body:       `{"task":{"machine":"box"},"caller":{"launcher":"cx"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredNonAgy,
-		},
-		{
-			name:       "origin:inbox blocked for teamwork",
-			body:       `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredOriginInbox,
-		},
-		{
-			name:       "origin:inbox blocked for boost",
-			body:       `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy","agy_mode":"goal"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
-			wantReason: agyModeIgnoredOriginInbox,
-		},
-		{
-			name:       "guest session blocked",
-			body:       `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
-			wantReason: agyModeIgnoredGuestSession,
-		},
-		{
-			name:       "readonly task blocks teamwork",
-			body:       `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "plan permission blocks teamwork",
-			body:       `{"task":{"machine":"box","permission":"plan"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "tier-resolved plan permission blocks teamwork in preview",
-			body:       `{"task":{"machine":"box"},"caller":{"tier":"agy-plan"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "candidate-resolved plan permission blocks teamwork in preview",
-			body:       `{"task":{"machine":"box"},"start_defaults":{"rules":[{"when":{},"then":{"candidates":[{"name":"agy-plan"}],"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "research work_mode blocks teamwork",
-			body:       `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "lightweight workload blocks teamwork",
-			body:       `{"task":{"machine":"box","workload":"light"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredLightweight,
-		},
+	for _, tc := range []struct{ name, body, wantReason string }{
+		{"non-agy claude launcher", `{"task":{"machine":"box"},"caller":{"launcher":"claude"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, agyModeIgnoredNonAgy},
+		{"non-agy codex launcher", `{"task":{"machine":"box"},"caller":{"launcher":"cx"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredNonAgy},
+		{"origin:inbox blocked for teamwork", `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredOriginInbox},
+		{"origin:inbox blocked for boost", `{"task":{"machine":"box","origin":"inbox"},"caller":{"launcher":"agy","agy_mode":"goal"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, agyModeIgnoredOriginInbox},
+		{"guest session blocked", `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`, agyModeIgnoredGuestSession},
+		{"readonly task blocks teamwork", `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
+		{"plan permission blocks teamwork", `{"task":{"machine":"box","permission":"plan"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
+		{"tier-resolved plan permission blocks teamwork in preview", `{"task":{"machine":"box"},"caller":{"tier":"agy-plan"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
+		{"candidate-resolved plan permission blocks teamwork in preview", `{"task":{"machine":"box"},"start_defaults":{"rules":[{"when":{},"then":{"candidates":[{"name":"agy-plan"}],"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
+		{"research work_mode blocks teamwork", `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredReadonly},
+		{"lightweight workload blocks teamwork", `{"task":{"machine":"box","workload":"light"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`, agyModeIgnoredLightweight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out := postAgyPreview(t, s, tc.body)

@@ -3146,7 +3146,12 @@ a real start and writes nothing — a draft policy in the body is only validated
   conversation that follows the task up, with the dispatch policy's classes (`main`, `leader`, `background_supervisor`,
   `scheduled`, `other`; a task leader's worker takes the class of the conversation that follows its leader's task up,
   and a task no conversation follows up matches only a rule naming no class), `role` is `worker` or `leader`, `readonly`
-  matches read-only or writable tasks.
+  matches read-only or writable tasks, `directions` matches the task's authoritative direction ID (never an ended
+  direction or a task transferred away to main), and `projects` matches the task's authoritative KB project slug
+  (explicit task/to-do project, else its direction's bound project, never inferred from titles or working directories;
+  #24057). Place narrower direction/project rules ahead of broader project or global fallback rules.
+  `POST /api/v1/assistant/start-defaults/preview` accepts optional `task.direction` and `task.project` facts using the
+  same matching rules without probing stored direction bindings.
 - **Applied at the task's start** (`startTaskAgent`, after the launcher fit), so retries, remedies, queued starts and
   `task_spawn` children get the same: the highest-priority candidate group with anything usable wins, within it the
   first preset whose launcher the computer has and that is not at its usage limit (weights share starts inside that

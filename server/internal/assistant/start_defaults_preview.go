@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,6 +42,8 @@ func (s *Service) startDefaultsPreviewRoutes() {
 				Workload   string `json:"workload,omitempty"`
 				Permission string `json:"permission,omitempty"`
 				WorkMode   string `json:"work_mode,omitempty"`
+				Direction  string `json:"direction,omitempty"`
+				Project    string `json:"project,omitempty"`
 			} `json:"task"`
 			Caller struct {
 				Launcher  string  `json:"launcher,omitempty"`
@@ -117,6 +121,14 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			}))
 			return
 		}
+		if in.Task.Direction != "" && !startdefaults.ValidMatcherID(in.Task.Direction) {
+			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("task.direction must be 1 to %d valid identifier characters", startDefaultsMaxMatcherIDBytes))
+			return
+		}
+		if in.Task.Project != "" && !startdefaults.ValidMatcherID(in.Task.Project) {
+			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("task.project must be 1 to %d valid identifier characters", startDefaultsMaxMatcherIDBytes))
+			return
+		}
 		var callerAgyMode *string
 		if in.Caller.AgyMode != nil {
 			v := strings.TrimSpace(*in.Caller.AgyMode)
@@ -148,6 +160,7 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			Machine: m.ID, Role: in.Task.Role, Readonly: in.Task.Readonly,
 			Supervisor: in.Task.Supervisor, DoneWhen: in.Task.DoneWhen,
 			Origin: origin, Guest: in.Task.Guest, Workload: workload, Permission: permission, WorkMode: workMode,
+			Direction: in.Task.Direction, Project: in.Task.Project,
 		}
 		if facts.Role == "" {
 			facts.Role = "worker"
