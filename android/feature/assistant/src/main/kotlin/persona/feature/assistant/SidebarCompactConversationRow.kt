@@ -52,6 +52,7 @@ import persona.core.designsystem.foldToggle
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
 import persona.core.designsystem.onSecondaryClick
+import persona.core.designsystem.swipeActionSemantics
 
 /**
  * Resolves the compact single-line status dot for a narrow-drawer conversation row:
@@ -187,6 +188,7 @@ private fun CompactConversationRowSurface(
                         else Modifier,
                     )
                     .onSecondaryClick(openMenu)
+                    .swipeActionSemantics()
                     .then(
                         if (interactive) Modifier.combinedClickable(role = Role.Button, onClick = onOpen ?: {}, onLongClick = openMenu)
                         else Modifier,

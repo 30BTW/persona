@@ -12,7 +12,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AssistantManagerChoice
@@ -156,9 +158,9 @@ fun AssistantSidebarContent(
         if (fullWindowSearch) query = "" else fullSearchOpen = false
     }
     var ended by remember(management) { mutableStateOf(emptySet<SessionKey>()) }
-    var archived by remember(management) { mutableStateOf(emptySet<SessionKey>()) }
     // Rename… and Archived (N) (iOS `AssistantSidebar`): titles given here and the archived conversations.
     val history = rememberConversationHistory(management?.takeUnless { demo }, repository)
+    val archived = history.archiving
     val openKeys = remember(received.conversations) { openKeys(received.conversations) }
     var ending by remember { mutableStateOf<Pair<Session, AssistantManagement>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -173,19 +175,33 @@ fun AssistantSidebarContent(
     }
     fun performArchive(session: Session) {
         val target = management?.takeUnless { demo } ?: return
-        if (session.key in archived) return
-        archived = archived + session.key
+        if (session.key in history.archiving) return
+        history.beginArchiving(session.key)
         // As iOS: a tap now, "Archived" once the hub has it (DESIGN_SYSTEM.md 4.3).
         haptics(persona.core.designsystem.Haptic.Tap)
         operationScope.launch {
-            try {
+            var finishArchive: suspend (Boolean) -> Unit = {}
+            val wrote = try {
+                finishArchive = repository.beginConversationArchive(session.key, archived = true)
                 target.archiveConversation(session.key)
+                finishArchive(true)
                 feedback?.notice(archivedWords, persona.core.designsystem.FeedbackStyle.Success)
+                true
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) { finishArchive(false) }
+                history.rollbackArchiving(session.key)
+                throw cancelled
+            } catch (error: Exception) {
+                finishArchive(false)
+                history.rollbackArchiving(session.key)
+                failed(error)
+                false
+            }
+            if (wrote) {
                 // Archiving only hides the row; End below is what retires an open conversation.
-                repository.refresh()
-                archived = archived - session.key
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { archived = archived - session.key; failed(error) }
+                assistantAttempt { repository.refresh() }
+                history.commitArchiving(session.key)
+            }
         }
     }
     // A chat is made a leader (常驻) or stops being one on the hub, for every device (#4331).

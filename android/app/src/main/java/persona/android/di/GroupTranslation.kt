@@ -469,6 +469,8 @@ internal fun AssistantConversations.inGroup(names: GroupNames, scope: CoroutineS
         override suspend fun refresh() = source.refresh()
         override suspend fun updateRecentTaskChats(value: Boolean?) = source.updateRecentTaskChats(value)
         override suspend fun recentTaskChatsUpdater() = source.recentTaskChatsUpdater()
+        override suspend fun beginConversationArchive(session: SessionKey, archived: Boolean) =
+            source.beginConversationArchive(names.raw(session), archived)
         override suspend fun startConversation() = names.key(source.startConversation())
         override suspend fun startConversation(launcher: String) = names.key(source.startConversation(launcher))
         override suspend fun startConversation(pick: persona.core.contracts.ModelPick) = names.key(source.startConversation(pick))

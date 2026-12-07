@@ -12,6 +12,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import persona.android.PersonaApp
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
 import persona.core.data.*
 import persona.core.domain.answer.OutboundSenderRules
@@ -341,6 +342,8 @@ class InboxDataOwner @Inject constructor(
         override suspend fun refresh() = use { it.assistant.refresh() }
         override suspend fun updateRecentTaskChats(value: Boolean?) = use { it.assistant.updateRecentTaskChats(value) }
         override suspend fun recentTaskChatsUpdater() = use { it.assistant.recentTaskChatsUpdater() }
+        override suspend fun beginConversationArchive(session: SessionKey, archived: Boolean) =
+            use { it.assistant.beginConversationArchive(session, archived) }
         override suspend fun mainConversationOf(manager: String) = use { it.assistant.mainConversationOf(manager) }
         override suspend fun startConversation() = use { it.assistant.startConversation() }
         override suspend fun startConversation(launcher: String) = use { it.assistant.startConversation(launcher) }

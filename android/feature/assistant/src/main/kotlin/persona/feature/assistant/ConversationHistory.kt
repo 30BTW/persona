@@ -50,6 +50,12 @@ internal class ConversationHistory(private val management: AssistantManagement?,
     /** Brought back here and not confirmed yet: off the archived list at once. */
     var restoring: Set<SessionKey> by mutableStateOf(emptySet())
         private set
+    /** Optimistically hidden from the open list until the hub's open snapshot drops or marks them archived. */
+    var archiving: Set<SessionKey> by mutableStateOf(emptySet())
+        private set
+    private var settledArchiving = emptySet<SessionKey>()
+    private var settledRestoring = emptySet<SessionKey>()
+    private var archivedLoadSeq = 0L
     /** The conversation the rename dialog is open on. */
     var renaming: Session? by mutableStateOf(null)
     var archivedOpen: Boolean by mutableStateOf(false)
@@ -79,8 +85,62 @@ internal class ConversationHistory(private val management: AssistantManagement?,
         activeTag = if (activeTag == tag) null else tag
     }
 
+    fun beginArchiving(key: SessionKey) {
+        archiving = archiving + key
+        settledArchiving = settledArchiving - key
+        cancelRestore(key)
+    }
+
+    fun commitArchiving(key: SessionKey, openConversations: List<Session>? = null) {
+        if (key !in archiving) return
+        if (openConversations != null && openConversations.none { it.key == key && !it.archived }) {
+            archiving = archiving - key
+            settledArchiving = settledArchiving - key
+        } else {
+            settledArchiving = settledArchiving + key
+        }
+    }
+
+    fun rollbackArchiving(key: SessionKey) {
+        archiving = archiving - key
+        settledArchiving = settledArchiving - key
+    }
+
+    fun cancelRestore(key: SessionKey) {
+        restoring = restoring - key
+        settledRestoring = settledRestoring - key
+    }
+
+    private fun settleArchiveStates(openConversations: List<Session>) {
+        if (settledArchiving.isNotEmpty()) {
+            val converged = settledArchiving.filterTo(HashSet()) { key ->
+                openConversations.none { it.key == key && !it.archived }
+            }
+            if (converged.isNotEmpty()) {
+                archiving = archiving - converged
+                settledArchiving = settledArchiving - converged
+            }
+        }
+        if (settledRestoring.isNotEmpty()) {
+            val currentArchived = archived
+            val converged = settledRestoring.filterTo(HashSet()) { key ->
+                val inOpen = openConversations.any { it.key == key && !it.archived }
+                if (currentArchived == null) {
+                    inOpen
+                } else {
+                    currentArchived.none { it.key == key } && (inOpen || openConversations.isEmpty())
+                }
+            }
+            if (converged.isNotEmpty()) {
+                restoring = restoring - converged
+                settledRestoring = settledRestoring - converged
+            }
+        }
+    }
+
     /** Forgets edits the hub carries now, and clears a filter whose tag has disappeared everywhere. */
-    fun settle(sessions: List<Session>) {
+    fun settle(sessions: List<Session>, openConversations: List<Session> = repository.assistant.value.conversations) {
+        settleArchiveStates(openConversations)
         val now = sessions.associateBy { it.key }
         if (titles.isNotEmpty()) {
             titles.filter { (key, title) -> now[key]?.title == title }.keys.takeIf { it.isNotEmpty() }?.let { titles = titles - it }
@@ -162,14 +222,20 @@ internal class ConversationHistory(private val management: AssistantManagement?,
     /** Reads the archived conversations again; a failed read keeps the list shown, a hub that can't list them has none. */
     suspend fun loadArchived() {
         val api = management ?: return
-        archived = try {
-            api.archivedConversations()
+        val seq = ++archivedLoadSeq
+        val (loaded, update) = try {
+            api.archivedConversations() to true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: UnsupportedOperationException) {
-            null
+            null to true
         } catch (_: Exception) {
-            archived
+            null to false
+        }
+        if (seq != archivedLoadSeq) return
+        if (update) {
+            archived = loaded
+            settleArchiveStates(repository.assistant.value.conversations)
         }
     }
 
@@ -185,13 +251,34 @@ internal class ConversationHistory(private val management: AssistantManagement?,
 
     /** Off the archived list at once; back on it when the hub refuses. */
     suspend fun unarchive(key: SessionKey): Result<Unit> {
+        val api = management ?: return Result.failure(UnsupportedOperationException("Unarchive unavailable"))
         restoring = restoring + key
-        val result = assistantAttempt { requireNotNull(management).unarchiveConversation(key) }
+        settledRestoring = settledRestoring - key
+        archiving = archiving - key
+        settledArchiving = settledArchiving - key
+        var finishArchive: suspend (Boolean) -> Unit = {}
+        val result = try {
+            finishArchive = repository.beginConversationArchive(key, archived = false)
+            api.unarchiveConversation(key)
+            finishArchive(true)
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { finishArchive(false) }
+            restoring = restoring - key
+            settledRestoring = settledRestoring - key
+            throw cancelled
+        } catch (error: Exception) {
+            finishArchive(false)
+            restoring = restoring - key
+            settledRestoring = settledRestoring - key
+            Result.failure(error)
+        }
         if (result.isSuccess) {
+            settledRestoring = settledRestoring + key
             assistantAttempt { repository.refresh() }
             loadArchived()
+            settleArchiveStates(repository.assistant.value.conversations)
         }
-        restoring = restoring - key
         return result
     }
 }
@@ -221,7 +308,9 @@ internal fun ConversationHistoryDialogs(
         (conversations + history.shownArchived(open)).distinctBy { it.key }
     }
     LaunchedEffect(history, open) { history.loadArchived() }
-    LaunchedEffect(history, known, history.tagEdits, customizedTagFilters) { history.settle(known) }
+    LaunchedEffect(history, conversations, known, history.tagEdits, customizedTagFilters) {
+        history.settle(known, conversations)
+    }
     history.renaming?.let { session ->
         RenameConversationDialog(session, onDismiss = { history.renaming = null }) { title ->
             history.renaming = null

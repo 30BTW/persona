@@ -493,7 +493,7 @@ private class AssistantPageContext(
         if (session.key in view.archived.value) return
         mutations.archive(
             session, archivedWords,
-            hide = { view.archived.value = view.archived.value + session.key },
+            hide = { view.archived.value = view.archived.value + session.key; history.cancelRestore(session.key) },
             restore = { view.archived.value = view.archived.value - session.key },
         )
     }

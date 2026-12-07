@@ -3,7 +3,10 @@ package persona.feature.assistant
 import android.content.res.Resources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import persona.core.contracts.Session
 import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.AssistantRepository
@@ -34,16 +37,34 @@ internal class AssistantConversationMutations(
         hide()
         haptics(Haptic.Tap)
         scope.launch {
-            try {
+            var finishArchive: suspend (Boolean) -> Unit = {}
+            val wrote = try {
+                finishArchive = repository.beginConversationArchive(session.key, archived = true)
                 api.archiveConversation(session.key)
+                finishArchive(true)
                 if (feedback?.notice(archivedWords, FeedbackStyle.Success) != true)
                     toast.show(FeedbackNotice(archivedWords, style = FeedbackStyle.Success))
-                assistantAttempt { repository.refresh() }.onSuccess { restore() }
+                true
             } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) { finishArchive(false) }
+                restore()
                 throw cancelled
             } catch (error: Exception) {
+                finishArchive(false)
                 restore()
                 failed(error)
+                false
+            }
+            if (wrote) {
+                assistantAttempt { repository.refresh() }
+                if (repository.assistant.value.conversations.none { it.key == session.key && !it.archived }) {
+                    restore()
+                } else {
+                    repository.assistant.first { snap ->
+                        snap.conversations.none { it.key == session.key && !it.archived }
+                    }
+                    restore()
+                }
             }
         }
     }

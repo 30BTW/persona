@@ -118,4 +118,9 @@ interface AssistantRepository {
     }
     /** Apply confirmed Labs flags from `GET`/`PUT /api/v1/assistant` to the matching assistant snapshot immediately. */
     suspend fun applyAssistantConfig(owner: String, config: AssistantConfig) {}
+    /**
+     * Stage an archive or unarchive intent for [session] on the currently selected assistant, returning a completion
+     * callback invoked with `true` once the hub accepts the write or `false` to roll back on failure.
+     */
+    suspend fun beginConversationArchive(session: SessionKey, archived: Boolean): suspend (Boolean) -> Unit = {}
 }
