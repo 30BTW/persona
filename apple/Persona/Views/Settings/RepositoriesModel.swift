@@ -123,7 +123,7 @@ nonisolated struct RepositoryPreview: Codable, Sendable, RepositoryScopedReply {
     }
 }
 
-nonisolated struct RepositoryRemovalReceipt: Codable, Sendable, RepositoryScopedReply {
+nonisolated struct RepositoryRemovalReceipt: Codable, Equatable, Sendable, RepositoryScopedReply {
     let manager: String
     let receipt: String
 }

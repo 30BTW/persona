@@ -619,7 +619,12 @@ private struct SettingsDestinations: ViewModifier {
         case .sent: SentView()
         case .hub: HubSettingsPage()
         case .publishedPages: PublishedPagesView()
-        case .skills: SkillsPage()
+        case .skills:
+            #if os(iOS)
+            SkillsSettingsView()
+            #else
+            SkillsPage()
+            #endif
         case .plugins: ExtensionsView()
         case .plugin(let id, let manager): ExtensionDetailView(id: id, manager: manager)
         case .pluginPage(let plugin, let ui, let title, let manager): ExtensionPageView(plugin: plugin, ui: ui, title: title, manager: manager ?? model.assistantManagerID)
