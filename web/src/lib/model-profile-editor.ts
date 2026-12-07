@@ -2,8 +2,9 @@
 // (server/internal/assistant/models/model_profiles_edit.go). Kept separate from lib/model-profiles.ts
 // so only the lazy-loaded editor chunk carries it.
 import { t } from "../i18n";
+import { agentId } from "./agent-kind";
 import { EFFORT_LEVELS } from "./providers";
-import { PERMISSION_MODES } from "./session-actions";
+import { CODEX_EFFORTS, PERMISSION_MODES } from "./session-actions";
 import { validModelId } from "./model-id";
 import type { OrchestratorConfig } from "./launcher-models";
 import { providerAgent, type ModelBinding, type ModelProvider, type ModelPurpose } from "./model-config";
@@ -173,6 +174,31 @@ function validProfileValue(value: string): boolean {
 
 const VALID_SPEEDS = new Set(["", "standard", "fast", "ultrafast"]);
 const VALID_PERMISSION_MODES = new Set<string>(PERMISSION_MODES.map((m) => m.id));
+const CODEX_PROFILE_EFFORTS = CODEX_EFFORTS.map((effort) => effort.id);
+
+/** An unlisted custom launcher needs reported metadata to establish its Agent type. */
+export function profileLauncherAgent(providerId: string, agent?: string): string | undefined {
+  if (agent?.trim()) return agentId(agent);
+  const builtin = providerAgent(undefined, providerId);
+  return builtin !== "claude" || providerId === "launcher.claude" ? builtin : undefined;
+}
+
+export function profileLauncherEfforts(agent?: string, allowTrae = false): readonly string[] {
+  return agent === "codex" || (agent === "traex" && allowTrae) ? CODEX_PROFILE_EFFORTS : EFFORT_LEVELS;
+}
+
+export function profilePurposeEfforts(kind: ModelPurpose["kind"] | undefined, provider: ModelProvider | undefined, agent?: string): readonly string[] {
+  if (provider && (provider.kind !== "launcher" ||
+    (kind === "api" && provider.source === "persona" && (!provider.api || provider.api === "messages")))) {
+    return EFFORT_LEVELS;
+  }
+  return profileLauncherEfforts(agent, kind !== "api");
+}
+
+function validProfileEffort(effort: string, agent?: string): boolean {
+  // Keep a recognized value when launcher metadata is missing. The hub validates the actual Agent on save.
+  return profileLauncherEfforts(agent ?? "codex").includes(effort);
+}
 
 function providerSupportsPermission(providerId: string, mode: string, providers: ModelProvider[], purpose?: ModelPurpose): boolean {
   // API-only purposes reject this field as launcher-only. A launcher purpose using a Messages API provider remains valid.
@@ -187,8 +213,18 @@ function providerSupportsPermission(providerId: string, mode: string, providers:
 }
 
 /** Client-side checks mirroring server/internal/assistant/models/model_profiles_edit.go so users see clear inline reasons before saving. */
-export function profileDraftProblems(draft: ProfileDraft, launcherKinds?: Readonly<Record<string, "launcher" | "api" | undefined>>, providers: ModelProvider[] = [], purposes: ModelPurpose[] = []): string[] {
+export function profileDraftProblems(
+  draft: ProfileDraft,
+  launcherKinds?: Readonly<Record<string, "launcher" | "api" | undefined>>,
+  providers: ModelProvider[] = [],
+  purposes: ModelPurpose[] = [],
+  managedAgents?: ReadonlyMap<string, string | undefined>,
+): string[] {
   const problems: string[] = [];
+  const agentFor = (id: string) => {
+    const managed = id.startsWith("launcher.") ? managedAgents?.get(id.slice("launcher.".length)) : undefined;
+    return profileLauncherAgent(id, managed ?? providers.find((item) => item.id === id)?.agent);
+  };
   const name = draft.name.trim();
   if (!name || runeLength(name) > MAX_PROFILE_NAME || /[\r\n\0]/.test(name)) {
     problems.push(t("settings-modelprofiles.err_name", { max: MAX_PROFILE_NAME }));
@@ -215,8 +251,15 @@ export function profileDraftProblems(draft: ProfileDraft, launcherKinds?: Readon
     }
     const pModel = p.model.trim();
     const pOrch = normalizeOrchestratorConfig(p.orchestrator);
-    if (p.effort.trim() && isOrchestratorModelId(pModel)) {
-      problems.push(t("settings-modelprofiles.err_effort", { where: id, effort: p.effort.trim() }));
+    const effort = p.effort.trim();
+    const allowOff = purpose?.kind !== "launcher" || id === "inbox.triage";
+    const off = allowOff && (effort === "off" || effort === "none");
+    // An empty binding provider can inherit from another binding when the profile is applied.
+    const providerId = p.provider.trim();
+    const chosen = providers.find((item) => item.id === providerId);
+    const allowed = profilePurposeEfforts(purpose?.kind, chosen, agentFor(providerId) ?? "codex");
+    if (effort && (isOrchestratorModelId(pModel) || (!off && !allowed.includes(effort)))) {
+      problems.push(t("settings-modelprofiles.err_effort", { where: id, effort }));
     }
     if (pOrch) {
       if (pModel && !isOrchestratorModelId(pModel)) {
@@ -244,7 +287,7 @@ export function profileDraftProblems(draft: ProfileDraft, launcherKinds?: Readon
         problems.push(t("settings-modelprofiles.err_value", { where: launcherName, field }));
         continue;
       }
-      if (field === "effort" && value && !EFFORT_LEVELS.includes(value)) {
+      if (field === "effort" && value && !validProfileEffort(value, agentFor(`launcher.${launcherName}`))) {
         problems.push(t("settings-modelprofiles.err_effort", { where: launcherName, effort: value }));
       }
       if (isApi && field !== "model" && value) {
@@ -288,7 +331,7 @@ export function profileDraftProblems(draft: ProfileDraft, launcherKinds?: Readon
         }
       }
       const effort = cand.effort.trim();
-      if (effort && !EFFORT_LEVELS.includes(effort)) {
+      if (effort && (isOrchestratorModelId(model) || !validProfileEffort(effort, agentFor(`launcher.${launcher}`)))) {
         problems.push(t("settings-modelprofiles.err_effort", { where, effort }));
       }
       const permissionMode = cand.permission_mode.trim();
@@ -300,9 +343,6 @@ export function profileDraftProblems(draft: ProfileDraft, launcherKinds?: Readon
       const speed = cand.speed.trim();
       if (!VALID_SPEEDS.has(speed)) {
         problems.push(t("settings-modelprofiles.err_tier_candidate_speed", { tier: tierLabel, index: index + 1, speed }));
-      }
-      if (effort && isOrchestratorModelId(model)) {
-        problems.push(t("settings-modelprofiles.err_effort", { where, effort }));
       }
       const candOrch = normalizeOrchestratorConfig(cand.orchestrator);
       if (candOrch) {

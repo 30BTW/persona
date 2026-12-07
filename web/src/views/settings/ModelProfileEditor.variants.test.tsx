@@ -11,9 +11,10 @@ import { ModelProfileEditor } from "./ModelProfileEditor";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const catalogs = { agy: agyModels, claude: claudeModels, codex: codexModels };
-const providers: ModelProvider[] = Object.entries(catalogs).map(([agent, catalog]) => ({
-  id: `launcher.${agent}`, name: agent, agent, kind: "launcher", model: agent === "agy" ? `${neon}-medium` : catalog.models[0].id,
+const catalogs = { agy: agyModels, claude: claudeModels, codex: codexModels, "codex-gw": codexModels };
+const providers: ModelProvider[] = Object.entries(catalogs).map(([launcher, catalog]) => ({
+  id: `launcher.${launcher}`, name: launcher, agent: catalog.agent, kind: "launcher",
+  model: catalog.agent === "agy" ? `${neon}-medium` : catalog.models[0].id,
 }));
 const purpose: ModelPurpose = {
   id: "assistant", name: "Main chat", group: "Assistant", kind: "launcher", revision: 1,
@@ -69,9 +70,9 @@ beforeEach(async () => {
     const path = String(input);
     if (path.endsWith("/candidates")) return new Response(null, { status: 404 });
     if (path.endsWith("/launchers")) return Response.json({ launchers: providers.map((provider) => ({
-      name: provider.agent, source: "persona", kind: "launcher", agent: provider.agent, model: provider.model,
+      name: provider.id.slice("launcher.".length), source: "persona", kind: "launcher", agent: provider.agent, model: provider.model,
     })) });
-    const agent = path.match(/launcher\.(\w+)\/models/)?.[1] as keyof typeof catalogs | undefined;
+    const agent = path.match(/launcher\.([\w-]+)\/models/)?.[1] as keyof typeof catalogs | undefined;
     if (agent && catalogs[agent]) return Response.json(catalogs[agent]);
     throw new Error(`Unexpected request ${path}`);
   }));
@@ -160,6 +161,32 @@ it("preserves leave unchanged, clear, and explicit launcher fields and independe
   await save();
   expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({
     launchers: { agy: { model: `${neon}-high`, small_model: "", effort: "" }, claude: { model: "sonnet" } },
+  }));
+});
+
+it("offers catalog-supported Codex efforts on a custom launcher in every profile editor", async () => {
+  const codex = { model: "gpt-5.5", effort: "ultra" };
+  await render({
+    purposes: { assistant: { provider: "launcher.codex-gw", ...codex } },
+    launchers: { "codex-gw": codex, claude: { model: "sonnet" } },
+    tiers: { dev: { launcher: "codex-gw", ...codex } },
+  });
+  const selections = [effort(card("purpose-assistant")), launcherEffort("codex-gw"), effort(card("tier-edit-dev"))];
+  for (const select of selections) {
+    expect(select.value).toBe("ultra");
+    const levels = [...select.options].map((option) => option.value);
+    expect(levels).toEqual(expect.arrayContaining(["minimal", "ultra"]));
+    expect(levels).not.toContain("max");
+    await choose(select, "minimal");
+  }
+  const claude = [...launcherEffort("claude").options].map((option) => option.value);
+  expect(claude).not.toContain("minimal");
+  expect(claude).not.toContain("ultra");
+  await save();
+  expect(saved).toHaveBeenLastCalledWith(expect.objectContaining({
+    purposes: { assistant: { provider: "launcher.codex-gw", model: "gpt-5.5", effort: "minimal" } },
+    launchers: { "codex-gw": { model: "gpt-5.5", effort: "minimal" }, claude: { model: "sonnet" } },
+    tiers: { dev: { launcher: "codex-gw", model: "gpt-5.5", effort: "minimal" } },
   }));
 });
 

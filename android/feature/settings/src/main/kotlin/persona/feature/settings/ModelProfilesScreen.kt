@@ -845,7 +845,7 @@ internal fun ModelProfileEditorPage(
         neededRequests.forEach { req -> launch { modelState.load(req, models, providersApi) } }
     }
 
-    val problems = remember(draft, providers) { profileDraftProblems(draft, providers) }
+    val problems = remember(draft, providers, catalogPurposes) { profileDraftProblems(draft, providers, catalogPurposes) }
     val hasInvalidPurposeModel = remember(draft, initialDraft) {
         draft.purposes.any { (id, entry) ->
             if (!entry.included) return@any false
@@ -1119,15 +1119,22 @@ private fun ModelProfilePickerSheets(
             val list = req?.let { modelState.lists[it.key] }
             val catalogPurpose = catalogPurposes.firstOrNull { it.id == purposeId }
             val profileResolved = profile?.purposesResolved?.get(purposeId)
+            val providerId = current.provider.trim().ifEmpty {
+                catalogPurpose?.effective?.provider.orEmpty().ifEmpty { profileResolved?.provider.orEmpty() }
+            }
             val resolvedBinding = profileResolved ?: catalogPurpose?.effectiveResolved
             val effectiveModelId = current.model.trim().ifEmpty {
                 resolvedBinding?.model ?: catalogPurpose?.effective?.model.orEmpty()
             }
-            val efforts = filteredEffortLevels(
+            val resolvedEfforts = resolvedBinding?.takeIf { it.provider == providerId && it.model == effectiveModelId }?.modelEfforts
+            val efforts = profilePickerEffortLevels(
+                providerId = providerId,
+                providers = providers,
                 modelId = effectiveModelId,
                 models = list?.models.orEmpty(),
-                resolvedEfforts = resolvedBinding?.modelEfforts,
+                resolvedEfforts = resolvedEfforts,
                 currentEffort = current.effort,
+                purposeKind = profilePurposeKind(purposeId, catalogPurpose),
             )
             val savedEffortBlank = profile?.purposes?.get(purposeId)?.effort.isNullOrBlank()
             val sameProviderAndModel = current.provider.trim() == (profile?.purposes?.get(purposeId)?.provider.orEmpty()) &&
@@ -1208,13 +1215,17 @@ private fun ModelProfilePickerSheets(
             val req = current?.let { profileTierModelRequest(it.launcher, catalogPurposes, providers, models, providersApi) }
             val list = req?.let { modelState.lists[it.key] }
             val resolvedBinding = tierName.takeIf(String::isNotEmpty)?.let { profile?.tiersResolved?.get(it) }
+            val providerId = "launcher.${current?.launcher?.trim().orEmpty()}"
             val effectiveModelId = current?.model?.trim().orEmpty().ifEmpty {
                 resolvedBinding?.model.orEmpty()
             }
-            val efforts = filteredEffortLevels(
+            val resolvedEfforts = resolvedBinding?.takeIf { it.provider == providerId && it.model == effectiveModelId }?.modelEfforts
+            val efforts = profilePickerEffortLevels(
+                providerId = providerId,
+                providers = providers,
                 modelId = effectiveModelId,
                 models = list?.models.orEmpty(),
-                resolvedEfforts = resolvedBinding?.modelEfforts,
+                resolvedEfforts = resolvedEfforts,
                 currentEffort = current?.effort,
             )
             val savedTierEffortBlank = tierName.takeIf(String::isNotEmpty)?.let { profile?.tiers?.get(it)?.effort.isNullOrBlank() } ?: true

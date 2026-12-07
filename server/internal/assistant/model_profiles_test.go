@@ -118,6 +118,95 @@ func TestModelProfilesCaptureCurrentConfiguration(t *testing.T) {
 	}
 }
 
+func TestModelProfileCreateCapturesCodexDevUltra(t *testing.T) {
+	s, f, st := modelService(t)
+	ctx := context.Background()
+	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}
+	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "codex", Agent: "codex", Source: "zshrc"}}}
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, _ json.RawMessage) (any, error) {
+		return proto.LauncherModels{Agent: "codex", Models: []proto.AgentModel{{
+			ID: "test-model", Default: true, Efforts: []string{"minimal", "high", "ultra"}, DefaultEffort: "ultra",
+		}}}, nil
+	})
+	record := models.ModelRecord{Revision: 1, Binding: ModelBinding{Provider: "launcher.codex", Model: "test-model"}}
+	if err := st.PutSetting(ctx, models.ModelRecordKey("agent.new"), record); err != nil {
+		t.Fatal(err)
+	}
+	if r := request(s, http.MethodGet, "/api/v1/model-config/providers/launcher.codex/models", ""); r.Code != http.StatusOK {
+		t.Fatalf("load launcher models: %d %s", r.Code, r.Body.String())
+	}
+	r := request(s, http.MethodPut, "/api/v1/model-profiles/coding", `{"revision":0,"name":"Coding","capture":true,"pin_resolved":true}`)
+	if r.Code != http.StatusOK {
+		t.Fatalf("create a profile with Codex dev at ultra: %d %s", r.Code, r.Body.String())
+	}
+	v := profilesOf(t, s)
+	dev := v.Profiles[0].Tiers["dev"]
+	if dev.Launcher != "codex" || dev.Model != "test-model" || dev.Effort != "ultra" {
+		t.Fatalf("captured dev preset: %+v", dev)
+	}
+	if got, err := s.models().ModelRecord(ctx, "agent.new"); err != nil || got != record || v.Active != "" {
+		t.Fatalf("capture changed the live model or active profile: %+v, %v, active %q", got, err, v.Active)
+	}
+}
+
+func TestModelProfileSaveUsesLauncherEffortVocabulary(t *testing.T) {
+	for _, tc := range []struct {
+		name, launcher, effort string
+		status                 int
+	}{
+		{"built-in Codex ultra", "codex", "ultra", http.StatusOK},
+		{"managed Codex minimal", "custom", "minimal", http.StatusOK},
+		{"managed Codex ultra", "custom", "ultra", http.StatusOK},
+		{"discovered Codex minimal", "shell-wrapper", "minimal", http.StatusOK},
+		{"managed Claude ultra", "claude-wrapper", "ultra", http.StatusBadRequest},
+		{"managed Claude minimal", "claude-wrapper", "minimal", http.StatusBadRequest},
+		{"unknown Codex-like alias", "codex-unknown", "ultra", http.StatusBadRequest},
+		{"arbitrary Codex effort", "custom", "extreme", http.StatusBadRequest},
+	} {
+		fields := map[string]string{
+			"purpose":   `"purposes":{"agent.new":{"provider":"launcher.%s","effort":%q}}`,
+			"candidate": `"tiers":{"dev":{"candidates":[{"launcher":"claude","effort":"high"},{"launcher":%q,"effort":%q}]}}`,
+		}
+		if tc.launcher == "custom" || tc.launcher == "claude-wrapper" {
+			fields["override"] = `"launchers":{%q:{"effort":%q}}`
+		}
+		for field, format := range fields {
+			t.Run(tc.name+"/"+field, func(t *testing.T) {
+				s, f, _ := modelService(t)
+				f.zshrc = map[string][]proto.Launcher{"server": {{Name: "shell-wrapper", Agent: "codex", Source: "zshrc"}}}
+				putLaunchers(t, s,
+					models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "custom", Agent: "codex"}},
+					models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "claude-wrapper", Agent: "claude"}},
+				)
+				body := `{"revision":0,"name":"Coding",` + fmt.Sprintf(format, tc.launcher, tc.effort) + `}`
+				res := request(s, http.MethodPut, "/api/v1/model-profiles/coding", body)
+				if res.Code != tc.status {
+					t.Fatalf("save: got %d, want %d: %s", res.Code, tc.status, res.Body.String())
+				}
+				if tc.status == http.StatusBadRequest {
+					if !strings.Contains(res.Body.String(), tc.effort) {
+						t.Fatalf("expected effort validation error: %s", res.Body.String())
+					}
+					return
+				}
+				p := profilesOf(t, s).Profiles[0]
+				var effort string
+				switch field {
+				case "purpose":
+					effort = p.Purposes["agent.new"].Effort
+				case "candidate":
+					effort = p.Tiers["dev"].List()[1].Effort
+				case "override":
+					effort = *p.Launchers[tc.launcher].Effort
+				}
+				if effort != tc.effort {
+					t.Fatalf("saved effort = %q, want %q", effort, tc.effort)
+				}
+			})
+		}
+	}
+}
+
 func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()

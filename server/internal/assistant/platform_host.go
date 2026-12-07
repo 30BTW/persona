@@ -182,8 +182,8 @@ func (h settingsHost) SaveTierProfiles(ctx context.Context, edit func(int64, []a
 	return h.s.models().SaveTierProfiles(ctx, edit)
 }
 
-func (h settingsHost) CheckEditedTiers(tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error {
-	if err := models.CheckModelTiers(tiers); err != nil {
+func (h settingsHost) CheckEditedTiers(ctx context.Context, tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error {
+	if err := h.s.models().CheckModelProfileTiers(ctx, tiers); err != nil {
 		return err
 	}
 	if tier, ok := tiers[edited]; ok {

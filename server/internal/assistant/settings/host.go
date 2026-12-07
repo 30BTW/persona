@@ -43,7 +43,7 @@ type tierHost interface {
 	ListTierProfiles(context.Context) (string, []assistantwire.ModelProfile, error)
 	// SaveTierProfiles edits the catalog under its write lock and records the returned history paths.
 	SaveTierProfiles(context.Context, func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error)
-	CheckEditedTiers(tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error
+	CheckEditedTiers(ctx context.Context, tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error
 	ManagedTierLaunchers(context.Context) iter.Seq2[string, bool]
 	ComputerTierLaunchers(ctx context.Context, refresh bool) []string
 	TierPermissionModes(ctx context.Context, launcher string) []string

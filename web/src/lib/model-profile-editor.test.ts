@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { initI18n, t } from "../i18n";
-import type { ModelPurpose } from "./model-config";
+import type { ModelProvider, ModelPurpose } from "./model-config";
 import {
   captureProfileInput,
   parseProfileChange,
@@ -59,6 +59,43 @@ describe("model-profile-editor", () => {
     });
     expect(JSON.stringify(input)).not.toContain("config_dir");
     expect(JSON.stringify(input)).not.toContain("api_key");
+  });
+
+  it("preserves Codex profile efforts when a custom launcher's metadata is missing", () => {
+    const draft = profileToDraft({
+      id: "captured", name: "Captured", changes: [],
+      purposes: { assistant: { provider: "launcher.work", effort: "minimal" } },
+      launchers: { work: { effort: "ultra" } },
+      tiers: { dev: { launcher: "work", effort: "ultra" } },
+    });
+    expect(profileDraftProblems(draft)).toEqual([]);
+    expect(draftToProfileInput(draft, 3)).toMatchObject({
+      purposes: { assistant: { provider: "launcher.work", effort: "minimal" } },
+      launchers: { work: { effort: "ultra" } },
+      tiers: { dev: { launcher: "work", effort: "ultra" } },
+    });
+
+    const claudeAgents = new Map([["work", "claude"]]);
+    expect(profileDraftProblems(draft, {}, [], [], claudeAgents)).toHaveLength(3);
+    draft.tiers[0].candidates[0].effort = "extreme";
+    expect(profileDraftProblems(draft)).toEqual([
+      t("settings-modelprofiles.err_effort", { where: "dev #1", effort: "extreme" }),
+    ]);
+  });
+
+  it("keeps Codex-only efforts out of direct API and managed Messages purpose bindings", () => {
+    const draft = profileToDraft({
+      id: "captured", name: "Captured", changes: [],
+      purposes: { kb: { provider: "launcher.work", effort: "ultra" } },
+    });
+    const purpose: ModelPurpose = {
+      id: "kb", name: "Knowledge", group: "", kind: "api", revision: 1, override: {}, effective: {},
+    };
+    const codex: ModelProvider = { id: "launcher.work", agent: "codex", name: "Work", kind: "launcher", source: "persona", api: "responses" };
+    expect(profileDraftProblems(draft, {}, [codex], [purpose])).toEqual([]);
+    const invalid = t("settings-modelprofiles.err_effort", { where: "kb", effort: "ultra" });
+    expect(profileDraftProblems(draft, {}, [{ ...codex, kind: "api" }], [purpose])).toEqual([invalid]);
+    expect(profileDraftProblems(draft, {}, [{ ...codex, api: "messages" }], [purpose])).toEqual([invalid]);
   });
 
   it("keeps a tier's runtime and channel, and takes a candidate given by them alone", () => {

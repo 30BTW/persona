@@ -16,6 +16,8 @@ import {
   computeApplyDrift,
   shouldConfirmApply,
   profileToDraft,
+  profileEffortOptions,
+  profilePurposeEffortOptions,
   draftToSaveInput,
   isDraftDirty,
   buildCaptureInput,
@@ -300,6 +302,47 @@ test('validateProfileDraft checks limits, tier names, effort, speed, and legacy 
   };
   const legacyDraft = profileToDraft(legacyProfile);
   assert.deepEqual(validateProfileDraft(legacyDraft), []);
+});
+
+test('profile drafts preserve supported Codex efforts and reject wrong launcher or arbitrary levels', () => {
+  const providers = [
+    { id: 'launcher.custom', name: 'Custom', kind: 'launcher', agent: 'codex' },
+    { id: 'launcher.codex', name: 'Custom Claude', kind: 'launcher', agent: 'claude' }
+  ];
+  const draft = profileToDraft({
+    id: 'work', name: 'Work',
+    purposes: { assistant: { provider: 'launcher.custom', effort: 'minimal' }, kb: { provider: 'api.test', effort: 'off' } },
+    launchers: { custom: { effort: 'ultra' } },
+    tiers: { dev: { launcher: 'custom', effort: 'ultra' } }
+  });
+  assert.deepEqual(validateProfileDraft(draft, providers), []);
+  assert.deepEqual(validateProfileDraft(draft), []);
+  const input = draftToSaveInput(draft, 2);
+  assert.equal(input.purposes.assistant.effort, 'minimal');
+  assert.equal(input.purposes.kb.effort, 'off');
+  assert.equal(input.launchers.custom.effort, 'ultra');
+  assert.equal(input.tiers.dev.effort, 'ultra');
+
+  draft.purposes.assistant.provider = 'launcher.codex';
+  draft.tiers[0].launcher = 'claude';
+  assert.equal(validateProfileDraft(draft, providers).length, 2);
+  draft.purposes.assistant.provider = 'launcher.custom';
+  draft.tiers[0].launcher = 'custom';
+  draft.tiers[0].effort = 'bogus';
+  assert.equal(validateProfileDraft(draft, providers).length, 1);
+});
+
+test('profile effort choices follow the selected or inherited launcher', () => {
+  const base = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const codex = ['minimal', ...base, 'ultra'];
+  const providers = [{ id: 'launcher.custom', name: 'Custom', kind: 'launcher', agent: 'codex' }];
+  assert.deepEqual(profileEffortOptions('launcher.custom', providers, ''), codex);
+  assert.deepEqual(profileEffortOptions('launcher.unknown', [], 'ultra'), [...base, 'ultra']);
+  assert.deepEqual(profileEffortOptions('launcher.unknown', [], 'bogus'), base);
+  assert.deepEqual(profileEffortOptions('launcher.claude', [], 'ultra'), base);
+  assert.deepEqual(profilePurposeEffortOptions('assistant', { provider: '', effort: '' }, {
+    id: 'assistant', name: 'Main chat', kind: 'launcher', effective: { provider: 'launcher.custom' }
+  }, providers), codex);
 });
 
 test('parseProfileChange and describeProfileChange handle dotted launcher names and permission visibility', () => {

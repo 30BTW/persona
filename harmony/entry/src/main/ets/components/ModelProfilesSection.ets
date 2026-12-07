@@ -13,7 +13,6 @@ import {
   DescribedProfileChange,
   describeProfileChange,
   draftToSaveInput,
-  EFFORT_LEVELS,
   hubSupportsPermissionMode,
   isDraftDirty,
   LauncherFieldEntry,
@@ -37,6 +36,8 @@ import {
   PERMISSION_MODES,
   ProfileApplyDrift,
   profileDisplayName,
+  profileEffortOptions,
+  profilePurposeEffortOptions,
   profileToDraft,
   purposeLabel,
   purposeSummary,
@@ -96,6 +97,8 @@ function toProviderInfoList(rows: Record<string, Object>[]): ModelProviderInfo[]
     name: Wire.text(row, 'name', Wire.text(row, 'id')),
     kind: Wire.text(row, 'kind') || undefined,
     agent: Wire.text(row, 'agent') || undefined,
+    source: Wire.text(row, 'source') || undefined,
+    api: Wire.text(row, 'api') || undefined,
     model: Wire.text(row, 'model') || undefined,
     hidden: Wire.bool(row, 'hidden')
   })).filter((p: ModelProviderInfo): boolean => !!p.id);
@@ -114,6 +117,12 @@ function errorText(err: Object): string {
   }
   const e = err as Error;
   return e && e.message ? e.message : tr('failed');
+}
+
+function profileEffortLabel(effort: string): string {
+  if (effort === 'minimal') return tr('session_effort_minimal');
+  if (effort === 'ultra') return tr('session_effort_ultra');
+  return effort || tr('mp_follow_default');
 }
 
 @ComponentV2
@@ -846,7 +855,7 @@ export struct ModelProfileSheet {
 
   private currentProblems(): string[] {
     const _tick = this.draftTick;
-    return validateProfileDraft(this.draft, this.providers);
+    return validateProfileDraft(this.draft, this.providers, this.purposes);
   }
 
   private canSaveEdit(): boolean {
@@ -873,6 +882,13 @@ export struct ModelProfileSheet {
 
   private selectOptions(values: string[]): SelectOption[] {
     return values.map((v: string): SelectOption => ({ value: v }));
+  }
+
+  @Builder private effortSelect(levels: string[], current: string, onChange: (effort: string) => void) {
+    Select(this.selectOptions([tr('mp_follow_default')].concat(levels.map(profileEffortLabel))))
+      .attributeModifier(SelectStyles.inline)
+      .value(profileEffortLabel(current))
+      .onSelect((idx: number) => { onChange(idx <= 0 ? '' : (levels[idx - 1] || '')); })
   }
 
   private sheetTitle(): string {
@@ -1361,15 +1377,18 @@ export struct ModelProfileSheet {
                         });
                       })
 
-                    Select(this.selectOptions([tr('mp_follow_default')].concat(EFFORT_LEVELS.slice())))
-                      .attributeModifier(SelectStyles.inline)
-                      .value(this.draft.purposes[purposeId].effort || tr('mp_follow_default'))
-                      .onSelect((idx: number) => {
-                        const nextEffort = idx <= 0 ? '' : (EFFORT_LEVELS[idx - 1] || '');
-                        this.mutatePurpose(purposeId, (entry: ModelProfilePurposeDraft) => {
-                          entry.effort = nextEffort;
-                        });
-                      })
+                    this.effortSelect(
+                      profilePurposeEffortOptions(
+                        purposeId,
+                        this.draft.purposes[purposeId],
+                        this.purposes.find((p: ModelPurposeInfo): boolean => p.id === purposeId),
+                        this.providers
+                      ),
+                      this.draft.purposes[purposeId].effort,
+                      (effort: string): void => {
+                        this.mutatePurpose(purposeId, (entry: ModelProfilePurposeDraft) => { entry.effort = effort; });
+                      }
+                    )
 
                     if (showsPurposePermissionMode(
                       purposeId,
@@ -1434,13 +1453,11 @@ export struct ModelProfileSheet {
                   })
 
                 Row({ space: Tokens.spaceS }) {
-                  Select(this.selectOptions([tr('mp_follow_default')].concat(EFFORT_LEVELS.slice())))
-                    .attributeModifier(SelectStyles.inline)
-                    .value(tier.effort || tr('mp_follow_default'))
-                    .onSelect((idx: number) => {
-                      const nextEffort = idx <= 0 ? '' : (EFFORT_LEVELS[idx - 1] || '');
-                      this.mutateTier(tier.id, (t: ModelProfileTierDraft) => { t.effort = nextEffort; });
-                    })
+                  this.effortSelect(
+                    profileEffortOptions(`launcher.${tier.launcher}`, this.providers, tier.effort),
+                    tier.effort,
+                    (effort: string): void => { this.mutateTier(tier.id, (t: ModelProfileTierDraft) => { t.effort = effort; }); }
+                  )
 
                   Select(TIER_SPEEDS.map((sp: string): SelectOption => ({
                     value: sp === 'fast' ? tr('mp_speed_fast') : sp === 'ultrafast' ? tr('mp_speed_ultrafast') : tr('mp_speed_standard')

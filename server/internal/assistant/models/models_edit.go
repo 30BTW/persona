@@ -370,10 +370,13 @@ func effortLevelsForKind(kind string) []string {
 // sentinel, without enabling minimal or ultra for Messages-backed HTTP launchers, Claude, Antigravity, or direct HTTP
 // API providers.
 func effortLevelsForPurpose(kind string, provider *ModelProvider, agent string) []string {
-	if kind == "launcher" && provider != nil && provider.Agent == "traex" {
+	if agent == "" && provider != nil {
+		agent = provider.Agent
+	}
+	if kind == "launcher" && (provider == nil || provider.Kind == "launcher") && (agent == "codex" || agent == "traex") {
 		return proto.CodexEffortLevels
 	}
-	if kind == "api" && provider != nil && provider.Kind == "launcher" && cmp.Or(agent, provider.Agent) == "codex" && (provider.Source != "persona" || !MessagesAPI(provider.API)) {
+	if kind == "api" && provider != nil && provider.Kind == "launcher" && agent == "codex" && (provider.Source != "persona" || !MessagesAPI(provider.API)) {
 		return append(slices.Clone(proto.CodexEffortLevels), "off", "none")
 	}
 	return effortLevelsForKind(kind)
@@ -786,6 +789,12 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 		if p.Kind == "api" && provider != nil && provider.Kind == "launcher" {
 			if name, ok := strings.CutPrefix(b.Provider, "launcher."); ok {
 				agent = s.runLauncherAgent(ctx, cmp.Or(p.MachineID, s.host.Settings(ctx).machineID), name)
+			}
+		}
+		if p.Kind == "launcher" && !slices.Contains(proto.EffortLevels, b.Effort) && slices.Contains(proto.CodexEffortLevels, b.Effort) {
+			name, ok := strings.CutPrefix(b.Provider, "launcher.")
+			if ok {
+				agent, _ = s.launcherPermissionModeDetails(ctx, p.MachineID, name, provider)
 			}
 		}
 		if !slices.Contains(effortLevelsForPurpose(p.Kind, provider, agent), b.Effort) {

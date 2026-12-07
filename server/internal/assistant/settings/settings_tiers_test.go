@@ -51,7 +51,7 @@ func (h *tierTestHost) SaveTierProfiles(ctx context.Context, edit func(int64, []
 	return "economy", nil
 }
 
-func (h *tierTestHost) CheckEditedTiers(map[string]assistantwire.ModelTier, string, *assistantwire.ModelTier) error {
+func (h *tierTestHost) CheckEditedTiers(context.Context, map[string]assistantwire.ModelTier, string, *assistantwire.ModelTier) error {
 	return nil
 }
 

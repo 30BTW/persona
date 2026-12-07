@@ -62,7 +62,7 @@ type tierChange struct {
 
 // editTiers applies e to profiles (fresh from the store; changed in place) and says what changed in which profile. Only the
 // tiers are checked: something else in a profile that no longer holds (a deleted provider) does not stop a tier edit.
-func editTiers(h tierHost, profiles []assistantwire.ModelProfile, e tierEdit, now time.Time) ([]tierChange, error) {
+func editTiers(ctx context.Context, h tierHost, profiles []assistantwire.ModelProfile, e tierEdit, now time.Time) ([]tierChange, error) {
 	if len(profiles) == 0 {
 		return nil, ErrNoModelProfiles
 	}
@@ -140,7 +140,7 @@ func editTiers(h tierHost, profiles []assistantwire.ModelProfile, e tierEdit, no
 		if had {
 			before = &was
 		}
-		if err := h.CheckEditedTiers(p.Tiers, name, before); err != nil {
+		if err := h.CheckEditedTiers(ctx, p.Tiers, name, before); err != nil {
 			return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
 		}
 		if len(p.Tiers) == 0 {
@@ -269,7 +269,7 @@ func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierP
 	if err != nil {
 		return nil, err
 	}
-	changes, err := editTiers(h, profiles, e, time.Now().UTC())
+	changes, err := editTiers(ctx, h, profiles, e, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +344,7 @@ func saveTierEdit(ctx context.Context, h tierHost, revision int64, e tierEdit, c
 		if current != revision {
 			return nil, stale
 		}
-		changes, err := editTiers(h, profiles, e, now)
+		changes, err := editTiers(ctx, h, profiles, e, now)
 		if err != nil {
 			return nil, err
 		}

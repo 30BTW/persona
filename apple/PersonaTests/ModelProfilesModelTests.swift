@@ -270,6 +270,60 @@ struct ModelProfilesModelTests {
         #expect(ModelProfilesLogic.isDraftDirty(draft, original: ModelProfilesLogic.profileToDraft(legacyProfile)))
     }
 
+    @Test(arguments: ["minimal", "ultra"])
+    func codexEffortSurvivesProfileEditing(_ effort: String) throws {
+        let codex = ModelProvider(id: "launcher.work", name: "Work", kind: "launcher", agent: "codex")
+        let profile = ModelProfile(
+            id: "work",
+            name: "Work",
+            purposes: ["assistant": ModelBinding(effort: effort)],
+            launchers: ["work": ModelProfileLauncherModels(effort: effort)],
+            tiers: ["dev": ModelProfileTier(launcher: "work", effort: effort)]
+        )
+        let resolved = try JSON.decoder.decode([String: ResolvedBinding].self,
+                                               from: Data(#"{"assistant":{"provider":"launcher.work"}}"#.utf8))
+        var draft = ModelProfilesLogic.profileToDraft(profile)
+        #expect(ModelProfilesLogic.draftProblems(draft, providers: [codex], resolvedPurposes: resolved).isEmpty)
+        #expect(ModelProfilesLogic.draftProblems(draft).isEmpty)
+        let input = ModelProfilesLogic.draftToSaveInput(draft, revision: 4)
+        #expect(input.purposes?["assistant"]?.effort == effort)
+        #expect(input.launchers?["work"]?.effort == effort)
+        #expect(input.tiers?["dev"]?.effort == effort)
+
+        let claude = ModelProvider(id: codex.id, name: "Work", kind: "launcher", agent: "claude")
+        #expect(ModelProfilesLogic.draftProblems(draft, providers: [claude], resolvedPurposes: resolved).count == 2)
+        draft.purposes["assistant"]?.effort = "arbitrary"
+        draft.tiers[0].effort = "arbitrary"
+        #expect(ModelProfilesLogic.draftProblems(draft, providers: [codex], resolvedPurposes: resolved).count == 2)
+        #expect(ModelProfilesLogic.draftProblems(draft).count == 2)
+    }
+
+    @Test func profilePickerUsesCodexFallbackAndKeepsCatalogOrderAndCurrentValue() throws {
+        let provider = ModelProvider(id: "launcher.work", name: "Work", kind: "launcher", agent: "codex")
+        let agent = ModelProfilesLogic.effortAgent(providerID: provider.id, provider: provider)
+        let fallback = ModelProfilesLogic.defaultEffortLevels(agent: agent)
+        #expect(ModelConfigurationModel.filteredEffortLevels(for: nil, in: nil, resolved: nil, currentEffort: nil,
+                                                             fallbackEfforts: fallback) ==
+                ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
+        let json = #"{"agent":"codex","models":[{"id":"one","default":true,"efforts":["low","ultra"]}]}"#
+        let list = try JSON.decoder.decode(LauncherModels.self, from: Data(json.utf8))
+        #expect(ModelConfigurationModel.filteredEffortLevels(for: "one", in: list, resolved: nil, currentEffort: "minimal",
+                                                             fallbackEfforts: fallback) == ["low", "ultra", "minimal"])
+        let claude = ModelProfilesLogic.effortAgent(providerID: "launcher.claude", provider: nil)
+        #expect(ModelProfilesLogic.defaultEffortLevels(agent: claude) == ["low", "medium", "high", "xhigh", "max"])
+        #expect(ModelProfilesLogic.defaultEffortLevels(agent: nil) == ModelProfilesLogic.defaultEffortLevels(agent: claude))
+        let namedCodex = ModelProvider(id: "launcher.codex", name: "Alias", kind: "launcher", agent: "claude")
+        #expect(ModelProfilesLogic.effortAgent(providerID: namedCodex.id, provider: namedCodex) == "claude")
+        let api = ModelProvider(id: "launcher.api", name: "API", kind: "api", agent: "codex")
+        let apiAgent = ModelProfilesLogic.effortAgent(providerID: api.id, provider: api)
+        #expect(ModelProfilesLogic.defaultEffortLevels(agent: apiAgent, purposeKind: "api") ==
+                ModelProfilesLogic.defaultEffortLevels(agent: claude))
+        let messages = ModelProvider(id: "launcher.messages", name: "Messages", kind: "launcher", api: "messages", agent: "codex")
+        let messagesAgent = ModelProfilesLogic.effortAgent(providerID: messages.id, provider: messages, purposeKind: "api")
+        #expect(ModelProfilesLogic.defaultEffortLevels(agent: messagesAgent, purposeKind: "api") ==
+                ModelProfilesLogic.defaultEffortLevels(agent: claude))
+    }
+
     // MARK: - ModelProfilesModel flows via FakeHub
 
     @Test func olderHub404MarksProfilesUnsupportedWithoutError() async {

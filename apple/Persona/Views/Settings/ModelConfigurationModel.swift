@@ -426,7 +426,8 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         in list: LauncherModels?,
         resolved: ResolvedBinding?,
         currentEffort: String?,
-        allowOff: Bool = false
+        allowOff: Bool = false,
+        fallbackEfforts: [String]? = nil
     ) -> [String] {
         var base: [String]? = nil
         let trimmed = modelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -444,7 +445,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         if base == nil, let fallback = resolved?.modelEfforts, !fallback.isEmpty {
             base = fallback
         }
-        var levels = base ?? SessionModes.startEffortLevels.map(\.id)
+        var levels = base ?? fallbackEfforts ?? SessionModes.startEffortLevels.map(\.id)
         if allowOff && !levels.contains("off") {
             levels.insert("off", at: 0)
         }

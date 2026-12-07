@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +32,10 @@ func validProfileValue(v string) bool {
 // CheckModelProfile is what saving p needs: its id, name and the form of what it sets. Whether the providers and
 // models can run is checked when it is switched to (applyModelProfile), against the configuration of that moment.
 func CheckModelProfile(p *ModelProfile, stored []StoredLauncher) error {
+	return checkModelProfile(p, stored, nil, nil)
+}
+
+func checkModelProfile(p *ModelProfile, stored []StoredLauncher, agentFor func(string, string) string, purposeProvider func(string, string) (string, string)) error {
 	p.Name, p.Description = strings.TrimSpace(p.Name), strings.TrimSpace(p.Description)
 	if !modelProfileID.MatchString(p.ID) || p.ID == modelProfileRolling {
 		return i18n.Err("assistant-model_profiles.err_id")
@@ -63,8 +68,18 @@ func CheckModelProfile(p *ModelProfile, stored []StoredLauncher) error {
 				break
 			}
 		}
-		if b.Effort != "" && (proto.IsOrchestratorModelID(b.Model) || !slices.Contains(effortLevelsForKind(kind), b.Effort)) {
-			return profileEffortErr(id, b.Effort, effortLevelsForKind(kind))
+		if b.Effort != "" {
+			levels := effortLevelsForKind(kind)
+			if !slices.Contains(levels, b.Effort) && slices.Contains(proto.CodexEffortLevels, b.Effort) {
+				provider, machine := b.Provider, ""
+				if purposeProvider != nil {
+					provider, machine = purposeProvider(id, provider)
+				}
+				levels = profilePurposeEffortLevels(kind, provider, machine, stored, agentFor)
+			}
+			if proto.IsOrchestratorModelID(b.Model) || !slices.Contains(levels, b.Effort) {
+				return profileEffortErr(id, b.Effort, levels)
+			}
 		}
 		if err := b.Orchestrator.Validate(); err != nil {
 			return modelProfileBadInputError{err}
@@ -141,8 +156,14 @@ func CheckModelProfile(p *ModelProfile, stored []StoredLauncher) error {
 			if f.Name == "model" && *v == "" {
 				return i18n.Err("assistant-model_profiles.err_launcher_model", i18n.Args{"launcher": name})
 			}
-			if f.Name == "effort" && *v != "" && !slices.Contains(proto.EffortLevels, *v) {
-				return profileEffortErr(name, *v, proto.EffortLevels)
+			if f.Name == "effort" && *v != "" {
+				levels := proto.EffortLevels
+				if stored[i].Kind != "api" {
+					levels = ProviderEffortVocab("launcher", stored[i].AgentType())
+				}
+				if !slices.Contains(levels, *v) {
+					return profileEffortErr(name, *v, levels)
+				}
 			}
 			if stored[i].Kind == "api" && f.Name != "model" && *v != "" {
 				return i18n.Err("assistant-model_profiles.err_launcher_api", i18n.Args{"launcher": name, "field": f.Name})
@@ -152,7 +173,7 @@ func CheckModelProfile(p *ModelProfile, stored []StoredLauncher) error {
 			delete(p.Launchers, name)
 		}
 	}
-	if err := CheckModelTiers(p.Tiers, stored); err != nil {
+	if err := checkModelTiers(p.Tiers, stored, agentFor); err != nil {
 		return err
 	}
 	if len(p.Purposes) == 0 {
@@ -182,6 +203,23 @@ func CheckStartHostName(host string) error {
 // that are tier names no other tier has or answers to. Whether a launcher exists is the editor's to check
 // (settings_tiers.go): a ~/.zshrc one is known only to its computers.
 func CheckModelTiers(tiers map[string]ModelTier, stored ...[]StoredLauncher) error {
+	var list []StoredLauncher
+	if len(stored) > 0 {
+		list = stored[0]
+	}
+	return checkModelTiers(tiers, list, nil)
+}
+
+// CheckModelProfileTiers validates the Agent presets edited on their own by the settings tool.
+func (c *Component) CheckModelProfileTiers(ctx context.Context, tiers map[string]ModelTier) error {
+	stored, err := c.ReadStoredLaunchers(ctx)
+	if err != nil {
+		return err
+	}
+	return checkModelTiers(tiers, stored, func(machine, name string) string { return c.profileShellAgent(ctx, machine, name) })
+}
+
+func checkModelTiers(tiers map[string]ModelTier, stored []StoredLauncher, agentFor func(string, string) string) error {
 	if len(tiers) > MaxModelTiers {
 		return i18n.Err("assistant-model_profiles.err_tiers", i18n.Args{"max": MaxModelTiers})
 	}
@@ -200,7 +238,7 @@ func CheckModelTiers(tiers map[string]ModelTier, stored ...[]StoredLauncher) err
 			return i18n.Err("assistant-model_profiles.err_value", i18n.Args{"where": name, "field": "host"})
 		}
 		for i, c := range t.List() {
-			if err := checkTierCandidate(candidateWhere(name, i), c, stored...); err != nil {
+			if err := checkTierCandidate(candidateWhere(name, i), c, stored, agentFor); err != nil {
 				return err
 			}
 		}
@@ -239,7 +277,7 @@ func candidateWhere(name string, i int) string {
 
 // checkTierCandidate is what one candidate of a tier needs: a launcher Persona can start an Agent on, and the form of
 // its model, effort, speed and permission mode.
-func checkTierCandidate(where string, c TierCandidate, stored ...[]StoredLauncher) error {
+func checkTierCandidate(where string, c TierCandidate, stored []StoredLauncher, agentFor func(string, string) string) error {
 	if proto.IsExternalLauncher(c.Launcher) {
 		return i18n.Err("external-adapter.purpose_unsupported")
 	}
@@ -251,8 +289,17 @@ func checkTierCandidate(where string, c TierCandidate, stored ...[]StoredLaunche
 			return i18n.Err("assistant-model_profiles.err_value", i18n.Args{"where": where, "field": field})
 		}
 	}
-	if c.Effort != "" && (proto.IsOrchestratorModelID(c.Model) || !slices.Contains(proto.EffortLevels, c.Effort)) {
-		return profileEffortErr(where, c.Effort, proto.EffortLevels)
+	if c.Effort != "" {
+		levels := proto.EffortLevels
+		if !slices.Contains(levels, c.Effort) && slices.Contains(proto.CodexEffortLevels, c.Effort) {
+			launcher := profileEffortProvider(c.Launcher, "", stored, agentFor)
+			if launcher.Kind == "launcher" {
+				levels = ProviderEffortVocab("launcher", launcher.Agent)
+			}
+		}
+		if proto.IsOrchestratorModelID(c.Model) || !slices.Contains(levels, c.Effort) {
+			return profileEffortErr(where, c.Effort, levels)
+		}
 	}
 	if err := c.Orchestrator.Validate(); err != nil {
 		return modelProfileBadInputError{err}
@@ -261,12 +308,8 @@ func checkTierCandidate(where string, c TierCandidate, stored ...[]StoredLaunche
 		if c.Model != "" && !proto.IsOrchestratorModelID(c.Model) {
 			return modelProfileBadInputError{errors.New("orchestrator planner and executor settings require an Orchestrator model")}
 		}
-		var list []StoredLauncher
-		if len(stored) > 0 {
-			list = stored[0]
-		}
 		agent := ""
-		for _, l := range list {
+		for _, l := range stored {
 			if l.Name == c.Launcher {
 				if l.Kind != "" && l.Kind != "launcher" {
 					return modelProfileBadInputError{errors.New("orchestrator planner and executor settings require an Antigravity launcher")}
@@ -324,6 +367,100 @@ func profilePermissionModeErr(where, mode string) error {
 	return i18n.Err("assistant-model_profiles.err_permission_mode", i18n.Args{"where": where, "mode": mode, "modes": strings.Join(proto.PermissionModes, " / ")})
 }
 
+func profileEffortProvider(name, machine string, stored []StoredLauncher, agentFor func(string, string) string) ModelProvider {
+	for _, l := range stored {
+		if l.Name == name {
+			return ModelProvider{Kind: cmp.Or(l.Kind, "launcher"), Source: "persona", API: l.API, Agent: l.AgentType()}
+		}
+	}
+	agent := AssistantKind(name)
+	if agentFor != nil {
+		agent = agentFor(machine, name)
+	}
+	return ModelProvider{Kind: "launcher", Agent: agent}
+}
+
+func profilePurposeEffortLevels(kind, provider, machine string, stored []StoredLauncher, agentFor func(string, string) string) []string {
+	name, ok := strings.CutPrefix(provider, "launcher.")
+	if !ok || name == "" {
+		return effortLevelsForKind(kind)
+	}
+	l := profileEffortProvider(name, machine, stored, agentFor)
+	return effortLevelsForPurpose(kind, &l, l.Agent)
+}
+
+// A portable profile has no target computer for a tier. Use a shell alias's reported type only when the
+// computers that report it agree. A model name or an alias that happens to start with "codex" is not evidence.
+func (c *Component) profileShellAgent(ctx context.Context, machine, name string) string {
+	agents := map[string]string{}
+	for _, m := range c.ZshrcLaunchers(ctx, false, machine) {
+		for _, l := range m.Launchers {
+			if l.Name == name {
+				agents[m.MachineID] = viewAgent(LauncherView{Name: name, Agent: l.Agent})
+				break
+			}
+		}
+	}
+	for id := range c.host.Hello(ctx).Models.Launchers {
+		if l, ok := c.ConfiguredLauncher(ctx, id, name); ok {
+			if l.AgentType != "" {
+				agents[id] = l.AgentType
+			} else if _, known := agents[id]; !known {
+				agents[id] = viewAgent(LauncherView{Name: name, Agent: l.Agent})
+			}
+		}
+	}
+	if machine != "" {
+		if agent, ok := agents[machine]; ok {
+			return agent
+		}
+	} else {
+		var agent string
+		for _, other := range agents {
+			if other == "" || (agent != "" && other != agent) {
+				return ""
+			}
+			agent = other
+		}
+		if agent != "" {
+			return agent
+		}
+	}
+	return AssistantKind(name)
+}
+
+func (c *Component) checkModelProfile(ctx context.Context, p *ModelProfile, stored []StoredLauncher) error {
+	agentFor := func(machine, name string) string { return c.profileShellAgent(ctx, machine, name) }
+	var resolve func(*Component, context.Context, string) (assistantwire.ModelBinding, error)
+	resolve = func(s *Component, ctx context.Context, id string) (assistantwire.ModelBinding, error) {
+		b, ok := p.Purposes[id]
+		if !ok {
+			return s.ResolveModel(ctx, id)
+		}
+		purpose, err := s.ModelPurposeDef(ctx, id)
+		if err != nil {
+			return b, err
+		}
+		base, _, err := s.modelBaselineWith(ctx, purpose, resolve)
+		return EffectiveModel(purpose, base, b), err
+	}
+	return checkModelProfile(p, stored, agentFor, func(id, provider string) (string, string) {
+		purpose, err := c.ModelPurposeDef(ctx, id)
+		if err != nil {
+			return provider, ""
+		}
+		if provider == "" {
+			if effective, err := resolve(c, ctx, id); err == nil {
+				provider = effective.Provider
+			}
+		}
+		if purpose.Kind == "api" {
+			return provider, cmp.Or(purpose.MachineID, c.host.Settings(ctx).machineID)
+		}
+		return provider, purpose.MachineID
+	})
+}
+
 func (s *Component) checkProfilePermissionModes(ctx context.Context, p ModelProfile) error {
 	for id, b := range p.Purposes {
 		if b.PermissionMode == "" {
@@ -375,7 +512,7 @@ func (c *Component) CheckModelProfileForSave(ctx context.Context, p *ModelProfil
 	if p.Purposes, err = c.normalizeProfilePurposes(ctx, p.Purposes, map[string]ModelRecord{}, stored); err != nil {
 		return err
 	}
-	if err := CheckModelProfile(p, stored); err != nil {
+	if err := c.checkModelProfile(ctx, p, stored); err != nil {
 		return err
 	}
 	if err := c.checkProfilePermissionModes(ctx, *p); err != nil {

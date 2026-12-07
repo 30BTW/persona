@@ -7,7 +7,8 @@ nonisolated enum ModelProfileRules {
     static let launcherModelFields = [
         "model", "small_model", "subagent_model", "opus_model", "sonnet_model", "haiku_model", "fable_model", "effort",
     ]
-    static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    static let effortLevels = SessionModes.startEffortLevels.map(\.id)
+    static let codexEffortLevels = SessionModes.codexEffortLevels.map(\.id)
     static let tierSpeeds = ["", "fast", "ultrafast"]
     static let validSpeeds: Set<String> = ["", "standard", "fast", "ultrafast"]
     static let permissionModes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
@@ -224,7 +225,36 @@ nonisolated enum ModelProfilesLogic {
         )
     }
 
-    static func draftProblems(_ draft: ModelProfileDraft, providers: [ModelProvider] = []) -> [String] {
+    static func effortProviderID(_ selected: String, purpose: ModelPurpose?, resolved: ResolvedBinding?) -> String? {
+        trim(selected) ?? trim(purpose?.effective.provider) ?? trim(resolved?.provider)
+    }
+
+    static func effortAgent(providerID: String?, provider: ModelProvider?, purposeKind: String? = nil,
+                            catalog: LauncherModels? = nil) -> String? {
+        guard let providerID else { return nil }
+        guard providerID.hasPrefix("launcher."), provider == nil || provider?.kind == "launcher",
+              purposeKind != "api" || provider?.api != "messages" else { return "api" }
+        if let agent = trim(provider?.agent) ?? trim(catalog?.agent) { return agent }
+        let launcher = String(providerID.dropFirst("launcher.".count))
+        switch launcher {
+        case "codex", "claude", "traex", "agy", "omp", "pi", "cursor": return launcher
+        default: return nil
+        }
+    }
+
+    static func defaultEffortLevels(agent: String?, purposeKind: String? = nil) -> [String] {
+        agent == "codex" || (agent == "traex" && purposeKind == "launcher")
+            ? ModelProfileRules.codexEffortLevels : ModelProfileRules.effortLevels
+    }
+
+    private static func validDraftEffort(_ effort: String, agent: String?, purposeKind: String? = nil) -> Bool {
+        // An unresolved custom launcher may be Codex. Preserve its existing draft value for the hub to validate.
+        let levels = agent == nil ? ModelProfileRules.codexEffortLevels : defaultEffortLevels(agent: agent, purposeKind: purposeKind)
+        return levels.contains(effort) || (purposeKind == "api" && (effort == "off" || effort == "none"))
+    }
+
+    static func draftProblems(_ draft: ModelProfileDraft, providers: [ModelProvider] = [],
+                              purposes: [ModelPurpose] = [], resolvedPurposes: [String: ResolvedBinding] = [:]) -> [String] {
         var problems: [String] = []
         let isAgyProvider: (String) -> Bool = { providerID in
             if let provider = providers.first(where: { $0.id == providerID }) {
@@ -253,9 +283,12 @@ nonisolated enum ModelProfilesLogic {
             let modelID = entry.model.trimmingCharacters(in: .whitespacesAndNewlines)
             let providerID = entry.provider.trimmingCharacters(in: .whitespacesAndNewlines)
             if !effort.isEmpty {
-                if !modelID.isEmpty && OrchestratorModelLogic.isOrchestratorModelID(modelID) {
-                    problems.append(String(localized: "\(id) thinking effort “\(effort)” is not supported."))
-                } else if !ModelProfileRules.effortLevels.contains(effort) {
+                let purpose = purposes.first { $0.id == id }
+                let activeProviderID = effortProviderID(providerID, purpose: purpose, resolved: resolvedPurposes[id])
+                let provider = providers.first { $0.id == activeProviderID }
+                let agent = effortAgent(providerID: activeProviderID, provider: provider, purposeKind: purpose?.kind)
+                if OrchestratorModelLogic.isOrchestratorModelID(modelID)
+                    || !validDraftEffort(effort, agent: agent, purposeKind: purpose?.kind) {
                     problems.append(String(localized: "\(id) thinking effort “\(effort)” is not supported."))
                 }
             }
@@ -298,9 +331,10 @@ nonisolated enum ModelProfilesLogic {
             }
             let effort = tier.effort.trimmingCharacters(in: .whitespacesAndNewlines)
             if !effort.isEmpty {
-                if !model.isEmpty && OrchestratorModelLogic.isOrchestratorModelID(model) {
-                    problems.append(String(localized: "\(label) thinking effort “\(effort)” is not supported."))
-                } else if !ModelProfileRules.effortLevels.contains(effort) {
+                let providerID = "launcher.\(launcher)"
+                let provider = providers.first { $0.id == providerID }
+                let agent = effortAgent(providerID: providerID, provider: provider)
+                if OrchestratorModelLogic.isOrchestratorModelID(model) || !validDraftEffort(effort, agent: agent) {
                     problems.append(String(localized: "\(label) thinking effort “\(effort)” is not supported."))
                 }
             }

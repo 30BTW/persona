@@ -566,23 +566,16 @@ func (c *Component) captureModelsWithOptions(ctx context.Context, pinResolved bo
 			if b.Model == "" && resolvedModel != "" {
 				b.Model = resolvedModel
 			}
-			kind := ""
-			for _, purpose := range ModelPurposes {
-				if purpose.ID == id {
-					kind = purpose.Kind
-					break
+			if b.Effort == "" && resolvedEffort != "" {
+				p, err := c.ModelPurposeDef(ctx, id)
+				if err != nil {
+					return nil, nil, nil, err
 				}
-			}
-			var effProv *ModelProvider
-			for i := range providers {
-				if providers[i].ID == effective.Provider {
-					effProv = &providers[i]
-					break
+				levels := profilePurposeEffortLevels(p.Kind, effective.Provider, p.MachineID, stored,
+					func(machine, name string) string { return c.profileShellAgent(ctx, machine, name) })
+				if slices.Contains(levels, resolvedEffort) {
+					b.Effort = resolvedEffort
 				}
-			}
-			allowedEfforts := effortLevelsForPurpose(kind, effProv, "")
-			if b.Effort == "" && resolvedEffort != "" && slices.Contains(allowedEfforts, resolvedEffort) {
-				b.Effort = resolvedEffort
 			}
 			if proto.IsOrchestratorModelID(b.Model) {
 				b.Effort = ""
