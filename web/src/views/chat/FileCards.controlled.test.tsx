@@ -609,7 +609,7 @@ describe("a reply's pictures and its other files (#25541)", () => {
     expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(csv);
 
     act(() => fold()!.click());
-    expect(host.querySelector('button[title="/w/run.csv"]')).toBeNull();
+    expect(fold()?.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps a lone video playing in place beside the pictures", async () => {

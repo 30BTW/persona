@@ -763,7 +763,8 @@ on-demand model panel, not the everyday Assistant home (#6887).
   same rule on every client. Pictures are thumbnails in a row that wraps, the composer's picture tiles (web 52 px
   `AttachmentTray`, control radius, inset `line` ring); a tap opens what the picture's card opened, and a picture whose
   thumbnail does not load is a card again. Every other file (documents, videos, sounds, the rest) keeps its card, but
-  two or more of them fold into one "N files" row with a chevron that opens them in place; one alone shows its card.
+  two or more of them fold under one "N files" row that opens them in place, a header that names what it holds
+  (3.10.1: web `DisclosureHeader`, the shared chevron turning down once open); one alone shows its card.
   No name under a thumbnail: it is on hover, on a long press and in the viewer.
 - Pictures in replies (#9474; web #9475, Android #9476; iOS `ReplyPictureRun`, rules in PersonaKit `ReplyImages` and
   `ReplyImageLayout`, tokens `Theme.Size.replyPicture` / `replyPictures` / `replyPictureFailed`): a web picture on a

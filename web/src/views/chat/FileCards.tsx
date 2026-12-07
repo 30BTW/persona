@@ -1,7 +1,7 @@
 // Files a message carries as <persona-file> tags (docs/protocol/protocol.md "Sending videos"; iOS draws the same cards), and files an
 // answer names by path that exist on the machine (its pictures as thumbnails, the rest folded past one, #25541): videos and
 // audio play in place, documents are cards with their first page (iOS DocumentCards), other files open in the file viewer.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fileThumbURL } from "../../lib/api";
 import { documentKind, isDarkPage, isDocument, MAX_DOCUMENT_CARDS } from "../../lib/documents";
 import { usePathLinks, type PathStat } from "../../lib/path-presence";
@@ -11,6 +11,7 @@ import { openPanel, useReadOnlyFile } from "../../lib/panel";
 import { formatDuration, mediaKindOf, replyPaths, type AttachedFile } from "../../lib/turns";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { cx } from "../../ui/atoms";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { MediaPlayer } from "../../ui/Media";
 import { FileGlyph } from "../session/files/parts";
@@ -163,8 +164,9 @@ const isPicture = (f: AttachedFile) => f.kind === "image" || (f.kind !== "video"
 
 /** The files an answer names (#25541, iOS ReplyFileRows): its pictures as thumbnails in a row that wraps, the composer's
  *  tiles (ui/AttachmentTray.tsx), opening the image viewer on them as a picture's card did; every other file as its card,
- *  two or more of those folded into one "N files" row that opens them in place. A picture whose thumbnail does not come
- *  (the machine cannot draw it, an older node) is a card among the others. */
+ *  two or more of those folded under one "N files" row, the shared fold's header that names what it holds
+ *  (ui/DisclosureSection.tsx, DESIGN_SYSTEM 3.10.1), their cards mounted once it opens. A picture whose thumbnail does
+ *  not come (the machine cannot draw it, an older node) is a card among the others. */
 function ReplyFileList({
   files,
   mid,
@@ -177,6 +179,7 @@ function ReplyFileList({
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
+  const bodyId = useId();
   const pictures = files.filter((f) => isPicture(f) && !failed.has(f.path));
   const others = files.filter((f) => !pictures.includes(f));
   const cards = others.filter((f) => !isDocument(f.path));
@@ -195,24 +198,26 @@ function ReplyFileList({
         />
       )}
       {count > 1 && (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
-          data-testid="reply-files-fold"
+        <DisclosureHeader
+          open={open}
+          onToggle={() => setOpen((v) => !v)}
+          chevron="end"
+          chevronClassName="text-ink-3"
+          controls={bodyId}
+          testId="reply-files-fold"
+          className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 shadow-hairline hover:bg-hover"
         >
           <Icon name="file" size={16} className="shrink-0 text-ink-3" />
           <span className="min-w-0 truncate text-[13px] text-ink">{t("chat-attachedphotos.files_count", { count })}</span>
-          <Icon name="chevronRight" size={12} className={cx("shrink-0 text-ink-3 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
-        </button>
+        </DisclosureHeader>
       )}
-      {(count === 1 || open) && (
-        <>
-          {cards.length > 0 && <FileCards files={cards} mid={mid} align="start" cwd={cwd} onOpenFile={onOpenFile} resolveDownloadURL={resolveDownloadURL} />}
-          {docs.length > 0 && <DocumentCards files={docs} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} />}
-        </>
-      )}
+      {count === 1 ? (
+        <ReplyCards cards={cards} docs={docs} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} resolveDownloadURL={resolveDownloadURL} />
+      ) : count > 1 ? (
+        <DisclosureBody open={open} lazy id={bodyId} className="flex max-w-full flex-col items-start gap-1.5">
+          <ReplyCards cards={cards} docs={docs} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} resolveDownloadURL={resolveDownloadURL} />
+        </DisclosureBody>
+      ) : null}
       {viewing !== null && viewing >= 0 && pictures.length > 0 && (
         <FileImagePreview
           mid={mid}
@@ -225,6 +230,16 @@ function ReplyFileList({
         />
       )}
     </div>
+  );
+}
+
+/** An answer's files other than its pictures, as their cards: plain ones first, then the row of documents. */
+function ReplyCards({ cards, docs, mid, cwd, onOpenFile, resolveThumbURL, resolveDownloadURL }: Pick<ReplyFilesProps, "mid" | "cwd" | "onOpenFile" | "resolveThumbURL" | "resolveDownloadURL"> & { cards: AttachedFile[]; docs: AttachedFile[] }) {
+  return (
+    <>
+      {cards.length > 0 && <FileCards files={cards} mid={mid} align="start" cwd={cwd} onOpenFile={onOpenFile} resolveDownloadURL={resolveDownloadURL} />}
+      {docs.length > 0 && <DocumentCards files={docs} mid={mid} cwd={cwd} onOpenFile={onOpenFile} resolveThumbURL={resolveThumbURL} />}
+    </>
   );
 }
 
