@@ -624,8 +624,8 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 // verified, its todo's chat thread and where the request came from hear it, and its cards say so.
 func (s *Service) taskVerified(ctx context.Context, id string, a acceptAsk) {
 	s.setTaskStageKind(ctx, id, "verify", "", "", true)
-	s.chat().ThreadPost(id, larkhost.ThreadEvent{Kind: larkhost.ThreadTodoAccepted}) // and the todo's chat thread
-	s.sourceReportSoon(id, sourceReportWait)                                         // and where the request came from (todo_source.go)
+	s.postThreadEvent(ctx, id, "", "", larkhost.ThreadEvent{Kind: larkhost.ThreadTodoAccepted}) // and the todo's chat thread
+	s.sourceReportSoon(id, sourceReportWait)                                                    // and where the request came from (todo_source.go)
 	s.updateAskCards(ctx, id, a)
 }
 

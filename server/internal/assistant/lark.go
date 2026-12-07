@@ -176,6 +176,9 @@ func (h larkHost) ThreadOf(todoID string) (string, string, bool) {
 }
 
 func (h larkHost) DeliverTopicLine(ctx context.Context, todoID, chatID, threadID, anchor, key, text string, send func() error) error {
+	if h.s.threadPostBlocked(ctx, todoID, "", "", "", text) {
+		return nil
+	}
 	reply := outboundReply{ID: key, TodoID: todoID, Topic: "lark-bot/" + chatID + "/" + threadID,
 		URL: outboundTopicURL(chatID, threadID, anchor), Text: text}
 	return h.s.deliverOutbound(ctx, reply, send)

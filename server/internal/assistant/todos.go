@@ -2168,7 +2168,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 			s.workEvent("", "", todoReopenedEvent, reopenedEvent) // a wrong "done" in the work stats (agents_work_wrong_done.go)
 		}
 		if closing != nil {
-			s.chat().ThreadPost(id, *closing) // after the lock: it looks the todo up again
+			s.postThreadEvent(nil, id, "", "", *closing) // after the lock: it looks the todo up again
 			s.sourceReportSoon(id, sourceReportWait)
 		}
 	}, true
@@ -2650,7 +2650,7 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 		s.notifyInboxTaskTerminal(todoTerminalEvent(after))
 	}
 	if closing != nil {
-		s.chat().ThreadPost(id, *closing)
+		s.postThreadEvent(ctx, id, "", "", *closing)
 		s.sourceReportSoon(id, threadPostSettle) // no outcome is coming for a start that failed
 	}
 	if len(failKeys) > 0 {
