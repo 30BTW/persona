@@ -31,6 +31,85 @@ import {
 } from '../core/TodoScopeFilter';
 import type { TodoScopeChoice, TodoScopeClassifiable } from '../core/TodoScopeFilter';
 import type { AutoReviewSummary, SecondOpinionDecisionOption } from '../core/CrossModelReview';
+import type {
+  ExternalEntityDisplayInfo,
+  ExternalEntityLike
+} from '../core/InboxSuggestionErrors';
+import type { CoreTasksSplitTab } from '../core/TasksKernel';
+
+function localEntityIconKey(kind: string, provider: string): 'mail' | 'merge' | 'pull_request' | 'issue' | 'chat' | 'doc' | 'repo' | 'link' {
+  const p = provider.trim().toLowerCase();
+  if (p === 'mail' || p === 'email') return 'mail';
+  const k = kind.trim().toLowerCase();
+  if (k === 'merge_request' || k === 'mr' || (p === 'gitlab' && (k === 'pull_request' || k === 'pr'))) return 'merge';
+  if (k === 'pull_request' || k === 'pr') return 'pull_request';
+  if (k === 'issue') return 'issue';
+  if (k === 'mail' || k === 'email' || k === 'mailbox' || k === 'mail_thread') return 'mail';
+  if (k === 'chat' || k === 'group' || k === 'topic' || k === 'thread' || k === 'lark_chat' || k === 'lark_thread') return 'chat';
+  if (k === 'doc' || k === 'document' || k === 'lark_doc') return 'doc';
+  if (k === 'repository' || k === 'repo') return 'repo';
+  return 'link';
+}
+
+function parseLocalExternalEntities(rawList: Object | undefined): ExternalEntityLike[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: ExternalEntityLike[] = [];
+  for (const raw of rawList as Object[]) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const obj = raw as Record<string, Object>;
+    const refObj = Wire.object(obj, 'ref');
+    const extRef = Object.keys(refObj).length > 0 ? refObj : Wire.object(obj, 'external_ref');
+    const ref = Object.keys(extRef).length > 0 ? extRef : obj;
+    const container = Wire.object(ref, 'container');
+    const item = Wire.object(ref, 'item');
+    const meta = Wire.object(obj, 'meta');
+    const kind = Wire.text(obj, 'kind') || Wire.text(item, 'kind') || Wire.text(container, 'kind');
+    const provider = Wire.text(ref, 'provider') || Wire.text(obj, 'provider');
+    if (!kind && !provider) continue;
+    out.push({
+      kind: kind || 'entity',
+      provider,
+      name: Wire.text(obj, 'name') || Wire.text(obj, 'title') || undefined,
+      label: Wire.text(obj, 'label') || undefined,
+      detail: Wire.text(obj, 'detail') || Wire.text(meta, 'detail') || undefined,
+      channel: Wire.text(ref, 'channel') || undefined,
+      containerKind: Wire.text(container, 'kind') || undefined,
+      containerId: Wire.text(container, 'id') || undefined,
+      itemKind: Wire.text(item, 'kind') || undefined,
+      itemId: Wire.text(item, 'id') || undefined,
+      defaultBind: obj['default_bind'] === true,
+      deliveryRoute: Wire.text(obj, 'delivery_route') || undefined
+    });
+  }
+  return out;
+}
+
+function formatLocalExternalEntityDisplay(entity: ExternalEntityLike): ExternalEntityDisplayInfo {
+  const rawName = (entity.name || '').trim();
+  const rawLabel = (entity.label || '').trim();
+  const rawDetail = (entity.detail || '').trim();
+  const p = entity.provider.trim().toLowerCase();
+  const lblLower = rawLabel.toLowerCase();
+  const genericLabel = !lblLower || lblLower === p ||
+    ((p === 'lark' || p === 'feishu') && (lblLower === 'lark' || lblLower === 'feishu')) ||
+    ((p === 'mail' || p === 'email') && (lblLower === 'mail' || lblLower === 'email'));
+  const readableLabel = !genericLabel ? rawLabel : '';
+  const channelDetail = [entity.channel, entity.containerId].filter((part?: string) => !!(part && part.trim())).join(' · ');
+  const name = rawName || readableLabel || rawLabel || rawDetail || (entity.itemId || '').trim() || (entity.containerId || '').trim() || entity.kind.trim() || entity.provider;
+  const label = rawLabel && rawLabel !== name ? rawLabel : undefined;
+  const k = entity.kind.trim().toLowerCase();
+  const isMailThread = (p === 'mail' || p === 'email') && (k === 'thread' || k === 'mail_thread');
+  const candidateDetail = rawDetail || (isMailThread ? channelDetail : '');
+  const detail = candidateDetail && candidateDetail !== name ? candidateDetail : undefined;
+  return {
+    name,
+    label,
+    detail,
+    iconKey: localEntityIconKey(entity.kind, entity.provider),
+    isMailThread,
+    groupingHintKey: isMailThread ? 'inbox_mail_thread_grouping_hint' : undefined
+  };
+}
 
 export interface TodoDirectionNode {
   readonly id: string;
@@ -306,6 +385,7 @@ export class TodoWorkspaceItem {
   source: Record<string, Object> = {};
   brief: Record<string, Object> = {};
   lineage: Record<string, Object>[] = [];
+  externalEntities: ExternalEntityLike[] = [];
   raw: string = '{}';
 
   constructor(data: Record<string, Object> = {}, manager: string = '') {
@@ -366,6 +446,13 @@ export class TodoWorkspaceItem {
     this.source = Wire.object(data, 'source');
     this.brief = Wire.object(data, 'brief');
     this.lineage = Wire.rows(data, 'lineage');
+    this.externalEntities = parseLocalExternalEntities(
+      Array.isArray(data['external_entities'])
+        ? (data['external_entities'] as Object[])
+        : Array.isArray(data['external_bindings'])
+          ? (data['external_bindings'] as Object[])
+          : (data['bindings'] as Object[] | undefined)
+    );
     this.raw = JSON.stringify(data);
   }
 
@@ -424,6 +511,24 @@ export class TodoWorkspaceItem {
     };
   }
   isWorkTodo(): boolean { return isWorkTodoRecord(this.toScopeClassifiable()); }
+  isAgentTaskItem(): boolean {
+    return this.itemType === 'task' || this.activeAgents().length > 0 || this.hasSupervision || this.hasBrief || this.hasExternalRun || this.isWorkTodo();
+  }
+  splitSurface(): CoreTasksSplitTab {
+    const it = this.itemType.trim().toLowerCase();
+    if (this.isAgentTaskItem() || it === 'task' || this.activeAgents().length > 0 || this.isWorkTodo()) {
+      return 'core_tasks';
+    }
+    return it === 'personal' ? 'personal_todos' : 'core_tasks';
+  }
+  externalEntityDisplays(): ExternalEntityDisplayInfo[] {
+    return this.externalEntities.map((item: ExternalEntityLike) => formatLocalExternalEntityDisplay(item));
+  }
+  progressEntryCount(): number | undefined {
+    const view = Wire.object(this.data(), 'view');
+    const count = view['entry_count'];
+    return typeof count === 'number' && Number.isFinite(count) && count >= 0 ? Math.trunc(count) : undefined;
+  }
   data(): Record<string, Object> { return Wire.parse(this.raw); }
 }
 

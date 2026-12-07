@@ -20,6 +20,7 @@ import { MarkdownText } from './MarkdownText';
 import { NeedsYouPulseDot, WorkingArcSpinner } from './StatusMotionMarks';
 import type { AutoReviewProjection, AutoReviewSemanticTone } from '../core/CrossModelReview';
 import { projectAutoReviewView } from '../core/CrossModelReview';
+import type { ExternalEntityDisplayInfo } from '../core/InboxSuggestionErrors';
 
 @ComponentV2
 export struct PhoneTodoDetailForm {
@@ -540,6 +541,88 @@ export struct PhoneTodoDetailForm {
     .id('todo.detail.conclusion')
   }
 
+  private externalEntitySymbol(iconKey: string): Resource {
+    if (iconKey === 'mail') return Symbols.inbox;
+    if (iconKey === 'doc') return $r('sys.symbol.doc_plaintext');
+    if (iconKey === 'repo' || iconKey === 'pull_request' || iconKey === 'merge') return $r('sys.symbol.link');
+    if (iconKey === 'chat') return $r('sys.symbol.ellipsis_bubble');
+    return $r('sys.symbol.link');
+  }
+
+  @Builder followedSourcesSection(entities: ExternalEntityDisplayInfo[]) {
+    Column({ space: Tokens.spaceS }) {
+      Text(tr('inbox_entity_sources_title'))
+        .fontSize(Tokens.typeSize('sectionHeader', nativeEnvironment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('sectionHeader'))
+        .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+        .fontWeight(600)
+        .fontColor(Colors.secondary)
+        .width('100%')
+
+      ForEach(entities, (entity: ExternalEntityDisplayInfo, idx: number) => {
+        Column({ space: Tokens.spaceXxs }) {
+          Row({ space: Tokens.spaceS }) {
+            SymbolGlyph(this.externalEntitySymbol(entity.iconKey))
+              .fontSize('15vp')
+              .fontColor([Colors.link])
+              .accessibilityLevel('no')
+            Text(entity.name)
+              .fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.ink)
+              .layoutWeight(1)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (entity.label) {
+              Text(entity.label)
+                .fontSize(Tokens.typeSize('badge', nativeEnvironment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('badge'))
+                .maxFontScale(Tokens.typeMaxScale('badge'))
+                .fontColor(Colors.secondary)
+                .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: 2, bottom: 2 })
+                .backgroundColor(Colors.control)
+                .borderRadius(Tokens.radiusCapsule)
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          if (entity.detail) {
+            Text(entity.detail)
+              .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+              .padding({ left: 23 })
+          }
+          if (entity.isMailThread && entity.groupingHintKey) {
+            Text(tr(entity.groupingHintKey))
+              .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.tertiary)
+              .width('100%')
+              .padding({ left: 23 })
+          }
+        }
+        .width('100%')
+        .padding({ top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
+        .id('todo.detail.entity.' + String(idx))
+      }, (entity: ExternalEntityDisplayInfo, idx: number) => String(idx) + '|' + entity.iconKey + '|' + entity.name + '|' + (entity.detail || ''))
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(Tokens.spaceL)
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(nativeEnvironment.dark), radius: PhoneStyle.cardRadius })
+    .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
+    .id('todo.detail.sources')
+  }
+
   @Builder autoReviewSection(view: AutoReviewProjection) {
     Column({ space: Tokens.spaceS }) {
       Button({ type: ButtonType.Normal }) {
@@ -667,6 +750,9 @@ export struct PhoneTodoDetailForm {
       this.summary()
       if (this.editor.askVerdict || this.editor.askSummary || this.editor.askRecommend || this.deliverableLinks().length > 0) {
         this.conclusionSection()
+      }
+      if (this.workspace.selected.externalEntityDisplays().length > 0) {
+        this.followedSourcesSection(this.workspace.selected.externalEntityDisplays())
       }
       if (this.autoReviewProjection()) {
         this.autoReviewSection(this.autoReviewProjection()!)

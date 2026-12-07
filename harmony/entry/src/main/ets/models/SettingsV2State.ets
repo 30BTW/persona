@@ -29,6 +29,7 @@ function scopeKeyFor(model?: ClientModel): string {
 export class SettingsV2StateStore {
   @Trace activeScopeKey: string = '';
   @Trace assistantSnapshot: SettingsV2AssistantSnapshot = {};
+  @Trace assistantRaw: Record<string, Object> = {};
   @Trace hubUpdate: SettingsV2HubUpdatePayload = {};
   @Trace hubUpdateRaw: Record<string, Object> = {};
   @Trace revision: number = 0;
@@ -89,6 +90,7 @@ export class SettingsV2StateStore {
     this.fetchedAtByScope.set(key, Date.now());
     this.activeScopeKey = key;
     this.assistantSnapshot = snap;
+    this.assistantRaw = raw;
     this.revision++;
     this.persistSnapshot(model, snap);
   }
@@ -210,6 +212,7 @@ export class SettingsV2StateStore {
       this.fetchedAtByScope.set(key, Date.now());
       if (this.activeScopeKey === key) {
         this.assistantSnapshot = snap;
+        this.assistantRaw = result;
         this.revision++;
       }
       this.persistSnapshot(model, snap);

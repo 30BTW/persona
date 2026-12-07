@@ -92,7 +92,7 @@ test('Settings v2 gating is strictly enabled only when assistant.settings_v2 ===
   assert.equal(snap.default_permission_mode, 'acceptEdits');
 });
 
-test('Settings v2 defines 4 flat groups with assistant scoping and all 15 categories', () => {
+test('Settings v2 defines 4 flat groups with assistant scoping and all 17 categories', () => {
   const groups = settingsV2Groups();
   assert.deepEqual(
     groups.map((g) => g.id),
@@ -115,7 +115,7 @@ test('Settings v2 defines 4 flat groups with assistant scoping and all 15 catego
   );
   assert.deepEqual(
     sections.find((s) => s.group.id === 'capabilities')?.categories.map((c) => c.id),
-    ['models', 'agents', 'integrations']
+    ['models', 'agents', 'repositories', 'skills', 'integrations']
   );
   assert.deepEqual(
     sections.find((s) => s.group.id === 'system')?.categories.map((c) => c.id),
@@ -260,13 +260,13 @@ test('modified only detects customized assistant and device settings with zero d
   const ctx = defaultPairedContext();
   // Untouched default server assistant response (`profile.go` view defaults).
   const defaultAssistantRecord = assistantSnapshotFromRecord({
-    settings_v2: false,
+    settings_v2: true,
     todos_v2: true,
     integrations_v2: true,
     memory_dreaming: false,
     agents_highlights: false,
     timeline_highlights: false,
-    tasks_kernel: false,
+    tasks_kernel: true,
     intelligent_ui_v1: false,
     owner_words_triage_enabled: false,
     owner_reply_approval: false,
@@ -309,7 +309,8 @@ test('modified only detects customized assistant and device settings with zero d
   // Real modified server and device preferences mark exact matching categories.
   const modified = modifiedSettingsV2Categories(
     assistantSnapshotFromRecord({
-      settings_v2: true,
+      settings_v2: false,
+      main_tasks_quiet: false,
       owner_words_triage_enabled: true,
       memory_dreaming: true,
       kb_topics: false,
@@ -345,7 +346,7 @@ test('modified only detects customized assistant and device settings with zero d
   assert.deepEqual(filtered.map((s) => s.group.id), ['preferences', 'intelligence', 'system']);
 
   // Selective lab only -> only System group appears when Modified only is active.
-  const labsOnly = modifiedSettingsV2Categories({ settings_v2: true }, {});
+  const labsOnly = modifiedSettingsV2Categories({ settings_v2: false }, {});
   assert.deepEqual([...labsOnly], ['labs']);
   const labsOnlySections = settingsV2Sections(ctx, true, labsOnly);
   assert.equal(labsOnlySections.length, 1);

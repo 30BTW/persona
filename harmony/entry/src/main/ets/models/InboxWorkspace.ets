@@ -5,6 +5,21 @@ import { MutationRecord } from './MutationStore';
 import { ResourceRow, Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
 import type { ThreadChat, ThreadMessage } from '../core/ConnectorThread';
+import type {
+  ExternalEntityDisplayInfo,
+  ExternalEntityLike,
+  InboxFallbackBanner,
+  InboxSuggestionOutcome
+} from '../core/TasksKernel';
+import {
+  formatExternalEntityDisplay,
+  hasInboxCurrentSuggestion,
+  isInboxRecordDone,
+  parseExternalEntities,
+  parseInboxSuggestionFailure,
+  resolveInboxFallbackBanner,
+  shouldCloseSuggestionSheet
+} from '../core/TasksKernel';
 import {
   buildConnectorThreadPath,
   buildConnectorThreadReplyBody,
@@ -545,6 +560,10 @@ export class InboxWorkspace {
   @Trace retryBusy: boolean = false;
   @Trace retryError: string = '';
   @Trace retryNotice: string = '';
+  @Trace suggestionBusy: boolean = false;
+  @Trace suggestionError: string = '';
+  @Trace suggestionNotice: string = '';
+  @Trace detailExternalEntities: ExternalEntityLike[] = [];
   @Trace referenceMode: boolean = false;
   @Trace referenceThreadId: string = '';
   @Trace referenceThreadTitle: string = '';
@@ -1362,6 +1381,8 @@ export class InboxWorkspace {
     this.translatedMailUid = 0; this.translationBusy = false; this.showOriginal = true; this.writeState = ''; this.writeOutbound = false; this.attachment = undefined; this.attachmentBusy = false;
     this.threadReplyTo = ''; this.threadReply = false; this.handoffDraft = ''; this.handoffBusy = false;
     this.retryBusy = false; this.retryError = ''; this.retryNotice = '';
+    this.suggestionBusy = false; this.suggestionError = ''; this.suggestionNotice = '';
+    this.detailExternalEntities = [];
     this.referenceMode = false; this.referenceThreadId = ''; this.referenceThreadTitle = '';
     this.currentThreadRootMessage = ''; this.currentThreadCanReply = false; this.referenceThreadLoaded = false;
     this.kbChat = {};
@@ -1395,7 +1416,43 @@ export class InboxWorkspace {
     this.detailFollow = parseInboxFollow(data);
     this.detailNowState = normalizeInboxNowState(Wire.text(data, 'now'));
     this.detailConnectorThreadState = normalizeConnectorThreadState(Wire.text(Wire.object(data, 'connector'), 'thread_state'));
+    this.detailExternalEntities = parseExternalEntities(data['external_entities'] as Object | undefined);
     this.syncSelectedTaskLinkBusy();
+  }
+
+  private applyEmbeddedInboxItem(data: Record<string, Object>, row: ResourceRow): boolean {
+    const id = Wire.text(data, 'id').trim();
+    if (!id || id !== row.id) return false;
+    try {
+      const updated = this.detailRow(data, row);
+      updated.id = row.id;
+      this.selected = updated;
+      this.selectedKey = updated.key();
+      this.detail = data;
+      this.syncDetailProjection(data);
+      this.items = updateResourceList(this.items, updated);
+      this.doneItems = done(updated)
+        ? updateResourceList(this.doneItems, updated)
+        : this.doneItems.filter((item: ResourceRow) => item.key() !== updated.key());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  externalEntityDisplays(): ExternalEntityDisplayInfo[] {
+    return this.detailExternalEntities.map((item: ExternalEntityLike) => formatExternalEntityDisplay(item));
+  }
+
+  fallbackSuggestionBanner(translatedError: string = '', translatedNotice: string = ''): InboxFallbackBanner | null {
+    const isDone = this.isHandled();
+    const hasSuggestion = Object.keys(Wire.object(this.detail, 'suggestion')).length > 0;
+    return resolveInboxFallbackBanner(
+      isDone,
+      hasSuggestion,
+      translatedError || this.suggestionError,
+      translatedNotice || this.suggestionNotice
+    );
   }
 
   private capture(row: ResourceRow | undefined = this.selected): OwnerSnapshot {
@@ -2356,6 +2413,89 @@ export class InboxWorkspace {
     finally { if (this.owns(owner)) this.handoffBusy = false; }
   }
 
+  async confirmSuggestion(): Promise<InboxSuggestionOutcome> {
+    return this.runSuggestionAction('confirm', '');
+  }
+
+  async instructSuggestion(text: string): Promise<InboxSuggestionOutcome> {
+    return this.runSuggestionAction('instruct', text);
+  }
+
+  private async runSuggestionAction(action: 'confirm' | 'instruct', rawText: string): Promise<InboxSuggestionOutcome> {
+    const row = this.selected;
+    if (this.referenceMode || !row.id || this.suggestionBusy || !this.canWrite()) {
+      return { kind: 'failed', messageKey: 'failed', rawMessage: '', delivered: '', retryable: true };
+    }
+    const cleanText = rawText.trim();
+    if (action === 'instruct' && !cleanText) {
+      return { kind: 'failed', messageKey: 'text_required', rawMessage: '', delivered: '', retryable: true };
+    }
+    let owner: OwnerSnapshot;
+    try {
+      owner = this.capture(row);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'offline';
+      this.suggestionError = msg;
+      return { kind: 'failed', messageKey: msg, rawMessage: '', delivered: '', retryable: true };
+    }
+    const suggestion = Wire.object(this.detail, 'suggestion');
+    const version = Wire.number(suggestion, 'version');
+    const path = this.targetActionPath(row, 'suggestion');
+    const clientId = util.generateRandomUUID();
+    const payload: Record<string, Object> = {};
+    payload['action'] = action;
+    payload['client_id'] = clientId;
+    if (version > 0) payload['version'] = version;
+    if (action === 'instruct') payload['text'] = cleanText;
+
+    this.suggestionBusy = true;
+    this.suggestionError = '';
+    this.suggestionNotice = '';
+    try {
+      const result = await owner.repo.call(
+        path,
+        'POST',
+        payload,
+        clientId,
+        () => this.admitWrite(owner),
+        false,
+        this.acknowledgeEntry(row)
+      );
+      if (!this.owns(owner)) {
+        return { kind: 'failed', messageKey: '', rawMessage: '', delivered: '', retryable: false };
+      }
+      const data = this.receiptEntry(result);
+      this.applyEmbeddedInboxItem(data, row);
+      return { kind: 'done', item: data, messageKey: '', rawMessage: '', delivered: 'sent', retryable: false };
+    } catch (error) {
+      if (!this.owns(owner)) {
+        return { kind: 'failed', messageKey: '', rawMessage: '', delivered: '', retryable: false };
+      }
+      const outcome = parseInboxSuggestionFailure(error as Object, row.id, false);
+      if (outcome.item) {
+        this.applyEmbeddedInboxItem(outcome.item, row);
+      }
+      const msg = outcome.rawMessage || outcome.messageKey || this.errorCode(error as Error);
+      if (outcome.kind === 'stale') {
+        this.suggestionNotice = msg;
+      } else {
+        this.suggestionError = msg;
+      }
+      if (!outcome.item) {
+        this.refreshDetail().catch(() => {});
+      }
+      return outcome;
+    } finally {
+      if (this.owns(owner)) this.suggestionBusy = false;
+    }
+  }
+
+  shouldCloseSuggestionSheetForOutcome(outcome: InboxSuggestionOutcome): boolean {
+    if (shouldCloseSuggestionSheet(outcome)) return true;
+    if (isInboxRecordDone(this.detail) || !hasInboxCurrentSuggestion(this.detail)) return true;
+    return false;
+  }
+
   async retryInboxItem(): Promise<boolean> {
     if (!this.canRetryHandling() || !this.canWrite() || this.retryBusy) return false;
     const row = this.selected;
@@ -2372,12 +2512,7 @@ export class InboxWorkspace {
       const result = await owner.repo.call(path, 'POST', {}, '', () => this.owns(owner));
       if (!this.owns(owner)) return false;
       const data = this.receiptEntry(result);
-      const updated = this.detailRow(data, row);
-      this.selected = updated;
-      this.selectedKey = updated.key();
-      this.detail = data;
-      this.syncDetailProjection(data);
-      this.items = updateResourceList(this.items, updated);
+      this.applyEmbeddedInboxItem(data, row);
       return true;
     } catch (error) {
       if (!this.owns(owner)) return false;
@@ -2394,28 +2529,37 @@ export class InboxWorkspace {
           );
           if (!this.owns(owner)) return false;
           const data = this.receiptEntry(fallback);
-          const updated = this.detailRow(data, row);
-          this.selected = updated;
-          this.selectedKey = updated.key();
-          this.detail = data;
-          this.syncDetailProjection(data);
-          this.items = updateResourceList(this.items, updated);
+          this.applyEmbeddedInboxItem(data, row);
           return true;
         } catch (fallbackError) {
-          if (this.owns(owner)) this.retryError = this.errorCode(fallbackError as Error);
+          if (this.owns(owner)) {
+            const fallbackOutcome = parseInboxSuggestionFailure(fallbackError as Object, row.id, false);
+            if (fallbackOutcome.item) {
+              this.applyEmbeddedInboxItem(fallbackOutcome.item, row);
+            }
+            const msg = fallbackOutcome.rawMessage || fallbackOutcome.messageKey || this.errorCode(fallbackError as Error);
+            if (fallbackOutcome.kind === 'stale') {
+              this.retryNotice = msg;
+            } else {
+              this.retryError = msg;
+            }
+          }
           return false;
         }
       }
-      if (error instanceof HttpFailure && error.status === 409) {
-        if (error.code === 'inbox_retry_stale' || !error.code || error.code === 'request_failed') {
-          this.retryNotice = error.userMessage || 'inbox_retry_stale';
-        } else {
-          this.retryError = error.userMessage || this.errorCode(error as Error);
-        }
-        this.refreshDetail().catch(() => {});
-        return false;
+      const outcome = parseInboxSuggestionFailure(error as Object, row.id, true);
+      if (outcome.item) {
+        this.applyEmbeddedInboxItem(outcome.item, row);
       }
-      this.retryError = this.errorCode(error as Error);
+      const msg = outcome.rawMessage || outcome.messageKey || (outcome.kind === 'stale' ? 'inbox_retry_stale' : this.errorCode(error as Error));
+      if (outcome.kind === 'stale') {
+        this.retryNotice = msg;
+      } else {
+        this.retryError = msg;
+      }
+      if (!outcome.item) {
+        this.refreshDetail().catch(() => {});
+      }
       return false;
     } finally {
       if (this.owns(owner)) this.retryBusy = false;

@@ -18,6 +18,13 @@ import {
   extractTaskAskDeliverables,
   extractTodoDetailDeliverables
 } from './CardLinks.ts';
+import type { TaskIdleInfo } from './TaskIdleReason.ts';
+import {
+  parseTaskIdle,
+  taskIdleCueKey,
+  taskStatusLabelKey
+} from './TaskIdleReason.ts';
+export * from './InboxSuggestionErrors.ts';
 
 export const CAPABILITY_TASKS_CONTRACTS: string = 'tasks_contracts_v1';
 export const CAPABILITY_TASKS_WRITE_ROUTES: string = 'tasks_write_routes_v1';
@@ -96,6 +103,7 @@ export interface TasksKernelItemSummary {
   readonly rawPhase: string;
   readonly updated_at: string;
   readonly wait?: TasksKernelWaitInfo;
+  readonly idle?: TaskIdleInfo;
 }
 
 export interface TasksKernelCounts {
@@ -176,6 +184,47 @@ export interface TasksKernelWaitStateInfo {
   readonly until: string;
 }
 
+export interface TasksKernelCriterionItem {
+  readonly id: string;
+  readonly criterion: string;
+  readonly state: string;
+  readonly evidence: string;
+  readonly evidence_at?: string;
+  readonly by?: string;
+  readonly return_reason?: string;
+  readonly stale: boolean;
+  readonly observed_state?: string;
+  readonly observed_at?: string;
+  readonly current_head?: string;
+  readonly checked_head?: string;
+  readonly artifact_label?: string;
+  readonly artifact_url?: string;
+}
+
+export interface TasksKernelCriterionProjection {
+  readonly criterion: string;
+  readonly effectiveState: 'met' | 'expired' | 'pending' | 'open' | 'missing' | 'failed' | 'dropped';
+  readonly badgeKey: string;
+  readonly evidence: string;
+  readonly returnReason?: string;
+  readonly observedState?: string;
+  readonly observedAt?: string;
+  readonly artifactLabel?: string;
+  readonly artifactUrl?: string;
+  readonly readOnly: boolean;
+}
+
+export interface TasksKernelAgentRef {
+  readonly session_id: string;
+  readonly machine_id: string;
+  readonly title?: string;
+  readonly cwd?: string;
+  readonly agent?: string;
+  readonly linked_at?: string;
+  readonly released_at?: string;
+  readonly start_error?: string;
+}
+
 export interface TasksKernelDetailRecord {
   readonly id: string;
   readonly manager: string;
@@ -192,6 +241,7 @@ export interface TasksKernelDetailRecord {
   readonly stage: string;
   readonly stage_kind: string;
   readonly wait?: TasksKernelWaitInfo;
+  readonly idle?: TaskIdleInfo;
   readonly wait_state?: TasksKernelWaitStateInfo;
   readonly external_run?: TasksKernelExternalRunInfo;
   readonly ask?: TasksKernelAskInfo;
@@ -201,7 +251,11 @@ export interface TasksKernelDetailResponse {
   readonly task: TasksKernelDetailRecord;
   readonly criteriaCount: number;
   readonly criteriaMetCount: number;
+  readonly criteria: TasksKernelCriterionItem[];
+  readonly agents: TasksKernelAgentRef[];
   readonly roundsCount: number;
+  readonly progressView?: Record<string, Object>;
+  readonly progressEntryCount?: number;
   readonly decisions: TasksKernelDecisionItem[];
   readonly links: TasksKernelLinkItem[];
   readonly gates: TasksKernelGateItem[];
@@ -385,11 +439,15 @@ export function isTaskManagerOffline(status: number, code: string = ''): boolean
 
 export function buildTasksManagerHeaders(
   manager?: string,
-  extra?: Record<string, string>
+  extra?: Record<string, string>,
+  defaultOwner?: string
 ): Record<string, string> {
   const headers: Record<string, string> = {};
   const clean = (manager || '').trim();
-  if (clean) headers[TASKS_MANAGER_HEADER] = clean;
+  const def = (defaultOwner || '').trim();
+  if (clean) {
+    headers[TASKS_MANAGER_HEADER] = (clean === '__default__' || (def && clean === def)) ? '' : clean;
+  }
   if (extra) {
     for (const k of Object.keys(extra)) {
       if (extra[k]) headers[k] = extra[k];
@@ -606,7 +664,8 @@ export function parseCoreTaskSummary(raw: Object | undefined): TasksKernelItemSu
     phase: normalizeTasksKernelPhase(rawPhase),
     rawPhase,
     updated_at: asStr(obj, 'updated_at').trim(),
-    wait: parseTaskWait(obj['wait'])
+    wait: parseTaskWait(obj['wait']),
+    idle: parseTaskIdle(obj['idle'])
   };
 }
 
@@ -707,11 +766,75 @@ export function parseCoreTaskDetailResponse(
       }
     : undefined;
 
-  const criteriaRaw = raw && Array.isArray(raw['criteria']) ? (raw['criteria'] as Object[]) : [];
+  const criteriaRaw = raw && Array.isArray(raw['criteria'])
+    ? (raw['criteria'] as Object[])
+    : Array.isArray(taskObj['criteria'])
+      ? (taskObj['criteria'] as Object[])
+      : [];
+  const criteria: TasksKernelCriterionItem[] = [];
   let criteriaMet = 0;
-  for (const c of criteriaRaw) {
-    const cObj = asObj(c);
-    if (asBool(cObj, 'met')) criteriaMet++;
+  for (let i = 0; i < criteriaRaw.length; i++) {
+    const cObj = asObj(criteriaRaw[i]);
+    if (!cObj) continue;
+    const text = asStr(cObj, 'criterion').trim() || asStr(cObj, 'text').trim() || asStr(cObj, 'title').trim();
+    const state = asStr(cObj, 'state').trim().toLowerCase() || (asBool(cObj, 'met') ? 'met' : 'open');
+    const staleFlag = asBool(cObj, 'stale');
+    if ((asBool(cObj, 'met') || state === 'met') && !staleFlag) criteriaMet++;
+    const artifactsRaw = Array.isArray(cObj['artifacts']) ? (cObj['artifacts'] as Object[]) : [];
+    let artLabel = '';
+    let artUrl = '';
+    let observedState = asStr(cObj, 'observed_state').trim();
+    let observedAt = asStr(cObj, 'observed_at').trim();
+    let artifactStale = staleFlag;
+    for (const artItem of artifactsRaw) {
+      const aObj = asObj(artItem);
+      if (!aObj) continue;
+      if (aObj['stale'] === true) artifactStale = true;
+      if (!artLabel) artLabel = asStr(aObj, 'label').trim();
+      if (!artUrl) artUrl = asStr(aObj, 'url').trim();
+      if (!observedState) observedState = asStr(aObj, 'observed_state').trim();
+      if (!observedAt) observedAt = asStr(aObj, 'observed_at').trim();
+    }
+    criteria.push({
+      id: asStr(cObj, 'id').trim() || ('c:' + String(i)),
+      criterion: text,
+      state,
+      evidence: asStr(cObj, 'evidence').trim(),
+      evidence_at: asStr(cObj, 'evidence_at').trim() || undefined,
+      by: asStr(cObj, 'by').trim() || undefined,
+      return_reason: asStr(cObj, 'return_reason').trim() || undefined,
+      stale: artifactStale,
+      observed_state: observedState || undefined,
+      observed_at: observedAt || undefined,
+      current_head: asStr(cObj, 'current_head').trim() || undefined,
+      checked_head: asStr(cObj, 'checked_head').trim() || undefined,
+      artifact_label: artLabel || undefined,
+      artifact_url: artUrl || undefined
+    });
+  }
+
+  const agentsRaw = Array.isArray(taskObj['agents'])
+    ? (taskObj['agents'] as Object[])
+    : raw && Array.isArray(raw['agents'])
+      ? (raw['agents'] as Object[])
+      : [];
+  const agents: TasksKernelAgentRef[] = [];
+  for (const ag of agentsRaw) {
+    const aObj = asObj(ag);
+    if (!aObj) continue;
+    const sessionId = asStr(aObj, 'session_id').trim();
+    const machineId = asStr(aObj, 'machine_id').trim();
+    if (!sessionId && !machineId) continue;
+    agents.push({
+      session_id: sessionId,
+      machine_id: machineId,
+      title: asStr(aObj, 'title').trim() || undefined,
+      cwd: asStr(aObj, 'cwd').trim() || undefined,
+      agent: asStr(aObj, 'agent').trim() || undefined,
+      linked_at: asStr(aObj, 'linked_at').trim() || undefined,
+      released_at: asStr(aObj, 'released_at').trim() || undefined,
+      start_error: asStr(aObj, 'start_error').trim() || undefined
+    });
   }
 
   const roundsRaw = raw && Array.isArray(raw['rounds']) ? (raw['rounds'] as Object[]) : [];
@@ -772,6 +895,7 @@ export function parseCoreTaskDetailResponse(
   }
   const deliverableLinks = extractTodoDetailDeliverables(taskObj, askObj, rawLinksObjs);
 
+  const viewObj = asObj(raw ? raw['view'] : undefined);
   return {
     task: {
       id,
@@ -789,13 +913,18 @@ export function parseCoreTaskDetailResponse(
       stage: asStr(taskObj, 'stage').trim(),
       stage_kind: asStr(taskObj, 'stage_kind').trim(),
       wait: parseTaskWait(taskObj['wait']),
+      idle: parseTaskIdle(taskObj['idle']),
       wait_state: waitState,
       external_run: externalRun,
       ask
     },
     criteriaCount: criteriaRaw.length,
     criteriaMetCount: criteriaMet,
+    criteria,
+    agents,
     roundsCount: roundsRaw.length,
+    progressView: viewObj || undefined,
+    progressEntryCount: parseProgressEntryCount(viewObj),
     decisions,
     links,
     gates,
@@ -1611,4 +1740,279 @@ export function buildDeleteExternalBindingRequest(
     headers: buildTasksManagerHeaders(manager)
   };
   return req;
+}
+
+// ── Idle status, Read-only Criteria Expiry (#19534), Task Handoff (#25556), Split Routing (#25208), Progress (#25549) ──
+
+/** Task status label key considering idle reasons when present. */
+export function formatCoreTaskStatusLabelKey(task: { readonly phase: string; readonly idle?: TaskIdleInfo }): string {
+  return taskStatusLabelKey(task.phase, task.idle, (raw: string) => coreTaskPhaseLabelKey(raw));
+}
+
+export function coreTaskIdleCueKey(task: { readonly phase: string; readonly idle?: TaskIdleInfo } | undefined): string | undefined {
+  if (!task) return undefined;
+  return taskIdleCueKey(task.phase, task.idle);
+}
+
+/** Projects a single acceptance criterion cleanly for read-only inspection (#19534). */
+export function projectCoreTaskCriterion(item: TasksKernelCriterionItem): TasksKernelCriterionProjection {
+  const rawState = (item.state || '').trim().toLowerCase();
+  const isStale = item.stale === true;
+  if (rawState === 'dropped') {
+    return {
+      criterion: item.criterion,
+      effectiveState: 'dropped',
+      badgeKey: 'core_tasks_criterion_dropped',
+      evidence: item.evidence,
+      returnReason: item.return_reason,
+      observedState: item.observed_state,
+      observedAt: item.observed_at,
+      artifactLabel: item.artifact_label,
+      artifactUrl: item.artifact_url,
+      readOnly: true
+    };
+  }
+  if (isStale) {
+    return {
+      criterion: item.criterion,
+      effectiveState: 'expired',
+      badgeKey: 'core_tasks_criterion_expired',
+      evidence: item.evidence,
+      returnReason: item.return_reason,
+      observedState: item.observed_state,
+      observedAt: item.observed_at,
+      artifactLabel: item.artifact_label,
+      artifactUrl: item.artifact_url,
+      readOnly: true
+    };
+  }
+  if (rawState === 'met') {
+    return {
+      criterion: item.criterion,
+      effectiveState: 'met',
+      badgeKey: 'core_tasks_criterion_met',
+      evidence: item.evidence,
+      returnReason: item.return_reason,
+      observedState: item.observed_state,
+      observedAt: item.observed_at,
+      artifactLabel: item.artifact_label,
+      artifactUrl: item.artifact_url,
+      readOnly: true
+    };
+  }
+  if (rawState === 'failed') {
+    return {
+      criterion: item.criterion,
+      effectiveState: 'failed',
+      badgeKey: 'core_tasks_criterion_failed',
+      evidence: item.evidence,
+      returnReason: item.return_reason,
+      observedState: item.observed_state,
+      observedAt: item.observed_at,
+      artifactLabel: item.artifact_label,
+      artifactUrl: item.artifact_url,
+      readOnly: true
+    };
+  }
+  if (rawState === 'missing') {
+    return {
+      criterion: item.criterion,
+      effectiveState: 'missing',
+      badgeKey: 'core_tasks_criterion_missing',
+      evidence: item.evidence,
+      returnReason: item.return_reason,
+      observedState: item.observed_state,
+      observedAt: item.observed_at,
+      artifactLabel: item.artifact_label,
+      artifactUrl: item.artifact_url,
+      readOnly: true
+    };
+  }
+  const effectiveState = rawState === 'pending' ? 'pending' : 'open';
+  return {
+    criterion: item.criterion,
+    effectiveState,
+    badgeKey: effectiveState === 'pending' ? 'core_tasks_criterion_pending' : 'core_tasks_criterion_open',
+    evidence: item.evidence,
+    returnReason: item.return_reason,
+    observedState: item.observed_state,
+    observedAt: item.observed_at,
+    artifactLabel: item.artifact_label,
+    artifactUrl: item.artifact_url,
+    readOnly: true
+  };
+}
+
+/** Whether any linked Agent is currently active (not yet released). */
+export function hasActiveCoreTaskAgent(agents: readonly TasksKernelAgentRef[]): boolean {
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
+    if (!a.released_at && !a.start_error) return true;
+  }
+  return false;
+}
+
+/** Matches Apple `CoreTaskDetailView.offersHandOff`: open task without active linked Agent. */
+export function offersCoreTaskHandOff(
+  phase: TasksKernelPhase,
+  doneAt: string,
+  agents: readonly TasksKernelAgentRef[]
+): boolean {
+  if ((doneAt || '').trim()) return false;
+  if (isTerminalCoreTaskPhase(phase)) return false;
+  return !hasActiveCoreTaskAgent(agents);
+}
+
+/** Formats `[Task · <title>]` (+ optional notes) handoff context block (`#25556`). */
+export function formatCoreTaskContextTag(
+  title: string,
+  notes: string = '',
+  kindLabel: string = 'Task'
+): string {
+  const cleanTitle = (title || '').trim() || 'Untitled';
+  const cleanLabel = (kindLabel || 'Task').trim() || 'Task';
+  const header = '[' + cleanLabel + ' · ' + cleanTitle + ']';
+  const cleanNotes = (notes || '').trim();
+  return cleanNotes ? header + '\n' + cleanNotes : header;
+}
+
+export function buildCoreTaskHandOffMessage(
+  title: string,
+  notes: string,
+  instruction: string,
+  kindLabel: string = 'Task'
+): string {
+  const tag = formatCoreTaskContextTag(title, notes, kindLabel);
+  const instr = (instruction || '').trim();
+  return instr ? tag + '\n\n' + instr : tag;
+}
+
+/** Maps known criterion artifact `observed_state` codes to localized resource keys (#19534). */
+export function criterionObservedStateLabelKey(raw: string | undefined | null): string | undefined {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!clean) return undefined;
+  switch (clean) {
+    case 'merged':
+      return 'core_tasks_observed_merged';
+    case 'closed':
+      return 'core_tasks_observed_closed';
+    case 'review':
+      return 'core_tasks_observed_review';
+    case 'conflicts':
+      return 'core_tasks_observed_conflicts';
+    case 'included':
+      return 'core_tasks_observed_included';
+    case 'not_in':
+      return 'core_tasks_observed_not_in';
+    case 'unknown':
+      return 'core_tasks_observed_unknown';
+    default:
+      return undefined;
+  }
+}
+
+/** Builds serialized JSON `ResourceRow.raw` for new-agent task handoff so `Index.ets` `prepareAgent` preserves notes (#25556). */
+export function buildNewAgentHandOffRawJson(
+  id: string,
+  title: string,
+  notes: string,
+  manager: string = ''
+): string {
+  const payload: Record<string, Object> = {};
+  payload['id'] = (id || '').trim();
+  payload['title'] = title || '';
+  payload['notes'] = notes || '';
+  const cleanMgr = (manager || '').trim();
+  if (cleanMgr) payload['manager'] = cleanMgr;
+  return JSON.stringify(payload);
+}
+
+/** Builds `POST /api/v1/sessions/{machine}/{session}/messages` payload tagged with `todo_id`. */
+export function buildHandOffToExistingAgentRequest(
+  machineId: string,
+  sessionId: string,
+  taskId: string,
+  text: string,
+  clientMsgId: string,
+  manager?: string,
+  defaultOwner?: string
+): TasksKernelHttpRequest {
+  const body: Record<string, Object> = {};
+  body['text'] = text;
+  body['client_msg_id'] = clientMsgId;
+  if ((taskId || '').trim()) {
+    body['todo_id'] = taskId.trim();
+  }
+  return {
+    path: '/api/v1/sessions/' + enc((machineId || '').trim()) + '/' + enc((sessionId || '').trim()) + '/messages',
+    method: 'POST',
+    headers: buildTasksManagerHeaders(manager, undefined, defaultOwner),
+    body
+  };
+}
+
+/**
+ * Resolves which side of split To-dos an item belongs to (`#25208`/`#25216`):
+ * `rowKind === 'task'` or agent tasks (or unknown/unloaded IDs) open on `'core_tasks'`, personal items on `'personal_todos'`.
+ */
+export function resolveSplitTodoSide(
+  item: {
+    readonly rowKind?: string;
+    readonly itemType?: string;
+    readonly isAgentTask?: boolean;
+    readonly hasActiveAgent?: boolean;
+    readonly hasWorkFlag?: boolean;
+  } | null | undefined
+): CoreTasksSplitTab {
+  if (!item) return 'core_tasks';
+  if ((item.rowKind || '').trim().toLowerCase() === 'task') {
+    return 'core_tasks';
+  }
+  const itemType = (item.itemType || '').trim().toLowerCase();
+  if (item.isAgentTask === true || itemType === 'task' || item.hasActiveAgent === true || item.hasWorkFlag === true) {
+    return 'core_tasks';
+  }
+  if (itemType === 'personal') {
+    return 'personal_todos';
+  }
+  return item.isAgentTask === false ? 'personal_todos' : 'core_tasks';
+}
+
+export function resolveTodoRowSplitSide(
+  row: {
+    readonly kind?: string;
+    readonly itemType?: string;
+    readonly isAgentTask?: boolean;
+    readonly hasActiveAgent?: boolean;
+    readonly hasWorkFlag?: boolean;
+  } | null | undefined,
+  loadedSide?: CoreTasksSplitTab
+): CoreTasksSplitTab {
+  if (loadedSide) return loadedSide;
+  if (!row) return 'core_tasks';
+  return resolveSplitTodoSide({
+    rowKind: row.kind,
+    itemType: row.itemType,
+    isAgentTask: row.isAgentTask,
+    hasActiveAgent: row.hasActiveAgent,
+    hasWorkFlag: row.hasWorkFlag
+  });
+}
+
+export function resolveCoreTasksTitleKey(tasksKernelEnabled: boolean): string {
+  return tasksKernelEnabled ? 'core_tasks_tab_tasks' : 'todo_filter_all';
+}
+
+/** Progress card entry count and empty progress message key (`#25549`). */
+export function parseProgressEntryCount(viewRaw: Record<string, Object> | null | undefined): number | undefined {
+  if (!viewRaw) return undefined;
+  const val = viewRaw['entry_count'];
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return Math.trunc(val);
+  }
+  return undefined;
+}
+
+export function resolveProgressNoNewKey(): string {
+  return 'progress_no_new_status';
 }

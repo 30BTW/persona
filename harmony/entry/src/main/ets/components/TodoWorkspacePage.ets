@@ -80,7 +80,7 @@ import { PersonaSkeleton } from './PersonaSkeleton';
 import { CoreTasksView } from './CoreTasksView';
 import { TODO_SCOPE_OPTIONS, todoScopeLabelKey } from '../core/TodoScopeFilter';
 import type { TodoScopeChoice } from '../core/TodoScopeFilter';
-import { CORE_TASKS_SPLIT_TABS, shouldShowCoreTasksSwitcher } from '../core/TasksKernel';
+import { CORE_TASKS_SPLIT_TABS, resolveCoreTasksTitleKey, resolveSplitTodoSide, resolveTodoRowSplitSide, shouldShowCoreTasksSwitcher } from '../core/TasksKernel';
 import type { CoreTasksSplitTab, TasksKernelManagerEntry } from '../core/TasksKernel';
 
 interface TodoWindowFrame { left:number; top:number; width:number; height:number; }
@@ -204,6 +204,7 @@ export struct TodoWorkspacePage {
 
   aboutToAppear(): void {
     this.pageAvailable = true;
+    this.applySplitRouteForRow();
     this.readListClockStyle();
     try { this.weekStart = i18n.System.getFirstDayOfWeek() % 7; } catch (_) {}
     this.clock=Date.now(); this.clockTimer=setInterval(() => { if (this.visible) this.clock=Date.now(); },60000);
@@ -337,7 +338,35 @@ export struct TodoWorkspacePage {
     }
   }
 
+  private applySplitRouteForRow(): void {
+    if (!this.row || !this.row.id || !this.coreTasksSwitcherEnabled()) return;
+    const loaded = this.workspace.items.find((item: TodoWorkspaceItem) => item.id === this.row?.id);
+    const rawData = this.row.data();
+    const itemType = Wire.text(rawData, 'item_type').trim();
+    const hasAgent = Wire.rows(rawData, 'agents').length > 0;
+    const isAgentFlag = Wire.has(rawData, 'is_agent_task') ? Wire.bool(rawData, 'is_agent_task') : undefined;
+    const hasWorkFlag = Wire.has(rawData, 'supervision') ||
+      Wire.has(rawData, 'brief') ||
+      Wire.has(rawData, 'external_run') ||
+      !!Wire.text(rawData, 'plan_id').trim() ||
+      !!Wire.text(rawData, 'part_of').trim() ||
+      !!Wire.text(rawData, 'session_id').trim() ||
+      !!Wire.text(rawData, 'worker').trim() ||
+      !!Wire.text(rawData, 'agent').trim();
+    this.tasksKernelSplitTab = resolveTodoRowSplitSide(
+      {
+        kind: this.row.kind,
+        itemType,
+        isAgentTask: isAgentFlag,
+        hasActiveAgent: hasAgent,
+        hasWorkFlag
+      },
+      loaded ? loaded.splitSurface() : undefined
+    );
+  }
+
   @Monitor('row', 'list') routeChanged(): void {
+    this.applySplitRouteForRow();
     this.syncRowBindings();
     if (this.pageAvailable && !this.isCoreTasksTabActive()) this.openWorkspace();
   }
@@ -372,7 +401,8 @@ export struct TodoWorkspacePage {
   }
   @Monitor('model.tasksKernel', 'model.features', 'model.managers')
   tasksKernelCapabilityChanged(): void {
-    if (!this.pageAvailable || !this.list) return;
+    if (!this.pageAvailable) return;
+    if (!this.list) this.applySplitRouteForRow();
     if (!this.isCoreTasksTabActive() && !this.workspaceInitialized && !this.workspaceOpening) {
       this.openWorkspace();
     }
@@ -527,7 +557,9 @@ export struct TodoWorkspacePage {
   }
 
   private isCoreTasksTabActive(): boolean {
-    return this.list && this.coreTasksSwitcherEnabled() && this.tasksKernelSplitTab === 'core_tasks';
+    if (!this.coreTasksSwitcherEnabled()) return false;
+    if (this.list) return this.tasksKernelSplitTab === 'core_tasks';
+    return !!this.row && !!this.row.id && this.tasksKernelSplitTab === 'core_tasks';
   }
 
   private selectKernelSplitTab(tab: CoreTasksSplitTab): void {
@@ -2919,7 +2951,7 @@ export struct TodoWorkspacePage {
     Row({ space: Tokens.spaceXs }) {
       ForEach(CORE_TASKS_SPLIT_TABS.slice(), (tab: CoreTasksSplitTab) => {
         Button({ type: ButtonType.Capsule }) {
-          Text(tr(tab === 'core_tasks' ? 'core_tasks_tab_label' : 'core_tasks_personal_tab_label'))
+          Text(tr(tab === 'core_tasks' ? resolveCoreTasksTitleKey(true) : 'core_tasks_personal_tab_label'))
             .fontSize(Tokens.typeSize('secondary', this.listCompact()))
             .minFontScale(Tokens.typeMinScale('secondary'))
             .maxFontScale(Tokens.navigationTextMaxScale)
@@ -4013,8 +4045,25 @@ export struct TodoWorkspacePage {
             model: this.model,
             visible: this.visible,
             createRevision: this.coreTaskCreateRevision,
+            initialTaskId: this.row?.id || '',
+            initialTaskManager: this.row?.manager || '',
+            directDetailOnly: !this.list,
+            onTitle: (title: string) => {
+              if (!this.list && title) {
+                this.onTitle(title);
+              }
+            },
+            onFallbackPersonal: () => {
+              if (!this.list && this.row && this.row.kind !== 'task' && Wire.text(this.row.data(), 'item_type').trim().toLowerCase() !== 'task') {
+                this.tasksKernelSplitTab = 'personal_todos';
+                if (this.pageAvailable && !this.workspaceInitialized && !this.workspaceOpening) {
+                  this.openWorkspace();
+                }
+              }
+            },
             onLink: (address: string) => { this.onLink(address); },
-            onScopedLink: (address: string, manager: string) => { this.openDeliverableLink(address, manager); }
+            onScopedLink: (address: string, manager: string) => { this.openDeliverableLink(address, manager); },
+            onHandOffNewAgent: (taskRow: ResourceRow) => { this.onCreateAgent(taskRow); }
           }).layoutWeight(1)
         } else if (this.list && this.workspace.viewMode === 'board') {
           Column({ space: 0 }) {

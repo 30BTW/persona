@@ -47,6 +47,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { phoneTextSize, PhoneTextSizePreference } from '../platform/PhoneTextSizePreference';
 import { ChecklistSettingsRow, OnboardingChecklist, saveOnboardingPersistence } from './OnboardingChecklist';
 import { SavedPromptsSheet } from './SavedPromptsSheet';
+import { RepositoriesSettingsPage, SkillsSettingsPage } from './SettingsV2Subpages';
 
 const AGENT_OPTIONS: string[] = [
   'phone_agent_followup',
@@ -81,6 +82,8 @@ function categoryIcon(id: SettingsV2CategoryId): Resource {
     case 'safety': return $r('sys.symbol.checkmark_shield');
     case 'models': return $r('sys.symbol.square_stack_3d');
     case 'agents': return Symbols.agent;
+    case 'repositories': return $r('sys.symbol.code');
+    case 'skills': return $r('sys.symbol.wand_and_stars');
     case 'integrations': return Symbols.apps;
     case 'modules': return $r('sys.symbol.square_grid_2x2');
     case 'devices': return Symbols.machine;
@@ -97,10 +100,12 @@ function categoryTint(id: SettingsV2CategoryId): ResourceColor {
     case 'knowledge':
     case 'safety':
     case 'models':
+    case 'repositories':
     case 'labs':
       return Colors.ai;
     case 'memory':
     case 'automation':
+    case 'skills':
       return Colors.working;
     case 'integrations':
     case 'hub':
@@ -120,10 +125,12 @@ function categoryWash(id: SettingsV2CategoryId): ResourceColor {
     case 'knowledge':
     case 'safety':
     case 'models':
+    case 'repositories':
     case 'labs':
       return Colors.aiWash;
     case 'memory':
     case 'automation':
+    case 'skills':
       return Colors.workingWash;
     case 'integrations':
     case 'hub':
@@ -140,9 +147,12 @@ function entryIcon(id: string): Resource {
   switch (id) {
     case 'models': return $r('sys.symbol.square_stack_3d');
     case 'assistant':
+    case 'about_me':
     case 'phone_xiaoyi':
     case 'phone_look_avatar':
       return Symbols.persona;
+    case 'repositories': return $r('sys.symbol.code');
+    case 'skills': return $r('sys.symbol.wand_and_stars');
     case 'labs':
     case 'triage':
     case 'phone_agent_options':
@@ -230,6 +240,7 @@ function entryTint(id: string): ResourceColor {
     case 'phone_language_options':
       return Colors.indigo;
     case 'models':
+    case 'repositories':
     case 'assistant':
     case 'phone_look_avatar':
     case 'labs':
@@ -238,6 +249,7 @@ function entryTint(id: string): ResourceColor {
     case 'owner_approval':
     case 'saved_prompts':
     case 'weekly_review':
+    case 'skills':
     case 'privacy':
     case 'phone_xiaoyi':
     case 'phone_default_permissions':
@@ -256,6 +268,7 @@ function entryTint(id: string): ResourceColor {
     case 'schedules':
     case 'phone_knowledge_selection':
     case 'memory':
+    case 'about_me':
     case 'phone_agent_layout':
     case 'navigation_order':
       return Colors.working;
@@ -294,6 +307,9 @@ function entryLabel(id: string, labelResolver: (page: string) => string): string
   if (id === 'assistant') return tr('phone_settings_profile');
   if (id === 'labs') return tr('labs_title');
   if (id === 'integrations') return tr('integrations_v2_title');
+  if (id === 'repositories') return tr('repos_title');
+  if (id === 'skills') return tr('skills_title');
+  if (id === 'about_me') return tr('settings_v2_about_me_title');
   if (id === 'standing_authorizations') return tr('standing_auth_title');
   if (id === 'assistant_watches') return tr('assistant_watches_title');
   if (id === 'owner_approval') return tr('owner_approval_title');
@@ -677,75 +693,105 @@ export struct SettingsV2CategoryView {
 
   build() {
     Stack() {
-      List({ space: Tokens.spaceM }) {
-        if (this.meta?.assistantScoped) {
-          ListItem() {
-            SettingsV2ScopeBanner({ model: this.model, elevated: this.elevated, showSwitcher: true })
-          }
+      if (this.category === 'repositories') {
+        Column({ space: 0 }) {
+          SettingsV2ScopeBanner({ model: this.model, elevated: this.elevated, showSwitcher: true })
+            .padding({ left: PhoneStyle.page, right: PhoneStyle.page, top: Tokens.spaceM })
+          RepositoriesSettingsPage({ model: this.model, elevated: this.elevated })
+            .layoutWeight(1)
         }
-
-        if (this.category === 'assistant' && !this.model.demo) {
-          ListItem() {
-            ChecklistSettingsRow({
-              model: this.model,
-              elevated: this.elevated,
-              refreshRevision: this.checklistRefreshRev,
-              onOpen: () => {
-                this.loadOnboardingPersistence();
-                this.checklistOpen = true;
-              }
-            })
-          }
-        }
-
-        if (this.meta?.hintKey) {
-          ListItem() {
-            Text(tr(this.meta.hintKey))
-              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
-              .fontColor(Colors.secondary)
-              .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
-              .width('100%')
-          }
-        }
-
-        ListItem() {
-          Column() {
-            ForEach(this.entries, (entry: SettingsV2EntryMeta, ix: number) => {
-              PhoneSettingsRow({
-                elevated: this.elevated,
-                label: entryLabel(entry.id, this.label),
-                detail: entrySubtitle(entry.id, this.model, this.meeting, this.translationStore, this.v2Store.hubUpdateRaw),
-                symbol: entryIcon(entry.id),
-                artwork: entryArtwork(entry.id),
-                tint: entryTint(entry.id),
-                identity: 'settings_v2.entry.' + entry.id,
-                last: ix === this.entries.length - 1,
-                action: () => this.openEntry(entry.routePage || entry.id)
-              })
-            }, (entry: SettingsV2EntryMeta) => entry.id + ':' + String(this.entries.length) + ':' +
-              entrySubtitle(entry.id, this.model, this.meeting, this.translationStore, this.v2Store.hubUpdateRaw))
-          }
-          .width('100%')
-          .clip(true)
-          .backgroundColor(Colors.card(this.elevated))
-          .borderRadius(PhoneStyle.cardRadius)
-          .border({
-            width: PhoneStyle.surfaceEdgeWidth(0.5),
-            color: PhoneStyle.cardBorder(this.env.dark),
-            radius: PhoneStyle.cardRadius
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Colors.listGroup(this.elevated))
+        .id('settings_v2.category.repositories')
+      } else if (this.category === 'skills') {
+        Column({ space: 0 }) {
+          SettingsV2ScopeBanner({ model: this.model, elevated: this.elevated, showSwitcher: true })
+            .padding({ left: PhoneStyle.page, right: PhoneStyle.page, top: Tokens.spaceM })
+          SkillsSettingsPage({
+            model: this.model,
+            elevated: this.elevated,
+            onOpenSavedPrompts: () => {
+              this.savedPromptsOpen = true;
+            }
           })
-          .shadow(PhoneStyle.cardElevation(this.env.dark))
+            .layoutWeight(1)
         }
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Colors.listGroup(this.elevated))
+        .id('settings_v2.category.skills')
+      } else {
+        List({ space: Tokens.spaceM }) {
+          if (this.meta?.assistantScoped) {
+            ListItem() {
+              SettingsV2ScopeBanner({ model: this.model, elevated: this.elevated, showSwitcher: true })
+            }
+          }
+
+          if (this.category === 'assistant' && !this.model.demo) {
+            ListItem() {
+              ChecklistSettingsRow({
+                model: this.model,
+                elevated: this.elevated,
+                refreshRevision: this.checklistRefreshRev,
+                onOpen: () => {
+                  this.loadOnboardingPersistence();
+                  this.checklistOpen = true;
+                }
+              })
+            }
+          }
+
+          if (this.meta?.hintKey) {
+            ListItem() {
+              Text(tr(this.meta.hintKey))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.secondary)
+                .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
+                .width('100%')
+            }
+          }
+
+          ListItem() {
+            Column() {
+              ForEach(this.entries, (entry: SettingsV2EntryMeta, ix: number) => {
+                PhoneSettingsRow({
+                  elevated: this.elevated,
+                  label: entryLabel(entry.id, this.label),
+                  detail: entrySubtitle(entry.id, this.model, this.meeting, this.translationStore, this.v2Store.hubUpdateRaw),
+                  symbol: entryIcon(entry.id),
+                  artwork: entryArtwork(entry.id),
+                  tint: entryTint(entry.id),
+                  identity: 'settings_v2.entry.' + entry.id,
+                  last: ix === this.entries.length - 1,
+                  action: () => this.openEntry(entry.routePage || entry.id)
+                })
+              }, (entry: SettingsV2EntryMeta) => entry.id + ':' + String(this.entries.length) + ':' +
+                entrySubtitle(entry.id, this.model, this.meeting, this.translationStore, this.v2Store.hubUpdateRaw))
+            }
+            .width('100%')
+            .clip(true)
+            .backgroundColor(Colors.card(this.elevated))
+            .borderRadius(PhoneStyle.cardRadius)
+            .border({
+              width: PhoneStyle.surfaceEdgeWidth(0.5),
+              color: PhoneStyle.cardBorder(this.env.dark),
+              radius: PhoneStyle.cardRadius
+            })
+            .shadow(PhoneStyle.cardElevation(this.env.dark))
+          }
+        }
+        .cachedCount(5)
+        .width('100%')
+        .height('100%')
+        .padding({ left: PhoneStyle.page, right: PhoneStyle.page, top: Tokens.spaceM, bottom: Tokens.spaceXl })
+        .backgroundColor(Colors.listGroup(this.elevated))
+        .id('settings_v2.category.' + this.category)
       }
-      .cachedCount(5)
-      .width('100%')
-      .height('100%')
-      .padding({ left: PhoneStyle.page, right: PhoneStyle.page, top: Tokens.spaceM, bottom: Tokens.spaceXl })
-      .backgroundColor(Colors.listGroup(this.elevated))
-      .id('settings_v2.category.' + this.category)
 
       Column().width(0).height(0).bindSheet($$this.savedPromptsOpen, this.savedPromptsSheetBuilder(), {
         height: SheetSize.LARGE,
