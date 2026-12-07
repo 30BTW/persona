@@ -1237,6 +1237,30 @@
         }
       }
     },
+    "Close Without Shipping? [Action Tray]": {
+      "comment": "Mark Done's confirmation in an action tray row while a pull request holds the finished work",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Without Shipping?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開せずに完了にしますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不上线，确认完成？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Closed [To Verify]": {
       "extractionState": "manual",
       "localizations": {
@@ -1281,6 +1305,30 @@
           }
         }
       }
+    },
+    "Confirm Mark Done? [Action Tray]": {
+      "comment": "Mark Done's confirmation in an action tray row",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Mark Done?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了にしますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认标为完成？"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Conflicts [To Verify]": {
       "extractionState": "manual",
@@ -1762,6 +1810,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "关注点要汇报后才会关闭。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Couldn't mark done: %@": {
+      "comment": "A toast when marking a task done failed; the argument is the error",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't mark done: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了にできませんでした：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能标为完成：%1$@"
           }
         }
       },
@@ -3099,6 +3171,30 @@
           }
         }
       }
+    },
+    "Marked “%@” done [Action Tray]": {
+      "comment": "A toast after Mark Done in an action tray row; the argument is the task's title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marked “%1$@” done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を完了にしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将「%1$@」标为完成"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Merged [To Verify]": {
       "extractionState": "manual",
@@ -4710,6 +4806,30 @@
           }
         }
       }
+    },
+    "Task reopened [Action Tray]": {
+      "comment": "A toast after Undo on a task marked done from the action tray",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task reopened"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクを再開しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务已重新打开"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "The assistant isn't available right now. [To-dos Split]": {
       "extractionState": "manual",
