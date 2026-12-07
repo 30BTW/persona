@@ -1081,6 +1081,8 @@ export interface ItemsPage {
 
 export interface Question {
   question: string;
+  body?: string;
+  body_format?: string;
   header?: string;
   recommend?: string;
   multi_select?: boolean;

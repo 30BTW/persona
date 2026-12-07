@@ -829,6 +829,22 @@ button:disabled { cursor: default; }
 .prose-compact :is(h1, h2, h3, h4, h5, h6) { font-size: 1em; line-height: inherit; letter-spacing: 0; color: inherit; }
 .prose-compact li { margin: 0; }
 .prose-compact hr { margin: .4em 0; }
+
+[data-question-body] { --question-body-limit: 220px; }
+/* The dock shares its height with the composer, card controls and choices. Leave room for them first. */
+[data-chat-dock] [data-question-body] {
+  --question-body-limit: clamp(3lh, calc(var(--dock-max) - 22rem), 220px);
+}
+.question-body-preview { max-height: var(--question-body-limit); }
+.question-body-limit { position: absolute; bottom: 0; visibility: hidden; height: var(--question-body-limit); }
+.question-body-preview[data-folded] { mask-image: linear-gradient(to bottom, black 85%, transparent); }
+.question-body-preview .prose-j > :first-child { margin-top: 0; }
+.question-body-preview .prose-j > :last-child { margin-bottom: 0; }
+.question-body-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: clip; }
+@media (prefers-reduced-motion: no-preference) {
+  .question-body-preview { transition: max-height var(--sidebar-fold-close) var(--sidebar-fold-close-ease); }
+  .question-body-preview:not([data-folded]) { transition-duration: var(--sidebar-fold-open); transition-timing-function: var(--sidebar-fold-open-ease); }
+}
 /* An assistant's card in a reply (ui/AssistantCard.tsx) is drawn like an extension's page: the reply's prose rules stop at it and
    its components keep their own classes (revert-layer: back to the utilities), except inside a markdown item, prose again. */
 .prose-j .card-ui :is(p, h1, h2, h3, h4, h5, ul, ol, li, a, code, pre, table, thead, tbody, tr, th, td, img):not(.card-ui .prose-j *) { all: revert-layer; }
