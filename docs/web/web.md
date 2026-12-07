@@ -333,13 +333,13 @@ The browser check opens Overview, permission/plan cards, green/orange/AI workflo
 
 ## Type-check and build memory
 
-`npm run typecheck`, `npm run build` and `npm run build:development` run each `tsc` and `vite` step through
-`web/scripts/heap.mjs`, which raises Node's old-space heap cap to 8192 MB unless `NODE_OPTIONS` already sets a cap; then
+`npm run typecheck`, `npm run build` and `npm run build:development` run the type check through `web/scripts/typecheck.mjs`
+(below) and each `vite` step through `web/scripts/heap.mjs`; both raise Node's old-space heap cap to 8192 MB unless `NODE_OPTIONS` already sets a cap; then
 that one wins, so a machine with less memory or a job that needs more sets its own. The release workflows pass the same
 8192 MB (#24594). It is a launcher rather than `export NODE_OPTIONS=…` in `package.json` because npm runs scripts
 through cmd.exe on Windows, where the desktop release builds the bundle.
 
-Why: `tsc -b` checks all of `src/`, tests included, as one program, and that program has outgrown Node's default cap of
+Why: until #24682 `tsc -b` checked all of `src/`, tests included, as one program, and that program outgrew Node's default cap of
 about 4 GB (4,144 MB under Node 22 and 4,288 MB under Node 24 on the Linux test machine; GitHub-hosted runners die at
 the same ceiling). On 2026-12-06 the release builds failed in `tsc -b` with exit 134, "JavaScript heap out of memory"
 (#24594), and on 2026-12-07 so did the repository checks on the test machine (#24661).
@@ -368,9 +368,54 @@ the same checkout, so every `tsc` and `vite` step of the builds runs through the
 At about 105 MB a day the heap at exit reaches 8192 MB around mid-January 2027. The machine may run out first: the CLI/Web
 release build (`cli-web-release.yml`, `release-pr.yml`) runs on `macos-latest`, which GitHub lists at 3 CPUs and 7 GB of
 memory for public repositories (`ubuntu-latest` and `windows-latest` have 4 CPUs and 16 GB), and `tsc -b` alone already
-peaks at 4.65 GB. A higher cap does not help there. #24682 tracks the fixes that make the program smaller (checking the
-tests in a `tsc` process of their own, since they are half of the source, or project references); before raising the cap
-again, measure the same way.
+peaks at 4.65 GB. A higher cap does not help there.
+
+### Five projects instead of one program (#24682)
+
+Since #24682 the type check is five projects, listed by `web/tsconfig.json`, and `npm run typecheck`
+(`web/scripts/typecheck.mjs`) checks each in a process of its own, so the peak is the largest project's rather than the
+whole tree's: first `tsc -b tsconfig.src.json`, which writes the declarations, then `tsc -p` for each test group, so an
+error in the source is reported once rather than once per group. A plain `tsc -b` still checks the same five, but in one
+process, which keeps much of the source project's memory while it checks the groups (4,577 MB against 2,618 MB for the
+source project alone, Node 26 on macOS); the scripts and the builds use `typecheck.mjs`.
+
+- `tsconfig.src.json`: everything but the tests (the app, `public-share/`, the Vite configs and the files they import).
+  It is `composite` and writes declarations only, into `node_modules/.cache/tsc/declarations`; a composite project
+  lists every file it reads, so a new file outside `src/` and `public-share/` that a Vite config imports fails `tsc -b`
+  with TS6307 until it is added to its `include`.
+- `tsconfig.tests-lib.json` (`src/lib`), `tsconfig.tests-chat.json` (`src/views/chat`, `assistant`, `session`),
+  `tsconfig.tests-views.json` (the tests directly in `src/views`, and `src/views/settings`) and
+  `tsconfig.tests-rest.json` (every test the others do not take): each checks its tests against the source project's
+  declarations instead of checking the source again, and lists `src/**/*.d.ts` for the globals and modules they declare.
+- `tsconfig.base.json` holds the compiler options all of them share; `e2e/ui/tsconfig.json` extends it.
+
+`src/tsconfig-projects.test.ts` holds the split to the one program's coverage: every test is in exactly one group and
+never in the source project, every other file in `src/` and `public-share/` is in the source project, and every
+`tsconfig.tests-*.json` is in the solution. A new test therefore always lands in a project; a group that grows too big
+is split by adding a file and narrowing `rest`.
+
+Why these groups: the tests are the larger half (on 2026-12-07 a program of the tests checked against the source's
+declarations alone needed 4,281 MB and 906K types, against 2,516 MB and 692K types for the source), and `src/views` and
+`src/lib` are 84% of the code, so neither one test project nor projects along `src/modules` / `src/features` lower the
+peak much; four test groups of about a quarter each do. Measured at `c34d669899` on the Linux test machine as above
+(8192 MB cap; "live" is tsc's own memory used at exit):
+
+| | Peak RSS | Live at exit | Types |
+| --- | --- | --- | --- |
+| One program (before #24682) | 4,782 MB | 4,349 MB | 1,497,811 |
+| `tsconfig.src.json` alone, the largest project | 2,764 MB | 1,945 MB | 692,570 |
+| the largest test group alone | 1,378 MB | 1,070 MB | 323,306 |
+
+On a Mac (Node 26, the same cap), `npm run typecheck` went from 5,084 MB and 115 s as one program to 2,591 MB and 83 s
+as five processes from clean, and an incremental run after it took 733 MB and 16 s. The declarations add a few seconds;
+the checking is about the same (56 s for the source and 37 s for the four groups, against 87 s on Linux). The
+TypeScript 7 native compiler (`tsgo`) was measured too: ten times faster, but 4,044 MB on the one program and seven
+errors TypeScript 5.9 does not report, so it is not a memory fix (#24682 has every measurement).
+
+The source project grew about 72 MB a day from 2026-11-26 to 12-07 (1,727 → 2,521 MB as a program of its own), so the
+type check has about two months before it reaches 7 GB again. `vite build` is now the larger step: its
+main bundle peaked at 3,957 MB on 2026-11-26 and 4,607 MB on 12-07 (node and esbuild together), about 60–70 MB a day,
+and splitting `tsc` does not lower it. Before raising the cap again, measure the same way.
 
 ## Subpaths (#2563)
 
