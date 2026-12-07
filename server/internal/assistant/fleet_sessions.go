@@ -1,12 +1,10 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"math"
 	"slices"
 	"sort"
@@ -24,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -371,7 +368,8 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 	// A hub that takes the archived rows apart (#6836) gets the rows the apps see here and the archived ones on their
 	// own, when they change: they are the most of a machine that has been used for months, and the hub leaves them
 	// out of everything it sends the apps.
-	apart := s.hello(context.Background()).ArchivedApart
+	hello := s.hello(context.Background())
+	apart := hello.ArchivedApart
 	mark := s.archiveMark()
 	if len(fixed) > 0 {
 		mark = fixed[0]
@@ -436,34 +434,17 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 	}
 	f.shown[machine] = awaitingReply(s.withoutHubDeleted(machine, list))
 	f.shownMu.Unlock()
-	msg := s.toldList(machine, list, &f.spaces)
-	// json.Marshal's bytes, encoded into the one buffer and compared with the list told last by length and SHA-256: a
-	// list that is the same (most of them) is not told again, and none of them is kept (#3197: 3.6 MB at 20 computers
-	// of 200 sessions, when each computer's last bytes were).
-	f.enc.Reset()
-	var b []byte // nil when the list does not encode, as json.Marshal gives
-	var told sentList
-	if jsonv2.MarshalWrite(&f.enc, msg, json.DefaultOptionsV1()) == nil {
-		told = sentList{n: f.enc.Len(), sum: sha256.Sum256(f.enc.Bytes())}
-		if told == f.sent[machine] {
-			return list, true
-		}
-		b = bytes.Clone(f.enc.Bytes()) // enc is the next list's: what is told is never written again
-	} else if f.sent[machine].n == 0 {
+	event, payload := f.sent.Prepare(s.toldList(machine, list, &f.spaces), hello.SessionsPatch)
+	if event == "" {
 		return list, true
 	}
-	if f.sent == nil {
-		f.sent = map[string]sentList{}
-	}
-	f.sent[machine] = told
-	// As json.Marshal wrote them (rpc.Marshaled): the bus puts them into its line as they are. As json.RawMessage its
-	// encoder checked and copied the whole list twice more to write the same line. Nil (the list does not encode) is
-	// told as null either way.
 	if s.directionTreeMachine(machine) && !s.todoRunsOn(machine) {
 		s.directionTreeSoon()
 	}
 	s.todoRunsChanged(machine) // a card, a seen turn: a to-do's view may file it elsewhere (todo_view_push.go)
-	s.hub.Tell(assistantwire.EventFleetSessions, rpc.Marshaled(b))
+	if err := s.hub.Tell(event, payload); err != nil && hello.SessionsPatch {
+		f.sent.Forget(machine) // the next change may only be sent against a list known to have been written
+	}
 	s.liveChanged(false)
 	return list, true
 }
@@ -561,13 +542,6 @@ func awaitingReply(list []proto.Session) []proto.Session {
 		}
 	}
 	return out
-}
-
-// sentList is what is kept of the list last told the hub for a machine: the length and SHA-256 of its JSON. Zero: none,
-// or one that did not encode (told as null), so the next list that encodes is told.
-type sentList struct {
-	n   int
-	sum [sha256.Size]byte
 }
 
 // decoratedUnarchived returns a machine's sessions with the unified states, the pending interaction counts,

@@ -204,7 +204,8 @@ func TestApartIsWhatTheHubShowed(t *testing.T) {
 	ft.f.hello.ArchivedApart = true
 	ft.f.mu.Unlock()
 	ft.s.fleet.sentMu.Lock()
-	ft.s.fleet.sent, ft.s.fleet.archived = nil, nil // a new connection (FleetUp)
+	ft.s.fleet.sent.Reset()
+	ft.s.fleet.archived = nil // a new connection (FleetUp)
 	ft.s.fleet.sentMu.Unlock()
 	n = toldSince(ft.f)
 	ft.s.publishList("mac")
@@ -263,7 +264,8 @@ func TestArchivedToldWhenTheyChange(t *testing.T) {
 	step("nothing changed", func() { ft.s.publishList("mac") }, nil)
 	step("a new connection", func() {
 		ft.s.fleet.sentMu.Lock()
-		ft.s.fleet.sent, ft.s.fleet.archived = nil, nil
+		ft.s.fleet.sent.Reset()
+		ft.s.fleet.archived = nil
 		ft.s.fleet.sentMu.Unlock()
 		ft.s.publishList("mac")
 	}, both)

@@ -402,7 +402,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 			if b.client.Wait(ctx) == nil {
 				d.BusUp()
 				if svc != nil {
-					svc.FleetUp(ctx) // the interactions, the lists and the fleet (fleet_events.go)
+					svc.fleetUpReset(ctx, !h.SessionsPatch) // the interactions, the lists and the fleet (fleet_events.go)
 				}
 			}
 		}()
@@ -448,6 +448,13 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		// The modules' hooks for a kept hello (kernel/seam: turns the hub sent as it connected can be taken before
 		// this answer is kept; without the hub's kb settings they could not be filed and wait — now they can).
 		go svc.kernel.Helloed(context.WithoutCancel(ctx))
+		if h.SessionsPatch {
+			// The client publishes its new peer only after onHello returns. A publisher can beat FleetUp to
+			// that peer, so forget the previous connection's lists here, under the publishers' lock.
+			svc.fleet.sentMu.Lock()
+			svc.fleet.sent.Reset()
+			svc.fleet.sentMu.Unlock()
+		}
 	}
 	return nil
 }
@@ -1312,6 +1319,10 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		s.Resync(ctx)         // and the hub gets the profile in effect now (the default machine may be another)
 	case assistantwire.EventResync:
 		go s.Resync(ctx)
+	case assistantwire.EventFleetSessionsResync:
+		if ev.conn == 0 || ev.conn == b.conns.Load() {
+			s.FleetEvent(ctx, ev.name, ev.params)
+		}
 	case assistantwire.EventSessionSeen:
 		var p SessionSeen
 		if err := decode(&p); err != nil {

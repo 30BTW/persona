@@ -1,6 +1,7 @@
 package assistantwire
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -16,8 +17,11 @@ import (
 
 // Manager → hub, one way.
 const (
-	// EventFleetSessions is a machine's session list as the apps get it (FleetSessions): after every change.
+	// EventFleetSessions is a machine's whole session list as the apps get it (FleetSessions).
 	EventFleetSessions = "fleet.sessions"
+	// EventFleetSessionsPatch is the change to a machine's last list (FleetSessionsPatch), sent to a hub whose
+	// hello says SessionsPatch.
+	EventFleetSessionsPatch = "fleet.sessions_patch"
 	// EventFleetArchived is a machine's archived rows (FleetArchived), to a hub whose hello says Hello.ArchivedApart:
 	// the rows of the machine's list that are archived (proto.Session.Archived, not the assistant's), which the apps
 	// never see. EventFleetSessions then leaves them out. Told when they change, and once per machine after each
@@ -36,6 +40,8 @@ const (
 
 // Hub → manager, one way.
 const (
+	// EventFleetSessionsResync asks for a machine's whole list after a patch did not apply.
+	EventFleetSessionsResync = "fleet.sessions_resync"
 	// EventClients is what the hub's connected apps can take now (Clients), after every change.
 	EventClients = "fleet.clients"
 	// EventMutes is the muted spaces / agents (FleetMutes), the hub's: once after each handshake (on the manager's
@@ -176,6 +182,27 @@ type FleetSessions struct {
 	Sessions  []proto.Session   `json:"sessions"`
 	Muted     []string          `json:"muted,omitempty"`
 	Spaces    []FleetSpace      `json:"spaces,omitempty"`
+}
+
+// FleetSessionsEnvelopeBytes is the size of the bus event line around FleetSessions params. A patch must rebuild
+// a list that fits in the same bus budget as a whole event.
+const FleetSessionsEnvelopeBytes = len("{\"event\":\"" + EventFleetSessions + "\",\"params\":}\n")
+
+// FleetSessionsPatch counts patches since the last whole list in Base (zero for the first patch). Rows contains
+// the original JSON of changed or new rows. Order, when present, replaces the whole order and drops unlisted ids.
+// Muted and Spaces replace their whole fields when present, with an empty array clearing the field.
+type FleetSessionsPatch struct {
+	MachineID wireids.MachineID                     `json:"machine_id"`
+	Base      *int                                  `json:"base"`
+	Rows      map[wireids.SessionID]json.RawMessage `json:"rows"`
+	Order     *[]wireids.SessionID                  `json:"order,omitempty"`
+	Muted     *[]string                             `json:"muted,omitempty"`
+	Spaces    *[]FleetSpace                         `json:"spaces,omitempty"`
+}
+
+// FleetSessionsResync is EventFleetSessionsResync's params.
+type FleetSessionsResync struct {
+	MachineID wireids.MachineID `json:"machine_id"`
 }
 
 // FleetSpace is one space of a machine's Agents list where the manager ordered it (docs/protocol/agent-states.md
