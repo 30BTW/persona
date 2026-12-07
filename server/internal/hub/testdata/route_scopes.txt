@@ -726,6 +726,7 @@ assistant.ask        POST /api/v1/assistant/conversations/{id}/stop
 -                    POST /api/v1/assistant/conversations/{id}/topics/refresh
 -                    POST /api/v1/assistant/conversations/{id}/unarchive
 -                    POST /api/v1/assistant/conversations/{id}/undelivered/{msg}/retry
+-                    POST /api/v1/assistant/conversations/{id}/undelivered/{msg}/stop-background-and-send
 -                    POST /api/v1/assistant/conversations/{id}/views/{key}/actions
 -                    POST /api/v1/assistant/conversations/{id}/views/{key}/html-actions
 leaders.write        POST /api/v1/assistant/directions

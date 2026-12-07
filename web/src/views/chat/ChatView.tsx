@@ -4300,9 +4300,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             onDismiss={dismissBanner}
           />
         )}
-        {/* a logical conversation's input that has not gone in (#17431): which one waits for its receipt and how long,
-            what waits behind it, and the expired ones with Resend / Ignore. Never an idle chat that swallowed a message */}
-        {!detached && keptUndelivered.some((m) => m.reason) && (
+        {/* a logical conversation's input that has not gone in (#17431), or a kept message waiting on running background
+            tasks: never an idle chat that swallowed a message */}
+        {!detached && keptUndelivered.some((m) => m.reason || (m.state === "waiting" && !m.computer && m.blocker === "background_tasks")) && (
           <PageBoundary page="undelivered">
             <Suspense fallback={null}><DeliveryBanner mid={mid} sid={sid} list={keptUndelivered} compacting={compacting} /></Suspense>
           </PageBoundary>
