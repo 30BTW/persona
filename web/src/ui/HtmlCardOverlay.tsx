@@ -191,35 +191,27 @@ export function CardDisplayPortal({ mode, title, badge, onModeChange, actions, c
             {badge}
           </span>
         )}
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           {actions}
-          {mode === "side_panel" ? (
+          {mode === "side_panel" && (
             <button
               type="button"
               onClick={() => onModeChange("fullscreen")}
               title={t("ui-htmlcard.mode_fullscreen")}
-              className="p-v14-mode-btn"
+              aria-label={t("ui-htmlcard.mode_fullscreen")}
+              className="p-v14-mode-btn p-html-expand-btn"
             >
-              {t("ui-htmlcard.mode_fullscreen")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onModeChange("side_panel")}
-              title={t("ui-htmlcard.mode_side_panel")}
-              className="p-v14-mode-btn hidden sm:inline-flex"
-            >
-              {t("ui-htmlcard.mode_side_panel")}
+              <Icon name="expand" size={14} />
             </button>
           )}
           <button
             type="button"
             onClick={() => onModeChange("inline")}
             title={t("ui-htmlcard.close")}
-            className="p-v14-mode-btn"
+            aria-label={t("ui-htmlcard.close")}
+            className="p-v14-mode-btn p-html-expand-btn"
           >
-            <Icon name="x" size={12} />
-            <span className="sr-only">{t("ui-htmlcard.close")}</span>
+            <Icon name="x" size={14} />
           </button>
         </div>
       </div>

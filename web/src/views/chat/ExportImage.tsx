@@ -246,7 +246,7 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
 /** What html-to-image draws: not a code block's Copy (ReplyBlocks CodeBar, its language stays) nor a diagram's tools
  *  (Mermaid, always shown on a touch screen); a card's controls are drawn as they look elsewhere. */
 function keep(node: HTMLElement): boolean {
-  if (node instanceof HTMLElement && node.closest("[data-html-floating-bar]")) return false;
+  if (node instanceof HTMLElement && node.closest("[data-html-card-actions]")) return false;
   return !(node instanceof HTMLButtonElement && node.closest("pre, [data-code-bar], [data-mermaid]"));
 }
 

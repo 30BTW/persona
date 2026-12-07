@@ -257,6 +257,15 @@
     gap: 18px;
     border-radius: 16px;
   }
+  .p-html-seamless-shell {
+    border-radius: 16px;
+  }
+  .p-html-head {
+    padding: 10px 12px 6px 14px;
+  }
+  .p-html-head-bare {
+    padding: 6px 8px 4px;
+  }
   .p-v14-sections {
     gap: 20px;
   }
@@ -826,7 +835,7 @@
   background: var(--v14-pill-active-bg);
 }
 
-/* ── Seamless HTML Card & Borderless Floating Bar ─────────────────────────── */
+/* ── Seamless HTML Card Header & Expand Button ────────────────────────────── */
 .p-html-seamless-shell {
   position: relative;
   overflow: hidden;
@@ -843,24 +852,22 @@
   background: transparent;
 }
 
-.p-html-floating-bar {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: calc(100% - 0.75rem);
-  border: none;
-  box-shadow: none;
-  border-radius: 9999px;
-  padding: 3px 10px;
-  font-size: 0.6875rem;
-  color: var(--v14-ink-3);
-  background: var(--v14-wash);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+.p-html-head {
+  padding: 12px 14px 8px 18px;
+  gap: 8px;
+}
+
+.p-html-head-bare {
+  padding: 6px 10px 4px;
+}
+
+.p-html-expand-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 8px;
+  cursor: pointer;
 }
 
 /* ── Borderless Frosted Side Panel / Fullscreen Portal ────────────────────── */

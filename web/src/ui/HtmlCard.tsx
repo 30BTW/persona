@@ -10,7 +10,7 @@
 //
 // `persona.reply` / `persona.open` and SEP-1865 `ui/message` / `ui/open-link` ALWAYS pass through Persona's native
 // confirmation modal outside the frame before touching the hub.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { currentLanguage, t } from "../i18n";
 import { htmlRequest, judge, mounted, newBridge, prompted, unmounted, type BridgeAsk, type HtmlInstance } from "../lib/html-bridge";
 import { conversationCards, useCards } from "../lib/assistant-views";
@@ -60,12 +60,20 @@ const REASON: Record<StopReason | "user", string> = {
   crash: "ui-htmlcard.crash",
 };
 
-const LANE_LABEL: Record<ExecutionLane, string> = {
-  tier1: "ui-htmlcard.lane_tier1",
-  lane2a: "ui-htmlcard.lane_2a",
-  lane2b: "ui-htmlcard.lane_2b",
-  lane2c: "ui-htmlcard.lane_2c",
-};
+/** Finds the nearest scrollable ancestor (preferring Persona's chat scroll container) for scroll-jump compensation. */
+function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+  if (typeof window === "undefined") return null;
+  let cur = el?.parentElement ?? null;
+  while (cur) {
+    if (cur.hasAttribute("data-chat-scroll")) return cur;
+    const overflowY = window.getComputedStyle(cur).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") && cur.scrollHeight > cur.clientHeight + 1) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
+}
 
 export interface HtmlCardProps {
   item: UIItem;
@@ -74,9 +82,11 @@ export interface HtmlCardProps {
   version: number;
   page: string;
   fallback: string;
+  /** Optional outer card title folded into HtmlCard's own header when the card has a single html item. */
+  cardTitle?: string;
   /** Optional `View.display_mode` override ("inline" | "side_panel" | "fullscreen"). */
   displayMode?: HtmlDisplayMode;
-  /** Optional Lab override (used in Demo Showcase / tests; defaults to store `assistant.intelligent_ui_v1`). */
+  /** Optional Lab override (kept for caller compatibility). */
   intelligentUI?: boolean;
   /** Optional Lab override (used in Demo Showcase / tests; defaults to store `assistant.visual_answers_lane2b`). */
   lane2bEnabled?: boolean;
@@ -97,14 +107,16 @@ export default function HtmlCard({
   version,
   page,
   fallback,
+  cardTitle,
   displayMode: initialDisplayMode,
-  intelligentUI: intelligentUIOverride,
+  intelligentUI: _intelligentUIOverride,
   lane2bEnabled: lane2bOverride,
   onLocalBridge,
   onDisplayModeChange,
   onThemeHotUpdate,
   frameless = false,
 }: HtmlCardProps) {
+  void _intelligentUIOverride;
   const raw = item as UIItem & { html?: unknown; height?: unknown; sensitivity?: unknown; display_mode?: unknown };
   const html = typeof raw.html === "string" ? raw.html : "";
   const sensitivity = typeof raw.sensitivity === "string" ? raw.sensitivity : undefined;
@@ -116,13 +128,9 @@ export default function HtmlCard({
   const answeredRef = useRef(answered);
   answeredRef.current = answered;
 
-  const storeIntelligentUI = useStore((s) => s.assistant?.intelligent_ui_v1 === true);
   const storeLane2b = useStore((s) => s.assistant?.visual_answers_lane2b === true);
-
-  const intelligentUI = intelligentUIOverride ?? storeIntelligentUI;
   const lane2bLabEnabled = lane2bOverride ?? storeLane2b;
 
-  const [userApprovedLane2b, setUserApprovedLane2b] = useState(false);
   const [requestedMode, setRequestedMode] = useState<HtmlDisplayMode>(() =>
     normalizeDisplayMode(initialDisplayMode ?? (typeof raw.display_mode === "string" ? raw.display_mode : "inline")),
   );
@@ -159,9 +167,9 @@ export default function HtmlCard({
         desktopSandbox,
         sensitivity,
         lane2bLabEnabled,
-        userApprovedLane2b,
+        userApprovedLane2b: false,
       }),
-    [desktopSandbox, sensitivity, lane2bLabEnabled, userApprovedLane2b],
+    [desktopSandbox, sensitivity, lane2bLabEnabled],
   );
   const lane = laneResolution.lane;
 
@@ -181,6 +189,11 @@ export default function HtmlCard({
   const [failed, setFailed] = useState(false);
   // how tall what the running card draws is (frame.js / native resize), null until it says
   const [content, setContent] = useState<number | null>(null);
+  const [renderedHeight, setRenderedHeight] = useState<number>(FRAME_MIN);
+  const renderedHeightRef = useRef<number>(FRAME_MIN);
+  const settledRef = useRef<boolean>(false);
+  const pendingShrinkRef = useRef<number | null>(null);
+  const pendingAnchorRef = useRef<{ sc: HTMLElement; boxTopBefore: number; scTopBefore: number } | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   // the question on screen, set as it is asked (onBridge) and cleared as it is answered
   const askingRef = useRef<Asking | null>(null);
@@ -207,6 +220,105 @@ export default function HtmlCard({
     setPhase(next);
   }, []);
 
+  const applyContentHeight = useCallback(
+    (rawH: number) => {
+      setContent(rawH);
+      const targetH = frameHeight(rawH, most);
+      if (!settledRef.current) {
+        settledRef.current = true;
+        renderedHeightRef.current = targetH;
+        pendingShrinkRef.current = null;
+        setRenderedHeight(targetH);
+        return;
+      }
+      const currH = renderedHeightRef.current;
+      if (targetH === currH) {
+        pendingShrinkRef.current = null;
+        return;
+      }
+      const boxEl = box.current;
+      const sc = findScrollParent(boxEl);
+      if (boxEl) {
+        boxEl.dispatchEvent(new CustomEvent("persona:html-card-resize", { bubbles: true }));
+      }
+      let appliedH = targetH;
+      if (sc && targetH < currH && sc.scrollHeight > sc.clientHeight) {
+        // Avoid browser scrollTop clamping when shrinking near the bottom of a scrollable container:
+        // only shrink by the available space below the viewport, deferring any excess until the user scrolls.
+        // Skip deferral when the container is not scrollable (scrollHeight <= clientHeight), because
+        // shrinking cannot clamp scrollTop and no scroll event will ever fire to release a deferred shrink.
+        const belowSpace = Math.max(0, sc.scrollHeight - (sc.scrollTop + sc.clientHeight));
+        const maxShrink = Math.floor(belowSpace);
+        if (currH - targetH > maxShrink) {
+          appliedH = Math.max(targetH, currH - maxShrink);
+          pendingShrinkRef.current = targetH;
+        } else {
+          pendingShrinkRef.current = null;
+        }
+      } else {
+        pendingShrinkRef.current = null;
+      }
+      if (appliedH === currH) return;
+      if (boxEl && sc) {
+        pendingAnchorRef.current = {
+          sc,
+          boxTopBefore: boxEl.getBoundingClientRect().top,
+          scTopBefore: sc.getBoundingClientRect().top,
+        };
+      }
+      renderedHeightRef.current = appliedH;
+      setRenderedHeight(appliedH);
+    },
+    [most],
+  );
+
+  useLayoutEffect(() => {
+    const pending = pendingAnchorRef.current;
+    pendingAnchorRef.current = null;
+    if (!pending || !box.current || !pending.sc.isConnected) return;
+    const boxTopAfter = box.current.getBoundingClientRect().top;
+    const scTopAfter = pending.sc.getBoundingClientRect().top;
+    const drift = (boxTopAfter - scTopAfter) - (pending.boxTopBefore - pending.scTopBefore);
+    if (Math.abs(drift) >= 0.5) {
+      pending.sc.scrollTop += drift;
+    }
+  }, [renderedHeight]);
+
+  // Release any deferred shrink smoothly once the user scrolls away from the bottom edge.
+  useEffect(() => {
+    if (displayMode !== "inline") return;
+    const sc = findScrollParent(box.current);
+    if (!sc) return;
+    const onScroll = () => {
+      const targetH = pendingShrinkRef.current;
+      if (targetH === null) return;
+      const currH = renderedHeightRef.current;
+      if (targetH >= currH) {
+        pendingShrinkRef.current = null;
+        return;
+      }
+      const belowSpace = Math.max(0, sc.scrollHeight - (sc.scrollTop + sc.clientHeight));
+      const maxShrink = Math.floor(belowSpace);
+      if (maxShrink <= 0) return;
+      const appliedH = Math.max(targetH, currH - maxShrink);
+      if (appliedH === targetH) pendingShrinkRef.current = null;
+      if (appliedH !== currH) {
+        const boxEl = box.current;
+        if (boxEl) {
+          pendingAnchorRef.current = {
+            sc,
+            boxTopBefore: boxEl.getBoundingClientRect().top,
+            scTopBefore: sc.getBoundingClientRect().top,
+          };
+        }
+        renderedHeightRef.current = appliedH;
+        setRenderedHeight(appliedH);
+      }
+    };
+    sc.addEventListener("scroll", onScroll, { passive: true });
+    return () => sc.removeEventListener("scroll", onScroll);
+  }, [displayMode]);
+
   const begin = useCallback(
     (force: boolean) => {
       if (slot.current) return;
@@ -215,10 +327,20 @@ export default function HtmlCard({
       slot.current = s;
       setFailed(false);
       setContent(null);
+      settledRef.current = false;
+      pendingShrinkRef.current = null;
+      pendingAnchorRef.current = null;
+      renderedHeightRef.current = FRAME_MIN;
+      setRenderedHeight(FRAME_MIN);
       setPhase({ kind: "loading" });
     },
     [halt],
   );
+
+  const reload = useCallback(() => {
+    halt({ kind: "idle" });
+    begin(true);
+  }, [halt, begin]);
 
   useEffect(() => {
     alive.current = true;
@@ -336,7 +458,7 @@ export default function HtmlCard({
           if (s.kind === "running") setPhase({ kind: "running" });
           if (s.kind === "stopped" && s.reason !== "user") halt({ kind: "stopped", reason: s.reason });
         },
-        onHeight: (h) => alive.current && run.current?.inst.nonce === inst.nonce && setContent(h),
+        onHeight: (h) => alive.current && run.current?.inst.nonce === inst.nonce && applyContentHeight(h),
         onError: () => alive.current && setFailed(true),
       });
       run.current = { card, inst, lane };
@@ -365,7 +487,7 @@ export default function HtmlCard({
       onMessage: (text) => onBridge(inst, "reply", text),
       onOpenLink: (url) => onBridge(inst, "open", url),
       onSizeChanged: (h) => {
-        if (alive.current && run.current?.inst.nonce === inst.nonce) setContent(h);
+        if (alive.current && run.current?.inst.nonce === inst.nonce) applyContentHeight(h);
       },
       onRequestDisplayMode: (next) => {
         switchDisplayMode(next);
@@ -390,7 +512,7 @@ export default function HtmlCard({
           return;
         }
         if (m.kind === "resize" && typeof m.height === "number" && Number.isFinite(m.height) && m.height >= 0 && m.height <= CONTENT_MOST) {
-          if (alive.current && run.current?.inst.nonce === inst.nonce) setContent(Math.ceil(m.height));
+          if (alive.current && run.current?.inst.nonce === inst.nonce) applyContentHeight(Math.ceil(m.height));
           return;
         }
         if ((m.kind === "reply" || m.kind === "open") && typeof m.value === "string" && typeof m.id === "number") {
@@ -451,20 +573,22 @@ export default function HtmlCard({
     onBridge,
     halt,
     switchDisplayMode,
+    applyContentHeight,
   ]);
 
   // a frame that never says how tall its content is (no ResizeObserver) is shown at its most after a second
   useEffect(() => {
     if (phase.kind !== "running" || content !== null) return;
-    const timer = setTimeout(() => setContent((c) => c ?? most), 1000);
+    const timer = setTimeout(() => applyContentHeight(most), 1000);
     return () => clearTimeout(timer);
-  }, [phase.kind, content, most]);
+  }, [phase.kind, content, most, applyContentHeight]);
 
   const live = phase.kind === "loading" || phase.kind === "running";
   const dark = theme.dark;
-  const label = item.title ? t("ui-htmlcard.frame_titled", { title: item.title }) : t("ui-htmlcard.frame");
-  const note = phase.kind === "stopped" ? t(REASON[phase.reason]) : phase.kind === "queued" ? t("ui-htmlcard.queued") : phase.kind === "loading" ? t("ui-htmlcard.loading") : "";
-  const laneLabel = t(LANE_LABEL[lane]);
+  const displayTitle = item.title || cardTitle || "";
+  const portalTitle = displayTitle || t("ui-htmlcard.frame");
+  const label = displayTitle ? t("ui-htmlcard.frame_titled", { title: displayTitle }) : t("ui-htmlcard.frame");
+  const note = phase.kind === "stopped" ? t(REASON[phase.reason]) : phase.kind === "queued" ? t("ui-htmlcard.queued") : "";
 
   const frameViewport = useDesktopDetached && desktopSandbox ? (
     <DetachedDesktopFrame
@@ -489,8 +613,8 @@ export default function HtmlCard({
     // unseen until the frame first says how tall that is, so it never jumps.
     <div
       className={cx("relative", displayMode !== "inline" && "flex min-h-0 flex-1 flex-col p-3")}
-      style={displayMode === "inline" ? { height: content === null ? FRAME_MIN : frameHeight(content, most) } : { minHeight: 360 }}
-      data-html-frame-height={displayMode === "inline" && content !== null ? frameHeight(content, most) : undefined}
+      style={displayMode === "inline" ? { height: content === null ? FRAME_MIN : renderedHeight } : { minHeight: 360 }}
+      data-html-frame-height={displayMode === "inline" && content !== null ? renderedHeight : undefined}
     >
       <iframe
         key={`${lane}-${isPortal ? "portal" : "inline"}`}
@@ -507,56 +631,20 @@ export default function HtmlCard({
       />
     </div>
   ) : (
-    // stopped, waiting or not run: the card's words, as tall as they are, up to the same most
-    <p className="overflow-auto px-4 py-3 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-2 select-text" style={{ maxHeight: most }}>
-      {fallback}
-    </p>
-  );
-
-  const controlButtons = (
-    <>
-      {laneResolution.canOfferLane2bUpgrade && (
-        <Button
-          tone="quiet"
-          onClick={() => setUserApprovedLane2b(true)}
-          className="h-6 shrink-0 px-2 text-submeta"
-          data-html-upgrade-lane2b=""
-        >
-          <span className="truncate">{t("ui-htmlcard.run_native_sandbox")}</span>
-        </Button>
-      )}
-      {intelligentUI && displayMode === "inline" && (
-        <>
-          <Button
-            tone="quiet"
-            onClick={() => switchDisplayMode("side_panel")}
-            title={t("ui-htmlcard.mode_side_panel")}
-            className="hidden h-6 shrink-0 px-1.5 text-submeta sm:inline-flex"
-            data-html-mode="side_panel"
-          >
-            <span className="truncate">{t("ui-htmlcard.mode_side_panel")}</span>
+    // stopped, waiting or not run: the card's words, as tall as they are, up to the same most, plus recovery action
+    <div className="flex flex-col">
+      <p className="overflow-auto px-4 py-3 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-2 select-text" style={{ maxHeight: most }}>
+        {fallback}
+      </p>
+      {displayMode === "inline" && (phase.kind === "stopped" || phase.kind === "queued") && (
+        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2 text-submeta text-ink-3" role="status" data-html-recovery="">
+          <span className="min-w-0 flex-1 truncate">{note}</span>
+          <Button tone="quiet" icon={phase.kind === "queued" ? "play" : "retry"} onClick={() => begin(true)} className="shrink-0">
+            <span className="truncate">{t(phase.kind === "queued" ? "ui-htmlcard.run" : "ui-htmlcard.retry")}</span>
           </Button>
-          <Button
-            tone="quiet"
-            onClick={() => switchDisplayMode("fullscreen")}
-            title={t("ui-htmlcard.mode_fullscreen")}
-            className="h-6 shrink-0 px-1.5 text-submeta"
-            data-html-mode="fullscreen"
-          >
-            <span className="truncate">{t("ui-htmlcard.mode_fullscreen")}</span>
-          </Button>
-        </>
+        </div>
       )}
-      {live ? (
-        <Button tone="quiet" icon="stop" onClick={() => halt({ kind: "stopped", reason: "user" })} className="shrink-0">
-          <span className="truncate">{t("ui-htmlcard.stop")}</span>
-        </Button>
-      ) : phase.kind === "queued" || phase.kind === "stopped" ? (
-        <Button tone="quiet" icon={phase.kind === "queued" ? "play" : "retry"} onClick={() => begin(true)} className="shrink-0">
-          <span className="truncate">{t(phase.kind === "queued" ? "ui-htmlcard.run" : "ui-htmlcard.retry")}</span>
-        </Button>
-      ) : null}
-    </>
+    </div>
   );
 
   const confirmDialog = asking && (
@@ -608,39 +696,38 @@ export default function HtmlCard({
       ref={box}
       className={cx(
         "card-ui",
-        intelligentUI
-          ? "p-html-seamless-shell group"
-          : frameless
-            ? "relative overflow-hidden bg-transparent"
-            : "relative overflow-hidden rounded-card bg-surface shadow-card",
+        frameless
+          ? "relative overflow-hidden bg-transparent"
+          : "p-html-seamless-shell",
       )}
       data-assistant-card="html"
       data-html-state={phase.kind}
       data-html-reason={phase.kind === "stopped" ? phase.reason : undefined}
       data-html-lane={lane}
       data-html-display-mode={displayMode}
-      data-html-seamless={intelligentUI ? "1" : undefined}
       data-frameless={frameless ? "1" : undefined}
     >
-      {intelligentUI ? (
-        displayMode === "inline" ? (
-          // Phase 1 Seamless / Flat / Compact de-noised container: whisper-quiet floating pill (inline only).
-          <div
-            data-html-floating-bar=""
-            className="p-html-floating-bar pointer-events-auto transition-opacity"
+      {displayMode === "inline" && (
+        <div
+          className={cx("p-v14-head p-html-head", !displayTitle && "p-html-head-bare")}
+          data-html-card-head=""
+        >
+          {displayTitle ? (
+            <h3 className="p-v14-title truncate">{displayTitle}</h3>
+          ) : (
+            <span className="min-w-0 flex-1" aria-hidden="true" />
+          )}
+          <button
+            type="button"
+            onClick={() => switchDisplayMode("fullscreen")}
+            title={t("ui-htmlcard.mode_fullscreen")}
+            aria-label={t("ui-htmlcard.mode_fullscreen")}
+            className="p-v14-mode-btn p-html-expand-btn shrink-0"
+            data-html-mode="fullscreen"
+            data-html-card-actions=""
           >
-            <span className="truncate font-medium text-ink-2">{item.title || t("ui-htmlcard.badge_short")}</span>
-            {note && <span className="shrink-0 truncate opacity-80" role="status">· {note}</span>}
-            {controlButtons}
-          </div>
-        ) : null
-      ) : (
-        // Legacy header preserved 100% when intelligent_ui_v1 is off.
-        <div className="flex min-w-0 items-center gap-2 border-b border-line py-1 pr-1.5 pl-4 text-[11.5px] text-ink-3">
-          <Icon name="read" size={12} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-          {note && <span className="min-w-0 shrink truncate" role="status">{note}</span>}
-          {controlButtons}
+            <Icon name="expand" size={14} />
+          </button>
         </div>
       )}
 
@@ -648,28 +735,29 @@ export default function HtmlCard({
         frameViewport
       ) : (
         <>
-          <div className="flex items-center justify-between gap-2 px-1 py-2 text-tree-row text-ink-3">
-            <span className="truncate">{item.title || t("ui-htmlcard.badge_short")} · {t(displayMode === "fullscreen" ? "ui-htmlcard.mode_fullscreen" : "ui-htmlcard.mode_side_panel")}</span>
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5 text-tree-row text-ink-3">
+            <span className="truncate">{portalTitle}</span>
             <button type="button" onClick={() => switchDisplayMode("inline")} className="p-v14-mode-btn shrink-0">
               {t("ui-htmlcard.mode_inline")}
             </button>
           </div>
           <CardDisplayPortal
             mode={displayMode}
-            title={item.title || label}
-            badge={laneLabel}
+            title={portalTitle}
             onModeChange={switchDisplayMode}
-            actions={live ? (
-              <button type="button" onClick={() => halt({ kind: "stopped", reason: "user" })} className="p-v14-mode-btn shrink-0">
-                <Icon name="stop" size={11} />
-                <span>{t("ui-htmlcard.stop")}</span>
-              </button>
-            ) : phase.kind === "queued" || phase.kind === "stopped" ? (
-              <button type="button" onClick={() => begin(true)} className="p-v14-mode-btn shrink-0">
-                <Icon name="retry" size={11} />
-                <span>{t("ui-htmlcard.retry")}</span>
-              </button>
-            ) : null}
+            actions={
+              failed && live ? (
+                <button type="button" onClick={reload} className="p-v14-mode-btn shrink-0">
+                  <Icon name="retry" size={12} />
+                  <span>{t("ui-htmlcard.retry")}</span>
+                </button>
+              ) : phase.kind === "queued" || phase.kind === "stopped" ? (
+                <button type="button" onClick={() => begin(true)} className="p-v14-mode-btn shrink-0">
+                  <Icon name="retry" size={12} />
+                  <span>{t(phase.kind === "queued" ? "ui-htmlcard.run" : "ui-htmlcard.retry")}</span>
+                </button>
+              ) : null
+            }
           >
             {frameViewport}
           </CardDisplayPortal>
@@ -677,9 +765,12 @@ export default function HtmlCard({
       )}
 
       {failed && live && (
-        <p className="border-t border-line px-4 py-1.5 text-[11.5px] text-ink-3" role="status">
-          {t("ui-htmlcard.error_line")}
-        </p>
+        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-1.5 text-[11.5px] text-ink-3" role="status" data-html-recovery="">
+          <span className="min-w-0 flex-1 truncate">{t("ui-htmlcard.error_line")}</span>
+          <Button tone="quiet" icon="retry" onClick={reload} className="shrink-0">
+            <span className="truncate">{t("ui-htmlcard.retry")}</span>
+          </Button>
+        </div>
       )}
       {confirmDialog}
     </div>

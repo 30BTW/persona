@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
+import { t } from "../i18n";
 import { AssistantCard, CardConversation, CardItem, LiveCard, VIEWS_FEATURE } from "./AssistantCard";
 import { applyBlock, applyView, conversationCards, getDraft, resetCards } from "../lib/assistant-views";
 import { getState } from "../lib/store";
@@ -51,7 +52,7 @@ function type(input: HTMLInputElement, value: string) {
 
 beforeEach(() => {
   resetCards("hub-a");
-  Object.assign(getState(), { features: [VIEWS_FEATURE] });
+  Object.assign(getState(), { features: [VIEWS_FEATURE], assistant: undefined });
   replies = [];
   calls = [];
   vi.stubGlobal("localStorage", { getItem: () => "t", setItem: () => {}, removeItem: () => {} });
@@ -201,5 +202,32 @@ describe("html 卡片", () => {
     expect(host.querySelector("iframe, script, object, embed")).toBeNull();
     expect(host.innerHTML).not.toContain("persona.reply");
     expect(calls).toHaveLength(0);
+  });
+
+  it("expands a compact html card without violating React Rules of Hooks", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    });
+    const html = example("html");
+    Object.assign(getState(), {
+      features: [VIEWS_FEATURE, "assistant_html_bridge"],
+      assistant: { visual_answers_density: "compact" },
+    });
+    applyBlock("c1", "item-9/0");
+    inline(html);
+    await flush();
+
+    expect(host.querySelector('[data-assistant-card="compact"]')).not.toBeNull();
+    const expandBtn = button(t("ui-htmlcard.compact_expand"), host);
+    expect(expandBtn).toBeTruthy();
+
+    await click(expandBtn);
+
+    expect(host.querySelector('[data-assistant-card="compact"]')).toBeNull();
+    expect(host.querySelector('[data-assistant-card="persona-view"]')).not.toBeNull();
+    expect(button(t("ui-htmlcard.compact_collapse"), host)).toBeTruthy();
   });
 });
