@@ -421,3 +421,18 @@ Apple builds, where a cold build costs the most:
 
 - Routed questions without offered options need one text answer in both structured normalization and final validation
   (#21202). Preserve punctuation and line breaks; do not apply comma-separated option parsing to free text.
+
+## A shot script's mock from another worktree, and a fetch that stops a chain (2026-12-08, #24893)
+
+Two quiet ways a lane tested something other than what it changed:
+
+- **The mock ran from the other worktree.** A screenshot script built the app from worktree A and started the mock hub
+  from worktree B (`cd "$CAL"` near its top), while the mock change was only in A. Three rounds of shots showed the old
+  behaviour. Start the mock from the worktree that holds the change, and read the mock's request log for the route the
+  shot depends on before looking at the pictures.
+- **A failed fetch stopped an `&&` chain before its checkout.** `git fetch -q origin && git checkout -b new origin/main
+  && <edit files>` lost a ref race with another worktree's fetch (`cannot lock ref 'refs/remotes/origin/main'`), so the
+  checkout never ran and the edits landed on the branch already checked out. Retry the fetch on its own
+  (`for i in 1 2 3; do git fetch -q origin && break; sleep 3; done`), and check `git branch --show-current` before
+  editing. Edits that landed on the wrong branch move cleanly as a patch (`git diff > p; git checkout -- files;
+  git checkout -b …; git apply -3 p`).

@@ -2040,3 +2040,12 @@ node's, so an e2e check on a refusal matches the action's prefix ("Couldn't rena
 target checked right after its popover opens is measured by layout (`offsetHeight`), as a fading-in block is (#23000): its
 box on screen (`getBoundingClientRect`) still has the `pop-in` animation's 0.96 scale, which Playwright's
 `reducedMotion: "reduce"` does not stop for an inline animation, so a 44 px row read 42.24 px.
+
+## The build's typecheck reads the tests; `tsc -p .` does not (2026-12-08, #26233)
+
+`npm run build` starts with `node scripts/typecheck.mjs`, which also checks the `tsconfig.tests-*.json` projects. A bare
+`npx tsc --noEmit -p .` checks no test file. #25950 passed the bare run and broke `main`'s build with two TS2345s in a
+test: the fixture gave a due bucket's `todo_ids` as plain strings, and `TodoBoardDueGroup.todo_ids` is `TodoID[]`, a
+branded type (`lib/ids-wire.ts`). After editing any `*.test.ts(x)`, run `npm run typecheck`; build wire ids in fixtures
+with their constructors (`todoID("a")`) and type the fixture as the wire type, so the compiler checks it where it is
+written.

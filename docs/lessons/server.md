@@ -3614,3 +3614,27 @@ Scheduled cleanup and cross-machine dispatch both need a fresh identity and occu
 complete checkout. A cleanup retry can use the same operation after the Node records `Removed` for one member and
 a later removal fails. Check the remaining worktrees and send the original operation back to the Node. A test that
 calls Node cleanup directly misses the Manager gate that can prevent the retry from reaching the Node.
+
+## Searching a paged list, across managers that may not all search (2026-12-08, #25673)
+
+A client that filters the rows it has loaded misses everything on later pages: the Tasks list comes 50 a page, and a
+search over the loaded rows found almost nothing in Closed. The search went to the server (`GET /api/v1/tasks?q=`), and
+three choices kept it honest during rolling upgrades:
+
+- **A cursor names its search.** The page cursor carries a short digest of `q`, and a cursor read with other words is
+  `400 invalid_task_cursor`, so the pages of two searches never mix.
+- **A merged read refuses what it cannot answer whole.** An older manager ignores `q` and answers its whole list; merged
+  with a newer manager's filtered page, the client would show a page half searched. The hub checks every manager it would
+  ask and answers `409 task_search_unavailable` before asking any, and the clients fall back to searching the loaded rows
+  and say so. A roster read moments earlier does not rule this out: a manager can connect in between.
+- **Clients decide from the roster entries, not the hello.** An older hub forwards the default manager's hello features,
+  so its hello can name a capability its merge does not handle; its roster has no such field, so a client reading the
+  roster entries of the managers it reads stays on the safe side.
+
+## One rule on both sides of the module boundary: one fixture both tests read (2026-12-08, #25695)
+
+Personal To-dos needed the To-dos board's due buckets (overdue, due today, later) for its own list, but a module reaches
+the core only through `modapi` and cannot import `assistant/todo/duegroups`. The rule was written a second time in the
+module, and the board's table tests moved into `spec/fixtures/due-groups/cases.json`, which both packages' tests read
+(two time zones, the steps across a boundary, the machine's own zone, the empty answer's exact JSON). A change to either
+copy that the other does not make fails a test, which a note saying "keep these in step" would not do.
