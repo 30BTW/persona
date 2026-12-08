@@ -1361,4 +1361,60 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 			t.Fatalf("thread/unarchive called %d times on non-archived error", got)
 		}
 	})
+
+	t.Run("unarchives mapped c0de session using raw Codex threadId", func(t *testing.T) {
+		customHome := sessionScopePath(t.TempDir())
+		n := codexTestNode(t)
+		cwd := t.TempDir()
+		p, c, f := newFakeCodex(t, n, cwd)
+		publicID := codexSourceID(customHome, testThread, n.codexHome())
+		if !strings.HasPrefix(publicID, "c0de-") || publicID == testThread {
+			t.Fatalf("publicID = %q, want mapped c0de-... ID distinct from %q", publicID, testThread)
+		}
+		c.resumeSource = codexSource{home: customHome, thread: testThread}
+		resumes := 0
+		f.mu.Lock()
+		f.results["initialize"] = map[string]string{"codexHome": customHome}
+		f.onCall = func(method string, params json.RawMessage) (any, *codexError, bool) {
+			switch method {
+			case "thread/resume":
+				var rp struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(params, &rp)
+				if rp.ThreadID != testThread {
+					return nil, &codexError{Code: -32602, Message: "wrong resume threadId: " + rp.ThreadID}, true
+				}
+				resumes++
+				if resumes == 1 {
+					return nil, &codexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
+				}
+				return map[string]any{"thread": map[string]any{"id": testThread}}, nil, true
+			case "thread/unarchive":
+				var up struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(params, &up)
+				if up.ThreadID != testThread {
+					return nil, &codexError{Code: -32602, Message: "wrong unarchive threadId: " + up.ThreadID}, true
+				}
+				return map[string]any{}, nil, true
+			}
+			return nil, nil, false
+		}
+		f.mu.Unlock()
+
+		if err := c.start(t.Context(), publicID, cwd, true); err != nil {
+			t.Fatalf("resume mapped c0de session after unarchive failed: %v", err)
+		}
+		if got := len(f.sent("thread/unarchive")); got != 1 {
+			t.Fatalf("thread/unarchive calls = %d, want 1", got)
+		}
+		if got := len(f.sent("thread/resume")); got != 2 {
+			t.Fatalf("thread/resume calls = %d, want 2", got)
+		}
+		if p.id != publicID {
+			t.Fatalf("p.id = %q, want public mapped ID %q", p.id, publicID)
+		}
+	})
 }
