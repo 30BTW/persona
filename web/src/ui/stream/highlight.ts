@@ -9,17 +9,48 @@
 // common grammars, no guessing of unnamed languages, the `hljs` class first and `hljs-` token classes.
 import { createContext, createElement, useContext, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { ElementContent, Root } from "hast";
+import type { Element as HastElement, ElementContent, Root, RootContent } from "hast";
+import type { VFile } from "vfile";
 import { commonLowlight } from "../../lib/lowlight";
 import { lazyPlugin } from "./lazy-plugin";
 
-type Plugin = () => (tree: Root) => void;
+type Plugin = () => (tree: Root, file: VFile) => void;
+
+/** Match Apple's MarkdownCodeMemo limit in UTF-8 bytes. Each UTF-16 unit occupies at most three bytes. */
+const HIGHLIGHT_BYTE_LIMIT = 60_000;
+export function canHighlightCode(text: string): boolean {
+  return text.length < HIGHLIGHT_BYTE_LIMIT / 3 ||
+    (text.length < HIGHLIGHT_BYTE_LIMIT && new TextEncoder().encode(text).length < HIGHLIGHT_BYTE_LIMIT);
+}
 
 /** Rollback switch: off highlights through rehype-highlight in every reply's Markdown again, as before #2465. */
 export const codeHighlight = { inBlock: true };
 
 /** rehype-highlight, for the switch's off position. */
-const plugin = lazyPlugin<Plugin>(() => import("rehype-highlight").then((m) => m.default as unknown as Plugin));
+const plugin = lazyPlugin<Plugin>(() => import("rehype-highlight").then(({ default: rehypeHighlight }) => () => {
+  const highlight = rehypeHighlight();
+  return (tree, file) => {
+    const skipped = new Map<HastElement, HastElement["properties"]["className"]>();
+    const visit = (node: Root | RootContent) => {
+      if (node.type === "element" && node.tagName === "pre") {
+        for (const code of node.children) {
+          if (code.type !== "element" || code.tagName !== "code") continue;
+          const text = code.children.map((child) => child.type === "text" ? child.value : "").join("");
+          if (canHighlightCode(text)) continue;
+          const classes = code.properties.className;
+          skipped.set(code, classes);
+          code.properties.className = ["no-highlight"];
+        }
+      }
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(tree);
+    highlight(tree, file);
+    for (const [code, classes] of skipped) {
+      code.properties.className = classes;
+    }
+  };
+}));
 
 type Lowlight = { highlight: (lang: string, text: string) => Root };
 
@@ -69,7 +100,7 @@ function toReact(nodes: ElementContent[]): ReactNode[] {
 
 /** What rehype-highlight 7 makes of a <code className={className}> holding `text` inside a <pre>. Null: left as it is. */
 export function highlightCode(lowlight: Lowlight, className: string | undefined, text: string): Highlighted | null {
-  if (!className) return null;
+  if (!className || !canHighlightCode(text)) return null;
   const classes = className.split(" ");
   const lang = languageOf(classes);
   if (!lang) return null;
@@ -257,7 +288,7 @@ function watch(el: HTMLElement, onShow: () => void): () => void {
  * grammars are in and the block (`pre`) is near the viewport; null until then, and for a block not to highlight.
  */
 export function useBlockHighlight(pre: RefObject<HTMLElement | null>, className: string | undefined, text: string): Highlighted | null {
-  const wanted = useContext(HighlightWanted) && wantsLanguage(className);
+  const wanted = useContext(HighlightWanted) && wantsLanguage(className) && canHighlightCode(text);
   // without an observer (tests, rendering to a string) a block mounted with the grammars in is colored at once
   const [shown, setShown] = useState(() => noObserver() && !!grammars.loaded());
   useLayoutEffect(() => {

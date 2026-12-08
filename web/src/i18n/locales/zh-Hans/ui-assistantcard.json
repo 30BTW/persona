@@ -18,6 +18,7 @@
   "retry": "重试",
   "waiting": "待回复完成并经 hub 确认后即可回复",
   "unsupported": "当前 hub 暂不支持在卡片上直接回复",
+  "unavailable": "无法显示此卡片。",
   "check_number": "请检查输入的数字",
   "cannot_open": "网页端无法打开此目标",
   "from_card": "来自卡片",

@@ -20,12 +20,13 @@ import { ExternalImage } from "./ExternalImage";
 import { outwardPlace } from "./outward-place";
 import { ReplyPicturesContext } from "./reply-pictures-context";
 import { LocalImageRun, ReplyImagesRun, useReplyImages } from "./reply-images-lazy";
-import { AssistantCard, CARD_LANGUAGES } from "./AssistantCard";
+import { AssistantCard, CARD_LANGUAGES, CardItem } from "./AssistantCard";
+import { assistantBlocks, cardTooLarge, type AssistantBlock } from "../lib/assistant-blocks";
 import { MachinePathLink, openPathRef, pathHref, prefixGlyph, rehypePathLinks, textPaths, writtenText } from "./PathLinks";
 import { usePathLinks } from "../lib/path-presence";
 import { StreamChunk } from "./stream/Chunk";
-import { splitChunks } from "./stream/chunks";
-import { codeHighlight, hasLanguageFence, HighlightWanted, useAskHighlight, useBlockHighlight, useHighlight } from "./stream/highlight";
+import { longMarkdownBlocks, splitChunks, type LongMarkdownBlock } from "./stream/chunks";
+import { canHighlightCode, codeHighlight, hasLanguageFence, HighlightWanted, useAskHighlight, useBlockHighlight, useHighlight } from "./stream/highlight";
 import { useMath } from "./stream/math";
 import { useReplyMotion } from "./stream/motion";
 import { repairStreamingMarkdown } from "./stream/repair";
@@ -586,7 +587,7 @@ function renderPre(children: React.ReactNode) {
   const code = () => textOf(children).replace(/\n$/, "");
   if (hasClass(codeClass(children), "math-display")) return <div className="whitespace-pre-wrap" data-math-pending="display">{`$$\n${code()}\n$$`}</div>;
   const lang = codeLanguage(children);
-  if (lang === "mermaid") return <MermaidPre>{children}</MermaidPre>;
+  if (lang === "mermaid" && canHighlightCode(textOf(children))) return <MermaidPre>{children}</MermaidPre>;
   // the assistant's cards (#1850): drawn with the extensions' components; a block that does not read stays code
   if (CARD_LANGUAGES.includes(lang)) return <AssistantCard lang={lang} code={textOf(children)} fallback={<CodeBlock lang={lang}>{children}</CodeBlock>} />;
   return <CodeBlock lang={lang}>{children}</CodeBlock>;
@@ -657,7 +658,13 @@ const SHARE_PREVIEW_COMPONENTS: Components = {
     );
   },
   img: ({ alt }) => (alt ? <span>{`[${alt}]`}</span> : null),
-  pre: ({ children }) => <CodeBlock lang={codeLanguage(children)}>{children}</CodeBlock>,
+  pre: ({ children }) => {
+    const lang = codeLanguage(children);
+    const fallback = <CodeBlock lang={lang}>{children}</CodeBlock>;
+    if (!CARD_LANGUAGES.includes(lang)) return fallback;
+    const code = textOf(children);
+    return cardTooLarge(code) ? <AssistantCard lang={lang} code={code} fallback={fallback} preview /> : fallback;
+  },
   code: ({ className, children, node: _node, ...rest }: React.ComponentProps<"code"> & { node?: unknown }) => (
     <code className={className} {...rest}>
       {children}
@@ -946,12 +953,105 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const over = override?.source === props.text ? override : null;
   const text = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
   if (text.length > MAX_RICH_TEXT_CHARS) {
-    return <MarkdownText text={text} small={props.small} compact={props.compact} />;
+    return <LongMarkdown {...props} text={text} over={over} />;
   }
   return <RichMarkdown {...props} text={text} over={over} />;
 });
 
-function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFade, lineBreaks, askImages, readOnly, replyItem, outward, sharePreview, over }: MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> }) {
+type RenderProps = MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> };
+type LongPart =
+  | { start: number; card: AssistantBlock }
+  | { start: number; code: { lang: string; content: string } }
+  | { start: number; text: string };
+
+function groupProse(prose: string, offset: number, blocks: LongMarkdownBlock[], maxGroupChars: number): LongPart[] {
+  const parts: LongPart[] = [];
+  let start = 0;
+  let previous = 0;
+  const flush = (next: number) => {
+    if (next > start) parts.push({ start: offset + start, text: prose.slice(start, next) });
+    start = next;
+  };
+  for (const block of blocks) {
+    if (block.end - start > maxGroupChars) flush(previous);
+    if (block.code) {
+      parts.push({ start: offset + block.start, code: block.code });
+      start = block.end;
+    } else if (block.end - block.start > maxGroupChars) {
+      flush(block.end);
+    }
+    previous = block.end;
+  }
+  flush(prose.length);
+  return parts;
+}
+
+function longParts(text: string): { parts: LongPart[]; definitions: string } {
+  const parts: LongPart[] = [];
+  const definitions: string[] = [];
+  // The Hub's fence scanner owns card ranges and ordinals, even for invalid or unfinished cards.
+  const cards = assistantBlocks(text);
+  const addProse = (offset: number, end: number) => {
+    const prose = text.slice(offset, end).replace(/\r\n?/g, "\n");
+    if (!prose.trim()) return;
+    if (prose.length <= MAX_RICH_TEXT_CHARS && !/^ {0,3}\[/m.test(prose)) {
+      parts.push({ start: offset, text: prose });
+      return;
+    }
+    const scanned = longMarkdownBlocks(prose, MAX_RICH_TEXT_CHARS);
+    for (const definition of scanned.definitions) definitions.push(definition);
+    for (const part of groupProse(prose, offset, scanned.blocks, MAX_RICH_TEXT_CHARS)) parts.push(part);
+  };
+  let start = 0;
+  for (const card of cards) {
+    addProse(start, card.start);
+    parts.push({ start: card.start, card });
+    start = card.end;
+  }
+  addProse(start, text.length);
+  const prefix = definitions.length ? definitions.join("\n") + "\n\n" : "";
+  const maxWithDefinitions = MAX_RICH_TEXT_CHARS - prefix.length;
+  if (maxWithDefinitions <= 0 || !prefix) return { parts, definitions: prefix };
+  return {
+    // Keep space for the shared definitions when several otherwise small blocks fill a group. An indivisible
+    // block that fits alone still gets rich rendering even if there is no room for the shared definitions.
+    parts: parts.flatMap((part) => {
+      if (!("text" in part) || part.text.length <= maxWithDefinitions ||
+          part.text.length > MAX_RICH_TEXT_CHARS || !part.text.includes("[")) return [part];
+      const { blocks } = longMarkdownBlocks(part.text, MAX_RICH_TEXT_CHARS);
+      return groupProse(part.text, part.start, blocks, maxWithDefinitions);
+    }),
+    definitions: prefix,
+  };
+}
+
+function LongMarkdown({ text, ...props }: RenderProps) {
+  const { parts, definitions } = useMemo(() => longParts(text), [text]);
+  const item = useContext(CardItem);
+  return (
+    <ReplyStreaming.Provider value={Boolean(props.streaming)}>
+      {parts.map((part) => {
+        if ("text" in part) {
+          if (part.text.length > MAX_RICH_TEXT_CHARS) {
+            return <MarkdownText key={part.start} text={part.text} small={props.small} compact={props.compact} />;
+          }
+          // Keep the first definition in source order when more than one span defines the same label.
+          const prefix = part.text.includes("[") && definitions.length + part.text.length <= MAX_RICH_TEXT_CHARS ? definitions : "";
+          return <RichMarkdown key={part.start} {...props} text={prefix + part.text} />;
+        }
+        const proseClass = `prose-j ${props.small ? "prose-sm" : ""} ${props.compact ? "prose-compact" : ""}`;
+        if ("card" in part) {
+          const { card } = part;
+          const code = <div className={proseClass}><CodeBlock lang={card.language}><code>{card.raw}</code></CodeBlock></div>;
+          return <AssistantCard key={part.start} lang={card.language} code={card.raw} block={!item || item.text === text ? card : undefined} fallback={code} preview={props.sharePreview} />;
+        }
+        return <div key={part.start} className={proseClass}><CodeBlock lang={part.code.lang}><code>{part.code.content}</code></CodeBlock></div>;
+      })}
+    </ReplyStreaming.Provider>
+  );
+}
+
+function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFade, lineBreaks, askImages, readOnly, replyItem, outward, sharePreview, over }: RenderProps) {
   const inheritedReadOnly = useReadOnlyFile();
   const ro = Boolean(readOnly || inheritedReadOnly);
   const components = useMemo<Components>(() => {

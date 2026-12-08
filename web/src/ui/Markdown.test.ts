@@ -7,10 +7,17 @@ const api = vi.hoisted(() => vi.fn(async (_url: string) => ({ stats: [] as { pat
 vi.mock("../lib/api", async (orig) => ({ ...(await orig<typeof import("../lib/api")>()), api: (url: string) => api(url) }));
 // How many blocks react-markdown parsed: its Markdown() runs once per parse, called by markdown-cache.ts or drawn as
 // <ReactMarkdown>.
-const parses = vi.hoisted(() => ({ n: 0 }));
+const parses = vi.hoisted(() => ({ n: 0, sizes: [] as number[] }));
 vi.mock("react-markdown", async (orig) => {
   const real = await orig<typeof import("react-markdown")>();
-  return { ...real, default: (options: Parameters<typeof real.default>[0]) => (parses.n++, real.default(options)) };
+  return {
+    ...real,
+    default: (options: Parameters<typeof real.default>[0]) => {
+      parses.n++;
+      parses.sizes.push(options.children?.length ?? 0);
+      return real.default(options);
+    },
+  };
 });
 
 describe("normalizeMath", () => {
@@ -424,6 +431,85 @@ describe("Markdown cache (#2465)", () => {
     const html = renderToStaticMarkup(createElement(Markdown, { text, streaming }));
     expect(parses.n - before).toBe(0);
     expect(html.includes(text)).toBe(true);
+  });
+
+  it("keeps rich blocks immediately before and after an oversized paragraph and fence", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const paragraph = "**plain** " + "x".repeat(250_000);
+    const source = "const payload = " + "1".repeat(250_000);
+    const text = "### Before\n" + paragraph + "\n### Between\n~~~js\n" + source + "\n~~~\n### After\n\n- **Still rich**\n\n" + paragraph + "\n\n> Kept quote\n\n2. Kept list";
+    const before = parses.n;
+    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    expect(html).toContain("<h3>Before</h3>");
+    expect(html.includes(paragraph)).toBe(true);
+    expect(html).toContain("<h3>Between</h3>");
+    expect(html).toContain("data-code-copy");
+    expect(html).toContain("data-code-wrap");
+    expect(html.includes("<pre><code>" + source + "\n</code></pre>")).toBe(true);
+    expect(html).toContain("<h3>After</h3>");
+    expect(html).toContain("<li><strong>Still rich</strong></li>");
+    expect(html).toContain("Kept quote");
+    expect(html).toContain('<ol start="2">');
+    expect(html).toContain("<li>Kept list</li>");
+    expect(parses.n - before).toBe(4);
+  });
+
+  it("keeps a normal quote separate from an oversized quote above it", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const text = "> " + "x".repeat(250_000) + "\n\n> **Kept quote**";
+    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    expect(html.includes("<blockquote")).toBe(true);
+    expect(html.includes("<strong>Kept quote</strong>")).toBe(true);
+  });
+
+  it("keeps an indented top-level list that interrupts an oversized paragraph", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const text = "x".repeat(250_001) + "\n  - **Kept list**";
+    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    expect(html.includes("<li><strong>Kept list</strong></li>")).toBe(true);
+  });
+
+  it("carries the original link definitions across both prose cuts and card fences", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const text = [
+      "[first][ref], [second][other], and [third][multiline]",
+      "x".repeat(250_001),
+      "~~~persona-view\n" + "{broken".repeat(10_000) + "\n~~~",
+      "### References\n[ref]: https://example.com/first\n[other]: https://example.com/second\n[multiline]:\n  https://example.com/third",
+      "[ref]: https://example.com/ignored\n\n[still first][ref]",
+    ].join("\n\n");
+    const html = renderToStaticMarkup(createElement(Markdown, { text, sharePreview: false }));
+    const links = html.match(/<a [^>]+>[^<]+<\/a>/g) ?? [];
+    expect(links).toEqual([
+      expect.stringMatching(/href="https:\/\/example\.com\/first"[^>]*>first</),
+      expect.stringMatching(/href="https:\/\/example\.com\/second"[^>]*>second</),
+      expect.stringMatching(/href="https:\/\/example\.com\/third"[^>]*>third</),
+      expect.stringMatching(/href="https:\/\/example\.com\/first"[^>]*>still first</),
+    ]);
+    expect(html).not.toContain("https://example.com/ignored");
+  });
+
+  it("reserves parser space for cross-block link definitions near the prose budget", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const before = "[Read the guide][guide]\n\n" + "x".repeat(125_000) + "\n\n";
+    const text = before + "y".repeat(249_990 - before.length) +
+      "\n\n~~~persona-view\n{}\n~~~\n\n[guide]: https://example.com/guide";
+    const parsed = parses.sizes.length;
+    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    expect(html.match(/<a [^>]+>Read the guide<\/a>/g)).toEqual([
+      expect.stringContaining('href="https://example.com/guide"'),
+    ]);
+    expect(parses.sizes.slice(parsed).every((size) => size <= 250_000)).toBe(true);
   });
 
   const CORPUS = [

@@ -6,7 +6,7 @@
 // ExtensionChart stay registered for the idle preload (#3614) and Rollup keeps ExtensionChart out of the admin chunk
 // with zero impact on IDLE_TIER_BUDGET.
 import { createContext, Suspense } from "react";
-import { assistantCardSummary, openTarget, type OpenTarget } from "../lib/assistant-blocks";
+import { assistantCardSummary, cardTooLarge, openTarget, type AssistantBlock, type OpenTarget } from "../lib/assistant-blocks";
 import type { AssistantView } from "../lib/extension-wire";
 import { openTask } from "../lib/handoff";
 import { lazyPage } from "../lib/lazy-page";
@@ -37,11 +37,19 @@ const AssistantCardBody = lazyPage(() => import("./AssistantCardBody").then((m) 
 const LiveCardBody = lazyPage(() => import("./AssistantCardBody").then((m) => m.LiveCardBody));
 
 function CardSummary({ lang, code }: { lang: string; code: string }) {
-  const text = assistantCardSummary(lang, code);
-  return text ? <p className="whitespace-pre-wrap">{text}</p> : null;
+  return <p className="whitespace-pre-wrap">{assistantCardSummary(lang, code) || t("ui-assistantcard.unavailable")}</p>;
 }
 
-export function AssistantCard(props: { lang: string; code: string; fallback: React.ReactNode }) {
+export type AssistantCardProps = {
+  lang: string;
+  code: string;
+  fallback: React.ReactNode;
+  block?: AssistantBlock;
+  preview?: boolean;
+};
+
+export function AssistantCard(props: AssistantCardProps) {
+  if (props.preview && !cardTooLarge(props.code)) return props.fallback;
   return (
     <Suspense fallback={<CardSummary lang={props.lang} code={props.code} />}>
       <AssistantCardBody {...props} />

@@ -17,12 +17,15 @@ it("keeps streaming text readable through a failed load and upgrades the same an
   const root = createRoot(host);
   const text = '# Heading\n\n- First\n- Second\n\n[Link](https://example.com)\n\n```text\ncode\n```';
   const card = '\n\n```PERSONA-VIEW\n{"fallback":"Card summary","sections":[]}\n```';
+  const broken = '\n\n```persona-view\n{"invalid":\n```';
+  const source = text + card + broken;
+  const expected = text + "\n\nCard summary\n\n无法显示此卡片。";
   const plain = () => host.querySelector(".whitespace-pre-wrap");
   try {
-    await act(async () => root.render(<Answer streaming={text + card} />));
+    await act(async () => root.render(<Answer streaming={source} />));
     await vi.waitFor(() => expect(importer).toHaveBeenCalledOnce());
     const answer = host.querySelector('[data-answer="streaming"]');
-    expect(plain()?.textContent).toBe(text + "\n\nCard summary");
+    expect(plain()?.textContent).toBe(expected);
     expect(plain()?.classList.contains("select-text")).toBe(true);
     expect(answer?.querySelector("h1")).toBeNull();
 
@@ -31,7 +34,7 @@ it("keeps streaming text readable through a failed load and upgrades the same an
       refuse(new Error("Renderer unavailable"));
       await expect(pending).rejects.toMatchObject({ cause: expect.objectContaining({ message: "Renderer unavailable" }) });
     });
-    expect(plain()?.textContent).toBe(text + "\n\nCard summary");
+    expect(plain()?.textContent).toBe(expected);
 
     let release!: () => void;
     const arrived = new Promise<void>((resolve) => { release = resolve; });
@@ -40,7 +43,7 @@ it("keeps streaming text readable through a failed load and upgrades the same an
       return original();
     });
     vi.doMock("../../ui/Markdown", retry);
-    await act(async () => root.render(<Answer streaming={text + card + "\nMore text"} />));
+    await act(async () => root.render(<Answer streaming={source + "\nMore text"} />));
     await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
     const selected = document.getSelection()!;
     selected.selectAllChildren(plain()!);

@@ -57,12 +57,14 @@ export function assistantBlocks(text: string): AssistantBlock[] {
   let index = 0;
   let language = "";
   let position = 0;
+  const lineEnding = /[\r\n]/g;
   const card = (l: string) => l === "persona-view" || l === "persona-card";
   while (position < text.length) {
     let end = text.length;
-    const m = /[\r\n]/.exec(text.slice(position));
+    lineEnding.lastIndex = position;
+    const m = lineEnding.exec(text);
     if (m) {
-      end = position + m.index + 1;
+      end = m.index + 1;
       if (text[end - 1] === "\r" && end < text.length && text[end] === "\n") end++;
     }
     const line = text.slice(position, end);
@@ -99,7 +101,8 @@ export function sameJSON(a: string, b: string): boolean {
  * one is (a block nested in a list, two identical cards): it is drawn, but no answer is kept for it.
  */
 export function blockOf(text: string, code: string): AssistantBlock | undefined {
-  const found = assistantBlocks(text).filter((b) => b.language === "persona-view" && sameJSON(b.raw, code));
+  if (cardTooLarge(code)) return undefined;
+  const found = assistantBlocks(text).filter((b) => b.language === "persona-view" && !cardTooLarge(b.raw) && sameJSON(b.raw, code));
   return found.length === 1 ? found[0] : undefined;
 }
 
@@ -109,25 +112,62 @@ export function cardFallback(raw: unknown): string {
   return raw.fallback.trim().slice(0, TEXT_MOST);
 }
 
+/** The wire limit is in bytes. Only encode text whose UTF-16 length leaves the answer uncertain. */
+export function cardTooLarge(code: string): boolean {
+  return code.length > CARD_MOST || (code.length * 3 > CARD_MOST && new TextEncoder().encode(code).length > CARD_MOST);
+}
+
+/** Recover a complete top-level fallback before a malformed or oversized payload, as the hub does for summaries. */
+function recoverCardFallback(code: string): string {
+  // Allow a fully escaped 2,000-character string plus leading fields. Never examine the full payload here.
+  const prefix = code.slice(0, 16_384);
+  const token = /[ \t\r\n]*("(?:[^"\\]|\\[\s\S])*"|[{}[\]:,]|[^"{}[\]:,\s]+)/y;
+  const next = () => token.exec(prefix)?.[1];
+  if (next() !== "{") return "";
+  try {
+    for (let key = next(); key?.startsWith('"') && next() === ":"; key = next()) {
+      const start = token.lastIndex;
+      // Find the end of this value without looking for keys inside a string or nested object.
+      let depth = 0;
+      for (let value = next(); value; value = next()) {
+        if (value === "{" || value === "[") depth++;
+        if (value === "}" || value === "]") depth--;
+        if (depth <= 0) break;
+      }
+      const value: unknown = JSON.parse(prefix.slice(start, token.lastIndex));
+      if (JSON.parse(key) === "fallback" && typeof value === "string") {
+        const fallback = value.trim().slice(0, TEXT_MOST);
+        if (fallback) return fallback;
+      }
+      if (next() !== ",") break;
+    }
+  } catch {
+    // The prefix ended mid-value or the JSON broke before a fallback could be read.
+  }
+  return "";
+}
+
 /** A card's readable text while it cannot be drawn, including the title of a legacy card. */
 export function assistantCardSummary(language: string, code: string): string {
+  if (cardTooLarge(code)) return recoverCardFallback(code);
   try {
     const raw: unknown = JSON.parse(code);
-    const title = language === "persona-card" && isObject(raw) && typeof raw.title === "string" ? raw.title.trim() : "";
+    const title = language === "persona-card" && isObject(raw) && typeof raw.title === "string" ? raw.title.trim().slice(0, TEXT_MOST) : "";
     return title || cardFallback(raw);
   } catch {
-    return "";
+    return recoverCardFallback(code);
   }
 }
 
 /** Replace card fences with their readable text. Keep the surrounding lines intact. */
-export function assistantCardText(markdown: string): string {
+export function assistantCardText(markdown: string, unavailable = ""): string {
   if (!/persona-(?:view|card)/i.test(markdown)) return markdown;
   let out = "";
   let at = 0;
   for (const block of assistantBlocks(markdown)) {
-    const lineEnd = /(?:\r\n|\r|\n)$/.exec(markdown.slice(block.start, block.end))?.[0] ?? "";
-    out += markdown.slice(at, block.start) + assistantCardSummary(block.language, block.raw) + lineEnd;
+    const lineEnd = /(?:\r\n|\r|\n)$/.exec(markdown.slice(block.end - 2, block.end))?.[0] ?? "";
+    const summary = assistantCardSummary(block.language, block.raw) || (block.complete ? unavailable : "");
+    out += markdown.slice(at, block.start) + summary + lineEnd;
     at = block.end;
   }
   return out + markdown.slice(at);
@@ -135,12 +175,12 @@ export function assistantCardText(markdown: string): string {
 
 /** The JSON a card is, read and held to the hub's rules, or why it is not one (it then shows its fallback). */
 export function checkCard(code: string): { raw: Record<string, unknown> } | { problem: string; fallback: string } {
-  if (new TextEncoder().encode(code).length > CARD_MOST) return { problem: "too_large", fallback: "" };
+  if (cardTooLarge(code)) return { problem: "too_large", fallback: recoverCardFallback(code) };
   let raw: unknown;
   try {
     raw = JSON.parse(code);
   } catch {
-    return { problem: "json", fallback: "" };
+    return { problem: "json", fallback: recoverCardFallback(code) };
   }
   const fallback = cardFallback(raw);
   if (!isObject(raw)) return { problem: "object", fallback };

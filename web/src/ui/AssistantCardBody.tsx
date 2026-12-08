@@ -4,7 +4,7 @@
 // the cold first screen reduces first-screen bytes without adding anything to IDLE_TIER_BUDGET.
 import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import { assistantView, cardText } from "../lib/assistant-view";
-import { blockKey, blockOf, cardKnown, checkCard } from "../lib/assistant-blocks";
+import { assistantCardSummary, blockKey, blockOf, cardKnown, cardTooLarge, checkCard } from "../lib/assistant-blocks";
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
 import { conversationCards, draftKey, submitAction, updateDraft, useCards, type CardDraft } from "../lib/assistant-views";
 import type { AssistantView, ViewAction } from "../lib/extension-wire";
@@ -23,7 +23,7 @@ import {
 import { INERT, ViewSections } from "../views/extensions/view-sections-lazy";
 import { PinnedCardLook } from "../views/extensions/pinned-look";
 import { t } from "../i18n";
-import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE } from "./AssistantCard";
+import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE, type AssistantCardProps } from "./AssistantCard";
 import { CardDisplayModal, effectiveCardDisplayMode, type CardDisplayMode } from "./CardDisplayModal";
 import { Button, cx, Dialog, toast } from "./atoms";
 import { Icon } from "./icons";
@@ -63,17 +63,21 @@ function isUnifiedV14Card(raw: Record<string, unknown>): boolean {
   );
 }
 
-export function AssistantCardBody({ lang, code, fallback }: { lang: string; code: string; fallback: React.ReactNode }) {
+export function AssistantCardBody({ lang, code, fallback, block: knownBlock }: AssistantCardProps) {
   const conversation = useContext(CardConversation);
   const item = useContext(CardItem);
-  const block = lang === "persona-card" || !item ? undefined : blockOf(item.text, code);
+  const tooLarge = cardTooLarge(code);
+  const block = knownBlock ?? (lang === "persona-view" && item && !tooLarge ? blockOf(item.text, code) : undefined);
   const htmlRuns = useHtmlRuns(!!conversation && !!block && !!item);
+  if (tooLarge || block?.complete === false) {
+    return <FallbackCard text={assistantCardSummary(lang, code) || t("ui-assistantcard.unavailable")} />;
+  }
   if (lang === "persona-card") return <LegacyCard lang={lang} code={code} fallback={fallback} />;
   const checked = checkCard(code);
   if ("problem" in checked) return checked.fallback ? <FallbackCard text={checked.fallback} /> : <>{fallback}</>;
   // which block of its reply this is: only then can an answer be kept for it
   const fb = String(checked.raw.fallback);
-  if (block && (!block.complete || block.index >= 3)) return <FallbackCard text={fb} />;
+  if (block && block.index >= 3) return <FallbackCard text={fb} />;
   if (hasHtml(checked.raw) && !htmlRuns) return <HtmlFallback text={fb} title={typeof checked.raw.title === "string" ? checked.raw.title : undefined} />;
   return <CardBody raw={checked.raw} conversation={conversation} cardKey={block && item ? blockKey(item.id, block.index) : ""} version={1} source="text" htmlRuns={htmlRuns} />;
 }
@@ -94,7 +98,7 @@ export function LiveCardBody({ conversation, id, first, pinned }: { conversation
 function LegacyCard({ lang, code, fallback }: { lang: string; code: string; fallback: React.ReactNode }) {
   const view = useMemo(() => assistantView(lang, code), [lang, code]);
   // A card no app draws (an unknown type…) reads as its words, never its JSON; one still being written stays code.
-  const words = useMemo(() => (view ? null : cardText(code)), [view, code]);
+  const words = useMemo(() => (view ? null : cardText(code) ?? assistantCardSummary(lang, code)), [view, lang, code]);
   if (!view) return words ? <FallbackCard text={words} /> : <>{fallback}</>;
   return (
     <div className="card-ui my-3 flex flex-col gap-3 text-meta leading-normal" data-assistant-card={lang}>

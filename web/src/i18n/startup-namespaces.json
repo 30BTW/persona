@@ -315,6 +315,7 @@
   "ui-assistantcard.reply_chosen",
   "ui-assistantcard.reply_go_to_card",
   "ui-assistantcard.reply_receipt",
+  "ui-assistantcard.unavailable",
   "ui-atoms",
   "ui-attachmenttray",
   "ui-disclosure",

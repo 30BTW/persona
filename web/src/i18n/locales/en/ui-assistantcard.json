@@ -18,6 +18,7 @@
   "retry": "Retry",
   "waiting": "You can answer once the reply is done and the hub has it",
   "unsupported": "This hub doesn't take answers from cards yet",
+  "unavailable": "Couldn't display this card.",
   "check_number": "Check the numbers",
   "cannot_open": "The web can't open this target",
   "from_card": "From a card",

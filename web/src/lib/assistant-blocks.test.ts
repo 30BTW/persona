@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assistantBlocks, blockKey, blockOf, cardReply, checkCard, openTarget } from "./assistant-blocks";
+import { assistantBlocks, assistantCardText, blockKey, blockOf, cardReply, CARD_MOST, checkCard, openTarget, TEXT_MOST } from "./assistant-blocks";
 
 // The vectors every app and the hub are held to (sdk/go/wire/assistantblocks_test.go reads the same file).
 const FENCES = JSON.parse(
@@ -76,6 +76,33 @@ describe("卡片的客户端检查", () => {
 
   it("wraps one component with its fallback", () => {
     expect(checkCard('{"type":"text","text":"hi","fallback":"hi"}')).toEqual({ raw: { fallback: "hi", sections: [{ items: [{ type: "text", text: "hi" }] }] } });
+  });
+
+  it("recovers only a bounded top-level fallback from oversized cards", () => {
+    const payload = "界".repeat(Math.ceil(CARD_MOST / 3));
+    const fallback = 'A "quoted" summary\nSecond line';
+    const valid = JSON.stringify({ data: { fallback: "Nested summary" }, fallback, payload });
+    expect(valid.length).toBeLessThan(CARD_MOST);
+    expect(checkCard(valid)).toEqual({ problem: "too_large", fallback });
+    const spoofed = JSON.stringify({ message: '"fallback": "Quoted decoy"', data: { fallback: "Nested decoy" }, Fallback: "Wrong case", payload });
+    expect(checkCard(spoofed)).toEqual({ problem: "too_large", fallback: "" });
+    expect(checkCard(JSON.stringify({ payload, fallback: "After the bounded prefix" }))).toEqual({ problem: "too_large", fallback: "" });
+  });
+
+  it("recovers a complete fallback before malformed JSON and caps the displayed text", () => {
+    const words = "a".repeat(TEXT_MOST);
+    const code = `{"\\u0066allback":"${words}extra","image":"${"x".repeat(CARD_MOST)}`;
+    expect(checkCard(code)).toEqual({ problem: "too_large", fallback: words });
+    expect(checkCard('{"fallback":"Small summary","payload":broken}')).toEqual({ problem: "json", fallback: "Small summary" });
+    expect(checkCard('{"fallback":"unfinished')).toEqual({ problem: "json", fallback: "" });
+  });
+
+  it("keeps the surrounding text and a caller-provided placeholder for closed unreadable fences", () => {
+    const unreadable = 'Before\r\n~~~persona-view\r\n{"broken":\r\n~~~\r\nAfter';
+    expect(assistantCardText(unreadable, "Card unavailable")).toBe("Before\r\nCard unavailable\r\nAfter");
+    expect(assistantCardText(unreadable)).toBe("Before\r\n\r\nAfter");
+    expect(assistantCardText('~~~persona-card\r{"title":"Trip"}\r~~~', "Card unavailable")).toBe("Trip");
+    expect(assistantCardText('~~~persona-card\n{"Fallback":"Wrong case"}\n~~~', "Card unavailable")).toBe("Card unavailable");
   });
 });
 

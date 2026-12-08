@@ -1,5 +1,11 @@
 # Lessons: web UI and interactions
 
+## Apply Markdown rendering limits to blocks (#26219)
+
+An oversized card can make a reply exceed the parser's budget even when its prose is short. Split card fences with the Hub's
+scanner before parsing, keep their original ordinals even when a card fails, and exercise prose on both sides of the oversized
+block. Bound highlighting separately so a code block keeps its controls when coloring would cost too much.
+
 ## Keep a scroll position while scrolling, not on the way out (#25359)
 
 A view that saves where it was scrolled in an effect's cleanup reads a detached element: React runs passive cleanups

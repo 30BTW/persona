@@ -80,3 +80,117 @@ export function splitChunks(md: string): Chunk[] {
   out.push({ start: at, content: md.slice(at) });
   return out;
 }
+
+export type LongMarkdownBlock = {
+  start: number;
+  end: number;
+  code?: { lang: string; content: string };
+};
+
+const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)(?:\\[^\r\n]|[^\][\\\r\n]){1,999}\]:[ \t]*(?:\n[ \t]*)?(?:<[^<>\n]*>|[^ \t\n]+)(?:[ \t]+(?=["'(])|\n[ \t]*(?=["'(]))?(?:(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*(?=\n|$)/;
+
+// HTML block contents are literal in chat. A blank line or heading inside one is not a Markdown boundary.
+function htmlBlockEnd(line: string, afterBlank: boolean): RegExp | null {
+  if (/^ {0,3}<(?:script|pre|style|textarea)(?:[\t >]|$)/i.test(line)) return /<\/(?:script|pre|style|textarea)>/i;
+  if (/^ {0,3}<!--/.test(line)) return /-->/;
+  if (/^ {0,3}<\?/.test(line)) return /\?>/;
+  if (/^ {0,3}<!\[CDATA\[/.test(line)) return /\]\]>/;
+  if (/^ {0,3}<![A-Z]/i.test(line)) return />/;
+  if (/^ {0,3}<\/?(?:address|article|aside|blockquote|body|details|div|footer|form|h[1-6]|head|header|html|li|main|nav|ol|p|section|table|tbody|td|th|tr|ul)(?:[\t />]|$)/i.test(line) ||
+      (afterBlank && /^ {0,3}<\/?[A-Z][A-Z0-9-]*(?:[\t ][^<>]*)?\/?>[ \t]*$/i.test(line))) return /^$/;
+  return null;
+}
+
+/** Find safe cuts in settled prose, and copy link definitions in document order for references across those cuts.
+ * Streaming keeps its original blank-line policy so a growing chunk can settle without moving earlier content. */
+export function longMarkdownBlocks(md: string, maxChars: number): { blocks: LongMarkdownBlock[]; definitions: string[] } {
+  const blocks: LongMarkdownBlock[] = [];
+  const definitions: string[] = [];
+  let at = 0;
+  let afterBlank = true;
+  let container: "list" | "quote" | "code" | null = null;
+  let definitionEnd = 0;
+  let math = false;
+  let html: RegExp | null = null;
+  let open: { fence: Fence; content: number; indent: number; lang: string } | null = null;
+  const cut = (end: number, code?: LongMarkdownBlock["code"]) => {
+    if (end > at) blocks.push({ start: at, end, code });
+    at = end;
+  };
+  const closeCode = (contentEnd: number, end: number) => {
+    const { content, indent, lang } = open!;
+    // Only read the source of an oversized code block. Smaller fences go through the normal Markdown components.
+    if (end - at > maxChars) {
+      const raw = md.slice(content, contentEnd);
+      const code = indent ? raw.replace(new RegExp("^ {1," + indent + "}", "gm"), "") : raw;
+      cut(end, { lang, content: code && !code.endsWith("\n") ? code + "\n" : code });
+    } else {
+      cut(end);
+    }
+    open = null;
+  };
+  for (let start = 0; start < md.length; ) {
+    const nl = md.indexOf("\n", start);
+    const end = nl < 0 ? md.length : nl + 1;
+    const line = md.slice(start, nl < 0 ? end : nl);
+    const blank = !line.trim();
+    const run = fenceRun(line);
+    if (start < definitionEnd) {
+      start = end;
+      continue;
+    }
+    if (open) {
+      if (run && closes(open.fence, run)) closeCode(start, end);
+    } else if (html) {
+      if (html.test(line.trim())) html = null;
+    } else if (math) {
+      if (/^ {0,3}(?:\$\$|\\\$\\\$|\\\])[\t ]*$/.test(line)) math = false;
+    } else if (!blank) {
+      const indented = /^[ \t]/.test(line);
+      const quoted = /^ {0,3}>/.test(line);
+      const indentedCode = /^(?: {4}| {0,3}\t)/.test(line);
+      const heading = (container !== "list" || !indented) && ATX_HEADING.test(line);
+      const listItem = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[\t ]|$)/.test(line);
+      const startsList = container !== "list" && /^ {0,3}(?:[-+*]|1[.)])[\t ]+\S/.test(line);
+      const startsQuote = container === null && quoted;
+      // A blank without a quote marker ends a block quote, even before another quoted line.
+      const continuing = container === "list" ? (listItem || indented) : container === "code" && indentedCode;
+      if (heading || startsList || startsQuote || (afterBlank && !continuing)) {
+        cut(start);
+        container = null;
+      }
+      // Fences indented under a list stay in the list. A standalone fence can interrupt a paragraph.
+      if (run && (container !== "list" || !indented) && !(run.marker === "\u0060" && run.rest.includes("\u0060"))) {
+        cut(start);
+        open = {
+          fence: run,
+          content: end,
+          indent: line.length - line.trimStart().length,
+          lang: /^[\w#+-]+/.exec(run.rest.trimStart())?.[0].toLowerCase() ?? "",
+        };
+        container = null;
+      } else {
+        html = htmlBlockEnd(line, afterBlank);
+        if (html?.test(line.trim())) html = null;
+        math = /^ {0,3}(?:\$\$|\\\$\\\$|\\\[)[\t ]*$/.test(line);
+        if ((afterBlank || start === at || start === definitionEnd) && !(container === "list" && indented) && !html && !math && /^ {0,3}\[/.test(line)) {
+          const definition = REFERENCE_DEFINITION.exec(md.slice(start))?.[0];
+          if (definition) {
+            definitions.push(definition);
+            definitionEnd = start + definition.length + 1;
+          }
+        }
+        if (heading) cut(end);
+        if (listItem) container = "list";
+        else if (!container && quoted) container = "quote";
+        else if (!container && afterBlank && indentedCode) container = "code";
+      }
+    }
+    afterBlank = blank;
+    start = end;
+  }
+  if (open) closeCode(md.length, md.length);
+  cut(md.length);
+  return { blocks, definitions };
+}
