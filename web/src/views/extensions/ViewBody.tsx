@@ -28,6 +28,7 @@ import { colorOf, hue, hueTint } from "../../lib/extension-ui-v6";
 import { Badge, Carousel, DateInput, glyphOf, Grid, ImageItem, MultiChoice, MultilineInput, SliderLine, Sparkline, TrailingControl, useImage, useRowMenu, type V6Handlers } from "./ViewBody6";
 import { PINNED_BREAK, pinnedBadgeInk, usePinnedCardLook } from "./pinned-look";
 import { ViewTable } from "./ViewTable";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 const ViewBody14Item = lazyPage<{
   item: UIItem;
@@ -717,9 +718,10 @@ function StatGrid({ item, compact, unified, exportMode }: { item: UIItem; compac
 /** segmented: one of a few, acting as soon as it is chosen (the choice shows at once, the view follows). */
 function Segmented({ item, value, busy, pending, onChoose }: { item: UIItem; value: string; busy: boolean; pending: boolean; onChoose: (v: string) => void }) {
   const choices = item.choices ?? [];
+  const row = useSidewaysRow({ chosen: value });
   return (
     <div className="flex items-center gap-2 px-4 py-2.5">
-      <SegmentedTrack role="radiogroup" label={item.label || item.name || ""} className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-control p-0.5" thumbClassName="rounded-[6px]">
+      <SegmentedTrack ref={row} role="radiogroup" label={item.label || item.name || ""} className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-control p-0.5" thumbClassName="rounded-[6px]">
         {choices.map((c) => {
           const on = c.value === value;
           return (

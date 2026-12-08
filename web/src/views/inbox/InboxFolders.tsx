@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { Button, cx, Dialog, Switch, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chip } from "./InboxParts";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 /** Whether the list shows folders: they are on, or some item is filed (moved by hand, or before they were turned off). */
 export function useFoldersShown(items: InboxItem[]): boolean {
@@ -24,6 +25,7 @@ export function FolderBar({ items, folder, onPick }: { items: InboxItem[]; folde
   const children = useMemo(() => (unfiled ? [] : childFolders(items, folder)), [items, folder, unfiled]);
   const none = useMemo(() => unfiledCount(items), [items]);
   const crumbs = folderCrumbs(folder);
+  const subfolders = useSidewaysRow();
   return (
     <nav aria-label={t("inbox-folders.bar")} className="mt-2.5" data-folder-bar>
       <ol className="flex min-w-0 flex-wrap items-center gap-0.5 text-[12px]">
@@ -38,7 +40,7 @@ export function FolderBar({ items, folder, onPick }: { items: InboxItem[]; folde
         {crumbs.map((c, i) => <Crumb key={c.path} name={c.name} current={i === crumbs.length - 1} onPick={() => onPick(c.path)} />)}
       </ol>
       {(children.length > 0 || (!folder && none.count > 0)) && (
-        <div role="toolbar" aria-label={t("inbox-folders.subfolders")} className="mt-1.5 flex flex-wrap items-center gap-1.5 max-sm:-my-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:py-1 max-sm:scrollbar-none max-sm:[&>*]:shrink-0">
+        <div ref={subfolders} role="toolbar" aria-label={t("inbox-folders.subfolders")} className="mt-1.5 flex flex-wrap items-center gap-1.5 max-sm:-my-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:py-1 max-sm:scrollbar-none max-sm:[&>*]:shrink-0">
           {children.map((c) => (
             <Chip key={c.path} on={false} onClick={() => onPick(c.path)} title={c.path}>
               <span className="inline-flex items-center gap-1.5">

@@ -20,6 +20,7 @@ import { StatusMark } from "../../ui/StatusMark";
 import { t } from "../../i18n";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatView } from "./ChatView";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 /** The pill an arrow key (or Home / End) moves to from `i` among `n`; undefined for any other key. */
 export function nextTab(i: number, key: string, n: number): number | undefined {
@@ -112,6 +113,7 @@ const WORKER_WORDS: StripWords = { label: "chat-teampanel.strip_label", left: "c
  *  hover text (`named`: title and state), as their state is said nowhere else in words. */
 function SessionStrip({ members: workers, shown, controls, onPick, words, hint, named = false }: { members: Session[]; shown?: string; controls: string; onPick: (w: Session) => void; words: StripWords; hint: (w: Session, awaiting: boolean, finished: boolean) => string; named?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const strip = useSidewaysRow({ ref: scroller });
   const pills = useRef<(HTMLButtonElement | null)[]>([]);
   const [more, setMore] = useState({ left: false, right: false });
   const at = Math.max(0, workers.findIndex((w) => w.session_id === shown));
@@ -160,16 +162,10 @@ function SessionStrip({ members: workers, shown, controls, onPick, words, hint, 
     <div className="relative flex h-8 shrink-0 items-center border-b border-line px-1.5">
       {arrow(-1)}
       <div
-        ref={scroller}
+        ref={strip}
         role="tablist"
         aria-label={t(words.label)}
         onScroll={measure}
-        onWheel={(e) => {
-          const el = e.currentTarget;
-          if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || el.scrollWidth <= el.clientWidth) return;
-          el.scrollLeft += e.deltaY;
-          measure();
-        }}
         className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {workers.map((w, i) => {

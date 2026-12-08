@@ -86,8 +86,8 @@ import { buildTerminalTree, filterTerminalTree, shellsOnly, type TermSpace } fro
 import type { LinkTargetSpace } from "./LinkTodoDialog";
 import { lazyDialog } from "./LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
-import { scrollBehavior } from "../ui/stream/motion";
 import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
+import { useSidewaysRow } from "../ui/use-sideways-row";
 import { FoldScope, useFolded } from "../lib/use-folded";
 import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
 import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY, sidebarScrollHeld } from "../lib/sidebar-api";
@@ -2476,8 +2476,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
 /** The chips' line fades out at its end, so one cut by the sidebar's edge reads as more to scroll to; the room after the
  *  last chip keeps a line that fits clear of the fade. */
 const CHIPS_FADE = { maskImage: "linear-gradient(to right, #000 calc(100% - 16px), transparent)" };
-/** How far inside the machine strip a selected tab is kept: its 4 px padding at the start, the 16 px fade at the end. */
-const MACHINE_TAB_EDGE = { start: 4, end: 16 };
 
 /** Where a dragged pinned row would land: the row it is over, and which half. */
 type PinDrop = { key: string; over: string; after: boolean };
@@ -2541,21 +2539,8 @@ const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoo
   // a filter: one computer, or all of them, picked in a radio group (#24539: not a tab bar)
   const ids = ["", ...machines.map((m) => m.machine.id)];
   // the selected tab is kept in view (#23823): past the strip's edge, or under its fade, it scrolls in — at once when the
-  // strip first draws, gliding when the selection moves, as reduced motion allows
-  const strip = useRef<HTMLDivElement>(null);
-  const drawn = useRef(false);
-  useEffect(() => {
-    const el = strip.current;
-    const on = el?.querySelector<HTMLElement>("[role=radio][data-selected=true]");
-    const first = !drawn.current;
-    drawn.current = true;
-    if (!el || !on) return;
-    const box = el.getBoundingClientRect();
-    const tab = on.getBoundingClientRect();
-    const dx = tab.left < box.left + MACHINE_TAB_EDGE.start ? tab.left - box.left - MACHINE_TAB_EDGE.start
-      : tab.right > box.right - MACHINE_TAB_EDGE.end ? tab.right - box.right + MACHINE_TAB_EDGE.end : 0;
-    if (dx) el.scrollBy?.({ left: dx, behavior: first ? "auto" : scrollBehavior() });
-  }, [selection]);
+  // strip first draws, gliding when the selection moves, as reduced motion allows; a mouse wheel scrolls the strip (#26203)
+  const strip = useSidewaysRow({ chosen: selection });
   const tab = (id: string, label: React.ReactNode, name: string, dim?: boolean) => {
     const on = id === selection;
     return (
@@ -2586,10 +2571,11 @@ const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoo
  *  out); the pinned Agents are a button on the title row (PinnedAgentsButton), not a filter. */
 const FilterBar = memo(function FilterBar({ selection, counts, pending, onChoose }: { selection: AgentFilter; counts: FilterCounts; pending?: boolean; onChoose: (f: AgentFilter) => void }) {
   const keys = shownFilters(selection, counts);
+  const row = useSidewaysRow({ chosen: selection });
   if (keys.length < 2) return null;
   return (
-    // one line that scrolls sideways, as the phone's chips do, never a second row under the title
-    <div className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
+    // one line that scrolls sideways, as the phone's chips do (and with a mouse wheel), never a second row under the title
+    <div ref={row} className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
       <SegmentedTrack role="radiogroup" label={t("sidebar.quick_filters")} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
       {keys.map((k) => {
         const f = AGENT_FILTERS.find((x) => x.key === k)!;

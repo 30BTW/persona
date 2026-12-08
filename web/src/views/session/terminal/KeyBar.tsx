@@ -10,6 +10,7 @@ import { Icon, type IconName } from "../../../ui/icons";
 import { LineBox } from "./LineBox";
 import { ShortcutsPopover } from "./Shortcuts";
 import { t } from "../../../i18n";
+import { useSidewaysRow } from "../../../ui/use-sideways-row";
 
 /** What the bar drives: the pane's feed, or the full surface's (both answer the same calls). */
 export interface KeyFeed {
@@ -145,6 +146,7 @@ export function KeyBar({ feed, v, onEditShortcuts, shortcutDefaults }: {
 }) {
   const [shortcuts, setShortcuts] = useState(false);
   const [lineBox, setLineBox] = useState(false);
+  const keysRow = useSidewaysRow();
   const off = !(v.typing ?? v.control === "active");
   const k = (name: string) => () => feed.pressKey(name);
   useEffect(() => {
@@ -172,7 +174,7 @@ export function KeyBar({ feed, v, onEditShortcuts, shortcutDefaults }: {
       )}
       {lineBox && <LineBox onSend={(line) => feed.typeText(line, true)} onClose={() => setLineBox(false)} />}
       <div role="toolbar" aria-label={t("session-terminal-keybar.title")} className="flex items-center gap-1">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
+        <div ref={keysRow} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
           <ModifierKeyCap k="ctrl" label="Ctrl" name="Control" feed={feed} state={v.mods.ctrl} disabled={off} />
           <Key label="Esc" title="Esc" disabled={off} onPress={k("esc")} />
           <Key label="Tab" title="Tab" disabled={off} onPress={k("tab")} />

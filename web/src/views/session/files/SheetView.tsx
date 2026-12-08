@@ -22,6 +22,7 @@ import {
 import { copyText, cx } from "../../../ui/atoms";
 import { useStoredFlag } from "./parts";
 import { formatNumber, t } from "../../../i18n";
+import { useSidewaysRow } from "../../../ui/use-sideways-row";
 
 const RH = 26; // px per row
 const HEAD = 24; // the column letters' row
@@ -45,6 +46,7 @@ function windowAt(top: number, left: number, w: number, h: number) {
 
 export function SheetView({ sheets, note }: { sheets: Sheet[]; note?: string }) {
   const [active, setActive] = useState(0);
+  const tabsRow = useSidewaysRow({ chosen: active });
   const sheet = sheets[Math.min(active, sheets.length - 1)];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -56,7 +58,7 @@ export function SheetView({ sheets, note }: { sheets: Sheet[]; note?: string }) 
         </div>
       )}
       {sheets.length > 1 && (
-        <div role="tablist" aria-label={t("session-files-sheetview.sheets")} className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-line bg-inset px-2">
+        <div ref={tabsRow} role="tablist" aria-label={t("session-files-sheetview.sheets")} className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-line bg-inset px-2">
           {sheets.map((s, i) => (
             <button
               key={i}

@@ -16,6 +16,7 @@ import {
 import { t } from "../../i18n";
 import { cx } from "../../ui/atoms";
 import { scrollBehavior } from "../../ui/stream/motion";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 /** Minimum scroller inner width (px) to render the sticky right-rail outline beside the 760px form column. */
 export const TOC_WIDE_MIN_WIDTH = 1040;
@@ -354,6 +355,7 @@ function scrollPillIntoStrip(strip: HTMLElement, pill: HTMLElement) {
 function SettingsTocShell({ header, contentStyle, children }: { header?: ReactNode; contentStyle?: React.CSSProperties; children: ReactNode }) {
   const { mode, chapters, activeId, scrollTo } = useContext(SettingsTocContext);
   const pillsStripRef = useRef<HTMLDivElement>(null);
+  const pillsRow = useSidewaysRow({ ref: pillsStripRef });
   const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   // Keep the active pill visible within the horizontal strip without calling scrollIntoView,
@@ -377,7 +379,7 @@ function SettingsTocShell({ header, contentStyle, children }: { header?: ReactNo
           className="sticky top-0 z-10 border-b border-line/60 bg-canvas/90 px-5 py-2 backdrop-blur-sm sm:px-8"
         >
           <div
-            ref={pillsStripRef}
+            ref={pillsRow}
             className="mx-auto flex max-w-[760px] items-center gap-1.5 overflow-x-auto scrollbar-none"
           >
             {chapters.map((chapter) => {

@@ -2,7 +2,7 @@
 // (the Tasks workspace's Overview / Decisions / Conflicts, Settings › Integrations › Data flow). One keyboard stop:
 // Arrow keys, Home and End move along the row and show that tab's panel at once; a disabled tab is skipped. Each tab
 // names its panel and each panel its tab (`idBase` + TabPanel), so a screen reader hears "tab 2 of 4" and where it
-// leads. The row scrolls sideways when it does not fit, the chosen tab kept in view; `end` holds the page's controls
+// leads. The row scrolls sideways when it does not fit (a mouse wheel too), the chosen tab kept in view; `end` holds the page's controls
 // for the shown panel at the row's end, or under the tabs when the row is too narrow (so the tabs never move).
 // Tabs the user opens and closes (the side panel's side questions, #25791) pass `onClose`: a × after each tab's words,
 // outside the tab so the row stays one keyboard stop, and Delete on a tab closes it (the next chosen tab takes the focus).
@@ -12,6 +12,7 @@ import { useLayoutEffect, useRef, type HTMLAttributes, type KeyboardEvent, type 
 import { cx } from "./atoms";
 import { CountBadge, type CountTone } from "./CountBadge";
 import { Icon, type IconName } from "./icons";
+import { useSidewaysRow } from "./use-sideways-row";
 
 export interface TabItem<T extends string> {
   id: T;
@@ -88,6 +89,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   className?: string;
 } & Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onClose" | "className" | "role">) {
   const list = useRef<HTMLDivElement>(null);
+  const row = useSidewaysRow({ ref: list });
   // a tab closed from the keyboard hands the focus to the tab that is the keyboard stop once the page has re-rendered
   const refocus = useRef(false);
   useLayoutEffect(() => {
@@ -128,7 +130,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   const tabs = (
     <div className={LOOK.track}>
       <span aria-hidden className={LOOK.line} />
-      <div ref={list} role="tablist" aria-label={label} aria-orientation="horizontal" className={LOOK.list}>
+      <div ref={row} role="tablist" aria-label={label} aria-orientation="horizontal" className={LOOK.list}>
         {items.map((it, i) => {
           const on = it.id === value;
           const tab = (

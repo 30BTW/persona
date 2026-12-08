@@ -1,10 +1,12 @@
 // A sidebar list's filter (Active / Queued / Done, Mine / Continued / Scheduled, the derived-work popover's Active /
 // To-dos / All): a value picked on the design system's segmented track, in the look of the sidebar's quick filters
 // (Sidebar.tsx FilterBar). Not a hand-written tab list (src/ui/Tabs.guard.test.ts), and not ui/Tabs, the page's tab bar,
-// which picks panels and is wider than the sidebar. The strip scrolls sideways when it does not fit, its end faded.
+// which picks panels and is wider than the sidebar. The strip scrolls sideways when it does not fit, its end faded, and
+// a mouse wheel scrolls it (useSidewaysRow).
 import type { ReactNode } from "react";
 import { cx } from "../ui/atoms";
 import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
+import { useSidewaysRow } from "../ui/use-sideways-row";
 
 // only the mask's alpha counts, so the color is a name, not a hex value
 const FADE = { maskImage: "linear-gradient(to right, black calc(100% - 16px), transparent)" };
@@ -28,8 +30,9 @@ export function SidebarFilterSegments<T extends string>({ options, value, onChan
   label: string;
   className?: string;
 } & Record<`data-${string}`, unknown>) {
+  const row = useSidewaysRow({ chosen: value });
   return (
-    <div {...rest} className={cx("scrollbar-none flex min-w-0 overflow-x-auto", className)} style={FADE}>
+    <div {...rest} ref={row} className={cx("scrollbar-none flex min-w-0 overflow-x-auto", className)} style={FADE}>
       <SegmentedTrack role="radiogroup" label={label} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
         {options.map((o, i) => {
           const on = o.id === value;

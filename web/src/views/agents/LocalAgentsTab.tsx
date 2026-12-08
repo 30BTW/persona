@@ -73,6 +73,7 @@ import { activeFilterCount, agentFilterItem, agentFilterLit, AgentFilterMenuHost
 import { AgentsAdd } from "./AgentsAdd";
 import type { HeldSeenGroups } from "./GroupedSessions";
 import { PagedSessionList, type PagedQuickFilters } from "./PagedSessionList";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 export interface LocalOnlyOptions {
   includeDispatched: boolean;
@@ -1239,9 +1240,11 @@ const InlineStatusTabs = memo(function InlineStatusTabs({
   onChoose: (f: AgentFilter) => void;
 }) {
   const keys = shownFilters(selection, counts);
+  const row = useSidewaysRow({ chosen: selection });
   if (keys.length < 2) return null;
   return (
     <div
+      ref={row}
       role="radiogroup"
       aria-label={t("sidebar.quick_filters")}
       data-local-status-tabs

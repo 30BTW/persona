@@ -21,6 +21,7 @@ import { askConfirm } from "../../ui/confirm";
 import { contextMenuProps } from "../../ui/context-menu";
 import { Icon } from "../../ui/icons";
 import type { MenuAt } from "../../ui/menu-model";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 // ── what a tab's menu does ───────────────────────────────
 
@@ -219,6 +220,7 @@ export function Strip({ mid, shells, shownId, pending, big, fine, items }: {
   items: (s: StripShell) => MenuItem[];
 }) {
   const ref = useRef<HTMLElement>(null);
+  const row = useSidewaysRow({ ref });
   const [menu, setMenu] = useState<{ id: string; at: MenuAt } | null>(null);
   const press = useRef<{ id: string; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   // when a long press opened a menu: the lift's click and the browser's own contextmenu after it do nothing more
@@ -242,7 +244,7 @@ export function Strip({ mid, shells, shownId, pending, big, fine, items }: {
   const open = (s: StripShell, at: MenuAt) => items(s).length > 0 && setMenu({ id: s.id, at });
 
   return (
-    <nav ref={ref} aria-label={t("lib-terminals.my_terminals")} className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto [scrollbar-width:none]">
+    <nav ref={row} aria-label={t("lib-terminals.my_terminals")} className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto [scrollbar-width:none]">
       {mid && shells.map((s) => {
         const on = s.id === shownId;
         const to: Route = { name: "shell", mid, id: s.id };

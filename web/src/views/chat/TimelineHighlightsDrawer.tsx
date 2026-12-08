@@ -14,6 +14,7 @@ import { Icon } from "../../ui/icons";
 import { HighlightMarkPills, HighlightShapeGlyph, highlightOriginLabel } from "./TimelineHighlightsShape";
 import type { TurnStarControl } from "./timeline-star";
 import "./nav-rail.css";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 const DRAWER_FILTERS: { id: HighlightFilter; labelKey: string; mark?: HighlightMark }[] = [
   { id: "important", labelKey: "filter_important" },
@@ -43,6 +44,7 @@ export function TimelineHighlightsDrawer({
   turnStar?: (tick: NavRailTick, nextTickSeq?: number) => TurnStarControl | undefined;
 }) {
   const [filter, setFilter] = useState<HighlightFilter>("important");
+  const chipsRow = useSidewaysRow({ chosen: filter });
   const panelRef = useRef<HTMLDivElement>(null);
 
   const counts = useMemo(() => countHighlightCategories(ticks), [ticks]);
@@ -103,7 +105,7 @@ export function TimelineHighlightsDrawer({
           </button>
         </div>
 
-        <div className="nav-hl-drawer-chips" role="group" aria-label={t("chat-navrail.filter_button")}>
+        <div ref={chipsRow} className="nav-hl-drawer-chips" role="group" aria-label={t("chat-navrail.filter_button")}>
           {DRAWER_FILTERS.map((item) => {
             const count = counts[item.id];
             if (item.id !== "important" && count === 0) return null;

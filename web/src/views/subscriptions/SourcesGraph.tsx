@@ -24,6 +24,7 @@ import { Button, cx, Loading, Pill } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Badge, glyphOf } from "../extensions/ViewBody6";
 import { ROW_ICON } from "../extensions/ViewBody";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 /** A link of a source that reads, and of one that can't read now (signed out, failing, needing a new recipe). */
 const LINK = "color-mix(in srgb, var(--ink-3) 45%, transparent)";
@@ -158,6 +159,7 @@ function GraphFilterBar({ graph, filter, onChange, v2 = false, inline = false }:
   v2?: boolean;
   inline?: boolean;
 }) {
+  const row = useSidewaysRow({ chosen: filter });
   const idleCount = filtered(graph, "idle").length;
   const chips: { f: GraphFilter; label: string; dot?: boolean }[] = v2
     ? [
@@ -176,6 +178,7 @@ function GraphFilterBar({ graph, filter, onChange, v2 = false, inline = false }:
       ];
   return (
     <div
+      ref={row}
       role="radiogroup"
       aria-label={t("subscriptions.graph_filter")}
       data-graph-filters

@@ -52,6 +52,7 @@ import { Button, Collapse, cx, Loading } from "../../ui/atoms";
 import { StatusMark } from "../../ui/StatusMark";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
+import { useSidewaysRow } from "../../ui/use-sideways-row";
 
 // A morning/evening briefing card (views/assistant/Brief.tsx) loads with the first `brief` item, not with the first
 // screen; a task's open acceptance ask loads its AcceptRow through NeedsYouPart (TaskDecision.tsx already imports it).
@@ -624,6 +625,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   // the Needs you rows opened in place (#5569), by key; every row is folded again when the tray changes
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
   const bar = useRef<HTMLDivElement>(null);
+  const entriesRow = useSidewaysRow();
   const lastOwn = useRef<string | null>(null);
   const clearTray = useCallback(() => {
     setTrayNow(null);
@@ -842,7 +844,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
           takes it back, as the dock's did for the focus ring, so a large font scrolls sideways instead of clipping
           either. */}
       <div className="flex shrink-0 items-center gap-2">
-        <div className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">
+        <div ref={entriesRow} className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">
           <span ref={setEntrySlot} className="contents" />
           {capsules}
         </div>

@@ -108,6 +108,9 @@ describe("the machine tabs", () => {
       return box(0, 0);
     } });
     Object.defineProperty(HTMLElement.prototype, "scrollBy", { configurable: true, value(o: ScrollToOptions) { scrolls.push(o); } });
+    // the strip's tabs are wider than it (a row that fits has nothing to scroll)
+    Object.defineProperty(HTMLElement.prototype, "scrollWidth", { configurable: true, get(this: HTMLElement) { return this.hasAttribute("data-machine-tabs") ? 260 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.hasAttribute("data-machine-tabs") ? 200 : 0; } });
     try {
       await render();
       expect(scrolls).toEqual([]);
@@ -118,6 +121,8 @@ describe("the machine tabs", () => {
     } finally {
       Object.defineProperty(Element.prototype, "getBoundingClientRect", rect);
       delete (HTMLElement.prototype as { scrollBy?: unknown }).scrollBy;
+      delete (HTMLElement.prototype as { scrollWidth?: unknown }).scrollWidth;
+      delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
     }
   });
 

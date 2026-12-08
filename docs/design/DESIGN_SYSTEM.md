@@ -1674,7 +1674,7 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   who reads a page in parts. A tab is its words in one line, an optional 14 px icon before them and an optional count
   (`CountBadge`: `needs` for what waits for the user, else `neutral`; nothing at zero). The chosen one is in `--ink`
   with a 2 px `--ink` bar on the row's hairline, the others `--ink-3`; 36 px tall, 44 px on a touch screen. The row
-  never wraps: it scrolls sideways, without a scroll bar, and keeps the chosen tab in view; `end` holds the shown
+  never wraps: it scrolls sideways, without a scroll bar (a mouse wheel too, 4.2.2), and keeps the chosen tab in view; `end` holds the shown
   panel's own controls on the same row, above the tabs when the row is too narrow. One keyboard stop: Arrow keys, Home
   and End move along the row and show that panel at once, skipping a disabled tab; each tab names its panel and the
   panel its tab; the row has a name. The page keeps which tab is chosen (in its route, in the browser, or for the
@@ -2523,6 +2523,19 @@ The web Changes panel's secondary file tree (#10477) reuses the existing `Resize
 ### 4.2.1 Click a word to look it up (web, #10977)
 
 A plain click on an English word in any text the page shows opens a small card on that word: the word, its pronunciation, its meanings, Save or Saved, and the dictionary's name. It is for everyday reading (Assistant first), so it stays off until the hub says a dictionary is available, and off adds nothing to the page. The card uses the existing surface (`bg-surface`, `border-line`, `shadow-overlay`), the text tokens (`text-card-title`, `text-meta`, `text-label`), `Button` / `IconButton` and the pop-in motion; it is a labelled non-modal dialog that takes focus and gives it back when it closes. Escape, a press outside it or scrolling closes it. Save / Saved is one toggle button (`aria-pressed`) that changes at once; a refused change puts it back and says so in a line under it. The same click does nothing on a link, a button, a row that opens something, a field, code, a terminal, a drag, or a double-click that selects the word; `data-no-lookup` opts a region out. Saved words are underlined only when the dictionary's own underline switch is on; the underline (`--accent`) is painted over the words and does not change them.
+
+### 4.2.2 A mouse wheel over a sideways row (web, #26203)
+
+A row of tabs, chips or filters that scrolls sideways when it does not fit has no scroll bar, so a mouse without a
+sideways wheel needs the ordinary wheel to reach what is past the edge. Over such a row (`useSidewaysRow` in
+`web/src/ui/use-sideways-row.ts`) a vertical wheel turn scrolls it sideways, but only while the row really overflows
+and has room toward the turn's end: at that end the turn is the page's again, so the sidebar or page under the row is
+never stuck. A trackpad's own sideways swipe, Shift + wheel and Ctrl + wheel or a pinch stay the browser's. A notch glides
+(`scrollBehavior()`, none under reduced motion); a trackpad's fine steps follow at once. A newly chosen item past the
+edge scrolls into view. Every sideways tab, chip and filter row uses it, `ui/Tabs` and `SidebarFilterSegments`
+included; content strips in a reply (pictures, document cards) and path breadcrumbs do not, since a wheel there belongs
+to reading down the page. Who it serves: anyone on a computer with a plain mouse; touch screens already swipe these
+rows.
 
 ### 4.3 Feedback and haptics
 
