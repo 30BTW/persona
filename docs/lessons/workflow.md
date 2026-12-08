@@ -339,6 +339,31 @@ set `max-parallel`, and measure normal-load PRs separately from peak queues.
   one that takes seconds gets skipped. `scripts/ci/changed_ratchets.py` reads only the changed files from Git objects (0.14 s
   per merge, median, over those commits) and leaves a file `main` already fails to its own fix.
 
+## A new wire field holding an id needs `x-id` before the merge (2026-12-08, #25875, #26215)
+
+- #25875 added `TodoStillRunning` with `machine_id` and `session_id` as plain `"type": "string"`. The build, archguard,
+  `changed_ratchets.py`, `merge_assistant_root.py` and the doc tests all passed. Then `scripts/hooks/merge-pr.sh` refused
+  the merge: `merge_wire_types.py` counts a bare string id as a new weak type. The fix (`"x-id": "MachineID"` /
+  `"SessionID"`, as the same schema's other refs have, then regenerating every platform) changed a head that had already
+  been reviewed. It also broke a fixture in the web PR stacked on it.
+- A schema field that holds an id gets its `x-id` (`MachineID`, `SessionID`, `TodoID` and the rest of
+  `wireids`) from the start. In Go, convert at the constructor (`wireids.MachineID(raw)`); in web fixtures, use
+  `machineID()` / `sessionID()` from `lib/ids-wire.ts`. Before asking for review of a PR that changes `schema/wire/` or a
+  contract package, run `python3 scripts/ci/merge_wire_types.py --root "$PWD" --base "$(git merge-base origin/main HEAD)"
+  --head HEAD`.
+
+## A PR stacked on one that was squash-merged (2026-12-08, #25895, #26215)
+
+- #25895 (web) was branched from #25875's (hub) branch. Once #25875 was squash-merged, `git merge origin/main` into the
+  web branch still saw the old merge base. Every file the hub PR changed conflicted: the schema, the hand-written
+  contract and the generated wire files of all five platforms. `main` held a later version of them than the commit the
+  web branch was stacked on.
+- For each conflicted file, check whether the stacked branch ever changed it:
+  `git diff --quiet <base PR's commit the branch was stacked on> <stacked head> -- <file>`. If it didn't, take main's
+  copy (`git checkout --theirs`). Afterwards `git diff --cached --stat origin/main` should list only the stacked PR's own
+  files. Then build: changes the base PR made after the stack point can still break the stacked PR's code. Here that was
+  the typed IDs in a test fixture.
+
 ## Make work visible early so it doesn't collide (2026-11-15, #8186)
 
 - Push the branch and open a draft PR on the day you claim an issue, with the plan in its body. Work kept only on a local
