@@ -446,4 +446,56 @@ struct TasksKernelSessionTests {
         #expect(matches("appointment"))
         #expect(!matches("groceries"))
     }
+
+    /// Personal To-dos' due sections (#24893): the module's buckets joined to the rows shown, in its order, an unknown
+    /// bucket, an item not shown and an empty bucket left out; the module's counts, or the rows shown under a search.
+    @Test func personalDueSectionsFollowTheModulesBuckets() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        func item(_ id: String) throws -> PersonalTodoItem {
+            try decoder.decode(PersonalTodoItem.self, from: Data(#"""
+            {"id":"\#(id)","title":"\#(id)","created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T09:00:00Z"}
+            """#.utf8))
+        }
+        let shown = try ["a", "b", "c", "d"].map(item)
+        let due = try JSONDecoder().decode(TodoBoardDue.self, from: Data("""
+        {"groups":[{"key":"overdue","total_count":2,"visible_count":2,"todo_ids":["b","gone"]},
+                   {"key":"someday_new","total_count":1,"visible_count":1,"todo_ids":["a"]},
+                   {"key":"due_today","total_count":0,"visible_count":0,"todo_ids":[]},
+                   {"key":"later","total_count":3,"visible_count":3,"todo_ids":["d","a","b"]}]}
+        """.utf8))
+        let whole = TasksKernelFormat.personalDueSections(due, shown: shown, narrowed: false)
+        #expect(whole.map(\.key) == [.overdue, .later])
+        #expect(whole.map { $0.items.map(\.id.rawValue) } == [["b"], ["d", "a"]])
+        #expect(whole.map(\.count) == [2, 3])
+        let searched = TasksKernelFormat.personalDueSections(due, shown: [shown[1], shown[3]], narrowed: true)
+        #expect(searched.map(\.count) == [1, 1])
+    }
+
+    /// The page reopens where this device left it (#24893): the calendar's day kept as a civil date, the Tasks filter
+    /// read back, and what cannot be read falling back to the default.
+    @Test func pagePositionsReadBackAndFallBack() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let march = calendar.date(from: DateComponents(year: 2027, month: 3, day: 14, hour: 23, minute: 30))!
+        let kept = TasksKernelFormat.storedDay(march, calendar: calendar)
+        #expect(kept == "2027-03-14")
+        let back = TasksKernelFormat.storedDay(kept, calendar: calendar)
+        #expect(back.map { calendar.dateComponents([.year, .month, .day], from: $0) } == DateComponents(year: 2027, month: 3, day: 14))
+        #expect(TasksKernelFormat.storedDay("", calendar: calendar) == nil)
+        #expect(TasksKernelFormat.storedDay("2027-02-30", calendar: calendar) == nil)
+        #expect(TasksKernelFormat.storedDay("soon", calendar: calendar) == nil)
+
+        let key = TasksKernelFormat.taskFilterKey
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        #expect(TasksKernelFormat.rememberedTaskFilter == .active)
+        TasksKernelFormat.rememberTaskFilter(.closed)
+        #expect(TasksKernelFormat.rememberedTaskFilter == .closed)
+        TasksKernelFormat.rememberTaskFilter(.all)
+        #expect(TasksKernelFormat.rememberedTaskFilter == .all)
+        UserDefaults.standard.set("later_choice", forKey: key)
+        #expect(TasksKernelFormat.rememberedTaskFilter == .active)
+    }
 }

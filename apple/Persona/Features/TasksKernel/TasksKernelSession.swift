@@ -122,7 +122,7 @@ final class TasksKernelSession {
         if nextCoreAccess.canRead {
             if coreStore == nil || coreStore?.scope != scopeKey.scope {
                 await coreStore?.send(.reset)
-                coreStore = CoreTasksStore(client: client, scope: scopeKey.scope, filter: .active)
+                coreStore = CoreTasksStore(client: client, scope: scopeKey.scope, filter: TasksKernelFormat.rememberedTaskFilter)
             }
             if scopeChanged || coreStore?.list.value == nil {
                 await coreStore?.send(.refresh)

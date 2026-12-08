@@ -256,6 +256,57 @@ nonisolated enum TasksKernelFormat {
         }
     }
 
+    /// One of Personal To-dos' due sections (#24893): a bucket of the module's, the rows of it the page shows in the
+    /// module's order, and the number its title shows.
+    struct PersonalDueSection: Identifiable {
+        let key: TodoBoardDueKey
+        let items: [PersonalTodoItem]
+        let count: Int
+        var id: String { key.rawValue }
+    }
+
+    /// The module's due buckets joined to the rows the page shows (`shown`), as the To-dos page joins the board's
+    /// (`TodoDueGroups.sections`): in the module's order, an item not shown or already drawn skipped, a bucket this
+    /// build does not know and one with no rows left out. Its number is the module's count, or the rows shown while a
+    /// search narrows the list. No bucketing or ordering of its own.
+    static func personalDueSections(_ due: TodoBoardDue, shown: [PersonalTodoItem], narrowed: Bool) -> [PersonalDueSection] {
+        let byID = Dictionary(shown.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+        var drawn: Set<String> = []
+        return due.groups.compactMap { group -> PersonalDueSection? in
+            guard TodoBoardDueKey.all.contains(group.key) else { return nil }
+            let items = group.todoIds.compactMap { id -> PersonalTodoItem? in
+                guard let item = byID[id.rawValue], drawn.insert(id.rawValue).inserted else { return nil }
+                return item
+            }
+            guard !items.isEmpty else { return nil }
+            return PersonalDueSection(key: group.key, items: items, count: narrowed ? items.count : group.totalCount)
+        }
+    }
+
+    /// A day as this device keeps a page's calendar position (#24893): "yyyy-MM-dd" in `calendar`, nil for none or
+    /// one it cannot read. Noon, so a daylight-saving midnight never moves it a day.
+    static func storedDay(_ text: String, calendar: Calendar = .current) -> Date? {
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)),
+              calendar.component(.day, from: day) == parts[2] else { return nil }
+        return day
+    }
+
+    static func storedDay(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// The Tasks page's filter as this device last left it (#24893), Active when none is kept or it cannot be read.
+    static let taskFilterKey = "tasks.filter"
+    static var rememberedTaskFilter: CoreTaskFilter {
+        UserDefaults.standard.string(forKey: taskFilterKey).flatMap(CoreTaskFilter.init(rawValue:)) ?? .active
+    }
+
+    static func rememberTaskFilter(_ filter: CoreTaskFilter) {
+        UserDefaults.standard.set(filter.rawValue, forKey: taskFilterKey)
+    }
+
     /// Personal To-dos' search (#24893, the web's `matchesPersonalSearch`): `words` (`TodoSearch.words`, "" for no
     /// search) in the title, the notes, the section or a checklist step, compared as the To-dos page's search compares
     /// (`localizedStandardContains`: case and width ignored).

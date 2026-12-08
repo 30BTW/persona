@@ -15,6 +15,8 @@ public final class PersonalTodosStore {
 
     public var manager: TaskManagerID { client.manager }
     public private(set) var list: TaskLoadState<[PersonalTodoItem]> = .idle
+    /// The active items by when they are due, from the read that gave `list` (nil from a module without it, #24893).
+    public private(set) var due: TodoBoardDue?
     public private(set) var selectedItem: PersonalTodoID?
     public private(set) var detail: TaskLoadState<PersonalTodoItem> = .idle
 
@@ -34,6 +36,7 @@ public final class PersonalTodosStore {
         case .reset:
             listRequest = UUID()
             list = .idle
+            due = nil
             clearDetail()
         }
     }
@@ -44,9 +47,10 @@ public final class PersonalTodosStore {
         listRequest = request
         list = .loading(previous: previous)
         do {
-            let items = try await client.list()
+            let page = try await client.page()
             guard listRequest == request else { return }
-            list = .loaded(items)
+            list = .loaded(page.items)
+            due = page.due
         } catch {
             guard listRequest == request else { return }
             list = Task.isCancelled || error is CancellationError ? restored(previous) : .failed(error, previous: previous)

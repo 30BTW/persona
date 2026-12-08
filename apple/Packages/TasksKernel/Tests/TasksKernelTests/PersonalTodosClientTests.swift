@@ -87,3 +87,24 @@ import Testing
     #expect(recorded["kind"] as? String == "agent")
     #expect((recorded["session"] as? [String: String])?["session_id"] == "session-1")
 }
+
+/// The list's `due` (#24893): the module's buckets in the To-dos board's shape, read beside the items; a module
+/// without it leaves it nil, and the store keeps the pair from one read.
+@MainActor
+@Test func personalListReadsDueBesideTheItems() async throws {
+    let due = #"{"groups":[{"key":"overdue","total_count":1,"visible_count":1,"todo_ids":["item-1"]},{"key":"due_today","total_count":0,"visible_count":0,"todo_ids":[]},{"key":"later","total_count":0,"visible_count":0,"todo_ids":[]}],"next_boundary":"2026-12-08T18:00:00+08:00","zone":"Asia/Shanghai"}"#
+    let hub = StubHub([
+        StubResponse(json: #"{"items":[\#(personalRow())],"due":\#(due)}"#),
+        StubResponse(json: #"{"items":[\#(personalRow())]}"#),
+    ])
+    let client = PersonalTodosClient(transport: hub.transport, manager: secondary)
+    let page = try await client.page()
+    #expect(page.items.count == 1)
+    #expect(page.due?.groups.map(\.key) == TodoBoardDueKey.all)
+    #expect(page.due?.groups.first?.todoIds.map(\.rawValue) == ["item-1"])
+    #expect(page.due?.nextBoundary == "2026-12-08T18:00:00+08:00")
+    let store = PersonalTodosStore(client: client)
+    await store.send(.refresh)
+    #expect(store.due == nil)
+    #expect(store.list.value?.count == 1)
+}

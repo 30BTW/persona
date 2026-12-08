@@ -112,8 +112,9 @@ struct TodoDueSections<Row: View>: View {
 }
 
 /// A bucket's header, as the status sections' (`SectionHeader`: the title and a `CountBadge`): Overdue's title and number
-/// in the red a row's overdue due date is drawn in (`TodoPlanLine`), Today's and Later's plain.
-private struct TodoDueHeader: View {
+/// in the red a row's overdue due date is drawn in (`TodoPlanLine`), Today's and Later's plain. Personal To-dos' due
+/// sections draw it too (#24893).
+struct TodoDueHeader: View {
     var key: TodoBoardDueKey
     var count: Int
 

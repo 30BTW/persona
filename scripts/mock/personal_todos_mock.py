@@ -57,6 +57,47 @@ def _items():
     return out
 
 
+def _due(items, now=None):
+    """The list's `due` (#24893), as the module answers it (server/internal/modules/personal-todos/due.go, the To-dos
+    board's rule): the active items (not done, not set aside for Someday past now) in overdue / due_today / later, in
+    this machine's zone (the simulator's and the browser's), with the next moment one changes bucket."""
+    now = now or datetime.now().astimezone()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    members = {"overdue": [], "due_today": [], "later": []}
+    nxt = None
+    for i, item in enumerate(items):
+        until = item.get("someday_until")
+        if item.get("done_at") or until and datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) > now:
+            continue
+        at = day = None
+        all_day = False
+        if item.get("due_at"):
+            at = datetime.strptime(item["due_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(now.tzinfo)
+            day = at.replace(hour=0, minute=0, second=0, microsecond=0)
+        elif item.get("due_date"):
+            day = datetime.strptime(item["due_date"], "%Y-%m-%d").replace(tzinfo=now.tzinfo)
+            at, all_day = day + timedelta(days=1), True
+        m = (i, item["id"], at, day, all_day)
+        if at is not None and now >= at:
+            members["overdue"].append(m)
+        elif at is not None and day == today:
+            members["due_today"].append(m)
+            nxt = at if nxt is None or at < nxt else nxt
+        else:
+            members["later"].append(m)
+            if day is not None:
+                nxt = day if nxt is None or day < nxt else nxt
+    members["overdue"].sort(key=lambda m: (-m[2].timestamp(), m[0]))
+    soonest = lambda m: (m[3] is None, m[3].timestamp() if m[3] else 0, not m[4], m[2].timestamp() if m[2] else 0, m[0])
+    members["due_today"].sort(key=soonest)
+    members["later"].sort(key=soonest)
+    out = {"groups": [{"key": k, "total_count": len(v), "visible_count": len(v), "todo_ids": [m[1] for m in v]}
+                      for k, v in members.items()]}
+    if nxt is not None:
+        out["next_boundary"] = nxt.isoformat()
+    return out
+
+
 def _calendar_day(item):
     if item.get("due_date"):
         return item["due_date"]
@@ -168,7 +209,8 @@ def register(d):
         return next((x for x in state["items"] if x["id"] == item_id), None)
 
     def listed(h, req):
-        h.send_json({"items": [x for x in state["items"] if not x.get("schedule_only")]})
+        listed_items = [x for x in state["items"] if not x.get("schedule_only")]
+        h.send_json({"items": listed_items, "due": _due(listed_items)})
 
     def one(h, req):
         item = find(req.match["id"])

@@ -2,6 +2,17 @@ import Foundation
 import PersonaWire
 import TasksKernel
 
+/// One read of the checklist: its items and, when the module sends them, the active ones by when they are due.
+public struct PersonalTodoPage: Sendable {
+    public let items: [PersonalTodoItem]
+    public let due: TodoBoardDue?
+
+    public init(items: [PersonalTodoItem], due: TodoBoardDue? = nil) {
+        self.items = items
+        self.due = due
+    }
+}
+
 public actor PersonalTodosClient {
     public nonisolated let manager: TaskManagerID
     private let transport: TaskTransport
@@ -13,8 +24,14 @@ public actor PersonalTodosClient {
     }
 
     public func list() async throws -> [PersonalTodoItem] {
+        try await page().items
+    }
+
+    /// The list and, from a module that sends it (#24893), its active items by when they are due: the To-dos board's
+    /// buckets in the same shape (`TodoBoardDue`), worked out by the module in the owner's time zone.
+    public func page() async throws -> PersonalTodoPage {
         let result = try await transport.request(prefix + ["items"], manager: manager).decode(ListReply.self)
-        return result.items ?? []
+        return PersonalTodoPage(items: result.items ?? [], due: result.due)
     }
 
     public func detail(_ id: PersonalTodoID) async throws -> PersonalTodoItem {
@@ -106,7 +123,10 @@ public actor PersonalTodosClient {
         return response
     }
 
-    private struct ListReply: Decodable { let items: [PersonalTodoItem]? }
+    private struct ListReply: Decodable {
+        let items: [PersonalTodoItem]?
+        let due: TodoBoardDue?
+    }
     private struct ItemReply: Decodable { let item: PersonalTodoItem }
     private struct DelegationReply: Decodable {
         let taskID: TaskID

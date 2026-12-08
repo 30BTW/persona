@@ -352,6 +352,7 @@ private struct CoreTasksFilterStrip: View {
             choose: { chosen in
                 guard let next = Self.order.first(where: { $0.filterID == chosen }) else { return }
                 Haptics.tap()
+                TasksKernelFormat.rememberTaskFilter(next)
                 Task { await store.send(.setFilter(next)) }
             },
             scrollID: "tasksKernel.core.filters",
