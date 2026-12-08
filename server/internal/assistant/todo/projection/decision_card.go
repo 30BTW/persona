@@ -12,7 +12,9 @@ import (
 // dismiss route takes, which refuses it otherwise). A decision the owner answers on its row (at least two labelled options, and not an expired form, which
 // expired says) also offers Write another answer, and Ask in main chat while the decision is still theirs to make (the
 // to-do open, its review needing them, the round not set aside). A decision is something to answer; the class of any
-// other ask (a verification, a conclusion) is not decided here. No ask: no card.
+// other ask (a verification, a conclusion) is not decided here. A blocked decision (its recorded answer refused,
+// #25490) takes only that answer again, its card's own answer: Later, and Don't handle, which hands the recorded answer
+// to the supervisor (the asks route's decline, #25534), with no other way to answer it. No ask: no card.
 func DecisionCard(f Facts, expired bool) *proto.PendingCard {
 	a := f.Ask
 	if a == nil {
@@ -24,6 +26,10 @@ func DecisionCard(f Facts, expired bool) *proto.PendingCard {
 		return c
 	}
 	c.CardClass = proto.PendingCardClassAnswer
+	if a.Delivery == deliveryBlocked {
+		c.Actions[1].Disabled = false
+		return c
+	}
 	labelled := 0
 	for _, o := range a.Options {
 		if strings.TrimSpace(o.Label) != "" {

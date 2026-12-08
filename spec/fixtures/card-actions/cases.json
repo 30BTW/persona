@@ -266,6 +266,64 @@
       }
     },
     {
+      "name": "task-decision-blocked",
+      "description": "Its recorded answer was refused by the Agent's computer before anything was typed (delivery blocked, #25490): only that answer can be sent again (#25534).",
+      "input": {
+        "shape": "decision",
+        "facts": {
+          "ask": {
+            "outcome": "decide",
+            "verdict": "Merge the export fix now, or wait for a review?",
+            "asked_at": "2026-12-01T10:00:00Z",
+            "options": [
+              {
+                "label": "Merge now"
+              },
+              {
+                "label": "Wait for review"
+              }
+            ],
+            "delivery": "blocked",
+            "chosen": "Merge now"
+          },
+          "supervision": {
+            "reviews": [
+              {
+                "at": "2026-12-01T10:00:00Z",
+                "verdict": "needs_user"
+              }
+            ],
+            "updated_at": "2026-12-01T10:05:00Z"
+          }
+        },
+        "expired": false
+      },
+      "expected": {
+        "card_class": "answer",
+        "actions": [
+          {
+            "key": "later"
+          },
+          {
+            "key": "dismiss"
+          }
+        ]
+      },
+      "today": {
+        "web": "drawn as an ordinary decision: its options and Write another answer, both refused (409 answer_recorded), and Don't handle through the decision-dismiss route, which refuses it (no decision review waits)",
+        "ios": "drawn as an ordinary decision: its options and Other…, both refused (409 answer_recorded); Don't handle greyed (no decision_review)",
+        "differs": [
+          "dismiss",
+          "write_other"
+        ]
+      },
+      "decided": {
+        "rule": "the card's answer is Send again, which answers the round with its chosen; later as on any decision; dismiss is usable and hands the recorded answer to the supervisor through the asks route's decline (200, delivered none), never the decision-dismiss route; no ask_in_main or write_other",
+        "web": "draw Send again in place of the options, and send Don't handle on a blocked round as the asks route's decline",
+        "ios": "draw Send again in place of the options, and send Don't handle on a blocked round as the asks route's decline"
+      }
+    },
+    {
       "name": "task-decision-done",
       "description": "The to-do is done while its decision card is still listed.",
       "input": {

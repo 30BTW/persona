@@ -35,7 +35,7 @@ does not group its ⋯.
 `disabled` means drawn but not usable, for a reason the hub knows. Today that is Don't handle (`dismiss`) on an ask
 no decision review waits on (no `decision_review`: the to-do is done, its review moved on, or the ask is a verification
 or an expired question): the hub's dismiss route refuses it then (`409 decision_review_changed`). The web client draws
-it usable there and shows that error when it is pressed; the iPhone client greys it. A client's own reasons (a request
+it usable there and shows that error when it is pressed; the iPhone client greys it. A blocked decision (its recorded answer refused, `delivery: "blocked"`, #25490) is the exception: its Don't handle is usable and goes through the asks route's `decline`, which hands the recorded answer to the supervisor (#25534), and it offers no other way to answer. A client's own reasons (a request
 under way, a device that may not answer this session) apply on top of any action.
 
 ## Which behaviour the table follows
