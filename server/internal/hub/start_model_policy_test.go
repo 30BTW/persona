@@ -43,8 +43,9 @@ func setupModelPolicyHub(t *testing.T) (*Hub, http.Handler, *atomic.Int32) {
 	nodePeer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case "launchers.list":
-			// No ~/.zshrc launchers; only built-in claude + managed channels.
-			return map[string]any{"launchers": []any{}}, nil
+			// No ~/.zshrc launchers: plain claude alone, as a node with Claude Code installed lists it (node
+			// mergeLaunchers), plus the managed channels. An empty answer would be no list (assistant LaunchersHere).
+			return map[string]any{"launchers": []any{map[string]any{"name": "claude", "display_name": "Claude Code"}}}, nil
 		case "launchers.models":
 			var req struct {
 				Name string `json:"name"`
