@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -1026,6 +1026,94 @@ test('runtime.binary_update cuts over new sessions live while an active turn fin
   assert.equal(done1.pid, oldPid)
   assert.equal(done1.ext, '')
   await until('superseded old-binary worker retired', () => events().some((e) => e.kind === 'exit' && e.pid === oldPid))
+})
+
+test('runtime.binary_update cuts over queued and exited assistant workers onto the new binary without respawning the old one', { timeout: 10_000 }, async (t) => {
+  const { home, node, events } = await poolFixture(t, {
+    sharedAcpIdleMs: 0,
+    assistantAcpIdleMs: 300_000,
+    coldStartGateMs: 0,
+  })
+  const asstCwd = join(home, 'cutover-asst')
+  const deadAsstCwd = join(home, 'cutover-asst-dead')
+  mkdirSync(asstCwd)
+  mkdirSync(deadAsstCwd)
+  const scriptPath = join(home, 'fake-acp.mjs')
+  const binV1 = join(home, 'fake-agy')
+  const binV2 = join(home, 'fake-agy-v2')
+  writeFileSync(binV2, `#!/bin/sh\nexport PERSONA_ASSISTANT_BIN=binary-v2\nexec '${process.execPath}' '${scriptPath}' '${home}' "$@"\n`)
+  chmodSync(binV2, 0o700)
+
+  // 1. Assistant session whose worker exited before runtime.binary_update (acp.proc === null).
+  const sDead = await node.peer.call('session.start', { cwd: deadAsstCwd, assistant: true })
+  const deadSid = sDead.session.session_id
+  const deadRawId = toAgyId(deadSid)
+  await node.peer.call('session.send', { session_id: deadSid, assistant: true, text: 'before-exit' })
+  const deadFirst = await until('first turn on exited assistant done', () => events().find((e) => e.kind === 'prompt_done' && e.sessionId === deadRawId))
+  assert.equal(deadFirst.ext, '')
+  await until('exited assistant pid reported', () => node.last('runtime.assistant_pids')?.pids?.[deadSid] === deadFirst.pid)
+  process.kill(deadFirst.pid, 'SIGKILL')
+  await until('exited assistant pid cleared', () => !node.last('runtime.assistant_pids')?.pids?.[deadSid])
+
+  // 2. Active assistant session with a queued follow-up turn while runtime.binary_update fires.
+  const chAsst = {
+    id: 'gw-asst-cutover',
+    auth_mode: 'gemini-api-key',
+    rev: 'r1',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'https://asst-cutover.example.com',
+      GEMINI_API_KEY: 'secret-cutover-key',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+  const gate = join(home, 'release-asst-cutover')
+  const sAsst = await node.peer.call('session.start', {
+    cwd: asstCwd,
+    assistant: true,
+    channel: chAsst,
+    env: { OLD_KEY: 'keep-bin-cutover' },
+    prompt: `hold:${gate}`,
+  })
+  const asstSid = sAsst.session.session_id
+  const asstRawId = toAgyId(asstSid)
+  const oldAsstPid = await until('assistant Turn 1 holding on v1', () => events().find((e) => e.kind === 'holding' && e.sessionId === asstRawId)?.pid)
+
+  // Queue Turn 2 (omitting channel and env so cutover must preserve both from the retired worker).
+  const queuedSend = await node.peer.call('session.send', {
+    session_id: asstSid,
+    assistant: true,
+    text: 'queued-after-upgrade',
+  })
+  assert.equal(queuedSend.queued, true)
+
+  const spawnsBeforeUpdate = events().filter((e) => e.kind === 'spawn').length
+  const updated = await node.peer.call('runtime.binary_update', { path: binV2 })
+  assert.equal(updated.ok, true)
+  // Remove binV1 to ensure neither worker can silently respawn the obsolete binary.
+  unlinkSync(binV1)
+
+  // Release Turn 1: Turn 1 finishes on oldAsstPid (v1), Turn 2 cuts over to a new binV2 worker preserving env + channel.
+  writeFileSync(gate, 'go')
+  await until('assistant Turn 1 and queued Turn 2 done', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === asstRawId).length === 2)
+  const asstDone = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === asstRawId)
+  assert.equal(asstDone[0].pid, oldAsstPid)
+  assert.equal(asstDone[0].ext, '')
+  assert.notEqual(asstDone[1].pid, oldAsstPid)
+  assert.equal(asstDone[1].ext, 'binary-v2')
+  assert.equal(asstDone[1].oldKey, 'keep-bin-cutover')
+  assert.equal(asstDone[1].key, 'secret-cutover-key')
+  assert.equal(asstDone[1].base, 'https://asst-cutover.example.com')
+  await until('old assistant v1 worker exited', () => events().some((e) => e.kind === 'exit' && e.pid === oldAsstPid))
+
+  // Previously exited assistant session also spawns on binV2 instead of reusing the stale dead client.
+  await node.peer.call('session.send', { session_id: deadSid, assistant: true, text: 'after-exit-upgrade' })
+  await until('exited assistant Turn 2 done on v2', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === deadRawId).length === 2)
+  const deadSecond = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === deadRawId)[1]
+  assert.equal(deadSecond.ext, 'binary-v2')
+
+  const spawnsAfterUpdate = events().filter((e) => e.kind === 'spawn').slice(spawnsBeforeUpdate)
+  assert.ok(spawnsAfterUpdate.length >= 2, 'expected v2 spawns for both assistant sessions')
+  assert.deepEqual(spawnsAfterUpdate.filter((e) => e.ext !== 'binary-v2'), [], 'old binary was respawned after runtime.binary_update')
 })
 
 test('cold-start courtesy window does not burn its full duration on every new worker during a long session', { timeout: 10_000 }, async (t) => {
