@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -444,17 +445,7 @@ func (f *fakeHub) interrupted() []string {
 	return out
 }
 
-func (f *fakeHub) sentTo(id string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, a := range f.sends {
-		if a["session_id"] == id {
-			n++
-		}
-	}
-	return n
-}
+func (f *fakeHub) sentTo(id string) int { return len(assistantSendsTo(f, id)) }
 
 // waitReportQueue waits for the scheduled report send to finish, including batches that produce no card.
 func waitReportQueue(t *testing.T, s *Service) {
@@ -1344,14 +1335,10 @@ func text(role, s string) proto.Item { return proto.Item{Kind: proto.KindText, R
 
 // noticesTo are the texts sent into assistant conversation id.
 func (f *fakeHub) noticesTo(id string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	var out []string
-	for _, a := range f.sends {
-		if a["session_id"] == id {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
+	for _, a := range assistantSendsTo(f, id) {
+		text, _ := a["text"].(string)
+		out = append(out, text)
 	}
 	return out
 }
@@ -2051,6 +2038,29 @@ func stopSupervisionTimers(s *Service) {
 	cancel()
 	s.running.Store(&ctx)
 	s.stopSuperviseTimers()
+}
+
+// supervisedBubble runs fn in a synctest bubble on newSupervisedService's task: its digests, windows and cleanup pass
+// on the bubble's clock, and a window that is to see nothing ends only once nothing can run before its end. The hub
+// starts no fake model, for tests that ask none: a model server's listener never counts as durably blocked.
+func supervisedBubble(t *testing.T, fn func(t *testing.T, s *Service, f *fakeHub, todo Todo)) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub()
+		f.sessions["box"], f.settings, f.ownModels = nil, &Settings{Timezone: "Asia/Shanghai"}, true
+		s, todo := newSupervisedServiceOnHub(t, f, nil, Options{})
+		// Runs ahead of the fixture's stopSuperviseTimers, which waits on digestMu: a digest still confirming its send
+		// holds it, and a mutex wait never counts as blocked, so the clock would stand still. Stopped, no timer starts one.
+		t.Cleanup(func() {
+			s.supervise.mu.Lock()
+			s.supervise.stopped = true
+			s.supervise.mu.Unlock()
+			for !s.supervise.digestMu.TryLock() {
+				time.Sleep(time.Millisecond) // sleep-ok: the digest finishes on the bubble's clock
+			}
+			s.supervise.digestMu.Unlock()
+		})
+		fn(t, s, f, todo)
+	})
 }
 
 // newSupervisedService is newQuietService with a task handed out from the main conversation, its agent s1 on box

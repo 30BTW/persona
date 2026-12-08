@@ -115,6 +115,20 @@ func countSentinelEscalationNotices(f *fakeHub) int {
 	return count
 }
 
+// waitSentinelEscalation waits for what: a rendered interrupted escalation notice whose text has want. It returns it.
+func waitSentinelEscalation(t *testing.T, f *fakeHub, what, want string) (esc string) {
+	t.Helper()
+	waitFor(t, what, func() bool {
+		for _, esc = range f.notices() {
+			if strings.Contains(esc, "signal=interrupted") && strings.Contains(esc, want) {
+				return true
+			}
+		}
+		return false
+	})
+	return esc
+}
+
 // The classifier hook records a pending episode and the watch planner sends the first bounded nudge through the
 // supervised-task send path, with the stable marker and a durable attempt count.
 func TestSentinelRecoverySendsBoundedNudge(t *testing.T) {
@@ -176,16 +190,7 @@ func TestSentinelRecoveryEscalatesOnceAtCap(t *testing.T) {
 	if sent := sentToAgent(f); len(sent) != 0 {
 		t.Fatalf("at cap the planner must not send another nudge, got %d", len(sent))
 	}
-	var esc string
-	waitFor(t, "the interrupted escalation notice", func() bool {
-		for _, n := range f.notices() {
-			if strings.Contains(n, "signal=interrupted") {
-				esc = n
-				return true
-			}
-		}
-		return false
-	})
+	esc := waitSentinelEscalation(t, f, "the interrupted escalation notice", "")
 	if !strings.Contains(esc, "No response requested.") {
 		t.Fatalf("escalation detail lacks the sanitized sentinel cause: %s", esc)
 	}
@@ -403,18 +408,10 @@ func TestSentinelRecoveryRefusedResumeConvergesToEscalation(t *testing.T) {
 	// Sweep 2 with a freshly loaded document, exactly as production superviseWatch does each tick: the cap branch
 	// must now fire the escalation instead of the entry guard parking the episode. The escalation is queued as a
 	// supervision signal and rendered into the main conversation's digest (the same notice path the cap test pins).
+	// The sweep is now, as production's is: a sweep time ahead of the clock held the escalation's digest until then.
 	doc2 := s.loadSentinelRecovery(ctx)
-	s.maybeSentinelRecoveryDoc(ctx, todo, agents, machineSessions{}, time.Now().Add(time.Second), doc2)
-	var escNotice string
-	waitFor(t, "the exhausted escalation notice", func() bool {
-		for _, n := range f.notices() {
-			if strings.Contains(n, "signal=interrupted") && strings.Contains(n, "No response requested.") {
-				escNotice = n
-				return true
-			}
-		}
-		return false
-	})
+	s.maybeSentinelRecoveryDoc(ctx, todo, agents, machineSessions{}, time.Now(), doc2)
+	escNotice := waitSentinelEscalation(t, f, "the exhausted escalation notice", "No response requested.")
 	if !strings.Contains(escNotice, strconv.Itoa(capOne)) {
 		t.Fatalf("escalation notice should carry the attempt count %d: %q", capOne, escNotice)
 	}
@@ -469,18 +466,10 @@ func TestSentinelRecoveryDirectSendFailureConvergesToEscalation(t *testing.T) {
 	}
 
 	// Sweep 2 with a freshly loaded document (production watch reloads each tick): cap reached -> escalation once.
+	// It is now, not ahead of the clock, so the escalation's digest is due at once (see the refused-resume test).
 	doc2 := s.loadSentinelRecovery(ctx)
-	s.maybeSentinelRecoveryDoc(ctx, todo, agents, machineSessions{}, time.Now().Add(time.Second), doc2)
-	var escNotice string
-	waitFor(t, "the exhausted escalation notice after direct-send failures", func() bool {
-		for _, n := range f.notices() {
-			if strings.Contains(n, "signal=interrupted") && strings.Contains(n, "No response requested.") {
-				escNotice = n
-				return true
-			}
-		}
-		return false
-	})
+	s.maybeSentinelRecoveryDoc(ctx, todo, agents, machineSessions{}, time.Now(), doc2)
+	escNotice := waitSentinelEscalation(t, f, "the exhausted escalation notice after direct-send failures", "No response requested.")
 	if !strings.Contains(escNotice, strconv.Itoa(capOne)) {
 		t.Fatalf("escalation notice should carry the attempt count %d: %q", capOne, escNotice)
 	}
@@ -722,22 +711,14 @@ func TestSentinelRecoveryUnreadableWorkerEscalatesAtNotReadyBound(t *testing.T) 
 		EpisodeKey: "ep-offline", WorkKey: "w-offline", Pending: true,
 	}})
 
+	// A second apart, the last one now: an escalation signalled ahead of the clock waits that long for its digest.
 	for sweep := 1; sweep <= sentinelNotReadyMost; sweep++ {
-		s.maybeSentinelRecovery(ctx, todo, sentinelTestAgents(), lists, time.Now().Add(time.Duration(sweep)*time.Second))
+		s.maybeSentinelRecovery(ctx, todo, sentinelTestAgents(), lists, time.Now().Add(time.Duration(sweep-sentinelNotReadyMost)*time.Second))
 	}
 	if sent := sentToAgent(f); len(sent) != 0 {
 		t.Fatalf("an unreadable worker must never receive a nudge, got %v", sent)
 	}
-	var esc string
-	waitFor(t, "the unreadable-worker escalation notice", func() bool {
-		for _, n := range f.notices() {
-			if strings.Contains(n, "signal=interrupted") && strings.Contains(n, "could not be read or reached") {
-				esc = n
-				return true
-			}
-		}
-		return false
-	})
+	esc := waitSentinelEscalation(t, f, "the unreadable-worker escalation notice", "could not be read or reached")
 	if !strings.Contains(esc, "3 consecutive supervision sweeps") {
 		t.Fatalf("escalation detail should carry the bound count: %q", esc)
 	}
@@ -903,7 +884,7 @@ func TestSentinelRecoveryStorelessKeepsInMemoryBudgetAndEscalates(t *testing.T) 
 	// Install a nil store accessor: load/save take the process-memory fallback.
 	s.setStore(func() Store { return nil })
 
-	work := time.Now()
+	work := time.Now().Add(-2 * time.Second) // the last sweep below is now: its escalation's digest is due at once
 	if !s.noteSentinelTurn(ctx, todo, work) {
 		t.Fatal("noteSentinelTurn should own the sentinel turn even on a storeless hub")
 	}
@@ -916,14 +897,7 @@ func TestSentinelRecoveryStorelessKeepsInMemoryBudgetAndEscalates(t *testing.T) 
 	s.maybeSentinelRecovery(ctx, todo, sentinelTestAgents(), listsOffline, work.Add(time.Second))
 	s.maybeSentinelRecovery(ctx, todo, sentinelTestAgents(), listsOffline, work.Add(2*time.Second))
 
-	waitFor(t, "the storeless unreadable-worker escalation", func() bool {
-		for _, n := range f.notices() {
-			if strings.Contains(n, "signal=interrupted") && strings.Contains(n, "could not be read or reached") {
-				return true
-			}
-		}
-		return false
-	})
+	waitSentinelEscalation(t, f, "the storeless unreadable-worker escalation", "could not be read or reached")
 	got := sentinelBudget(t, s)[todo.ID]
 	if !got.Escalated || got.Pending {
 		t.Fatalf("storeless episode should converge to escalation in memory: %+v", got)

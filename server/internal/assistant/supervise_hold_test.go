@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -257,10 +258,12 @@ func TestQueuedOwnerInputSupervisionPromotion(t *testing.T) {
 	}
 }
 
+// In a synctest bubble: completionRuns.Wait also waits out the Agents business's settle window (15 s) of a turn end.
 func TestQueuedOwnerInputSupervisionPushFollowsTheEndingTurn(t *testing.T) {
 	for _, boundary := range []string{"separate turns", "continuous turns", "interrupted"} {
-		t.Run(boundary, func(t *testing.T) {
+		runBubble(t, boundary, func(t *testing.T) {
 			ft := newFleetTestOn(t, &memStore{})
+			endFleetQueue(t, ft.s)
 			fastDone(ft)
 			ctx := t.Context()
 			work := proto.Session{MachineID: "mac", SessionID: "conv1", Assistant: true, Agent: "codex", Status: proto.StatusWorking, UpdatedAt: time.Now()}
@@ -408,30 +411,33 @@ func TestSupervisionHoldSurvivesRoutineTools(t *testing.T) {
 }
 
 func TestSupervisionHoldClearsBeforeFinishedPush(t *testing.T) {
-	ft := newFleetTestOn(t, &memStore{})
-	fastDone(ft)
-	ctx := t.Context()
-	work := proto.Session{MachineID: "mac", SessionID: "conv1", Assistant: true, Agent: "codex", Status: proto.StatusWorking, UpdatedAt: time.Now()}
-	done := work
-	done.Status, done.LastText = proto.StatusDone, "Routine check complete."
-	if err := ft.s.holdPushes(ctx, work.SessionID); err != nil {
-		t.Fatal(err)
-	}
-	ft.sessions("mac", work)
-	ft.sessions("mac", done)
-	if ft.s.supervising(work.SessionID) {
-		t.Fatal("the completed supervision hold is still active")
-	}
-	ft.s.fleet.completionRuns.Wait()
-	if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
-		t.Fatalf("quiet supervision completion was pushed: %v", got)
-	}
-	ft.sessions("mac", work)
-	done.LastText = "The requested result."
-	ft.sessions("mac", done)
-	if got := ft.pushesOf(assistantwire.NotifyDone, 1, 2*time.Second); len(got) != 1 || got[0].Body != done.LastText {
-		t.Fatalf("ordinary completion push = %v", got)
-	}
+	synctest.Test(t, func(t *testing.T) { // as in TestQueuedOwnerInputSupervisionPushFollowsTheEndingTurn
+		ft := newFleetTestOn(t, &memStore{})
+		endFleetQueue(t, ft.s)
+		fastDone(ft)
+		ctx := t.Context()
+		work := proto.Session{MachineID: "mac", SessionID: "conv1", Assistant: true, Agent: "codex", Status: proto.StatusWorking, UpdatedAt: time.Now()}
+		done := work
+		done.Status, done.LastText = proto.StatusDone, "Routine check complete."
+		if err := ft.s.holdPushes(ctx, work.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		ft.sessions("mac", work)
+		ft.sessions("mac", done)
+		if ft.s.supervising(work.SessionID) {
+			t.Fatal("the completed supervision hold is still active")
+		}
+		ft.s.fleet.completionRuns.Wait()
+		if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
+			t.Fatalf("quiet supervision completion was pushed: %v", got)
+		}
+		ft.sessions("mac", work)
+		done.LastText = "The requested result."
+		ft.sessions("mac", done)
+		if got := ft.pushesOf(assistantwire.NotifyDone, 1, 2*time.Second); len(got) != 1 || got[0].Body != done.LastText {
+			t.Fatalf("ordinary completion push = %v", got)
+		}
+	})
 }
 
 func TestSupervisionHoldClearFailurePreventsOwnerSendUntilRetry(t *testing.T) {
