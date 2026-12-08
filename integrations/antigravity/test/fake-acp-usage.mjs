@@ -33,6 +33,11 @@ const server = createServer(async (req, res) => {
   const method = req.url.split('/').at(-1)
   appendFileSync(calls, JSON.stringify({ method, params, worker: process.pid }) + '\n')
   if (method === 'RetrieveUserQuotaSummary') {
+    const holdPath = `${directory}/quota-hold`
+    if (existsSync(holdPath)) {
+      writeFileSync(`${directory}/quota-held`, `${process.pid}\n`)
+      while (existsSync(holdPath)) await new Promise((resolve) => setTimeout(resolve, 10))
+    }
     res.end(JSON.stringify({ response: JSON.parse(readFileSync(`${directory}/quota.json`, 'utf8')) }))
     return
   }
