@@ -269,4 +269,82 @@ describe("FilesPanel scope, FindResults, and retry state", () => {
     expect(requested.some((r) => r.startsWith("/api/v1/machines/m2/file"))).toBe(false);
     expect(host.textContent).toContain("only-m2.txt");
   });
+
+  it("opens files from FindResults and FilesTree after switching mid on a mounted panel", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://local.invalid");
+      if (u.pathname.endsWith("/git/status")) return Response.json({ is_repo: false, files: [], commits: [] });
+      if (u.pathname.endsWith("/fs")) {
+        const dir = u.searchParams.get("path")!;
+        if (u.pathname.startsWith("/api/v1/machines/m1/fs")) {
+          return Response.json({ path: dir, entries: [{ name: "m1-doc.txt", dir: false, size: 4 }], truncated: false });
+        }
+        return Response.json({ path: dir, entries: [{ name: "m2-doc.txt", dir: false, size: 4 }], truncated: false });
+      }
+      if (u.pathname.startsWith("/api/v1/machines/m2/fs/find")) {
+        return Response.json({ cwd: u.searchParams.get("cwd"), files: ["m2-doc.txt"], truncated: false });
+      }
+      if (u.pathname.startsWith("/api/v1/machines/m2/file")) {
+        const p = u.searchParams.get("path")!;
+        return Response.json({ path: p, name: "m2-doc.txt", size: 7, mime: "text/plain", text: "m2 body", next: 0, revision: "r1", truncated: false, is_dir: false });
+      }
+      return Response.json({});
+    }));
+
+    // Mount in tree mode on m1, then switch mid to m2 on the same mounted FilesPanel.
+    localStorage.setItem("persona.files.view", "tree");
+    await act(async () => root.render(<FilesPanel mid="m1" sid="s1" cwd="/work/repo" onClose={() => {}} />));
+    await flush();
+    expect(host.textContent).toContain("m1-doc.txt");
+
+    await act(async () => root.render(<FilesPanel mid="m2" sid="s2" cwd="/work/repo" onClose={() => {}} />));
+    await flush();
+    expect(host.textContent).toContain("m2-doc.txt");
+
+    // 1. Clicking a file in FilesTree on m2 must open it (not write to m1's openState).
+    const treeItem = host.querySelector<HTMLButtonElement>('button[title="/work/repo/m2-doc.txt"]')!;
+    expect(treeItem).toBeTruthy();
+    await act(async () => treeItem.click());
+    await flush();
+    expect(host.querySelector('[data-testid="file-workbench"]')).toBeTruthy();
+    expect(host.textContent).toContain("m2 body");
+
+    // Return to browser, search in FindResults on m2, and click the Find hit to open it.
+    await act(async () => button(t("session-files-parts.back"))!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="file-workbench"]')).toBeNull();
+    const input = host.querySelector<HTMLInputElement>("input[type='search'], input")!;
+    await setInput(input, "m2-doc");
+    const hitBtn = host.querySelector<HTMLButtonElement>('[data-testid="files-find"] button')!;
+    expect(hitBtn).toBeTruthy();
+    await act(async () => hitBtn.click());
+    await flush();
+    expect(host.querySelector('[data-testid="file-workbench"]')).toBeTruthy();
+    expect(host.textContent).toContain("m2 body");
+  });
+
+  it("falls back to cwd via startGone when kept path is 404 after mid change", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://local.invalid");
+      if (u.pathname.endsWith("/git/status")) return Response.json({ is_repo: false, files: [], commits: [] });
+      if (u.pathname.endsWith("/fs")) {
+        const dir = u.searchParams.get("path")!;
+        if (u.pathname.startsWith("/api/v1/machines/m2/fs") && dir === "/work/repo/gone-dir") {
+          return Response.json({ error: "not found", code: "not_found" }, { status: 404 });
+        }
+        return Response.json({ path: dir, entries: [{ name: dir === "/work/repo" ? "cwd-root.txt" : "sub.txt", dir: false, size: 4 }], truncated: false });
+      }
+      return Response.json({});
+    }));
+
+    await act(async () => root.render(<FilesPanel mid="m1" sid="s1" cwd="/work/repo" path="/work/repo/gone-dir" kept onClose={() => {}} />));
+    await flush();
+    expect(host.textContent).toContain("sub.txt");
+
+    // Switch mid to m2 where the kept path no longer exists (404 not_found).
+    await act(async () => root.render(<FilesPanel mid="m2" sid="s2" cwd="/work/repo" path="/work/repo/gone-dir" kept onClose={() => {}} />));
+    await flush();
+    expect(host.textContent).toContain("cwd-root.txt");
+    expect(host.textContent).not.toContain(t("session-filespanel.open_failed"));
+  });
 });

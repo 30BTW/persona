@@ -157,10 +157,10 @@ export function FilesPanel({
   const setOpen = useCallback(
     (next: OpenFile[] | ((o: OpenFile[]) => OpenFile[])) =>
       setOpenState((cur) => {
-        const base = cur.mid === mid ? cur.files : [];
+        const base = cur.mid === mid ? cur.files : initialOpen;
         return { mid, files: typeof next === "function" ? next(base) : next };
       }),
-    [mid],
+    [mid, initialOpen],
   );
   const [treePref, setTreePref] = useState<boolean | null>(null);
   // whether the tree shows beside a file on a wide panel, as last chosen there (kept in this browser, #25359); a narrow
@@ -290,7 +290,7 @@ export function FilesPanel({
   const keptStart = kept && path && path !== cwd ? path : undefined;
   const startGone = useCallback(() => {
     if (keptStart) setHistory((h) => (h.current === keptStart ? { current: cwd, back: [], forward: [] } : h));
-  }, [keptStart, cwd]);
+  }, [keptStart, cwd, setHistory]);
   const treeRoot = dir === "~" && home ? home : dir.startsWith("~/") && home ? home + dir.slice(1) : dir;
   const reveal = useMemo(() => revealDirs(treeRoot, viewing?.path), [treeRoot, viewing?.path]);
 
@@ -375,7 +375,7 @@ export function FilesPanel({
       setHeaderPopoverOpen(false);
       if (overlayTree && !isImagePath(p)) setTreePref(false);
     },
-    [overlayTree],
+    [overlayTree, setOpen],
   );
   const openFindHit = useCallback(
     (hit: NameHit) => {
