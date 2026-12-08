@@ -461,6 +461,9 @@ func (r LauncherHealth) withEndpoint(ep assistantwire.EndpointHealth, fallbackLa
 	if r.State == HealthOK {
 		r.Fails, r.Repairs, r.BlockedReason = 0, 0, ""
 	}
+	if r.Kind != ErrKindUsageLimit {
+		r.ResetsAt, r.LimitModels, r.LimitResets = nil, nil, nil
+	}
 	return r
 }
 
