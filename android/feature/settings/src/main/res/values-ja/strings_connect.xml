@@ -36,7 +36,7 @@
     <string name="settings_pairing_next">次へ</string>
     <string name="settings_pairing_paste">リンクを貼り付け</string>
     <string name="settings_pairing_back_to_scan">スキャンに戻る</string>
-    <string name="settings_pairing_connect_body">ハブをインストールすると画面に QR コードが表示されます。接続済みのデバイスで設定から「デバイス › 新しいデバイスを接続」（Apple デバイスでは「詳細設定 › デバイスとペアリング › デバイス」、Web では「詳細 › デバイス」、Android では「デバイス」）を開き、そこに出るコードを読み取ることもできます。</string>
+    <string name="settings_pairing_connect_body">ハブをインストールすると画面に QR コードが表示されます。接続済みのデバイスで設定から「デバイス › 新しいデバイスを接続」（Apple デバイスでは「詳細設定 › デバイスとペアリング › デバイス」、Web では「詳細 › デバイス」、Android では「詳細 › デバイス」）を開き、そこに出るコードを読み取ることもできます。</string>
     <string name="settings_pairing_scan">スキャンしてペアリング</string>
     <string name="settings_pairing_connect_push">Googleサービスがなくても通知を受け取れます。通知はスマートフォンとハブの常時接続で届きます。</string>
     <string name="settings_pairing_saved_title">ペアリングで保存されるもの</string>

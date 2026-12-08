@@ -38,7 +38,7 @@
     <string name="settings_pairing_next">Next</string>
     <string name="settings_pairing_paste">Paste link</string>
     <string name="settings_pairing_back_to_scan">Back to scanning</string>
-    <string name="settings_pairing_connect_body">When the hub is installed it shows a QR code on screen. You can also open Settings and go to Devices › Connect a new device on a device that\'s already connected (under Advanced › Devices &amp; Pairing on Apple, or Advanced on Web), and scan the code there.</string>
+    <string name="settings_pairing_connect_body">When the hub is installed it shows a QR code on screen. You can also open Settings and go to Devices › Connect a new device on a device that\'s already connected (under Advanced › Devices &amp; Pairing on Apple, or Advanced on Web and Android), and scan the code there.</string>
     <string name="settings_pairing_scan">Scan to pair</string>
     <string name="settings_pairing_connect_push">Notifications work without Google services: they come over a persistent connection to the hub.</string>
     <string name="settings_pairing_saved_title">What pairing saves</string>

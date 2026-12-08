@@ -36,7 +36,7 @@
     <string name="settings_pairing_next">下一步</string>
     <string name="settings_pairing_paste">粘贴链接</string>
     <string name="settings_pairing_back_to_scan">返回扫码配对</string>
-    <string name="settings_pairing_connect_body">装好 Hub 时屏幕上会出二维码；也可以在已连接的设备上打开设置中的「设备 › 连接新设备」（Apple 设备在「高级 › 设备与配对 › 设备」，网页端在「高级 › 设备」，Android 在「设备」），扫那里的码。</string>
+    <string name="settings_pairing_connect_body">装好 Hub 时屏幕上会出二维码；也可以在已连接的设备上打开设置中的「设备 › 连接新设备」（Apple 设备在「高级 › 设备与配对 › 设备」，网页端在「高级 › 设备」，Android 在「高级 › 设备」），扫那里的码。</string>
     <string name="settings_pairing_scan">扫码配对</string>
     <string name="settings_pairing_connect_push">没有 Google 服务也能收通知：通知走手机和 Hub 的常驻连接。</string>
     <string name="settings_pairing_saved_title">配对会保存什么</string>
