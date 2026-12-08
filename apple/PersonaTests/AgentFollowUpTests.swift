@@ -152,6 +152,75 @@ struct AgentFollowUpTests {
         #expect(page.saving.isEmpty)
     }
 
+    /// Full Autonomy (#26391): a third choice; only the owner's confirmation sends `confirm_autonomous: true`.
+    @Test func fullAutonomyIsTheThirdChoiceAndOnlyItsConfirmedWriteCarriesTheConfirmation() throws {
+        #expect(AgentFollowUpText.orchestrationPolicies == ["guided", "model_led", "autonomous"])
+        #expect(AgentFollowUpText.orchestrationPolicyLabel("autonomous") != "autonomous", "a word, not the wire value")
+        func sent(_ change: AgentFollowUpModel.Change) throws -> [String: Any] {
+            Self.object(try JSONEncoder().encode(change.body))
+        }
+        let up = try sent(.orchestrationPolicy("autonomous", confirmAutonomous: true))
+        #expect(up.count == 2 && up["orchestration_policy"] as? String == "autonomous" && up["confirm_autonomous"] as? Bool == true)
+        for down in ["guided", "model_led"] {
+            let b = try sent(.orchestrationPolicy(down))
+            #expect(b.count == 1 && b["orchestration_policy"] as? String == down, "\(down): \(b)")
+            // A confirmation is never attached to another tier, even if asked.
+            let asked = try sent(.orchestrationPolicy(down, confirmAutonomous: true))
+            #expect(asked.count == 1 && asked["confirm_autonomous"] == nil, "\(down): \(asked)")
+        }
+        let unconfirmed = try sent(.orchestrationPolicy("autonomous"))
+        #expect(unconfirmed.count == 1 && unconfirmed["confirm_autonomous"] == nil, "unconfirmed: the hub refuses it")
+    }
+
+    /// Choosing Full Autonomy asks first: Cancel sends nothing; Confirm sends the one write with the confirmation.
+    @Test func choosingFullAutonomyAsksBeforeAnyWrite() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.state)
+        hub.on("PUT", "/api/v1/assistant", json: Self.state.replacingOccurrences(of: #""orchestration_policy":"guided""#,
+                                                                                   with: #""orchestration_policy":"autonomous""#))
+        let seen = Seen()
+        let page = page(hub, seen: seen)
+        await page.load()
+
+        await page.chooseOrchestrationPolicy("autonomous")
+        #expect(page.autonomousConfirmShown)
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.state?.orchestrationPolicy == "guided")
+        page.cancelAutonomous()
+        #expect(!page.autonomousConfirmShown)
+        await page.confirmAutonomous()
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.state?.orchestrationPolicy == "guided", "cancelled: nothing sent")
+
+        await page.chooseOrchestrationPolicy("autonomous")
+        await page.confirmAutonomous()
+        let puts = hub.sent("PUT", "/api/v1/assistant")
+        let b = Self.object(puts.first?.body)
+        #expect(puts.count == 1 && b.count == 2)
+        #expect(b["orchestration_policy"] as? String == "autonomous" && b["confirm_autonomous"] as? Bool == true)
+        #expect(puts.first?.headers[APIClient.managerHeader] == "assistant")
+        #expect(page.state?.orchestrationPolicy == "autonomous" && !page.autonomousConfirmShown)
+        #expect(seen.saved.count == 1 && seen.toasts.isEmpty)
+    }
+
+    /// Stepping down from Full Autonomy is one tap: no confirmation, no bundle sheet, no `confirm_autonomous`.
+    @Test func steppingDownFromFullAutonomySavesAtOnce() async throws {
+        let autonomous = Self.state.replacingOccurrences(of: #""orchestration_policy":"guided""#, with: #""orchestration_policy":"autonomous""#)
+        for target in ["model_led", "guided"] {
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/assistant", json: autonomous)
+            hub.on("PUT", "/api/v1/assistant", json: autonomous.replacingOccurrences(of: #""orchestration_policy":"autonomous""#,
+                                                                                     with: #""orchestration_policy":"\#(target)""#))
+            let seen = Seen()
+            let page = page(hub, seen: seen)
+            await page.load()
+            await page.chooseOrchestrationPolicy(target)
+            let b = Self.object(hub.sent("PUT", "/api/v1/assistant").first?.body)
+            #expect(hub.sent("PUT", "/api/v1/assistant").count == 1 && b.count == 1 && b["orchestration_policy"] as? String == target, "\(target)")
+            #expect(hub.sent("GET", "/api/v1/assistant/settings/model-led-bundle").isEmpty, "\(target)")
+            #expect(!page.autonomousConfirmShown && page.modelLedBundle == nil, "\(target)")
+            #expect(page.state?.orchestrationPolicy == target && seen.toasts.isEmpty, "\(target)")
+        }
+    }
+
     @Test func orchestrationPolicyPreservesUnknownFutureValueAndHidesWhenBlank() throws {
         let future = try JSON.decoder.decode(APIClient.AssistantState.self,
                                              from: Data(#"{"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"orchestration_policy":"custom_future"}"#.utf8))

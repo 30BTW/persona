@@ -31,7 +31,9 @@ import SwiftUI
         case startRequested(Bool)
         case defaultPermission(String)
         case workspace(String)
-        case orchestrationPolicy(String)
+        /// confirmAutonomous: the owner confirmed Full Autonomy on this device; sent only with `autonomous` (the hub refuses
+        /// that tier without it, and never needs it to step down).
+        case orchestrationPolicy(String, confirmAutonomous: Bool = false)
         case mainSupervises(Bool)
         case digestEnabled(Bool)
         case digestBatch(Int)
@@ -75,7 +77,9 @@ import SwiftUI
             case .startRequested(let on): b.startRequestedTasks = on
             case .defaultPermission(let mode): b.defaultPermissionMode = mode
             case .workspace(let value): b.taskWorkspacePreference = value
-            case .orchestrationPolicy(let value): b.orchestrationPolicy = value
+            case .orchestrationPolicy(let value, let confirmAutonomous):
+                b.orchestrationPolicy = value
+                if confirmAutonomous && value == AgentFollowUpText.autonomousPolicy { b.confirmAutonomous = true }
             case .mainSupervises(let on): b.mainSupervisesOwnTasks = on
             case .digestEnabled(let on): b.supervisionDigestEnabled = on
             case .digestBatch(let n): b.supervisionBatchMinutes = n
@@ -97,7 +101,7 @@ import SwiftUI
             case .startRequested(let on): s.startRequestedTasks = on
             case .defaultPermission(let mode): s.defaultPermissionMode = mode
             case .workspace(let value): s.taskWorkspacePreference = value
-            case .orchestrationPolicy(let value): s.orchestrationPolicy = value
+            case .orchestrationPolicy(let value, _): s.orchestrationPolicy = value
             case .mainSupervises(let on): s.mainSupervisesOwnTasks = on
             case .digestEnabled(let on): s.supervisionDigestEnabled = on
             case .digestBatch(let n): s.supervisionBatchMinutes = n
@@ -160,6 +164,8 @@ import SwiftUI
     private(set) var modelLedBundle: ModelLedBundlePresentation?
     /// True while fetching `GET /api/v1/assistant/settings/model-led-bundle`.
     private(set) var modelLedBundleLoading = false
+    /// True while the Full Autonomy confirmation is on screen: nothing is sent until the owner confirms it.
+    private(set) var autonomousConfirmShown = false
 
     /// Whether the compact bundle review row is shown under Task Orchestration.
     var modelLedBundleEntryShown: Bool { ModelLedBundle.isEntryShown(for: state) }
@@ -238,7 +244,7 @@ import SwiftUI
             if case .defaultPermission(let mode) = change, answer.defaultPermissionMode != mode {
                 throw APIError(status: 0, message: String(localized: "The hub did not confirm the new-conversation permission."))
             }
-            if case .orchestrationPolicy(let policy) = change {
+            if case .orchestrationPolicy(let policy, _) = change {
                 let ownerMatches = (before.manager ?? "").isEmpty || answer.manager == before.manager
                 if !ownerMatches || answer.orchestrationPolicy != policy {
                     throw APIError(status: 0, message: String(localized: "The assistant did not confirm the task orchestration policy. Reload before trying again."))
@@ -255,11 +261,17 @@ import SwiftUI
 
     /// Picks an orchestration policy from the settings UI (#24867, #25033). Switching into `model_led` first previews
     /// the recommended companion bundle; older hubs (`404` → `nil`) or already-satisfied hubs fall back to a plain `PUT`.
+    /// Switching into `autonomous` only asks first (`autonomousConfirmShown`); stepping down from it saves at once.
     func chooseOrchestrationPolicy(_ policy: String) async {
         guard let before = state, let current = before.orchestrationPolicy,
               policy != current, AgentFollowUpText.orchestrationPolicies.contains(policy),
-              !saving.contains(.orchestrationPolicy), !modelLedBundleLoading, modelLedBundle == nil else { return }
-        guard policy == ModelLedBundle.targetPolicy else {
+              !saving.contains(.orchestrationPolicy), !modelLedBundleLoading, modelLedBundle == nil, !autonomousConfirmShown else { return }
+        if policy == AgentFollowUpText.autonomousPolicy {
+            autonomousConfirmShown = true
+            return
+        }
+        // Stepping down from Full Autonomy is one tap: no bundle sheet in the way, as on the web.
+        guard policy == ModelLedBundle.targetPolicy, current != AgentFollowUpText.autonomousPolicy else {
             await set(.orchestrationPolicy(policy))
             return
         }
@@ -289,6 +301,17 @@ import SwiftUI
         }
         await set(.orchestrationPolicy(policy))
     }
+
+    /// The owner confirmed Full Autonomy: the one write that carries `confirm_autonomous: true`.
+    func confirmAutonomous() async {
+        guard autonomousConfirmShown else { return }
+        autonomousConfirmShown = false
+        guard state?.orchestrationPolicy != AgentFollowUpText.autonomousPolicy else { return }
+        await set(.orchestrationPolicy(AgentFollowUpText.autonomousPolicy, confirmAutonomous: true))
+    }
+
+    /// The owner cancelled the Full Autonomy confirmation: the policy stays as it was and nothing is sent.
+    func cancelAutonomous() { autonomousConfirmShown = false }
 
     /// Opens the recommended companion bundle while already in `model_led` mode.
     func openModelLedBundle() async {
@@ -470,12 +493,15 @@ enum AgentFollowUpText {
     static let namePresets = [1, 3, 5, 10, maxNames]
     static let intervalPresets = [6, 12, 24, 48, 168]
     static let digestMinutePresets = [0, 5, 10, 30, 60, 120, 1440]
-    static let orchestrationPolicies = ["guided", "model_led"]
+    /// Full Autonomy: opt-in, confirmed by the owner on the device (`confirm_autonomous`).
+    static let autonomousPolicy = "autonomous"
+    static let orchestrationPolicies = ["guided", "model_led", autonomousPolicy]
 
     static func orchestrationPolicyLabel(_ value: String) -> String {
         switch value {
         case "guided": String(localized: "Guided (default)")
         case "model_led": String(localized: "Model-led")
+        case autonomousPolicy: String(localized: "Full Autonomy")
         default: value
         }
     }
@@ -599,6 +625,13 @@ struct AgentFollowUpView: View {
         }
         .sheet(item: Binding(get: { page.modelLedBundle }, set: { if $0 == nil { page.dismissModelLedBundle() } })) { _ in
             ModelLedBundleSheet(page: page)
+        }
+        .alert(String(localized: "Turn On Full Autonomy?"),
+               isPresented: Binding(get: { page.autonomousConfirmShown }, set: { if !$0 { page.cancelAutonomous() } })) {
+            Button(String(localized: "Cancel"), role: .cancel) { page.cancelAutonomous() }
+            Button(String(localized: "Turn On Full Autonomy")) { Task { await page.confirmAutonomous() } }
+        } message: {
+            Text("Routine plans, scheduling, outgoing messages and everyday phone changes run without a confirmation card, and each one is recorded. Physical passwords, sign-ins and two-factor codes, private-space boundaries, locks and security systems, system permissions, clipboard files and details only you know still ask you. Switching back to Guided or Model-led takes effect at once.")
         }
     }
 

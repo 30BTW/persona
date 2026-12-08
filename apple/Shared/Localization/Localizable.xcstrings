@@ -99431,6 +99431,28 @@
       },
       "extractionState": "manual"
     },
+    "Full Autonomy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Autonomy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全自動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全托管"
+          }
+        }
+      }
+    },
     "Full History (%lld Revised)": {
       "extractionState": "manual",
       "localizations": {
@@ -194300,6 +194322,28 @@
         }
       }
     },
+    "Routine plans, scheduling, outgoing messages and everyday phone changes run without a confirmation card, and each one is recorded. Physical passwords, sign-ins and two-factor codes, private-space boundaries, locks and security systems, system permissions, clipboard files and details only you know still ask you. Switching back to Guided or Model-led takes effect at once.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routine plans, scheduling, outgoing messages and everyday phone changes run without a confirmation card, and each one is recorded. Physical passwords, sign-ins and two-factor codes, private-space boundaries, locks and security systems, system permissions, clipboard files and details only you know still ask you. Switching back to Guided or Model-led takes effect at once."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定型的な計画、スケジュール、送信メッセージ、日常的なスマートフォンの変更は確認カードなしで実行され、1 件ずつ記録されます。物理パスワード、サインインと 2 要素認証コード、プライベートスペースの境界、ロックとセキュリティシステム、システムの権限、クリップボードのファイル、あなたしか知らない情報は引き続き確認します。「ガイド付き」または「原則ベース」に戻すとすぐに反映されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常规方案、排期、外发消息与日常手机改动将免确认卡自动执行，并逐条记录。物理密码、登录与两步验证、隐私空间边界、门锁与安防、系统权限、剪贴板文件以及只有你知道的信息仍会请你确认。切回「标准引导」或「原则优先」立即生效。"
+          }
+        }
+      }
+    },
     "Routine reminders [Agent Follow-Up]": {
       "extractionState": "manual",
       "localizations": {
@@ -258067,6 +258111,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开开发者模式"
+          }
+        }
+      }
+    },
+    "Turn On Full Autonomy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On Full Autonomy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全自動をオンにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启全托管"
+          }
+        }
+      }
+    },
+    "Turn On Full Autonomy?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On Full Autonomy?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全自動をオンにしますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启全托管？"
           }
         }
       }

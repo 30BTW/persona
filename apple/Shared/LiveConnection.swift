@@ -45,7 +45,9 @@ nonisolated enum ServerEvent: Sendable {
     case interactionResolvedOccurrence(String, assistant: AssistantAnswer?, createdAt: String)
     /// The user changed the assistant's answer, on this device or another: only the questions that changed (#544).
     case interactionReanswered(id: String, answers: [String: String])
-    case toolCall(callID: String, name: String, args: JSONValue)
+    /// autonomous: the hub's flag for a write under full autonomy; only a JSON `true` sets it, and the phone checks again
+    /// (`PhoneToolRegistry.autonomousEligible`) before it skips the confirmation card.
+    case toolCall(callID: String, name: String, args: JSONValue, autonomous: Bool)
     case hookEvent(SessionKey, event: String, message: String?, lastText: String?)
     /// Transcripts that grew on a machine (session id → rev): pull them before they are opened.
     case revs(machineID: String, [String: Int64])
@@ -177,6 +179,8 @@ nonisolated enum ServerEvent: Sendable {
         var callID: String?
         var name: String?
         var args: JSONValue?
+        /// tool_call's; raw, so only a JSON `true` counts and another event's `autonomous` cannot break the envelope.
+        var autonomous: JSONValue?
         var event: String?
         var message: String?
         var lastAssistantMessage: String?
@@ -260,7 +264,7 @@ nonisolated enum ServerEvent: Sendable {
             case type, machines, sessions, live, upsert, remove, revision, items, backlog, fallback, text, status, interaction, id, name, args, event, message, error, revs, fleet, history
             case features, epoch, seq, full, cols, rows, data, unsupported, state, desktops, mesh, channel, build, update, item, action, key, conversation, plan
             case plugin, badge, invalidate, cwd, dirs, git, operation, auth, source, conversations, account, reason, answers, resolution, manager
-            case effective, changed, since, version, enabled, manual
+            case effective, changed, since, version, enabled, manual, autonomous
             case spaceOrder = "space_order"
             case answeredBy = "answered_by", createdAt = "created_at", recordingID = "recording_id"
             case extensionID = "extension"
@@ -358,7 +362,7 @@ nonisolated enum ServerEvent: Sendable {
             return .interactionReanswered(id: id, answers: Delegated.answers(in: e.resolution?["answers"]))
         case "tool_call":
             guard let id = e.callID, let name = e.name else { return nil }
-            return .toolCall(callID: id, name: name, args: e.args ?? .object([:]))
+            return .toolCall(callID: id, name: name, args: e.args ?? .object([:]), autonomous: e.autonomous == .bool(true))
         case "hook_event":
             guard let key else { return nil }
             return .hookEvent(key, event: e.event ?? "", message: e.message, lastText: e.lastAssistantMessage)

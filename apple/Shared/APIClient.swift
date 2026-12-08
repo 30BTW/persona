@@ -2280,8 +2280,10 @@ nonisolated struct APIClient: Sendable {
         var dashboards: Bool?
         /// Consolidate durable preferences into memory (#18472).
         var memoryDreaming: Bool?
-        /// Task orchestration policy (`"guided"` / `"model_led"`, #18766).
+        /// Task orchestration policy (`"guided"` / `"model_led"` / `"autonomous"`, #18766).
         var orchestrationPolicy: String?
+        /// The owner's confirmation for `"autonomous"`: the hub refuses that tier without `true`; nil is never sent.
+        var confirmAutonomous: Bool?
         /// Experimental Agents Highlights Labs switch with optimistic lock (#18803, #18885).
         var agentsHighlights: Bool?
         var expectedAgentsHighlights: Bool?
@@ -2312,7 +2314,7 @@ nonisolated struct APIClient: Sendable {
             case ownerReplyApproval = "owner_reply_approval", persistentOwnerActionCards = "persistent_owner_action_cards"
             case ownerReplyApprovalPhrases = "owner_reply_approval_phrases"
             case memoryDreaming = "memory_dreaming"
-            case orchestrationPolicy = "orchestration_policy"
+            case orchestrationPolicy = "orchestration_policy", confirmAutonomous = "confirm_autonomous"
             case agentsHighlights = "agents_highlights"
             case expectedAgentsHighlights = "expected_agents_highlights"
             case settingsV2 = "settings_v2"

@@ -3060,6 +3060,7 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
 | --- | --- | --- | --- |
 | Starting tasks | Start What I Ask Right Away | `start_requested_tasks` (on) | switch |
 | | New Tasks Prefer | `task_workspace_preference` (`prefer-existing`) | menu: Existing / New Workspaces |
+| Task orchestration | Task Orchestration | `orchestration_policy` (`guided`) | menu: Guided (default), Model-led, Full Autonomy |
 | Follow-up | Main Chat Supervises Its Own Tasks | `main_supervises_own_tasks` (off) | switch |
 | | Follow Up Every Agent Persona Starts | `agent_tasks` (off) | switch |
 | Tidying up | Stop Idle Agents After | `idle_close_hours` (12; 0 never; at most 8760) | menu: Never, 1, 2, 4, 8, 12, 24, 48 hours, 1 week, Custom… |
@@ -3079,6 +3080,9 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
   request that names its manager, so those rows need `manager` in the read). The hub's answer is kept for that field
   and handed to `AppModel.assistantConfig`; a refusal puts the page's value back with a toast. A control waits while its
   own write is out.
+- **Full Autonomy** (#26391): choosing it sends nothing yet; an alert says what then runs without a card and what still
+  asks. Cancel keeps the policy; Turn On sends the one write that carries `confirm_autonomous: true` (the hub refuses
+  `autonomous` without it). Stepping down to Model-led or Guided is one tap with no alert and no bundle sheet.
 - **Not here**: `inbox_signals` (Tell supervisors about new messages) moves to the Inbox's own settings (#4524).
 - **Mock hub**: the default mock sends every field with the hub's defaults and checks a `PUT` as the hub does;
   `MOCK_LEGACY_HUB=1` has none of them. Debug launch: `-openAssistantPage agentFollowUp`.
