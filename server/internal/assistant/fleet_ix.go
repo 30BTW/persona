@@ -66,13 +66,13 @@ type pending struct {
 	// codex: a card a node listed for a Codex TUI; it lasts as long as the node lists it.
 	codex bool
 	// answerDelivery is guarded by fleet.mu and projected onto copies of ix.
-	answerIntent             *db.CodexQuestionIntent
-	nativeTerminalOnly       bool
-	nativeSourceUnknown      bool
-	answerDelivery           proto.AnswerDelivery
-	answerWaitReason         string
-	answerInterrupt          chan struct{}
-	answerInterruptRequested bool
+	answerIntent                   *db.CodexQuestionIntent
+	nativeTerminalOnly             bool
+	nativeSourceUnknown            bool
+	answerDelivery                 proto.AnswerDelivery
+	answerWaitReason               string
+	answerInterrupt, answerRecheck chan struct{}
+	answerInterruptRequested       bool
 	// claimed: an answer was taken for this hook-waited card (resolve). It stays in the map until await or
 	// finishInteraction ends it, but a second answer finds it no longer pending.
 	claimed bool
@@ -1747,7 +1747,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	}
 	if p != nil {
 		if handled, deliver, err := codexq.HandleQueuedResolve(ctx, codexq.NewPendingState(p.ix, p.codex, p.nativeSourceUnknown,
-			p.stopReminderLocked, &p.answerDelivery, &p.answerIntent, &p.answerWaitReason, &p.answerInterrupt,
+			p.stopReminderLocked, &p.answerDelivery, &p.answerIntent, &p.answerWaitReason, &p.answerInterrupt, &p.answerRecheck,
 			&p.answerInterruptRequested), r, by, authorization != nil, s.persistNativeIntent); handled {
 			s.fleet.mu.Unlock()
 			if deliver {

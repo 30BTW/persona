@@ -68,6 +68,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		pd.nativeSourceUnknown = sourceUnknown
 		changed = append(changed, pd)
 	})
+	diff.EachRecheck(func(id string) { codexq.Recheck(m[id].answerRecheck) })
 	for _, id := range diff.Gone() {
 		gone = append(gone, m[id])
 		delete(m, id)

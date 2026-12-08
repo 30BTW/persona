@@ -47,6 +47,7 @@ type completion struct {
 type ReconcileOutcome struct {
 	completed []completion
 	changed   []reconcileChange
+	recheck   []string
 	gone      []string
 	replaced  map[string]bool
 }
@@ -66,6 +67,13 @@ func (o ReconcileOutcome) EachChanged(f func(id string, sourceUnknown, terminalO
 	}
 }
 
+// EachRecheck calls f for each queued answer whose delivery should ask the node again.
+func (o ReconcileOutcome) EachRecheck(f func(id string)) {
+	for _, id := range o.recheck {
+		f(id)
+	}
+}
+
 // Gone lists the cards that ended: no longer listed, or replaced by another occurrence.
 func (o ReconcileOutcome) Gone() []string { return o.gone }
 
@@ -78,7 +86,8 @@ func (o ReconcileOutcome) GoneReason(id string) string {
 }
 
 // ReconcileExisting compares existing Codex cards for machine against the node's newly listed map,
-// removing already-tracked occurrences from listed and classifying settled, changed, gone, and replaced entries.
+// removing already-tracked occurrences from listed and reporting which entries need settlement, display updates,
+// delivery rechecks, or removal.
 func ReconcileExisting(
 	machine string,
 	nativeEvidence bool,
@@ -111,6 +120,9 @@ func ReconcileExisting(
 						terminalOnly:  next.TerminalOnly,
 						setTerminal:   same && !unknown,
 					})
+					if pd.delivery.IsQueued() {
+						out.recheck = append(out.recheck, pd.id)
+					}
 				}
 				if same {
 					delete(listed, pd.id)
@@ -125,6 +137,7 @@ func ReconcileExisting(
 		if _, ok := listed[pd.id]; ok {
 			out.replaced[pd.id] = true
 		} else if pd.delivery.IsQueued() {
+			out.recheck = append(out.recheck, pd.id)
 			continue
 		}
 		out.gone = append(out.gone, pd.id)

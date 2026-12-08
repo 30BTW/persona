@@ -20,17 +20,18 @@ type PendingState struct {
 	intent             **db.CodexQuestionIntent
 	waitReason         *string
 	interruptCh        *chan struct{}
+	recheckCh          *chan struct{}
 	interruptRequested *bool
 }
 
 // NewPendingState is the card ix, whether it is a Codex card, whether its native question's source is unknown, how
-// to stop its reminder, and its queued-answer fields: delivery, saved intent, wait reason, interrupt channel and
-// whether an interrupt was requested.
+// to stop its reminder, and its queued-answer fields: delivery, saved intent, wait reason, interrupt and recheck
+// channels, and whether an interrupt was requested.
 func NewPendingState(ix proto.Interaction, codex, sourceUnknown bool, stopReminder func(),
 	delivery *proto.AnswerDelivery, intent **db.CodexQuestionIntent, waitReason *string,
-	interruptCh *chan struct{}, interruptRequested *bool) PendingState {
+	interruptCh, recheckCh *chan struct{}, interruptRequested *bool) PendingState {
 	return PendingState{ix: ix, codex: codex, sourceUnknown: sourceUnknown, stopReminder: stopReminder,
-		delivery: delivery, intent: intent, waitReason: waitReason, interruptCh: interruptCh,
+		delivery: delivery, intent: intent, waitReason: waitReason, interruptCh: interruptCh, recheckCh: recheckCh,
 		interruptRequested: interruptRequested}
 }
 
@@ -87,6 +88,7 @@ func HandleQueuedResolve(
 		*st.delivery = proto.QueueAnswer(now)
 		*st.waitReason = "checking"
 		*st.interruptCh = make(chan struct{}, 1)
+		*st.recheckCh = make(chan struct{}, 1)
 		*st.interruptRequested = false
 		st.stopReminder()
 		return true, true, ErrQueued

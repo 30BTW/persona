@@ -19,7 +19,7 @@ import (
 func TestTerminalCodexAnswerQueue(t *testing.T) {
 	for _, finish := range []string{"confirmed", "session ended", "unconfirmed", "interrupt"} {
 		t.Run(finish, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { // the busy probe's retry (codexAnswerRetry) passes on the bubble's clock
+			synctest.Test(t, func(t *testing.T) { // retry timers use the bubble's clock
 				ft, node := bubbleCardFleet(t)
 				s := ft.s
 				ix := proto.Interaction{
@@ -43,17 +43,15 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 						t.Fatalf("submit %s = %d %s, want queued", answer, code, body)
 					}
 				}
-				waitForCondition(t, 4*time.Second, "the busy answer attempt", func() bool {
-					node.mu.Lock()
-					defer node.mu.Unlock()
-					return len(node.answers) >= 1
-				})
+				attempts := func() int { node.mu.Lock(); defer node.mu.Unlock(); return len(node.answers) }
+				waitForCondition(t, 4*time.Second, "the busy answer attempt", func() bool { return attempts() >= 1 })
 				if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || current.AnswerState.QueuedAt().IsZero() {
 					t.Fatalf("question should remain pending: %+v", current)
 				}
 				listCodex(s) // the inventory withdrawal can race the answer receipt
-				if _, ok := s.pendingIx(ix.ID); !ok {
-					t.Fatal("inventory withdrawal closed the question before its answer was confirmed")
+				synctest.Wait()
+				if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || attempts() != 2 {
+					t.Errorf("inventory withdrawal must recheck the queued question immediately: pending=%v attempts=%d", ok, attempts())
 				}
 				if finish == "interrupt" {
 					node.mu.Lock()
@@ -99,8 +97,8 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 				}
 				node.mu.Lock()
 				defer node.mu.Unlock()
-				if len(node.answers) != 2 {
-					t.Fatalf("expected one busy probe and one delivery attempt, got %d", len(node.answers))
+				if len(node.answers) != 3 {
+					t.Fatalf("expected a busy probe, a recheck and a delivery attempt, got %d", len(node.answers))
 				}
 				interrupts := 0
 				for _, req := range node.answers {

@@ -307,11 +307,16 @@ remain unchanged.
 
 ## Calls to computers in the log (#7509)
 
-The hub's calls to a node (`devices.Machine.call`, `devices/calllog.go`) leave one line each in the hub's journal
-when they fail (a quick cancel excepted), and when they work but are slow (2 s and more), are a session start, or are
-the sampled one in 200 per computer. `result` is `ok`, `deadline` (the wait ran out), `canceled`, `closed` (the
+The hub logs failed node calls in its journal, subject to filtering for quick cancellations and rate limits.
+It logs successful calls when they take at least 2 seconds, start a session, or fall in the one-in-200 sample per
+computer. `result` is `ok`, `deadline` (the wait ran out), `canceled`, `closed` (the
 connection closed; `sent=true` means the request was out and the node may have done it), `offline` (no connection to
 send it on) or `error` (the node answered with an error; `code` when it has one).
+
+Repeated `result=error` refusals with the same computer, method, and code share a one-minute log window.
+The next logged refusal for that combination reports skipped lines as `repeats_not_logged`.
+Each computer tracks up to 64 method and code pairs and starts a fresh set when it sees a new pair at that limit.
+Session-start refusals are logged every time.
 
 ```text
 [m1] rpc call method=session.start result=closed took=1m2.31s via=ssh sent=true err="rpc: connection closed"

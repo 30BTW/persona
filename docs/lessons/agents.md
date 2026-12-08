@@ -2443,6 +2443,9 @@ passing once capacity is available.
   trailing editor text still refuses delivery. A last-row-only match silently forces the idle fallback.
 - Retain first-answer ownership and exact rollout receipts. Only preflight refusals may retry; a write without a
   matching receipt stays uncertain and must never be replayed automatically.
+- A non-native question with a queued answer can disappear from the inventory before its delivery receipt arrives.
+  Keep the card pending and wake the delivery worker on withdrawal so it can ask the node immediately, even during
+  a long retry delay.
 
 - When a preflight draft or dialog refusal parks an interrupt attempt, a newly queued answer gets a new interrupt
   channel and a cleared request flag. Otherwise the replacement delivery silently loses its recovery action.

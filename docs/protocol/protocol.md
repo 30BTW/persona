@@ -9050,9 +9050,16 @@ A manager may add `answer_queued_at` (RFC 3339), `answer_wait_reason` (a stable 
 `can_interrupt_answer` to a pending interaction. Clients render elapsed time from the manager timestamp, localize known
 reasons, and retain a generic fallback for unknown codes. They do not infer delivery from a missing card.
 
+For a busy answer, the manager retries after 1 second and doubles the delay up to 30 seconds. A changed
+reason restarts the backoff only when the previous backoff delay was 30 seconds. `claude_hook_unavailable`
+uses a 5-minute fallback interval. If native rollout facts do not already settle the question, a `codex.interactions`
+update can trigger an immediate recheck when it drops a queued card or changes its native source status or
+terminal-only flag. For a missing non-native card, the delivery loop uses the node's reply to settle the delivery.
+
 For a queued occurrence advertising `can_interrupt_answer`, resolve with `action: "interrupt_and_deliver"` signals its
-existing worker. The manager retains the first accepted answers and ignores replacement answers in that action. Repeat
-actions do not cause another interruption. The action is hidden on older nodes and while delivery is unconfirmed.
+existing worker to try delivery immediately and reset the backoff. The manager retains the first accepted answers
+and ignores replacement answers in that action. Repeat actions do not cause another interruption. The action is
+hidden on older nodes and while delivery is unconfirmed.
 
 The non-interrupting outside-Claude fallback opts in through `allow_native_question` only when the new node advertises
 its native-answer or interrupt-recovery capability. Older managers that do not opt in retain their existing outside

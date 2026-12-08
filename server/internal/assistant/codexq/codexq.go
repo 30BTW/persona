@@ -275,12 +275,46 @@ type DeliveryHooks interface {
 	Finish(r proto.Resolution, by, failure string)
 }
 
+const (
+	answerRetryFirst  = time.Second
+	answerRetryMax    = 30 * time.Second
+	answerRetryParked = 5 * time.Minute
+)
+
+// This refusal persists until an interrupt, a card-list change, or expiry.
+const waitClaudeHook = "claude_hook_unavailable"
+
+// retryPace tracks the last ordinary delay. Its zero value starts at answerRetryFirst.
+type retryPace struct{ last time.Duration }
+
+func (p *retryPace) next(reason string, changed bool) time.Duration {
+	switch {
+	case reason == waitClaudeHook:
+		return answerRetryParked
+	case p.last == 0, changed && p.last >= answerRetryMax:
+		p.last = answerRetryFirst
+	default:
+		p.last = min(p.last*2, answerRetryMax)
+	}
+	return p.last
+}
+
+// Recheck tells a waiting delivery to ask its node again now. One pending signal is enough.
+func Recheck(ch chan<- struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
 // Deliver owns one occurrence's answer delivery loop until confirmed, gone, or unconfirmed.
-func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by string, retry, timeout time.Duration, interruptCh <-chan struct{}, h DeliveryHooks) {
+func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by string, timeout time.Duration,
+	interruptCh, recheckCh <-chan struct{}, h DeliveryHooks) {
 	ctx, cancel := context.WithDeadline(ctx, ix.ExpiresAt)
 	defer cancel()
 	h.Show()
 	params := DeliveryParams(ix, r)
+	var pace retryPace
 	for {
 		if !h.IsCurrent() {
 			return
@@ -304,17 +338,21 @@ func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by s
 		switch code {
 		case proto.CodexAnswerBusy:
 			reason := WaitReason(ix, re)
-			if h.SetWait(reason) {
+			changed := h.SetWait(reason)
+			if changed {
 				h.LogWait(reason)
 				h.Show()
 			}
-			timer := time.NewTimer(retry)
+			timer := time.NewTimer(pace.next(reason, changed))
 			select {
 			case <-ctx.Done():
 				timer.Stop()
 			case <-timer.C:
+			case <-recheckCh:
+				timer.Stop()
 			case <-interruptCh:
 				timer.Stop()
+				pace = retryPace{}
 				r.Action = "interrupt_and_deliver"
 				params["resolution"] = r
 				h.Show()

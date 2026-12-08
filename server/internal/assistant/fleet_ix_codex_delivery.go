@@ -19,8 +19,6 @@ var (
 	errInvalidCodexQuestionAnswer = codexq.ErrInvalidAnswer
 )
 
-const codexAnswerRetry = time.Second
-
 func (s *Service) persistNativeIntent(ctx context.Context, ix proto.Interaction, intent *db.CodexQuestionIntent) error {
 	st, ok := s.store().(codexq.IntentStore)
 	if !ok {
@@ -53,7 +51,7 @@ type codexCard struct {
 
 func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Resolution, by string) {
 	ix := p.ix
-	codexq.Deliver(ctx, ix, r, by, codexAnswerRetry, codexAnswerTimeout, p.answerInterrupt, codexCard{s, p, ix, ix.MachineID})
+	codexq.Deliver(ctx, ix, r, by, codexAnswerTimeout, p.answerInterrupt, p.answerRecheck, codexCard{s, p, ix, ix.MachineID})
 }
 
 func (c codexCard) IsCurrent() bool {
