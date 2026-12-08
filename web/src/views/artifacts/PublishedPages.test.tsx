@@ -322,7 +322,7 @@ describe("PublishedPages", () => {
     expect(host.textContent).toContain("https://pages.example.com/s/new_tok_999/");
   });
 
-  it("opens preview on the separate publishing origin without allow-same-origin", async () => {
+  it("opens preview on the separate publishing origin with allow-same-origin and no top navigation", async () => {
     vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
       const url = new URL(input, "http://hub.example.com");
       const method = (init?.method ?? "GET").toUpperCase();
@@ -347,7 +347,8 @@ describe("PublishedPages", () => {
     expect(iframe?.getAttribute("src")).toBe("https://pages.example.com/p/prev_tok_1/");
     const sandbox = iframe?.getAttribute("sandbox") ?? "";
     expect(sandbox).toContain("allow-scripts");
-    expect(sandbox).not.toContain("allow-same-origin");
+    expect(sandbox).toContain("allow-same-origin");
+    expect(sandbox).not.toContain("allow-top-navigation");
     expect(iframe?.getAttribute("referrerpolicy")).toBe("no-referrer");
   });
 
@@ -424,7 +425,8 @@ describe("PublishedPages", () => {
     expect(document.body.textContent).toContain("sk_live_****");
     const iframe = document.body.querySelector<HTMLIFrameElement>('iframe[data-artifact-preview-frame]');
     expect(iframe?.getAttribute("src")).toBe("https://pages.example.com/p/upload_prev_1/");
-    expect(iframe?.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(iframe?.getAttribute("sandbox")).toContain("allow-same-origin");
+    expect(iframe?.getAttribute("sandbox")).not.toContain("allow-top-navigation");
 
     const confirmPublishBtn = document.body.querySelector<HTMLButtonElement>('[data-action="confirm-draft-publish"]')!;
     act(() => confirmPublishBtn.click());
@@ -789,5 +791,137 @@ describe("PublishedPages", () => {
     await flush();
 
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("This published page is not active.");
+  });
+
+  it("opens pages via owner-session claim_url with noopener/noreferrer, copies only public_url, signs out of all pages, shows data totals and rollback note, and warns with Export first on permanent delete", async () => {
+    const requests: { method: string; path: string; search: string; body?: unknown }[] = [];
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const createObjUrl = vi.fn(() => "blob:mock-del-export");
+    const revokeObjUrl = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: createObjUrl, revokeObjectURL: revokeObjUrl }));
+
+    const activeWithData: ArtifactDTO = {
+      ...ACTIVE_ARTIFACT,
+      state_bytes: 18_432,
+      state_key_count: 14,
+      owner_state_locked: true,
+    };
+    const revokedWithData: ArtifactDTO = {
+      ...REVOKED_BY_ADMIN,
+      state_bytes: 9_216,
+      state_key_count: 8,
+    };
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://hub.example.com");
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) : undefined;
+      requests.push({ method, path: url.pathname, search: url.search, body });
+
+      if (url.pathname === "/api/v1/artifacts/config") return jsonResponse(BASE_CONFIG);
+      if (url.pathname === "/api/v1/artifacts" && method === "GET") {
+        return jsonResponse({ artifacts: [activeWithData, revokedWithData, EXPIRED_ARTIFACT], globally_paused: false });
+      }
+      if (url.pathname === "/api/v1/artifact-drafts" && method === "GET") return jsonResponse({ drafts: [] });
+      if (url.pathname === "/api/v1/artifacts/owner-session" && method === "POST") {
+        return jsonResponse({
+          public_url: "https://pages.example.com/s/pub_tok_1/",
+          claim_url: "https://pages.example.com/s/pub_tok_1/__persona/claim?c=secret_claim_1",
+          claim_expires_at: "2026-12-09T00:01:00Z",
+        });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_1/link" && method === "GET") {
+        return jsonResponse({ url: "https://pages.example.com/s/pub_tok_1/" });
+      }
+      if (url.pathname === "/api/v1/artifacts/owner-sessions/revoke-all" && method === "POST") {
+        return jsonResponse({ revoked: 3 });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_1/versions" && method === "GET") {
+        return jsonResponse({
+          versions: [
+            { version: 2, title: "Weekly Dashboard", network_level: "standard", allow_downloads: false, content_sha256: "a", total_bytes: 12480, file_count: 4, by_kind: "owner", created_at: "2026-12-06T12:00:00Z" },
+            { version: 1, title: "Weekly Dashboard", network_level: "standard", allow_downloads: false, content_sha256: "b", total_bytes: 10000, file_count: 3, by_kind: "owner", created_at: "2026-12-01T10:00:00Z" },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_2/state/export" && method === "GET") {
+        return jsonResponse({ format: "persona.artifact.state.v1", scopes: {} });
+      }
+      if (url.pathname === "/api/v1/artifacts/art_3/state" && method === "GET") {
+        return jsonResponse({
+          items: [],
+          next_cursor: null,
+          usage: { mine_bytes: 0, mine_keys: 0, public_read_bytes: 0, public_read_keys: 0 },
+          owner_bytes: 27_648,
+          limits: { max_value_bytes: 262_144, max_page_bytes: 10_485_760, max_page_keys: 5000, max_owner_bytes: 104_857_600 },
+          locked: false,
+        });
+      }
+      return jsonResponse({});
+    }));
+
+    act(() => root.render(<PublishedPages />));
+    await flush();
+
+    // Cards display data size and read-only badge
+    expect(host.querySelector('[data-artifact-data-size="art_1"]')?.textContent).toContain("18 KB");
+    expect(host.textContent).toContain(t("artifacts.state_locked_badge"));
+
+    // Open page mints owner-session and opens claim_url with noopener,noreferrer
+    const openBtn = host.querySelector<HTMLButtonElement>('[data-action="open-page"][data-artifact-id="art_1"]')!;
+    act(() => openBtn.click());
+    await flush();
+    expect(requests.some((r) => r.method === "POST" && r.path === "/api/v1/artifacts/owner-session" && (r.body as { artifact_id?: string }).artifact_id === "art_1")).toBe(true);
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://pages.example.com/s/pub_tok_1/__persona/claim?c=secret_claim_1",
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    // Copy link copies ONLY public_url, never claim_url
+    const copyBtn = host.querySelector<HTMLButtonElement>('[data-action="copy-link"][data-artifact-id="art_1"]')!;
+    act(() => copyBtn.click());
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("https://pages.example.com/s/pub_tok_1/");
+
+    // Sign out of all pages confirms then calls revoke-all
+    const revokeAllBtn = host.querySelector<HTMLButtonElement>('[data-action="revoke-all-sessions"]')!;
+    act(() => revokeAllBtn.click());
+    await flush();
+    const confirmRevokeAll = document.body.querySelector<HTMLButtonElement>('[data-action="confirm-revoke-all-sessions"]')!;
+    act(() => confirmRevokeAll.click());
+    await flush();
+    expect(requests.some((r) => r.method === "POST" && r.path === "/api/v1/artifacts/owner-sessions/revoke-all")).toBe(true);
+
+    // Version history shows rollback note explaining saved data is not rolled back
+    const versionsBtn = host.querySelector<HTMLButtonElement>('[data-action="versions"][data-artifact-id="art_1"]')!;
+    act(() => versionsBtn.click());
+    await flush();
+    expect(host.textContent).toContain(t("artifacts.restore_hint"));
+
+    // Data dialog opens on expired (and active/revoked) pages too
+    const expiredDataBtn = host.querySelector<HTMLButtonElement>('[data-action="open-state"][data-artifact-id="art_3"]')!;
+    act(() => expiredDataBtn.click());
+    await flush();
+    expect(document.body.querySelector('[data-artifact-state-dialog]')).not.toBeNull();
+    const closeBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent?.includes(t("artifacts.close")))!;
+    act(() => closeBtn.click());
+    await flush();
+
+    // Permanent delete warning shows key count, size, and Export first button
+    const permDelBtn = host.querySelector<HTMLButtonElement>('[data-action="permanent-delete"][data-artifact-id="art_2"]')!;
+    act(() => permDelBtn.click());
+    await flush();
+    const warn = document.body.querySelector('[data-delete-data-warning]');
+    expect(warn).not.toBeNull();
+    expect(warn?.textContent).toContain("8");
+    expect(warn?.textContent).toContain("9.0 KB");
+    const exportFirstBtn = document.body.querySelector<HTMLButtonElement>('[data-action="export-before-delete"]')!;
+    act(() => exportFirstBtn.click());
+    await flush();
+    expect(requests.some((r) => r.method === "GET" && r.path === "/api/v1/artifacts/art_2/state/export" && r.search === "?scope=all")).toBe(true);
+    expect(createObjUrl).toHaveBeenCalled();
   });
 });

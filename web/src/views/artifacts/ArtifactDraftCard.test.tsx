@@ -90,7 +90,7 @@ afterEach(() => {
 });
 
 describe("ArtifactDraftCard", () => {
-  it("renders preview iframe on separate origin without allow-same-origin, warnings, fallback reason, and auto-update opt-in", async () => {
+  it("renders preview iframe on separate origin with allow-same-origin, warnings, fallback reason, and auto-update opt-in", async () => {
     const ix = makeInteraction();
     act(() => root.render(<ArtifactDraftCard ix={ix} fallback={<div>fallback</div>} />));
     await flush();
@@ -103,8 +103,8 @@ describe("ArtifactDraftCard", () => {
     const iframe = host.querySelector<HTMLIFrameElement>('iframe[data-artifact-preview-frame]');
     expect(iframe).not.toBeNull();
     expect(iframe?.getAttribute("src")).toBe("https://pages.example.com/p/tok_preview_1/");
-    expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-modals");
-    expect(iframe?.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms allow-modals");
+    expect(iframe?.getAttribute("sandbox")).not.toContain("allow-top-navigation");
     expect(iframe?.getAttribute("referrerpolicy")).toBe("no-referrer");
 
     expect(host.querySelector<HTMLInputElement>('[data-draft-auto-update]')).not.toBeNull();
@@ -158,8 +158,16 @@ describe("ArtifactDraftCard", () => {
           },
         });
       }
+      if (url.pathname === "/api/v1/artifacts/owner-session" && method === "POST") {
+        return jsonResponse({
+          public_url: "https://pages.example.com/s/pub_tok_42/",
+          claim_url: "https://pages.example.com/s/pub_tok_42/__persona/claim?c=claim_code_42",
+          claim_expires_at: "2026-12-06T00:01:00Z",
+        });
+      }
       return jsonResponse({});
     }));
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
 
     const ix = makeInteraction();
     act(() => root.render(<ArtifactDraftCard ix={ix} fallback={<div>fallback</div>} />));
@@ -188,6 +196,17 @@ describe("ArtifactDraftCard", () => {
       },
     });
     expect(host.textContent).toContain("https://pages.example.com/s/pub_tok_42/");
+
+    // Open page mints an owner session and opens claim_url with noopener,noreferrer.
+    const openBtn = host.querySelector<HTMLButtonElement>('[data-action="open-page"]')!;
+    act(() => openBtn.click());
+    await flush();
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/v1/artifacts/owner-session" && (c.body as { artifact_id?: string })?.artifact_id === "art_live_1")).toBe(true);
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://pages.example.com/s/pub_tok_42/__persona/claim?c=claim_code_42",
+      "_blank",
+      "noopener,noreferrer",
+    );
   });
 
   it("handles 409 draft_changed by reloading latest draft and preview before republishing", async () => {

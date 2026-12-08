@@ -149,6 +149,17 @@ describe("an address that is no page (web usability audit item 42)", () => {
     expect(parse("/", "", "#/authorize-browser")).toEqual({ name: "authorize-browser" });
     expect(routePath({ name: "authorize-browser", request: "req-1" })).toBe("/authorize-browser?request=req-1");
   });
+
+  it("parses /artifacts/sign-in with return_to", () => {
+    expect(parse("/artifacts/sign-in", "?return_to=%2Fs%2Ftok_1%2Fsub%3Fa%3D1")).toEqual({
+      name: "artifact-sign-in",
+      returnTo: "/s/tok_1/sub?a=1",
+    });
+    expect(parse("/artifacts/sign-in")).toEqual({ name: "artifact-sign-in" });
+    expect(routePath({ name: "artifact-sign-in", returnTo: "/s/tok_1/" })).toBe("/artifacts/sign-in?return_to=%2Fs%2Ftok_1%2F");
+    expect(routePath({ name: "artifact-sign-in" })).toBe("/artifacts/sign-in");
+    expect(parse("/artifacts/other").name).toBe("not-found");
+  });
 });
 
 describe("the core's addresses (core/module-host.ts CORE_PATHS)", () => {

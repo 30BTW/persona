@@ -5,6 +5,7 @@ import {
   createArtifactDraftJSON,
   createArtifactDraftUpload,
   declineArtifactDraft,
+  downloadArtifactStateExport,
   EXPIRY_CHOICES,
   formatArtifactBytes,
   getArtifactDraft,
@@ -17,10 +18,12 @@ import {
   mintArtifactPreviewToken,
   NETWORK_CHOICES,
   normalizeExpiryDays,
+  openArtifactAsOwner,
   permanentDeleteArtifact,
   publishArtifactDraft,
   republishArtifact,
   restoreArtifactVersion,
+  revokeAllArtifactOwnerSessions,
   revokeArtifact,
   updateArtifact,
   type ArtifactConfigResponse,
@@ -36,6 +39,7 @@ import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { onSegmentKey } from "../../ui/Segmented";
 import { ArtifactPreviewFrame } from "./ArtifactPreviewFrame";
+import { ArtifactStateDialog } from "./ArtifactStateDialog";
 import { ArtifactOriginLine, DraftWarningsBox, expiryChoiceLabel, networkHint, networkLabel, NetworkBadge, versionKindLabel } from "./artifact-labels";
 
 type StatusFilter = "all" | "active" | "expired" | "revoked";
@@ -75,9 +79,26 @@ export function PublishedPages({
   // Pending draft review modal
   const [reviewDraft, setReviewDraft] = useState<{ draft: ArtifactDraftDTO; previewUrl: string } | null>(null);
   // Permanent delete confirmation modal (revoked pages only)
-  const [deletingArtifact, setDeletingArtifact] = useState<ArtifactDTO | null>(null);
+  const [deletingArtifactId, setDeletingArtifactId] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteExportBusy, setDeleteExportBusy] = useState(false);
+  const [deleteExportDone, setDeleteExportDone] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  // Page data inspection dialog (online, expired, and revoked pages)
+  const [stateArtifactId, setStateArtifactId] = useState<string | null>(null);
+  // Sign out of all published pages confirmation modal
+  const [revokeAllOpen, setRevokeAllOpen] = useState(false);
+  const [revokeAllBusy, setRevokeAllBusy] = useState(false);
+  const [revokeAllError, setRevokeAllError] = useState("");
+
+  const deletingArtifact = useMemo(
+    () => (deletingArtifactId ? artifacts.find((a) => a.artifact_id === deletingArtifactId) ?? null : null),
+    [artifacts, deletingArtifactId],
+  );
+  const stateArtifact = useMemo(
+    () => (stateArtifactId ? artifacts.find((a) => a.artifact_id === stateArtifactId) ?? null : null),
+    [artifacts, stateArtifactId],
+  );
 
   const loadAll = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -131,6 +152,16 @@ export function PublishedPages({
         ? prev.map((a) => (a.artifact_id === updated.artifact_id ? updated : a))
         : [updated, ...prev];
     });
+  }, []);
+
+  const updateArtifactStateSummary = useCallback((artifactId: string, stateBytes: number, stateKeyCount: number, locked: boolean) => {
+    setArtifacts((prev) =>
+      prev.map((a) =>
+        a.artifact_id === artifactId
+          ? { ...a, state_bytes: stateBytes, state_key_count: stateKeyCount, owner_state_locked: locked }
+          : a,
+      ),
+    );
   }, []);
 
   const filtered = useMemo(() => {
@@ -194,7 +225,8 @@ export function PublishedPages({
       const deletedId = deletingArtifact.artifact_id;
       setArtifacts((prev) => prev.filter((a) => a.artifact_id !== deletedId));
       setDrafts((prev) => prev.filter((d) => d.target_artifact_id !== deletedId));
-      setDeletingArtifact(null);
+      setDeletingArtifactId(null);
+      setDeleteExportDone(false);
       toast(t("artifacts.permanent_deleted_toast"), "ok");
     } catch (e) {
       setDeleteError(errorText(e));
@@ -206,6 +238,36 @@ export function PublishedPages({
     }
   };
 
+  const handleExportBeforeDelete = async () => {
+    if (!deletingArtifact || deleteExportBusy) return;
+    setDeleteExportBusy(true);
+    setDeleteError("");
+    try {
+      await downloadArtifactStateExport(deletingArtifact.artifact_id, "all");
+      setDeleteExportDone(true);
+      toast(t("artifacts.state_exported_toast"), "ok");
+    } catch (e) {
+      setDeleteError(errorText(e));
+    } finally {
+      setDeleteExportBusy(false);
+    }
+  };
+
+  const handleConfirmRevokeAllSessions = async () => {
+    if (revokeAllBusy) return;
+    setRevokeAllBusy(true);
+    setRevokeAllError("");
+    try {
+      await revokeAllArtifactOwnerSessions();
+      setRevokeAllOpen(false);
+      toast(t("artifacts.sign_out_all_pages_toast"), "ok");
+    } catch (e) {
+      setRevokeAllError(errorText(e));
+    } finally {
+      setRevokeAllBusy(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-page">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
@@ -213,17 +275,34 @@ export function PublishedPages({
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h1 className="truncate text-base font-semibold text-ink">{t("artifacts.page_title")}</h1>
           {config?.enabled && config.public_origin && (
-            <span className="hidden truncate rounded-full bg-field px-2.5 py-0.5 font-mono text-submeta text-ink-2 sm:inline-block">
+            <span className="hidden truncate rounded-full bg-field px-2.5 py-0.5 font-mono text-submeta text-ink-2 md:inline-block">
               {config.public_origin}
             </span>
           )}
         </div>
-        {config?.enabled && (
-          <Button tone="primary" icon="plus" data-action="open-upload" onClick={() => setUploadOpen(true)}>
-            {t("artifacts.upload_action")}
-          </Button>
-        )}
-        <IconButton icon="retry" label={t("artifacts.refresh")} disabled={loading || refreshing} onClick={() => void loadAll(true)} />
+        <div className="flex shrink-0 items-center gap-1.5">
+          {config?.enabled && (
+            <>
+              <span className="hidden sm:inline-flex">
+                <Button
+                  tone="secondary"
+                  icon="logout"
+                  data-action="revoke-all-sessions"
+                  onClick={() => {
+                    setRevokeAllError("");
+                    setRevokeAllOpen(true);
+                  }}
+                >
+                  {t("artifacts.sign_out_all_pages_action")}
+                </Button>
+              </span>
+              <Button tone="primary" icon="plus" data-action="open-upload" onClick={() => setUploadOpen(true)}>
+                {t("artifacts.upload_action")}
+              </Button>
+            </>
+          )}
+          <IconButton icon="retry" label={t("artifacts.refresh")} disabled={loading || refreshing} onClick={() => void loadAll(true)} />
+        </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -253,6 +332,28 @@ export function PublishedPages({
 
           {!loading && config?.enabled && (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:hidden">
+                {config.public_origin ? (
+                  <span className="min-w-0 truncate rounded-full bg-field px-2.5 py-0.5 font-mono text-submeta text-ink-2">
+                    {config.public_origin}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <Button
+                  size="sm"
+                  tone="secondary"
+                  icon="logout"
+                  data-action="revoke-all-sessions-mobile"
+                  onClick={() => {
+                    setRevokeAllError("");
+                    setRevokeAllOpen(true);
+                  }}
+                >
+                  {t("artifacts.sign_out_all_pages_action")}
+                </Button>
+              </div>
+
               {globallyPaused && (
                 <div role="status" className="flex items-start gap-2.5 rounded-card border border-orange/40 bg-orange-tint/40 px-4 py-3 text-sm text-ink">
                   <Icon name="shieldAlert" size={18} className="mt-0.5 shrink-0 text-orange" />
@@ -347,9 +448,11 @@ export function PublishedPages({
                       artifact={art}
                       onUpdated={replaceArtifact}
                       onPreview={() => void openPreview(art)}
+                      onOpenState={() => setStateArtifactId(art.artifact_id)}
                       onUploadNewVersion={() => setUpdatingArtifact(art)}
                       onRequestPermanentDelete={() => {
-                        setDeletingArtifact(art);
+                        setDeletingArtifactId(art.artifact_id);
+                        setDeleteExportDone(false);
                         setDeleteError("");
                       }}
                     />
@@ -413,22 +516,67 @@ export function PublishedPages({
         />
       )}
 
+      {stateArtifact && (
+        <ArtifactStateDialog
+          artifact={stateArtifact}
+          onClose={() => setStateArtifactId(null)}
+          onArtifactUpdated={replaceArtifact}
+          onUsageChanged={updateArtifactStateSummary}
+        />
+      )}
+
+      {revokeAllOpen && (
+        <Dialog
+          open
+          title={t("artifacts.sign_out_all_pages_dialog_title")}
+          width={440}
+          onClose={() => !revokeAllBusy && setRevokeAllOpen(false)}
+          footer={
+            <>
+              <Button tone="quiet" disabled={revokeAllBusy} onClick={() => setRevokeAllOpen(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                tone="danger"
+                data-action="confirm-revoke-all-sessions"
+                busy={revokeAllBusy}
+                disabled={revokeAllBusy}
+                onClick={() => void handleConfirmRevokeAllSessions()}
+              >
+                {t("artifacts.sign_out_all_pages_confirm")}
+              </Button>
+            </>
+          }
+        >
+          <div className="flex flex-col gap-3">
+            <p className="text-sm leading-relaxed text-ink-2">
+              {t("artifacts.sign_out_all_pages_dialog_body")}
+            </p>
+            {revokeAllError && (
+              <p role="alert" className="text-xs text-red">
+                {revokeAllError}
+              </p>
+            )}
+          </div>
+        </Dialog>
+      )}
+
       {deletingArtifact && (
         <Dialog
           open
           title={t("artifacts.permanent_delete_dialog_title")}
-          width={440}
-          onClose={() => !deleteBusy && setDeletingArtifact(null)}
+          width={460}
+          onClose={() => !deleteBusy && !deleteExportBusy && setDeletingArtifactId(null)}
           footer={
             <>
-              <Button tone="quiet" disabled={deleteBusy} onClick={() => setDeletingArtifact(null)}>
+              <Button tone="quiet" disabled={deleteBusy || deleteExportBusy} onClick={() => setDeletingArtifactId(null)}>
                 {t("common.cancel")}
               </Button>
               <Button
                 tone="danger"
                 data-action="confirm-permanent-delete"
                 busy={deleteBusy}
-                disabled={deleteBusy}
+                disabled={deleteBusy || deleteExportBusy}
                 onClick={() => void handleConfirmPermanentDelete()}
               >
                 {t("artifacts.permanent_delete_confirm")}
@@ -440,6 +588,42 @@ export function PublishedPages({
             <p className="text-sm leading-relaxed text-ink-2">
               {t("artifacts.permanent_delete_dialog_body", { title: deletingArtifact.title })}
             </p>
+            {((deletingArtifact.state_key_count ?? 0) > 0 || (deletingArtifact.state_bytes ?? 0) > 0) && (
+              <div
+                role="status"
+                data-delete-data-warning=""
+                className="flex flex-col gap-2.5 rounded-control border border-orange/40 bg-orange-tint/40 px-3.5 py-3"
+              >
+                <div className="flex items-start gap-2 text-xs text-ink">
+                  <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-orange" />
+                  <p className="min-w-0 leading-relaxed">
+                    {t("artifacts.permanent_delete_data_warning", {
+                      count: deletingArtifact.state_key_count ?? 0,
+                      size: formatArtifactBytes(deletingArtifact.state_bytes ?? 0),
+                    })}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    tone="secondary"
+                    icon="download"
+                    data-action="export-before-delete"
+                    busy={deleteExportBusy}
+                    disabled={deleteBusy || deleteExportBusy}
+                    onClick={() => void handleExportBeforeDelete()}
+                  >
+                    {t("artifacts.permanent_delete_export_first")}
+                  </Button>
+                  {deleteExportDone && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-green">
+                      <Icon name="check" size={13} />
+                      {t("artifacts.permanent_delete_exported_note")}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
             {deleteError && (
               <p role="alert" className="text-xs text-red">
                 {deleteError}
@@ -456,12 +640,14 @@ function ArtifactCard({
   artifact,
   onUpdated,
   onPreview,
+  onOpenState,
   onUploadNewVersion,
   onRequestPermanentDelete,
 }: {
   artifact: ArtifactDTO;
   onUpdated: (updated: ArtifactDTO) => void;
   onPreview: () => void;
+  onOpenState: () => void;
   onUploadNewVersion: () => void;
   onRequestPermanentDelete: () => void;
 }) {
@@ -474,6 +660,22 @@ function ArtifactCard({
   const [versions, setVersions] = useState<ArtifactVersionDTO[] | null>(null);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const prevVersionRef = useRef(artifact.current_version);
+
+  const handleOpenPage = async () => {
+    setBusy("open");
+    setActionError("");
+    try {
+      await openArtifactAsOwner(artifact.artifact_id);
+    } catch (e) {
+      if (isArtifactErrorCode(e, "link_key_unavailable")) {
+        setActionError(t("artifacts.link_key_unavailable"));
+      } else {
+        setActionError(errorText(e));
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleCopyLink = async () => {
     setBusy("copy");
@@ -642,11 +844,25 @@ function ArtifactCard({
                   {t("artifacts.auto_update_on_badge")}
                 </span>
               )}
+              {artifact.owner_state_locked && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-orange-tint px-2 py-0.5 text-submeta font-medium text-orange">
+                  <Icon name="lock" size={11} />
+                  {t("artifacts.state_locked_badge")}
+                </span>
+              )}
             </div>
             {artifact.summary && <p className="mt-1 text-xs text-ink-2">{artifact.summary}</p>}
             <ArtifactOriginLine origin={artifact} variant="published" className="mt-1.5" />
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
               <span>{t("artifacts.files_and_size", { count: artifact.file_count, size: formatArtifactBytes(artifact.total_bytes) })}</span>
+              <span data-artifact-data-size={artifact.artifact_id}>
+                {(artifact.state_key_count ?? 0) > 0 || (artifact.state_bytes ?? 0) > 0
+                  ? t("artifacts.card_data_summary", {
+                    count: artifact.state_key_count ?? 0,
+                    size: formatArtifactBytes(artifact.state_bytes ?? 0),
+                  })
+                  : t("artifacts.card_data_empty")}
+              </span>
               <span>{t("artifacts.views_count", { count: artifact.view_count })}</span>
               <span>
                 {artifact.expires_at
@@ -675,7 +891,14 @@ function ArtifactCard({
               <Button size="sm" tone="secondary" icon="copy" onClick={() => void copyText(republishedUrl, { done: t("artifacts.link_copied") })}>
                 {t("artifacts.copy_link")}
               </Button>
-              <Button size="sm" tone="primary" icon="external" href={republishedUrl}>
+              <Button
+                size="sm"
+                tone="primary"
+                icon="external"
+                busy={busy === "open"}
+                disabled={busy !== null}
+                onClick={() => void handleOpenPage()}
+              >
                 {t("artifacts.open_page")}
               </Button>
             </div>
@@ -684,19 +907,47 @@ function ArtifactCard({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {status === "active" && (
-            <Button
-              size="sm"
-              tone="secondary"
-              icon="copy"
-              data-action="copy-link"
-              data-artifact-id={artifact.artifact_id}
-              busy={busy === "copy"}
-              disabled={busy !== null}
-              onClick={() => void handleCopyLink()}
-            >
-              {t("artifacts.copy_link")}
-            </Button>
+            <>
+              <Button
+                size="sm"
+                tone="primary"
+                icon="external"
+                data-action="open-page"
+                data-artifact-id={artifact.artifact_id}
+                busy={busy === "open"}
+                disabled={busy !== null}
+                onClick={() => void handleOpenPage()}
+              >
+                {t("artifacts.open_page")}
+              </Button>
+              <Button
+                size="sm"
+                tone="secondary"
+                icon="copy"
+                data-action="copy-link"
+                data-artifact-id={artifact.artifact_id}
+                busy={busy === "copy"}
+                disabled={busy !== null}
+                onClick={() => void handleCopyLink()}
+              >
+                {t("artifacts.copy_link")}
+              </Button>
+            </>
           )}
+
+          <Button
+            size="sm"
+            tone="secondary"
+            icon="layers"
+            data-action="open-state"
+            data-artifact-id={artifact.artifact_id}
+            disabled={busy !== null}
+            onClick={onOpenState}
+          >
+            {(artifact.state_key_count ?? 0) > 0
+              ? t("artifacts.data_action_count", { count: artifact.state_key_count ?? 0 })
+              : t("artifacts.data_action")}
+          </Button>
 
           <Button
             size="sm"
@@ -840,7 +1091,7 @@ function ArtifactCard({
 
         {versionsOpen && (
           <div className="rounded-control border border-line bg-inset px-3 py-2.5">
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h3 className="text-xs font-semibold text-ink">{t("artifacts.versions_heading")}</h3>
               <span className="text-submeta text-ink-3">{t("artifacts.restore_hint")}</span>
             </div>
@@ -920,8 +1171,21 @@ function UploadDraftDialog({
   const [draft, setDraft] = useState<ArtifactDraftDTO | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [published, setPublished] = useState<ArtifactDTO | null>(null);
+  const [openingPublished, setOpeningPublished] = useState(false);
   const [busy, setBusy] = useState<"draft" | "publish" | null>(null);
   const [error, setError] = useState("");
+
+  const handleOpenPublished = async () => {
+    if (!published || openingPublished) return;
+    setOpeningPublished(true);
+    try {
+      await openArtifactAsOwner(published.artifact_id);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setOpeningPublished(false);
+    }
+  };
 
   const handleCreateDraft = async () => {
     setBusy("draft");
@@ -1052,7 +1316,13 @@ function UploadDraftDialog({
                 <Button tone="secondary" icon="copy" onClick={() => void copyText(published.url!, { done: t("artifacts.link_copied") })}>
                   {t("artifacts.copy_link")}
                 </Button>
-                <Button tone="primary" icon="external" href={published.url}>
+                <Button
+                  tone="primary"
+                  icon="external"
+                  busy={openingPublished}
+                  disabled={openingPublished}
+                  onClick={() => void handleOpenPublished()}
+                >
                   {t("artifacts.open_page")}
                 </Button>
               </div>
@@ -1230,8 +1500,21 @@ function ReviewDraftDialog({
   const [expiryDays, setExpiryDays] = useState<ArtifactExpiryDays>(() => normalizeExpiryDays(initialDraft.suggested_expiry_days));
   const [autoUpdate, setAutoUpdate] = useState(false);
   const [published, setPublished] = useState<ArtifactDTO | null>(null);
+  const [openingPublished, setOpeningPublished] = useState(false);
   const [busy, setBusy] = useState<"publish" | "decline" | null>(null);
   const [error, setError] = useState("");
+
+  const handleOpenPublished = async () => {
+    if (!published || openingPublished) return;
+    setOpeningPublished(true);
+    try {
+      await openArtifactAsOwner(published.artifact_id);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setOpeningPublished(false);
+    }
+  };
 
   const handlePublish = async () => {
     setBusy("publish");
@@ -1311,7 +1594,13 @@ function ReviewDraftDialog({
                 <Button tone="secondary" icon="copy" onClick={() => void copyText(published.url!, { done: t("artifacts.link_copied") })}>
                   {t("artifacts.copy_link")}
                 </Button>
-                <Button tone="primary" icon="external" href={published.url}>
+                <Button
+                  tone="primary"
+                  icon="external"
+                  busy={openingPublished}
+                  disabled={openingPublished}
+                  onClick={() => void handleOpenPublished()}
+                >
                   {t("artifacts.open_page")}
                 </Button>
               </div>

@@ -8,6 +8,7 @@ import {
   getArtifactDraft,
   isArtifactErrorCode,
   normalizeExpiryDays,
+  openArtifactAsOwner,
   parseArtifactConfirmPayload,
   publishArtifactDraft,
   type ArtifactConfirmCardPayload,
@@ -31,6 +32,7 @@ export function ArtifactDraftCard({ ix, fallback }: { ix: Interaction; fallback:
   const [error, setError] = useState("");
   const [changedNotice, setChangedNotice] = useState(false);
   const [published, setPublished] = useState<ArtifactDTO | null>(null);
+  const [openingPublished, setOpeningPublished] = useState(false);
   const [declined, setDeclined] = useState(false);
 
   useEffect(() => {
@@ -41,6 +43,7 @@ export function ArtifactDraftCard({ ix, fallback }: { ix: Interaction; fallback:
     setError("");
     setChangedNotice(false);
     setPublished(null);
+    setOpeningPublished(false);
     setDeclined(false);
   }, [ix.id, ix.tool_input]);
 
@@ -121,6 +124,18 @@ export function ArtifactDraftCard({ ix, fallback }: { ix: Interaction; fallback:
     }
   };
 
+  const handleOpenPublished = async () => {
+    if (!published || openingPublished) return;
+    setOpeningPublished(true);
+    try {
+      await openArtifactAsOwner(published.artifact_id);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setOpeningPublished(false);
+    }
+  };
+
   if (published) {
     return (
       <Card
@@ -134,10 +149,18 @@ export function ArtifactDraftCard({ ix, fallback }: { ix: Interaction; fallback:
             </Button>
             {published.url && (
               <>
-                <Button tone="secondary" size="sm" icon="copy" onClick={() => void copyText(published.url!)}>
+                <Button tone="secondary" size="sm" icon="copy" onClick={() => void copyText(published.url!, { done: t("artifacts.link_copied") })}>
                   {t("artifacts.copy_link")}
                 </Button>
-                <Button tone="primary" size="sm" icon="external" href={published.url}>
+                <Button
+                  tone="primary"
+                  size="sm"
+                  icon="external"
+                  data-action="open-page"
+                  busy={openingPublished}
+                  disabled={openingPublished}
+                  onClick={() => void handleOpenPublished()}
+                >
                   {t("artifacts.open_page")}
                 </Button>
               </>

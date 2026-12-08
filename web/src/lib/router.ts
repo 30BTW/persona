@@ -53,6 +53,8 @@ export type Route =
   | { name: "messages"; path: string[] }
   | { name: "starred" }
   | { name: "published"; draft?: string }
+  // where a published page's owner sign-in redirects to mint a one-time claim URL (/artifacts/sign-in?return_to=...)
+  | { name: "artifact-sign-in"; returnTo?: string }
   | { name: "routines" }
   | { name: "kb"; kind?: string; id?: string }
   | { name: "machines" }
@@ -192,6 +194,10 @@ export function parse(path: string, search = "", hash = ""): Route {
     const draft = new URLSearchParams(search).get("draft")?.trim() || undefined;
     return draft ? { name: "published", draft } : { name: "published" };
   }
+  if (p[0] === "artifacts" && p[1] === "sign-in" && !p[2]) {
+    const returnTo = new URLSearchParams(search).get("return_to")?.trim() || undefined;
+    return returnTo ? { name: "artifact-sign-in", returnTo } : { name: "artifact-sign-in" };
+  }
   if (p[0] === "notifications" && p.length <= 2) return inboxHistory(p[1]);
   if (p[0] === "routines") return { name: "routines" };
   // An entry of a kind only a feature module draws is unknown while that module is off. Existing recordings are the
@@ -318,6 +324,8 @@ export function routePath(r: Route): string {
       return "/starred";
     case "published":
       return r.draft ? `/published?draft=${encodeURIComponent(r.draft)}` : "/published";
+    case "artifact-sign-in":
+      return r.returnTo ? `/artifacts/sign-in?return_to=${encodeURIComponent(r.returnTo)}` : "/artifacts/sign-in";
     case "routines":
       return "/routines";
     case "kb":

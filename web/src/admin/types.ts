@@ -671,6 +671,13 @@ export interface AdminArtifactsLimits {
   max_versions_per_site: number;
   max_pending_drafts_per_owner: number;
   max_total_hub_bytes: number;
+  max_state_value_bytes?: number;
+  max_state_bytes_per_page?: number;
+  max_state_keys_per_page?: number;
+  max_state_bytes_per_owner?: number;
+  max_state_total_hub_bytes?: number;
+  max_preview_state_bytes?: number;
+  max_preview_state_keys?: number;
 }
 
 export interface AdminArtifactItem {
@@ -695,6 +702,8 @@ export interface AdminArtifactItem {
   revoked_reason?: string;
   created_at: string;
   updated_at: string;
+  state_bytes?: number;
+  state_key_count?: number;
 }
 
 export interface AdminArtifactsListResponse {
@@ -707,6 +716,8 @@ export interface AdminArtifactsListResponse {
   pause_updated_at?: string | null;
   storage_bytes: number;
   blob_count: number;
+  state_bytes?: number;
+  state_key_count?: number;
   limits: AdminArtifactsLimits;
   artifacts: AdminArtifactItem[];
 }

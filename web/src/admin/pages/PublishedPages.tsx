@@ -168,10 +168,14 @@ export function PublishedPages() {
     try {
       await permanentDeleteAdminArtifact(deleting.artifact_id, deleting.revision, trimmed);
       const deletedId = deleting.artifact_id;
+      const deletedStateBytes = deleting.state_bytes ?? 0;
+      const deletedStateKeys = deleting.state_key_count ?? 0;
       load.set((cur) => {
         if (!cur) return cur;
         return {
           ...cur,
+          state_bytes: Math.max(0, (cur.state_bytes ?? 0) - deletedStateBytes),
+          state_key_count: Math.max(0, (cur.state_key_count ?? 0) - deletedStateKeys),
           artifacts: cur.artifacts.filter((a) => a.artifact_id !== deletedId),
         };
       });
@@ -292,6 +296,16 @@ export function PublishedPages() {
                 {formatBytes(data.storage_bytes)} / {formatBytes(data.limits.max_total_hub_bytes)}
               </span>
             </Line>
+            <Line
+              label={t("admin-pages-published.state_storage_label")}
+              hint={t("admin-pages-published.state_keys_count", { count: data.state_key_count ?? 0 })}
+            >
+              <span className="font-mono" data-admin-state-total="">
+                {data.limits.max_state_total_hub_bytes
+                  ? `${formatBytes(data.state_bytes ?? 0)} / ${formatBytes(data.limits.max_state_total_hub_bytes)}`
+                  : formatBytes(data.state_bytes ?? 0)}
+              </span>
+            </Line>
             <Line label={t("admin-pages-published.inventory_summary_label")}>
               <span>
                 {t("admin-pages-published.inventory_summary", {
@@ -374,6 +388,14 @@ export function PublishedPages() {
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
                         <span>{t("admin-pages-published.owner_line", { owner: ownerDisplay })}</span>
                         <span>{t("admin-pages-published.files_and_size", { count: item.file_count, size: formatBytes(item.total_bytes) })}</span>
+                        <span data-admin-artifact-state={item.artifact_id}>
+                          {(item.state_key_count ?? 0) > 0 || (item.state_bytes ?? 0) > 0
+                            ? t("admin-pages-published.state_usage_line", {
+                              count: item.state_key_count ?? 0,
+                              size: formatBytes(item.state_bytes ?? 0),
+                            })
+                            : t("admin-pages-published.state_usage_empty")}
+                        </span>
                         <span>{t("admin-pages-published.views_count", { count: item.view_count })}</span>
                         <span>
                           {item.expires_at

@@ -375,4 +375,41 @@ describe("Admin PublishedPages", () => {
     expect(host.textContent).not.toContain("Revoked Draft Demo");
     expect(host.textContent).toContain("Q2 Status Board");
   });
+
+  it("shows hub-wide and per-page page-data totals only without exposing keys or values", async () => {
+    const withState: AdminArtifactsListResponse = {
+      ...structuredClone(SAMPLE_LIST),
+      state_bytes: 31_744,
+      state_key_count: 25,
+      limits: {
+        ...SAMPLE_LIST.limits,
+        max_state_total_hub_bytes: 1_073_741_824,
+      },
+      artifacts: SAMPLE_LIST.artifacts.map((a, i) => ({
+        ...a,
+        state_bytes: i === 0 ? 18_432 : i === 1 ? 0 : 13_312,
+        state_key_count: i === 0 ? 14 : i === 1 ? 0 : 11,
+      })),
+    };
+
+    setTransport((url) => {
+      if (url === "/api/v1/admin/artifacts") return jsonResponse(withState);
+      return jsonResponse({});
+    });
+
+    act(() => root.render(<PublishedPages />));
+    await flush();
+
+    // Hub total line shows bytes / hub limit and key count
+    expect(host.querySelector('[data-admin-state-total]')?.textContent).toContain("31 KB / 1.00 GB");
+    expect(host.textContent).toContain("25");
+    // Per-page totals shown on rows; 0-data page shows 0 B
+    expect(host.querySelector('[data-admin-artifact-state="art_1"]')?.textContent).toContain("18 KB");
+    expect(host.querySelector('[data-admin-artifact-state="art_1"]')?.textContent).toContain("14");
+    expect(host.querySelector('[data-admin-artifact-state="art_2"]')?.textContent).toContain("0 B");
+    expect(host.querySelector('[data-admin-artifact-state="art_3"]')?.textContent).toContain("13 KB");
+    // Admin must never render any link or data-inspection button
+    expect(host.querySelector('[data-action="open-state"]')).toBeNull();
+    expect(host.innerHTML).not.toContain("/state");
+  });
 });
