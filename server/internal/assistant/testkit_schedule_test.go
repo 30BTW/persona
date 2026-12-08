@@ -1280,31 +1280,32 @@ func assessTodoBaseline(t *testing.T, s *Service, id string) {
 	}
 }
 
-// limitRun runs task p in conversation s1 on server, its turn ending on Claude Code's usage-limit line, the session
-// then as end makes it. It returns once the run is recorded failed.
-func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) {
+// limitRun runs task p in conversation s1 on server, its turn ending, once its watcher read it working, on Claude Code's
+// usage-limit line, the session then as end makes it. It returns once the run is recorded failed, with that watcher
+// ("goroutine N"): once it has ended, no retry it decided (the went-on and resumes paths) can follow; one it rearmed
+// after a failed check runs on a goroutine of its own.
+func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) string {
 	t.Helper()
-	h.schedule().SetTurnPoll(200 * time.Millisecond)
+	h.schedule().SetTurnPoll(20 * time.Millisecond)
 	n.items = []proto.Item{{Role: "assistant", Kind: "text", Text: limitText}}
 	setTasks(h, schedule.Task{ID: "p", Title: "值守", Prompt: "go", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true,
 		MachineID: "server", CreatedBy: "assistant"})
 	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
 		Cwd: "/home/me/.persona/assistant"})
+	from := n.callCount()
 	if _, err := runNow(t, h, "p"); err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		time.Sleep(3 * h.schedule().TurnPoll() / 2) // sleep-ok: ends the session after one and a half turn polls; moved unchanged from schedule_usage_limit_test.go (#22704)
-		n.mu.Lock()
-		for i := range n.sessions["server"] {
-			c := &n.sessions["server"][i]
-			c.Status, c.State, c.LastText = proto.StatusDone, proto.StateIdle, limitText
-			if end != nil {
-				end(c)
-			}
+	waitFor(t, "the run's watcher to read its turn working", func() bool { return n.watcherReadAfter(from, "s1") != "" })
+	n.mu.Lock()
+	for i := range n.sessions["server"] {
+		c := &n.sessions["server"][i]
+		c.Status, c.State, c.LastText = proto.StatusDone, proto.StateIdle, limitText
+		if end != nil {
+			end(c)
 		}
-		n.mu.Unlock()
-	}()
+	}
+	n.mu.Unlock()
 	waitFor(t, "the failed run", func() bool {
 		sc := h.schedule().LoadSchedule(context.Background())
 		sc.Mu.Lock()
@@ -1316,6 +1317,7 @@ func limitRun(t *testing.T, n *fakeHub, h *Service, end func(*proto.Session)) {
 	if p := n.pushedBy(time.Now().Add(2 * time.Second)); len(p) == 0 || p[0].Title != "定时任务失败：值守" {
 		t.Fatalf("the failure is pushed: %+v", p)
 	}
+	return n.watcherReadAfter(from, "s1")
 }
 
 func retried(h *Service) bool {

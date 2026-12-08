@@ -780,6 +780,7 @@ func TestReceiptRecheckRetriesReleaseFailure(t *testing.T) {
 	agentReachAttempts, agentReachBackoff, agentReachMax = 1, time.Millisecond, 50*time.Millisecond
 	t.Cleanup(func() { agentReachAttempts, agentReachBackoff, agentReachMax = attempts, backoff, maximum })
 	second := newServiceOn(t, f, gate)
+	second.schedule().SchedState().RecoveryWait = 10 * time.Millisecond // the failed release's retry: 1 s (pinned in the component) shortened
 	copyReceiptFixtureTasks(first, second)
 	f.mu.Lock()
 	f.sessionsFail["box"] = 100

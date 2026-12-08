@@ -171,11 +171,11 @@ func (s *Component) releaseScheduledLimitRetry(ctx context.Context, w DelayedWai
 	if ctx.Err() != nil {
 		return
 	}
-	nextAt := DelayedWaitRetryAt()
+	nextAt := s.delayedWaitRetryAt()
 	released, err := s.releaseDelayedWait(ctx, w.ID, token, nextAt)
 	if err != nil {
 		s.host.Logf("retain scheduled retry %s: %v", w.ID, err)
-		time.AfterFunc(DelayedWaitRecoveryDelay, func() { s.releaseScheduledLimitRetry(s.host.RunCtx(), w, token) })
+		time.AfterFunc(s.RecoveryDelay(), func() { s.releaseScheduledLimitRetry(s.host.RunCtx(), w, token) })
 		return
 	}
 	if released {
@@ -189,12 +189,12 @@ func (s *Component) rearmScheduledLimitRetry(ctx context.Context, w DelayedWait,
 		return
 	}
 	s.host.Logf("scheduled retry %s: %v", w.ID, why)
-	nextAt := DelayedWaitRetryAt()
+	nextAt := s.delayedWaitRetryAt()
 	if persisted || s.host.Store() != nil {
 		rescheduled, err := s.RescheduleDelayedWait(ctx, w, nextAt, !persisted)
 		if err != nil {
 			s.host.Logf("rearm scheduled retry %s: %v", w.ID, err)
-			time.AfterFunc(DelayedWaitRecoveryDelay, func() { s.rearmScheduledLimitRetry(s.host.RunCtx(), w, persisted, why) })
+			time.AfterFunc(s.RecoveryDelay(), func() { s.rearmScheduledLimitRetry(s.host.RunCtx(), w, persisted, why) })
 			return
 		}
 		if !rescheduled {

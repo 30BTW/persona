@@ -603,6 +603,11 @@ type Schedule struct {
 	deletedBy map[string]taskDeletion
 	// LimitWait: tests' wait before retrying a run a usage limit stopped (nil: until the reset, limitRetryWait).
 	LimitWait func(reset, now time.Time) time.Duration `json:"-"`
+	// RetryWait, RecoveryWait: tests' delays before this schedule tries again a usage-limit retry it could not check
+	// (0: DelayedWaitRetryAt's 5 s), and a usage-limit retry or receipt recheck whose release or rearm failed (0:
+	// DelayedWaitRecoveryDelay). Per schedule: a package variable raced with the waits earlier tests left running.
+	RetryWait    time.Duration `json:"-"`
+	RecoveryWait time.Duration `json:"-"`
 	// now: tests' clock override for scheduled-dispatch recovery (nil: time.Now).
 	now func() time.Time
 }

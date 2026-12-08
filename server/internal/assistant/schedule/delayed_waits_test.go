@@ -394,3 +394,23 @@ func TestPersistDeferredWakeNoChangeDoesNotWrite(t *testing.T) {
 		t.Fatalf("no-change persist wrote the document: rev %d -> %d", revAfterFirst, revAfterNoop)
 	}
 }
+
+// The delayed waits' retry delays: a wait that could not be checked or dispatched is tried again 5 s later, one whose
+// release, rearm or restore failed 1 s later. A schedule's RetryWait and RecoveryWait, which the root's tests set so as
+// not to wait them out, replace them for that schedule alone.
+func TestDelayedWaitRetryDelays(t *testing.T) {
+	var c Component
+	before := time.Now()
+	for _, at := range []time.Time{DelayedWaitRetryAt(), c.delayedWaitRetryAt()} {
+		if at.Before(before.Add(5*time.Second)) || at.After(time.Now().Add(5*time.Second)) {
+			t.Fatalf("a wait is tried again %v from now, want 5s", at.Sub(before))
+		}
+	}
+	if DelayedWaitRecoveryDelay != time.Second || c.RecoveryDelay() != time.Second {
+		t.Fatalf("recovery delays %v and %v, want 1s", DelayedWaitRecoveryDelay, c.RecoveryDelay())
+	}
+	c.sched.RetryWait, c.sched.RecoveryWait = time.Millisecond, 2*time.Millisecond
+	if at := c.delayedWaitRetryAt(); at.After(time.Now().Add(time.Millisecond)) || c.RecoveryDelay() != 2*time.Millisecond {
+		t.Fatalf("the schedule's own waits: tried again %v from now, recovery %v", time.Until(at), c.RecoveryDelay())
+	}
+}

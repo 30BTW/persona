@@ -56,6 +56,7 @@ func TestRestoredScheduledRetryRearmsOnWorkReadError(t *testing.T) {
 			_, node, w := newDelayedRetryFixture(t, st)
 			next := newServiceOn(t, node, st)
 			next.schedule().SetTurnPoll(10 * time.Millisecond)
+			next.schedule().SchedState().RetryWait = 500 * time.Millisecond // the rearmed retry, waited out below: 5 s (pinned in the component) shortened
 			if phase == "after claim" {
 				// The first validation sees a working turn. It ends before cancellation is revalidated under the claim.
 				var firstRead atomic.Bool

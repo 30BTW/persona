@@ -177,7 +177,7 @@ func (s *Service) rearmReceiptRecheckAfterClaimError(ctx context.Context, w sche
 	rescheduled, err := s.schedule().RescheduleDelayedWait(ctx, w, nextAt, false)
 	if err != nil {
 		s.logf("rearm receipt recheck %s: %v", w.ID, err)
-		s.afterReceiptRecheck(schedule.DelayedWaitRecoveryDelay, func(ctx context.Context) { s.rearmReceiptRecheckAfterClaimError(ctx, w, why) })
+		s.afterReceiptRecheck(s.schedule().RecoveryDelay(), func(ctx context.Context) { s.rearmReceiptRecheckAfterClaimError(ctx, w, why) })
 		return
 	}
 	if rescheduled {
@@ -198,7 +198,7 @@ func (s *Service) retryClaimedReceiptRecheck(ctx context.Context, w schedule.Del
 		s.logf("retain receipt recheck %s: %v", w.ID, err)
 		// This manager still owns the claim. Retry the release instead of arming a second local callback or
 		// leaving the claimed row stranded until an unrelated restart.
-		s.afterReceiptRecheck(schedule.DelayedWaitRecoveryDelay, func(ctx context.Context) { s.retryClaimedReceiptRecheck(ctx, w, token) })
+		s.afterReceiptRecheck(s.schedule().RecoveryDelay(), func(ctx context.Context) { s.retryClaimedReceiptRecheck(ctx, w, token) })
 		return
 	}
 	if released {

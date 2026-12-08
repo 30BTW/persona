@@ -318,8 +318,8 @@ func TestAStreakThatJumpsPastTheLimitIsStillToldOnce(t *testing.T) {
 func TestAFailureInAMutedConversationIsStillPushed(t *testing.T) {
 	n := newFakeHub().withMachine()
 	h := newStorelessService(t, n)
-	h.runRetry = 50 * time.Millisecond
-	h.schedule().SetTurnPoll(200 * time.Millisecond)
+	h.runRetry = time.Hour // the retry: not within this test (nothing here would end its turn; its watcher would poll on)
+	h.schedule().SetTurnPoll(20 * time.Millisecond)
 	h.fleet.mutes = &Pins{Spaces: []string{}, Sessions: []string{"server/s1"}}
 	n.items = []proto.Item{{Role: "assistant", Kind: "text", Text: "API Error: 503 upstream attempt budget is exhausted"}}
 	setTasks(h, schedule.Task{ID: "p", Title: "值守", Prompt: "go", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute),
@@ -331,18 +331,17 @@ func TestAFailureInAMutedConversationIsStillPushed(t *testing.T) {
 
 	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
 		Cwd: "/home/me/.persona/assistant"})
+	from := n.callCount()
 	if _, err := runNow(t, h, "p"); err != nil {
 		t.Fatal(err)
 	}
-	// The turn ends after the first poll saw it working (started after the run went, so the watcher's polls line up).
-	go func() {
-		time.Sleep(3 * h.schedule().TurnPoll() / 2)
-		n.mu.Lock()
-		for i := range n.sessions["server"] {
-			n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
-		}
-		n.mu.Unlock()
-	}()
+	// The turn ends after the first poll saw it working.
+	waitFor(t, "the watcher to read the turn working", func() bool { return n.watcherReadAfter(from, "s1") != "" })
+	n.mu.Lock()
+	for i := range n.sessions["server"] {
+		n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
+	}
+	n.mu.Unlock()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if slices.ContainsFunc(n.pushed(), func(p Notification) bool { return p.Title == "定时任务失败：值守" }) {

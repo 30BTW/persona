@@ -761,3 +761,19 @@ func (s *Component) DelayedWaitsRecoveryLoop(ctx context.Context) {
 }
 
 func DelayedWaitRetryAt() time.Time { return time.Now().Add(5 * time.Second) }
+
+// delayedWaitRetryAt is DelayedWaitRetryAt, or RetryWait from now when a test set the schedule's own.
+func (c *Component) delayedWaitRetryAt() time.Time {
+	if d := c.sched.RetryWait; d > 0 {
+		return time.Now().Add(d)
+	}
+	return DelayedWaitRetryAt()
+}
+
+// RecoveryDelay is DelayedWaitRecoveryDelay, or RecoveryWait when a test set the schedule's own.
+func (c *Component) RecoveryDelay() time.Duration {
+	if d := c.sched.RecoveryWait; d > 0 {
+		return d
+	}
+	return DelayedWaitRecoveryDelay
+}
