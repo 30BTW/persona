@@ -1596,7 +1596,8 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 	go s.viewsComp().RegisterInlineTurn(context.WithoutCancel(ctx), r)
 	s.afterSettle(context.WithoutCancel(ctx), s.viewsComp().RegisterInlineTurnSettled, r.MachineID, r.SessionID)
 	if !meeting {
-		s.infoTagTurnEnded(ctx, r.SessionID) // its categories are not known until it is tagged (info_use.go)
+		s.infoTagTurnEnded(ctx, r.SessionID)              // its categories are not known until it is tagged (info_use.go)
+		s.infoTagTurnStart(ctx, r.MachineID, r.SessionID) // and its tagging starts now, not after the done delay
 		s.backgroundRoundTurnEnded(ctx, r.SessionID, time.Now())
 		s.availability().AvailTurnEnded(ctx, r.MachineID, r.SessionID, time.Now()) // an assistant conversation's round (availability/availability.go)
 		s.viewsComp().PageTurnEnded(r.MachineID, r.SessionID, time.Now())          // the taps on pages it took up are answered (views/pages_actions.go)

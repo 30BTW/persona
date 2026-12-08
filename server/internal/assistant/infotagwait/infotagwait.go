@@ -66,22 +66,10 @@ func (b *Book) Resolve(ctx context.Context, sid string, wait time.Duration, tag 
 	if sid == "" {
 		return true
 	}
-	b.mu.Lock()
-	gen, ok := b.waiting[sid]
-	if !ok {
-		b.mu.Unlock()
+	done, waiting := b.begin(ctx, sid, tag)
+	if !waiting {
 		return true
 	}
-	done, running := b.flights[sid]
-	if !running {
-		done = make(chan struct{})
-		if b.flights == nil {
-			b.flights = map[string]chan struct{}{}
-		}
-		b.flights[sid] = done
-		go b.run(context.WithoutCancel(ctx), sid, gen, done, tag)
-	}
-	b.mu.Unlock()
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
@@ -92,6 +80,38 @@ func (b *Book) Resolve(ctx context.Context, sid string, wait time.Duration, tag 
 		return false
 	}
 	return !b.Has(sid)
+}
+
+// Start begins settling conversation sid's wait the way Resolve does, without anyone waiting for it: when a turn ends,
+// so a send that comes soon after joins a tagging already under way instead of starting it on its own path. Nothing
+// happens when sid waits for nothing or a run is already under way. It reports whether sid waits.
+func (b *Book) Start(ctx context.Context, sid string, tag func(context.Context) bool) bool {
+	if sid == "" {
+		return false
+	}
+	_, waiting := b.begin(ctx, sid, tag)
+	return waiting
+}
+
+// begin starts the run settling sid's wait, or finds the one under way, and returns the channel closed when that run is
+// over. waiting is false when sid waits for nothing (no run).
+func (b *Book) begin(ctx context.Context, sid string, tag func(context.Context) bool) (done chan struct{}, waiting bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	gen, ok := b.waiting[sid]
+	if !ok {
+		return nil, false
+	}
+	done, running := b.flights[sid]
+	if !running {
+		done = make(chan struct{})
+		if b.flights == nil {
+			b.flights = map[string]chan struct{}{}
+		}
+		b.flights[sid] = done
+		go b.run(context.WithoutCancel(ctx), sid, gen, done, tag)
+	}
+	return done, true
 }
 
 // run is one tagging of sid's turn end gen: it clears the wait only when tag settled it and no turn ended since.

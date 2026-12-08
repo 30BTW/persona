@@ -60,6 +60,17 @@ func (s *Service) infoTagTurnEnded(ctx context.Context, sid string) {
 	}
 }
 
+// infoTagTurnStart starts tagging the turn of conversation machine/sid that just ended, when it waits for that, in the
+// background. The owner's follow-up usually comes within the done delay the settle timer waits (infoTagTurnSettled);
+// a send then settles the waiting tag itself and waits for the model call on its own path, up to infoTagExitTimeout.
+// Started at the turn's end, the call runs while the owner reads and types, and the send joins it (infotagwait), so it
+// rarely waits. Nothing about what the send carries changes: a tag that is late or fails still sends
+// categories_unknown, and the settle timer still tags a turn this run could not (one still shown as working, a model
+// that failed).
+func (s *Service) infoTagTurnStart(ctx context.Context, machine, sid string) {
+	s.infoTagWaiting.Start(ctx, sid, s.infoTagLatest(machine, sid, infoTagTurnTimeout))
+}
+
 // trackFloor is what everything from track space carries at least: its default categories (none for the main
 // space), and whether the track is one the registry knows (one it does not is taken for sensitive).
 func (s *Service) trackFloor(ctx context.Context, space string) ([]string, bool) {

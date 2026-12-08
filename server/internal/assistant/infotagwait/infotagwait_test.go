@@ -178,3 +178,49 @@ func TestResolveRunEndsOnPanic(t *testing.T) {
 		t.Fatal("a later caller must run a new tagging")
 	}
 }
+
+// A turn's end starts the tagging with no one waiting for it (Start); a send that comes while it runs joins that run
+// rather than starting another, and one after it finds the wait settled. Start does nothing for a conversation that waits
+// for nothing, and a failed run leaves the conversation waiting.
+func TestStartBeginsTheRunASendJoins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var b Book
+		var calls atomic.Int32
+		tag := func(context.Context) bool { calls.Add(1); return true }
+		if b.Start(context.Background(), "qa-1", tag) || b.Start(context.Background(), "", tag) {
+			t.Fatal("Start must report nothing waiting for a conversation with no turn to tag")
+		}
+		synctest.Wait()
+		if n := calls.Load(); n != 0 {
+			t.Fatalf("Start tagged a conversation waiting for nothing: %d calls", n)
+		}
+
+		b.Set("qa-1", true)
+		release := make(chan struct{})
+		slow := func(context.Context) bool { calls.Add(1); <-release; return true }
+		if !b.Start(context.Background(), "qa-1", slow) {
+			t.Fatal("Start must report a waiting conversation")
+		}
+		synctest.Wait()
+		joined := make(chan bool, 1)
+		go func() { joined <- b.Resolve(context.Background(), "qa-1", 5*time.Second, tag) }()
+		synctest.Wait()
+		close(release)
+		if !<-joined {
+			t.Fatal("a send that joined the started run must see it settle the wait")
+		}
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("tag ran %d times, want the started run only", n)
+		}
+		if !b.Resolve(context.Background(), "qa-1", time.Second, tag) || calls.Load() != 1 {
+			t.Fatal("a send after the started run settled must not tag again")
+		}
+
+		b.Set("qa-1", true)
+		b.Start(context.Background(), "qa-1", func(context.Context) bool { return false })
+		synctest.Wait()
+		if !b.Has("qa-1") {
+			t.Fatal("a failed started run must leave the conversation waiting")
+		}
+	})
+}

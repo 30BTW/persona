@@ -123,8 +123,9 @@ func (s *Service) tagConversation(ctx context.Context, sid string, cats []string
 	return st.AddInfoCategories(wctx, db.InfoCategoryConversation, sid, cats, by, model)
 }
 
-// infoTagTurnSettled tags the turn of assistant conversation machine/sid that just ended and stayed still, unless a
-// send already tagged it (infoTagLatest, shared through infotagwait); a meeting's batch is no turn here (turnEnded).
+// infoTagTurnSettled tags the turn of assistant conversation machine/sid that just ended, unless a send or the run its
+// end started (infoTagTurnStart) already tagged it (infoTagLatest, shared through infotagwait); a meeting's batch is no
+// turn here (turnEnded).
 func (s *Service) infoTagTurnSettled(ctx context.Context, machine, sid string) {
 	s.infoTagWaiting.Resolve(ctx, sid, infoTagTurnTimeout+infoCategoryStoreTimeout, s.infoTagLatest(machine, sid, infoTagTurnTimeout))
 }
