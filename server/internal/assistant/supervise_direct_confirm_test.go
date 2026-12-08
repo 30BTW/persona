@@ -350,9 +350,7 @@ func TestDirectDecisionReplyUnresolvedLegacyRelayBlocksInterjection(t *testing.T
 
 			// Once the unresolved legacy relay is confirmed in the transcript and reconciled, the pending decision reply can send.
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-			f.mu.Lock()
-			f.items = append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: head.Text, TS: time.Now()})
-			f.mu.Unlock()
+			f.setItems(append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: head.Text, TS: time.Now()})...)
 			f.setSessions("server", idle)
 			drainRelayTest(t, s, idle)
 			stopRelayTimer(s, "conv1")

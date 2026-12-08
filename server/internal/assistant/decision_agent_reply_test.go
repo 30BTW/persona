@@ -63,6 +63,36 @@ func TestUserPromptSubmitPausesPendingAgentDecision(t *testing.T) {
 	}
 }
 
+// A prompt reaches the transcript after its hook; a long relayed or scripted one reaches the hook as a paste, its source
+// block unseen there (#26600). Read once it lands: a source block (a script's, Persona's) leaves the default alone,
+// the owner's own words still pause it.
+func TestHookPromptReadOnceItLandsDecidesTheDecision(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		pause bool
+	}{
+		{prompts.MessageSourceText(strings.Repeat("canary: main is red. ", 40), &proto.MessageSource{Kind: proto.SourceScheduledTask, Title: "canary"}), false},
+		{prompts.MessageSourceText("go on", prompts.SentSource("conv-other", "go on")), false},
+		{"先别动，等我看完", true},
+	} {
+		s, f, todo := decisionAgentReplyService(t)
+		a, at := askOf(s, todo.ID), time.Now()
+		f.setItems(proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, TS: at.Add(-time.Minute), Text: "earlier"})
+		params, _ := json.Marshal(map[string]any{"session_id": a.SessionID, "event": "UserPromptSubmit", "prompt_source": "user"})
+		if !s.NodeEvent(a.MachineID, "hook.event", params) {
+			t.Fatal("hook event was not accepted")
+		}
+		time.AfterFunc(600*time.Millisecond, func() { // read after the first look: the retry finds it
+			f.setItems(proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, TS: at.Add(time.Second), Text: tc.text})
+		})
+		time.Sleep(hookPromptSyncWait + 1500*time.Millisecond) // sleep-ok: past the read-again window, then the queue
+		waitFleetOrder(t, s)
+		if got := askOf(s, todo.ID); (got.AgentReply != nil) != tc.pause {
+			t.Fatalf("%.40q: paused %v, want %v", tc.text, got.AgentReply != nil, tc.pause)
+		}
+	}
+}
+
 // An accept holds its todo's action lock across session.send. Its own UserPromptSubmit must not wait for that lock on
 // the manager's read loop: the event returns now and the ordered decision work runs once the send has completed.
 func TestDecisionPromptDoesNotBlockOnAcceptActionLock(t *testing.T) {

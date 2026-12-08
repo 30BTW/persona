@@ -147,9 +147,7 @@ func TestQueuedOwnerInputPreservesSupervisionFinish(t *testing.T) {
 			}
 
 			// A newer owner turn can start and run before a stopped row reaches the manager.
-			f.mu.Lock()
-			f.items = append(f.items, proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, Text: "Next request."})
-			f.mu.Unlock()
+			f.setItems(append(f.items, proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, Text: "Next request."})...)
 			if receipt, err := s.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err == nil {
 				t.Fatalf("normal user messages cannot be hidden: %s", receipt)
 			}

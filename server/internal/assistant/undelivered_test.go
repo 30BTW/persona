@@ -129,9 +129,7 @@ func TestUndeliveredUnknownFirstAttemptChecksTranscriptBeforeRetry(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check the backup job", TS: started.Add(time.Second)}}
-	f.mu.Unlock()
+	f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check the backup job", TS: started.Add(time.Second)}}...)
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if got := ownerSends(f); len(got) != 0 {
 		t.Fatalf("sent again before checking the first attempt: %q", got)
@@ -608,9 +606,7 @@ func TestUndeliveredNodeRestartedOnlyTheWordsTell(t *testing.T) {
 		s, f := newQuietServiceOn(t, &memStore{})
 		keepFor(t, s, "msg-1", "check the backup job")
 		tryInDoubt(t, s, f, "msg-1")
-		f.mu.Lock()
-		f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: line, TS: time.Now()}}
-		f.mu.Unlock()
+		f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: line, TS: time.Now()}}...)
 		s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 		if line == "check the backup job" {
 			if q := undeliveredOf(t, s, "conv1"); len(q) != 0 {
@@ -658,9 +654,7 @@ func TestUndeliveredLateLineIsFoundWithinTheLook(t *testing.T) {
 	if q := undeliveredOf(t, s, "conv1"); !q[0].NextAt.Equal(next) {
 		t.Fatalf("a try in doubt was moved up to %v from %v", q[0].NextAt, next)
 	}
-	f.mu.Lock()
-	f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hello", ClientMsgID: "msg-1", TS: time.Now()}}
-	f.mu.Unlock()
+	f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hello", ClientMsgID: "msg-1", TS: time.Now()}}...)
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if q := undeliveredOf(t, s, "conv1"); len(q) != 0 {
 		t.Fatalf("still kept after its line came: %+v", q)
@@ -909,9 +903,7 @@ func TestUndeliveredRetryInDoubtLooksFromTheFirstTry(t *testing.T) {
 	if q := undeliveredOf(t, s, "conv1"); len(q) != 1 || !q[0].inDoubt() || !q[0].TriedAt.Equal(first) {
 		t.Fatalf("after the Retry's try in doubt: %+v, want it looked for since %v", q, first)
 	}
-	f.mu.Lock()
-	f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check the backup job", TS: first.Add(time.Second)}}
-	f.mu.Unlock()
+	f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check the backup job", TS: first.Add(time.Second)}}...)
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if q := undeliveredOf(t, s, "conv1"); len(q) != 0 {
 		t.Fatalf("the first try's line is there but it is still kept: %+v", q)

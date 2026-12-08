@@ -1,4 +1,4 @@
-package assistant
+package repository
 
 import (
 	"bytes"
@@ -7,15 +7,14 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
-// checkToolRepositoryRows names the first requested_ref or link in a repository tool's arguments that breaks an
+// CheckToolRows names the first requested_ref or link in a repository tool's arguments that breaks an
 // identity rule, with the fix, before the arguments are decoded (#18978):
 //   - a requested_ref names its kind; "default" takes no value, "branch", "tag", "commit" and "ref" a non-empty one;
 //   - a link is a url alone, or a kind ("issue" or "pull_request") with a decimal number string, never both;
-//   - a repository has at most repository.MaxRepositoryLinks links.
+//   - a repository has at most MaxRepositoryLinks links.
 //
 // The tool schemas cannot say "this key, not that one" in a form Gemini accepts (each oneOf branch would have to
 // repeat every property it requires), and the hub's MCP server strips such branches for every client before listing
@@ -27,7 +26,7 @@ import (
 // raw is the object holding "repositories" (todo_repositories_set, todo_create's repository_bindings) or "links"
 // (todo_repository_links_set); at prefixes the paths in errors. Arguments that are not an object are left to the
 // decoder, which refuses them as before.
-func checkToolRepositoryRows(raw json.RawMessage, at string) error {
+func CheckToolRows(raw json.RawMessage, at string) error {
 	var in map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
 		return nil
@@ -100,8 +99,8 @@ func checkToolRepositoryLinks(raw json.RawMessage, at string) error {
 	if !toolArgArray(raw, &links) {
 		return toolRepositoryProblem(at, "must be an array of links; [] clears them")
 	}
-	if len(links) > repository.MaxRepositoryLinks {
-		return toolRepositoryProblem(at, fmt.Sprintf("has %d links; a repository takes at most %d", len(links), repository.MaxRepositoryLinks))
+	if len(links) > MaxRepositoryLinks {
+		return toolRepositoryProblem(at, fmt.Sprintf("has %d links; a repository takes at most %d", len(links), MaxRepositoryLinks))
 	}
 	for i, link := range links {
 		if err := checkToolRepositoryLink(link, fmt.Sprintf("%s[%d]", at, i)); err != nil {
@@ -159,9 +158,9 @@ func checkToolRepositoryLink(raw json.RawMessage, at string) error {
 }
 
 // toolRepositoryProblem is task_repositories_invalid naming the field and its fix; errors.As still finds the
-// repository.Problem.
+// Problem.
 func toolRepositoryProblem(at, fix string) error {
-	return fmt.Errorf("%w: %s %s", repository.Problem("invalid"), at, fix)
+	return fmt.Errorf("%w: %s %s", Problem("invalid"), at, fix)
 }
 
 // toolArgObject, toolArgArray and toolArgString decode raw only when it is that JSON type: null is none of them.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
@@ -457,7 +458,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		return s.larkModule().DecideTopicTodo(ctx, run, title, strings.TrimSpace(a.Notes))
 	}
 
-	if err := checkToolRepositoryRows(a.RepositoryBindings, "repository_bindings."); err != nil {
+	if err := repository.CheckToolRows(a.RepositoryBindings, "repository_bindings."); err != nil {
 		return "", err
 	}
 	bindings, err := parseCreateBindings(a.RepositoryBindings)

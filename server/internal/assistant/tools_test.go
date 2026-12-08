@@ -1149,9 +1149,7 @@ func TestAgentStartConfirmationAcknowledgesOtherSignalsAfterSuccessfulHead(t *te
 					s.relays.doubted = nil // a real process restart loses the in-memory doubt book too
 					s.relays.mu.Unlock()
 				}
-				f.mu.Lock()
-				f.items = append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: sent, TS: time.Now()})
-				f.mu.Unlock()
+				f.setItems(append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: sent, TS: time.Now()})...)
 				s.drainRelays("server", []proto.Session{idle})
 				waitFor(t, "the landed withdrawn head to leave the queue", func() bool { return s.queuedFor("conv1") == 0 })
 			}

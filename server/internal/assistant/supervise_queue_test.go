@@ -317,9 +317,7 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 			s.relays.st.Queue["conv1"][0] = msg
 			s.relays.mu.Unlock()
 			if landed {
-				f.mu.Lock()
-				f.items = append(f.items, proto.Item{Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})
-				f.mu.Unlock()
+				f.setItems(append(f.items, proto.Item{Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})...)
 			}
 			closeTodo(t, s, tasks[0].ID)
 			drainQueuedDigest(t, s, f)

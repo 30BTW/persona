@@ -220,9 +220,7 @@ func TestSupervisorChoiceKeptInDoubtFoundSettles(t *testing.T) {
 	sentNotice(s, supervisorRef(), "msg-in-doubt", assistantwire.ConversationUnknown)
 	keepUnknown(t, s, "msg-in-doubt", want, started)
 	stillWaiting(t, s, f, todo.ID, sent, "while the in-doubt message is looked for")
-	f.mu.Lock()
-	f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: want, ClientMsgID: "msg-in-doubt", TS: time.Now()}}
-	f.mu.Unlock()
+	f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: want, ClientMsgID: "msg-in-doubt", TS: time.Now()}}...)
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if got := sendsTo(f, supervisorRef().MachineID, supervisorRef().SessionID); len(got) != 0 {
 		t.Fatalf("an in-doubt message was sent again: %q", got)
@@ -763,9 +761,7 @@ func TestSupervisorChoiceOfAKeptMessageBeingSettledBeatsTheDefault(t *testing.T)
 				spokeOnBus(t, s, supervisorRef(), want, "msg-kept")
 				sentNotice(s, supervisorRef(), "msg-kept", assistantwire.ConversationUnknown)
 				keepUnknown(t, s, "msg-kept", want, time.Now().Add(-time.Minute))
-				f.mu.Lock()
-				f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: want, ClientMsgID: "msg-kept", TS: time.Now()}}
-				f.mu.Unlock()
+				f.setItems([]proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: want, ClientMsgID: "msg-kept", TS: time.Now()}}...)
 			},
 			in: func(s *Service) { s.undeliveredPass(context.Background(), time.Now().Add(time.Hour)) },
 		},

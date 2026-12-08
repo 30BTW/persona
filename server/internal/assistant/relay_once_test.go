@@ -592,9 +592,7 @@ func TestRelayFailedReadWaitsForLateTranscript(t *testing.T) {
 	if got := triesOf(f, tries); len(got) != 1 {
 		t.Fatalf("retried after an early transcript miss: %v", got)
 	}
-	f.mu.Lock()
-	f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg, quoteWords{}), TS: time.Now()}}
-	f.mu.Unlock()
+	f.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg, quoteWords{}), TS: time.Now()}}...)
 	advanceRelayLook(t, s, "conv1", 2)
 	drainRelayTest(t, s, idle)
 	if got := triesOf(f, tries); len(got) != 1 || s.queuedFor("conv1") != 0 {
@@ -726,9 +724,7 @@ func TestWithdrawnRelayReplayRequiresRemovingSameHead(t *testing.T) {
 	if s.queueRelay("conv1", msg) != 1 {
 		t.Fatal("the withdrawn head was not queued")
 	}
-	f.mu.Lock()
-	f.items = append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})
-	f.mu.Unlock()
+	f.setItems(append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})...)
 	newSignals := []superviseSignal{other}
 	updated := msg
 	updated.Signals = encodeDigestSignals(newSignals) // the second confirmation removed start from the durable head, retaining its doubt time
@@ -848,9 +844,7 @@ func TestWithdrawnRelayLandedBeforeRestartDoesNotReplayWithoutDoubt(t *testing.T
 	if s.queueRelay("conv1", msg) != 1 {
 		t.Fatal("the withdrawn head was not queued")
 	}
-	f.mu.Lock()
-	f.items = append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})
-	f.mu.Unlock()
+	f.setItems(append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})...)
 	s.drainRelays("server", []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
 	waitFor(t, "the landed withdrawn head to leave the queue", func() bool { return s.queuedFor("conv1") == 0 })
 	if got := storedSupervisePending(t, s); len(got) != 0 {

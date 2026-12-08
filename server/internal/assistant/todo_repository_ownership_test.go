@@ -258,9 +258,7 @@ func TestTaskRepositoryOwnershipRequiresIndependentPublishedHead(t *testing.T) {
 			work := artifactWork(todo)
 			work.Work.Artifacts = work.Work.Artifacts[:1]
 			if name == "own push" {
-				f.mu.Lock()
-				f.items = append(f.items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "PR: " + artifactPR, TS: work.TurnAt})
-				f.mu.Unlock()
+				f.setItems(append(f.items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "PR: " + artifactPR, TS: work.TurnAt})...)
 			}
 			s.putWork(t.Context(), work)
 			_, saved := savedArtifactURLs(t, st, todo.ID)
