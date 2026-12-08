@@ -21,9 +21,10 @@ import (
 // Explicit caller fields still win field by field.
 
 const (
-	keepQuotaWait    = 2 * time.Hour
-	KeepReworkRounds = 2
-	KeepFailStreak   = 3
+	keepQuotaWait            = 2 * time.Hour
+	keepHighWatermarkPercent = 90.0
+	KeepReworkRounds         = 2
+	KeepFailStreak           = 3
 )
 
 // Why a continuation re-picks (dispatch args "rule").
@@ -49,10 +50,15 @@ func keepSwitch(f keepFacts, now time.Time) (string, map[string]any) {
 		return SwitchFailing, map[string]any{"rule": SwitchFailing, "failed_starts": f.FailStreak}
 	}
 	h := f.Headroom
-	if h.Known && h.H <= 0 && (h.RecoversAt == nil || h.RecoversAt.Sub(now) > keepQuotaWait) {
+	highWatermark := h.limit.ok && h.limit.used >= keepHighWatermarkPercent
+	if h.Known && h.H <= 0 && (h.RecoversAt == nil || h.RecoversAt.Sub(now) > keepQuotaWait || highWatermark) {
 		args := map[string]any{"rule": SwitchQuota, "headroom": roundScore(h.Percent)}
 		if h.RecoversAt != nil {
 			args["recovers_at"] = h.RecoversAt.UTC().Format(time.RFC3339)
+		}
+		if highWatermark {
+			args["used_percent"] = roundScore(h.limit.used)
+			args["high_watermark"] = true
 		}
 		return SwitchQuota, args
 	}

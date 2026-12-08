@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -41,6 +42,12 @@ func stoppedTransientLine(l i18n.Lang, c proto.Session, errText string) string {
 			return workT(l, "rate_limit_switch_launcher")
 		}
 		return workT(l, "rate_limit_stopped")
+	}
+	if capacityUnavailableTurn(c) {
+		if !c.Assistant {
+			return workT(l, "capacity_queued_switch_launcher")
+		}
+		return workT(l, "capacity_queued_stopped")
 	}
 	if sessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
 		modelretry.GatewayOrUpstreamFailure(c.TurnError) {
@@ -155,9 +162,17 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 		if stopped, backup := s.stopTransientRetry(ctx, machine, c, e, cfg); stopped {
 			return backup
 		}
-		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, 15), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
+		capacityQueued := capacityUnavailableTurn(c)
+		defaultBase := 15
+		if capacityQueued {
+			defaultBase = int(models.AgyCapacityCooldownInitial / time.Second)
+		}
+		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, defaultBase), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
 		at := now.Add(after).UTC()
 		e.WakeAt, w.WakeAt = &at, at
+		if capacityQueued {
+			w.Line = workT(l, "capacity_queued_until", i18n.Args{"time": limitClock(at, now, s.location(ctx))})
+		}
 		s.logf("work %s/%s: auto-continue: transient model error, attempt %d in %s: %s", e.MachineID, short(e.SessionID),
 			e.Retries+1, after, clip(w.Wait, 120))
 		return

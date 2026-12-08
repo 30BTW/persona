@@ -77,16 +77,17 @@ type TierPick struct {
 
 // TierCandidateCheck is one candidate as the pick judged it (several candidates only).
 type TierCandidateCheck struct {
-	Index         int    `json:"index"`
-	Launcher      string `json:"launcher"`
-	Model         string `json:"model,omitempty"`
-	Available     bool   `json:"available"`
-	ModelRejected bool   `json:"model_rejected,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	agent         string
-	label         string
-	headroom      candidateHeadroom
-	QuotaReset    time.Time `json:"-"`
+	Index            int    `json:"index"`
+	Launcher         string `json:"launcher"`
+	Model            string `json:"model,omitempty"`
+	Available        bool   `json:"available"`
+	ModelRejected    bool   `json:"model_rejected,omitempty"`
+	CapacityCooldown bool   `json:"capacity_cooldown,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	agent            string
+	label            string
+	headroom         candidateHeadroom
+	QuotaReset       time.Time `json:"-"`
 }
 
 // TierRankInput is what a ranker is given: the tier, the computer, and every candidate as judged, the usable ones
@@ -185,6 +186,14 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 			pick.Args = map[string]any{}
 		}
 		pick.Args["recovers_at"] = pick.quotaRecovery(avail.now).UTC().Format(time.RFC3339)
+		if pick.AllCapacityCooldown(avail.now) {
+			pick.Args["capacity_queued"] = true
+		}
+	} else if len(pick.Checks) > 1 && pick.Candidate > 0 && pick.Checks[0].CapacityCooldown {
+		if pick.Args == nil {
+			pick.Args = map[string]any{}
+		}
+		pick.Args["capacity_switched"] = true
 	}
 	c := list[pick.Candidate]
 	if proto.IsExternalLauncher(c.Launcher) {

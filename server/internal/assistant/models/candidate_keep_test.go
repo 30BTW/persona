@@ -17,6 +17,8 @@ func TestKeepSwitch(t *testing.T) {
 		{name: "headroom keeps", f: keepFacts{Headroom: candidateHeadroom{Known: true, H: 0.2}}, want: ""},
 		{name: "stale or unknown headroom keeps", f: keepFacts{Headroom: candidateHeadroom{Stale: true}}, want: ""},
 		{name: "no headroom but back within two hours keeps", f: keepFacts{Headroom: candidateHeadroom{Known: true, RecoversAt: at(90 * time.Minute)}}, want: ""},
+		{name: "high watermark 90 percent switches even within two hours", f: keepFacts{Headroom: candidateHeadroom{Known: true, RecoversAt: at(time.Hour), limit: windowLimit{ok: true, used: 90.3, pp: -5.3}}}, want: SwitchQuota},
+		{name: "below high watermark within two hours keeps", f: keepFacts{Headroom: candidateHeadroom{Known: true, RecoversAt: at(time.Hour), limit: windowLimit{ok: true, used: 86.0, pp: -1.0}}}, want: ""},
 		{name: "no headroom for longer than two hours switches", f: keepFacts{Headroom: candidateHeadroom{Known: true, RecoversAt: at(3 * time.Hour)}}, want: SwitchQuota},
 		{name: "no headroom and no recovery known switches", f: keepFacts{Headroom: candidateHeadroom{Known: true}}, want: SwitchQuota},
 		{name: "one rework keeps", f: keepFacts{ReworkRounds: 1}, want: ""},

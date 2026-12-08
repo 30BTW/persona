@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -578,6 +579,8 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 			line := workT(l, "transient_retrying")
 			if transientRateLimited(c) {
 				line = workT(l, "rate_limit_retrying")
+			} else if capacityUnavailableTurn(c) {
+				line = workT(l, "capacity_queued")
 			} else if c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable {
 				line = clip(oneLine(workT(l, "upstream_unavailable_retrying", i18n.Args{"error": e})), 120)
 			} else if runtimeStepDesync(c) {
@@ -734,6 +737,12 @@ func transientRateLimited(c proto.Session) bool {
 // rateLimitError recognizes rate-limit text from runtimes that do not provide a code.
 func rateLimitError(text string) bool {
 	return modelretry.RateLimited(text)
+}
+
+// capacityUnavailableTurn reports whether c ended on a transient upstream model-capacity shortage
+// (such as Antigravity HTTP 503 "No capacity available"), distinct from rate limits and hard errors.
+func capacityUnavailableTurn(c proto.Session) bool {
+	return models.IsCapacityUnavailableSession(c, c.TurnError)
 }
 
 var (

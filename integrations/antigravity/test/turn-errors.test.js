@@ -74,14 +74,76 @@ test('a request the service refuses as it is names its cause and is the user\'s 
   assert.equal(stepsToItems([input, step]).items.at(-1).text, `API Error: ${INVALID_MEDIA_TEXT} (INVALID_MEDIA)`)
   const generic = (errorCode, shortError) => nativeErrorStep({ ...invalidMedia, errorMessage: { error: {
     userErrorMessage: 'Agent execution terminated due to error.', shortError, errorCode } } }, 0).turn_error
-  // Only the wording changes for failures worth a Continue, or the transient 401 the runtime retries.
-  assert.deepEqual(generic(503, 'UNAVAILABLE (code 503): overloaded'), { turn_error: 'UNAVAILABLE (code 503): overloaded' })
+  // HTTP 503 classifies as transient capacity_unavailable; 401 and 408 stay unclassified for runtime retry.
+  assert.deepEqual(generic(503, 'UNAVAILABLE (code 503): overloaded'), {
+    turn_error: 'UNAVAILABLE (code 503): overloaded',
+    turn_error_kind: 'transient',
+    turn_error_code: 'capacity_unavailable',
+  })
   assert.deepEqual(generic(401, TRANSIENT_401), { turn_error: TRANSIENT_401 })
   assert.deepEqual(generic(408, 'DEADLINE_EXCEEDED (code 408)'), { turn_error: 'DEADLINE_EXCEEDED (code 408)' })
   assert.deepEqual(generic(400, undefined), { turn_error: 'Agent execution terminated due to error.', turn_error_kind: 'user' })
   // A specific message of the user's own stays as it is.
   assert.deepEqual(nativeErrorStep({ ...invalidMedia, errorMessage: { error: { userErrorMessage: 'Model not available', errorCode: 404 } } }, 0)
     .turn_error, { turn_error: 'Model not available', turn_error_kind: 'user' })
+})
+
+test('HTTP 503 and No capacity errors classify as transient capacity_unavailable without overriding 429 or 4xx', () => {
+  const noCapacityMsg = 'API error (attempt 1): transport error (Unavailable, HTTP 503): No capacity available for model gemini-4-neon-high'
+  const native503 = nativeErrorStep({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: AT },
+    errorMessage: { error: { userErrorMessage: noCapacityMsg, errorCode: 503 } },
+  }, 1)
+  assert.deepEqual(native503?.turn_error, {
+    turn_error: noCapacityMsg,
+    turn_error_kind: 'transient',
+    turn_error_code: 'capacity_unavailable',
+  })
+
+  // Transport-wrapped 503 / No capacity text classifies even when errorCode is omitted.
+  const textOnly = nativeErrorStep({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: AT },
+    errorMessage: { error: { userErrorMessage: noCapacityMsg } },
+  }, 2)
+  assert.deepEqual(textOnly?.turn_error, {
+    turn_error: noCapacityMsg,
+    turn_error_kind: 'transient',
+    turn_error_code: 'capacity_unavailable',
+  })
+
+  // Streamed 503 UNAVAILABLE banners get the same transient capacity classification.
+  assert.deepEqual(streamedErrorInfo('⚠ UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high'), {
+    turn_error: 'UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high',
+    turn_error_kind: 'transient',
+    turn_error_code: 'capacity_unavailable',
+  })
+
+  // 4xx user errors and 429 rate limits must never be misclassified as capacity_unavailable.
+  const badRequest = nativeErrorStep({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: AT },
+    errorMessage: { error: { userErrorMessage: 'Bad request: no capacity option', errorCode: 400 } },
+  }, 3)
+  assert.deepEqual(badRequest?.turn_error, {
+    turn_error: 'Bad request: no capacity option',
+    turn_error_kind: 'user',
+  })
+
+  const rateLimited = nativeErrorStep({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: AT },
+    errorMessage: { error: { userErrorMessage: 'No capacity right now (429)', errorCode: 429 } },
+  }, 4)
+  assert.deepEqual(rateLimited?.turn_error, {
+    turn_error: 'No capacity right now (429)',
+    turn_error_code: 'rate_limited',
+  })
 })
 
 const INTERRUPTED_NOTE = 'The stream was interrupted. Please continue the task you were working on.'
@@ -109,7 +171,11 @@ test('stopping a turn drops agy\'s stream-interrupted note in both export and na
     metadata: { createdAt: AT },
     errorMessage: { error: { userErrorMessage: 'The stream was interrupted: 503 unavailable', errorCode: 503 } },
   }, 1)
-  assert.deepEqual(realUpstream?.turn_error, { turn_error: 'The stream was interrupted: 503 unavailable' })
+  assert.deepEqual(realUpstream?.turn_error, {
+    turn_error: 'The stream was interrupted: 503 unavailable',
+    turn_error_kind: 'transient',
+    turn_error_code: 'capacity_unavailable',
+  })
 
   const interrupted = { step_index: 2, type: 'ERROR_MESSAGE', source: 'SYSTEM', status: 'DONE', created_at: AT, error: INTERRUPTED_NOTE }
   const reply = { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: AT, content: 'Partial reply.' }

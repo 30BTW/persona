@@ -761,15 +761,22 @@ func (c *Component) LauncherLimitTurnSettled(ctx context.Context, machine, sid s
 	if !ok || sess.Launcher == "" {
 		return
 	}
-	if (sess.Agent == "agy" || sess.Launcher == "agy") && (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) && sess.LastText != "" && sess.Model != "" {
+	if (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) && sess.LastText != "" && sess.Model != "" {
 		if text, _ := c.host.LatestTurnError(sess); text == "" {
-			if h, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && h.Kind == ErrKindUsageLimit && sess.UpdatedAt.After(h.CheckedAt) {
-				if _, blocked := h.AgyModelQuota(sess.Model); blocked {
-					c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: cmp.Or(sess.QuotaScope(), h.QuotaScope), Source: HealthSourceSession, At: sess.UpdatedAt})
+			c.ClearModelCapacityCooldown(ctx, machine, sess.Launcher, sess.QuotaScope(), sess.Model, sess.UpdatedAt)
+			if sess.Agent == "agy" || sess.Launcher == "agy" {
+				if h, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && h.Kind == ErrKindUsageLimit && sess.UpdatedAt.After(h.CheckedAt) {
+					if _, blocked := h.AgyModelQuota(sess.Model); blocked {
+						c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: cmp.Or(sess.QuotaScope(), h.QuotaScope), Source: HealthSourceSession, At: sess.UpdatedAt})
+					}
 				}
 			}
 			return
 		}
+	}
+	if errText, _ := c.host.LatestTurnError(sess); sess.Model != "" && IsCapacityUnavailableSession(sess, errText) {
+		c.RecordModelCapacityCooldown(ctx, machine, sess.Launcher, sess.QuotaScope(), sess.Model, sess.SessionID, errText, sess.UpdatedAt)
+		return
 	}
 	c.RecordLauncherSessionLimit(ctx, machine, sess)
 }

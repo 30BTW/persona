@@ -209,8 +209,9 @@ type HealthStore struct {
 type healthBook struct {
 	Mu          sync.Mutex                            `json:"-"`
 	Loaded      bool                                  `json:"-"`
-	QuotaLimits map[AccountQuotaKey]AccountQuotaLimit `json:"-"`
-	ManualQuota map[string]*manualQuotaRead           `json:"-"`
+	QuotaLimits       map[AccountQuotaKey]AccountQuotaLimit       `json:"-"`
+	CapacityCooldowns map[capacityCooldownKey]modelCapacityCooldown `json:"-"`
+	ManualQuota       map[string]*manualQuotaRead                 `json:"-"`
 	Recs        map[string]*LauncherHealth            `json:"-"` // by healthKey
 	rev         uint64                                // the latest LauncherHealth.rev given
 	Repairs     map[string]*machineRepair             `json:"-"` // by broken machine

@@ -62,6 +62,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		// Any agent (herdr or headless, started by Persona or not) finishing a turn may notify the phone.
 		was, key := before[sess.SessionID], machine+"/"+sess.SessionID
 		s.noteUpstreamRow(machine, sess, now)                                     // consecutive upstream 5xx / pool-exhaustion turns (fleet_upstream.go)
+		s.noteCapacityRow(machine, sess, now)                                     // short-lived per-model capacity cooldowns (fleet_upstream.go, #26409)
 		s.availability().AvailSeen(machine, &sess, was.Status, was.LastText, now) // the owner's wait for a reply (availability/availability.go)
 		prev := was.Status
 		s.projectReviewSession(s.runCtx(), sess, prev)

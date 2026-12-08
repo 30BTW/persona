@@ -586,6 +586,11 @@ const (
 	// consecutive upstream 5xx turns with no assistant progress in between (#13372). Visibility label: TurnErrorKind stays
 	// transient unless another rule marks it.
 	TurnErrorUpstreamUnavailable = "upstream_unavailable"
+	// TurnErrorCapacityUnavailable: the upstream model service temporarily has no capacity for the requested model
+	// (such as Antigravity HTTP 503 "No capacity available for model ..."; #26409). TurnErrorKind stays transient;
+	// the hub applies short per-model capacity cooldowns, rotates across healthy accounts or candidates, and surfaces
+	// a capacity-queued status instead of an unclassified step error.
+	TurnErrorCapacityUnavailable = "capacity_unavailable"
 	// TurnErrorImagesTooLarge: accumulated pictures in the conversation exceed the model API's size, count or dimension
 	// limit (#13045). Compacting the conversation clears older pictures so the failed turn can be sent again.
 	TurnErrorImagesTooLarge = "images_too_large"

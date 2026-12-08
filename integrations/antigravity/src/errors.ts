@@ -7,11 +7,12 @@ const STREAMED_VERIFICATION_REQUIRED_RE = /^⚠\uFE0F?\s+(Verification Required\
 const VERIFICATION_REQUIRED_TEXT_RE = /^(?:⚠\uFE0F?\s*)?Verification Required\b/i;
 const CANCELLED_STATUSES = ["CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"] as const;
 const AUTH_REQUIRED_RE = /\bauth(?:entication)?[ _-]required\b/i;
+const CAPACITY_UNAVAILABLE_RE = /\b(?:no capacity(?:\s+available)?|at capacity|capacity\s+(?:is\s+)?(?:temporarily\s+)?unavailable)\b/i;
 
 export interface TurnErrorInfo {
   turn_error: string;
   turn_error_kind?: "usage_limit" | "transient" | "user";
-  turn_error_code?: "rate_limited" | "runtime_step_desync";
+  turn_error_code?: "rate_limited" | "runtime_step_desync" | "capacity_unavailable";
   turn_error_resets_at?: string;
 }
 
@@ -97,6 +98,15 @@ function applyHttpErrorClassification(
     if (typeof reason === "string" && !out.turn_error.includes(reason)) {
       out.turn_error += ` (${reason})`;
     }
+  }
+  if (
+    !out.turn_error_kind &&
+    !out.turn_error_code &&
+    !(errorCode >= 400 && errorCode < 500) &&
+    (errorCode === 503 || CAPACITY_UNAVAILABLE_RE.test(out.turn_error))
+  ) {
+    out.turn_error_kind = "transient";
+    out.turn_error_code = "capacity_unavailable";
   }
 }
 

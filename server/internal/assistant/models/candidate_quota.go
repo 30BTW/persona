@@ -148,6 +148,12 @@ func (p TierPick) QuotaExplanation(lang i18n.Lang, now time.Time) (string, bool)
 		if !preferred.QuotaReset.After(now) {
 			return "", false
 		}
+		if preferred.CapacityCooldown {
+			return i18n.T(lang, "assistant-tasks.capacity_detour", i18n.Args{
+				"selected": capacityLabel(selected, preferred), "preferred": capacityLabel(preferred, selected),
+				"wait": capacityWait(lang, preferred.QuotaReset.Sub(now)),
+			}), false
+		}
 		return i18n.T(lang, "assistant-tasks.quota_detour", i18n.Args{
 			"selected": quotaLabel(selected), "preferred": quotaLabel(preferred),
 			"wait": quotaWait(lang, preferred.QuotaReset.Sub(now)),
@@ -155,7 +161,43 @@ func (p TierPick) QuotaExplanation(lang i18n.Lang, now time.Time) (string, bool)
 	}
 
 	at := p.quotaRecovery(now)
+	if p.AllCapacityCooldown(now) {
+		return capacityRefusal(lang, now, at), !at.IsZero()
+	}
 	return quotaRefusal(lang, now, at), !at.IsZero()
+}
+
+// AllCapacityCooldown reports whether every checked candidate is blocked specifically
+// by a short-lived capacity cooldown with a future retry time.
+func (p TierPick) AllCapacityCooldown(now time.Time) bool {
+	if len(p.Checks) == 0 {
+		return false
+	}
+	found := false
+	for _, c := range p.Checks {
+		if c.Available {
+			return false
+		}
+		if !c.CapacityCooldown || !c.QuotaReset.After(now) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+func capacityRefusal(lang i18n.Lang, now, at time.Time) string {
+	if !at.After(now) {
+		return ""
+	}
+	return i18n.T(lang, "assistant-tasks.capacity_no_candidate", i18n.Args{"wait": capacityWait(lang, at.Sub(now)), "at": at.UTC().Format(time.RFC3339)})
+}
+
+func capacityWait(lang i18n.Lang, d time.Duration) string {
+	if d < time.Minute {
+		return i18n.T(lang, "assistant-tasks.quota_wait_seconds", i18n.Args{"n": max(1, int(d.Round(time.Second)/time.Second))})
+	}
+	return quotaWait(lang, d)
 }
 
 func (p TierPick) quotaRecovery(now time.Time) time.Time {
@@ -196,6 +238,14 @@ func quotaLabel(c TierCandidateCheck) string {
 		return c.label + " (" + c.Launcher + ")"
 	}
 	return c.Launcher
+}
+
+func capacityLabel(c, other TierCandidateCheck) string {
+	base := quotaLabel(c)
+	if c.Model != "" && (c.Launcher == other.Launcher || c.Model != other.Model) {
+		return base + "/" + c.Model
+	}
+	return base
 }
 
 func quotaWait(lang i18n.Lang, d time.Duration) string {
@@ -270,11 +320,11 @@ func (a *launcherAvailability) headroom(ctx context.Context, c TierCandidate, st
 
 func (a *launcherAvailability) candidateCheck(ctx context.Context, c TierCandidate, status launcherAvailabilityResult, policy string) TierCandidateCheck {
 	check := TierCandidateCheck{Launcher: c.Launcher, Model: c.Model, Available: status.Available, Reason: status.reason,
-		agent: status.agent, label: status.label, QuotaReset: status.Reset}
+		agent: status.agent, label: status.label, QuotaReset: status.Reset, CapacityCooldown: status.capacityLimited}
 	if status.Available || status.modelLimited || !status.Reset.IsZero() {
 		check.headroom = a.headroom(ctx, c, status, policy)
 		if at := check.headroom.exhaustedUntil; a.taskDispatch && at.After(a.now) && at.After(check.QuotaReset) {
-			check.Available, check.QuotaReset = false, at
+			check.Available, check.QuotaReset, check.CapacityCooldown = false, at, false
 			check.Reason = i18n.T(a.s.host.Lang(ctx), "assistant-start.model_quota_unavailable", i18n.Args{"model": i18n.Verbatim(c.Model)})
 		}
 	}
@@ -317,13 +367,14 @@ func (a *launcherAvailability) Check(ctx context.Context, launcher string, model
 }
 
 type launcherAvailabilityResult struct {
-	Available    bool `json:"-"`
-	reason       string
-	agent        string
-	label        string
-	target       proto.Launcher
-	modelLimited bool
-	Reset        time.Time `json:"-"`
+	Available       bool `json:"-"`
+	reason          string
+	agent           string
+	label           string
+	target          proto.Launcher
+	modelLimited    bool
+	capacityLimited bool
+	Reset           time.Time `json:"-"`
 }
 
 func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, model ...string) launcherAvailabilityResult {
@@ -373,6 +424,18 @@ func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, 
 	if !bad && len(model) > 0 {
 		if m := strings.TrimSpace(model[0]); m != "" {
 			r, bad = a.s.ModelQuotaUnavailable(ctx, a.machine, launcher, m)
+			if !bad {
+				now := a.now
+				if now.IsZero() {
+					now = time.Now()
+				}
+				if until, cooling := a.s.ModelCapacityCooldown(ctx, a.machine, launcher, target.QuotaScope, m, now); cooling {
+					result.capacityLimited = true
+					result.Reset = until
+					result.reason = launcher + " (" + m + ") is temporarily cooling down after capacity shortage (until " + until.UTC().Format(time.RFC3339) + ")"
+					return result
+				}
+			}
 		} else if a.s.AgyDefaultModelExhausted(ctx, a.machine, launcher, result.agent) {
 			r, _ = a.s.LauncherHealth(ctx, a.machine, launcher)
 			bad = true

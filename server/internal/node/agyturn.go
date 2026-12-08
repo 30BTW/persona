@@ -154,6 +154,9 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		if out.turnErrorKind == "" {
 			out.turnErrorKind = classifyAgyTurnErrorKind(text)
 		}
+		if out.turnErrorCode == "" && out.turnErrorKind == proto.TurnErrorTransient && modelretry.CapacityUnavailable(text) {
+			out.turnErrorCode = proto.TurnErrorCapacityUnavailable
+		}
 	}
 	if input != nil && input.Index != nil {
 		out.inputAt, _ = time.Parse(time.RFC3339Nano, input.CreatedAt)

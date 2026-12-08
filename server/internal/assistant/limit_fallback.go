@@ -256,6 +256,12 @@ func (s *Service) limitFallbackTarget(ctx context.Context, machine, sid string, 
 			skipped = append(skipped, name+": "+cmp.Or(h.Kind, h.State))
 			continue
 		}
+		if current.Model != "" {
+			if until, cooling := s.models().ModelCapacityCooldown(ctx, current.Machine, name, "", current.Model, time.Now()); cooling {
+				skipped = append(skipped, name+": capacity_cooldown until "+until.UTC().Format(time.RFC3339))
+				continue
+			}
+		}
 		target, err := s.logicalTarget(ctx, current.Machine, name)
 		if err != nil {
 			skipped = append(skipped, name+": "+err.Error())
