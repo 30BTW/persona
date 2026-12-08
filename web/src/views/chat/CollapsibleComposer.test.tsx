@@ -90,6 +90,52 @@ describe("CollapsibleComposer", () => {
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
   });
 
+  it("renders the optional modelSummary only inside the collapsed bar (#26163)", () => {
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="split">
+          <CollapsibleComposer
+            draftKey="m1/s1"
+            isEmptyWelcome={false}
+            placeholder="Send"
+            modelSummary={<span data-collapsed-model="test">Codex · GPT-5.5</span>}
+          >
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    const bar = host.querySelector("[data-composer-collapsed-bar]")!;
+    const summary = bar.querySelector("[data-collapsed-model='test']");
+    expect(summary).not.toBeNull();
+    expect(summary?.textContent).toContain("GPT-5.5");
+
+    // Expanding removes the collapsed bar (and its summary); the expanded composer owns the full ModelPill.
+    act(() => {
+      (bar as HTMLButtonElement).click();
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(host.querySelector("[data-collapsed-model='test']")).toBeNull();
+  });
+
+  it("does not render a modelSummary on the always-expanded desktop surface", () => {
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="normal">
+          <CollapsibleComposer
+            draftKey="m1/s1"
+            isEmptyWelcome={false}
+            modelSummary={<span data-collapsed-model="test">Codex · GPT-5.5</span>}
+          >
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(host.querySelector("[data-collapsed-model='test']")).toBeNull();
+  });
+
   it("never auto-collapses on normal desktop view, and auto-collapses after idle timeout in mobile/split when empty while protecting unsaved text", () => {
     // Normal desktop view stays always expanded with no collapse chrome even after idle timeout.
     act(() => {

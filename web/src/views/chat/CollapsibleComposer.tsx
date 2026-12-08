@@ -35,6 +35,12 @@ export interface CollapsibleComposerProps {
   idleTimeoutMs?: number;
   top?: ReactNode;
   hideTopWhenCollapsed?: boolean;
+  /**
+   * Compact active-model summary (#26163), rendered only inside the collapsed capsule (SidePanel / split / narrow).
+   * The expanded composer keeps its full ModelPill, so the model is never shown twice. Omit for surfaces that do not
+   * have a resolved model; the summary itself returns null when the model is unknown.
+   */
+  modelSummary?: ReactNode;
   children: (ctx: { collapsed: boolean; autoFocus: boolean; top: ReactNode }) => ReactNode;
 }
 
@@ -48,6 +54,7 @@ export function CollapsibleComposer({
   idleTimeoutMs = COMPOSER_IDLE_AUTO_COLLAPSE_MS,
   top,
   hideTopWhenCollapsed,
+  modelSummary,
   children,
 }: CollapsibleComposerProps) {
   const surfaceMode = useComposerSurfaceMode();
@@ -336,6 +343,7 @@ export function CollapsibleComposer({
           >
             <Icon name="edit" size={13} className="shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1 truncate">{placeholder?.trim() || t("chat-composer.expand_composer")}</span>
+            {modelSummary}
             <Icon name="chevronUp" size={13} className="shrink-0 text-ink-3" />
           </button>
         </div>
