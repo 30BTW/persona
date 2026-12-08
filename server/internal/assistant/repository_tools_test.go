@@ -77,8 +77,8 @@ func TestRepositoryRetrievalGuidanceContract(t *testing.T) {
 		phrases    []string
 	}{
 		{"ambiguous repository", list.Description, []string{"resolve repository identity", "repository_get"}},
-		{"explicit URL or path", plan.Description, []string{"explicit repository URL or path", "takes precedence"}},
-		{"non-repository task", plan.Description, []string{"Non-repository tasks need no lookup", "not a mandatory dispatch preflight"}},
+		{"explicit URL or path", plan.Description, []string{"Explicit repo URL/path wins"}}, // #25525's wording
+		{"non-repository task", plan.Description, []string{"skip lookup for non-repo work"}},
 		{"reference not permission", get.Description, []string{"not authorization", "never infer", "machine", "checkout"}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
