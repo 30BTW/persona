@@ -291,7 +291,10 @@ func TestDistBudget(t *testing.T) {
 	// number. Raise the budget by the measured 1,155 B rather than weakening the gate (#25683).
 	// Skipping content-search tool (Grep/grep_search/ripgrep) regex `pattern` in the Inbox path-glob check
 	// (antigravity/lib/inbox-policy.js isContentSearchTool; #25728) adds 121 B (433,177 B -> 433,298 B).
-	const budget = 433_298
+	// Classifying Antigravity `Verification Required` streamed/native errors, preserving owner `prompt_notice.error`
+	// across intermediate tool calls in `map.js`/`transcriptStateEvidence`, and rotating stale ACP workers on
+	// `Verification Required` in `runtime.js` (issue #25726) adds 393 B (433,298 B -> 433,691 B).
+	const budget = 433_691
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

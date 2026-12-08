@@ -35,6 +35,8 @@ func TestClassifyLauncherError(t *testing.T) {
 
 		"⚠ " + agyThirdPartyQuotaWords:          ErrKindUsageLimit,
 		"API Error: " + agyThirdPartyQuotaWords: ErrKindUsageLimit,
+		"⚠ Verification Required":                ErrKindAuth,
+		"Verification Required":                  ErrKindAuth,
 	} {
 		if got := ClassifyLauncherError(text); got != want {
 			t.Errorf("%q: %s, want %s", text, got, want)

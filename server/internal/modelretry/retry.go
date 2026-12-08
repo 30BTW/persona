@@ -103,6 +103,7 @@ var transientNetworkWords = []string{
 var permanentWords = []string{
 	"unauthorized", "authentication", "permission denied", "access denied", "forbidden", "invalid api key",
 	"api key missing", "missing api key", "not logged in", "sign in", "login required", "token expired",
+	"verification required",
 	"invalid_request", "invalid request", "model_not_found", "model not found", "model does not exist",
 	"context length", "context window", "context_length", "prompt is too long", "too many tokens",
 	"usage limit", "usage_limit", "quota_exhausted", "insufficient_quota",

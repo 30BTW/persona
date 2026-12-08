@@ -202,4 +202,7 @@ func TestAgyPaneListReportsTranscriptErrorMessageAndClearsOnNextTurn(t *testing.
 		t.Fatalf("recovered pane row = (%q, %q, lastText=%q), want cleared error and final text",
 			recovered.TurnError, recovered.TurnErrorKind, recovered.LastText)
 	}
+	if got := classifyAgyTurnErrorKind("⚠ Verification Required"); got != proto.TurnErrorUser {
+		t.Fatalf("classifyAgyTurnErrorKind(Verification Required) = %q, want %q", got, proto.TurnErrorUser)
+	}
 }

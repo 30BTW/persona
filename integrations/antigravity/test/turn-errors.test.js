@@ -197,6 +197,7 @@ async function fixture(t, options = {}) {
     ] },
     promptError: options.rpcError,
     promptPlan: options.promptPlan,
+    promptQueue: options.promptQueue,
     resumePlan: options.resumePlan,
     stepsRequireLoad: options.stepsRequireLoad,
     stepsUnavailable: options.stepsUnavailable,
@@ -584,8 +585,73 @@ test('only agy\'s one-line streamed error shape reads as an error', () => {
   assert.deepEqual(streamedErrorInfo(`\n⚠ ${STREAMED}\n`), { turn_error: STREAMED, turn_error_kind: 'user' })
   assert.deepEqual(streamedErrorInfo('⚠ RESOURCE_EXHAUSTED (code 429): Slow down.'),
     { turn_error: 'RESOURCE_EXHAUSTED (code 429): Slow down.', turn_error_code: 'rate_limited' })
-  for (const text of [`Done.\n⚠ ${STREAMED}`, `⚠ ${STREAMED}\nMore text.`, '⚠ Careful: this deletes files.', STREAMED, '⚠ failed (code 400): x'])
+  assert.deepEqual(streamedErrorInfo('\n⚠ Verification Required\n'),
+    { turn_error: 'Verification Required', turn_error_kind: 'user' })
+  assert.deepEqual(streamedErrorInfo('⚠️ Verification Required: Complete check.'),
+    { turn_error: 'Verification Required: Complete check.', turn_error_kind: 'user' })
+  const verifyNative = nativeErrorStep({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    errorMessage: { error: { userErrorMessage: '⚠ Verification Required' } },
+  }, 1)
+  assert.deepEqual(verifyNative?.turn_error, {
+    turn_error: '⚠ Verification Required',
+    turn_error_kind: 'user',
+  })
+  for (const text of [
+    `Done.\n⚠ ${STREAMED}`, `⚠ ${STREAMED}\nMore text.`, '⚠ Careful: this deletes files.', STREAMED, '⚠ failed (code 400): x',
+    'Done.\n⚠ Verification Required', '⚠ Verification Required\nExtra line.', 'Verification Required',
+  ])
     assert.equal(streamedErrorInfo(text), null, text)
+})
+
+test('a streamed Verification Required error after tool activity is classified user and settles idle', async (t) => {
+  const { node, row, items, idle, calls } = await fixture(t, { initialCount: 1, promptQueue: [
+    {
+      export: true,
+      streamOnly: true,
+      toolStart: true,
+      calls: [{ name: 'run_command', args: { cmd: 'ls' } }],
+      toolOutput: 'ok',
+      reply: '\n⚠ Verification Required\n',
+    },
+    { export: true, reply: 'Recovered.' },
+  ] })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Run task.' })
+  await until('streamed verification error published', () => idle() && row()?.turn_error)
+  assert.equal(row().turn_error, 'Verification Required')
+  assert.equal(row().turn_error_kind, 'user')
+  assert.equal(row().turn_error_after_work, true)
+  assert.equal(row().status, 'idle')
+  const page = (await items()).items
+  assert.equal(page.some((item) => item.role === 'assistant' && item.text?.includes('⚠')), false)
+  const notice = page.find((item) => item.kind === 'notice' && item.text === 'API Error: Verification Required')
+  assert.ok(notice)
+
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Continue.' })
+  await until('successor settled', () => idle() && row()?.last_text === 'Recovered.')
+  assert.equal(row().turn_error, undefined)
+  const workerIds = new Set(calls().filter((c) => c.method === 'session/prompt').map((c) => c.worker))
+  assert.equal(workerIds.size, 2, 'accountTrouble should rotate the stale ACP worker after Verification Required')
+})
+
+test('mid-turn SYSTEM_MESSAGE keeps prompt_notice turnError and idle state consistent', () => {
+  const errNotice = { text: 'API Error: Verification Required', ts: AT, error: { turn_error: 'Verification Required', turn_error_kind: 'user' } }
+  const steps = [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'Run check', prompt_notice: errNotice },
+    { step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'bash', args: {} }] },
+    { step_index: 2, type: 'SYSTEM_MESSAGE', content: 'Background job finished.' },
+    { step_index: 3, type: 'GENERIC', status: 'DONE', content: 'ok' },
+  ]
+  const behindSummary = { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 1 }
+  assert.deepEqual(transcriptState(steps, behindSummary), { status: 'idle' })
+  assert.deepEqual(stepsToItems(steps).turnError, { turn_error: 'Verification Required', turn_error_kind: 'user', turn_error_after_work: true })
+
+  const afterWake = [
+    ...steps,
+    { step_index: 4, type: 'PERSONA_AUTONOMOUS_WAKE', content: 'wake' },
+    { step_index: 5, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Wake answer.' },
+  ]
+  assert.deepEqual(transcriptState(afterWake, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 6 }), { status: 'done' })
 })
 
 test('an API error agy streams as text is the turn error, settles idle and stays in history', async (t) => {

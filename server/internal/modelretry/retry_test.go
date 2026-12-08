@@ -106,10 +106,14 @@ func TestUpstreamServerError(t *testing.T) {
 		"API Error: Connection error.",
 		"request timed out",
 		"501 Not Implemented",
+		"Verification Required",
 	} {
 		if UpstreamServerError(text) {
 			t.Errorf("non-upstream-5xx error misclassified: %s", text)
 		}
+	}
+	if !Permanent("Verification Required") || Temporary("Verification Required") {
+		t.Fatal("Verification Required must be permanent and non-retryable")
 	}
 	const sample = "API Error: 503 no eligible upstream account is currently available"
 	if allocs := testing.AllocsPerRun(100, func() { _ = AccountExhausted(sample) }); allocs != 0 {

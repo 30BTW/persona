@@ -12,6 +12,15 @@ func TestSealedCompactionIsAFailedTurnNotAnAnswer(t *testing.T) {
 	}
 }
 
+func TestVerificationRequiredIsAuthUserError(t *testing.T) {
+	if !AuthErrorText("Verification Required") || !ErrorOnlyText("⚠ Verification Required") {
+		t.Fatal("Verification Required should classify as auth user error")
+	}
+	if AuthErrorText("ordinary answer") {
+		t.Fatal("ordinary prose classified as auth error")
+	}
+}
+
 func TestAgyQuotaReachedIsAFailedTurnNotAnAnswer(t *testing.T) {
 	const thirdParty = "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 5h38m11s."
 	for _, tc := range []struct {
