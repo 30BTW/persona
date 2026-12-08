@@ -213,6 +213,7 @@ assistant.ask        GET /api/v1/assistant
 -                    GET /api/v1/assistant-shares/{share_id}/messages
 -                    GET /api/v1/assistant/ai-search/models
 -                    GET /api/v1/assistant/attention
+-                    GET /api/v1/assistant/autonomy/audit
 -                    GET /api/v1/assistant/availability
 -                    GET /api/v1/assistant/calls
 -                    GET /api/v1/assistant/calls/{id}
@@ -714,6 +715,7 @@ agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/assistant/agents/{mid}/{sid}/supervisor
 -                    POST /api/v1/assistant/ai-search
 -                    POST /api/v1/assistant/approvals/{id}/explanation
+-                    POST /api/v1/assistant/autonomy/audit/{id}/rollback
 -                    POST /api/v1/assistant/calls/{id}/state
 -                    POST /api/v1/assistant/captures
 -                    POST /api/v1/assistant/conversation-switches
