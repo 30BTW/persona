@@ -1,7 +1,6 @@
 package node
 
 import (
-	"cmp"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -23,7 +22,7 @@ type codexAssistantMiss struct {
 
 func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codexListPass) string {
 	if st.Cwd != "" {
-		if n.ownedCodexAssistantDir(st.Cwd, n.assistantManagerID.Load()) != "" {
+		if n.ownedCodexAssistantDir(st.Cwd, n.assistantManagerID.Load(), pass) != "" {
 			return st.Cwd
 		}
 		return ""
@@ -88,7 +87,7 @@ func (n *Node) checkAssistantDir(cwd string, manager *string) error {
 	}
 	real := sessionScopePath(cwd)
 	if !n.sessionScopeAllows(real) ||
-		(identity.IsAssistantDir(cwd) || identity.IsAssistantDir(real)) && n.ownedCodexAssistantDir(cwd, manager) == "" {
+		(identity.IsAssistantDir(cwd) || identity.IsAssistantDir(real)) && n.ownedCodexAssistantDir(cwd, manager, nil) == "" {
 		return errAssistantDirectoryUnverified
 	}
 	return nil
@@ -190,7 +189,8 @@ func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *st
 	if !ok || !meta.valid || meta.threadID != src.thread || meta.sub {
 		return ""
 	}
-	cwd := n.ownedCodexAssistantDir(meta.cwd, manager)
+	// Backfilling a stored directory uses the current link target.
+	cwd := n.ownedCodexAssistantDir(meta.cwd, manager, nil)
 	if cwd == "" {
 		return ""
 	}
@@ -205,18 +205,18 @@ func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *st
 	return cwd
 }
 
-func (n *Node) ownedCodexAssistantDir(cwd string, manager *string) string {
+func (n *Node) ownedCodexAssistantDir(cwd string, manager *string, pass *codexListPass) string {
 	if !filepath.IsAbs(cwd) || manager != nil && *manager == "" {
 		return ""
 	}
 	cwd = filepath.Clean(cwd)
-	real := sessionScopePath(cwd)
+	real := sessionScopePathIn(cwd, pass)
 	managerID := ""
 	if manager != nil {
 		managerID = *manager
 	}
 	if n.sessionScope != nil {
-		if !n.sessionScopeAllows(real) {
+		if !sessionScopeWithinIn(n.sessionScope.dir, real, pass) {
 			return ""
 		}
 		if identity.IsAssistantDir(real) && (managerID == "" || identity.IsAssistantDirOf(real, managerID)) {
@@ -232,9 +232,14 @@ func (n *Node) ownedCodexAssistantDir(cwd string, manager *string) string {
 	if filepath.Base(root) == identity.TracksDirName(managerID) {
 		root = filepath.Dir(root)
 	}
-	if identity.IsAssistantDirOf(cwd, managerID) && identity.IsAssistantDirOf(real, managerID) &&
-		root == sessionScopePath(cmp.Or(n.dir, identity.DataDir(n.home))) {
-		return cwd
+	if identity.IsAssistantDirOf(cwd, managerID) && identity.IsAssistantDirOf(real, managerID) {
+		dataDir := n.dir
+		if dataDir == "" {
+			dataDir = identity.DataDir(n.home)
+		}
+		if root == sessionScopePathIn(dataDir, pass) {
+			return cwd
+		}
 	}
 	return ""
 }

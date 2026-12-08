@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/identity"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,8 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -781,12 +781,16 @@ type codexListPass struct {
 	rolloutSnapshots map[string]*rolloutSnapshot // completed rollouts pinned during a home index scan or cache contention
 	index            *codexHomeIndex
 	liveRows         map[string]proto.Session // healthy live Codex pane rows observed on this pass, for stall fallback
-	real             map[string]string        // directory → realPath
-	stats            map[string]codexStat     // rollout path → os.Stat
-	desktop          map[string]bool          // Codex home → codexDesktopBusAvailable
-	desktopQueue     map[string]string        // Codex home → queue CLI, including a missing route
-	desktopRun       map[string]bool          // Codex home → desktop App process or bus running
-	persona          *ownPersona              // ownPersonaOf, once asked (#22961)
+	real             map[string]string        // path → realPath
+	links            map[string]listPathLinks
+	evalPath         func(string) (string, error)
+	stats            map[string]codexStat // exact path → os.Stat, including errors
+	statPath         func(string) (os.FileInfo, error)
+	desktop          map[string]bool   // Codex home → codexDesktopBusAvailable
+	desktopQueue     map[string]string // Codex home → queue CLI, including a missing route
+	desktopRun       map[string]bool   // Codex home → desktop App process or bus running
+	persona          *ownPersona       // ownPersonaOf, once asked (#22961)
+	guests           *guestDirMemo
 	// runtimes is the runtime session each Codex thread is listed as (thread → session, runtimecodex.go): the list
 	// has that session's row, so the thread's own is left out and its subagents hang off the session.
 	runtimes map[string]codexClaim
@@ -900,22 +904,43 @@ type codexStat struct {
 	err  error
 }
 
+type listPathLinks struct {
+	real string
+	err  error
+}
+
 func newCodexListPass() *codexListPass {
-	return &codexListPass{real: map[string]string{}, stats: map[string]codexStat{}, desktop: map[string]bool{},
+	return &codexListPass{real: map[string]string{}, stats: map[string]codexStat{}, evalPath: filepath.EvalSymlinks, statPath: os.Stat, desktop: map[string]bool{},
 		desktopRun: map[string]bool{}, paginated: map[string]map[string]codexAppThread{}, apps: map[string]*codexAppState{},
 		looks: map[string]*missLook{}, desktopQueue: map[string]string{}, titles: map[string]*threadTitleSnapshot{}}
 }
 
-func (p *codexListPass) realPath(dir string) string {
+func (p *codexListPass) realPath(path string) string {
 	if p == nil {
-		return realPath(dir)
+		return realPath(path)
 	}
-	real, ok := p.real[dir]
+	real, ok := p.real[path]
 	if !ok {
-		real = realPath(dir)
-		p.real[dir] = real
+		real = realPathIn(path, p)
+		p.real[path] = real
 	}
 	return real
+}
+
+// Share the filesystem result without sharing the callers' different fallbacks for missing paths.
+func (p *codexListPass) evalSymlinks(path string) (string, error) {
+	if p == nil {
+		return filepath.EvalSymlinks(path)
+	}
+	links, ok := p.links[path]
+	if !ok {
+		links.real, links.err = p.evalPath(path)
+		if p.links == nil {
+			p.links = make(map[string]listPathLinks)
+		}
+		p.links[path] = links
+	}
+	return links.real, links.err
 }
 
 func (p *codexListPass) stat(path string) (os.FileInfo, error) {
@@ -924,7 +949,7 @@ func (p *codexListPass) stat(path string) (os.FileInfo, error) {
 	}
 	st, ok := p.stats[path]
 	if !ok {
-		st.info, st.err = os.Stat(path)
+		st.info, st.err = p.statPath(path)
 		p.stats[path] = st
 	}
 	return st.info, st.err
@@ -1035,7 +1060,7 @@ func (p *codexListPass) missLook(home string) *missLook {
 		}
 	}
 	if look == nil || time.Since(look.at) > time.Second || relisted {
-		look = newMissLookIn(home, p)
+		look = newMissLookIn(home, p, look != nil)
 		p.looks[home] = look
 	}
 	return look
@@ -1076,10 +1101,21 @@ func (p *codexListPass) ownPersona(n *Node) ownPersona {
 		return n.ownPersonaOf()
 	}
 	if p.persona == nil {
-		o := n.ownPersonaOf()
+		homeReal := n.listHomeAlias.resolve(n.home, time.Now(), realHome)
+		o := ownPersonaWithHome(n.home, homeReal, p, n.dir, identity.DataDir(n.home))
 		p.persona = &o
 	}
 	return *p.persona
+}
+
+func (p *codexListPass) guestDirs() *guestDirMemo {
+	if p == nil {
+		return nil
+	}
+	if p.guests == nil {
+		p.guests = &guestDirMemo{pass: p, seen: map[guestDirKey]bool{}, roots: map[string][][]string{}}
+	}
+	return p.guests
 }
 
 func (n *Node) lastCodexRow(id string) (proto.Session, bool) {

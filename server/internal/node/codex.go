@@ -687,7 +687,7 @@ func rolloutPathIn(home, id string, pass *codexListPass) string {
 		}
 		if len(matches) > 0 {
 			if slices.Equal(hit.stamp, look.stamp) {
-				return newestFirst(matches)[0]
+				return newestFirstIn(matches, pass)[0]
 			}
 			// Another thread's recent rollout does not invalidate this one. A name for this thread may be its move or
 			// continuation: look across history again, as the original lookup did.
@@ -697,7 +697,7 @@ func rolloutPathIn(home, id string, pass *codexListPass) string {
 			}
 			if !strings.Contains(recent, "-"+id) {
 				look.keepHit(id, matches)
-				return newestFirst(matches)[0]
+				return newestFirstIn(matches, pass)[0]
 			}
 		}
 	}
@@ -740,7 +740,7 @@ func rolloutPathIn(home, id string, pass *codexListPass) string {
 		return ""
 	}
 	look.keepHit(id, matches)
-	return newestFirst(matches)[0]
+	return newestFirstIn(matches, pass)[0]
 }
 
 // rolloutMatches revalidates cached paths without holding rolloutCaches' lock: rolloutThreadID's metadata cache takes
@@ -796,12 +796,17 @@ type missLook struct {
 	pass  *codexListPass
 }
 
-func newMissLook(home string) *missLook { return newMissLookIn(home, nil) }
+func newMissLook(home string) *missLook { return newMissLookIn(home, nil, false) }
 
-func newMissLookIn(home string, pass *codexListPass) *missLook {
+func newMissLookIn(home string, pass *codexListPass, refresh bool) *missLook {
 	now := time.Now()
 	dirs := missDirs(home, now)
-	return &missLook{home: home, at: now, dirs: dirs, stamp: dirStamps(dirs), pass: pass}
+	// A renewed look after a relist or timeout needs fresh stamps, as do the checks after globbing.
+	stampPass := pass
+	if refresh {
+		stampPass = nil
+	}
+	return &missLook{home: home, at: now, dirs: dirs, stamp: dirStampsIn(dirs, stampPass), pass: pass}
 }
 
 // settled: no directory changed in the second before the look. One changed within it may change again within its

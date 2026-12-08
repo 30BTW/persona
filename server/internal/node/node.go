@@ -139,12 +139,13 @@ type Node struct {
 	// usageMap is the disk usage map's scans, cache and trash record (machine_storage_usage.go), made on first use.
 	usageMap usageMapState
 
-	home         string
-	sessionScope *nodeSessionScope
-	dir          string // ~/.persona
-	exe          string // this program's file, links followed: what an update replaces ("" in tests: bin)
-	bin          string // the spelling of this program handed to the processes it starts (selfprogram.go)
-	uid          string // the computer's own id (machineuid.go); empty when it could not be read or made
+	home          string
+	listHomeAlias listHomeAlias
+	sessionScope  *nodeSessionScope
+	dir           string // ~/.persona
+	exe           string // this program's file, links followed: what an update replaces ("" in tests: bin)
+	bin           string // the spelling of this program handed to the processes it starts (selfprogram.go)
+	uid           string // the computer's own id (machineuid.go); empty when it could not be read or made
 
 	// signingOnce caches the darwin code-signing probe behind node.info (#21415); signingProbe is a test seam.
 	signingOnce   sync.Once

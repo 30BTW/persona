@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -157,9 +156,13 @@ func ultracodeOutcome(shown string, on bool) (value *bool, note string, modelRej
 }
 
 func (n *Node) ultracodeMeta(id string) quickMeta {
+	return n.ultracodeMetaIn(id, nil)
+}
+
+func (n *Node) ultracodeMetaIn(id string, pass *codexListPass) quickMeta {
 	var m quickMeta
-	if p := n.transcriptPath(id); p != "" {
-		if st, err := os.Stat(p); err == nil {
+	if p := n.transcriptPathIn(id, pass); p != "" {
+		if st, err := pass.stat(p); err == nil {
 			m = n.meta(p, st)
 		}
 	}
@@ -351,7 +354,7 @@ func (n *Node) ultracodeRow(s *proto.Session, pass *codexListPass) {
 	running := s.PaneID != "" && s.Status != proto.StatusOffline
 	var m quickMeta
 	if running {
-		m = n.ultracodeMeta(s.SessionID)
+		m = n.ultracodeMetaIn(s.SessionID, pass)
 	}
 	if s.Model != "" {
 		m.model = s.Model

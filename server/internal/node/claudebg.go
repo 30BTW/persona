@@ -139,6 +139,10 @@ func (n *Node) outsideSource(c claudeProc) string {
 // claudeSessions lists live claudes outside Persona's panes that are not in seen, including placeholders before
 // their first transcript: background sessions, the desktop app's, and sessions in other terminals.
 func (n *Node) claudeSessions(procs []claudeProc, seen map[string]bool, livePanes map[string]bool) []proto.Session {
+	return n.claudeSessionsIn(procs, seen, livePanes, nil)
+}
+
+func (n *Node) claudeSessionsIn(procs []claudeProc, seen map[string]bool, livePanes map[string]bool, pass *codexListPass) []proto.Session {
 	if len(procs) == 0 {
 		n.setOutsideListed(nil)
 		return nil
@@ -152,7 +156,7 @@ func (n *Node) claudeSessions(procs []claudeProc, seen map[string]bool, livePane
 		if seen[id] || listed[id] {
 			continue // a pane lists it (and a cli claude's environment is not read for nothing)
 		}
-		if sess := n.claudeProcHerdrSession(c); n.herdrSessionBlocked(sess) && !n.isAssistantSession(id) && !n.keptSessions()[id] {
+		if sess := n.claudeProcHerdrSession(c); n.herdrSessionBlocked(sess) && !n.isAssistantSessionIn(id, pass) && !n.keptSessions()[id] {
 			n.noteHerdrSessionID(id, sess)
 			continue
 		}
@@ -160,7 +164,7 @@ func (n *Node) claudeSessions(procs []claudeProc, seen map[string]bool, livePane
 		if source == "" {
 			continue
 		}
-		p := n.transcriptPath(id)
+		p := n.transcriptPathIn(id, pass)
 		var m quickMeta
 		var updatedAt time.Time
 		var rev int64
@@ -170,7 +174,7 @@ func (n *Node) claudeSessions(procs []claudeProc, seen map[string]bool, livePane
 			updatedAt = time.UnixMilli(c.StartedAt).UTC()
 		}
 		if p != "" {
-			st, err := os.Stat(p)
+			st, err := pass.stat(p)
 			if err == nil {
 				m = n.meta(p, st)
 				updatedAt, rev = lastUsed(m, st), st.Size()
@@ -338,7 +342,7 @@ func (n *Node) claudeSessions(procs []claudeProc, seen map[string]bool, livePane
 		if source == proto.SourceClaudeDesktop {
 			n.decorateClaudeDesktop(&s, *desktop, projects)
 		}
-		n.decorate(&s)
+		n.decorateIn(&s, pass)
 		out = append(out, s)
 	}
 	n.setOutsideListed(listed)

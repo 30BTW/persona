@@ -35,7 +35,7 @@ func (n *Node) forkable(s proto.Session) bool { return n.forkableIn(s, nil) }
 // forkableIn is forkable with the session list's guest-directory memo (sessionListIn). The guest checks read the disk,
 // so they run last, only for a session that could otherwise be forked: the conditions are all required, so their
 // order changes no answer (#24466 asked them first, for every row of every list).
-func (n *Node) forkableIn(s proto.Session, dirs *guestDirMemo) bool {
+func (n *Node) forkableIn(s proto.Session, pass *codexListPass) bool {
 	if !forkTarget(s) {
 		return false
 	}
@@ -62,11 +62,11 @@ func (n *Node) forkableIn(s proto.Session, dirs *guestDirMemo) bool {
 	if !ok {
 		return false
 	}
-	if isGuest, _, _, _, _ := n.guestSessionInfoLookup(s.SessionID, s.Cwd, false, dirs); isGuest {
+	if isGuest, _, _, _, _ := n.guestSessionInfoLookup(s.SessionID, s.Cwd, false, pass); isGuest {
 		return false
 	}
 	if t != "" {
-		if isGuest, _, _, _, _ := n.guestSessionInfoLookup(t, s.Cwd, false, dirs); isGuest {
+		if isGuest, _, _, _, _ := n.guestSessionInfoLookup(t, s.Cwd, false, pass); isGuest {
 			return false
 		}
 	}

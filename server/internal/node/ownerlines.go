@@ -770,7 +770,7 @@ func latest(a, b time.Time) time.Time {
 
 // feedOwnerLines hands the report the poll's rows whose transcript grew, while the manager takes it
 // (managerOwnerLines).
-func (n *Node) feedOwnerLines(list []proto.Session) {
+func (n *Node) feedOwnerLines(list []proto.Session, pass *codexListPass) {
 	if !n.managerOwnerLines.Load() || n.peer == nil {
 		return
 	}
@@ -787,10 +787,18 @@ func (n *Node) feedOwnerLines(list []proto.Session) {
 		s := &list[i]
 		id := s.SessionID
 		if !validID(id) || s.Assistant || strings.Contains(id, subagentSep) || identity.SpaceOf(s.Cwd) == identity.SpaceHealth ||
-			(visible != nil && !visible[id]) || n.isAssistantSession(id) || !r.grew(id, s.Rev) {
+			(visible != nil && !visible[id]) {
 			continue
 		}
-		path := n.transcriptPath(id)
+		rowPass := pass
+		if pass != nil && pass.unavailable[id] {
+			// A carried-forward row has no current transcript observation in the list pass.
+			rowPass = nil
+		}
+		if n.isAssistantSessionIn(id, rowPass) || !r.grew(id, s.Rev) {
+			continue
+		}
+		path := n.transcriptPathIn(id, rowPass)
 		if path == "" {
 			continue
 		}

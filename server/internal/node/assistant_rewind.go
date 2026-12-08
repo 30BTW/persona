@@ -368,7 +368,7 @@ func (n *Node) applyPersistedRewind(id string, f *transcript.File) {
 // claudeAssistantRewindSupported reports whether a Claude assistant session row can advertise capabilities.rewind=true.
 // Non-blocking: uses live process version, cached claudeV, or cached quickMeta version (never shells out during listing).
 func (n *Node) claudeAssistantRewindSupported(id string, st sessionState, pass *codexListPass) bool {
-	if isGuest, _, _, _, _ := n.guestSessionInfoFast(id, st.Cwd); isGuest || st.Guest != nil || st.GuestKind != "" || n.roomState(st) || st.SegmentRetired {
+	if isGuest, _, _, _, _ := n.guestSessionInfoLookup(id, st.Cwd, false, pass); isGuest || st.Guest != nil || st.GuestKind != "" || n.roomStateIn(st, pass) || st.SegmentRetired {
 		return false
 	}
 	version := ""
@@ -414,7 +414,7 @@ func (n *Node) assistantRewindCaps(s *proto.Session, st sessionState, pass *code
 	case "claude":
 		supported = n.claudeAssistantRewindSupported(s.SessionID, st, pass)
 	case "codex":
-		supported = n.codexAssistantRewindSupported(s.SessionID, st)
+		supported = n.codexAssistantRewindSupported(s.SessionID, st, pass)
 	default:
 		supported = false
 	}

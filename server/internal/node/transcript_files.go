@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -252,7 +251,7 @@ func (n *Node) findOwnTranscriptPath(id string, pass *codexListPass) string {
 	p := n.paths[id]
 	at, fresh := n.pathsAt[id]
 	n.mu.Unlock()
-	known := p != "" && fileExists(p)
+	known := p != "" && transcriptFileExistsIn(p, pass)
 	freshHit := known && fresh && time.Since(at) < pathRecheck
 	// Answer a fresh cache hit before the TRAE probe when the path is already known to be another agent's transcript:
 	// a Claude <id>.jsonl, or a list-pass row sessionListIn knows is not TRAE (Antigravity and others cache differently
@@ -305,7 +304,7 @@ func (n *Node) findOwnTranscriptPath(id string, pass *codexListPass) string {
 	if known && !slices.Contains(matches, p) {
 		matches = append(matches, p)
 	}
-	matches = newestFirst(matches)
+	matches = newestFirstIn(matches, pass)
 	if len(matches) == 0 {
 		if p := n.codexPathIn(id, pass); p != "" {
 			matches = []string{p}
@@ -361,12 +360,16 @@ func (n *Node) setPath(id, p string) {
 
 // newestFirst orders the copies of a transcript by modification time, newest first.
 func newestFirst(paths []string) []string {
+	return newestFirstIn(paths, nil)
+}
+
+func newestFirstIn(paths []string, pass *codexListPass) []string {
 	if len(paths) < 2 {
 		return paths
 	}
 	mod := map[string]time.Time{}
 	for _, p := range paths {
-		if st, err := os.Stat(p); err == nil {
+		if st, err := pass.stat(p); err == nil {
 			mod[p] = st.ModTime()
 		}
 	}

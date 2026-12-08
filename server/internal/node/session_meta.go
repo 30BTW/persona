@@ -775,7 +775,7 @@ func (n *Node) codexTurnOverIn(id string, now time.Time, pass *codexListPass) bo
 	if p == "" {
 		return false
 	}
-	st, err := os.Stat(p)
+	st, err := pass.stat(p)
 	if err != nil {
 		return false
 	}
