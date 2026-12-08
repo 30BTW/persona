@@ -1684,6 +1684,12 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		}
 		stop()
 	}
+	markLaunchedStage := func(st *todoStage) {
+		st.Readonly = t.Readonly
+		if t.Readonly {
+			st.ReadonlyOrigin, st.ReadonlyAt = true, t.startSince.UTC()
+		}
+	}
 	if launched {
 		// The start's own context can be spent already: an unanswered start whose session was just reconciled
 		// (#6540) reaches here after taskStartTimeout, and a database write on that context fails at once, which
@@ -1697,6 +1703,11 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			}); saveErr != nil {
 				s.logf("task %s: record terminal identity: %v", t.TodoID, saveErr)
 			}
+		}
+		if t.deferredStart == nil {
+			// Record launch scope and stage kind before publishing the link so observers never read an empty StageKind
+			// or missing read-only launch scope right after the Agent is linked (#26261).
+			s.restage(linkCtx, t.TodoID, markLaunchedStage)
 		}
 		err = s.linkPlanAgent(linkCtx, t, mid, sid, false)
 		linkCancel()
@@ -1745,14 +1756,13 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.closeDeferredTaskStart(ctx, &t, mid, sid)
 	}
 	if err == nil {
-		// Only an Agent actually handed out changes the latest launch scope. A saved or waiting plan must not erase
-		// the read-only predecessor that a later continuation still has to answer for.
-		s.restage(ctx, t.TodoID, func(st *todoStage) {
-			st.Readonly = t.Readonly
-			if t.Readonly {
-				st.ReadonlyOrigin, st.ReadonlyAt = true, t.startSince.UTC()
-			}
-		})
+		if t.deferredStart != nil {
+			// Only an Agent actually handed out changes the latest launch scope. A saved or waiting plan must not erase
+			// the read-only predecessor that a later continuation still has to answer for.
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
+			s.restage(rctx, t.TodoID, markLaunchedStage)
+			rcancel()
+		}
 		if !linkedDone && s.supervisedTaskRecoveryEnabled(ctx) {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 			if recErr := s.RecordSupervisedTaskActive(rctx, t.TodoID, mid, sid, s.runtimeBootEpoch()); recErr != nil {
