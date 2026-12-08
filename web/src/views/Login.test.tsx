@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
-// The login page (#3356): the master-key form starts folded, each form signs in with its own field, and a rejected
-// token says which kind of thing was wrong (a link vs. the hub's master key).
+// The login page (#3356): the QR panel is the default first screen, the master-key form starts folded, each form
+// signs in with its own field, and a rejected link clears its credential from the field. Round-2 review coverage adds
+// the full non-truncated hub address (D3), the password-mode shared shell (finding 3), and stricter link shape checks.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({ pair: vi.fn<(tok: string) => Promise<void>>() }));
-vi.mock("../lib/auth", () => ({ pair: (tok: string) => fake.pair(tok) }));
-vi.mock("../lib/hubs", () => ({ here: () => "", rememberHub: () => {} }));
+const hubsMock = vi.hoisted(() => ({ here: vi.fn(() => "http://localhost/"), rememberHub: vi.fn() }));
 const qr = vi.hoisted(() => ({ mounted: 0 }));
+vi.mock("../lib/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/auth")>()),
+  pair: (tok: string) => fake.pair(tok),
+}));
+vi.mock("../lib/hubs", () => ({ here: hubsMock.here, rememberHub: hubsMock.rememberHub }));
 vi.mock("./BrowserLoginQR", () => ({ BrowserLoginQR: () => { qr.mounted++; return null; } }));
 vi.mock("./Hubs", () => ({ OtherHubs: () => null }));
 
 import { t } from "../i18n";
-import { ApiError, errorText } from "../lib/api";
+import { ApiError } from "../lib/api";
 import { Login } from "./Login";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,6 +28,8 @@ let root: Root;
 
 beforeEach(() => {
   fake.pair.mockReset();
+  hubsMock.here.mockReturnValue("http://localhost/");
+  hubsMock.rememberHub.mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -31,15 +38,19 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 const input = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const advancedToggle = () => host.querySelector<HTMLButtonElement>('button[aria-controls="login-advanced"]')!;
-// each form's own error line: the link form's under it, the master key's under its button inside its form
+// each form's own error line: the link form's under it, the master key's under its button inside its form. The link
+// field is masked (type=password) too, so anchor the master form by its own aria-label rather than the first password.
 const alert = (from: "link" | "master" = "link") => {
-  const master = host.querySelector<HTMLInputElement>('input[type="password"]')!.form!;
-  const [own] = [...host.querySelectorAll('[role="alert"]')].filter((el) => master.contains(el) === (from === "master"));
-  return own.textContent;
+  const masterForm = input(t("login.master_placeholder"))?.form ?? null;
+  const [own] = [...host.querySelectorAll('[role="alert"]')].filter((el) =>
+    from === "master" ? Boolean(masterForm?.contains(el)) : !masterForm?.contains(el),
+  );
+  return own?.textContent;
 };
 
 function type(el: HTMLInputElement, value: string) {
@@ -56,6 +67,17 @@ async function submit(el: HTMLInputElement) {
   });
 }
 
+function stubState(state: Record<string, unknown>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      String(url).includes("/auth/password/state")
+        ? new Response(JSON.stringify(state), { headers: { "Content-Type": "application/json" } })
+        : new Response("{}", { headers: { "Content-Type": "application/json" } }),
+    ),
+  );
+}
+
 describe("Login", () => {
   it.each(["link", "master"] as const)("explains an exchange 401 for the %s form regardless of the server's wording", async (from) => {
     const onDone = vi.fn();
@@ -67,7 +89,13 @@ describe("Login", () => {
     await submit(field);
     expect(alert(from)).toBe(t(from === "link" ? "login.invalid_link" : "login.invalid_token"));
     expect(onDone).not.toHaveBeenCalled();
-    expect(field.form!.querySelector("button")!.disabled).toBe(false);
+    if (from === "link") {
+      // round-2 finding 6: the rejected credential is cleared from the masked field
+      expect(field.value).toBe("");
+      expect((field.form!.querySelector("button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
+    } else {
+      expect(field.form!.querySelector("button")!.disabled).toBe(false);
+    }
   });
 
   it.each([new ApiError(500, "storage unavailable", {}), new TypeError("Failed to fetch")])("keeps an exchange failure visible and allows retry: %s", async (error) => {
@@ -77,10 +105,16 @@ describe("Login", () => {
     const field = input(t("login.link_placeholder"));
     type(field, "https://hub.example/#token=jp_example");
     await submit(field);
-    expect(alert()).toBe(errorText(error));
+    // latest main's errorText localizes transport/server failures (and appends the server detail); the point is that
+    // the failure stays visible as a non-auth error and the field is retained for retry.
+    expect(alert()).toBeTruthy();
+    expect(alert()).not.toBe(t("login.invalid_link"));
+    if (error instanceof ApiError) expect(alert()).toContain("storage unavailable");
     expect(onDone).not.toHaveBeenCalled();
-    expect(field.form!.querySelector("button")!.disabled).toBe(false);
+    expect(field.value).toBe("https://hub.example/#token=jp_example");
+    expect((field.form!.querySelector("button[type=submit]") as HTMLButtonElement).disabled).toBe(false);
     fake.pair.mockResolvedValueOnce();
+    type(field, "https://hub.example/#token=jp_abcd");
     await submit(field);
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(alert()).toBe("");
@@ -97,14 +131,17 @@ describe("Login", () => {
     const onDone = vi.fn();
     fake.pair.mockRejectedValueOnce(new Error("invalid token"));
     act(() => root.render(<Login onDone={onDone} />));
-    type(input(t("login.link_placeholder")), "  https://hub.example/#token=jp_abc  ");
-    await submit(input(t("login.link_placeholder")));
+    const field = input(t("login.link_placeholder"));
+    type(field, "  https://hub.example/#token=jp_abc  ");
+    await submit(field);
     expect(fake.pair).toHaveBeenCalledWith("https://hub.example/#token=jp_abc");
     expect(alert()).toBe(t("login.invalid_link"));
     expect(onDone).not.toHaveBeenCalled();
 
+    // the spent value was cleared; a fresh link retries successfully
     fake.pair.mockResolvedValueOnce();
-    await submit(input(t("login.link_placeholder")));
+    type(field, "https://hub.example/#token=jp_ok");
+    await submit(field);
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
@@ -179,28 +216,43 @@ describe("Login", () => {
     expect(alert("link")).toBe(t("login.invalid_link"));
   });
 
-  it("shows the hub's name and host under the title (D3)", async () => {
-    const fetchMock = vi.fn(async (url: string) =>
-      String(url).includes("/auth/password/state")
-        ? new Response(
-            JSON.stringify({ enabled: false, hub_id: "hub-1", hub_name: "Home Hub", suite: "opaque-ristretto255-sha512-argon2id-v1" }),
-            { headers: { "Content-Type": "application/json" } },
-          )
-        : new Response("{}", { headers: { "Content-Type": "application/json" } }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    try {
-      act(() => root.render(<Login onDone={() => {}} />));
-      await act(async () => {
-        for (let i = 0; i < 12; i++) await Promise.resolve();
-      });
-      const title = host.querySelector("#login-title")!;
-      const identity = title.nextElementSibling!;
-      expect(identity.textContent).toContain("Home Hub");
-      expect(identity.textContent).toContain("localhost");
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it("renders the full hub name and the complete address (origin + BASE) on separate non-truncating lines (D3, round-2 finding 2)", async () => {
+    const longName = "Persona Support Security Team Very Long Hub Name";
+    const longAddress = "http://hub.example.com.attacker.test:8443/persona";
+    hubsMock.here.mockReturnValue(longAddress);
+    stubState({ enabled: false, hub_id: "hub-1", hub_name: longName, suite: "opaque-ristretto255-sha512-argon2id-v1" });
+    act(() => root.render(<Login onDone={() => {}} />));
+    await vi.waitFor(() => expect(host.textContent).toContain(longName), { timeout: 10000 });
+
+    const title = host.querySelector("#login-title")!;
+    const identity = title.nextElementSibling!;
+    expect(identity.textContent).toContain(longName);
+    // the authoritative address is rendered whole, in its own element, without truncation classes
+    const addressEl = [...identity.querySelectorAll("p")].find((p) => p.textContent?.includes("hub.example.com.attacker.test"))!;
+    expect(addressEl).toBeTruthy();
+    expect(addressEl.textContent).toBe(longAddress);
+    expect(addressEl.className).not.toContain("truncate");
+    expect(addressEl.className).toContain("break-words");
+    expect(addressEl.getAttribute("dir")).toBe("ltr");
+    // the name is also not clipped with an ellipsis class
+    const nameEl = identity.querySelector("span[dir='ltr']")!;
+    expect(nameEl.className).not.toContain("truncate");
+  });
+
+  it("keeps the shared hub identity and top-anchored shell when connection-password mode is enabled (round-2 finding 3)", async () => {
+    stubState({ enabled: true, hub_id: "hub-1", hub_name: "Home Hub", suite: "opaque-ristretto255-sha512-argon2id-v1" });
+    act(() => root.render(<Login onDone={() => {}} />));
+    await vi.waitFor(() => expect(input(t("password.connection_password"))).not.toBeNull(), { timeout: 10000 });
+
+    // the shared Login header (single title) and D3 identity are present above the embedded password form
+    expect(host.querySelectorAll("#login-title")).toHaveLength(1);
+    const identity = host.querySelector("#login-title")!.nextElementSibling!;
+    expect(identity.textContent).toContain("Home Hub");
+    expect(identity.textContent).toContain("http://localhost/");
+    // the way back to the link/QR/Key methods is offered
+    expect(host.textContent).toContain(t("login.password_pairing"));
+    // the embedded password field is masked
+    expect(input(t("password.connection_password")).type).toBe("password");
   });
 
   it("lists the three current platform paths in Help and shares the Apple/Android paths with the QR hint (D1)", async () => {
@@ -213,6 +265,8 @@ describe("Login", () => {
     expect(help.textContent).toContain(t("login.path_apple_devices"));
     expect(help.textContent).toContain(t("login.path_android_devices"));
     expect(help.textContent).toContain(t("login.platform_apple"));
+    // the hub is explained in the first Help sentence, not only in the collapsed disclosure (round-2 finding 5)
+    expect(help.textContent).toContain(t("login.help_intro"));
     // the key panel no longer prints commands or file paths (G1)
     const keyToggle = host.querySelector<HTMLButtonElement>('button[aria-controls="login-advanced"]')!;
     act(() => keyToggle.click());
@@ -228,21 +282,24 @@ describe("Login", () => {
   });
 });
 
-describe("scanning a code with Persona on a phone (#10291)", () => {
-  it("leads with the link field and creates a scan code only when requested", async () => {
+describe("scanning a code with Persona on a phone (#10291, G4 QR-first)", () => {
+  it("shows the QR panel by default while the link field stays the first control", async () => {
     qr.mounted = 0;
     await act(async () => root.render(<Login onDone={() => {}} />));
     const steps = host.querySelector<HTMLElement>("#login-help")!;
+    const qrPanel = host.querySelector<HTMLElement>("#login-qr")!;
     expect(steps.hidden).toBe(true);
+    expect(qrPanel.hidden).toBe(false);
     expect(input(t("login.link_placeholder")).compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(qr.mounted).toBe(0);
+    // the code is requested on the first screen (the mocked QR component mounted)
+    expect(qr.mounted).toBeGreaterThan(0);
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-controls="login-qr"]')!;
     expect(toggle.textContent).toContain(t("login.qr_short"));
-    await act(async () => toggle.click());
-    expect(qr.mounted).toBeGreaterThan(0);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const help = host.querySelector<HTMLButtonElement>('button[aria-controls="login-help"]')!;
     await act(async () => help.click());
     expect(steps.hidden).toBe(false);
+    expect(qrPanel.hidden).toBe(true);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 });

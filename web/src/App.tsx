@@ -233,58 +233,49 @@ export function App() {
     if (!authed && !joining) openRestCatalogGate();
   }, [authed, joining]);
 
-  useEffect(() => {
-    if (!linked?.token) return;
-    let live = true;
-    const viewLink = isViewLinkToken(linked.token);
-    openLinkedToken(linked.token)
-      .then(() => live && setAuthed(true))
-      .catch((err) => {
-        if (!live) return;
-        const msg = errorText(err);
-        const invalid = (err instanceof ApiError && (err.status === 401 || err.status === 403)) || msg === "invalid token";
-        setLinkError(invalid ? t(viewLink ? "app.view_link_expired" : "app.link_token_invalid") : msg);
-        setAuthed(Boolean(getToken())); // still signed in from before: stay in
-      })
-      .finally(() => live && setJoining(false));
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  // A token link pasted into the address bar of the already-open sign-in page changes only the fragment (UX review
-  // D7): the module-scope takeToken ran once at load and nothing reloads. Take the token on hashchange too, wipe it
-  // from the address bar before the exchange (it must not stay in the URL, history or a copied address), and run the
-  // same join as a link opened at load.
-  const addressJoinInFlight = useRef(false);
-  const joinAddressToken = useCallback(async (href: string) => {
-    const taken = takeToken(href);
-    if (!taken?.token || addressJoinInFlight.current) return;
-    addressJoinInFlight.current = true;
-    window.history.replaceState(window.history.state, "", taken.rest);
+  // One join at a time, shared by the load-time token and hashchange pastes (round-2 review finding 1). A second
+  // token pasted while the first join is in flight is still stripped from the address bar by the hashchange listener;
+  // only the redundant join is skipped here.
+  const joinInFlight = useRef(false);
+  const joinToken = useCallback(async (token: string) => {
+    if (!token || joinInFlight.current) return;
+    joinInFlight.current = true;
     setLinkError("");
     setJoining(true);
+    const viewLink = isViewLinkToken(token);
     try {
-      await openLinkedToken(taken.token);
+      await openLinkedToken(token);
       setAuthed(true);
     } catch (err) {
       const msg = errorText(err);
       const invalid = (err instanceof ApiError && (err.status === 401 || err.status === 403)) || msg === "invalid token";
-      setLinkError(invalid ? t("app.link_token_invalid") : msg);
+      setLinkError(invalid ? t(viewLink ? "app.view_link_expired" : "app.link_token_invalid") : msg);
       setAuthed(Boolean(getToken())); // still signed in from before: stay in
     } finally {
-      addressJoinInFlight.current = false;
+      joinInFlight.current = false;
       setJoining(false);
     }
   }, []);
 
+  // A token link present at load (the module scope already wiped it from the address bar before React ran).
+  useEffect(() => {
+    if (!linked?.token) return;
+    void joinToken(linked.token);
+  }, [joinToken]);
+
+  // A token link pasted into the address bar of the already-open sign-in page changes only the fragment (UX review
+  // D7): the module-scope takeToken ran once at load and nothing reloads. Strip the token from the URL BEFORE the
+  // in-flight check so repeated pastes and empty `token=` fragments never leave a credential in the address bar.
   useEffect(() => {
     const onHashChange = () => {
-      void joinAddressToken(window.location.href);
+      const taken = takeToken(window.location.href);
+      if (!taken) return;
+      window.history.replaceState(window.history.state, "", taken.rest);
+      void joinToken(taken.token);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [joinAddressToken]);
+  }, [joinToken]);
 
   useEffect(() => {
     handleUnauthorized(() => {

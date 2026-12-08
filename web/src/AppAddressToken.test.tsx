@@ -100,6 +100,33 @@ describe("address-bar token on the open sign-in page (D7)", () => {
     expect(host.textContent).toContain(t("app.joining"));
   });
 
+  it("strips a second pasted token even while the first join is in flight (round-2 finding 1)", async () => {
+    authMock.openLinkedToken.mockImplementation(() => new Promise<void>(() => {}));
+    await act(async () => root.render(<App />));
+    await flush();
+    expect(host.querySelector("[data-testid='login-stub']")).not.toBeNull();
+
+    await act(async () => {
+      pasteHash("#token=jp_first");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(authMock.openLinkedToken).toHaveBeenCalledTimes(1);
+    expect(authMock.openLinkedToken).toHaveBeenCalledWith("jp_first");
+    expect(location.href).not.toContain("jp_first");
+    expect(host.textContent).toContain(t("app.joining"));
+
+    // A second paste while the first join is still pending: the second token must still be removed from the URL.
+    await act(async () => {
+      pasteHash("#token=jp_second");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(location.hash).toBe("");
+    expect(location.href).not.toContain("jp_first");
+    expect(location.href).not.toContain("jp_second");
+    // the in-flight guard skips the redundant second join, but the cleanup already happened
+    expect(authMock.openLinkedToken).toHaveBeenCalledTimes(1);
+  });
+
   it("passes the link error to the Login page when the hash token is rejected", async () => {
     authMock.openLinkedToken.mockRejectedValueOnce(new ApiError(401, "Unauthorized", {}));
     await act(async () => root.render(<App />));
