@@ -409,3 +409,145 @@ func TestAgyPaneSwitchGuardsAndRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestRunAgySwitchCommandHonorsContextCancel(t *testing.T) {
+	t.Run("cancels during poll wait", func(t *testing.T) {
+		old := modelLook
+		modelLook = 25 * time.Millisecond
+		t.Cleanup(func() { modelLook = old })
+
+		n, f, home := herdrNode(t)
+		seedAgents(t, n, f, agyTestAgent(agyTestPane, home, ""))
+		f.setScreens(agyTestPane, agySwitchIdleScreen, agySwitchIdleScreen)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := n.runAgySwitchCommand(ctx, agyTestPane, "/model gemini-4-neon-medium", agySwitchIdleScreen, func(delta string) error {
+				return agyModelOutcome(delta, "gemini-4-neon-medium")
+			})
+			errCh <- err
+		}()
+
+		waitFor(t, "prompt typed before poll wait", func() bool {
+			n.typing.mu.Lock()
+			defer n.typing.mu.Unlock()
+			return !n.typing.last[agyTestPane].at.IsZero()
+		})
+		cancel()
+
+		err := <-errCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if reads := f.trace("pane.read"); len(reads) != 0 {
+			t.Fatalf("expected no pane.read calls after cancel, got %d", len(reads))
+		}
+	})
+
+	t.Run("exits immediately when readPane fails under canceled context", func(t *testing.T) {
+		withFastModelLook(t)
+
+		n, f, home := herdrNode(t)
+		seedAgents(t, n, f, agyTestAgent(agyTestPane, home, ""))
+		f.setScreens(agyTestPane, agySwitchIdleScreen, agySwitchIdleScreen)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		f.handle("pane.read", func(map[string]any) any {
+			cancel()
+			return herdrFail{Code: "read_failed", Message: "read interrupted"}
+		})
+
+		_, err := n.runAgySwitchCommand(ctx, agyTestPane, "/model gemini-4-neon-medium", agySwitchIdleScreen, func(delta string) error {
+			return agyModelOutcome(delta, "gemini-4-neon-medium")
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if reads := f.trace("pane.read"); len(reads) != 1 {
+			t.Fatalf("expected 1 pane.read call before exiting on cancel, got %d", len(reads))
+		}
+	})
+}
+
+func TestAgyCatalogForNamedLauncherRuntime(t *testing.T) {
+	n, _ := runtimeNode(t)
+	dialRuntime(t, n, map[string]any{
+		"runtime": "agy",
+		"name":    "Antigravity",
+		"agent":   agyAgent,
+		"version": "test",
+		"caps":    map[string]any{"start": true},
+		"launchers": []map[string]any{
+			{
+				"name":  agyAgent,
+				"agent": agyAgent,
+				"models": []map[string]any{
+					{"id": "shared-model", "efforts": []string{"low", "high"}, "default_effort": "high"},
+				},
+			},
+			{
+				"name":  "agy-work",
+				"agent": agyAgent,
+				"models": []map[string]any{
+					{"id": "work-only-model", "efforts": []string{"medium", "max"}, "default_effort": "medium"},
+					{"id": "shared-model", "efforts": []string{"low", "medium"}, "default_effort": "low"},
+				},
+			},
+		},
+	})
+	dialRuntime(t, n, map[string]any{
+		"runtime": "codex",
+		"name":    "Codex",
+		"agent":   "codex",
+		"version": "test",
+		"caps":    map[string]any{"start": true},
+		"launchers": []map[string]any{
+			{
+				"name":  "other-cli",
+				"agent": "codex",
+				"models": []map[string]any{
+					{"id": "codex-only-model", "efforts": []string{"low", "high"}, "default_effort": "high"},
+				},
+			},
+		},
+	})
+	waitFor(t, "agy-work runtime registered", func() bool { return n.runtimes.launcherRuntime("agy-work") != nil })
+	waitFor(t, "other-cli runtime registered", func() bool { return n.runtimes.launcherRuntime("other-cli") != nil })
+
+	// Seed shared global CLI catalog with different efforts for shared-model.
+	withAgyCatalog(t, []proto.AgentModel{
+		{ID: "shared-model", Efforts: []string{"high", "xhigh"}, DefaultEffort: "xhigh"},
+	})
+
+	entry, ok := n.agyCatalogFor("agy-work", "work-only-model")
+	if !ok || !slices.Equal(entry.efforts, []string{"medium", "max"}) || entry.defaultEffort != "medium" {
+		t.Fatalf("agyCatalogFor(agy-work, work-only-model) = %+v, %v; want [medium max]/medium", entry, ok)
+	}
+
+	// Named launcher runtime catalog takes precedence over global cache and default agy runtime.
+	entry, ok = n.agyCatalogFor("agy-work", "shared-model")
+	if !ok || !slices.Equal(entry.efforts, []string{"low", "medium"}) || entry.defaultEffort != "low" {
+		t.Fatalf("agyCatalogFor(agy-work, shared-model) = %+v, %v; want [low medium]/low", entry, ok)
+	}
+
+	// Named launcher without its own runtime falls back to shared catalog, then default agy runtime.
+	entry, ok = n.agyCatalogFor("agy-fallback", "shared-model")
+	if !ok || !slices.Equal(entry.efforts, []string{"high", "xhigh"}) || entry.defaultEffort != "xhigh" {
+		t.Fatalf("agyCatalogFor(agy-fallback, shared-model) = %+v, %v; want [high xhigh]/xhigh", entry, ok)
+	}
+
+	withAgyCatalog(t, nil)
+	entry, ok = n.agyCatalogFor("agy-fallback", "shared-model")
+	if !ok || !slices.Equal(entry.efforts, []string{"low", "high"}) || entry.defaultEffort != "high" {
+		t.Fatalf("agyCatalogFor(agy-fallback, shared-model) with empty global cache = %+v, %v; want [low high]/high", entry, ok)
+	}
+
+	// Non-agy runtime advertising a launcher name is not used as an Antigravity catalog.
+	if entry, ok := n.agyCatalogFor("other-cli", "codex-only-model"); ok {
+		t.Fatalf("agyCatalogFor(other-cli, codex-only-model) = %+v, true; want false", entry)
+	}
+}

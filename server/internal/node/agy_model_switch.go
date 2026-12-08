@@ -118,6 +118,13 @@ func (n *Node) agyCatalogFor(launcher, model string) (agyCatalogEntry, bool) {
 				return entry, true
 			}
 		}
+		if name != agyAgent && n.runtimes != nil {
+			if res, ok := launcherModelsOf(n.runtimes.launcherRuntime(name), name); ok && (res.Agent == "" || res.Agent == agyAgent) && len(res.Models) > 0 {
+				if entry, found := lookupAgyCatalogEntry(res.Models, model); found {
+					return entry, true
+				}
+			}
+		}
 	}
 	agyModelCatalogCache.Lock()
 	for _, c := range agyModelCandidates(model) {
@@ -431,9 +438,17 @@ func (n *Node) runAgySwitchCommand(ctx context.Context, pane, cmd, before string
 	last := before
 	var lastErr error
 	for range 15 {
-		time.Sleep(modelLook)
+		if ctx.Err() != nil {
+			return last, ctx.Err()
+		}
+		if !sleepCtx(ctx, modelLook) {
+			return last, ctx.Err()
+		}
 		s, err := n.readPane(ctx, pane, "visible", 60)
 		if err != nil {
+			if ctx.Err() != nil {
+				return last, ctx.Err()
+			}
 			continue
 		}
 		last = s
