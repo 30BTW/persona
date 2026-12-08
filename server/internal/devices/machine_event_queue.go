@@ -45,8 +45,8 @@ type queuedMachineEvent struct {
 }
 
 // machineEventQueue is a single-consumer FIFO queue owned by one Machine. Peer.Serve enqueues
-// incoming node events in O(1) without touching the database or blocking frameAck / replies,
-// while one worker goroutine per Machine processes them strictly in arrival order.
+// incoming node events without touching the database or blocking frameAck / replies,
+// while one worker goroutine per Machine processes surviving events in arrival order.
 type machineEventQueue struct {
 	machineID string
 	handle    func(peer *rpc.Peer, event string, params json.RawMessage)
@@ -107,8 +107,8 @@ func isSessionListEvent(event string) bool {
 	return event == "sessions.changed" || event == nodeproto.EventSessionsPatch
 }
 
-// enqueue appends one event in O(1) without blocking the rpc read loop. Returns false only if
-// the worker has already sealed and exited during Machine shutdown.
+// enqueue handles one event without waiting for the worker. True includes events discarded
+// at capacity. False tells the caller to dispatch synchronously after the worker has exited.
 func (q *machineEventQueue) enqueue(peer *rpc.Peer, event string, params json.RawMessage) bool {
 	cloned := bytes.Clone(params)
 
@@ -117,8 +117,9 @@ func (q *machineEventQueue) enqueue(peer *rpc.Peer, event string, params json.Ra
 		q.mu.Unlock()
 		return false
 	}
-	if len(q.items) >= q.maxDepth {
-		q.evictOneLocked()
+	if len(q.items) >= q.maxDepth && !q.makeRoomLocked(event) {
+		q.mu.Unlock()
+		return true
 	}
 	q.seq++
 	ev := queuedMachineEvent{
@@ -140,26 +141,14 @@ func (q *machineEventQueue) enqueue(peer *rpc.Peer, event string, params json.Ra
 	return true
 }
 
-func (q *machineEventQueue) evictOneLocked() {
+func (q *machineEventQueue) makeRoomLocked(incoming string) bool {
 	if len(q.items) == 0 {
-		return
+		return true
 	}
-	evictIdx := -1
-	for i := range q.items {
-		if isDroppableTelemetryEvent(q.items[i].event) {
-			evictIdx = i
-			break
-		}
-	}
-	if evictIdx < 0 {
-		// Preserve state.put if possible; otherwise drop the oldest event so the read loop never stalls.
-		evictIdx = 0
-		for i := range q.items {
-			if q.items[i].event != "state.put" {
-				evictIdx = i
-				break
-			}
-		}
+	evictIdx := eventQueueOverflowVictim(q.items, incoming)
+	if evictIdx == len(q.items) {
+		q.recordDropLocked(incoming)
+		return false
 	}
 	evicted := q.items[evictIdx]
 	copy(q.items[evictIdx:], q.items[evictIdx+1:])
@@ -168,11 +157,16 @@ func (q *machineEventQueue) evictOneLocked() {
 	if isSessionListEvent(evicted.event) {
 		q.markListGapLocked(evictIdx)
 	}
+	q.recordDropLocked(evicted.event)
+	return true
+}
+
+func (q *machineEventQueue) recordDropLocked(event string) {
 	total := q.dropped.Add(1)
 	now := time.Now().UnixNano()
 	last := q.lastDropLog.Load()
 	if now-last >= eventQueueDropLogEvery.Nanoseconds() && q.lastDropLog.CompareAndSwap(last, now) && q.logf != nil {
-		q.logf("[%s] event queue full (%d): dropped %q (total dropped=%d)", q.machineID, q.maxDepth, evicted.event, total)
+		q.logf("[%s] event queue full (%d): dropped %q (total dropped=%d)", q.machineID, q.maxDepth, event, total)
 	}
 }
 
@@ -196,8 +190,8 @@ func (q *machineEventQueue) notifyProgressLocked() {
 	}
 }
 
-// flush waits until every event enqueued before flush was called has been processed by the
-// single worker, the queue exits, or ctx ends. Runs off the read loop (e.g., inside state.load).
+// flush waits for the single worker to reach the enqueue sequence captured at entry,
+// for the queue to exit, or for ctx to end. Runs off the read loop (e.g., inside state.load).
 func (q *machineEventQueue) flush(ctx context.Context) bool {
 	q.mu.Lock()
 	mark := q.seq
