@@ -161,4 +161,40 @@ final class TabBarPinTests: XCTestCase {
         shot("9-reorder")
         done.tap()
     }
+
+    /// The drawer's places are the bar's, pins included, in the bar's order: Assistant · Agents · the pins · More. A
+    /// pin's row brings it to the front and is shaded while it is there. Runs last: the hub keeps whatever the flow
+    /// before it left pinned, and the device's own pin goes up only if it keeps none.
+    @MainActor func testTheDrawerListsThePinsBetweenAgentsAndMore() throws {
+        launch(["-tab", "assistant", "-shell.tabs.pins", "(routines)"])
+        XCTAssertTrue(element("shell-tab-bar").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
+        settle()
+        let pin = try XCTUnwrap(app.shellShown?.pinKeys.first, "nothing pinned:\n\(app.shellTrace)")
+        let menu = element("assistant-sidebar-button")
+        XCTAssertTrue(menu.waitForExistence(timeout: 20), "no ☰ on the Assistant page:\n\(app.debugDescription)")
+        menu.tap()
+        settle()
+        let rows = ["sidebar-place-assistant", "sidebar-place-agents", "sidebar-place-pin-" + pin, "sidebar-place-more"]
+        for id in rows {
+            XCTAssertTrue(element(id).waitForExistence(timeout: 10), "\(id) is not in the drawer:\n\(app.debugDescription)")
+        }
+        let order = rows.map { element($0).frame.minY }
+        XCTAssertEqual(order, order.sorted(), "the drawer's places are not in the bar's order: \(order)")
+        shot("10-drawer")
+
+        let row = element("sidebar-place-pin-" + pin)
+        XCTAssertTrue(row.isHittable, "the pin's row cannot be reached:\n\(app.debugDescription)")
+        row.tap()
+        settle()
+        XCTAssertEqual(app.shellShown?.pinKey, pin, "the pin's row did not bring it to the front:\n\(app.shellTrace)")
+        XCTAssertEqual(app.shellShown?.drawerOpen, false, "the drawer stayed open")
+        // Back in the drawer from the pin's page: its row is the shaded one.
+        let placeMenu = element("shell-place-sidebar")
+        XCTAssertTrue(placeMenu.waitForExistence(timeout: 10), "the pin's page has no ☰:\n\(app.debugDescription)")
+        placeMenu.tap()
+        settle()
+        XCTAssertTrue(element("sidebar-place-pin-" + pin).isSelected, "the pin in front is not the shaded row")
+        shot("11-drawer-pin-in-front")
+    }
 }
+

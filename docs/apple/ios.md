@@ -1195,8 +1195,9 @@ Merged as before, and the folded Duo keeps the side rail it was given (#4231).
   else in this layout (`-openShellPage health`, a deep link) lands in More too (`ShellState.openInMore`).
 - **The drawer** in this layout (the owner picked it on 2026-12-06 from two drafts): the bar's own places over the
   chats, in the bar's order and from the bar's own list (`ShellTabBar.Item.places`), so the two never drift; the place
-  in front is shaded. No Main Chat row — Assistant is the way back to that conversation — and no pages, which are
-  More's cards; the drawer is the assistant's chats. They end with **View All Chats ›** (`sidebar-all-chats`, #25970,
+  in front is shaded. The pages pinned to the bar are among them, between Agents and More as the bar has them
+  (`TabPins`, #24480's third batch), and a pin's row brings it to the front. No Main Chat row — Assistant is the way
+  back to that conversation — and no other pages, which are More's cards; the drawer is the assistant's chats. They end with **View All Chats ›** (`sidebar-all-chats`, #25970,
   the owner: as the web's sidebar ends its Persona chats), a row in the Recent heading's size and color that stays
   while Recent is folded or empty. It shows no count: the web counts the chats it holds, but the hub sends no total.
   The drawer has no Archived row here: the archived chats are All Chats' **Archived** filter, as on the web. The bar is not
