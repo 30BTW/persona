@@ -89,3 +89,17 @@ it("shows one latest repository observation when primary and additional facts ov
  expect(html).toContain("已合入");
  expect(html).not.toContain("状态未知");
 });
+
+it("keeps screenshot evidence sharp at high display density by loading its original", () => {
+  const html = renderToStaticMarkup(<AcceptanceEvidence todo={{ ...todo, agents: [{ machine_id: "demo", session_id: "worker", linked_at: "" }] }} entry={{ criterion: "Preview", mark: "met", artifacts: [{ kind: "image", machine_id: machineID("demo"), path: "/evidence/preview.png" }] }} />);
+  const host = document.createElement("div");
+  host.innerHTML = html;
+  const image = host.querySelector("img")!;
+  expect(image.getAttribute("loading")).toBe("eager");
+  const url = new URL(image.src, location.href);
+  expect(url.pathname).toBe("/api/v1/machines/demo/file/download");
+  expect(url.searchParams.get("path")).toBe("/evidence/preview.png");
+  expect(url.searchParams.get("inline")).toBe("1");
+  expect(image.className).toContain("w-auto");
+  expect(image.className).toContain("h-auto");
+});

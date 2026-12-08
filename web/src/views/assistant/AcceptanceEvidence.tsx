@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatDate, t } from "../../i18n";
-import { fileDownloadURL, fileThumbURL } from "../../lib/api";
+import { fileDownloadURL } from "../../lib/api";
 import { fileName, isWindowsDrivePath } from "../../lib/files";
 import { openPanel } from "../../lib/panel";
 import type { ChecklistEntry } from "../../lib/supervision";
@@ -111,5 +111,5 @@ export function AcceptanceEvidence({ todo, entry, preview }: { todo: Todo; entry
 /** Keep the preview action and its single caption when a thumbnail is unavailable. */
 function EvidenceThumbnail({ mid, path, label, compact = false }: { mid: string; path: string; label: string; compact?: boolean }) {
   const [failed, setFailed] = useState(false);
-  return failed ? <Icon name="image" size={16} className="text-ink-3" /> : <img src={fileThumbURL(mid, path)} alt={compact ? "" : label} loading="lazy" onError={() => setFailed(true)} className={cx("max-w-full rounded-control object-contain", compact ? "h-16 sm:h-20" : "h-24")} />;
+  return failed ? <Icon name="image" size={16} className="text-ink-3" /> : <img src={fileDownloadURL(mid, path, undefined, { inline: true })} alt={compact ? "" : label} loading={compact ? "lazy" : "eager"} onError={() => setFailed(true)} className={cx("max-w-full rounded-control object-contain", compact ? "h-16 sm:h-20" : "h-auto w-auto max-h-24")} />;
 }

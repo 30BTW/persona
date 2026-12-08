@@ -131,6 +131,16 @@ action wins over an older read. Each open plan counts as one decision, however m
 add those decisions to their existing needs-you count, and the Persona chats heading keeps the aggregate visible even
 when recent chats or the whole section are collapsed. Managers' plans are counted separately.
 
+**Readable decision cards (#22417).** In Needs you, the question, hub detail, source and ordinary background remain
+directly visible in the incumbent card order; only exceptionally long text needs an inline expansion control. The
+compact card over an Agent's composer keeps the newer two-line headline and Details fold. Serialized source comments
+become readable quotations, and local image references become filenames and original-image previews. Source media
+binds to the known source conversation computer; an unknown computer never falls back to an unrelated task executor.
+Previews preserve aspect ratio without enlarging small originals, retry failed loads, and open the existing
+original-image viewer. Acceptance screenshot evidence also reads original bytes rather than stretching a default
+thumbnail. This improves text clarity at high display density but transfers and decodes the full source image. It
+changes presentation only, not stored source text, decision options, submission behavior or acceptance/re-review state.
+
 **The open tray's room.** An open tray and the composer share the chat dock. With enough content, the dock takes about half
 of the visible viewport without covering the conversation. The tray header (title, **All**, close) stays while only
 `[data-tray-list]` scrolls, so a plan card's sticky Start row stays at the list's bottom edge, not under the header.

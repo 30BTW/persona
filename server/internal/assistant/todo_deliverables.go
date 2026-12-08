@@ -59,6 +59,20 @@ func (s *Service) taskDeliverables(ctx context.Context, t Todo, now time.Time) t
 	if t.DoneAt != nil {
 		end = *t.DoneAt
 	}
+	if t.Supervision != nil && t.Supervision.State == reviewUserCheck {
+		// The latest accepted user_check review closes the round the owner is asked to inspect.
+		// A reused session can receive unrelated requests while that card waits; the newest turn
+		// after this point belongs to the later work, not to this task's acceptance products.
+		for i := len(t.Supervision.Reviews) - 1; i >= 0; i-- {
+			r := t.Supervision.Reviews[i]
+			if r.Verdict == reviewAccepted && r.UserCheck && !r.At.IsZero() {
+				if r.At.Before(end) {
+					end = r.At
+				}
+				break
+			}
+		}
+	}
 	// A persisted done report is already task-scoped and stays useful when its node
 	// is offline. Attribute file paths only when exactly one recorded binding covers it.
 	if p := t.Supervision; p != nil && p.Progress != nil && p.Progress.Kind == "done" {

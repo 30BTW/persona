@@ -1,8 +1,9 @@
 // A decision for the owner, answered on its card (#3804, docs/assistant/todos.md "Waiting for the owner"): in the Needs
 // you tray as a row, and over an Agent's composer as a raised card in the pending cards' chrome (`dock`, #23243). What it
-// is ("Your decision") and its task, the question in two lines, its link and what makes it the owner's call as chips, and
-// the options as rows, each with what it leads to (the recommended one first, ringed), then what happens when nobody
-// answers. Details shows the rest of the question and the background in place. The answers that are no option — "You
+// is ("Your decision") and its task, the question, its link and what makes it the owner's call as chips, and the options
+// as rows, each with what it leads to (the recommended one first, ringed), then what happens when nobody answers.
+// Needs you keeps the question, detail and source directly readable; the compact dock over an Agent's composer folds
+// the rest of the question and background into Details. The answers that are no option — "You
 // decide", "This isn't what I asked for", "Tell me the background first" — and options past the fourth are in its ⋯ menu.
 // Option answers go through POST /todos/{id}/accept (lib/feed acceptBrief), as the recommendation's OK always did; a
 // written answer uses the decision's ask or routed answer on an older hub (DecisionReply).
@@ -29,6 +30,7 @@ import { useClamped } from "../../ui/use-clamped";
 import type { MenuItem } from "../../ui/menu-model";
 import { RecommendedTag } from "../../ui/RecommendedTag";
 import { BriefingMark } from "./BriefingMark";
+import { DecisionContent } from "./DecisionContent";
 import { DecisionVisualEvidence } from "./DecisionVisualEvidence";
 
 const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
@@ -103,7 +105,7 @@ function sourceLines(ask: TodoAsk, loc: string): string[] {
 /** Options shown as rows; any more go into the ⋯ menu (task_review sends at most four). */
 const OPTION_ROWS = 4;
 
-export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnswered, blocked = false, moreItems, hideTitle = false, hideBriefingMark = false, dock = false }: { todo: Pick<Todo, "id" | "title" | "origin" | "manager" | "view">; ask: TodoAsk; rowKey?: string; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; onAnswered?: () => void; blocked?: boolean; /** What else the ⋯ menu offers (#23314): putting the decision aside (Later, Don't handle) and other ways to answer it (Ask in main chat), each group under its heading. */ moreItems?: { aside: MenuItem[]; another: MenuItem[] }; hideTitle?: boolean; hideBriefingMark?: boolean; /** Over an Agent's composer: a raised card, as the pending cards there, instead of the tray's row. */ dock?: boolean }) {
+export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnswered, blocked = false, moreItems, hideTitle = false, hideBriefingMark = false, dock = false }: { todo: Pick<Todo, "id" | "title" | "origin" | "manager" | "view" | "agents">; ask: TodoAsk; rowKey?: string; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; onAnswered?: () => void; blocked?: boolean; /** What else the ⋯ menu offers (#23314): putting the decision aside (Later, Don't handle) and other ways to answer it (Ask in main chat), each group under its heading. */ moreItems?: { aside: MenuItem[]; another: MenuItem[] }; hideTitle?: boolean; hideBriefingMark?: boolean; /** Over an Agent's composer: a raised card, as the pending cards there, instead of the tray's row. */ dock?: boolean }) {
   const options = askOptions(ask);
   const responses = askResponses(ask);
   const [answering, setAnswering] = useState<Answering>({ state: "idle" });
@@ -222,7 +224,27 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
     setWriting(false);
   }, [todo.id, ask.asked_at]);
   const questionClamp = useClamped<HTMLParagraphElement>(expanded, "y", question);
-  const canExpand = expanded || questionClamp.cut || Boolean(detail || source.length || ask.background || followUp);
+  const detailClamp = useClamped<HTMLParagraphElement>(expanded, "y", detail);
+  const backgroundClamp = useClamped<HTMLParagraphElement>(expanded, "y", ask.background);
+  const machines = [...new Set(todo.agents?.filter((agent) => !agent.dismissed_at).map((agent) => agent.machine_id))];
+  const mediaMachine = machines.length === 1 ? machines[0] : undefined;
+  const assistant = useStore((s) => s.assistant);
+  const sourceConversation = ask.from?.conversation;
+  const sourceRow = assistant?.conversations.find((row) => row.session_id === sourceConversation);
+  // A quotation belongs to its conversation's computer, not necessarily the task executor's.
+  const sourceMachine = sourceConversation && sourceConversation === assistant?.main
+    ? assistant?.main_machine_id || assistant?.machine_id
+    : sourceRow?.machine_id;
+  const longQuestion = question.length > 2000;
+  const longDetail = (detail?.length ?? 0) > 2000;
+  const longBackground = (ask.background?.length ?? 0) > 2000;
+  // Needs-you keeps the owner's selected direct prose/source layout; the dock over an Agent's
+  // composer stays compact and puts the hub's detail and provenance behind Details.
+  const direct = !dock;
+  const questionCut = direct ? longQuestion && questionClamp.cut : questionClamp.cut;
+  const detailCut = direct && longDetail && detailClamp.cut;
+  const backgroundCut = direct ? longBackground && backgroundClamp.cut : backgroundClamp.cut;
+  const canExpand = expanded || questionCut || detailCut || backgroundCut || Boolean(followUp) || Boolean(!direct && (detail || source.length));
   const hasLinks = Boolean(ask.link || ask.links?.length);
   // what makes it the owner's call, in the decision queue's words (todos.decision_queue_*)
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
@@ -232,30 +254,30 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
       {/* the shell every waiting card has (card audit P1): what it waits on you for and the task, on one line (the task
           is what the question is about, so it is cut when long), then the question */}
       {!hideTitle && <CardHead word={t("assistant-tasks.review_needs_user")} name={todo.title} onName={open} nameTitle={t("assistant-brief.open_row", { title: todo.title })} />}
-      <p ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded ? "" : " line-clamp-2"}`}>
-        {question}
+      <p ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded || direct && !longQuestion ? "" : direct ? " line-clamp-[30]" : " line-clamp-2"}`}>
+        <DecisionContent text={question} mid={mediaMachine} />
       </p>
-      {expanded && detail && (
-        <p data-decision-detail className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
-          {detail}
+      {(direct || expanded) && detail && (
+        <p ref={detailClamp.ref} data-decision-detail className={`text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]${expanded || !longDetail ? "" : " line-clamp-[30]"}`}>
+          <DecisionContent text={detail} mid={mediaMachine} />
         </p>
       )}
-      {expanded && source.length > 0 && (
+      {(direct || expanded) && source.length > 0 && (
         <div data-decision-source className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-submeta font-medium text-ink-3">{t("assistant-decisionrow.source_head")}</span>
+          {!direct && <span className="text-submeta font-medium text-ink-3">{t("assistant-decisionrow.source_head")}</span>}
           {source.map((line, i) => (
-            <span key={i} className="text-label leading-snug text-ink-2 [overflow-wrap:anywhere]">{line}</span>
+            <span key={i} className="text-label leading-snug text-ink-2 [overflow-wrap:anywhere]"><DecisionContent text={line} sourceText={ask.from?.message} mid={ask.from ? sourceMachine : mediaMachine} /></span>
           ))}
         </div>
       )}
       {/* an older manager sends no fields, only the line it glued together */}
-      {expanded && source.length === 0 && ask.background && (
-        <p data-decision-background className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
-          {ask.background}
+      {(direct || expanded) && source.length === 0 && ask.background && (
+        <p ref={backgroundClamp.ref} data-decision-background className={`text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]${expanded || direct && !longBackground ? "" : direct ? " line-clamp-[30]" : ""}`}>
+          <DecisionContent text={ask.background} sourceText={ask.from?.message} mid={ask.from ? sourceMachine : mediaMachine} />
         </p>
       )}
       {/* what an option would post to a group, and where: the very thing the "visible to others" chip warns about */}
-      {expanded && followUp && (
+      {(direct || expanded) && followUp && (
         <div data-decision-follow-up className="flex min-w-0 flex-col gap-0.5 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
           <span className="flex items-center gap-1.5 text-submeta font-medium text-ink-3">
             <Icon name="send" size={11} className="shrink-0" />

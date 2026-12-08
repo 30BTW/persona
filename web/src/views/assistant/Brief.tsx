@@ -1,3 +1,5 @@
+import { DecisionContent } from "./DecisionContent";
+import { useClamped } from "../../ui/use-clamped";
 import { TaskGoal, GoalReturn } from "./TaskGoal";
 // The `brief` item of a morning or evening routine's conversation: the fixed part of the run (what waits for the user,
 // what happened in the last hours, what is to be verified), as the hub worked it out when the run started; the same
@@ -238,7 +240,7 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
             {row.verdict}
           </div>
         )}
-        {row.detail && <div className={cx("text-label text-ink-2 [overflow-wrap:anywhere]", !row.outcome && "line-clamp-4 leading-relaxed")} title={row.detail}>{row.detail}</div>}
+        {row.detail && <BriefDetail row={row} />}
         {verification && !hideDeliverables && <><TaskGoal todo={verification} /><Suspense fallback={null}><TaskDeliverables todo={verification} /></Suspense></>}
         <EvidenceLinks verification={!row.outcome} ask={{ link: row.evidence_link, links: row.links }} todoId={row.id} />
         {row.recommend && <div className="text-label text-ink-2 [overflow-wrap:anywhere]" data-brief-recommend>{t("assistant-brief.recommend", { option: row.recommend })}</div>}
@@ -375,4 +377,16 @@ export function BriefCard({ item }: { item: FeedItem }) {
       {body.setup.length > 0 && <Suspense fallback={null}><BriefSetupRows setup={body.setup} /></Suspense>}
     </div>
   );
+}
+
+function BriefDetail({ row }: { row: BriefRow }) {
+  const [expanded, setExpanded] = useState(false);
+  const clamp = useClamped<HTMLDivElement>(expanded, "y", row.detail);
+  const long = !row.outcome && (row.detail?.length ?? 0) > 2000;
+  return <div>
+    <div ref={clamp.ref} className={cx("text-label text-ink-2 [overflow-wrap:anywhere]", !row.outcome && "leading-relaxed", long && !expanded && "line-clamp-[30]")}>
+      <DecisionContent text={row.detail ?? ""} mid={row.machine_id} />
+    </div>
+    {long && (expanded || clamp.cut) && <button type="button" className="touch-hit text-label text-accent" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{t(expanded ? "ui-disclosure.show_less" : "ui-disclosure.full_text")}</button>}
+  </div>;
 }

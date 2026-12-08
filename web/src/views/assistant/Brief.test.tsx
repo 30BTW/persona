@@ -77,6 +77,14 @@ const clickAccept = (button: HTMLButtonElement) => act(async () => {
 });
 
 describe("a brief item", () => {
+  it("keeps ordinary decision detail directly readable in briefing rows", () => {
+    const detail = "Review the screenshot and preserve the current actions. ".repeat(12);
+    drawDecision({ id: "long-detail", title: "Release", detail, waited_s: 0, asked_at: ASKED });
+    const description = host.querySelector("[title]");
+    expect(host.textContent).toContain(detail);
+    expect(host.querySelector(".line-clamp-4")).toBeNull();
+    expect(description?.getAttribute("title")).not.toBe(detail);
+  });
   it("puts the only pass and return pair below read-only criteria in the acceptance card", async () => {
     const prior = getState().features;
     getState().features = [...prior, "todo_criterion_review"];

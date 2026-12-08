@@ -63,6 +63,44 @@ func TestTaskDeliverablesFinalReplyIsBoundAndEnded(t *testing.T) {
 	}
 }
 
+func TestTaskDeliverablesUserCheckUsesOnlyTheReviewedRound(t *testing.T) {
+	for _, mode := range []string{"reviewed-round", "later-session-turn", "later-done-report"} {
+		t.Run(mode, func(t *testing.T) {
+			s, f, task := newSupervisedService(t)
+			now := time.Now().UTC()
+			at := now.Add(-time.Minute)
+			reviewAt := at.Add(time.Second)
+			task.CreatedAt = now.Add(-2 * time.Hour)
+			task.Agents = []TodoAgent{{MachineID: "box", SessionID: "reused", LinkedAt: at.Add(-time.Minute)}}
+			task.Supervision.State = reviewUserCheck
+			task.Supervision.Reviews = []TaskReview{{At: reviewAt, Verdict: reviewAccepted, UserCheck: true}}
+			text := "Artifact: file /tmp/translation.png"
+			if mode != "reviewed-round" {
+				reviewAt = at.Add(-time.Second)
+				task.Supervision.Reviews[0].At = reviewAt
+				text = "Artifact: file /tmp/main-content-refresh-evidence.zip"
+			}
+			if mode == "later-done-report" {
+				task.Supervision.Progress = &TaskProgress{Kind: "done", Text: text, At: at}
+			} else {
+				f.setItems(
+					proto.Item{Role: "user", Kind: proto.KindText, Text: "Continue the other deployment batch", TS: at},
+					proto.Item{Role: "assistant", Kind: proto.KindText, Text: text, TS: at},
+					proto.Item{ID: "end", Kind: "turn_duration", TS: at},
+				)
+			}
+			got := s.taskDeliverables(t.Context(), task, now)
+			if mode == "reviewed-round" {
+				if len(got.Sources) != 1 || !strings.Contains(got.Sources[0].Text, "/tmp/translation.png") {
+					t.Fatalf("reviewed round lost: %+v", got)
+				}
+			} else if len(got.Sources) != 0 {
+				t.Fatalf("later unrelated work leaked into acceptance products: %+v", got.Sources)
+			}
+		})
+	}
+}
+
 func TestTaskDeliverablesRouteRejectsNonOwnerAndMissingTask(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	for _, role := range []string{"extension", "readonly"} {

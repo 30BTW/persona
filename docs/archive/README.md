@@ -9,6 +9,7 @@ Place necessary historical text under its module directory and list it below.
 
 | File | Contents |
 | --- | --- |
+| `22417-result-first-acceptance-design.md` | Result-first acceptance card design gate, delivery-change refusal trace, and incumbent-style prototype review boundaries (#22417) |
 | `operations/2026-12-05-web-memory.md` | Web cache retention measurements, transcript and preview limits, recovery tests and remaining boundaries |
 | `assistant/knowledge-prompt-language-6272.md` | Caller inventory, generated/source-language boundaries and compatibility verification |
 | `assistant/agent-prompt-language-6268.md` | Complete Agent prompt caller/parser inventory, language and source-data boundaries, legacy compatibility and synthetic verification scope (#6268) |

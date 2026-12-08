@@ -123,6 +123,7 @@ async function mount() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   setRoute(conversation, null);
   ask = decision;
   posts = [];
@@ -249,17 +250,12 @@ describe("a decision in the Needs you tray", () => {
     expect(posts).toHaveLength(0);
   });
 
-  it("shows the question, each option as a row with what it leads to, the default, and the background under Details", async () => {
+  it("shows the question, each option as a row with what it leads to, the default, and the background directly in the tray", async () => {
     await mount();
     expect(row().querySelector("[data-decision-row]")).not.toBeNull();
     expect(row().querySelector("[data-decision-question]")!.textContent).toBe(decision.question);
-    // the background is one Details press away, not on the card (#23243)
-    expect(row().querySelector("[data-decision-background]")).toBeNull();
-    const details = row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!;
-    expect(details.textContent).toBe(t("ui-disclosure.details"));
-    act(() => details.click());
     expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
-    act(() => details.click());
+    expect(row().querySelector('[data-testid="decision-expand"]')).toBeNull();
     const buttons = optionButtons();
     expect(buttons.map((b) => b.querySelector("[data-decision-option]")!.textContent)).toEqual(["10% first", "Everyone now", "Hold the release"]);
     expect(buttons[0].textContent).toContain(t("chat-interactions.recommended"));
@@ -367,32 +363,26 @@ describe("a decision in the Needs you tray", () => {
     };
     await mount();
     expect(row().querySelector("[data-decision-question]")!.textContent).toBe(ask.headline);
-    // the glued question is never drawn beside the pieces
-    expect(row().textContent).not.toContain(decision.question);
-    expect(row().querySelector("[data-decision-detail]")).toBeNull();
-    act(() => row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
+    // The tray keeps the selected direct-reading layout: the hub's detail is visible without opening Details.
+    expect(row().querySelector("[data-decision-question]")!.textContent).toBe(ask.headline);
     expect(row().querySelector("[data-decision-detail]")!.textContent).toBe(ask.detail);
     expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
     expect(row().querySelector("[data-decision-follow-up]")!.textContent).toContain(ask.follow_up_preview!);
     expect(row().querySelector("[data-decision-follow-up]")!.textContent).toContain(t("assistant-decisionrow.follow_up_head"));
   });
 
-  it("keeps drawing the glued question on a manager that sends no headline (#23462)", async () => {
+  it("keeps drawing the glued question and background directly on a manager that sends no headline (#23462)", async () => {
     await mount();
     expect(row().querySelector("[data-decision-question]")!.textContent).toBe(decision.question);
-    expect(row().querySelector("[data-decision-detail]")).toBeNull();
-    act(() => row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
     expect(row().querySelector("[data-decision-detail]")).toBeNull();
     expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
   });
 
-  it("says where a decision came from, from the hub's fields, never beside the glued line (#23556)", async () => {
-    const open = () => act(() => row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
+  it("says where a decision came from, from the hub's fields, directly in the tray (#23556)", async () => {
     const source = () => row().querySelector("[data-decision-source]");
     // a caller outside a supervisor: the kind and the name the hub authenticated
     ask = { ...decision, outside: { kind: "extension", name: "Calendar" }, stands: "nothing booked yet", from: undefined };
     await mount();
-    open();
     expect(source()!.textContent).toContain(t("assistant-decisionrow.source_outside_extension", { name: "Calendar" }));
     expect(source()!.textContent).toContain(t("assistant-decisionrow.source_stands", { stands: "nothing booked yet" }));
     expect(row().querySelector("[data-decision-background]")).toBeNull();
@@ -402,7 +392,6 @@ describe("a decision in the Needs you tray", () => {
     // a kind this build does not know: it says something outside raised it, and never prints the raw word
     ask = { ...decision, outside: { kind: "watch-face", name: "Calendar" } as never, from: undefined };
     await mount();
-    open();
     expect(source()!.textContent).toContain(t("assistant-decisionrow.source_outside_other", { name: "Calendar" }));
     expect(source()!.textContent).not.toContain("watch-face");
     act(() => root.unmount());
@@ -411,7 +400,6 @@ describe("a decision in the Needs you tray", () => {
     // a supervisor's decision: the conversation it came out of, the date and the words
     ask = { ...decision, from: { conversation: conversationID("c1"), title: "Release", at, message: "ship it when canary is green" }, stands: "canary is green" };
     await mount();
-    open();
     expect(source()!.textContent).toContain("Release");
     expect(source()!.textContent).toContain("ship it when canary is green");
     expect(row().querySelector("[data-decision-background]")).toBeNull();
@@ -420,7 +408,6 @@ describe("a decision in the Needs you tray", () => {
   it("keeps the glued source line on a manager that sends no fields (#23556)", async () => {
     ask = { ...decision, outside: undefined, from: undefined, stands: undefined };
     await mount();
-    act(() => row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
     expect(row().querySelector("[data-decision-source]")).toBeNull();
     expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
   });
@@ -857,7 +844,7 @@ describe("a decision in the Needs you tray", () => {
   it("falls back to todo:decision@<asked_at> when origin and view are absent on a todo_asks-capable hub", async () => {
     await mount();
     Object.assign(getState() as unknown as Record<string, unknown>, { features: ["todo_asks"] });
-    await act(async () => putTodo({ ...todo, origin: undefined, view: undefined }));
+    await act(async () => putTodo({ ...todo, origin: undefined, view: undefined, updated_at: "2026-11-10T08:00:01Z" }));
     openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     expect(input).not.toBeNull();
@@ -894,7 +881,7 @@ describe("a decision in the Needs you tray", () => {
     expect(posts).toEqual([]);
     const next = "2026-11-11T08:00:00Z";
     await act(async () => putTodo({ ...todo, supervision: { ...todo.supervision!, reviews: [{ at: next, verdict: "needs_user" }] }, decision_review: { review_at: next }, ask: { ...decision, asked_at: next } }));
-    expect(row()).not.toBeNull();
+    await vi.waitFor(() => expect(row()).not.toBeNull());
   });
 
   it("dismisses the exact review, never accepts an option or completes the task", async () => {
@@ -1081,12 +1068,95 @@ describe("a decision in the Needs you tray", () => {
     expect(row().querySelector("[data-decision-link]")).toBeNull();
   });
 
-  it("shows Details when the question is cut or there is a background, and never cuts what an option leads to", async () => {
-    const longQuestion = "Line 1: " + "a".repeat(160) + "\n\nLine 2: " + "b".repeat(160);
+  it("renders local image references as original-resolution previews and opens the original without answering", async () => {
+    ask = { ...decision, question: "Review /evidence/release.png（then choose an option）." };
+    await mount();
+    const image = row().querySelector<HTMLImageElement>("[data-decision-question] img")!;
+    expect(image).not.toBeNull();
+    expect(image.getAttribute("loading")).toBe("eager");
+    const url = new URL(image.src);
+    expect(url.pathname).toBe("/api/v1/machines/demo/file/download");
+    expect(url.searchParams.get("path")).toBe("/evidence/release.png");
+    expect(url.searchParams.get("inline")).toBe("1");
+    expect(row().textContent).not.toContain("/evidence/");
+    expect(row().textContent).toContain("release.png");
+    await act(async () => image.closest("button")!.click());
+    await vi.waitFor(() => expect(document.querySelector("[data-viewer-backdrop] img")).not.toBeNull());
+    expect((document.querySelector("[data-viewer-backdrop] img") as HTMLImageElement).src).toBe(image.src);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("turns attached-image comment sources into a clear preview and readable quotation", async () => {
+    const message = "[Image attached: /evidence/source.png]\n> Comment 1\n> Selected text:\n> > Keep x > 2.\n\nPlease check the caption.";
+    ask = { ...decision, from: { conversation: conversationID("main-chat"), at, message }, background: `From the main conversation: “${message}”` };
+    await mount();
+    const background = row().querySelector<HTMLElement>("[data-decision-source], [data-decision-background]")!;
+    expect(background.textContent).toContain("Keep x > 2.");
+    expect(background.textContent).toContain("Please check the caption.");
+    expect(background.textContent).not.toMatch(/Image attached|Comment 1|Selected text|\/evidence\//);
+    expect(background.querySelector("img")).not.toBeNull();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("does not fetch a source image from the executor when the source computer is unknown", async () => {
+    const message = "[Image attached: /evidence/source.png]";
+    ask = { ...decision, from: { conversation: conversationID("unknown-source"), at, message }, background: message };
+    await mount();
+    expect(row().querySelector("[data-decision-source] img, [data-decision-background] img")).toBeNull();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("allows a failed image to retry without answering the decision", async () => {
+    ask = { ...decision, question: "Review /evidence/release.png." };
+    await mount();
+    const question = row().querySelector("[data-decision-question]")!;
+    await act(async () => question.querySelector("img")!.dispatchEvent(new Event("error")));
+    const retry = question.querySelector("button")!;
+    expect(retry.textContent).toContain(t("ui-replyimages.retry"));
+    await act(async () => retry.click());
+    expect(question.querySelector("img")!.src).toContain("retry=1");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("preserves dollar replacement sequences in quoted source words", async () => {
+    const message = "> Comment 1 > Selected text: > > Keep $& and $` as written.";
+    ask = { ...decision, from: { at, message }, background: `Source: “${message}”` };
+    await mount();
+    expect(row().querySelector("[data-decision-source], [data-decision-background]")!.textContent).toContain("Keep $& and $` as written.");
+  });
+
+  it("renders serialized provenance as readable text while preserving ordinary explanation and comparison signs", async () => {
+    const source = "> Comment 1 > Selected text: > > Keep x > 2 and confirm the result.";
+    const question = "Explain why Comment 1 and Selected text: are literal examples here.";
+    ask = { ...decision, question, from: { conversation: conversationID(conversation), at, message: source }, background: `From the main conversation: “${source}” · Now: awaiting review` };
+    await mount();
+    expect(row().querySelector("[data-decision-source], [data-decision-background]")!.textContent).toContain("Keep x > 2 and confirm the result.");
+    expect(row().querySelector("[data-decision-question]")!.textContent).toBe(question);
+    expect(optionButtons().map((b) => b.querySelector("[data-decision-option]")!.textContent)).toEqual(decision.options!.map((o) => o.label));
+    expect(posts).toHaveLength(0);
+  });
+
+  it("keeps ordinary multiline explanations and provenance directly readable without an expand step", async () => {
+    const question = "Should we proceed?\n\n" + "Review the screenshot and retain the existing actions. ".repeat(8);
+    ask = { ...decision, question, background: "From the main conversation · " + "The owner requested a clearer card. ".repeat(7) };
+    await mount();
+    const detail = row().querySelector<HTMLElement>("[data-decision-question]")!;
+    const background = row().querySelector<HTMLElement>("[data-decision-background]")!;
+    expect(detail.textContent).toBe(question);
+    expect(background.textContent).toBe(ask.background);
+    expect(detail.className).not.toMatch(/line-clamp/);
+    expect(background.className).not.toMatch(/line-clamp/);
+    expect(row().querySelector("[data-decision-expand]")).toBeNull();
+    expect(optionButtons().map((b) => b.querySelector("[data-decision-option]")!.textContent)).toEqual(decision.options!.map((o) => o.label));
+    expect(posts).toHaveLength(0);
+  });
+
+  it("allows exceptionally long explanations to expand and collapse without submitting a decision", async () => {
+    const longQuestion = "Detailed release context. ".repeat(150);
     ask = {
       ...decision,
       question: longQuestion,
-      background: "Long background ".repeat(20),
+      background: "Long background ".repeat(150),
       options: [
         { label: "Ship now", leads_to: "Detailed consequence ".repeat(20) },
         { label: "Hold", leads_to: "Waits for another review cycle." },
@@ -1114,19 +1184,19 @@ describe("a decision in the Needs you tray", () => {
       expect(toggle).not.toBeNull();
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(toggle.textContent).toBe(t("ui-disclosure.details"));
-      expect(questionEl.className).toContain("line-clamp-2");
-      expect(row().querySelector("[data-decision-background]")).toBeNull();
+      expect(questionEl.className).toContain("line-clamp-[30]");
+      expect(row().querySelector("[data-decision-background]")!.className).toContain("line-clamp-[30]");
       expect(leadsEl.className).not.toContain("line-clamp"); // an effect wraps whole, never with an ellipsis
 
       act(() => toggle.click());
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(toggle.textContent).toBe(t("ui-disclosure.hide"));
-      expect(questionEl.className).not.toContain("line-clamp-2");
-      expect(row().querySelector("[data-decision-background]")!.className).not.toContain("line-clamp");
+      expect(questionEl.className).not.toMatch(/line-clamp/);
+      expect(row().querySelector("[data-decision-background]")!.className).not.toMatch(/line-clamp/);
 
       act(() => toggle.click());
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(questionEl.className).toContain("line-clamp-2");
+      expect(questionEl.className).toContain("line-clamp-[30]");
       expect(posts).toHaveLength(0);
     } finally {
       if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
