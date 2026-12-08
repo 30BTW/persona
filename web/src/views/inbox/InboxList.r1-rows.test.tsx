@@ -24,7 +24,7 @@ vi.mock("../../lib/api", async (orig) => ({
   },
 }));
 
-import { resetInboxForTests } from "../../lib/inbox";
+import { reloadInbox, resetInboxForTests } from "../../lib/inbox";
 import { resetMailForTests } from "../../lib/mail";
 import { refresh, reset } from "../../lib/store";
 import { InboxList } from "./InboxList";
@@ -169,5 +169,38 @@ describe("收件箱列表行（R1）", () => {
     // the row over it hides its own hairline beside a filled row
     expect(rowOf("at").className).toContain("[&:has(+[data-filled])]:after:hidden");
     expect(rowOf("at").hasAttribute("data-filled")).toBe(false);
+  });
+
+  it("folds matching open items in their own section and keeps the single row's DOM", async () => {
+    localStorage.setItem("inbox.grouping", "time");
+    await show();
+    const single = rowOf("plain");
+    const singleMarkup = single.outerHTML;
+    const group = { feed_id: "at", is_group: true };
+    hub.items.push(
+      lark("earlier", { lark: group, updated_at: "2026-04-28T23:59:00Z" }),
+      lark("fyi-chat", { lark: group, tier: "fyi" }),
+      lark("noise-chat", { lark: group, tier: "noise" }),
+    );
+    await act(() => reloadInbox());
+    const toggle = host.querySelector<HTMLButtonElement>("[data-inbox-chat-toggle]")!;
+    expect(toggle.closest("section")?.dataset.section).toBe("action");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("评测平台开发群");
+    expect(toggle.textContent).toContain("补充说明了问题比较隐蔽，仍请你查看原因");
+    expect(toggle.textContent).toContain("2 条未处理事项");
+    expect(rowOf("earlier")).toBeNull();
+    expect(rowOf("plain")).toBe(single);
+    expect(single.outerHTML).toBe(singleMarkup);
+    expect(rowOf("fyi-chat").closest("[data-inbox-chat-stack]")).toBeNull();
+
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect([...host.querySelectorAll<HTMLElement>("[data-inbox-chat-stack] [data-item]")].map((el) => el.dataset.item)).toEqual(["at", "earlier"]);
+    expect(rowOf("earlier").querySelector("a")).not.toBeNull();
+    expect(rowOf("earlier").querySelector('[data-row-action="done"]')).not.toBeNull();
+    act(() => toggle.click());
+    expect(rowOf("earlier")).toBeNull();
+    expect(single.outerHTML).toBe(singleMarkup);
   });
 });

@@ -71,6 +71,7 @@
   "count_items_other": "{count} messages",
   "count_items_short_one": "{count} message",
   "count_items_short_other": "{count} messages",
+  "chat_open_count": "{count} open items",
   "count_agents_one": "{count} agent",
   "count_agents_other": "{count} agents",
   "count_separator": ", ",

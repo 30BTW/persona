@@ -3,13 +3,13 @@ import "./inbox-row-focus.css";
 // The inbox list (docs/assistant/inbox.md"App"): the section bar on top (Needs you, In progress, FYI, Done or All;
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { agentDraft, conversationRoute, interactionAsk, interactionTitle, inboxSourceLabelFilter, isDone, isLark, itemKey, itemRoute, muteItem, sameItem, matches, reloadInbox, sections, sendReply, setAllDone, setDone, TIERS, useInbox, waitingAgents, type InboxItem, type InboxMute, type SectionKey, doneWithHistory, loadOlderDone, loadDoneDays, loadDoneGroup } from "../../lib/inbox";
 import { lineSummary, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
 import { canAddInboxTodo, canLinkInboxTask, readPersonalTodoSections, singleManagerOf, useInboxWorkScope } from "../../lib/inbox-work";
 import { agentWorking, connectorSources, KIND_FILTERS, labelIsUrgent, mailAccounts, repeatsSummary, interactionAgentTitle, listInboxMutes, muteLine, muteShortName, muteTitle, policyMenuTitle, unmuteInbox, BULK_CONFIRM_AT, bulkScope, bulkScopeName, mailShort } from "../../lib/inbox-page";
 import { nowText, rowMeta } from "../../lib/inbox-now";
-import { dayGroupCounts, doneGroups, groupByChannel, groupBySource, groupByTime, openAtFirst, sortTimeKeys, timeRange, timeTitle, type Grouping, type InboxGroup } from "../../lib/inbox-groups";
+import { chatStacks, dayGroupCounts, doneGroups, groupByChannel, groupBySource, groupByTime, openAtFirst, sortTimeKeys, timeRange, timeTitle, type Grouping, type InboxChatStack, type InboxGroup } from "../../lib/inbox-groups";
 import { chooseScope, scopeWaiting, useInboxScopeRows, useInboxScopes } from "../../lib/inbox-scopes";
 import { barLanding, barRows, barSectionOf, barStep, inboxBar, searching, type BarChoice } from "../../lib/inbox-bar";
 import { useMailAccounts } from "../../lib/mail";
@@ -357,8 +357,12 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
     const tiers = TIERS.map((tier) => {
       const list = sec.tiers[tier.key];
       const waiting = tier.key === "action" ? ags : [];
-      const groups: InboxGroup[] = tier.key === "working" ? [] : grouping === "time" ? groupByTime(list, now, (it) => it.updated_at) : grouping === "channel" ? groupByChannel(list, order, mailName) : groupBySource(list, order, mailName);
-      return { tier, list, waiting, groups, titled: tier.key !== "working" && (groups.length > 1 || (waiting.length > 0 && list.length > 0)) };
+      const stacks = tier.key === "action" || tier.key === "fyi" ? chatStacks(list) : undefined;
+      const rows = stacks?.size ? list.filter((it) => (stacks.get(it)?.items[0] ?? it) === it) : list;
+      const grouped = tier.key === "working" ? [] : grouping === "time" ? groupByTime(rows, now, (it) => it.updated_at) : grouping === "channel" ? groupByChannel(rows, order, mailName) : groupBySource(rows, order, mailName);
+      // A stack belongs to its latest item's group. Actions and counts in that group cover all of its items.
+      const groups = grouped.map((g) => ({ ...g, rows: g.items, items: stacks?.size ? g.items.flatMap((it) => stacks.get(it)?.items ?? [it]) : g.items }));
+      return { tier, list, waiting, groups, rows, stacks, titled: tier.key !== "working" && (groups.length > 1 || (waiting.length > 0 && list.length > 0)) };
     });
     const group = manager?.id ?? "";
     const { groups: dg, next } = doneGroupsOf(group, doneRows);
@@ -743,22 +747,37 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
           };
           const openRow = (it: InboxItem) => row(it);
           const doneRow = (it: InboxItem) => row(it, true);
+          const selectionOf = (items: InboxItem[]): GroupPick | undefined => {
+            if (!picked || fullPending) return undefined;
+            const n = items.filter((it) => picked.has(itemKey(it))).length;
+            return { state: n === 0 ? "none" : n === items.length ? "all" : "some", picked: n, run: () => pickGroup(items) };
+          };
           const groupOf = (section: string, g: { key: string; title: string; items: InboxItem[] }, body: React.ReactNode, opts: { more?: boolean; pickable?: boolean; count?: number; clear?: GroupClear } = {}) => {
             const id = `${group}|${section}|${g.key}`;
-            const n = picking && opts.pickable ? g.items.filter((it) => picked.has(itemKey(it))).length : 0;
             return (
               <Group key={id} id={id} title={g.title} count={opts.count ?? g.items.length} more={opts.more} open={groupOpen(group, section, g.key)} onToggle={(open) => putGroupFold(id, open)}
-                pick={picking && opts.pickable && !fullPending ? { state: n === 0 ? "none" : n === g.items.length ? "all" : "some", picked: n, run: () => pickGroup(g.items) } : undefined} clear={picking || bulkHeld ? undefined : opts.clear}>
+                pick={opts.pickable ? selectionOf(g.items) : undefined} clear={picking || bulkHeld ? undefined : opts.clear}>
                 {body}
               </Group>
             );
           };
           return (
             <Fragment key={group}>
-              {ready && tiers.map(({ tier, list, waiting, groups, titled }) => {
+              {ready && tiers.map(({ tier, list, waiting, groups, rows, stacks, titled }) => {
                 if (!sectionBar.shown.includes(tier.key)) return null;
                 const clear = tier.key === "fyi" ? t("inbox-inboxlist.clear_fyi") : tier.key === "noise" ? t("inbox-inboxlist.clear_noise") : undefined;
                 const agentRows = waiting.map((ix) => <AgentRow key={ix.id} ix={ix} off={picking} />);
+                const keep = (it: InboxItem) => stacks?.get(it)?.items.some(isSelected) ?? isSelected(it);
+                const renderRow = (it: InboxItem) => {
+                  const stack = stacks?.get(it);
+                  if (!stack) return openRow(it);
+                  const member = stack.items.find(isSelected);
+                  return (
+                    <ChatStackRow key={stack.key} stack={stack} selected={member ? itemKey(member) : ""} pick={selectionOf(stack.items)}>
+                      <Rows items={stack.items} row={openRow} keep={isSelected} all={view.restored} />
+                    </ChatStackRow>
+                  );
+                };
                 // under a choice its title stays as a heading that doesn't fold, as In progress's always is
                 const folds = choice === "all" && tier.key !== "working";
                 return (
@@ -767,12 +786,12 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
                     {titled ? (
                       <>
                         {waiting.length > 0 && groupOf(tier.key, { key: "agents", title: t("lib-inbox-groups.group_agents"), items: [] }, agentRows, { count: waiting.length })}
-                        {groups.map((g) => groupOf(tier.key, g, <Rows items={g.items} row={openRow} keep={isSelected} all={view.restored} />, { pickable: true, clear: groupClear(tier.key, tier.title, g, list, narrowed ? bulkScopeName(bulkNames, query) : undefined) }))}
+                        {groups.map((g) => groupOf(tier.key, g, <Rows items={g.rows} row={renderRow} keep={keep} all={view.restored} />, { pickable: true, clear: groupClear(tier.key, tier.title, g, list, narrowed ? bulkScopeName(bulkNames, query) : undefined) }))}
                       </>
                     ) : (
                       <>
                         {agentRows}
-                        <Rows items={list} row={openRow} keep={isSelected} all={view.restored} />
+                        <Rows items={rows} row={renderRow} keep={keep} all={view.restored} />
                       </>
                     )}
                   </Section>
@@ -984,8 +1003,10 @@ function OlderButton({ busy, error, run }: { busy: boolean; error: string; run: 
   );
 }
 
+type GroupPick = { state: "none" | "some" | "all"; picked: number; run: () => void };
+
 /** A group's tick while selecting: none, some ("–") or all of it picked. */
-function GroupTick({ state }: { state: "none" | "some" | "all" }) {
+function GroupTick({ state }: { state: GroupPick["state"] }) {
   return (
     <span aria-hidden className={cx("flex size-4 shrink-0 items-center justify-center rounded-chip text-white transition-colors duration-150", state === "none" ? "shadow-[inset_0_0_0_1.5px_var(--line-strong)]" : "bg-accent")}>
       {state === "all" && <Icon name="check" size={10} stroke={3} />}
@@ -994,11 +1015,50 @@ function GroupTick({ state }: { state: "none" | "some" | "all" }) {
   );
 }
 
+/** A chat's newest activity and open item count. Opening a member directly reveals its row in the stack. */
+function ChatStackRow({ stack, selected, pick, children }: { stack: InboxChatStack; selected: string; pick?: GroupPick; children: React.ReactNode }) {
+  const region = useId();
+  const [fold, setFold] = useState({ open: Boolean(selected), selected });
+  if (fold.selected !== selected) setFold({ open: fold.open || Boolean(selected), selected });
+  const { open } = fold;
+  const latest = stack.items[0];
+  const name = latest.connector?.channel?.name || latest.where || latest.title;
+  const translated = hubTranslation(latest, useTranslatePrefs());
+  const preview = lineSummary(latest) || translated?.preview || latest.preview || latest.title;
+  const count = stack.items.length;
+  const label = t("inbox-inboxlist.chat_open_count", { count });
+  return (
+    <div data-inbox-chat-stack className="mb-1 min-w-0 rounded-control border border-line bg-inset">
+      <div className="flex min-w-0 items-center">
+        {pick && (
+          <button type="button" role="checkbox" aria-checked={pick.state === "some" ? "mixed" : pick.state === "all"} aria-label={t("inbox-inboxlist.pick_group", { name })} onClick={pick.run} className="flex size-11 shrink-0 items-center justify-center rounded-control">
+            <GroupTick state={pick.state} />
+          </button>
+        )}
+        <button type="button" data-inbox-chat-toggle data-contains-selection={Boolean(selected) || undefined} aria-expanded={open} aria-controls={region}
+          onClick={() => setFold({ ...fold, open: !open })}
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-control p-2.5 text-left hover:bg-hover focus-visible:outline-offset-[-2px]">
+          <span className="shrink-0"><ItemAvatar it={latest} size={28} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-meta font-semibold text-ink">{name}</span>
+            <span className="mt-0.5 block truncate text-tree-row text-ink-2">{preview}</span>
+          </span>
+          <span title={label} className="shrink-0 rounded-full bg-hover px-1.5 text-submeta font-medium text-ink-2 tabular-nums">
+            <span aria-hidden>{count}</span><span className="sr-only">{label}</span>
+          </span>
+          <Icon name="chevronRight" size={12} stroke={2.4} className={cx("shrink-0 text-ink-3 motion-safe:transition-transform", open && "rotate-90")} />
+        </button>
+      </div>
+      <div id={region} hidden={!open} className="mr-1 mb-1 ml-2 border-l border-line pl-1">{open && children}</div>
+    </div>
+  );
+}
+
 /**
  * A group inside a section (#2059): its title sticks to the top while its rows scroll by, and folds it to the title and
  * count. Selecting, its tick picks or unpicks all of it, folded or not; "n selected" says what is picked in it.
  */
-function Group({ id, title, count, more, open, onToggle, pick, clear, children }: { id: string; title: string; count: number; more?: boolean; open: boolean; onToggle: (open: boolean) => void; pick?: { state: "none" | "some" | "all"; picked: number; run: () => void }; /** FYI's / Collapsed's pull-down for the group or the whole section (#10422). */ clear?: GroupClear; children: React.ReactNode }) {
+function Group({ id, title, count, more, open, onToggle, pick, clear, children }: { id: string; title: string; count: number; more?: boolean; open: boolean; onToggle: (open: boolean) => void; pick?: GroupPick; /** FYI's / Collapsed's pull-down for the group or the whole section (#10422). */ clear?: GroupClear; children: React.ReactNode }) {
   return (
     <div data-group={id}>
       <div className="sticky top-0 z-10 -mx-1 flex items-center gap-1.5 bg-page/95 px-2 pt-2 pb-0.5 backdrop-blur-sm">

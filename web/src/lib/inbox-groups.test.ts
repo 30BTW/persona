@@ -4,13 +4,54 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../i18n";
 import type { InboxItem } from "./inbox";
-import { channelKey, dayGroupCounts, doneGroups, groupByChannel, groupBySource, openAtFirst, sectionGroups, sortTimeKeys, sourceKey, timeKey, timeRange } from "./inbox-groups";
+import { channelKey, chatStacks, dayGroupCounts, doneGroups, groupByChannel, groupBySource, openAtFirst, sectionGroups, sortTimeKeys, sourceKey, timeKey, timeRange } from "./inbox-groups";
 
 // Mon 9 Nov 2026, 15:00 local
 const now = new Date(2026, 10, 9, 15, 0).getTime();
 const at = (days: number, hours = 0, minutes = 0) => new Date(2026, 10, 9 - days, 15 - hours, -minutes).toISOString();
 const item = (id: string, patch: Partial<InboxItem> = {}): InboxItem => ({
   id, source: "lark", kind: "dm", account: "feishu", account_name: "Lark", title: id, preview: "", count: 1, updated_at: at(0), ...patch,
+});
+
+describe("chatStacks", () => {
+  it("keeps the input order and requires the same source, account, manager and Lark feed", () => {
+    const lark = { feed_id: "same-chat", is_group: true };
+    const newest = item("new", { title: "Operations", lark });
+    const older = item("old", { title: "Ops", lark: { ...lark, account_id: 1 }, updated_at: at(2) });
+    const stacks = chatStacks([
+      newest,
+      item("same-name", { title: newest.title, lark: { ...lark, feed_id: "other-chat" } }),
+      item("other-manager", { manager: "other", lark }),
+      item("other-source", { source: "other", lark }),
+      item("other-account", { account: "other", lark }),
+      item("other-lark-account", { lark: { ...lark, account_id: 2 } }),
+      older,
+    ]);
+    expect([...stacks.keys()]).toEqual([newest, older]);
+    expect(stacks.get(newest)?.items).toEqual([newest, older]);
+    expect(stacks.get(older)).toBe(stacks.get(newest));
+  });
+
+  it("uses the Lark CLI chat, a declared chat channel or a chat tag while leaving unrelated notifications separate", () => {
+    const cli = item("cli", { source: "larkcli", external_path: [{ provider: "lark", container: { kind: "chat", id: "oc_chat" } }] });
+    const oldCLI = item("cli-old", { source: "larkcli", connector: { thread: "larkcli:chat:oc_chat:thread:topic:handoff:message" } });
+    const otherCLI = item("cli-other", { source: "larkcli", connector: { thread: "larkcli:chat:oc_other:thread:topic" } });
+    const connector = (id: string, kind: "group" | "webhook") =>
+      item(id, { source: "example", connector: { thread: "same-thread", channel: { id: "same-channel", kind } } });
+    const group1 = connector("group1", "group");
+    const group2 = connector("group2", "group");
+    const notice1 = connector("webhook1", "webhook");
+    const notice2 = connector("webhook2", "webhook");
+    const tagged = (id: string) => item(id, { source: "imessage", mutes: [{ tag: "chat", value: "chat1", name: "Family" }] });
+    const tagged1 = tagged("tagged1");
+    const tagged2 = tagged("tagged2");
+    const mail = (id: string) => item(id, { source: "mail", kind: "mail", title: "Same subject" });
+    const stacks = chatStacks([cli, oldCLI, otherCLI, group1, group2, notice1, notice2, tagged1, tagged2, mail("mail1"), mail("mail2")]);
+    expect([...stacks.keys()]).toEqual([cli, oldCLI, group1, group2, tagged1, tagged2]);
+    expect(stacks.get(cli)?.items).toEqual([cli, oldCLI]);
+    expect(stacks.get(group2)?.items).toEqual([group1, group2]);
+    expect(stacks.get(tagged1)?.items).toEqual([tagged1, tagged2]);
+  });
 });
 
 describe("timeKey", () => {

@@ -64,6 +64,7 @@
   "retrying": "正在重试…",
   "count_items": "{count} 条消息",
   "count_items_short": "{count} 条",
+  "chat_open_count": "{count} 条未处理事项",
   "count_agents": "{count} 个 Agent",
   "count_separator": "，",
   "no_sources_title": "尚未接入消息来源",

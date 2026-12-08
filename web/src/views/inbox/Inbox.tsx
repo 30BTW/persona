@@ -140,8 +140,8 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [id]);
-  // J / K: the next and previous row of the list as drawn (folded sections and groups have none); with nothing open,
-  // the first. ?: the keys. Not while selecting.
+  // J / K: the next and previous row of the list as drawn. A folded chat stack is a stop for its disclosure button.
+  // With nothing open, start at the first row. ?: the keys. Not while selecting.
   useEffect(() => {
     if (picking || history) return;
     const onKey = (e: KeyboardEvent) => {
@@ -152,13 +152,23 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
         return;
       }
       if (does !== "next" && does !== "previous") return;
-      const rows = [...(listBox.current?.querySelectorAll<HTMLElement>("[data-item]") ?? [])].filter((r) => r.querySelector(":scope > a"));
+      const disclosure = "[data-inbox-chat-toggle]";
+      const rows = [...(listBox.current?.querySelectorAll<HTMLElement>(`[data-item], ${disclosure}`) ?? [])].filter((r) =>
+        !r.closest("[inert]") && (r.matches(disclosure) ? r === document.activeElement || r.getAttribute("aria-expanded") === "false" : r.querySelector(":scope > a")));
       if (!rows.length) return;
       e.preventDefault();
-      const at = id ? rows.findIndex((r) => r.dataset.item === id && sameManager(r.dataset.manager, manager)) : -1;
+      const focused = rows.findIndex((r) => r === document.activeElement && r.matches(disclosure));
+      const at = focused >= 0 ? focused : id ? rows.findIndex((r) =>
+        (r.dataset.item === id && sameManager(r.dataset.manager, manager)) || r.hasAttribute("data-contains-selection")) : -1;
       const row = at < 0 ? rows[0] : rows[does === "next" ? Math.min(at + 1, rows.length - 1) : Math.max(at - 1, 0)];
       if (row === rows[at]) return;
-      row.querySelector<HTMLAnchorElement>(":scope > a")?.click();
+      if (row.matches(disclosure)) row.focus({ preventScroll: true });
+      else {
+        const link = row.querySelector<HTMLAnchorElement>(":scope > a");
+        // A disclosure can have held the focus even when the detail pane didn't move with it.
+        if (focused >= 0) link?.focus({ preventScroll: true });
+        link?.click();
+      }
       row.scrollIntoView?.({ block: "nearest" });
     };
     window.addEventListener("keydown", onKey);

@@ -64,6 +64,7 @@
   "retrying": "再試行中…",
   "count_items": "メッセージ{count}件",
   "count_items_short": "メッセージ{count}件",
+  "chat_open_count": "未処理の項目{count}件",
   "count_agents": "エージェント{count}件",
   "count_separator": "、",
   "no_sources_title": "まだメッセージの取り込み元がありません",
