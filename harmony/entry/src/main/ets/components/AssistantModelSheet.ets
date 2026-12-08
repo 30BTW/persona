@@ -80,6 +80,21 @@ export struct AssistantModelSheet {
       });
   }
 
+  private handleEffortPick(level: string): void {
+    if (!this.activeLauncherEligible() || this.controller.saving) return;
+    if (!this.controller.canSwitchEffortOnRow(this.conversationRow)) {
+      this.controller.error = 'pi_effort_default_mode_required';
+      return;
+    }
+    Haptics.selection();
+    void this.controller.chooseEffort(this.model, this.conversationRow, level)
+      .then((saved: boolean) => {
+        if (saved && this.controller.notice) {
+          toastCenter.success(tr(this.controller.notice));
+        }
+      });
+  }
+
   private handleUndoPick(): void {
     Haptics.tap();
     void this.controller.clearPick(this.model, this.conversationRow)
@@ -475,11 +490,58 @@ export struct AssistantModelSheet {
                   .padding(0)
                   .backgroundColor(Color.Transparent)
                   .constraintSize({ minHeight: Tokens.touch })
+                  .enabled(!this.controller.saving && this.activeLauncherEligible())
                   .onClick(() => {
+                    if (this.controller.saving || !this.activeLauncherEligible()) return;
                     const fb = configuredFallback(this.activeLauncherOption()!, this.controller.visibleModels, this.controller.modelsLocked)!;
                     this.handleModelPick(this.controller.inspectedLauncher, fb.sendsDefault ? '' : fb.id);
                   })
                   .id('assistant.model.fallback')
+                }
+
+                if (this.controller.activeEffortsForSheet().length > 0) {
+                  Column({ space: Tokens.spaceXs }) {
+                    Text(tr('effort'))
+                      .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontColor(Colors.secondary)
+                      .width('100%')
+                    Flex({
+                      wrap: FlexWrap.Wrap,
+                      alignItems: ItemAlign.Center,
+                      alignContent: FlexAlign.Center,
+                      space: { main: LengthMetrics.vp(Tokens.gap), cross: LengthMetrics.vp(Tokens.gap) }
+                    }) {
+                      ForEach(this.controller.activeEffortsForSheet(), (level: string) => {
+                        Button(level, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+                          .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+                          .minFontScale(Tokens.typeMinScale('caption'))
+                          .maxFontScale(Tokens.typeMaxScale('caption'))
+                          .fontWeight(this.controller.currentEffortForSheet() === level ? FontWeight.Bold : FontWeight.Medium)
+                          .fontColor(this.controller.currentEffortForSheet() === level ? Colors.onAction : Colors.ink)
+                          .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+                          .backgroundColor(this.controller.currentEffortForSheet() === level ? Colors.action : Colors.sheetCard)
+                          .borderRadius(Tokens.radiusCapsule)
+                          .constraintSize({ minHeight: Tokens.touch })
+                          .enabled(!this.controller.saving && this.activeLauncherEligible() && this.controller.canSwitchEffortOnRow(this.conversationRow))
+                          .onClick(() => this.handleEffortPick(level))
+                          .id('assistant.model.effort.' + level)
+                      }, (level: string) => level + ':' + (this.controller.currentEffortForSheet() === level ? '1' : '0'))
+                    }
+                    .width('100%')
+                    if (!this.controller.canSwitchEffortOnRow(this.conversationRow)) {
+                      Text(tr('pi_effort_default_mode_required'))
+                        .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+                        .minFontScale(Tokens.typeMinScale('caption'))
+                        .maxFontScale(Tokens.typeMaxScale('caption'))
+                        .fontColor(Colors.secondary)
+                        .width('100%')
+                        .id('assistant.model.effort.pi_mode_hint')
+                    }
+                  }
+                  .width('100%')
+                  .padding({ top: Tokens.spaceXs })
                 }
 
                 if (!this.controller.modelsLocked) {

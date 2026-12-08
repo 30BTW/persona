@@ -37,6 +37,7 @@ import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { MemoryDreamingCard } from './MemoryDreamingCard';
 import { ModelLaunchersDirectory } from './ModelLaunchersDirectory';
+import { BlockedCodexDirsSheet } from './BlockedCodexDirsSheet';
 
 const LAUNCHER_KINDS: string[] = ['api', 'launcher'];
 const LAUNCHER_APIS: string[] = ['messages', 'responses', 'chat'];
@@ -70,13 +71,14 @@ export struct AdminWorkspacePage {
   @Local private cardEditBody: string = '';
   @Local private savingHubSource: boolean = false;
   @Local private cancellingHubUpdate: boolean = false;
+  @Local private codexDirsSheetOpen: boolean = false;
   private routeRevision: number = 0;
   private stopObservingEvents: (() => void) | undefined = undefined;
   private eventOwner: ClientModel | undefined = undefined;
 
   aboutToAppear(): void { this.attachEventObserver(); this.syncRoute(); }
   aboutToDisappear(): void {
-    this.activePage = false; this.cardSheetOpen = false; this.routeRevision++;
+    this.activePage = false; this.cardSheetOpen = false; this.codexDirsSheetOpen = false; this.routeRevision++;
     this.detachEventObserver();
     this.workspace.hide();
   }
@@ -103,11 +105,11 @@ export struct AdminWorkspacePage {
   }
 
   @Monitor('refreshRevision') refreshChanged(): void { if (this.activePage) this.workspace.refresh().catch(() => undefined); }
-  @Monitor('active') activeChanged(): void { this.attachEventObserver(); this.syncRoute(); }
-  @Monitor('page') pageChanged(): void { if (this.activePage) this.syncRoute(); }
+  @Monitor('active') activeChanged(): void { if (!this.active) this.codexDirsSheetOpen = false; this.attachEventObserver(); this.syncRoute(); }
+  @Monitor('page') pageChanged(): void { this.codexDirsSheetOpen = false; if (this.activePage) this.syncRoute(); }
   @Monitor('row') rowChanged(): void { if (this.activePage) this.syncRoute(); }
-  @Monitor('model.profile') profileChanged(): void { if (this.activePage) this.syncRoute(); }
-  @Monitor('model') modelChanged(): void { this.attachEventObserver(); if (this.activePage) this.syncRoute(); }
+  @Monitor('model.profile') profileChanged(): void { this.codexDirsSheetOpen = false; if (this.activePage) this.syncRoute(); }
+  @Monitor('model') modelChanged(): void { this.codexDirsSheetOpen = false; this.attachEventObserver(); if (this.activePage) this.syncRoute(); }
   @Monitor('model.connected') connectionChanged(): void {
     if (this.activePage && this.model.connected) this.syncRoute();
   }
@@ -141,7 +143,7 @@ export struct AdminWorkspacePage {
   }
   private chooseMachine(index: number): void {
     const row = this.machineChoices()[index];
-    if (row) { this.workspace.selectMachine(row.id); this.workspace.refresh().catch(() => undefined); }
+    if (row) { this.codexDirsSheetOpen = false; this.workspace.selectMachine(row.id); this.workspace.refresh().catch(() => undefined); }
   }
   private machineSelectOptions(): SelectOption[] {
     return this.machineChoices().map((row: ResourceRow): SelectOption => ({ value: this.machineLabel(row) + ' · ' + (row.manager || this.model.profile.manager) }));
@@ -1632,8 +1634,19 @@ export struct AdminWorkspacePage {
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
             .fontColor(Colors.danger).width('100%')
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('admin_save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('admin_save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('admin_save')).bindTips(tr('admin_save')).enabled(this.writeAllowed() && this.machineChoices().length > 0)
-            .onClick(() => { Haptics.tap(); this.confirmEngineSave(); }).id('admin.engine.save')
+          Row({ space: Tokens.gap }) {
+            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('admin_save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('admin_save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('admin_save')).bindTips(tr('admin_save')).enabled(this.writeAllowed() && this.machineChoices().length > 0)
+              .onClick(() => { Haptics.tap(); this.confirmEngineSave(); }).id('admin.engine.save')
+            if (this.workspace.selectedMachine) {
+              Button(tr('codex_dirs_manage')).attributeModifier(ButtonStyles.secondary)
+                .constraintSize({ minHeight: Tokens.touch })
+                .onClick(() => {
+                  Haptics.tap();
+                  this.codexDirsSheetOpen = true;
+                })
+                .id('admin.engine.codex_dirs')
+            }
+          }.width('100%')
         } else if (!this.workspace.loading) Text(tr('admin_machine_unavailable'))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))
@@ -1987,31 +2000,52 @@ export struct AdminWorkspacePage {
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  @Builder private codexDirsSheet() {
+    BlockedCodexDirsSheet({
+      model: this.model,
+      machineId: this.workspace.selectedMachine || this.model.mainMachineId,
+      machineLabel: this.workspace.machineName(this.workspace.selectedMachine) || this.workspace.selectedMachine,
+      canEdit: this.writeAllowed(),
+      onClose: () => { this.codexDirsSheetOpen = false; },
+      onUpdated: () => { void this.workspace.refresh(); }
+    })
+  }
+
   build(): void {
-    Scroll() {
-      Column({ space: Tokens.section }) {
-        if (this.workspace.saving || this.workspace.loading) LoadingProgress().width(Tokens.touch).height(Tokens.touch)
-        this.feedback()
-        if (this.page === 'assistant') this.assistantContent()
-        else if (this.page === 'memory') this.memoryContent()
-        else if (this.page === 'managers' && this.createManagerOnly) this.createManagerForm()
-        else if (this.page === 'managers') this.managersContent()
-        else if (this.page === 'launchers') this.launcherContent()
-        else if (this.page === 'engine') this.engineContent()
-        else if (this.page === 'node_update') this.nodeUpdateContent()
-        else if (this.page === 'hub_update') this.hubUpdateContent()
-        else Text(tr('admin_unsupported'))
-          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyUi'))
-          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-          .width('100%')
-      }.padding(Tokens.page).width('100%').alignItems(HorizontalAlign.Start)
+    Stack() {
+      Scroll() {
+        Column({ space: Tokens.section }) {
+          if (this.workspace.saving || this.workspace.loading) LoadingProgress().width(Tokens.touch).height(Tokens.touch)
+          this.feedback()
+          if (this.page === 'assistant') this.assistantContent()
+          else if (this.page === 'memory') this.memoryContent()
+          else if (this.page === 'managers' && this.createManagerOnly) this.createManagerForm()
+          else if (this.page === 'managers') this.managersContent()
+          else if (this.page === 'launchers') this.launcherContent()
+          else if (this.page === 'engine') this.engineContent()
+          else if (this.page === 'node_update') this.nodeUpdateContent()
+          else if (this.page === 'hub_update') this.hubUpdateContent()
+          else Text(tr('admin_unsupported'))
+            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyUi'))
+            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .width('100%')
+        }.padding(Tokens.page).width('100%').alignItems(HorizontalAlign.Start)
+      }.width('100%').height('100%')
+        .bindSheet($$this.cardSheetOpen, this.memoryCardSheet(), {
+          height: SheetSize.LARGE,
+          showClose: false,
+          dragBar: true,
+          backgroundColor: Colors.sheetBackground
+        })
+      Column() {}.width(0).height(0)
+        .bindSheet($$this.codexDirsSheetOpen, this.codexDirsSheet(), {
+          height: SheetSize.LARGE,
+          showClose: false,
+          dragBar: true,
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: () => { this.codexDirsSheetOpen = false; }
+        })
     }.width('100%').height('100%')
-      .bindSheet($$this.cardSheetOpen, this.memoryCardSheet(), {
-        height: SheetSize.LARGE,
-        showClose: false,
-        dragBar: true,
-        backgroundColor: Colors.sheetBackground
-      })
   }
 }

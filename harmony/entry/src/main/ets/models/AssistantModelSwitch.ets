@@ -3,6 +3,12 @@ import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
 import { segment } from './HubRepository';
 import { ResourceRow, Wire } from './Wire';
+import type { JsonObject } from '../core/Domain';
+import {
+  isPiEffortSwitchingAllowed,
+  isPiSessionRow,
+  parseSessionEfforts
+} from '../core/ComposerIdentity';
 import type {
   AssistantDefaultRule,
   AssistantEffectiveSetup,
@@ -82,14 +88,17 @@ function parseLauncherCatalog(raw: Record<string, Object>): AssistantLauncherCat
   };
 }
 
-function parseModelOption(raw: Record<string, Object>): AssistantModelOption {
+function parseModelOption(raw: Record<string, Object>, isLivePiCatalog: boolean = false): AssistantModelOption {
+  const id = Wire.text(raw, 'id').trim();
   const unavailObj = Wire.text(raw, 'unavailable_until');
   return {
-    id: Wire.text(raw, 'id').trim(),
-    name: Wire.text(raw, 'name', Wire.text(raw, 'id')).trim(),
+    id,
+    name: Wire.text(raw, 'name', id).trim(),
     description: Wire.text(raw, 'description').trim(),
     resolved: Wire.text(raw, 'resolved').trim(),
-    isDefault: Wire.bool(raw, 'default') || Wire.text(raw, 'id').trim() === 'default',
+    // Live Pi marks the currently active model with `default: true` alongside `id: "<provider>/<model>"`;
+    // only unset placeholders (`id === 'default'`) or non-Pi defaults collapse to empty model ID picks.
+    isDefault: id === 'default' || (!isLivePiCatalog && Wire.bool(raw, 'default')),
     disabled: Wire.bool(raw, 'disabled'),
     unavailableUntil: unavailObj,
     efforts: Wire.strings(raw, 'efforts'),
@@ -129,6 +138,17 @@ export function sessionSnapshotFromRow(row: ResourceRow): AssistantSessionSnapsh
   };
 }
 
+function mapAssistantSwitchError(errObj: Record<string, Object>): string {
+  const userMessage = Wire.text(errObj, 'userMessage').trim();
+  if (userMessage) return userMessage;
+  const code = Wire.text(errObj, 'code').trim().toLowerCase();
+  if (code === 'busy') return 'pi_mode_busy';
+  if (code === 'not_running') return 'pi_session_not_running';
+  if (code === 'unsupported') return 'pi_mode_unsupported';
+  if (code === 'bad_request' || code === 'invalid_model' || code === 'invalid_effort') return 'pi_mode_invalid';
+  return mapModelPickError(Wire.number(errObj, 'status'), Wire.text(errObj, 'code'), userMessage);
+}
+
 @ObservedV2
 export class AssistantModelSwitchController {
   @Trace loading: boolean = false;
@@ -146,6 +166,10 @@ export class AssistantModelSwitchController {
     source: 'running',
     picked: false
   };
+
+  @Trace sessionEfforts: string[] = [];
+  @Trace sessionIsPi: boolean = false;
+  @Trace selectedEffort: string = '';
 
   @Trace inspectedLauncher: string = '';
   @Trace targetMachineId: string = '';
@@ -275,7 +299,11 @@ export class AssistantModelSwitchController {
       this.unavailableLaunchers = this.mainCatalogCache.unavailable;
 
       const snap = sessionSnapshotFromRow(row);
+      const rawSessionObj = data as Object as JsonObject;
+      this.sessionEfforts = parseSessionEfforts(rawSessionObj);
+      this.sessionIsPi = isPiSessionRow(rawSessionObj);
       this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, rule, this.superviseCatalogCache);
+      this.selectedEffort = this.effectiveSetup.effort || snap.effort;
 
       const savedLauncher = snap.pick?.launcher || '';
       this.missingSavedLauncher = savedLauncher && !this.launchers.some((l: AssistantLauncherOption) => l.name === savedLauncher)
@@ -300,7 +328,7 @@ export class AssistantModelSwitchController {
     } catch (e) {
       if (seq !== this.sequence) return;
       const errObj = e as Object as Record<string, Object>;
-      this.error = mapModelPickError(Wire.number(errObj, 'status'), Wire.text(errObj, 'code'), Wire.text(errObj, 'userMessage'));
+      this.error = mapAssistantSwitchError(errObj);
     } finally {
       if (seq === this.sequence) this.loading = false;
     }
@@ -363,10 +391,27 @@ export class AssistantModelSwitchController {
       const result = await client.repo().call(path);
       if (seq !== this.sequence) return;
       this.modelsLocked = !!Wire.text(result, 'locked');
-      const rawModels = Wire.rows(result, 'models').map(parseModelOption).filter((m: AssistantModelOption) => !!m.id);
+      const catalogAgent = Wire.text(result, 'agent').trim().toLowerCase();
+      const rawRows = Wire.rows(result, 'models');
+      const isLivePiCatalog = catalogAgent === 'pi' && launcherName.trim() !== 'pi-web' &&
+        rawRows.some((m: Record<string, Object>) => {
+          const mid = Wire.text(m, 'id').trim();
+          return !!mid && mid !== 'default';
+        });
+      const rawModels = rawRows.map((m: Record<string, Object>) => parseModelOption(m, isLivePiCatalog))
+        .filter((m: AssistantModelOption) => !!m.id);
       this.models = rawModels;
       this.visibleModels = visibleLauncherModels(rawModels, this.modelsLocked);
       this.aliases = selectionAliases(rawModels);
+      if (isLivePiCatalog) {
+        for (const m of rawModels) {
+          const slash = m.id.indexOf('/');
+          if (slash > 0) {
+            const bare = m.id.slice(slash + 1).toLowerCase();
+            if (this.aliases[bare] === undefined) this.aliases[bare] = m.id;
+          }
+        }
+      }
       const unavail: Record<string, string> = {};
       if (Wire.has(result, 'unavailable_models')) {
         const mapObj = Wire.object(result, 'unavailable_models');
@@ -389,6 +434,64 @@ export class AssistantModelSwitchController {
   selectedModelIdFor(launcherName: string): string | undefined {
     const option = this.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
     return selectedModelForLauncher(this.effectiveSetup, launcherName, this.aliases, option?.model || '');
+  }
+
+  private isInspectedLauncherPi(): boolean {
+    const opt = this.launchers.find((l: AssistantLauncherOption) => l.name === this.inspectedLauncher);
+    if (opt) return launcherEngine(opt) === 'pi';
+    const clean = (this.inspectedLauncher || '').trim().toLowerCase();
+    if (clean) return clean === 'pi' || clean.startsWith('execution:pi:');
+    return this.sessionIsPi;
+  }
+
+  private findSelectedModelOption(): AssistantModelOption | undefined {
+    const selectedId = this.selectedModelIdFor(this.inspectedLauncher);
+    if (selectedId === undefined) {
+      return this.models.find((m: AssistantModelOption) => m.isDefault);
+    }
+    const exact = this.models.find((m: AssistantModelOption) => (m.isDefault ? selectedId === '' : m.id === selectedId));
+    if (exact) return exact;
+    if (selectedId && !selectedId.includes('/')) {
+      return this.models.find((m: AssistantModelOption) => {
+        const slash = m.id.indexOf('/');
+        return slash > 0 && m.id.slice(slash + 1) === selectedId;
+      });
+    }
+    return undefined;
+  }
+
+  activeEffortsForSheet(): string[] {
+    const chosen = this.findSelectedModelOption();
+    if (chosen && chosen.efforts.length > 0) return chosen.efforts;
+    if (this.isInspectedLauncherPi() && this.sessionIsPi) {
+      return this.sessionEfforts;
+    }
+    return [];
+  }
+
+  currentEffortForSheet(): string {
+    return this.effectiveSetup.effort || this.selectedEffort || '';
+  }
+
+  canSwitchEffortOnRow(row: ResourceRow): boolean {
+    if (!this.isInspectedLauncherPi() || !this.sessionIsPi) return true;
+    const opt = this.launchers.find((l: AssistantLauncherOption) => l.name === this.inspectedLauncher);
+    if (opt && this.requiresExplicitSwitch(row, opt)) return true;
+    const raw = row.data() as Object as JsonObject;
+    return isPiEffortSwitchingAllowed(raw, Wire.text(row.data(), 'permission_mode'));
+  }
+
+  async chooseEffort(client: ClientModel, row: ResourceRow, effort: string): Promise<boolean> {
+    if (this.saving) return false;
+    if (!this.canSwitchEffortOnRow(row)) {
+      this.error = 'pi_effort_default_mode_required';
+      return false;
+    }
+    const cleanEffort = (effort || '').trim();
+    const activeModel = this.selectedModelIdFor(this.inspectedLauncher) || '';
+    const saved = await this.chooseModelOrStageSwitch(client, row, this.inspectedLauncher, activeModel, cleanEffort);
+    if (saved) this.selectedEffort = cleanEffort;
+    return saved;
   }
 
   isOtherEngineLauncher(row: ResourceRow, option: AssistantLauncherOption): boolean {
@@ -538,13 +641,14 @@ export class AssistantModelSwitchController {
         channel: Wire.text(pick, 'channel', effectiveChannel)
       };
       this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
+      this.selectedEffort = this.effectiveSetup.effort || Wire.text(pick, 'effort', effort);
       this.missingSavedLauncher = '';
       this.notice = 'assistant_model_picked_notice';
       await client.refresh();
       return true;
     } catch (e) {
       const errObj = e as Object as Record<string, Object>;
-      this.error = mapModelPickError(Wire.number(errObj, 'status'), Wire.text(errObj, 'code'), Wire.text(errObj, 'userMessage'));
+      this.error = mapAssistantSwitchError(errObj);
       return false;
     } finally {
       this.saving = false;
@@ -571,6 +675,7 @@ export class AssistantModelSwitchController {
       const snap = sessionSnapshotFromRow(row);
       snap.pick = undefined;
       this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
+      this.selectedEffort = this.effectiveSetup.effort;
       this.missingSavedLauncher = '';
       this.notice = 'assistant_model_picked_notice';
       await client.refresh();

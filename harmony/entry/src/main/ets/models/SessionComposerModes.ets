@@ -13,21 +13,17 @@ import {
   speedOptionsForSession,
   speedUnavailableReason
 } from '../core/ModelSpeed';
+import type { JsonObject } from '../core/Domain';
 import type { PendingSwitchInfo } from '../core/EngineSwitch';
-
-function resolvePreTranscriptDisplayModel(data: Record<string, Object>, optimistic: string): string {
-  const reported = Wire.text(data, 'model').trim();
-  if (reported) return reported;
-  if (Wire.has(data, 'requested_model')) return Wire.text(data, 'requested_model').trim();
-  return (optimistic || '').trim();
-}
-
-function shouldSkipPreTranscriptPick(data: Record<string, Object>, value: string): boolean {
-  const picked = (value || '').trim().toLowerCase();
-  if (!picked) return false;
-  const active = Wire.text(data, 'model').trim() || Wire.text(data, 'requested_model').trim();
-  return !!active && active.toLowerCase() === picked;
-}
+import {
+  isPiEffortSwitchingAllowed,
+  isPiSessionRow,
+  parseSessionEfforts,
+  piAllowedPermissionModes,
+  sessionDisplayModel as resolvePreTranscriptDisplayModel,
+  sessionHasModelsCapability,
+  shouldSkipPreTranscriptModelPick as shouldSkipPreTranscriptPick
+} from '../core/ComposerIdentity';
 
 type Fields = Record<string, Object>;
 const claudeEfforts: string[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -62,6 +58,7 @@ function engineTitleForDisplay(raw: string): string {
   if (kind === 'cursor') return 'Cursor';
   if (kind === 'omp') return 'Oh My Pi';
   if (kind === 'traex') return 'Trae CLI';
+  if (kind === 'pi') return 'Pi';
   return (raw || '').trim() || 'Claude Code';
 }
 
@@ -112,9 +109,13 @@ function claude(data: Fields): boolean {
 }
 
 function modelCapable(data: Fields): boolean {
+  const raw = data as Object as JsonObject;
   const caps = Wire.object(data, 'capabilities');
-  if (Wire.has(caps, 'model')) return Wire.bool(caps, 'model');
+  if (Wire.has(caps, 'models') || Wire.has(caps, 'model')) return sessionHasModelsCapability(raw);
   if (Wire.bool(data, 'assistant')) return true;
+  if (isPiSessionRow(raw)) {
+    return Wire.text(data, 'status') !== 'offline' && (Wire.bool(caps, 'terminal') || !Wire.text(data, 'source_kind'));
+  }
   const terminal = Wire.has(data, 'capabilities') ? Wire.bool(caps, 'terminal') : !Wire.text(data, 'source_kind');
   return terminal && claude(data) && !!Wire.text(data, 'pane_id');
 }
@@ -125,9 +126,51 @@ function modes(data: Fields): boolean {
 }
 
 function effortValues(data: Fields): string[] {
+  const raw = data as Object as JsonObject;
+  if (isPiSessionRow(raw)) {
+    return isPiEffortSwitchingAllowed(raw) ? parseSessionEfforts(raw) : [];
+  }
   const values = Wire.strings(data, 'efforts');
   if (modes(data)) return values.length ? values : claudeEfforts;
   return !Wire.bool(data, 'assistant') && !claude(data) && Wire.text(data, 'status') !== 'offline' ? values : [];
+}
+
+function catalogEntryMatchesModel(entry: Fields, modelId: string): boolean {
+  const id = Wire.text(entry, 'id').trim();
+  const clean = (modelId || '').trim();
+  if (!id || !clean) return false;
+  if (id === clean) return true;
+  const provider = Wire.text(entry, 'provider').trim();
+  if (provider && (provider + '/' + id) === clean) return true;
+  // Live Pi catalogs emit id as "<provider>/<model.id>" while session rows report bare "<model.id>".
+  const slash = id.indexOf('/');
+  return slash > 0 && !clean.includes('/') && id.slice(slash + 1) === clean;
+}
+
+function findCatalogEntry(catalog: Fields[], modelId: string, skipPlaceholderDefault: boolean = true): Fields | undefined {
+  const clean = (modelId || '').trim();
+  if (!clean) return undefined;
+  const eligible = catalog.filter((c: Fields) => !skipPlaceholderDefault || Wire.text(c, 'id').trim() !== 'default');
+  const exact = eligible.find((c: Fields) => {
+    const id = Wire.text(c, 'id').trim();
+    const provider = Wire.text(c, 'provider').trim();
+    return id === clean || (!!provider && (provider + '/' + id) === clean);
+  });
+  if (exact) return exact;
+  return eligible.find((c: Fields) => catalogEntryMatchesModel(c, clean));
+}
+
+function mapSessionModeSwitchError(err: Fields): string {
+  const userMessage = Wire.text(err, 'userMessage');
+  if (userMessage) return userMessage;
+  if (Wire.bool(err, 'resultUnknown')) return 'result_unknown';
+  if (Wire.number(err, 'status') === 403) return 'permission_denied';
+  const code = Wire.text(err, 'code').trim().toLowerCase();
+  if (code === 'busy') return 'pi_mode_busy';
+  if (code === 'not_running') return 'pi_session_not_running';
+  if (code === 'unsupported') return 'pi_mode_unsupported';
+  if (code === 'bad_request' || code === 'invalid_model' || code === 'invalid_effort') return 'pi_mode_invalid';
+  return 'failed';
 }
 
 function modePath(row: ResourceRow): string {
@@ -266,7 +309,7 @@ export class SessionComposerModes {
       (client.selected?.session || client.selected?.id) === (row.session || row.id)
       ? client.optimisticLaunchDisplayModel(row)
       : '';
-    return resolvePreTranscriptDisplayModel(this.data(client), optimistic);
+    return resolvePreTranscriptDisplayModel(this.data(client) as Object as JsonObject, optimistic) || '';
   }
 
   modelName(client: ClientModel): string {
@@ -278,7 +321,7 @@ export class SessionComposerModes {
       const pickedLauncher = Wire.text(pick, 'launcher').trim();
       return pickedLauncher ? composerModelName(pickedLauncher) : '';
     }
-    const match = this.catalog.find((c: Fields) => Wire.text(c, 'id') === id && !Wire.bool(c, 'default'));
+    const match = findCatalogEntry(this.catalog, id, true);
     return match && Wire.text(match, 'name') || composerModelName(id);
   }
 
@@ -297,6 +340,15 @@ export class SessionComposerModes {
   modeValues(client: ClientModel): string[] {
     const d = this.data(client);
     const listed = Wire.strings(d, 'modes');
+    if (isPiSessionRow(d as Object as JsonObject)) {
+      if (!modes(d)) return [];
+      const allowedPi = piAllowedPermissionModes(Wire.bool(d, 'assistant'));
+      if (listed.length) {
+        const filtered = listed.filter((m: string) => allowedPi.includes(m));
+        return filtered.length ? filtered : allowedPi;
+      }
+      return allowedPi;
+    }
     if (listed.length) return listed;
     if (!modes(d)) return [];
     const allowed = ['default', 'acceptEdits', 'plan', 'auto'];
@@ -306,20 +358,23 @@ export class SessionComposerModes {
 
   acceptsModel(client: ClientModel): boolean {
     const row = this.current(client);
-    return !!row && modelCapable(row.data()) && !this.locked && !Wire.bool(row.data(), 'starting') &&
-      !['working', 'needs_you', 'offline'].includes(row.state) && Wire.text(row.data(), 'status') !== 'offline';
+    if (!row || !modelCapable(row.data()) || this.locked || Wire.bool(row.data(), 'starting')) return false;
+    if (['working', 'needs_you', 'offline'].includes(row.state) || Wire.text(row.data(), 'status') === 'offline') return false;
+    if (isPiSessionRow(row.data() as Object as JsonObject) && !isPiEffortSwitchingAllowed(row.data() as Object as JsonObject)) return false;
+    return true;
   }
 
   allowsTypedModel(client: ClientModel): boolean {
     const row = this.current(client);
     if (!row || !this.acceptsModel(client)) return false;
-    return !Wire.has(Wire.object(row.data(), 'capabilities'), 'model') || this.catalog.length > 0;
+    const caps = Wire.object(row.data(), 'capabilities');
+    return (!Wire.has(caps, 'model') && !Wire.has(caps, 'models')) || this.catalog.length > 0;
   }
 
   chosenModel(client: ClientModel): string {
     const id = this.currentModel(client);
-    const exact = this.catalog.find((c: Fields) => Wire.text(c, 'id') === id);
-    const resolved = this.catalog.find((c: Fields) => !Wire.bool(c, 'default') && Wire.text(c, 'resolved') === id);
+    const exact = findCatalogEntry(this.catalog, id, false);
+    const resolved = this.catalog.find((c: Fields) => Wire.text(c, 'id').trim() !== 'default' && Wire.text(c, 'resolved') === id);
     return Wire.text(exact || resolved || {}, 'id') || id;
   }
 
@@ -441,8 +496,8 @@ export class SessionComposerModes {
       !speedUnavailableReason(actual.data()) && readCurrentServiceTier(actual.data()) !== value;
     if (field === 'header_permission') return new SessionHeaderPermissions(actual).permits(value);
     if (field === 'permission_mode') return this.modeValues(client).includes(value) && Wire.text(actual.data(), 'permission_mode') !== value;
-    if (field === 'custom_model') return this.allowsTypedModel(client) && validComposerModelID(value) && this.currentModel(client) !== value && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data(), value);
-    return field === 'model' && this.acceptsModel(client) && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data(), value) && this.catalog.some((entry: Fields) => Wire.text(entry, 'id') === value);
+    if (field === 'custom_model') return this.allowsTypedModel(client) && validComposerModelID(value) && this.currentModel(client) !== value && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data() as Object as JsonObject, value);
+    return field === 'model' && this.acceptsModel(client) && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data() as Object as JsonObject, value) && this.catalog.some((entry: Fields) => catalogEntryMatchesModel(entry, value) || Wire.text(entry, 'id') === value);
   }
 
   async change(client: ClientModel, field: string, value: string, showing: () => boolean): Promise<boolean> {
@@ -466,8 +521,7 @@ export class SessionComposerModes {
       return !!this.current(client) && this.sequence === seq;
     } catch (e) {
       if (this.current(client) && this.sequence === seq) {
-        const err = e as Object as Fields, userMessage = Wire.text(err, 'userMessage');
-        this.error = userMessage || (Wire.bool(err, 'resultUnknown') ? 'result_unknown' : Wire.number(err, 'status') === 403 ? 'permission_denied' : 'failed');
+        this.error = mapSessionModeSwitchError(e as Object as Fields);
       }
       return false;
     } finally {

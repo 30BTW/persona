@@ -2,7 +2,15 @@ import { inboxSourcesLink, subscriptionsPageId, subscriptionsPageUI } from '../c
 import { ClientModel } from '../models/ClientModel';
 import { Wire, ResourceRow } from '../models/Wire';
 import { ExtensionUINavigationEffect } from '../models/ExtensionUI';
-import { InboxSourcesGraph, InboxSourceGroup, InboxSourcesNavigation, InboxSourcesFrame } from '../models/InboxSources';
+import {
+  InboxSourceChoiceEntry,
+  InboxSourceGroup,
+  InboxSourceVisibility,
+  InboxSourcesFrame,
+  InboxSourcesGraph,
+  InboxSourcesNavigation,
+  inboxStoredSourceVisibility
+} from '../models/InboxSources';
 import { ExtensionPage } from './ExtensionPage';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -43,6 +51,9 @@ export struct PhoneInboxSources {
   @Monitor('model.connected','model.profile','model.features') resetOwner():void {
     if (this.owner===this.model.scope() && this.model.connected && this.model.features.includes('inbox_sources')) return;
     this.owner=this.model.scope(); this.showingDetails=false; this.graph.clear(); this.navigation.reset();
+    if (this.model.connected && this.model.features.includes('inbox_sources')) {
+      void this.graph.loadSourceOptions(this.model);
+    }
   }
   @Computed get pageContext():Record<string,Object> {
     const manager=this.model.listedManagers().find((row:ResourceRow)=>row.id===this.model.profile.manager);
@@ -55,7 +66,9 @@ export struct PhoneInboxSources {
     if (!this.current(frame)) return;
     const link=inboxSourcesLink(address);
     if (link?.kind==='graph' && this.model.features.includes('inbox_sources_graph')) {
-      this.navigation.push('',tr('phone_sources_graph'),true); this.graph.load(this.model);
+      this.navigation.push('',tr('phone_sources_graph'),true);
+      this.graph.load(this.model);
+      void this.graph.loadSourceOptions(this.model);
     } else if (link?.kind==='ask') this.onAsk(link.text);
     else if (address.startsWith('https://')) this.onWeb(address);
   }
@@ -74,12 +87,19 @@ export struct PhoneInboxSources {
     const read=this.read(source);
     return Wire.bool(read,'direct') ? tr('phone_sources_direct') : Wire.text(read,'title');
   }
+  private sourceModuleVisibility(): InboxSourceVisibility {
+    return inboxStoredSourceVisibility(
+      { lark: this.model.larkModuleAllowed(), mail: this.model.mailModuleAllowed() },
+      this.graph.storedSources
+    );
+  }
   private extensionIdAllowed(id: string): boolean {
     const normalized = id.trim().toLowerCase();
-    if (!this.model.mailModuleAllowed() && (normalized === 'mail' || normalized.startsWith('mail:'))) return false;
+    const vis = this.sourceModuleVisibility();
+    if (!vis.mail && (normalized === 'mail' || normalized.startsWith('mail:'))) return false;
     // `module.lark` gates only the Lark bot (feishu, feishu_bot, feishu-bot, lark_bot, larksync);
     // the Lark extension stays visible (#16073).
-    if (!this.model.larkModuleAllowed() && ['feishu', 'feishu_bot', 'feishu-bot', 'lark_bot', 'larksync'].includes(normalized)) return false;
+    if (!vis.lark && ['feishu', 'feishu_bot', 'feishu-bot', 'lark_bot', 'larksync'].includes(normalized)) return false;
     return true;
   }
   private visibleGraphGroups(): InboxSourceGroup[] {
@@ -152,6 +172,23 @@ export struct PhoneInboxSources {
             },(key:string)=>key)
           }
         }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+        if (this.graph.sourceOptions.length > 0) {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.graph.sourceOptions, (opt: InboxSourceChoiceEntry) => {
+                Text(opt.displayLabel())
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+                  .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+                  .backgroundColor(Colors.surface)
+                  .borderRadius(Tokens.radiusCapsule)
+                  .id('graph.source_option.' + opt.source + (opt.sourceLabel ? '.' + opt.sourceLabel : ''))
+              }, (opt: InboxSourceChoiceEntry) => opt.key())
+            }
+          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').id('graph.source_options')
+        }
         ForEach(this.visibleGraphGroups(),(group:InboxSourceGroup)=>{this.graphGroup(group)},(group:InboxSourceGroup)=>Wire.text(group.entry,'id'))
       }.width('100%').alignItems(HorizontalAlign.Start).padding(PhoneStyle.page)
     }.width('100%').height('100%')
