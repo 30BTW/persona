@@ -24,15 +24,29 @@ func NewMatchTask(id, prURL string, prs []string, title, notes string, matchRepo
 
 // MatchItem is the Inbox item snapshot matched against InboxTaskIndex.
 type MatchItem struct {
-	text string
-	repo string
-	own  uint64
-	url  string
+	link, thread, pr string
+	repo             string
+	own              uint64
+	refs             []string
 }
 
-// NewMatchItem captures an Inbox item snapshot for InboxTaskIndex.Match.
+// NewMatchItem extracts the references InboxTaskIndex.Match needs from an Inbox item.
 func NewMatchItem(text, repo string, own uint64, rawURL string) MatchItem {
-	return MatchItem{text: text, repo: repo, own: own, url: rawURL}
+	item := MatchItem{repo: repo, own: own}
+	if rawURL != "" {
+		ref, kind := InboxLinkRef(rawURL)
+		item.link = ref
+		if kind == "pull_request" {
+			item.pr = ref
+		}
+	}
+	if repo != "" && own != 0 {
+		item.thread = GitHubRef(repo, own)
+	}
+	if item.pr == "" {
+		item.refs = InboxRefs(text, false)
+	}
+	return item
 }
 
 // InboxTaskIndex finds the open tasks an Inbox item's canonical repository refs name.
@@ -142,21 +156,10 @@ func (x *InboxTaskIndex) legacyTasksOf(ref, repo string, n uint64) []string {
 // Match finds the unique open task named by item's refs. Saved delivery links take precedence over legacy fields.
 // When an issue has no direct match, its repository's closing PRs can link it too.
 func (x *InboxTaskIndex) Match(item MatchItem, closes map[string][]uint64) string {
-	var link, thread, pr string
-	if item.url != "" {
-		ref, kind := InboxLinkRef(item.url)
-		link = ref
-		if kind == "pull_request" {
-			pr = ref
-		}
-	}
-	if item.repo != "" && item.own != 0 {
-		thread = GitHubRef(item.repo, item.own)
-	}
 	bound, legacy := map[string]bool{}, map[string]bool{}
 	note := func(ref, repo string, n uint64, deliveryOnly bool) {
 		for _, id := range x.bound[ref] {
-			if !x.ItemIsReference(id, link, thread) {
+			if !x.ItemIsReference(id, item.link, item.thread) {
 				bound[id] = true
 			}
 		}
@@ -165,21 +168,21 @@ func (x *InboxTaskIndex) Match(item MatchItem, closes map[string][]uint64) strin
 			stage = x.legacyTasksOf(ref, repo, n)
 		}
 		for _, id := range stage {
-			if !x.ItemIsReference(id, link, thread) {
+			if !x.ItemIsReference(id, item.link, item.thread) {
 				legacy[id] = true
 			}
 		}
 	}
-	if pr != "" {
-		note(pr, "", 0, true)
+	if item.pr != "" {
+		note(item.pr, "", 0, true)
 	} else {
-		for _, ref := range InboxRefs(item.text, false) {
+		for _, ref := range item.refs {
 			note(ref, "", 0, false)
 		}
-		if thread != "" {
-			note(thread, item.repo, item.own, false)
+		if item.thread != "" {
+			note(item.thread, item.repo, item.own, false)
 			if len(bound) == 0 && len(legacy) == 0 {
-				for _, closePR := range closes[thread] {
+				for _, closePR := range closes[item.thread] {
 					note(GitHubRef(item.repo, closePR), "", 0, true)
 				}
 			}

@@ -161,12 +161,18 @@ func TestInboxTaskRecheckSaveFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	it := actionItem("example:old", time.Now())
+	it, pr := githubItem("github:old", "issues", "7"), githubItem("github:fix", "pull", "42")
+	pr.Context = "Fixes #8"
 	h.Service.todos.mu.Lock()
-	h.Service.todos.todos[todo.ID].PRURL = "https://github.com/example/project/pull/42"
+	h.Service.todos.todos[todo.ID].PRURL = pr.Connector.URL
 	h.Service.todos.mu.Unlock()
-	it.Connector = &InboxConnector{URL: "https://github.com/example/project/pull/42"}
-	h.Service.inbox.items[it.ID] = it
+	putItems(h.Service, it, pr)
+	if got := h.Service.matchInboxTaskURL(t.Context(), it); got != "" {
+		t.Fatalf("before the closing text changed, matched %q", got)
+	}
+	h.Service.inbox.mu.Lock()
+	pr.Context = "Fixes #7"
+	h.Service.inbox.mu.Unlock()
 	h.in.setModel(fakeModel(t, `{"task_id":"`+todo.ID+`","evidence":"Check the fix"}`))
 	before := stateOf(h, it)
 	st.failAll = true
@@ -176,8 +182,12 @@ func TestInboxTaskRecheckSaveFailure(t *testing.T) {
 	}
 	st.failAll = false
 	out, code, err := h.Service.recheckInboxTask(context.Background(), it.ID)
-	if code != 200 || err != nil || out.Status != "linked" || !st.hasRow(it.ID) {
+	if code != 200 || err != nil || out.Status != "linked" || out.Method != "url" || !st.hasRow(it.ID) {
 		t.Fatalf("retry: %d %+v %v", code, out, err)
+	}
+	putItems(h.Service, &InboxItem{ID: pr.ID, Source: pr.Source, Connector: pr.Connector, Title: pr.Title, Context: "Fixes #7", VisibilityExcluded: true})
+	if got := h.Service.matchInboxTaskURL(t.Context(), it); got != "" {
+		t.Fatalf("with the closing PR excluded, matched %q", got)
 	}
 }
 

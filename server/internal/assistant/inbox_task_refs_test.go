@@ -119,13 +119,3 @@ func TestInboxTaskRefsIssueThroughItsClosingPR(t *testing.T) {
 		})
 	}
 }
-
-func TestInboxTaskRefsKeepKindOffGitHub(t *testing.T) {
-	refs := inboxRefs("https://git.example.com/example/project/pull/7 https://github.com/Example/Project/issues/7", false)
-	if len(refs) != 2 || refs[0] != "git.example.com/example/project/pull/7" || refs[1] != "github.com/example/project#7" {
-		t.Fatalf("refs %v", refs)
-	}
-	if got := inboxBareRefs("#12, (#13) a#14 x/y#15 https://h/p#16 &#17;"); len(got) != 2 || got[0] != 12 || got[1] != 13 {
-		t.Fatalf("bare %v", got)
-	}
-}

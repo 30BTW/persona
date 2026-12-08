@@ -107,7 +107,8 @@ type inboxBook struct {
 
 	purgedAt time.Time // the last purge of the done items past inboxKeepHistory (purgeInboxHistory), under mu
 
-	listMemo inboxListMemo // each listed item's JSON for GET /api/v1/inbox, under mu (inbox_list_memo.go)
+	listMemo      inboxListMemo              // each listed item's JSON for GET /api/v1/inbox, under mu (inbox_list_memo.go)
+	taskLinkCache taskapp.InboxTaskLinkCache // parsed item references for task routing, under mu
 
 	// Scoped routing receives source arrivals under mu and wakes the outbox worker after persistence.
 	externalCapture bool
