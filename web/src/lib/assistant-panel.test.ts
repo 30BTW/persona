@@ -444,6 +444,60 @@ it("keeps unsupported supervision connections visible with a reason", () => {
   expect(ordinary.find((p) => p.id === "plugin")?.unavailable).toBeUndefined();
 });
 
+describe("a supervised conversation keeps the provider it runs on pickable", () => {
+  // A direction leader's standing conversation can run on a launcher that does not attest the supervision policy: it
+  // was started with one, or the policy changed under it. `supervision_required` is the conversation's role, so every
+  // launcher without the policy but the one it runs on is listed off; that one keeps its own models and effort pickable
+  // (before, it was locked too, so a leader on such a provider had no model or thinking level to switch).
+  const agyList: LauncherModels = { agent: "agy", models: [
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ALL },
+    { id: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)", efforts: ALL },
+  ] };
+  const otherList: LauncherModels = { agent: "claude", models: [{ id: "opus", name: "Opus 5.5", efforts: ALL }] };
+  const catalog: AssistantLaunchers = { ...info, launchers: [
+    { name: "claude", source: "builtin" },
+    { name: "agy", source: "agy", agent: "agy", assistant: true },
+    { name: "custom", source: "opencode", agent: "opencode", assistant: true },
+    { name: "grok", source: "grok", agent: "grok", assistant: true },
+  ] };
+  const lists: Record<string, ModelList> = { agy: { list: agyList }, custom: { list: { ...otherList, agent: "opencode" } }, claude: { list: otherList } };
+  const readOf = (name: string) => lists[name] ?? {};
+
+  it("a leader running on agy (no supervision policy) has its own models and efforts pickable; other providers without the policy stay off", () => {
+    const running = chat({ session: session({ launcher: "agy", agent: "agy", model: "gemini-4-neon", assistant: true }) });
+    const setup = assistantSetup(running, catalog);
+    expect(setup.provider).toBe("agy");
+    const { providers, state } = assistantPanel(setup, catalog, readOf, { running: true, switching: true, supervision: true });
+    const agy = providers.find((p) => p.id === "agy")!;
+    // not "supervision_unavailable": the launcher it runs on is kept, with the models and efforts to pick from
+    expect(agy.unavailable).toBeUndefined();
+    expect(agy.models?.map((m) => m.id)).toEqual(["gemini-4-neon", "gemini-4-neon-xhigh"]);
+    expect(agy.models?.every((m) => (m.efforts ?? []).length > 0)).toBe(true);
+    expect(state.current).toMatchObject({ provider: "agy", model: "gemini-4-neon" });
+    // other launchers without the policy (custom, open) are still off with the reason
+    expect(providers.find((p) => p.id === "custom")?.unavailable).toBe(t("chat-modelpanel.supervision_unavailable"));
+    expect(providers.find((p) => p.id === "grok")?.unavailable).toBe(t("chat-modelpanel.supervision_unavailable"));
+    // the one with the policy (native claude) stays pickable
+    expect(providers.find((p) => p.id === "claude")?.unavailable).toBeUndefined();
+  });
+
+  it("the same conversation on a provider that does attest the policy: every other one without it stays off", () => {
+    const running = chat({ session: session({ launcher: "claude", agent: "claude", model: "opus", assistant: true }) });
+    const setup = assistantSetup(running, catalog);
+    const providers = assistantPanel(setup, catalog, readOf, { running: true, switching: true, supervision: true }).providers;
+    expect(providers.find((p) => p.id === "claude")?.unavailable).toBeUndefined();
+    for (const name of ["agy", "custom", "grok"]) expect(providers.find((p) => p.id === name)?.unavailable).toBe(t("chat-modelpanel.supervision_unavailable"));
+  });
+
+  it("an Agent-like chat (no supervision asked) sees no supervision lock at all", () => {
+    const running = chat({ session: session({ launcher: "agy", agent: "agy", model: "gemini-4-neon", assistant: true }) });
+    const setup = assistantSetup(running, catalog);
+    const providers = assistantPanel(setup, catalog, readOf, { supervision: false }).providers;
+    for (const name of ["agy", "custom", "grok", "claude"]) expect(providers.find((p) => p.id === name)?.unavailable).toBeUndefined();
+  });
+});
+
+
 describe("non-ID display names advertised in launcher.model (#18503)", () => {
   const agyDisplayLauncher: AssistantLaunchers = {
     launchers: [{ name: "agy", source: "agy", agent: "agy", assistant: true, model: "Gemini 4 Neon (XHigh)" }],

@@ -534,12 +534,92 @@ describe("AssistantModelPanel with controlled props", () => {
     expect(mocks.conversationSwitchState).not.toHaveBeenCalled();
     expect(onLoadSwitchState).not.toHaveBeenCalled();
     expect(mocks.panelProps!.providers.find((p) => p.id === "hosted-claude")?.unavailable).toBe(t("chat-modelpanel.supervision_unavailable"));
-
     // Explicit startServiceTier bypasses useChosenManager even while typed falls back to useStore
     expect(mocks.useStore).toHaveBeenCalled();
     expect(mocks.useChosenManager).not.toHaveBeenCalled();
     expect(mocks.useModelLists).not.toHaveBeenCalled();
     expect(mocks.usePanelQuotas).not.toHaveBeenCalled();
+  });
+});
+
+describe("AssistantModelPanel supervised conversations and synthetic routes", () => {
+  const execCatalog: ExecutionCatalog = {
+    runtimes: [{ runtime: "claude" }, { runtime: "agy" }],
+    channels: [
+      { name: "native:claude", kind: "native", runtimes: ["claude"], models: [{ canonical: "opus", name: "Opus 5.5" }] },
+      { name: "gw", display_name: "Gateway", kind: "managed", runtimes: ["claude"], model_policy: { mode: "passthrough" }, models: [{ canonical: "sonnet", name: "Sonnet 5.5" }] },
+    ],
+    machines: [{ machine: "example-machine", online: true, known: true, runtimes: ["claude", "agy"], channels: ["native:claude", "gw"] }],
+    verdicts: [
+      { spec: { runtime: "claude", channel: "native:claude", model: "opus", effort: "high" }, level: "allowed", tier: "native", recommended: true },
+    ],
+  };
+  const supervised = (session: Session) => {
+    mocks.getSession.mockReturnValue(session);
+    mocks.assistantLaunchers.mockReturnValue({ info: launchersInfo });
+    return mount({
+      chat: makeChat({ session }),
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: session.launcher || "claude", model: "opus", effort: "high", source: "own" },
+      canSwitch: true,
+      typed: false,
+      startServiceTier: false,
+      supervisionRequired: true,
+      quotas: {},
+      getLatestSession: () => session,
+      execution: execCatalog,
+    });
+  };
+
+  it("a supervised conversation offers claude/codex routes (the node attests them) and refuses every other runtime's route", async () => {
+    // The conversation runs on a hosted-claude launcher that does not attest the supervision policy: it is kept, the
+    // native claude launcher stays pickable, and of the synthetic routes only the claude-runtime one is offered.
+    const session = makeSession({ launcher: "hosted-claude", model: "opus" });
+    await supervised(session);
+    await flush();
+    const providers = mocks.panelProps!.providers;
+    expect(providers.find((p) => p.id === "hosted-claude")?.unavailable).toBeUndefined();
+    expect(providers.find((p) => p.id === "claude")?.unavailable).toBeUndefined(); // native claude attests the policy
+    // the passthrough `gw` route runs on the claude runtime: attests supervision, offered (not blanket-refused)
+    expect(providers.find((p) => p.id === "execution:gw:claude")?.unavailable).toBeUndefined();
+  });
+
+  it("a route of a runtime that cannot attest supervision (agy) stays off for a supervised conversation", async () => {
+    const exec: ExecutionCatalog = {
+      runtimes: [{ runtime: "claude" }, { runtime: "agy" }],
+      channels: [
+        { name: "native:claude", kind: "native", runtimes: ["claude"], models: [{ canonical: "opus", name: "Opus 5.5" }] },
+        { name: "gw", display_name: "Gateway", kind: "managed", runtimes: ["claude", "agy"], model_policy: { mode: "passthrough" }, models: [{ canonical: "sonnet", name: "Sonnet 5.5" }, { canonical: "gemini", name: "Gemini" }] },
+      ],
+      machines: [{ machine: "example-machine", online: true, known: true, runtimes: ["claude", "agy"], channels: ["native:claude", "gw"] }],
+      verdicts: [],
+    };
+    const session = makeSession({ launcher: "hosted-claude", model: "opus" });
+    mocks.getSession.mockReturnValue(session);
+    mocks.assistantLaunchers.mockReturnValue({ info: launchersInfo });
+    await mount({
+      chat: makeChat({ session }), launchersInfo, getModelList: controlledListOf,
+      setup: { provider: "hosted-claude", model: "opus", effort: "high", source: "own" },
+      canSwitch: true, typed: false, startServiceTier: false, supervisionRequired: true, quotas: {},
+      getLatestSession: () => session, execution: exec,
+    });
+    await flush();
+    const providers = mocks.panelProps!.providers;
+    expect(providers.find((p) => p.id === "execution:gw:agy")?.unavailable).toBe(t("chat-modelpanel.supervision_unavailable"));
+    expect(providers.find((p) => p.id === "execution:gw:claude")?.unavailable).toBeUndefined();
+  });
+
+  it("a supervised conversation that runs on an attested claude route keeps that route's models", async () => {
+    const session = makeSession({ launcher: "execution:gw:claude", source_kind: "runtime", model: "sonnet" });
+    await supervised(session);
+    await flush();
+    const providers = mocks.panelProps!.providers;
+    const own = providers.find((p) => p.id === "execution:gw:claude");
+    expect(own).toBeTruthy();
+    // its own route is the conversation, not a switch: no supervision refusal, its models pickable
+    expect(own!.unavailable).toBeUndefined();
+    expect(own!.models?.map((m) => m.id)).toContain("sonnet");
   });
 });
 

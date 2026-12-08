@@ -7,6 +7,7 @@ import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import { queryAGYQuota } from "../../lib/manual-quota";
 import { assistantModelHost, assistantPickKey, assistantSetup, ASSISTANT_START_SERVICE_TIER_FEATURE, canonicalLauncher, findAssistantLauncher, type AssistantChat, type AssistantSetup } from "../../lib/assistant-models";
 import { assistantPanel, assistantPickOf } from "../../lib/assistant-panel";
+import { routeSupervisionPolicy } from "../../lib/launcher-supervision";
 import { pickExecutionRoute, pickEffort, pickLauncher, pickModel, pickServiceTier, pickStartMachine } from "../../lib/assistant-chat";
 import { conversationModelBody, conversationModelPath, dropConversationPick } from "../../lib/assistant-pick";
 import { chosenManager, useChosenManager } from "../../lib/manager-choice";
@@ -357,7 +358,13 @@ function AssistantModelPanelView({
         const routeEngine = assistantEngineId(p.engine);
         return {
           ...p,
-          ...(supervisionRequired ? { unavailable: t("chat-modelpanel.supervision_unavailable") }
+          // A supervised conversation may only move to a route that attests the supervision policy. The hub runs a
+          // passthrough route on its (runtime, channel) launcher alias; the node attests supervision for such an alias
+          // only when its runtime's agent is claude or codex (`routeSupervisionPolicy`), the same rule the launcher
+          // picker uses. So a claude/codex route is allowed; any other one, and the route the conversation already runs
+          // on if it is one of those (a leader started there keeps it, as assistant-panel.ts keeps its own launcher), is
+          // refused with the reason rather than blanket-refused as before. The hub re-attests at the switch.
+          ...((supervisionRequired && !routeSupervisionPolicy(p.runtime) && p.id !== setup.provider) ? { unavailable: t("chat-modelpanel.supervision_unavailable") }
             : running && !switchingMode && routeEngine !== runs && p.id !== setup.provider
               ? { unavailable: t("chat-modelpanel.other_engine", { from: engineDisplayName(runs, chat.session?.agent_label), to: engineDisplayName(routeEngine) }) }
               : {}),

@@ -105,7 +105,11 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
     }
     // the provider it runs on stays as it is, whatever its kind: it is what the panel says the chat runs
     if (running && !o.switching && normalizedKind !== runs && l.name !== setup.provider) p.unavailable = t("chat-modelpanel.other_engine", { from: agentName(runs), to: agentName(kind) });
-    else if (o.supervision && !launcherSupervisionPolicy(l)) p.unavailable = t("chat-modelpanel.supervision_unavailable");
+    // A conversation that needs supervision (a direction leader, the supervisor) may only move to a launcher that
+    // attests the policy; the one it runs on is kept whatever the policy now says (a leader started on an older pick, or
+    // on an extension launcher), so its own models and effort stay pickable. Every other launcher without the policy
+    // stays off with the reason — switching to one would be refused by the hub.
+    else if (o.supervision && !launcherSupervisionPolicy(l) && l.name !== setup.provider) p.unavailable = t("chat-modelpanel.supervision_unavailable");
     else if (typed && typedModelOffered(kind, e.list)) p.typable = true;
     return p;
   });
