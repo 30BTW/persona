@@ -395,8 +395,9 @@ func IsPhoneWriteTool(name string) bool {
 
 // EvaluatePhoneWrite decides whether a mutating phone_* tool call may carry autonomous approval
 // under autonomous mode. OS permission sheets, secret clipboard files, physical home locks/security
-// systems, and privacy-space boundaries always stay owner-confirmed.
-func EvaluatePhoneWrite(caller TrustDecision, name string, args json.RawMessage, privacySpaceOutbound bool) GateDecision {
+// systems, and privacy-space boundaries always stay owner-confirmed. privacySpaceOutbound is asked as
+// EvaluatePreparedCard asks it.
+func EvaluatePhoneWrite(caller TrustDecision, name string, args json.RawMessage, privacySpaceOutbound func() bool) GateDecision {
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
 	}
@@ -404,7 +405,7 @@ func EvaluatePhoneWrite(caller TrustDecision, name string, args json.RawMessage,
 	if !IsPhoneWriteTool(name) {
 		return denyGate("not_phone_write_tool")
 	}
-	if privacySpaceOutbound {
+	if privacySpaceOutbound() {
 		return denyGate("privacy_space_outbound_protected")
 	}
 	if name == "phone_health_request_access" {

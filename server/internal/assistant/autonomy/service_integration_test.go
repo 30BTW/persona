@@ -36,6 +36,7 @@ type autonomyTestHub struct {
 	cards    chan proto.Interaction
 	seenCard map[string]bool
 	appCalls []assistant.AppCall
+	resolved map[string]int // machines the devices were asked for by id (Summary), by id
 }
 
 func newAutonomyTestHub(devices ...assistant.Device) *autonomyTestHub {
@@ -347,6 +348,12 @@ func (d *autonomyTestDevices) List() []devices.Summary {
 	return []devices.Summary{{ID: "server", Name: "Server", Home: "/home/dev", Online: true, Reachable: true}}
 }
 func (d *autonomyTestDevices) Summary(id string) (devices.Summary, bool) {
+	d.hub.mu.Lock()
+	if d.hub.resolved == nil {
+		d.hub.resolved = map[string]int{}
+	}
+	d.hub.resolved[id]++
+	d.hub.mu.Unlock()
 	if id != "server" {
 		return devices.Summary{}, false
 	}

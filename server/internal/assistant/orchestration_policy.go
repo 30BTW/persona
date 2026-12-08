@@ -205,7 +205,7 @@ func (s *Service) isPrivacySpaceOutbound(ctx context.Context, ix proto.Interacti
 
 func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, bool, error) {
 	caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
-	gate := autonomy.EvaluatePreparedCard(caller, ix, s.isPrivacySpaceOutbound(ctx, ix), func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r })
+	gate := autonomy.EvaluatePreparedCard(caller, ix, func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r })
 	if !gate.Allowed() {
 		return approvalops.Outcome{}, false, nil
 	}
@@ -214,11 +214,11 @@ func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix proto.Intera
 }
 
 func (s *Service) tryAutonomousHubCard(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	return autonomy.ExecuteHubCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), s.isPrivacySpaceOutbound(ctx, ix))
+	return autonomy.ExecuteHubCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return s.isPrivacySpaceOutbound(ctx, ix) })
 }
 
 func (s *Service) tryAutonomousAgentCard(ctx context.Context, ix proto.Interaction, confirmsOutbound bool) (proto.Resolution, bool) {
-	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix))
+	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix) })
 }
 
 func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session, name string, args json.RawMessage) (*autonomyPlanAudit, bool) {
@@ -226,12 +226,12 @@ func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session,
 		return nil, false
 	}
 	caller := s.autonomousCaller(ctx, machine, session)
-	privacyBlocked := s.selfPolicy(ctx, session).ConfirmOutbound || s.sessionSpacePolicyBlocked(ctx, machine, session)
-	gate := autonomy.EvaluatePhoneWrite(caller, name, args, privacyBlocked)
-	if !gate.Allowed() {
-		return nil, false
+	if gate := autonomy.EvaluatePhoneWrite(caller, name, args, func() bool {
+		return s.selfPolicy(ctx, session).ConfirmOutbound || s.sessionSpacePolicyBlocked(ctx, machine, session)
+	}); gate.Allowed() {
+		return &autonomyPlanAudit{caller: caller, gate: gate}, true
 	}
-	return &autonomyPlanAudit{caller: caller, gate: gate}, true
+	return nil, false
 }
 
 func (s *Service) recordAutonomousPhoneWrite(ctx context.Context, audit *autonomyPlanAudit, name string, isErr bool) {

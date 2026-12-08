@@ -108,9 +108,7 @@ func TestUndeliveredTryInDoubtIsNotSentAgainWhenItLanded(t *testing.T) {
 	s.undelivered.mu.Lock()
 	s.updateKeptLocked("conv1", "msg-1", func(m *keptMessage) { m.TriedAt = time.Now().Add(-time.Minute) })
 	s.undelivered.mu.Unlock()
-	f.mu.Lock()
-	f.items = []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hello", ClientMsgID: "msg-1", TS: time.Now()}}
-	f.mu.Unlock()
+	f.setItems(proto.Item{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hello", ClientMsgID: "msg-1", TS: time.Now()})
 	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
 	if got := ownerSends(f); len(got) != 0 {
 		t.Fatalf("sent again: %q", got)

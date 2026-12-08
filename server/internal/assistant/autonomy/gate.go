@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -123,7 +124,12 @@ func HasAuthLink(ix proto.Interaction) bool {
 //   - Login/OAuth/SSO authorization links
 //   - Privacy-space cross-boundary confirmations (privacySpaceOutbound)
 //   - Sensitive settings keys, orchestration_policy self-escalation to autonomous, and forbidden routine run_if commands
-func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpaceOutbound bool, routineCommandRisk func(string) string) GateDecision {
+//
+// privacySpaceOutbound is asked only once the checks before it pass: its answer takes a session lookup per machine,
+// which a caller outside autonomous mode, refused first, never pays for (#25771 asked it of every prepared card
+// before the card was registered).
+func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpaceOutbound func() bool, routineCommandRisk func(string) string) GateDecision {
+	privacySpaceOutbound = sync.OnceValue(privacySpaceOutbound) // a phone_* card asks it again in EvaluatePhoneWrite
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
 	}
@@ -139,7 +145,7 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")
 	}
-	if privacySpaceOutbound {
+	if privacySpaceOutbound() {
 		return denyGate("privacy_space_outbound_protected")
 	}
 	switch strings.ToLower(canonicalInnerTool(ix.ToolName)) {
@@ -172,8 +178,9 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 
 // EvaluateHubCard decides whether an askHub / AskCard / AskSetting permission card (such as
 // extmgr computer_run, browser_run, iphone_do, or non-secret extension/device permission cards)
-// may execute cardlessly under autonomous mode.
-func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpaceOutbound bool) GateDecision {
+// may execute cardlessly under autonomous mode. privacySpaceOutbound is asked as EvaluatePreparedCard asks it.
+func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpaceOutbound func() bool) GateDecision {
+	privacySpaceOutbound = sync.OnceValue(privacySpaceOutbound) // as in EvaluatePreparedCard
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
 	}
@@ -189,7 +196,7 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	if hasAuthLink || HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")
 	}
-	if privacySpaceOutbound {
+	if privacySpaceOutbound() {
 		return denyGate("privacy_space_outbound_protected")
 	}
 	inner := strings.ToLower(canonicalInnerTool(ix.ToolName))
@@ -355,14 +362,15 @@ func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
 //   - secret_run, secret_handoff, secret_store, command_input, personal_unlock, auth_relay, ask_user, ui_confirm
 //   - Login/OAuth/SSO auth links (hasAuthLink / HasAuthLink)
 //   - DecisionInPerson (including password-manager / keychain / secure_text_field device control)
-//   - Privacy-space cross-boundary confirmation (privacyConfirmOutbound)
+//   - Privacy-space cross-boundary confirmation (privacyConfirmOutbound, asked as EvaluatePreparedCard asks it)
 //   - Sensitive settings keys and orchestration_policy self-escalation to autonomous
 func EvaluateAgentCard(
 	caller TrustDecision,
 	ix proto.Interaction,
 	hasAuthLink bool,
-	privacyConfirmOutbound bool,
+	privacyConfirmOutbound func() bool,
 ) GateDecision {
+	privacyConfirmOutbound = sync.OnceValue(privacyConfirmOutbound) // as in EvaluatePreparedCard
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
 	}
@@ -378,7 +386,7 @@ func EvaluateAgentCard(
 	if hasAuthLink || HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")
 	}
-	if privacyConfirmOutbound {
+	if privacyConfirmOutbound() {
 		return denyGate("privacy_space_outbound_protected")
 	}
 	if ix.Kind == proto.IxPlan {

@@ -85,7 +85,7 @@ func NewCaptureHooks(
 
 // ExecuteHubCard evaluates and executes an askHub/AskSetting autonomous cardless permission,
 // recording a structured (redacted where required) audit entry when allowed.
-func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink, privacySpace bool) (proto.Resolution, bool) {
+func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpace func() bool) (proto.Resolution, bool) {
 	gate := EvaluateHubCard(caller, ix, hasAuthLink, privacySpace)
 	if !gate.Allowed() {
 		return proto.Resolution{}, false
@@ -98,7 +98,7 @@ func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller
 
 // ExecuteAgentCard evaluates and executes a nodeInteraction autonomous permission/plan card,
 // recording a structured (redacted where required) audit entry when allowed.
-func ExecuteAgentCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink, privacyConfirmOutbound bool) (proto.Resolution, bool) {
+func ExecuteAgentCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacyConfirmOutbound func() bool) (proto.Resolution, bool) {
 	gate := EvaluateAgentCard(caller, ix, hasAuthLink, privacyConfirmOutbound)
 	if !gate.Allowed() {
 		return proto.Resolution{}, false

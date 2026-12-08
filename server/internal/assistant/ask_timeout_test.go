@@ -40,9 +40,7 @@ func questionTimeout(t *testing.T, s *Service, minutes int) {
 
 // backgroundTurn: the session's turn was started by Persona (a supervision round), not by the owner.
 func backgroundTurn(f *fakeHub) {
-	f.mu.Lock()
-	f.items = []proto.Item{supervisionInput()}
-	f.mu.Unlock()
+	f.setItems(supervisionInput())
 }
 
 // listedOnMac puts sessions ids on mac's list, as its node lists them, so their turns can be read.
