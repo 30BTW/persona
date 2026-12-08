@@ -13,10 +13,20 @@ export async function openShareImage(source: ShareImageSource): Promise<void> {
 }
 
 /** Computes a single message's `without` / `with` picks via `pickQuestions` and opens the share-image dialog. */
-export async function openShareMessage(chat: ForwardChat, pick: ForwardPick): Promise<void> {
+export async function openShareMessage(
+  chat: ForwardChat,
+  pick: ForwardPick,
+  options?: { onPickInChat?: () => void },
+): Promise<void> {
   const { singleMessagePicks } = await import("../../lib/pick-export");
   const { without, with: withQuestions } = singleMessagePicks(chat, pick);
-  await openShareImage({ kind: "messages", chat, without, with: withQuestions });
+  await openShareImage({
+    kind: "messages",
+    chat,
+    without,
+    with: withQuestions,
+    ...(options?.onPickInChat ? { onPickInChat: options.onPickInChat } : {}),
+  });
 }
 
 /** Resolves optional message metadata (timestamp and preceding user question) and opens the selection share dialog. */
@@ -41,5 +51,6 @@ export async function openShareSelection(chat: ForwardChat, input: ShareSelectio
     snapshot: input.snapshot,
     question,
     initialInclude: input.initialInclude,
+    ...(input.onPickInChat ? { onPickInChat: input.onPickInChat } : {}),
   });
 }

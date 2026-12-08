@@ -15,6 +15,8 @@ export interface ShareImageMessagesSource {
   initialInclude?: boolean;
   /** Optional sync hook (used by Picking to mirror toggle changes back to MessagePick). Return false to cancel. */
   onIncludeChange?: (on: boolean) => boolean | void;
+  /** Closes the studio and enters (or returns to) multi-select Picking in the owning chat transcript. */
+  onPickInChat?: () => void;
 }
 
 /** Selection-based share source: normalized rich-DOM excerpt from a chat message or side reading panel. */
@@ -30,6 +32,8 @@ export interface ShareImageSelectionSource {
   question?: ForwardPick;
   /** Initial state for "Include questions" (defaults to false for partial excerpts). */
   initialInclude?: boolean;
+  /** Closes the studio and enters multi-select Picking in the owning chat transcript. */
+  onPickInChat?: () => void;
 }
 
 /** Discriminated union for all local share-image sources. */
@@ -43,4 +47,5 @@ export interface ShareSelectionInput {
   snapshot: SelectionSnapshot;
   question?: ForwardPick;
   initialInclude?: boolean;
+  onPickInChat?: () => void;
 }

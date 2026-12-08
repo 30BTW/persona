@@ -142,6 +142,7 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
       with: going(from, pick, true),
       initialInclude: pick.include(),
       onIncludeChange: (on) => pick.setInclude(on),
+      onPickInChat: () => {},
     }).catch((e: unknown) => toast(errorText(e), "error"));
   };
   const actions: { key: string; label: string; icon: IconName; run: () => void; busy?: boolean; primary?: boolean }[] = [

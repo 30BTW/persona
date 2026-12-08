@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForwardChat } from "../../lib/forward";
 import type { ShareImageSource } from "../../lib/share-image";
 import type { Item } from "../../lib/types";
-import { openShareImage, openShareSelection } from "./share-image";
+import { openShareImage, openShareMessage, openShareSelection } from "./share-image";
 
 const mountShareImageMock = vi.hoisted(() => vi.fn());
 
@@ -89,5 +89,17 @@ describe("share-image selection entry (#26108)", () => {
       snapshot: sampleSnapshot,
     });
     expect(mountShareImageMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("forwards onPickInChat through openShareMessage and openShareSelection", async () => {
+    const pickA = vi.fn();
+    const pickB = vi.fn();
+    await openShareMessage(chat, { itemId: "a#2", text: "Jitter prevents synchronized retry storms.", isUser: false }, { onPickInChat: pickA });
+    const msgSource = mountShareImageMock.mock.calls[0]![0] as ShareImageSource;
+    expect(msgSource.onPickInChat).toBe(pickA);
+
+    await openShareSelection(chat, { role: "assistant", itemId: "a#2", snapshot: sampleSnapshot, onPickInChat: pickB });
+    const selSource = mountShareImageMock.mock.calls[1]![0] as ShareImageSource;
+    expect(selSource.onPickInChat).toBe(pickB);
   });
 });
