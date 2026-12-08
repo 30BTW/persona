@@ -43,7 +43,9 @@ import (
 // takes the sender's name, its mode and the body from that envelope into the transcript line's origin, and a message
 // without one is written with neither (transcript/peer.go peerMessage then has nothing to show). So the node wraps it
 // too, named "Persona" (peerSender), with no from (it has no inbox of its own) and with from-mode only as peerAttest says:
-// the class of whoever's words it carries, never one chosen to suit the receiver.
+// the class of whoever's words it carries, never one chosen to suit the receiver. Inside, a head says whose words they
+// are (peerVoice): the owner's own under prompts/agents/peer_message, anyone else's under prompts/agents/peer_relay,
+// which says the user did not write them (#25790).
 //
 // What the session does with it is its own business, and the sender is not told: it may take it (queued: run as a
 // turn when the session rests, absorbed at the next tool boundary while it works), hold it for the person at the
@@ -93,11 +95,42 @@ const (
 // claudePeer is where a running claude's inbox is and how to reach it, from its sessions/<pid>.json.
 type claudePeer struct {
 	pid      int
-	socket   string // messagingSocketPath
-	protocol int    // peerProtocol
-	keyDir   string // the sessions directory its key file is in
-	source   bool   // source-attested Agent text is never described as the owner's words
-	fromMode string // the class the node states in the envelope's from-mode (peerAttest); "" states none
+	socket   string    // messagingSocketPath
+	protocol int       // peerProtocol
+	keyDir   string    // the sessions directory its key file is in
+	voice    peerVoice // whose words the message carries, which the head says (peerVoiceOf)
+	fromMode string    // the class the node states in the envelope's from-mode (peerAttest); "" states none
+}
+
+// peerVoice is whose words a message to the inbox carries. Only owner is the user's own: a verified owner message
+// (owner_input), the owner's card answer or Stop (ownerDeliveryOf), under the head of prompts/agents/peer_message.
+// Everything else (an Agent's agent_send, source-attested or not, a manager's own message, an answer or Stop the owner
+// did not give) goes under the relay head of prompts/agents/peer_relay, naming from when the manager named the sender
+// (relay_from, withRelayFrom): an Agent's or Persona's words never read as the user's (#25790).
+type peerVoice struct {
+	owner bool
+	from  string
+}
+
+// peerVoiceOf is the voice of the message ctx sends (peerVoice).
+func peerVoiceOf(ctx context.Context) peerVoice {
+	if ownerDeliveryOf(ctx) != nil {
+		return peerVoice{owner: true}
+	}
+	from, _ := ctx.Value(relayFromKey{}).(string)
+	return peerVoice{from: from}
+}
+
+type relayFromKey struct{}
+
+// withRelayFrom keeps, for a send through the inbox, who the manager says wrote the text (session.send's relay_from:
+// the Agent that called agent_send). It only names the sender in the relay head (peerVoice), never the owner's head,
+// and decides nothing else; the hub drops it from the apps' and extensions' sends.
+func withRelayFrom(ctx context.Context, from string) context.Context {
+	if strings.TrimSpace(from) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, relayFromKey{}, from)
 }
 
 // peerOf is c's inbox, ok false when its file names none.
@@ -173,7 +206,7 @@ func peerSendAt(ctx context.Context, p claudePeer, sessionID, text, priority str
 		}
 		token = "" // auth is optional on this platform: an inbox whose key file is missing takes the line without it
 	}
-	msg, err := peerMessageFor(sessionID, text, priority, p.fromMode, agentPromptLanguage(ctx), p.source)
+	msg, err := peerMessageFor(sessionID, text, priority, p.fromMode, agentPromptLanguage(ctx), p.voice)
 	if err != nil {
 		return &errPeer{code: peerUnsupported, msg: peerNoInboxMsg, cause: err}
 	}
@@ -205,7 +238,7 @@ func peerSendAt(ctx context.Context, p claudePeer, sessionID, text, priority str
 	return nil
 }
 
-// peerMessage is the message line for text: the user's words with what the model is told of them
+// peerMessage is the message line for text, the owner's own words, with what the model is told of them
 // (prompts/agents/peer_message: the user's own, from the phone, to be answered here), in Claude Code's envelope signed
 // peerSender, for sessionID; msgV 1, a fresh msg_id, priority next (queued behind a running turn, or run when the
 // session rests), stating no from-mode.
@@ -215,26 +248,17 @@ func peerMessage(sessionID, text string) ([]byte, error) {
 
 // peerMessageAt is peerMessage at priority, stating fromMode in the envelope ("" for none).
 func peerMessageAt(sessionID, text, priority, fromMode string) ([]byte, error) {
-	return peerMessageFor(sessionID, text, priority, fromMode, "", false)
+	return peerMessageFor(sessionID, text, priority, fromMode, "", peerVoice{owner: true})
 }
 
-// peerMessageIn is peerMessageAt with the owner preface rendered in language ("" for the default).
-func peerMessageIn(sessionID, text, priority, fromMode, language string) ([]byte, error) {
-	return peerMessageFor(sessionID, text, priority, fromMode, language, false)
-}
-
-// peerMessageForSource is peerMessageAt for source-attested Agent text when source is set: the body goes as it is,
-// without the owner-only phone-message preface.
-func peerMessageForSource(sessionID, text, priority, fromMode string, source bool) ([]byte, error) {
-	return peerMessageFor(sessionID, text, priority, fromMode, "", source)
-}
-
-func peerMessageFor(sessionID, text, priority, fromMode, language string, source bool) ([]byte, error) {
+// peerMessageFor is the message line for text in voice: the owner's own under prompts/agents/peer_message, anyone
+// else's under prompts/agents/peer_relay (peerVoice), the head in language ("" for the default).
+func peerMessageFor(sessionID, text, priority, fromMode, language string, voice peerVoice) ([]byte, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New("empty message")
 	}
-	body := text
-	if !source {
+	body := prompts.RenderPeerRelay(prompts.PeerRelay{Language: language, Sender: voice.from, Text: text})
+	if voice.owner {
 		body = prompts.RenderPeerMessage(prompts.PeerMessage{Language: language, Text: text})
 	}
 	return marshalNoEscape(map[string]any{

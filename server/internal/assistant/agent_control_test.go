@@ -538,10 +538,14 @@ func TestAgentSendSaysQueued(t *testing.T) {
 	s, f := newQuietService(t)
 	f.setSessions("box", proto.Session{SessionID: "s1abcdef", MachineID: "box", Cwd: "/code/app", Agent: "pi",
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) { return map[string]any{"ok": true, "queued": true}, nil })
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Title: "Lead"}) // the caller relay_from names (#25790)
+	var sent map[string]any
+	f.answerNode(DeviceSessionSend, func(_ string, p json.RawMessage) (any, error) {
+		return map[string]any{"ok": true, "queued": true}, json.Unmarshal(p, &sent)
+	})
 	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"machine": "box", "session_id": "s1abcdef", "text": "看一下 CI"})
-	if err != nil || !strings.HasPrefix(res, "Queued for") {
-		t.Fatalf("queued: %s %v", res, err)
+	if err != nil || !strings.HasPrefix(res, "Queued for") || sent["relay_from"] != "Lead" {
+		t.Fatalf("queued: %s %v %v", res, err, sent)
 	}
 }
 

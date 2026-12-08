@@ -1,6 +1,7 @@
 {
   "interrupted": "Interrupted",
   "stopped_from_phone": "Stopped from the phone",
+  "stopped_by_persona": "Stopped by Persona",
   "loop_fired": "/loop is due, starting a new round",
   "loop_fired_prompt": "/loop is due, starting a new round: {prompt}",
   "schedule_fired": "A scheduled run started",

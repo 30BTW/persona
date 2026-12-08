@@ -321,6 +321,7 @@ var reservedSendFields = []string{
 	"todo_creation_id",
 	"share_mode",
 	"share_delegation",
+	"relay_from", // who wrote a relayed message, which only a manager names (node/claudepeer.go peerVoice, #25790)
 }
 
 // stripReservedSendFields removes internal hub/manager/share metadata fields case-insensitively so

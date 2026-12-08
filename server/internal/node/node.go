@@ -2871,9 +2871,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		ctx = context.WithValue(ctx, sendTraceKey{}, opts.ClientMsgID)
 		ctx = withSupervisionDelivery(ctx, p.MessageSource)
-		ctx, waits := withComputerWait(ctx)    // claudebg.go: an outside Claude took it behind a dialog
-		ctx, queued := withSendQueued(ctx)     // codex_desktop_queue.go: it waits behind the turn under way
-		ctx, compacted := withCompactNote(ctx) // compact_before_send.go: compacted first, or held for it (#11137)
+		ctx = withRelayFrom(ctx, opts.RelayFrom) // claudepeer.go: who wrote it, for the relay head of an outside Claude's inbox
+		ctx, waits := withComputerWait(ctx)      // claudebg.go: an outside Claude took it behind a dialog
+		ctx, queued := withSendQueued(ctx)       // codex_desktop_queue.go: it waits behind the turn under way
+		ctx, compacted := withCompactNote(ctx)   // compact_before_send.go: compacted first, or held for it (#11137)
 		var owner *ownerDelivery
 		if opts.OwnerInput && ownerInputExact(params) {
 			ctx, owner = withOwnerDelivery(ctx) // ccplugin.go: which way the owner's message went in

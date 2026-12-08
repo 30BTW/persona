@@ -3,6 +3,7 @@ package prompts
 import (
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // PeerMessage is a message the user sends from the phone to a Claude session running outside Persona's terminals,
@@ -49,4 +50,86 @@ func PeerMessageBody(s string) (body string, ok bool) {
 		}
 	}
 	return s, false
+}
+
+// PeerRelay is text someone other than the user wrote (an Agent's agent_send, a manager's own message, an answer or
+// Stop the owner did not give) on its way to a Claude session outside Persona's terminals through that session's
+// peer inbox (node/claudepeer.go). Claude Code shows it to the model as one from "another Claude session", so it says
+// the user did not write it and, when known, who did (agents/peer_relay, #25790): never the owner's head of
+// PeerMessage.
+type PeerRelay struct {
+	Language string // Owner language; empty is the default (zh-Hans), as PeerMessage.
+	Sender   string // the conversation that wrote it, as the manager named it (CleanRelaySender); "" when unknown
+	Text     string // what it wrote
+}
+
+// RenderPeerRelay is m's text under the relay head, its sender cleaned (CleanRelaySender).
+func RenderPeerRelay(m PeerRelay) string {
+	m.Sender = CleanRelaySender(m.Sender)
+	return render("agents/peer_relay", m)
+}
+
+// PeerRelayStop is what a Stop the owner did not press (a manager's session.interrupt) sends a Claude session outside
+// Persona's terminals under the relay head (node/claudebg.go interruptOutside): PeerStop's request, without saying the
+// user pressed it (agents/peer_relay_stop).
+func PeerRelayStop() string { return render("agents/peer_relay_stop", nil) }
+
+// relaySenderMax bounds the sender's name in the relay head: a label, not a message.
+const relaySenderMax = 80
+
+// CleanRelaySender is name as the relay head may carry it: one line of printable text without the quote marks the
+// head puts around it, at most relaySenderMax runes; "" for nothing left. A name is display text only and grants
+// nothing, and a cleaned one can always be read back out of the head (PeerRelayBody).
+func CleanRelaySender(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '「' || r == '」' || r == '“' || r == '”' || r == '"':
+		case unicode.IsSpace(r) || !unicode.IsPrint(r):
+			b.WriteRune(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	words := []rune(strings.Join(strings.Fields(b.String()), " "))
+	if len(words) > relaySenderMax {
+		words = append(words[:relaySenderMax-1], '…')
+	}
+	return string(words)
+}
+
+// peerRelayHead is one way agents/peer_relay starts: before the sender's name and after it (after is "" for the head
+// without one).
+type peerRelayHead struct{ before, after string }
+
+// peerRelayHeads are agents/peer_relay's heads in every language, with a sender and without, rendered on first use
+// (peerMessageHeads says why not at start).
+var peerRelayHeads = sync.OnceValue(func() []peerRelayHead {
+	var heads []peerRelayHead
+	for _, language := range []string{"", "English", "日本語"} {
+		head, _, _ := strings.Cut(render("agents/peer_relay", PeerRelay{Language: language, Sender: "\x01", Text: "\x00"}), "\x00")
+		before, after, _ := strings.Cut(head, "\x01")
+		bare, _, _ := strings.Cut(render("agents/peer_relay", PeerRelay{Language: language, Text: "\x00"}), "\x00")
+		heads = append(heads, peerRelayHead{before: before, after: after}, peerRelayHead{before: bare})
+	}
+	return heads
+})
+
+// PeerRelayBody is the sender and the text of a rendered relay (PeerRelay): sender "" when the head names none; ok
+// false when s does not start with the relay head.
+func PeerRelayBody(s string) (sender, body string, ok bool) {
+	for _, head := range peerRelayHeads() {
+		rest, found := strings.CutPrefix(s, head.before)
+		if !found {
+			continue
+		}
+		if head.after == "" {
+			return "", rest, true
+		}
+		name, body, found := strings.Cut(rest, head.after)
+		if found && name != "" && !strings.ContainsAny(name, "\n\r") {
+			return name, body, true
+		}
+	}
+	return "", s, false
 }

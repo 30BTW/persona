@@ -14,7 +14,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func TestSourcePermissionUsesLiveProcessAndCurrentMode(t *testing.T) {
@@ -149,8 +151,12 @@ func TestSourcePermissionDeliveryIsSeparateFromOwnerAndRawParameters(t *testing.
 
 	}
 	content, _ := inbox.users()[1]["message"].(map[string]any)["content"].(string)
-	if strings.Contains(content, "用户本人") || !strings.Contains(content, "synthetic report") {
+	_, body, _ := transcript.CrossSession(content)
+	if _, owner := prompts.PeerMessageBody(body); owner || !strings.Contains(content, "synthetic report") {
 		t.Fatalf("source text impersonates owner: %s", content)
+	}
+	if _, words, relayed := prompts.PeerRelayBody(body); !relayed || words != "synthetic report" {
+		t.Fatalf("source text not under the relay head (#25790): %s", content)
 	}
 	proof.Class = peerModePrompting
 	_, err := request(t, n, nodeproto.SourceSend, map[string]any{"session_id": sidA, "text": "different source class", "source_permission": proof})

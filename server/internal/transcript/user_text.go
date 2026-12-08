@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,7 +27,10 @@ func (m *Meta) applyQueue(op, content string) {
 	notice := strings.HasPrefix(content, queuedNoticePrefix)
 	if from, body, ok := CrossSession(content); ok {
 		if from == PersonaPeer {
-			body = personaWords(body) // the user's own words from the phone, as the chat shows them (peerItem)
+			if sender, _, relayed := prompts.PeerRelayBody(body); relayed && sender != "" {
+				from = sender // someone else's words Persona relayed, under their name (peerItem, #25790)
+			}
+			body = personaWords(body) // the words without Persona's head, as the chat shows them (peerItem)
 		}
 		content = "【来自 " + from + "】" + body
 	}

@@ -1,6 +1,7 @@
 {
   "interrupted": "已中断",
   "stopped_from_phone": "在手机上点了停止",
+  "stopped_by_persona": "Persona 让它停下了",
   "loop_fired": "/loop 到点，开始新一轮",
   "loop_fired_prompt": "/loop 到点，开始新一轮：{prompt}",
   "schedule_fired": "定时任务到点",

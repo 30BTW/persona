@@ -286,6 +286,16 @@ func TestStoppedFromPhoneLocalized(t *testing.T) {
 	}
 }
 
+// A Stop the owner did not press (transcript.StoppedByPersona, #25790) reads in the app's language as stopped by Persona.
+func TestStoppedByPersonaLocalized(t *testing.T) {
+	stop := proto.Item{Role: "user", Kind: proto.KindText, From: transcript.PersonaPeer, Text: transcript.StoppedByPersona}
+	for l, want := range map[i18n.Lang]string{i18n.En: "Stopped by Persona", i18n.Ja: "Persona が停止しました", i18n.ZhHans: transcript.StoppedByPersona} {
+		if got := localizedItems(l, []proto.Item{stop}); got[0].Text != want || got[0].From != transcript.PersonaPeer {
+			t.Errorf("%s: %+v", l, got)
+		}
+	}
+}
+
 // Paseo's input to an agent (transcript/paseo.go): a child waiting for a permission and a schedule's run are notices
 // the node writes in Chinese, an untitled agent's message is from the node's stand-in; each in the reader's language.
 func TestLocalizedPaseoLines(t *testing.T) {

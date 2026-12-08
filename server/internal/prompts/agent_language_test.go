@@ -81,6 +81,30 @@ func TestAgentLanguagePeerBodyAndConcurrency(t *testing.T) {
 	}
 }
 
+// The relay head (#25790) reads back in every language with its sender, cleaned to one line without the head's quote
+// marks and capped, or without one; it is never the owner's head, and the owner's head is never a relay.
+func TestAgentLanguagePeerRelayBody(t *testing.T) {
+	const source = "Source 原文\n`file.id`"
+	long := strings.Repeat("长", relaySenderMax+5)
+	for _, language := range []string{"", "English", "日本語"} {
+		for from, want := range map[string]string{"Lead": "Lead", "  Space › slot「指挥席」\n2\t”x“ ": "Space › slot指挥席 2 x", "": "", " \n ": "", long: strings.Repeat("长", relaySenderMax-1) + "…"} {
+			text := RenderPeerRelay(PeerRelay{Language: language, Sender: from, Text: source})
+			if sender, body, ok := PeerRelayBody(text); !ok || sender != want || body != source {
+				t.Errorf("%q %q: %q %q %v", language, from, sender, body, ok)
+			}
+			if _, owner := PeerMessageBody(text); owner {
+				t.Errorf("%q: relay read as the owner's words", language)
+			}
+		}
+		if _, _, ok := PeerRelayBody(RenderPeerMessage(PeerMessage{Language: language, Text: source})); ok {
+			t.Errorf("%q: the owner's head read as a relay", language)
+		}
+	}
+	if strings.TrimSpace(PeerRelayStop()) == "" || strings.Contains(PeerRelayStop(), strings.TrimSpace(PeerStop())) {
+		t.Fatal("relay stop template")
+	}
+}
+
 func TestAgentLanguageTaskFileInstructions(t *testing.T) {
 	for language, want := range map[string]struct{ marker, scratch string }{
 		"":        {"file: <这台电脑上的绝对路径>", "临时文件和草稿请放在仓库工作区外"},

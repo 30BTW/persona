@@ -20,9 +20,7 @@ func busyStart(t *testing.T) (*Service, *fakeHub, *TaskPlan, Todo) {
 	t.Helper()
 	s, f, d := admissionHub(t)
 	busyHealthy(d)
-	f.mu.Lock()
-	f.failStart = &rpc.Error{Code: proto.CodeAgyPoolFull, Message: "pool full", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}
-	f.mu.Unlock()
+	f.setFailStart(&rpc.Error{Code: proto.CodeAgyPoolFull, Message: "pool full", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)})
 	p, todo := queuedStart(t, s, "busy")
 	return s, f, p, todo
 }
@@ -71,9 +69,7 @@ func TestRuntimeBusyRefusalQueuesUntilRoom(t *testing.T) {
 	}
 	quiet("past the admission bounds")
 
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	f.setFailStart(nil)
 	dueQueue(t, s, p, queuedAt, 0)
 	s.sweepAdmissionQueue(context.Background())
 	queueSettle(t, s)

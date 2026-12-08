@@ -484,7 +484,7 @@ func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images 
 		return false, nil
 	}
 	p.fromMode = n.peerAttest(ctx, c, id)
-	_, p.source = ctx.Value(sourceDeliveryKey{}).(string)
+	p.voice = peerVoiceOf(ctx) // only the owner's own words read as the user's (#25790)
 	err = peerSendAt(ctx, p, id, text, priority)
 	var pe *errPeer
 	if asPeer(err, &pe) {
@@ -803,7 +803,12 @@ func (n *Node) interruptOutside(ctx context.Context, id string) (handled bool, e
 	if st, err := os.Stat(n.transcriptPath(id)); err == nil {
 		offset = st.Size()
 	}
+	// The owner's Stop says the user pressed it; any other (a manager's session.interrupt) says Persona asked (#25790).
+	p.voice = peerVoiceOf(ctx)
 	stop := prompts.PeerStop()
+	if !p.voice.owner {
+		stop = prompts.PeerRelayStop()
+	}
 	p.fromMode = n.peerAttest(ctx, c, id)
 	err = peerSendAt(ctx, p, id, stop, peerNow)
 	var pe *errPeer

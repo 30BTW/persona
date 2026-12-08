@@ -1,6 +1,7 @@
 {
   "interrupted": "中断しました",
   "stopped_from_phone": "スマホから停止しました",
+  "stopped_by_persona": "Persona が停止しました",
   "loop_fired": "/loopの時間になり、新しいラウンドを開始しました",
   "loop_fired_prompt": "/loopの時間になり、新しいラウンドを開始しました：{prompt}",
   "schedule_fired": "スケジュール実行が始まりました",

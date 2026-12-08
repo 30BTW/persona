@@ -134,13 +134,11 @@ func (s *Service) dedicatedTaskWorkspaceTodoWithKey(ctx context.Context, machine
 	return best, bestFound
 }
 
-// sessionInOwnedTaskWorkspace reports whether an unlinked runtime session c is
-// running inside a dedicated task workspace allocated for a Persona to-do owned
-// or supervised by self (or controlled by the main conversation), including
-// after the to-do has closed so leftover orphan sessions in that worktree can
-// still be stopped or cleaned up. Shared/existing directories never qualify so
-// external user sessions outside Persona-allocated task checkouts stay strictly
-// read-only.
+// sessionInOwnedTaskWorkspace reports whether an unlinked runtime session c is running inside a dedicated task
+// workspace allocated for a Persona to-do owned or supervised by self (or controlled by the main conversation),
+// including after the to-do has closed so leftover orphan sessions in that worktree can still be stopped or cleaned up.
+// Shared/existing directories never qualify so external user sessions outside Persona-allocated task checkouts stay
+// strictly read-only.
 func (s *Service) sessionInOwnedTaskWorkspace(ctx context.Context, self, machineID string, c proto.Session) bool {
 	if self == "" || c.Assistant || strings.TrimSpace(c.Cwd) == "" {
 		return false
@@ -152,11 +150,9 @@ func (s *Service) sessionInOwnedTaskWorkspace(ctx context.Context, self, machine
 	return t.Origin == self || supervisorOf(t) == self || s.backgroundSupervises(ctx, self, t) || s.isMain(ctx, self)
 }
 
-// isSupersededWorkspaceOrphan reports whether c is an unlinked non-assistant
-// session running inside a Persona-allocated dedicated task workspace whose
-// owning to-do is already closed (not a failed start) or already has another
-// active linked agent. Such orphan sessions must not raise user-facing triage
-// cards.
+// isSupersededWorkspaceOrphan reports whether c is an unlinked non-assistant session running inside a Persona-allocated
+// dedicated task workspace whose owning to-do is already closed (not a failed start) or already has another active
+// linked agent. Such orphan sessions must not raise user-facing triage cards.
 func (s *Service) isSupersededWorkspaceOrphan(ctx context.Context, machineID string, c proto.Session) bool {
 	return s.isSupersededWorkspaceOrphanWithKey(ctx, machineID, c, nil)
 }
