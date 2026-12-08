@@ -338,7 +338,15 @@ func TestDistBudget(t *testing.T) {
 	// `pendingSends` promotion) across single/batch `invoke_subagent` receipts, `manage_subagents(list/kill/kill_all)`
 	// (including headered, spilled `output.txt` overflow preview, and truncated list outputs), and server restart
 	// notices (`antigravity/lib/{background,runtime}.js`) adds 1,068 B (463,496 B -> 464,564 B, measured with Go 1.27.1).
-	const budget = 464_564
+	// Keeping parked supervision intact across idle /compact and tracking delivery PRs through plain Worker replies
+	// (#26376, merge b0a04c81d7, closes #26344) extends the Antigravity session-row/report path in
+	// `antigravity/lib/runtime.js` with the standalone-compaction maintenance state and verified delivery-link
+	// fields (+6/-2 net lines; its compact.test.js change is a test file and is not packed). Measured in clean
+	// detached worktrees with Go 1.27.1: the #26376 parent 5653597612 is exactly 464,564 B (PASS), the #26376
+	// merge b0a04c81d7 is 464,643 B (over 464,564), and current main ecdaa48ac4 reproduces 464,643 B; the budget
+	// test file itself is unchanged in the interval and no other integrations/ packed file changed. Raise by the
+	// measured 79 B rather than weakening the gate (issue #26412).
+	const budget = 464_643
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
