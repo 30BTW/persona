@@ -907,7 +907,7 @@ func (s *Service) confirmTodoCard(ctx context.Context, machine, self, tool, summ
 	if conv, ok := s.session(ctx, machine, self); ok {
 		ix.Cwd = conv.Cwd
 	}
-	if autonomy.ExecuteTodoManage(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, machine, self), ix, todoID, func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, s.todoManageGuard(ctx)) {
+	if autonomy.ExecuteTodoManage(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, machine, self), ix, todoID, func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, s.todoManageGuard(ctx, machine)) {
 		return "", nil // autonomous: a trusted caller, no privacy boundary and no live work, audited first (todo_gate.go)
 	}
 	r, err := s.ask(ctx, ix)
@@ -994,13 +994,12 @@ func todoCompleteCrossSession(t Todo, self string) bool {
 	return tododir.CompleteCrossSession(supervisorOf(t), t.Origin, self)
 }
 
-// todoManageGuard is autonomy.TodoGuard over the to-dos now: a to-do whose space keeps changes behind the owner is
-// private, one with a live Agent or an active external run is active, and one that is gone is both.
-func (s *Service) todoManageGuard(ctx context.Context) autonomy.TodoGuard {
+// todoManageGuard is autonomy.TodoGuard over the to-dos now: a to-do todoPolicyBlocked keeps behind the owner is private,
+// one with a live Agent or an active external run is active, and one that is gone is both.
+func (s *Service) todoManageGuard(ctx context.Context, hintMachine string) autonomy.TodoGuard {
 	return func(id string) (bool, bool) {
 		t, ok := s.todoNow(id)
-		pol := s.todoPolicy(ctx, t)
-		return !ok || pol.ConfirmOutbound || pol.Redact, !ok || externalRunActive(t.ExternalRun) || s.todoHasActiveAgents(ctx, t)
+		return !ok || s.todoPolicyBlocked(ctx, hintMachine, t), !ok || externalRunActive(t.ExternalRun) || s.todoHasActiveAgents(ctx, t)
 	}
 }
 

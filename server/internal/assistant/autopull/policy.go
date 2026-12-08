@@ -43,7 +43,8 @@ var ExternalOrRiskPhrase = lazyre.New(`(?i)(?:` +
 // billing, a subscription), the owner's approval, the owner in person (a physical login, a second factor, a
 // password, an unlock), or a party that has not answered yet (awaiting / waiting on external, reply, approval).
 var AutonomousRiskPhrase = lazyre.New(`(?i)(?:` +
-	`\b(?:purchas(?:e|es|ed|ing)|pay(?:s|ing|ment|ments)?|billing|charge[sd]?|subscriptions?|` +
+	`\b(?:purchas(?:e|es|ed|ing)|pay(?:s|ing|ment|ments)?|paid|billing|charge[sd]?|subscriptions?|` +
+	`buy(?:s|ing)?|bought|renew(?:s|ed|ing|als?)?|top(?:s|ped|ping)?[- ]?ups?|` +
 	`manual\s+approval|(?:owner|user|human)\s+approval|needs?\s+(?:owner|user|manual|human)\s+approval|` +
 	`p0\s*(?:approval|gate|sign[- ]?off)|requires?\s+p0|` +
 	`physical\s+login|2fa|two[- ]factor|passwords?|unlock(?:s|ed|ing)?|` +

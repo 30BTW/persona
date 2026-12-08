@@ -78,3 +78,30 @@ func TestMatchesRiskPhraseAnyText(t *testing.T) {
 		t.Fatal("a later text was not checked")
 	}
 }
+
+// The English money verbs the AutonomousRiskPhrase comment promises (buying, paying, renewing, topping up), in every
+// form, while words that only share letters with them stay routine; guided and model_led keep ExternalOrRiskPhrase.
+func TestAutonomousRiskPhraseEnglishMoneyVerbs(t *testing.T) {
+	money := []string{"buy a domain", "buys credits", "buying a plan", "bought the license", "paid the invoice",
+		"renew the cert", "renews yearly", "renewed the domain", "renewing the plan", "renewal due", "renewals",
+		"top up the API balance", "top-up the account", "top-ups", "topup credits", "tops up the card",
+		"topped up the wallet", "topping up credits", "Buy more seats", "TOP UP"}
+	for _, text := range money {
+		if !MatchesRiskPhrase(settings.OrchestrationAutonomous, text) {
+			t.Errorf("autonomous let money %q through", text)
+		}
+	}
+	for _, text := range []string{"topic branch cleanup", "fix the payload parser", "deploy release v2", "topology map",
+		"buyer persona doc", "renewable config", "stop update loop", "laptop upgrade notes", "top updates list"} {
+		if MatchesRiskPhrase(settings.OrchestrationAutonomous, text) {
+			t.Errorf("autonomous stopped routine %q", text)
+		}
+	}
+	for _, policy := range []string{settings.OrchestrationGuided, settings.OrchestrationModelLed} {
+		for _, text := range append(append([]string{}, money...), "topic branch cleanup", "fix the payload parser") {
+			if MatchesRiskPhrase(policy, text) != ExternalOrRiskPhrase.MatchString(text) {
+				t.Errorf("%q no longer follows ExternalOrRiskPhrase on %q", policy, text)
+			}
+		}
+	}
+}
