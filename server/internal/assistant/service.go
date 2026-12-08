@@ -38,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/repomirrors"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
@@ -457,7 +458,6 @@ type Service struct {
 	reviewDismissals  taskReviewDismissalBook // task_review_dismissals.go
 	supervisorSettles supervisorSettleBook    // decision_supervisor_reply.go: exact choices waiting for their send (#13041)
 	repoRootsMu       sync.Mutex              // pr_number_ref.go: one write of the repository roots at a time
-	repoMirrors       repoMirrorSyncState     // repo_mirrors.go: opt-in low-frequency periodic mirror sync
 	// ownerVerifiesAll: every deployed task asks the owner to verify, not only the big ones (ownerVerifies; tests).
 	ownerVerifiesAll    bool
 	visualEvidenceRoot  string        // optional contained artifact root for local visual evidence reads (visual_evidence.go)
@@ -578,6 +578,9 @@ type Service struct {
 	navMu            sync.Mutex
 	idleArchiveAudit idleArchiveAuditBook   // agent_archive_idle.go: audited guarded idle archive-and-close records
 	commandGate      *commandgate.Component // assistant/commandgate: the file-only assistant.command_gate policy
+	// repomirrorsComponent is the repomirrors component (repomirrors_wire.go: repomirrors() reads it, and makes it for a
+	// Service a test builds as a literal).
+	repomirrorsComponent atomic.Pointer[repomirrors.Component]
 }
 
 var _ Handler = (*Service)(nil)
@@ -700,7 +703,7 @@ func New(o Options) *Service {
 	registerAiSearch(reg, s)
 	s.resourceRoutes()
 	s.repositoryRoutes()
-	s.repoMirrorRoutes()
+	reg.Register(s.repoMirrors())
 	s.taskRoutes()
 	s.viewsComp().ViewActionRoutes()
 	s.todayRoutes()

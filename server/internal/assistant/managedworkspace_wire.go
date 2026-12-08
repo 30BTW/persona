@@ -42,8 +42,8 @@ func (s *Service) workspaceRetentionWriter(value taskworkspace.Retention, digest
 	}
 }
 
-func (h managedWorkspaceHost) PrepareEnabledMirrors(ctx context.Context, r *taskworkspace.Record) []string {
-	return h.s.prepareEnabledMirrorsForWorkspace(ctx, r)
+func (h managedWorkspaceHost) PrepareWithMirrors(ctx context.Context, req taskworkspace.Request, inlineMirrorSupported bool, prepare func(context.Context, taskworkspace.Request) (taskworkspace.Record, error)) (taskworkspace.Record, error) {
+	return h.s.repoMirrors().PrepareWorkspace(ctx, req, inlineMirrorSupported, prepare)
 }
 
 func (h managedWorkspaceHost) NamingSettings(ctx context.Context) (workspacenaming.Rules, string, bool) {

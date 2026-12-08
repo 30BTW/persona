@@ -16,6 +16,7 @@ import (
 
 const Capability = nodeproto.TaskWorkspace
 const MethodPrefix = "task.workspace."
+const MirrorSyncRequired = "mirror_sync_required"
 
 // The preparation budgets are the node contract's (nodeproto), which the hub links too.
 const (
@@ -175,6 +176,9 @@ type Record struct {
 	ReclaimError        *Problem             `json:"reclaim_error,omitempty"`
 	DeliveryMerges      []MergeProof         `json:"delivery_merges,omitempty"` // Manager only
 	MergeProbes         []string             `json:"merge_probes,omitempty"`    // Manager only
+	// MirrorSyncResults are observations for this prepare RPC. They do not
+	// become part of the Node receipt or the Manager's workspace ledger.
+	MirrorSyncResults []repository.MirrorInfo `json:"mirror_sync_results,omitempty"`
 }
 type Request struct {
 	// CheckIdle requests a fresh ownership check on inspect. Older nodes omit IdleChecked.
@@ -191,9 +195,31 @@ type Request struct {
 	TaskDispatch bool `json:"task_dispatch,omitempty"`
 	// MirrorRepos names repo IDs in Plan that have an opt-in managed bare mirror enabled on this Node.
 	// Transient per-call hint only; excluded from InputKey and backward-compatible with older Nodes.
-	MirrorRepos      []string        `json:"mirror_repos,omitempty"`
-	MirrorTTLSeconds int             `json:"mirror_ttl_seconds,omitempty"`
-	Reclaim          *ReclaimRequest `json:"reclaim,omitempty"`
+	MirrorRepos      []string `json:"mirror_repos,omitempty"`
+	MirrorTTLSeconds int      `json:"mirror_ttl_seconds,omitempty"`
+	// InlineMirrorRefresh reserves time to refresh MirrorRepos before fetching
+	// workspace sources. Send it only to Nodes advertising MirrorCacheOnly.
+	InlineMirrorRefresh bool `json:"inline_mirror_refresh,omitempty"`
+	// Cache-only repositories must resolve and seed from their local mirror,
+	// without a fetch or direct fallback to the upstream repository.
+	MirrorCacheOnlyRepos []string        `json:"mirror_cache_only_repos,omitempty"`
+	Reclaim              *ReclaimRequest `json:"reclaim,omitempty"`
+}
+
+// PrepareTimeout preserves the workspace budget for pre-ensured mirror hints.
+// A negotiated inline refresh reserves extra time for each eligible remote.
+func (r Request) PrepareTimeout() time.Duration {
+	remote := 0
+	for _, source := range r.Plan.Source.Repositories.Repositories {
+		if source.Local == nil {
+			remote++
+		}
+	}
+	timeout := PrepareTimeout(remote)
+	if r.InlineMirrorRefresh {
+		timeout += time.Duration(min(remote, len(r.MirrorRepos))) * repository.MirrorEnsureTimeout
+	}
+	return timeout
 }
 
 func (r Record) Request() Request {

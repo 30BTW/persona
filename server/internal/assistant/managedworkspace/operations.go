@@ -76,13 +76,7 @@ func (c Component) call(ctx context.Context, method string, req taskworkspace.Re
 	var result taskworkspace.Record
 	timeout := taskworkspace.RPCTimeout
 	if method == "prepare" {
-		remoteRepos := 0
-		for _, source := range req.Plan.Source.Repositories.Repositories {
-			if source.Local == nil {
-				remoteRepos++
-			}
-		}
-		timeout = taskworkspace.PrepareTimeout(remoteRepos)
+		timeout = req.PrepareTimeout()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -196,9 +190,10 @@ func (c Component) Prepare(ctx context.Context, id, op string, replacing ...*tas
 			}
 		}
 	}
-	req := r.Request()
-	req.MirrorRepos = c.host.PrepareEnabledMirrors(ctx, r)
-	result, err := c.call(ctx, "prepare", req)
+	result, err := c.host.PrepareWithMirrors(ctx, r.Request(), support.MirrorCacheOnly,
+		func(ctx context.Context, req taskworkspace.Request) (taskworkspace.Record, error) {
+			return c.call(ctx, "prepare", req)
+		})
 	if err != nil {
 		result = *r
 		result.Error = err.(*taskworkspace.Problem)

@@ -35,8 +35,8 @@ func (h workspaceTestHost) TaskRepositories(ctx context.Context, id string, _ bo
 func (h workspaceTestHost) RepositoryCatalog(context.Context) (repositorywire.Catalog, error) {
 	return repositorywire.Catalog{}, nil // all fixture repositories are already bound
 }
-func (h workspaceTestHost) PrepareEnabledMirrors(context.Context, *taskworkspace.Record) []string {
-	return nil
+func (h workspaceTestHost) PrepareWithMirrors(ctx context.Context, req taskworkspace.Request, _ bool, prepare func(context.Context, taskworkspace.Request) (taskworkspace.Record, error)) (taskworkspace.Record, error) {
+	return prepare(ctx, req)
 }
 func (h workspaceTestHost) TaskStartOnWay(string) bool { return false }
 

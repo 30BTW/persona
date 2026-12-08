@@ -279,6 +279,7 @@ tasks.schedule       GET /api/v1/assistant/placement/pending
 assistant.ask        GET /api/v1/assistant/reporters
 -                    GET /api/v1/assistant/repositories
 -                    GET /api/v1/assistant/repositories/mirrors
+-                    GET /api/v1/assistant/repositories/mirrors/defaults
 -                    GET /api/v1/assistant/repositories/providers
 -                    GET /api/v1/assistant/repositories/{id}
 -                    GET /api/v1/assistant/repositories/{id}/mirrors/{machine_id}
@@ -1209,6 +1210,7 @@ assistant.dispatch_policy PUT /api/v1/assistant/dispatch-policy
 -                    PUT /api/v1/assistant/modules
 tasks.schedule       PUT /api/v1/assistant/placement/machine-verdicts
 -                    PUT /api/v1/assistant/places/{id}
+-                    PUT /api/v1/assistant/repositories/mirrors/defaults
 -                    PUT /api/v1/assistant/repositories/{id}
 -                    PUT /api/v1/assistant/repositories/{id}/mirrors/{machine_id}
 -                    PUT /api/v1/assistant/routines

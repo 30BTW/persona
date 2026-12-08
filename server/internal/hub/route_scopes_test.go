@@ -220,6 +220,8 @@ func TestRepoMirrorsRequireFullCredentials(t *testing.T) {
 	patterns := routePatterns(t)
 	for _, pattern := range []string{
 		"GET /api/v1/assistant/repositories/mirrors",
+		"GET /api/v1/assistant/repositories/mirrors/defaults",
+		"PUT /api/v1/assistant/repositories/mirrors/defaults",
 		"GET /api/v1/assistant/repositories/{id}/mirrors/{machine_id}",
 		"PUT /api/v1/assistant/repositories/{id}/mirrors/{machine_id}",
 		"POST /api/v1/assistant/repositories/{id}/mirrors/{machine_id}/sync",

@@ -20,7 +20,7 @@ type Host interface {
 	TaskTitle(context.Context, string) (string, error)
 	TaskRepositories(ctx context.Context, id string, importLegacy bool) (repositorywire.TaskSet, error)
 	RepositoryCatalog(context.Context) (repositorywire.Catalog, error)
-	PrepareEnabledMirrors(context.Context, *taskworkspace.Record) []string
+	PrepareWithMirrors(context.Context, taskworkspace.Request, bool, func(context.Context, taskworkspace.Request) (taskworkspace.Record, error)) (taskworkspace.Record, error)
 	TaskStartOnWay(string) bool
 }
 

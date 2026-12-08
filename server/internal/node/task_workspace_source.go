@@ -138,11 +138,24 @@ func (e *workspaceExecutor) prepareRepository(ctx context.Context, r *taskworksp
 		RepoID: repository.RepositoryID(r.RepoID), Identity: snapshot.Identity,
 		CloneURL: snapshot.CloneURL, TTLSeconds: e.mirrorTTLSeconds,
 	}
-	useMirror := r.ResolvedCommit == "" && slices.Contains(e.mirrorRepos, r.RepoID) && repository.ValidateMirrorRepoID(r.RepoID)
+	cacheOnly := slices.Contains(e.mirrorCacheOnlyRepos, r.RepoID)
+	useMirror := !cacheOnly && r.ResolvedCommit == "" && slices.Contains(e.mirrorRepos, r.RepoID) && repository.ValidateMirrorRepoID(r.RepoID)
+	var observation repository.MirrorInfo
+	if useMirror {
+		defer func() {
+			e.mirrorSyncResults = append(e.mirrorSyncResults, observation)
+		}()
+	}
 	for {
 		var mirror repository.MirrorInfo
 		if useMirror {
 			info, err := e.n.ensureRepoMirror(ctx, req)
+			observation = info
+			observation.RepoID = req.RepoID
+			observation.Path, observation.CloneURL = "", ""
+			if err != nil {
+				observation.Error = err.Error()
+			}
 			var problem *taskworkspace.Problem
 			if errors.As(err, &problem) {
 				return stage, problem.Code
@@ -150,13 +163,13 @@ func (e *workspaceExecutor) prepareRepository(ctx context.Context, r *taskworksp
 			mirror = info
 		}
 		prepare := func() string {
-			if code := e.remoteSource(ctx, r, mirror, !req.Force && !mirror.Fetched); code != "" {
+			if code := e.remoteSource(ctx, r, mirror, !req.Force && !mirror.Fetched, cacheOnly); code != "" {
 				return code
 			}
 			stage = "worktree"
 			return e.materialize(ctx, r)
 		}
-		if r.WorkspaceOrigin() == repository.WorkspaceOriginSharedStore || mirror.Exists {
+		if r.WorkspaceOrigin() == repository.WorkspaceOriginSharedStore || mirror.Exists || cacheOnly {
 			code = e.withRepositoryLock(ctx, r.RepoID, prepare)
 		} else {
 			code = prepare()
@@ -168,7 +181,7 @@ func (e *workspaceExecutor) prepareRepository(ctx context.Context, r *taskworksp
 	}
 }
 
-func (e *workspaceExecutor) remoteSource(ctx context.Context, r *taskworkspace.Instance, mirror repository.MirrorInfo, mayRefresh bool) string {
+func (e *workspaceExecutor) remoteSource(ctx context.Context, r *taskworkspace.Instance, mirror repository.MirrorInfo, mayRefresh, cacheOnly bool) string {
 	if r.ResolvedCommit != "" {
 		if !e.sameGitDir(r) {
 			return "identity_mismatch"
@@ -185,16 +198,19 @@ func (e *workspaceExecutor) remoteSource(ctx context.Context, r *taskworkspace.I
 	if err != nil {
 		return "ref_invalid"
 	}
-	if mirror.Exists {
+	if mirror.Exists || cacheOnly {
 		path, resolved, commit := e.mirrorSource(ctx, r, ref)
 		if commit != "" {
 			retryDirect, code := e.seed(ctx, r, ref, resolved, commit, path, repository.WorkspaceSeedMirror)
 			if !retryDirect || e.journal.InFlight || ctx.Err() != nil {
 				return code
 			}
-		} else if mayRefresh && path != "" {
+		} else if mayRefresh && !cacheOnly && path != "" {
 			return mirrorRefreshRequired
 		}
+	}
+	if cacheOnly {
+		return taskworkspace.MirrorSyncRequired
 	}
 	transport := r.Input.SourceSnapshot.CloneURL
 	resolved, advertised, code := managedworkspace.ResolveUpstream(ref, func(option, ref string) (string, error) {
