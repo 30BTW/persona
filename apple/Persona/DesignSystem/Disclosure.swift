@@ -59,7 +59,8 @@ struct DisclosureChevron: View {
 /// end in the accent, so it never reads as a row that opens another page (the owner chose this on 2026-12-08,
 /// #23900). The whole row is a button, and the body's rows come under it once open, lined up with it. In a `Form` or
 /// `List` the header and the body are rows of the section. It stands where the system `DisclosureGroup` stood: the
-/// same three ways to make one, and a modifier on it reaches the header and the body alike.
+/// same three ways to make one, and a modifier on it reaches the header and the body alike: an accessibility identifier
+/// goes on the label, since on the section it replaces every row's own.
 struct DisclosureSection<Label: View, Content: View>: View {
     private var external: Binding<Bool>?
     @State private var own = false

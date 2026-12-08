@@ -122,9 +122,10 @@ struct ModelConfigurationView: View {
                             .accessibilityIdentifier("settings-model-providers")
                         }
                     } label: {
+                        // On the label: on the whole section it would replace the scope's and the providers row's own.
                         Text("Advanced").font(Theme.Font.body).lineLimit(1)
+                            .accessibilityIdentifier("model-config-advanced")
                     }
-                    .accessibilityIdentifier("model-config-advanced")
                 } footer: {
                     Text("Manage connections and keys. Choose how a model runs inside each use's advanced settings.")
                 }
