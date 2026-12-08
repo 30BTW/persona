@@ -1095,8 +1095,8 @@ on upgrade; existing shared structured-question components and explicit decision
 - A removable chip (web, a conversation's information categories, #13500, `web/src/views/spaces/ConversationCategories.tsx`): the neutral chip with a small remove button after its words, a 44 px finger target through `touch-hit`, and its name in the button's label ("Remove Money"); a chip that cannot be removed shows a lock in that place instead, and what was removed comes back from a + menu after the chips. Why: taking a category away is the user loosening a rule, so it is one deliberate press on the chip itself, never a hidden setting.
 - Status: `StatusDot` (fixed size 9, labelled), `AgentStateBadge`.
 - Row actions: swipe actions and a context menu with the same actions. Agents rows on iOS have no swipe (context menu only, #1244).
-  - The Agent menu (iOS `AgentActionMenu`, #13396; an Agents row's long press and its chat's ⋯ are one inventory, #9278): at most seven items on its top level. Interrupt, Mark as Seen, Rename Agent… and Pin stay there, with Back to Chat first while the chat shows another pane; then **More** (`Theme.Icon.more`); then one destructive item last, Close Agent…, else Delete Chat…. Every other item is in More, in the inventory's order and sections: the panes and pages, the session's own (Mute, the to-do, Move To…, Hand to Persona), copying and the terminal, the pane's actions, and Delete Chat… while Close Agent… is last. Why: a live Agent's menu had grown to about 21 items, and the few used most were lost among them. `AgentActionMenuTests` checks the limit and that every item is drawn once for every mix of what an Agent offers. Android and Web follow the same order (#13396).
-  - A Persona conversation's ⋯ (iOS `AssistantTopBar`; web `groupAssistantMenu` in `web/src/views/agent-menu-layout.ts`, the owner 2026-12-02: "as the phone has it"): its sections in the phone's order, a hairline between them. First the conversation's places: Knowledge, Details (`person`), Background activity in the main one, then what only the web has here (Search in Conversation, the panes a phone's header has no room for), and Back to Main Chat last. Then copying: Copy Directory, Copy Info, Copy Session ID, and the web's Copy Resume Command and Export…. Then the context: Compact Context, Clear Context, New Main Chat…. Then the session: Session Info, the web's Rename…, Interrupt. Archive (and any other way out) closes the menu on its own. An item the layout does not know joins the places, so every item offered is drawn once.
+  - The Agent menu (iOS `AgentActionMenu`, #13396; an Agents row's long press and its chat's ⋯ are one inventory, #9278): at most seven items on its top level. Interrupt, Mark as Seen, Rename Agent… and Pin stay there, with Back to Chat first while the chat shows another pane; then **More** (`Theme.Icon.more`); then one destructive item last, Close Agent…, else Delete Chat…. Every other item is in More, Share… first (#26515, the header's Share button being the main way in), then in the inventory's order and sections: the panes and pages, the session's own (Mute, the to-do, Move To…, Hand to Persona), copying and the terminal, the pane's actions, and Delete Chat… while Close Agent… is last. Why: a live Agent's menu had grown to about 21 items, and the few used most were lost among them. `AgentActionMenuTests` checks the limit and that every item is drawn once for every mix of what an Agent offers. Android and Web follow the same order (#13396).
+  - A Persona conversation's ⋯ (iOS `AssistantTopBar`; web `groupAssistantMenu` in `web/src/views/agent-menu-layout.ts`; #26515 after the owner's 2026-12-02 "as the phone has it"): **Share…** first, then its sections with a hairline between them. The conversation's places: Knowledge, Details (`person`), Background activity in the main one, then what only the web has here (Search in Conversation, the panes a phone's header has no room for), and Back to Main Chat last. Then the context: Ask on the Side, Clear Context, New Main Chat…. Then the conversation: Rename…, Export…, Interrupt. Then one **Developer** submenu (`code`) with what only someone looking under the hood needs: Session Info, Compact Context, Copy Folder Path, Copy Info, Copy Session ID, the web's Copy Resume Command. Archive (and any other way out) closes the menu on its own. An item the layout does not know joins the places, so every item offered is drawn once. Why: the menu had grown to 14 items with Share in the middle and developer copies at the top level. iOS follows (#26515's list).
   - The Inbox's rows (iOS `InboxView`, Android `InboxItemRow` and `InboxConversationItemRow`, #4210 T1): one trailing swipe, from the end, and nothing from the start. It is **Done** in the positive color, or **Move Back** with the undo arrow (`Theme.Icon.undo`) in the accent color on a done item, so the rows of the Done section move back with the same swipe; there is none while a write for the row is out or items are being picked. The hand-off to the assistant is not a swipe: it is in the row's long-press menu (on Android, where a long press on an open row starts a selection, in the picked row's More). Android's swipe component (`JSwipeActions`) takes a tone (`SwipeTone`, accent or positive), which Glass draws as a fill of that color under the row, as iOS tints the action; Brief and Board keep their neutral backing and the action's status color. Every action of a swipe is also a custom accessibility action on the row (`swipeActionSemantics`, which `MessageItem` applies), so TalkBack and switch access reach it without swiping.
   - The assistant's conversation history (iOS `AssistantSidebar`): a row swipes left to Archive (not the main conversation); its long press shows what the conversation last said and when above the menu, whose items are Pin, Move To… (while the hub files sessions, #11516: next to Pin, the other item about where the chat belongs), Rename…, Archive, Copy Session ID, Copy Diagnostics and End…; "Archived (N)" ends the list while there are any and opens them, where a tap opens one and Unarchive brings it back (in the iPhone Tab Bar layout's drawer, which ends with View All Chats as the web's sidebar does, they are All Chats' Archived filter instead, #25970). Android shows the preview in the action sheet (`JActionSheet`'s `preview` and `previewCaption`, six lines at most), and the archived rows keep a visible Unarchive as its Agents archive does. An explicitly outside direction is not a conversation: it reuses this row's name, counts and running treatment but has no conversation swipe, menu or read-state label; only a complete Agent target is tappable, and a targetless row has no navigation chevron.
   - An outside reporting direction (#8236) has no Persona conversation, so it inherits none of those conversation actions. Its Pinned row keeps the same name, tree counts and running treatment; a complete Agent target opens that Agent, while a targetless row is not a button and has no chevron. Neither outside kind gets a conversation menu or swipe action, and neither fabricates a conversation route from its opaque direction id.
@@ -3369,18 +3369,34 @@ the note on where data goes). The start itself stays visible, not primary, until
 
 ### 4.9 Sharing a conversation publicly
 
-Sharing an Agent session follows the user-control rules: everything that widens exposure (more messages, work
-details, future messages, a longer lifetime) goes through a preview and an explicit confirmation of possibly
-sensitive content, plus a transport-risk confirmation on an HTTP sharing origin; narrowing and revoking need no
-preview, and revoking is a destructive confirmation. Defaults are the narrowest: future messages and work details
-off, three days. A paused publication can retain its future-messages preference; resuming it is an explicit action
-that requires a fresh preview and sensitivity confirmation, plus transport-risk confirmation on HTTP, even when
-the preference is already on. Sharing lists describe effective publication: new messages are added only while
-the link is active, publication is live and future messages are enabled; paused, revoked and expired links say
-that no new messages are added. The editor retains the configured preference separately from publication state.
-The link is shown once with a copy action and is never listed again. The public viewer is a
-separate, read-only document with the same palette tokens, plain text only and work details collapsed (section 4.7).
-Web: `web/src/sharing/`, `web/public-share/`; Android: `AgentShareSheet`; server contract in #3604.
+One way in and one dialog for a Persona conversation and an Agent session (#26515): a **Share** button in the
+conversation's header at every width (`share`), and Share… first in a conversation's ⋯ and first in an Agent's More.
+The dialog serves everyday owners: plain words, never enrollment, owners, hubs' roles or engines.
+
+- **Prerequisites at once.** The dialog reads the links, the conversation and the sharing site together as it opens
+  and lists everything missing in one numbered list ("Before you can share"), each with its fix where the owner can
+  make it: the sharing address as a field with Save (applied by the hub at once), "It's mine" for an Agent session
+  started outside Persona, Check again for an offline computer or an outdated node. What only an administrator can do
+  (a new device on a hub with more than one person, an assistant without a sharing owner) says who to ask. The form
+  is never shown while a link cannot be made.
+- **Links as rows.** Each active link is one row: the address (one line, truncated), **Copy** and **Stop sharing**,
+  then a quiet line of what it holds and when it expires, and Edit. Stop sharing asks once (4.4 rung 2) and toasts.
+  A new link is copied as it is made and marked. Stopped and expired links fold under one header.
+- **A short form.** Messages (All, From a message, Choose) on the shared segmented track; the latest messages and the
+  picker rows render the message's Markdown (share-preview components, clamped to three lines with a fade), never a
+  stripped copy, so no character is lost. Two switches: Include work details and Keep adding new messages, the same
+  for both kinds. Expiry and where the page opens fold under **Link settings**, whose header says the current
+  choice; creating and editing use the same expiry choices (editing adds Keep, and days past the 30-day cap are off).
+- **Optional preview, no checkboxes.** Preview opens the exact public content; nothing requires it. An HTTP sharing
+  address shows its warning beside the button, and pressing Create link is the go-ahead. A disabled main button
+  always says why beside it (choose a message, pick where to start, nothing changed yet).
+- **Defaults are the narrowest:** all messages, work details and new messages off, three days, the last opening
+  position this browser used. A paused publication keeps its preference; saving with new messages on resumes it.
+
+The public viewer is a separate, read-only document with the same palette tokens and work details collapsed (section
+4.7). Web: `web/src/sharing/`, `web/public-share/`, sizes in `web/src/ui/share-tokens.ts` (`ShareSize.dialog` 560,
+`ShareSize.sheet` 760 for the full preview); Android: `AgentShareSheet`; server contract in
+`docs/server/agent-sharing.md`.
 
 ### 4.10 Web workspace selection and management
 

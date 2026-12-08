@@ -23,6 +23,7 @@ import { PageBoundary } from "../PageBoundary";
 import { Group, Pill, Row, Switch, SettingsHint, settingsInputClass, SettingMetaBadge } from "./SettingsParts";
 import { SettingsChapter } from "./SettingsToc";
 import { RecoveryEntry } from "./RecoverySettings";
+import { SharingSiteSettings } from "./SharingSiteSettings";
 import { HubUpdatePipeline, observeHubUpdate } from "./HubUpdatePipeline";
 import { HubUpgradeStatusPanel, hubUpgradeGateReason, isRecoveryBlocked } from "./HubUpgradeStatus";
 import type { HubBackupExplorerRequest } from "./HubBackupExplorer";
@@ -53,6 +54,7 @@ export function HubSettings({ onOpenRecovery }: { onOpenRecovery?: () => void })
   return (
     <>
       <HubUpdates />
+      <SharingSiteSettings />
       <SettingsChapter id="hub-recovery-mirrors" title={t("settings-toc.hub_recovery_mirrors")}>
         <RecoveryEntry onOpen={onOpenRecovery} />
       </SettingsChapter>

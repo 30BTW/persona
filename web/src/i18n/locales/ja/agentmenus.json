@@ -35,5 +35,6 @@
   "archive_busy": "処理中：終わってからアーカイブしてください",
   "close_busy": "処理中：作業中、待機中、ループやサーバーの実行中は閉じられません",
   "archived_agents": "アーカイブ済みセッション",
-  "worktree_source_unavailable": "このリポジトリをワークツリー対応のターミナルワークスペースで開いてください。"
+  "worktree_source_unavailable": "このリポジトリをワークツリー対応のターミナルワークスペースで開いてください。",
+  "developer": "開発者向け"
 }

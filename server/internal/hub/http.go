@@ -72,7 +72,7 @@ func (h *Hub) routes() http.Handler {
 		}
 	}
 	register(h.recoveryRoutes, h.machineRoutes, h.machineSSHRoutes, h.machineTrustRoutes, h.machineRenameRoutes, h.machineRemoveRoutes)
-	register(h.deviceRoutesRelayed, h.sharingRoutes, h.reviewOwnerRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
+	register(h.deviceRoutesRelayed, h.sharingRoutes, h.sharingSiteRoutes, h.reviewOwnerRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
 		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)

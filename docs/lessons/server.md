@@ -740,6 +740,8 @@ Reject nonpublic paths before proxying and pin the upstream sharing authority;
 strip credentials in both directions and protect local gateway errors too.
 Changing `sharing.public_origin` on disk does not hot-reload the running hub.
 Use its normal release/configuration lifecycle, not an unrelated reload endpoint.
+The sharing site set in the app (#26515) is the live path: it is checked against the
+same rules and handed to the managers at once (docs/server/agent-sharing.md).
 A loopback proxy also shares the upstream's aggregate IP budget unless a separately
 reviewed trusted-address protocol is in place; do not silently trust X-Forwarded-For.
 

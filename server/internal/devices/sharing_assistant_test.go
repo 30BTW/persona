@@ -201,21 +201,7 @@ func TestAssistantShareEndToEndAndByteIdenticalPreview(t *testing.T) {
 	snapID := catalog["snapshot_id"].(string)
 	snapVer := catalog["snapshot_version"].(string)
 
-	// show_tools=true must be refused on assistant share preview.
-	trueVal := true
-	code, errOut, _, _ := call(caller, &auth, http.MethodPost, "/api/v1/assistant-shares/conversations/"+machine+"/"+session+"/share-preview", sharePolicy{
-		Operation:       "create",
-		SnapshotID:      snapID,
-		SnapshotVersion: snapVer,
-		Selection:       &devicewire.ShareSelection{Mode: "all"},
-		Tools:           &trueVal,
-		Days:            3,
-	})
-	if code != http.StatusBadRequest || errOut["code"] != "invalid_request" {
-		t.Fatalf("show_tools=true preview: got %d %v, want 400 invalid_request", code, errOut)
-	}
-
-	// Normal preview.
+	// Normal preview (show_tools omitted: work details stay hidden; sharing_assistant_tools_test.go turns them on).
 	code, preview, rawPreview, _ := call(caller, &auth, http.MethodPost, "/api/v1/assistant-shares/conversations/"+machine+"/"+session+"/share-preview", sharePolicy{
 		Operation:       "create",
 		SnapshotID:      snapID,

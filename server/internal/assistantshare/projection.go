@@ -265,6 +265,15 @@ func (f *Frontier) UnmarshalJSON(data []byte) error {
 }
 
 func (f Frontier) WindowLogicalSeq() int64 { return f.windowLogicalSeq }
+
+// firstSeenOf is where the message with this identity was first seen, if f (which may be nil) saw it.
+func (f *Frontier) firstSeenOf(identity string) (int64, bool) {
+	if f == nil {
+		return 0, false
+	}
+	seq, ok := f.firstSeen[sha256Hex([]byte(identity))]
+	return seq, ok
+}
 func (f Frontier) FirstSeen() map[string]int64 {
 	return maps.Clone(f.firstSeen)
 }
@@ -622,6 +631,147 @@ type assistantCandidate struct {
 	text       string
 }
 
+// replyText is an assistant reply as a share publishes it: cards downgraded to text, sanitized, and clipped for
+// display. ok is false when the reply cannot be published whole (cut, an unfinished view block, or text the sanitizer
+// refuses); ok with an empty text is a reply that has nothing left to show.
+func replyText(c assistantCandidate) (string, bool) {
+	if !c.complete || c.fullSize > 0 {
+		return "", false
+	}
+	for _, blk := range wire.AssistantViewBlocks(c.text) {
+		if !blk.Complete {
+			return "", false
+		}
+	}
+	clean, err := transcript.SanitizeShareText(wire.AssistantCardText(c.text))
+	if err != nil {
+		return "", false
+	}
+	clean = strings.TrimSpace(clean)
+	if clean == "" {
+		return "", true
+	}
+	return transcript.ShareDisplayText(clean), true
+}
+
+// toolCall is one tool call of a turn and the results matched to it by tool_use_id, kept raw until the turn
+// publishes a final reply. A call that cannot be published whole (a cut row, an over-limit result) is left out.
+type toolCall struct {
+	useID   string
+	name    string
+	input   json.RawMessage
+	results []string
+	leftOut bool
+}
+
+// execution is the call as share work details, sanitized like an Agent session's tool calls
+// (transcript/share_projection.go); ok is false when any part of it cannot be published. A call with no result is
+// left out too: an empty results list leaves the wire (omitempty), and readers refuse a tool call without one.
+func (c toolCall) execution() (devicewire.ShareExecution, bool) {
+	if c.leftOut || len(c.results) == 0 {
+		return devicewire.ShareExecution{}, false
+	}
+	name, err := transcript.SanitizeShareText(c.name)
+	if err != nil {
+		return devicewire.ShareExecution{}, false
+	}
+	input := json.RawMessage(strings.TrimSpace(string(c.input)))
+	if len(input) == 0 {
+		input = json.RawMessage("{}")
+	}
+	args, err := transcript.SanitizeShareArguments(input)
+	if err != nil {
+		return devicewire.ShareExecution{}, false
+	}
+	results := make([]devicewire.ShareResult, 0, len(c.results))
+	for _, raw := range c.results {
+		text, err := transcript.SanitizeShareText(raw)
+		if err != nil {
+			return devicewire.ShareExecution{}, false
+		}
+		results = append(results, devicewire.ShareResult{Text: transcript.ShareDisplayText(text)})
+	}
+	return devicewire.ShareExecution{
+		Kind:      devicewire.ShareExecutionKindTool,
+		ToolID:    devicewire.ShareToolID(sha256Hex([]byte(c.useID))),
+		Name:      transcript.ShareDisplayText(name),
+		Arguments: transcript.ShareDisplayText(args),
+		Results:   results,
+	}, true
+}
+
+// workStep is one step of a turn's work in conversation order: a tool call (an index into turnWork.calls) or an
+// assistant reply (an index into activeTurn.assistantReplyList); the other index is -1.
+type workStep struct {
+	call  int
+	reply int
+}
+
+// turnWork is what a turn did on the way to its final reply: its tool calls and its replies, in order.
+type turnWork struct {
+	steps []workStep
+	calls []toolCall
+	byID  map[string]int
+}
+
+func (w *turnWork) addCall(it proto.Item, complete bool) {
+	if it.ToolUseID == "" {
+		return
+	}
+	if w.byID == nil {
+		w.byID = map[string]int{}
+	}
+	if _, dup := w.byID[it.ToolUseID]; dup {
+		return
+	}
+	w.byID[it.ToolUseID] = len(w.calls)
+	w.steps = append(w.steps, workStep{call: len(w.calls), reply: -1})
+	w.calls = append(w.calls, toolCall{
+		useID:   it.ToolUseID,
+		name:    it.ToolName,
+		input:   it.ToolInput,
+		leftOut: !complete || it.FullSize > 0,
+	})
+}
+
+func (w *turnWork) addResult(it proto.Item, complete bool) {
+	i, ok := w.byID[it.ToolUseID]
+	if !ok {
+		return
+	}
+	if !complete || it.FullSize > 0 {
+		w.calls[i].leftOut = true
+		return
+	}
+	w.calls[i].results = append(w.calls[i].results, it.Text)
+}
+
+func (w *turnWork) addReply(index int) {
+	w.steps = append(w.steps, workStep{call: -1, reply: index})
+}
+
+// execution is the turn's work details for its final reply (the last of replies): every tool call and every earlier
+// reply, in conversation order. A step that cannot be published is skipped, never the reply it belongs to.
+func (w turnWork) execution(replies []assistantCandidate) []devicewire.ShareExecution {
+	var out []devicewire.ShareExecution
+	final := len(replies) - 1
+	for _, st := range w.steps {
+		if st.call >= 0 {
+			if item, ok := w.calls[st.call].execution(); ok {
+				out = append(out, item)
+			}
+			continue
+		}
+		if st.reply == final {
+			continue
+		}
+		if text, ok := replyText(replies[st.reply]); ok && text != "" {
+			out = append(out, devicewire.ShareExecution{Kind: devicewire.ShareExecutionKindText, Text: text})
+		}
+	}
+	return out
+}
+
 const (
 	turnModeOwner      = 0
 	turnModeDropAll    = 1
@@ -637,6 +787,7 @@ type activeTurn struct {
 	userTS             time.Time
 	userText           string
 	assistantReplyList []assistantCandidate
+	work               turnWork
 }
 
 // Project converts a Manager assistant conversation ledger into sanitized public
@@ -765,29 +916,26 @@ func Project(input ConversationInput, previous *Frontier) Result {
 			noteOmission(OmissionToolOutput, len(turn.assistantReplyList)-1)
 		}
 		final := turn.assistantReplyList[len(turn.assistantReplyList)-1]
-		if !final.complete || final.fullSize > 0 {
+		text, ok := replyText(final)
+		if !ok {
 			noteOmission(OmissionIncompleteOrUnclosed, 1)
 			return true
 		}
-		for _, blk := range wire.AssistantViewBlocks(final.text) {
-			if !blk.Complete {
-				noteOmission(OmissionIncompleteOrUnclosed, 1)
-				return true
-			}
-		}
-		downgraded := wire.AssistantCardText(final.text)
-		clean, err := transcript.SanitizeShareText(downgraded)
-		if err != nil {
-			noteOmission(OmissionIncompleteOrUnclosed, 1)
+		if text == "" {
 			return true
 		}
-		clean = strings.TrimSpace(clean)
-		if clean == "" {
-			return true
+		// Work details ride on the final reply; the share's show_tools decides whether a reader sees them. A reply the
+		// previous frontier already saw is sealed or excluded by its share and never read again, so its work is not
+		// sanitized again on every live refresh.
+		identity := "asst:" + final.itemID
+		var work []devicewire.ShareExecution
+		if _, seen := previous.firstSeenOf(identity); !seen {
+			work = turn.work.execution(turn.assistantReplyList)
 		}
-		return addMessage("asst:"+final.itemID, final.logicalSeq, final.ts, devicewire.PublicShareMessage{
-			Role: devicewire.PublicShareRoleAssistant,
-			Text: transcript.ShareDisplayText(clean),
+		return addMessage(identity, final.logicalSeq, final.ts, devicewire.PublicShareMessage{
+			Role:      devicewire.PublicShareRoleAssistant,
+			Text:      text,
+			Execution: work,
 		})
 	}
 
@@ -813,6 +961,20 @@ func Project(input ConversationInput, previous *Frontier) Result {
 		return "", false
 	}
 
+	// preamble collects tool calls made before any turn has started; a report-only turn its first reply opens
+	// takes them over, any other turn discards them.
+	var preamble turnWork
+	workOf := func() *turnWork {
+		switch {
+		case current == nil:
+			return &preamble
+		case current.mode == turnModeDropAll:
+			return nil
+		default:
+			return &current.work
+		}
+	}
+
 	seenUserTurn := false
 	for _, seg := range segs {
 		for _, row := range seg.items {
@@ -827,7 +989,19 @@ func Project(input ConversationInput, previous *Frontier) Result {
 			case proto.KindNotice, proto.KindRecap:
 				noteOmission(OmissionCompactionSummary, 1)
 				continue
-			case proto.KindToolUse, proto.KindToolResult, proto.KindThinking, proto.KindImage, proto.KindVisualization, proto.KindFold:
+			case proto.KindToolUse, proto.KindToolResult:
+				// Still counted as hidden: they never become messages of their own, only work details of the
+				// turn's final reply, and only a share with show_tools on reveals those.
+				noteOmission(OmissionToolOutput, 1)
+				if w := workOf(); w != nil {
+					if it.Kind == proto.KindToolUse {
+						w.addCall(it, row.complete)
+					} else {
+						w.addResult(it, row.complete)
+					}
+				}
+				continue
+			case proto.KindThinking, proto.KindImage, proto.KindVisualization, proto.KindFold:
 				noteOmission(OmissionToolOutput, 1)
 				continue
 			}
@@ -845,6 +1019,7 @@ func Project(input ConversationInput, previous *Frontier) Result {
 				if !flushTurn(false) {
 					return deny(ReasonSourceLimit)
 				}
+				preamble = turnWork{}
 				isFirstUserTurn := !seenUserTurn
 				seenUserTurn = true
 
@@ -935,15 +1110,17 @@ func Project(input ConversationInput, previous *Frontier) Result {
 			case "assistant":
 				if current == nil {
 					if isScheduledOrigin {
-						current = &activeTurn{mode: turnModeReportOnly}
+						current = &activeTurn{mode: turnModeReportOnly, work: preamble}
 					} else {
 						noteOmission(OmissionUnattendedTurn, 1)
 						current = &activeTurn{mode: turnModeDropAll, dropCategory: OmissionUnattendedTurn}
 					}
+					preamble = turnWork{}
 				}
 				if current.mode == turnModeDropAll {
 					continue
 				}
+				current.work.addReply(len(current.assistantReplyList))
 				current.assistantReplyList = append(current.assistantReplyList, assistantCandidate{
 					itemID:     itemKey,
 					logicalSeq: logicalSeq,

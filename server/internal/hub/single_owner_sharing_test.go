@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -272,19 +273,21 @@ func TestHubSingleOwnerSelfClaimAndConcurrency(t *testing.T) {
 		return w.Code, out, w.Body.String()
 	}
 
-	// 1. Unenrolled full device and answer-only watch are refused (403).
-	for _, bad := range []struct {
-		name     string
-		token    string
-		wantCode string
-	}{
-		{"unenrolled", tokUnenrolled, "owner_enrollment_required"},
-		{"watch", tokWatch, "forbidden"},
-	} {
-		code, out, _ := callDevice(http.MethodGet, "/api/v1/sessions/"+machineMain+"/"+cliSID+"/ownership-claim", bad.token, nil)
-		if code != http.StatusForbidden || out["code"] != bad.wantCode {
-			t.Fatalf("%s GET ownership-claim = %d %+v, want 403 %s", bad.name, code, out, bad.wantCode)
-		}
+	// 1. An answer-only watch is refused (403). On this single-owner hub an unenrolled full device is the owner's on
+	// its first share (#26515): admitted, bound to the sole owner, with an automatic audit entry.
+	if code, out, _ := callDevice(http.MethodGet, "/api/v1/sessions/"+machineMain+"/"+cliSID+"/ownership-claim", tokWatch, nil); code != http.StatusForbidden || out["code"] != "forbidden" {
+		t.Fatalf("watch GET ownership-claim = %d %+v, want 403 forbidden", code, out)
+	}
+	if code, out, _ := callDevice(http.MethodGet, "/api/v1/agent-shares?machine="+machineMain+"&session_id="+cliSID, tokUnenrolled, nil); code == http.StatusForbidden {
+		t.Fatalf("unenrolled full device on a single-owner hub = %d %+v, want admitted on first share", code, out)
+	}
+	if b, err := store.OwnerBinding(ctx, issuer, credUnenrolled); err != nil || b.Subject == nil || *b.Subject != subjA {
+		t.Fatalf("first-share binding = %+v, err=%v, want subject %s", b, err, subjA)
+	}
+	if auto, err := store.OwnerAutoEnrollments(ctx, issuer); err != nil || !slices.ContainsFunc(auto, func(e db.OwnerAutoEnrollment) bool {
+		return e.CredentialID == credUnenrolled && e.ApprovingCredentialID == ""
+	}) {
+		t.Fatalf("first-share audit = %+v, err=%v", auto, err)
 	}
 
 	// 2. Mesh machine and old node are refused cleanly.

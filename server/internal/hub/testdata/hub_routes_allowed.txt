@@ -350,6 +350,8 @@ POST /api/v1/artifacts/{id}/permanent-delete
 POST /api/v1/artifacts/{id}/republish
 POST /api/v1/artifacts/{id}/preview-token
 GET /api/v1/admin/artifacts
+GET /api/v1/sharing/site # the sharing site the hub routes: its own public ingress, set by a single-owner hub's owner (sharing_site.go)
 PUT /api/v1/admin/artifacts/pause
+PUT /api/v1/sharing/site # the sharing site the hub routes: its own public ingress, set by a single-owner hub's owner (sharing_site.go)
 POST /api/v1/admin/artifacts/{id}/revoke
 POST /api/v1/admin/artifacts/{id}/permanent-delete

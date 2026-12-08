@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html"
 	"io"
 	"io/fs"
@@ -90,10 +91,11 @@ func (h *Hub) publicShareBuildExists() bool {
 }
 
 func (h *Hub) sharingOrigin() string {
-	if h.cfg == nil || h.cfg.Sharing == nil {
+	if h.cfg == nil {
 		return ""
 	}
-	origin := canonicalShareOrigin(h.cfg.Sharing.PublicOrigin)
+	raw, _ := h.configuredSharingOrigin() // hub.json's, else the one set in the app (sharing_site.go)
+	origin := canonicalShareOrigin(raw)
 	if origin == "" {
 		return ""
 	}
@@ -286,14 +288,21 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 	needsSingleOwnerFence := !h.isMember() && !isAssistantShareRoute(r) && ((r.Method == http.MethodPost && isShareClaimRoute(r)) ||
 		(r.Method == http.MethodGet && isShareCatalogRoute(r)) ||
 		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/agent-shares" || strings.HasSuffix(r.URL.Path, "/share-preview"))))
-	if needsSingleOwnerFence {
-		if fence := h.singleOwnerClaimStore(); fence != nil {
-			binding, soleOwner, release, err = fence.AdmitOwnerWithSingleOwnerFence(ctx, h.hubID(), tokenHash)
-		} else {
-			binding, release, err = s.AdmitOwner(ctx, h.hubID(), tokenHash)
+	admit := func() {
+		if needsSingleOwnerFence {
+			if fence := h.singleOwnerClaimStore(); fence != nil {
+				binding, soleOwner, release, err = fence.AdmitOwnerWithSingleOwnerFence(ctx, h.hubID(), tokenHash)
+				return
+			}
 		}
-	} else {
 		binding, release, err = s.AdmitOwner(ctx, h.hubID(), tokenHash)
+	}
+	admit()
+	// The owner of a single-owner hub shares from their own device on first use, with no administrator step
+	// (#26515, sharing_site.go): enrollment is audited, and hubs with two or more owners still need approval.
+	if errors.Is(err, db.ErrOwnerAdmission) && !h.isMember() {
+		h.enrollOnFirstShare(ctx, r, tokenHash)
+		admit() // also after a concurrent first share enrolled this device
 	}
 	if err != nil {
 		h.shareTransportError(w, r, 403, "owner_enrollment_required")

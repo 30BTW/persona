@@ -12,5 +12,6 @@
   "general_features": "功能与翻译",
   "general_hub_about": "服务端 与关于",
   "agents_general": "显示与过滤",
-  "detail_empty": "把鼠标移到某个设置上（或用键盘选中它），这里会显示它的说明。"
+  "detail_empty": "把鼠标移到某个设置上（或用键盘选中它），这里会显示它的说明。",
+  "hub_sharing": "分享链接"
 }

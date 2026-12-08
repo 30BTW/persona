@@ -205,7 +205,10 @@ func TestProjectDropsEveryPrivateCategoryStructurally(t *testing.T) {
 		t.Fatalf("msg[0] = %+v", msgs[0].Message)
 	}
 	a1 := msgs[1].Message
-	if a1.Role != devicewire.PublicShareRoleAssistant || len(a1.Execution) != 0 {
+	// The intermediate reply is work detail of the final one (shown only with show_tools on); the tool call without a
+	// tool_use_id, the thinking and the image never are.
+	if a1.Role != devicewire.PublicShareRoleAssistant || len(a1.Execution) != 1 ||
+		a1.Execution[0].Kind != devicewire.ShareExecutionKindText || a1.Execution[0].Text != "Let me check your private email first." {
 		t.Fatalf("msg[1] role/execution invalid: %+v", a1)
 	}
 	if !strings.Contains(a1.Text, "Key milestones: Q1 launch") || strings.Contains(a1.Text, "<script>") || strings.Contains(a1.Text, "sk-1234567890") || strings.Contains(a1.Text, "private email") {

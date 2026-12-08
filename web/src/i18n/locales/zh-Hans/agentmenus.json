@@ -35,5 +35,6 @@
   "archive_busy": "当前正在运行，完成后即可归档",
   "close_busy": "当前正在运行：执行任务、等待、运行循环或运行服务期间无法关闭",
   "archived_agents": "已归档会话",
-  "worktree_source_unavailable": "请先在支持工作树的终端工作区中打开此仓库。"
+  "worktree_source_unavailable": "请先在支持工作树的终端工作区中打开此仓库。",
+  "developer": "开发者"
 }

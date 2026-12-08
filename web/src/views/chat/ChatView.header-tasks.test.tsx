@@ -86,7 +86,7 @@ describe("the single-Agent header menu", () => {
     openAgentMore();
     const children = labels().slice(top.length);
     expect(children).toEqual([
-      t("chat-chatview.files"), "Git", t("chat-chatview.mute"), t("chat-chatview.link_todo"), t("chat-chatview.share"),
+      t("chat-chatview.share"), t("chat-chatview.files"), "Git", t("chat-chatview.mute"), t("chat-chatview.link_todo"),
       t("chat-chatview.export"), t("chat-chatview.session_info"), t("chat-chatview.copy_session_id"),
       t("chat-chatview.copy_folder"), t("chat-chatview.copy_resume_command"), t("chat-chatview.delete_chat"),
     ]);

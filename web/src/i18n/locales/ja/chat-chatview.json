@@ -128,5 +128,6 @@
   "items_load_unavailable": "履歴を読み込めませんでした。",
   "items_auto_retrying": "自動で再試行します…",
   "items_retrying": "再試行中…",
-  "screen": "画面"
+  "screen": "画面",
+  "share_button": "共有"
 }

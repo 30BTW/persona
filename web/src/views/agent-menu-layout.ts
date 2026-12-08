@@ -18,7 +18,8 @@ export function groupAgentMenu(items: MenuItem[], paneItems: MenuItem[] = []): M
 
   const top = take("back-to-chat", "stop", "seen", "rename", "pin");
   const last = take(remaining.has("close") ? "close" : "delete");
-  const navigation = take("files", "git", "review", "preview", "sides", "space-agents", "attach", "open-spatial", "takeover", "takeover-continue");
+  // Share… heads More, as it heads a Persona conversation's menu (#26515); the header's Share button is the first way in.
+  const navigation = take("share", "files", "git", "review", "preview", "sides", "space-agents", "attach", "open-spatial", "takeover", "takeover-continue");
   const session = take("clear", "mute", "todo-detail", "link-todo", "relink-todo", "unlink-todo", "move-to-direction", "persona");
   const utilities = take("sid", "cwd", "terminal", "resume", "resume-terminal");
   const deletion = take("delete");
@@ -36,12 +37,12 @@ export function groupAgentMenu(items: MenuItem[], paneItems: MenuItem[] = []): M
   return [...top, ...last.map((item) => ({ ...item, divider: true }))];
 }
 
-// A Persona conversation's ⋯ (the owner, 2026-12-02: "as the phone has it, grouped, the same items in the same order"),
-// in the sections of iOS AssistantTopBar's menu: the conversation's places (Knowledge, Details, Background activity; the
-// web's own panes and pages; Back to Main Chat last), copying (Copy Directory, Copy Info, Copy Session ID; the web's copy
-// of the resume command and Export), its context (Compact, Clear, New Main Chat…), then the session (Session Info, the
-// web's Rename…, Interrupt); Archive and any other way out last. Every item offered is drawn once: one this list does not
-// know closes the places.
+// A Persona conversation's ⋯ (#26515, after the owner's 2026-12-02 "grouped, the same items in the same order" as the
+// phone): Share… first; the conversation's places (Knowledge, Details, Background activity; the web's own panes and
+// pages; Back to Main Chat last); its context (Ask on the side, Clear, New Main Chat…); the conversation itself
+// (Rename…, Export, Interrupt); then one **Developer** submenu with what only someone looking under the hood needs
+// (Session Info, Compact, Copy Folder Path, Copy Info, Copy Session ID, the resume command); Archive and any other way
+// out last. Every item offered is drawn once: one this list does not know closes the places.
 export function groupAssistantMenu(items: MenuItem[]): MenuItem[] {
   const remaining = new Map(items.map((item) => [item.key, item]));
   const take = (...keys: string[]) => keys.flatMap((key) => {
@@ -49,18 +50,23 @@ export function groupAssistantMenu(items: MenuItem[]): MenuItem[] {
     remaining.delete(key);
     return item ? [item] : [];
   });
+  const share = take("share");
   const last = take("archive", "restore", "close", "delete");
-  const copying = take("cwd", "copyinfo", "sid", "resume", "export");
-  const context = take("side-chat", "compact", "clear", "newmain");
-  const session = take("info", "rename", "stop");
+  const developer = take("info", "compact", "cwd", "copyinfo", "sid", "resume");
+  const context = take("side-chat", "clear", "newmain");
+  const session = take("rename", "export", "stop");
   const back = take("main");
   const places = [
+    ...share,
     ...take("kb", "profile", "background-activity", "search", "important-turns", "conversation-tasks", "sides",
-      "files", "git", "review", "preview", "todo-detail", "relink-todo", "unlink-todo", "link-todo", "move-to-direction", "share", "attach", "feishu"),
+      "files", "git", "review", "preview", "todo-detail", "relink-todo", "unlink-todo", "link-todo", "move-to-direction", "attach", "feishu"),
     ...remaining.values(),
     ...back,
   ];
-  return [places, copying, context, session, last]
+  const tools: MenuItem[] = developer.length
+    ? [{ key: "developer", label: t("agentmenus.developer"), icon: "code", children: developer.map((item) => ({ ...item, divider: false })), onSelect: () => {} }]
+    : [];
+  return [places, context, session, tools, last]
     .filter((group) => group.length)
     .flatMap((group, section) => group.map((item, index) => ({ ...item, divider: (index === 0 && section > 0) || item.divider })));
 }
