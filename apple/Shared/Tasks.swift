@@ -1671,7 +1671,9 @@ nonisolated extension APIClient {
     /// A decision (#3804) is answered through the same route: `option` is the label of the option chosen (the
     /// recommended one is the plain OK), `response` one of the fixed answers (`TodoAsk.Response`); neither is sent
     /// for the plain accept, so an older hub sees the body it always did.
-    func acceptTodo(_ id: String, askedAt: String, option: String? = nil, response: String? = nil) async throws {
+    /// The answer says what the task's Agent still runs once a plain accept closed it (#25811); nil otherwise.
+    @discardableResult
+    func acceptTodo(_ id: String, askedAt: String, option: String? = nil, response: String? = nil) async throws -> StillRunningWork? {
         struct Body: Encodable {
             var askedAt: String
             var option: String?
@@ -1681,11 +1683,17 @@ nonisolated extension APIClient {
                 case askedAt = "asked_at"
             }
         }
-        // Plain acceptance (`acceptTryFromApp`) can block up to 45 s on `confirmOwnerTaskClose` while waiting for the
-        // owner to confirm closing active Agent work, so wait past the server's confirmation window.
-        _ = try await post("/api/v1/todos/\(Self.pathPart(id))/accept",
-                           body: Body(askedAt: askedAt, option: option, response: response),
-                           timeout: Self.todoCloseConfirmWait)
+        struct Reply: Decodable {
+            var stillRunning: StillRunningWork?
+            enum CodingKeys: String, CodingKey { case stillRunning = "still_running" }
+        }
+        // An older hub's plain acceptance (`acceptTryFromApp`) can block up to 45 s on `confirmOwnerTaskClose` while
+        // waiting for the owner to confirm closing active Agent work, so wait past the server's confirmation window; a hub
+        // since #25875 closes it at once and says what still runs.
+        let data = try await request("POST", "/api/v1/todos/\(Self.pathPart(id))/accept",
+                                     body: Body(askedAt: askedAt, option: option, response: response),
+                                     timeout: Self.todoCloseConfirmWait)
+        return (try? JSON.decoder.decode(Reply.self, from: data))?.stillRunning.flatMap { $0.isSaid ? $0 : nil }
     }
 
     /// Don't handle on a decision row (`decision_review`, docs/protocol/protocol.md): the round `reviewAt` stays hidden from

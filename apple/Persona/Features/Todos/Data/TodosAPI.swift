@@ -72,7 +72,19 @@ nonisolated extension APIClient {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? id
     }
 
-    private struct TodoAnswer: Decodable, Sendable { var todo: TodoItem }
+    private struct TodoAnswer: Decodable, Sendable {
+        var todo: TodoItem
+        /// What the closed to-do's Agent still runs (#25811); absent when nothing does, and from an older hub.
+        var stillRunning: StillRunningWork?
+
+        enum CodingKeys: String, CodingKey { case todo, stillRunning = "still_running" }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            todo = try c.decode(TodoItem.self, forKey: .todo)
+            stillRunning = (try? c.decodeIfPresent(StillRunningWork.self, forKey: .stillRunning)).flatMap { $0 }
+        }
+    }
 
     /// `GET /api/v1/todos/{id}`: the row as the list has it, its view included. The answer names no manager: the caller
     /// keeps the list's stamp (it asked through the to-do's manager). `TodoNotThere` when the hub has no such route.
@@ -118,12 +130,19 @@ nonisolated extension APIClient {
     // again on its own once it may have reached the hub.
 
     /// The tick (`PATCH …/todos/{id}` with `done`), which also stops the follow-ups of its Agents, or a reopen.
-    /// Closing a to-do with active Agent work may block up to 45 s on the hub's confirmation card (`todoCloseConfirmWait`).
+    /// An older hub may block up to 45 s closing a to-do with active Agent work, on its confirmation card in the main chat
+    /// (`todoCloseConfirmWait`); a hub since #25875 closes it at once and says what still runs (`setTodoDoneReply`).
     func setTodoDone(id: String, done: Bool, opID: UUID) async throws -> TodoItem {
+        try await setTodoDoneReply(id: id, done: done, opID: opID).todo
+    }
+
+    /// `setTodoDone` with what the closed to-do's Agent still runs (#25811).
+    func setTodoDoneReply(id: String, done: Bool, opID: UUID) async throws -> TodoWriteReply {
         struct Body: Encodable { var done: Bool }
         let timeout: TimeInterval = done ? Self.todoCloseConfirmWait : 30
         let data = try await request("PATCH", "/api/v1/todos/\(Self.todoPath(id))", body: Body(done: done), timeout: timeout, opID: opID)
-        return try JSON.decoder.decode(TodoAnswer.self, from: data).todo
+        let answer = try JSON.decoder.decode(TodoAnswer.self, from: data)
+        return TodoWriteReply(todo: answer.todo, stillRunning: answer.stillRunning)
     }
 
     /// `DELETE …/todos/{id}`.

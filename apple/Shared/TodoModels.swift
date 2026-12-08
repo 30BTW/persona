@@ -700,6 +700,16 @@ extension APIClient {
 
     struct TodoResponse: Decodable, Sendable {
         var todo: TodoItem
+        /// What the closed to-do's Agent still runs (#25811); absent when nothing does, and from an older hub.
+        var stillRunning: StillRunningWork?
+
+        enum CodingKeys: String, CodingKey { case todo, stillRunning = "still_running" }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            todo = try c.decode(TodoItem.self, forKey: .todo)
+            stillRunning = (try? c.decodeIfPresent(StillRunningWork.self, forKey: .stillRunning)).flatMap { $0 }
+        }
     }
 
     func linkTodoSpace(todoID: String, machineID: String, space: String) async throws {
@@ -740,11 +750,18 @@ extension APIClient {
     }
 
     public func updateTodo(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil) async throws -> TodoItem {
+        try await updateTodoReply(id: id, title: title, notes: notes, done: done).todo
+    }
+
+    /// `updateTodo` with what a closed to-do's Agent still runs (#25811). A hub since #25875 closes it at once; an older one
+    /// may still wait for the owner's confirmation in the main chat, so the long wait stays.
+    func updateTodoReply(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil) async throws -> TodoWriteReply {
         let encId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let body = UpdateTodoRequest(title: title, notes: notes, done: done)
         let timeout: TimeInterval = done == true ? Self.todoCloseConfirmWait : 30
         let data = try await request("PATCH", "/api/v1/todos/\(encId)", body: body, timeout: timeout)
-        return try JSON.decoder.decode(TodoResponse.self, from: data).todo
+        let answer = try JSON.decoder.decode(TodoResponse.self, from: data)
+        return TodoWriteReply(todo: answer.todo, stillRunning: answer.stillRunning)
     }
 
     /// A change to a todo's due date, reminder or priority (#1683): nil leaves a field as it is; `.none` / a nil

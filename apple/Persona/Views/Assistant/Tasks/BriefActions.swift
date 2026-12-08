@@ -69,7 +69,10 @@ import SwiftUI
     func accept(_ row: BriefBody.Row, group: String) async {
         guard let take = row.take, let askedAt = row.askedAt, !askedAt.isEmpty else { return }
         await run(Self.key(accepting: row, group: group), group: group, done: .taken(take), took: taken, failure: { String(localized: "Couldn't accept: \($0)") }) {
-            try await $0.manager(self.named(row.id)).acceptTodo(row.id, askedAt: askedAt)
+            // passed while its Agent still runs something (#25811): said, with View and Undo
+            if let work = try await $0.manager(self.named(row.id)).acceptTodo(row.id, askedAt: askedAt) {
+                StillRunningNotice.show(work, title: row.title, todoID: row.id, passed: true, group: group)
+            }
         }
     }
 
@@ -77,8 +80,9 @@ import SwiftUI
     func passDirectly(todoID: String, group: String) async {
         guard !todoID.isEmpty else { return }
         await run(Self.key(accepting: todoID, askedAt: nil, group: group), group: group, done: .taken(.accept), took: taken,
-                  failure: { String(localized: "Couldn't accept: \($0)") }, terminalErrors: false) {
-            try await self.complete(todoID, $0)
+                  failure: { String(localized: "Couldn't accept: \($0)") }, terminalErrors: false) { api in
+            // a Pass: what still runs is said as passed (#25811)
+            try await StillRunningContext.$passing.withValue(true) { try await self.complete(todoID, api) }
         }
     }
 

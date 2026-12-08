@@ -203,7 +203,10 @@ import SwiftUI
             if answer.kind == OwnerAskKind.retry {
                 _ = try await $0.retryTodo(target)
             } else if let round = answer.round {
-                try await $0.acceptTodo(target, askedAt: round, option: answer.option, response: answer.response)
+                // an OK that passed it while its Agent still runs something (#25811): the hub says so only then
+                if let work = try await $0.acceptTodo(target, askedAt: round, option: answer.option, response: answer.response) {
+                    StillRunningNotice.show(work, title: "", todoID: target, passed: true, group: group)
+                }
             } else {
                 // No round to answer by (an ask the accept route cannot name): nothing went.
                 throw APIError(status: 409, message: String(localized: "Already handled"), fields: ["code": TodoAskRefusal.stale])

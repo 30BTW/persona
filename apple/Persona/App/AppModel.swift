@@ -33,6 +33,17 @@ final class AppModel {
     @ObservationIgnored private let hubSelectionDefaults: UserDefaults
     /// The credentials upgrade in flight (upgradeCredentials).
     @ObservationIgnored var credentialsUpgrade: Task<Void, Never>?
+    /// The overview section a chat opens on once, as it appears (a completion notice's View, #25811): read and cleared
+    /// by that chat (`takeOverviewRequest`). Not observed: no view redraws for it.
+    @ObservationIgnored private var overviewRequest: (key: SessionKey, focus: SessionOverviewSection)?
+
+    func requestOverview(_ key: SessionKey, focus: SessionOverviewSection) { overviewRequest = (key, focus) }
+
+    func takeOverviewRequest(for key: SessionKey) -> SessionOverviewSection? {
+        guard let r = overviewRequest, r.key == key else { return nil }
+        overviewRequest = nil
+        return r.focus
+    }
     /// Pairing tokens this launch traded for the device's own, to that token (DeviceCredentialTrade): a socket or a
     /// pairing link still on one goes on with the device's.
     @ObservationIgnored var tradedTokens: [String: String] = [:]

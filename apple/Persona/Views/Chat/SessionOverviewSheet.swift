@@ -145,6 +145,9 @@ struct SessionOverviewSheet: View {
             .onChange(of: subagentsSnapshot.totalCount) { _, _ in
                 if focusSection == .subagents { scrollIfFocused(proxy) }
             }
+            .onChange(of: liveSession?.background?.count ?? 0) { _, _ in
+                if focusSection == .background { scrollIfFocused(proxy) }
+            }
         }
         .task(id: key) {
             rebuildSubagents()
@@ -180,9 +183,16 @@ struct SessionOverviewSheet: View {
         if let onDismiss { onDismiss() } else { dismiss() }
     }
 
+    /// To the section asked for. As the sheet appears its list has not laid out its later sections yet, and a scroll to
+    /// the last one (Background tasks, from a completion notice's View or the header's activity chips) went nowhere: it
+    /// scrolls once now and once more after a moment.
     private func scrollIfFocused(_ proxy: ScrollViewProxy) {
         guard let focusSection else { return }
         Task { @MainActor in
+            withAnimation(Theme.Motion.standard) {
+                proxy.scrollTo(focusSection, anchor: .top)
+            }
+            try? await Task.sleep(for: .milliseconds(350))
             withAnimation(Theme.Motion.standard) {
                 proxy.scrollTo(focusSection, anchor: .top)
             }

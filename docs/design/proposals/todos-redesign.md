@@ -286,7 +286,8 @@ Reminders' rows, amended 2026-11-21: one 12-pt padding, no door, no chevron):
   "Complete, Plan the Kyoto trip" with its value (closes HIG-006 and HIG-007 in To-dos). A tick is optimistic:
   strike-through, a haptic and "Done · Undo" for 4 s, then the row leaves once the list is idle. On a to-do someone is
   working on, the tick first asks "Persona is still working on this. Mark it done and stop?" with **Done and Stop** /
-  **Cancel**.
+  **Cancel** (amended 2026-12-08, #25811: it closes at once as any other, and the app says what its Agent still runs,
+  with View and Undo; DESIGN_SYSTEM 3.4 "To-dos list").
 - **Marks on line 2:** ● needs you (blue), ◐ working (the amber spinner arc, paused off screen and under Reduce
   Motion), ✓ just finished (green), ◷ waiting (an idle clock). To do has no mark. The needs-you mark follows
   DESIGN_SYSTEM 2.7 exactly as on Agents rows, so the two lists never breathe differently.

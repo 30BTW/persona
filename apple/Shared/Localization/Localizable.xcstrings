@@ -31221,29 +31221,6 @@
         }
       }
     },
-    "An Agent is waiting for your answer on this. Mark it done and stop it? [To-dos Actions]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An Agent is waiting for your answer on this. Mark it done and stop it?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agentがあなたの回答を待っています。完了にして止めますか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有 Agent 在等你回答。标为完成并让它停下吗？"
-          }
-        }
-      }
-    },
     "An Agent on %@ gets these for this run only:": {
       "extractionState": "manual",
       "localizations": {
@@ -83690,29 +83667,6 @@
         }
       }
     },
-    "Done and Stop [To-dos Actions]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done and Stop"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完了にして停止"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成并停下"
-          }
-        }
-      }
-    },
     "Done by Persona [To-dos Line]": {
       "extractionState": "manual",
       "localizations": {
@@ -84102,6 +84056,54 @@
           }
         }
       }
+    },
+    "Done: “%@”. Agent “%@” is still %@ [Still Running]": {
+      "comment": "After the owner closed a task whose Agent still runs something (the web's todos.still_running_*): marked done; the task's title, the Agent's name, then what still runs",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done: “%1$@”. Agent “%2$@” is still %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を完了しました · Agent「%2$@」はまだ%3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成「%1$@」· Agent「%2$@」还在%3$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Done: “%@”. Its Agent is still %@ [Still Running]": {
+      "comment": "After the owner closed a task whose Agent still runs something (the web's todos.still_running_*): marked done; the task's title, then what still runs",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done: “%1$@”. Its Agent is still %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を完了しました · その Agent はまだ%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成「%1$@」· 它的 Agent 还在%2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Don’t": {
       "extractionState": "manual",
@@ -132388,6 +132390,30 @@
       },
       "extractionState": "manual"
     },
+    "monitoring [Still Running]": {
+      "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "monitoring"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "監視中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "监听"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Monitoring history is kept for 24 hours: one point every 10 seconds for the last hour, one a minute before that. Gaps while disconnected aren't joined.": {
       "localizations": {
         "en": {
@@ -165199,6 +165225,54 @@
       },
       "extractionState": "manual"
     },
+    "Passed: “%@”. Agent “%@” is still %@ [Still Running]": {
+      "comment": "After the owner closed a task whose Agent still runs something (the web's todos.still_running_*): passed; the task's title, the Agent's name, then what still runs",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passed: “%1$@”. Agent “%2$@” is still %3$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を承認しました · Agent「%2$@」はまだ%3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过「%1$@」· Agent「%2$@」还在%3$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Passed: “%@”. Its Agent is still %@ [Still Running]": {
+      "comment": "After the owner closed a task whose Agent still runs something (the web's todos.still_running_*): passed; the task's title, then what still runs",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passed: “%1$@”. Its Agent is still %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を承認しました · その Agent はまだ%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过「%1$@」· 它的 Agent 还在%2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Pause writers": {
       "localizations": {
         "en": {
@@ -170103,29 +170177,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona はまだ会議の後処理をしています。少ししてからもう一度お試しください。"
-          }
-        }
-      }
-    },
-    "Persona is still working on this. Mark it done and stop? [To-dos Actions]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona is still working on this. Mark it done and stop?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personaがまだ作業中です。完了にして止めますか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 还在做这件事。标为完成并停下吗？"
           }
         }
       }
@@ -183334,6 +183385,54 @@
           "stringUnit": { "state": "translated", "value": "自动回收停下 Agent 的终端" }
         }
       }
+    },
+    "running background work [Still Running]": {
+      "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "running background work"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンド作業を実行中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跑后台任务"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "running a loop [Still Running]": {
+      "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "running a loop"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ループを実行中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跑循环"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Terminal Reclaim Grace Period": {
       "localizations": {
@@ -267447,6 +267546,30 @@
       },
       "extractionState": "manual"
     },
+    "View [Still Running]": {
+      "comment": "Button on the toast: opens that Agent's background tasks (the web's todos.still_running_view)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "View All Chats [Assistant Sidebar 25970]": {
       "comment": "The row under the chats in the iPhone drawer that opens All Chats (as the web sidebar's View all chats)",
       "localizations": {
@@ -270223,6 +270346,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "等 %1$lld 个在忙的结束"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "waiting for a scheduled wake at %@ [Still Running]": {
+      "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*); the wake's time",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "waiting for a scheduled wake at %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の予定の起動を待機中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等 %@ 的定时唤醒"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "waiting for a scheduled wake [Still Running]": {
+      "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "waiting for a scheduled wake"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予定の起動を待機中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等定时唤醒"
           }
         }
       },

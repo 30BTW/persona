@@ -179,7 +179,8 @@ struct ShellWindowHooks: UIViewRepresentable {
         window = nil
     }
 
-    /// Where a touch is taken: the toast's button (Undo), a little around it; nowhere when it has none.
+    /// Where a touch is taken: the toast's buttons (Undo, and View beside it), a little around them; nowhere when it has
+    /// none.
     final class Touchable {
         var rect = CGRect.null
     }

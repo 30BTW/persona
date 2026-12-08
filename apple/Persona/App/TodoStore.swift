@@ -802,11 +802,17 @@ final class TodoStore {
         return created
     }
 
-    func update(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil, api injected: APIClient? = nil) async throws -> TodoItem {
+    /// `notice`: closing it says what its Agent still runs, as the hub answers (#25811, `StillRunningNotice`).
+    func update(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil, api injected: APIClient? = nil,
+                notice: Bool = true) async throws -> TodoItem {
         guard let api = client(for: id, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
         let targetGeneration = generation
         let owner = byID[id]?.manager
-        let res = try await stamped(api.updateTodo(id: id, title: title, notes: notes, done: done), as: owner)
+        let reply = try await api.updateTodoReply(id: id, title: title, notes: notes, done: done)
+        let res = stamped(reply.todo, as: owner)
+        if notice, done == true, let work = reply.stillRunning {
+            StillRunningNotice.show(work, title: res.title, todoID: id, passed: StillRunningContext.passing, group: AppModel.shared.hub?.group ?? "")
+        }
         guard generation == targetGeneration else { return res }
         mutationRevision += 1
         var updated = todos
@@ -1053,10 +1059,15 @@ final class TodoStore {
         var delivered: String?
         switch write {
         case .done(let done):
-            let res = try await stamped(api.setTodoDone(id: id, done: done, opID: opID), as: owner)
+            let reply = try await api.setTodoDoneReply(id: id, done: done, opID: opID)
+            let res = stamped(reply.todo, as: owner)
             answered(.init(read: readsBegun))
             guard generation == targetGeneration else { return TodoWritten(delivered: delivered) }
             replace(res)
+            // closed while its Agent still runs something (#25811): say so, with View and Undo
+            if done, let work = reply.stillRunning {
+                StillRunningNotice.show(work, title: res.title, todoID: id, passed: false, group: AppModel.shared.hub?.group ?? "")
+            }
         case .someday(let on):
             let res = try await stamped(on ? api.setSomeday(id: id, until: nil, opID: opID) : api.clearSomeday(id: id, opID: opID),
                                         as: owner)
@@ -1101,6 +1112,8 @@ final class TodoStore {
     private func answer(_ a: TodoOutbox.AskAnswer, todo id: String, opID: UUID, api: APIClient) async throws -> String? {
         if v1.features().asks, !a.ask.isEmpty {
             do {
+                // What a closed task's Agent still runs comes back from the routes that close it (PATCH done, the
+                // accept route), not from this one (#25811)
                 return try await api.answerAsk(todo: id, ask: a.ask, a.body, opID: opID).delivered
             } catch where TodoAskRefusal.routeMissing(error) {}
         }
@@ -1113,7 +1126,11 @@ final class TodoStore {
             // No round to answer by (an ask from a newer manager the accept route cannot name): nothing went.
             throw APIError(status: 409, message: String(localized: "Already handled"), fields: ["code": TodoAskRefusal.stale])
         }
-        try await api.acceptTodo(target, askedAt: round, option: a.option, response: a.response)
+        let work = try await api.acceptTodo(target, askedAt: round, option: a.option, response: a.response)
+        // it passed it while its Agent still runs something (#25811): the hub says so only then
+        if let work {
+            StillRunningNotice.show(work, title: byID[target]?.title ?? "", todoID: target, passed: true, group: AppModel.shared.hub?.group ?? "")
+        }
         return nil
     }
 
