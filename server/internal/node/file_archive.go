@@ -157,14 +157,16 @@ func (n *Node) archiveEntry(ctx context.Context, req proto.ArchiveEntryRequest) 
 		wantLen = proto.ArchiveEntryChunkBytes
 	}
 
-	// Fast path: continue from an open in-memory cursor for sequential reads, verifying the path and on-disk revision
-	// still match what opened the cursor.
-	if req.StreamID != "" && req.Revision != "" && req.Offset > 0 {
+	// Fast path: continue from an open in-memory cursor for sequential reads (including offset 0 after a length=0 probe),
+	// verifying the path and on-disk revision still match what opened the cursor.
+	if req.StreamID != "" && req.Revision != "" {
 		if resolved := n.resolvePath(req.Path, req.Cwd); resolved != "" {
-			if _, st, err := n.statSafe(resolved); err == nil && fileRevision(st) == req.Revision {
+			if _, st, err := n.statSafe(resolved); err == nil && st.Mode().IsRegular() && fileRevision(st) == req.Revision {
 				if stream := n.archiveStreams.take(req.StreamID, resolved, req.Revision, wantEntry, req.Offset); stream != nil {
 					return n.readArchiveStreamChunk(stream, wantLen)
 				}
+			} else {
+				n.archiveStreams.discard(req.StreamID, resolved, req.Revision, wantEntry)
 			}
 		}
 	}
@@ -1345,10 +1347,30 @@ func (c *archiveStreamCache) take(id proto.ArchiveStreamID, path, revision, entr
 	return found
 }
 
+func (c *archiveStreamCache) discard(id proto.ArchiveStreamID, path, revision, entry string) {
+	if id == "" {
+		return
+	}
+	var closed *archiveStream
+	c.mu.Lock()
+	if s, ok := c.streams[id]; ok && s.path == path && s.revision == revision && s.entry == entry {
+		delete(c.streams, id)
+		closed = s
+		if len(c.streams) == 0 && c.timer != nil {
+			c.timer.Stop()
+			c.timer = nil
+		}
+	}
+	c.mu.Unlock()
+	if closed != nil {
+		closed.close()
+	}
+}
+
 func (c *archiveStreamCache) evictLocked(now time.Time) []*archiveStream {
 	var expired []*archiveStream
 	for k, s := range c.streams {
-		if now.Sub(s.lastUsed) > archiveStreamTTL {
+		if now.Sub(s.lastUsed) >= archiveStreamTTL {
 			delete(c.streams, k)
 			expired = append(expired, s)
 		}
@@ -1357,22 +1379,34 @@ func (c *archiveStreamCache) evictLocked(now time.Time) []*archiveStream {
 }
 
 func (c *archiveStreamCache) armTimerLocked() {
-	if c.timer != nil {
+	if c.timer != nil || len(c.streams) == 0 {
 		return
 	}
-	c.timer = time.AfterFunc(archiveStreamTTL, func() {
+	var earliest time.Time
+	for _, s := range c.streams {
+		exp := s.lastUsed.Add(archiveStreamTTL)
+		if earliest.IsZero() || exp.Before(earliest) {
+			earliest = exp
+		}
+	}
+	wait := max(time.Until(earliest), 0)
+	var t *time.Timer
+	t = time.AfterFunc(wait, func() {
 		var expired []*archiveStream
 		c.mu.Lock()
+		if c.timer != t {
+			c.mu.Unlock()
+			return
+		}
 		c.timer = nil
 		expired = c.evictLocked(time.Now())
-		if len(c.streams) > 0 {
-			c.armTimerLocked()
-		}
+		c.armTimerLocked()
 		c.mu.Unlock()
 		for _, old := range expired {
 			old.close()
 		}
 	})
+	c.timer = t
 }
 
 func (c *archiveStreamCache) closeAll() {

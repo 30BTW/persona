@@ -13,10 +13,13 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf16"
 
@@ -1028,5 +1031,207 @@ func TestArchivePathGuardAndRPCDispatch(t *testing.T) {
 	// Ensure nothing was extracted onto disk in home besides the files we explicitly wrote.
 	if _, err := os.Stat(filepath.Join(home, "folder")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("archive entry should never be extracted to disk, stat err=%v", err)
+	}
+}
+
+type archiveCloserFunc func() error
+
+func (fn archiveCloserFunc) Close() error { return fn() }
+
+func TestArchiveEntryReusesProbedStreamAtOffsetZero(t *testing.T) {
+	n, home := newArchiveTestNode(t)
+	ctx := context.Background()
+
+	zipPath := filepath.Join(home, "probe-reuse.zip")
+	body := strings.Repeat("probed archive payload line\n", 120)
+	if err := os.WriteFile(zipPath, buildZipBytes(t, []testArchiveItem{
+		{name: "notes.txt", data: []byte(body)},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := n.archiveList(ctx, proto.ArchiveListRequest{Path: "~/probe-reuse.zip"})
+	if err != nil {
+		t.Fatalf("archiveList: %v", err)
+	}
+
+	probe, err := n.archiveEntry(ctx, proto.ArchiveEntryRequest{
+		Path: "~/probe-reuse.zip", Entry: "notes.txt", Revision: list.Revision, Offset: 0, Length: 0,
+	})
+	if err != nil || probe.StreamID == "" || probe.Mime != "text/plain" {
+		t.Fatalf("probe = %+v, err=%v", probe, err)
+	}
+
+	// First data chunk at offset 0 with probe.StreamID must reuse the exact cached cursor.
+	c1, err := n.archiveEntry(ctx, proto.ArchiveEntryRequest{
+		Path: "~/probe-reuse.zip", Entry: "notes.txt", Revision: list.Revision,
+		StreamID: probe.StreamID, Offset: 0, Length: 128,
+	})
+	if err != nil || c1.EOF || len(c1.Data) != 128 {
+		t.Fatalf("c1 = %+v, err=%v", c1, err)
+	}
+	if c1.StreamID != probe.StreamID {
+		t.Fatalf("c1.StreamID = %q, want reused probe.StreamID %q", c1.StreamID, probe.StreamID)
+	}
+	n.archiveStreams.mu.Lock()
+	cached := len(n.archiveStreams.streams)
+	n.archiveStreams.mu.Unlock()
+	if cached != 1 {
+		t.Fatalf("cached streams after offset-0 reuse = %d, want 1", cached)
+	}
+
+	// Final chunk reaches EOF and empties the cache.
+	c2, err := n.archiveEntry(ctx, proto.ArchiveEntryRequest{
+		Path: "~/probe-reuse.zip", Entry: "notes.txt", Revision: list.Revision,
+		StreamID: c1.StreamID, Offset: 128, Length: len(body),
+	})
+	if err != nil || !c2.EOF || string(c1.Data)+string(c2.Data) != body {
+		t.Fatalf("c2 failed: len1=%d len2=%d eof=%v err=%v", len(c1.Data), len(c2.Data), c2.EOF, err)
+	}
+	n.archiveStreams.mu.Lock()
+	cached = len(n.archiveStreams.streams)
+	n.archiveStreams.mu.Unlock()
+	if cached != 0 {
+		t.Fatalf("cached streams after EOF = %d, want 0", cached)
+	}
+}
+
+func TestArchiveEntryDiscardsStaleStreamOnRevisionMismatch(t *testing.T) {
+	n, home := newArchiveTestNode(t)
+	ctx := context.Background()
+
+	zipPath := filepath.Join(home, "mutating.zip")
+	if err := os.WriteFile(zipPath, buildZipBytes(t, []testArchiveItem{
+		{name: "data.txt", data: []byte(strings.Repeat("v1 ", 200))},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := n.archiveList(ctx, proto.ArchiveListRequest{Path: "~/mutating.zip"})
+	if err != nil {
+		t.Fatalf("archiveList: %v", err)
+	}
+	c1, err := n.archiveEntry(ctx, proto.ArchiveEntryRequest{
+		Path: "~/mutating.zip", Entry: "data.txt", Revision: list.Revision, Offset: 0, Length: 64,
+	})
+	if err != nil || c1.StreamID == "" || c1.EOF {
+		t.Fatalf("c1 = %+v, err=%v", c1, err)
+	}
+
+	// Mutate the archive on disk so its revision changes.
+	if err := os.WriteFile(zipPath, buildZipBytes(t, []testArchiveItem{
+		{name: "data.txt", data: []byte(strings.Repeat("v2-longer ", 300))},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = n.archiveEntry(ctx, proto.ArchiveEntryRequest{
+		Path: "~/mutating.zip", Entry: "data.txt", Revision: list.Revision,
+		StreamID: c1.StreamID, Offset: 64, Length: 64,
+	})
+	assertArchiveRPCCode(t, err, proto.CodeFileChanged)
+
+	n.archiveStreams.mu.Lock()
+	cached := len(n.archiveStreams.streams)
+	n.archiveStreams.mu.Unlock()
+	if cached != 0 {
+		t.Fatalf("stale stream was not discarded on revision mismatch: cached=%d, want 0", cached)
+	}
+}
+
+func TestArchiveStreamCacheExpiresRemainingTTLAndGuardsTimerIdentity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var c archiveStreamCache
+		defer c.closeAll()
+
+		var closed1, closed2 atomic.Bool
+		s1 := &archiveStream{path: "/a.zip", revision: "r1", entry: "1", closers: []io.Closer{archiveCloserFunc(func() error { closed1.Store(true); return nil })}}
+		s2 := &archiveStream{path: "/a.zip", revision: "r1", entry: "2", closers: []io.Closer{archiveCloserFunc(func() error { closed2.Store(true); return nil })}}
+
+		c.put(s1)
+		<-time.After(10 * time.Second)
+		c.put(s2)
+
+		// At t=30s (exact archiveStreamTTL for s1), s1 must be evicted while s2 still has 10s left.
+		<-time.After(20 * time.Second)
+		synctest.Wait()
+		if !closed1.Load() {
+			t.Fatal("s1 was not evicted at exact TTL (30s)")
+		}
+		if closed2.Load() {
+			t.Fatal("s2 was evicted prematurely at 20s")
+		}
+
+		// At t=40s (exact archiveStreamTTL for s2), s2 must be evicted (not lingering until t=60s).
+		<-time.After(10 * time.Second)
+		synctest.Wait()
+		if !closed2.Load() {
+			t.Fatal("s2 was not evicted at its remaining TTL (t=40s)")
+		}
+
+		// Timer-identity race: an old AfterFunc callback blocked on c.mu must not clobber a newly armed timer.
+		var closed3, closed4 atomic.Bool
+		s3 := &archiveStream{path: "/b.zip", revision: "r1", entry: "3", closers: []io.Closer{archiveCloserFunc(func() error { closed3.Store(true); return nil })}}
+		s4 := &archiveStream{path: "/b.zip", revision: "r1", entry: "4", closers: []io.Closer{archiveCloserFunc(func() error { closed4.Store(true); return nil })}}
+
+		id3 := c.put(s3)
+		c.mu.Lock()
+		<-time.After(archiveStreamTTL)
+		// Old timer callback has now fired and is waiting on c.mu.Lock().
+		// Simulate take(id3) stopping it and a subsequent put(s4) arming a new timer before the old callback runs.
+		delete(c.streams, id3)
+		if c.timer != nil {
+			c.timer.Stop()
+			c.timer = nil
+		}
+		s4.id = "s4"
+		s4.lastUsed = time.Now()
+		c.streams[s4.id] = s4
+		c.armTimerLocked()
+		newTimer := c.timer
+		c.mu.Unlock()
+
+		synctest.Wait()
+		c.mu.Lock()
+		gotTimer := c.timer
+		c.mu.Unlock()
+		if gotTimer != newTimer {
+			t.Fatalf("stale timer callback clobbered newer timer: got %p, want %p", gotTimer, newTimer)
+		}
+		if closed4.Load() {
+			t.Fatal("s4 was evicted immediately")
+		}
+		_ = closed3.Load()
+	})
+}
+
+func TestNodeServeClosesArchiveStreamsOnExit(t *testing.T) {
+	n, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.logger = log.New(io.Discard, "", 0)
+	n.home = t.TempDir()
+
+	var closed atomic.Bool
+	n.archiveStreams.put(&archiveStream{
+		path:     "/demo.zip",
+		revision: "r1",
+		entry:    "hello.txt",
+		closers:  []io.Closer{archiveCloserFunc(func() error { closed.Store(true); return nil })},
+	})
+
+	pr, pw := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- n.Serve(ctx, pr, io.Discard) }()
+
+	_ = pw.Close()
+	cancel()
+	select {
+	case <-serveDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Node.Serve did not exit")
+	}
+	if !closed.Load() {
+		t.Fatal("expected Node.Serve exit to close cached archive streams")
 	}
 }
