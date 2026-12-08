@@ -108,10 +108,11 @@ func TestPutSettingsIsAllOrNothing(t *testing.T) {
 	if _, err := d.Setting(ctx, "model_config.a", &r); err != nil || r.Revision != 1 {
 		t.Fatalf("half written: %+v %v", r, err)
 	}
-	// A failing statement rolls the earlier ones back: "\u0000" is valid JSON Postgres' jsonb refuses.
-	err = d.PutSettings(ctx, map[string]any{"model_config.a": map[string]int{"revision": 3}, "model_config.z": "\u0000"})
+	// A failing statement rolls the earlier ones back: a lone surrogate escape is valid JSON that Postgres' jsonb
+	// refuses (a NUL no longer fails: #26047 strips it before the write).
+	err = d.PutSettings(ctx, map[string]any{"model_config.a": map[string]int{"revision": 3}, "model_config.z": json.RawMessage(`"\ud800"`)})
 	if err == nil {
-		t.Fatal("jsonb took a NUL")
+		t.Fatal("jsonb took a lone surrogate")
 	}
 	if _, err := d.Setting(ctx, "model_config.a", &r); err != nil || r.Revision != 1 {
 		t.Fatalf("not rolled back: %+v %v", r, err)

@@ -475,7 +475,11 @@ func TestInboxJSONMigrationKeepsStoredItems(t *testing.T) {
 	page := func(sql string) string {
 		t.Helper()
 		// Planned each time: a statement prepared before the migration would fail once, then be prepared again.
-		rows, err := d.pool.Query(ctx, sql, pgx.QueryExecModeExec, false, 50)
+		args := []any{pgx.QueryExecModeExec, false, 50}
+		if strings.Contains(sql, "$4") { // since #26001: no source and no source_label filter
+			args = append(args, "", "")
+		}
+		rows, err := d.pool.Query(ctx, sql, args...)
 		if err != nil {
 			t.Fatal(err)
 		}
