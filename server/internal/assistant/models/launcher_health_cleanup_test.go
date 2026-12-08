@@ -644,4 +644,45 @@ func TestMultiProtocolRecordHealthEmptyEndpointsAndUsageLimitIsolation(t *testin
 			t.Fatalf("relay-claude view = (%+v, %v), want failing(usage_limit) with [opus]", claudeView, ok)
 		}
 	})
+
+	t.Run("expired multi-protocol endpoint usage limit does not drop subsequent non-usage-limit failures", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		expired := now.Add(-time.Minute)
+		c := setup(t, &HealthStore{
+			Records: []LauncherHealth{{
+				Machine:     "box",
+				Launcher:    "relay-claude",
+				Channel:     "relay-mp",
+				ChannelKind: proto.ChannelManaged,
+				Agent:       "claude",
+				State:       HealthFailing,
+				Kind:        ErrKindUsageLimit,
+				Error:       "usage limit reached",
+				ResetsAt:    &expired,
+				CheckedAt:   now.Add(-5 * time.Minute),
+				Source:      HealthSourceSession,
+				Endpoints: []assistantwire.EndpointHealth{{
+					Protocol:  proto.ProtocolAnthropicMessages,
+					Runtime:   "claude",
+					Launcher:  "relay-claude",
+					State:     assistantwire.LauncherHealthFailing,
+					Kind:      assistantwire.LauncherErrorKind(ErrKindUsageLimit),
+					Error:     "usage limit reached",
+					CheckedAt: now.Add(-5 * time.Minute),
+				}},
+			}},
+		})
+
+		c.RecordHealth(ctx, "box", "relay-claude", HealthResult{
+			Agent:  "claude",
+			Kind:   ErrKindAuth,
+			Err:    "401 invalid api key",
+			Source: HealthSourceCheck,
+		})
+		claudeView, ok := c.LauncherHealth(ctx, "box", "relay-claude")
+		if !ok || claudeView.State != HealthFailing || claudeView.Kind != ErrKindAuth {
+			t.Fatalf("relay-claude after expired limit + auth failure = (%+v, %v), want failing(auth)", claudeView, ok)
+		}
+	})
 }

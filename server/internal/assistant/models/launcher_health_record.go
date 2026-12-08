@@ -220,7 +220,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		if multiProtoEndpoints {
 			if idx := findEndpointIndex(rec.Endpoints, target.protocol); idx >= 0 {
 				ep := rec.Endpoints[idx]
-				limited = ep.State == assistantwire.LauncherHealthFailing && ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit)
+				limited = ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) && rec.withEndpoint(ep, target.launcher).Failing()
 			}
 		} else {
 			limited = rec.Kind == ErrKindUsageLimit && rec.Failing()
@@ -336,8 +336,8 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	if target.multiProto && target.protocol != "" {
 		for _, existing := range old.Endpoints {
 			if existing.Protocol != target.protocol &&
-				existing.State == assistantwire.LauncherHealthFailing &&
-				existing.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) {
+				existing.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) &&
+				old.withEndpoint(existing, "").Failing() {
 				otherUsageLimited = true
 				break
 			}
