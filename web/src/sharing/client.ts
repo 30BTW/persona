@@ -84,7 +84,7 @@ export class SharesClient {
       client_request_id: uuid(), machine: this.machine, session_id: this.session, ...policy,
       ...(this.targetKind === "assistant" ? { show_tools: false } : {}),
       ...(acknowledgement ? { acknowledgement } : {}),
-    }); // Deliberately one attempt. A lost response is recovered through tokenless list/revoke/recreate.
+    }); // Deliberately one attempt. Check Existing links after a lost response.
   }
   list() { return this.request<{ shares: ShareMetadata[] }>(`${this.sharesBase}?${new URLSearchParams({ machine: this.machine, session_id: this.session })}`); }
   get(id: string) {

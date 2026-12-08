@@ -617,7 +617,7 @@ describe("sharing uses the frozen HTTP contract", () => {
       copiedText: "Link copied",
       copyFailedText: "Couldn't copy the link",
       legacyBtn: "Get copyable link",
-      legacyKeepsOld: /existing link keeps working/i,
+      legacyKeepsOld: /keeping any link you already shared/i,
       legacyReady: /previous link keeps working/i,
       forbiddenOnce: /shown only once/i,
       createdHint: /Existing links/,
@@ -628,7 +628,7 @@ describe("sharing uses the frozen HTTP contract", () => {
       copiedText: "链接已复制",
       copyFailedText: "无法复制链接",
       legacyBtn: "获取可复制链接",
-      legacyKeepsOld: /旧链接.*仍可继续使用/,
+      legacyKeepsOld: /保留此前分享的链接/,
       legacyReady: /旧链接.*仍可继续使用/,
       forbiddenOnce: /仅显示一次|只显示一次/,
       createdHint: /已有链接/,
@@ -639,7 +639,7 @@ describe("sharing uses the frozen HTTP contract", () => {
       copiedText: "コピーしました",
       copyFailedText: "コピーできませんでした",
       legacyBtn: "コピー用リンクを取得",
-      legacyKeepsOld: /元のリンク.*引き続き使えます/,
+      legacyKeepsOld: /共有済みのリンクを残したまま/,
       legacyReady: /元のリンク.*引き続き使えます/,
       forbiddenOnce: /一度だけ表示/,
       createdHint: /既存のリンク/,
@@ -770,6 +770,51 @@ describe("sharing uses the frozen HTTP contract", () => {
       }
     },
   );
+
+  it.each([
+    { lang: "en", kind: "agent", message: "Couldn't retrieve a copy of this link. Your previously shared links were kept." },
+    { lang: "zh-Hans", kind: "assistant", message: "无法取回这个链接。此前分享的链接已保留。" },
+    { lang: "ja", kind: "agent", message: "このリンクを取得できませんでした。共有済みのリンクは保持されています。" },
+  ] as const)("explains a link recovery conflict in $lang", async ({ lang, kind, message }) => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await initI18n(lang);
+    const session = { machine_id: "computer-synthetic", session_id: "session-synthetic", manager: "assistant-synthetic" } as Session;
+    const issuePath = `/api/v1/${kind}-shares/share-1/link`;
+    let errorCode = "share_link_unrecoverable";
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (init?.method === "POST" && String(url).endsWith(issuePath)) {
+        return response({ code: errorCode }, 409);
+      }
+      return response({ shares: [share()] });
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(SharingDialog, { session, targetKind: kind, onClose: () => {} })));
+      const issueButton = await vi.waitFor(() => {
+        const button = document.querySelector<HTMLButtonElement>('[data-sharing-issue-link="share-1"]');
+        expect(button).not.toBeNull();
+        return button!;
+      });
+      await act(async () => issueButton.click());
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
+      expect(document.querySelector('[role="alert"]')?.textContent).not.toContain(errorCode);
+      expect(document.querySelector("[data-sharing-link], [data-sharing-legacy-issued]")).toBeNull();
+
+      errorCode = "unrecognized_share_error";
+      await act(async () => issueButton.click());
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(sharingError("failure")));
+      expect(document.querySelector('[role="alert"]')?.textContent).not.toContain(errorCode);
+      expect(fetch.mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).endsWith(issuePath))).toHaveLength(2);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      await initI18n("zh-Hans");
+    }
+  });
 
   it("drops invalid or same-origin URLs from list and rejects them from issueLink", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {

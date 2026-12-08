@@ -438,7 +438,7 @@ func TestLegacyHashOnlyShareIssuesAdditionalLinkKeepingOldWorking(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	call := func(c devicewire.Caller, aa *devicewire.AssistantShareAuthority, method, path string, body any) (int, map[string]any, string) {
+	callOn := func(dev *Devices, c devicewire.Caller, aa *devicewire.AssistantShareAuthority, method, path string, body any) (int, map[string]any, string) {
 		t.Helper()
 		var reader *bytes.Reader
 		if body != nil {
@@ -455,10 +455,13 @@ func TestLegacyHashOnlyShareIssuesAdditionalLinkKeepingOldWorking(t *testing.T) 
 		}
 		r = r.WithContext(rctx)
 		w := httptest.NewRecorder()
-		d.Handler(http.NotFoundHandler()).ServeHTTP(w, r)
+		dev.Handler(http.NotFoundHandler()).ServeHTTP(w, r)
 		var out map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
 		return w.Code, out, w.Body.String()
+	}
+	call := func(c devicewire.Caller, aa *devicewire.AssistantShareAuthority, method, path string, body any) (int, map[string]any, string) {
+		return callOn(d, c, aa, method, path, body)
 	}
 
 	// Legacy shares start with no public_url in list/detail, while old links still read publicly.
@@ -505,6 +508,10 @@ func TestLegacyHashOnlyShareIssuesAdditionalLinkKeepingOldWorking(t *testing.T) 
 	}
 	newAsstURL := issuedAsst["public_url"].(string)
 	newAsstToken := strings.TrimPrefix(newAsstURL, d.cfg.SharePublicOrigin+"/share/")
+	code, issuedAsstAgain, _ := call(caller, &asstAuth, "POST", "/api/v1/assistant-shares/"+asstShare.Meta.ID+"/link", map[string]any{})
+	if code != http.StatusOK || issuedAsstAgain["public_url"] != newAsstURL {
+		t.Fatalf("idempotent assistant /link mismatch: status=%d", code)
+	}
 
 	// Both old and new tokens resolve publicly to the same share!
 	for _, tok := range []string{oldAgentToken, newAgentToken} {
@@ -524,6 +531,73 @@ func TestLegacyHashOnlyShareIssuesAdditionalLinkKeepingOldWorking(t *testing.T) 
 	}
 	if code, _, raw := call(caller, &asstAuth, "GET", "/api/v1/assistant-shares", nil); code != 200 || !strings.Contains(raw, newAsstURL) {
 		t.Fatalf("assistant list missing newly issued URL: %d", code)
+	}
+
+	changedHandle := bytes.Clone(handle)
+	changedHandle[0] ^= 1
+	for _, failure := range []struct {
+		name, keyPath string
+		handle        []byte
+	}{
+		{"wrong_key", filepath.Join(t.TempDir(), "secret.key"), handle},
+		{"changed_handle", keyPath, changedHandle},
+	} {
+		broken := New(Options{Store: store, SecretKey: failure.keyPath, ManagerID: "assistant"})
+		broken.cfg = d.cfg
+		broken.cfg.ShareRoutingHandle = failure.handle
+		for _, share := range []struct {
+			kind, id, oldToken, additionalToken string
+			authority                           *devicewire.AssistantShareAuthority
+		}{
+			{"agent", agentShare.Meta.ID, oldAgentToken, newAgentToken, nil},
+			{"assistant", asstShare.Meta.ID, oldAsstToken, newAsstToken, &asstAuth},
+		} {
+			t.Run(failure.name+"/"+share.kind, func(t *testing.T) {
+				readRow := func() db.ShareRow {
+					t.Helper()
+					var row db.ShareRow
+					if err := store.ShareTransaction(ctx, func(tx *db.ShareTx) error {
+						var err error
+						row, err = tx.Share(share.id)
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+					return row
+				}
+				before := readRow()
+				if before.SecondaryHash != shareHash([]byte(share.additionalToken)) || before.TokenSealed == "" {
+					t.Fatal("missing previously issued link")
+				}
+				// Restore the fixture if the request mutates it, so each failure mode is independent.
+				t.Cleanup(func() {
+					if err := store.ShareTransaction(ctx, func(tx *db.ShareTx) error { return tx.SaveShare(before) }); err != nil {
+						t.Error(err)
+					}
+				})
+				path := "/api/v1/" + share.kind + "-shares/" + share.id
+				if status, _, raw := callOn(broken, caller, share.authority, "GET", path, nil); status != http.StatusOK || strings.Contains(raw, "public_url") {
+					t.Fatalf("owner detail should omit the unrecoverable URL: status=%d", status)
+				}
+				status, result, raw := callOn(broken, caller, share.authority, "POST", path+"/link", map[string]any{})
+				if status != http.StatusConflict || result["code"] != "share_link_unrecoverable" {
+					t.Errorf("issue link: status=%d code=%v preserved_previous=%v", status, result["code"], result["preserved_previous"])
+				}
+				if strings.Contains(raw, "public_url") || strings.Contains(raw, "preserved_previous") {
+					t.Error("conflict returned link issuance fields")
+				}
+				after := readRow()
+				if after.Hash != before.Hash || after.SecondaryHash != before.SecondaryHash || after.TokenSealed != before.TokenSealed {
+					t.Error("issue link rewrote stored link credentials")
+				}
+				// Public reads under the original handle must still work even if owner recovery failed.
+				for i, token := range []string{share.oldToken, share.additionalToken} {
+					if status, _, _ := call(anon, nil, "GET", "/api/public/agent-shares/"+token, nil); status != http.StatusOK {
+						t.Errorf("public read for original token %d: status=%d, want 200", i+1, status)
+					}
+				}
+			})
+		}
 	}
 
 	// Revoking the Agent share invalidates BOTH the original legacy link and the additional link.

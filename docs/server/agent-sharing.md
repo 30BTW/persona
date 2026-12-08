@@ -557,7 +557,7 @@ ShareMetadata = {
   share_id,revision,content_version,selection:{mode,count},
   include_future,show_tools,created_at,updated_at,expires_at,
   status:"active"|"revoked"|"expired",
-  publication_status:"frozen"|"live"|"paused",pause_reason:string|null
+  publication_status:"frozen"|"live"|"paused",pause_reason:string|null,public_url?:string
 }
 ```
 
@@ -592,11 +592,12 @@ routes also require that the named manager currently owns the machine.
 | `POST /api/v1/sessions/{mid}/{sid}/ownership-claim` | `{verification_id,verification_version,confirmed:true}` → `{owner_subject,owner_revision,incarnation,audit_id}`; primary hub only (`409 member_hub` on members), live re-checks device binding/revocation and session incarnation |
 | `POST /api/v1/sessions/{mid}/{sid}/share-preview` | Exact proposed policy below → `{preview_id,expires_at,policy_version:1,selected_count,omitted_count,messages,next_cursor,requires_insecure_transport_ack,transport_warning}` |
 | `GET /api/v1/sessions/{mid}/{sid}/share-preview/{preview_id}?cursor=&limit=100` | Same bound preview |
-| `POST /api/v1/agent-shares` | Creation below → 201 `{share:ShareMetadata,public_url}`; raw link returned once |
-| `GET /api/v1/agent-shares?machine=&session_id=` | `{shares:ShareMetadata[]}`; tokenless, same subject across devices |
-| `GET /api/v1/agent-shares/{share_id}` | `{share,can_widen,reason}` |
+| `POST /api/v1/agent-shares` | Creation below → 201 `{share:ShareMetadata,public_url}` |
+| `GET /api/v1/agent-shares?machine=&session_id=` | `{shares:ShareMetadata[]}` for the same owner subject across devices, with `public_url` on recoverable active shares |
+| `GET /api/v1/agent-shares/{share_id}` | `{share,can_widen,reason}`, with `share.public_url` when recoverable |
 | `GET /api/v1/agent-shares/{share_id}/messages?cursor=&limit=100` | `{revision,content_version,messages,next_cursor}` from sealed content, without reaching the node |
-| `PATCH /api/v1/agent-shares/{share_id}` | Policy change below → `{share}` |
+| `PATCH /api/v1/agent-shares/{share_id}` | Policy change below → `{share}`, with `share.public_url` when recoverable |
+| `POST /api/v1/agent-shares/{share_id}/link` | Empty body or `{}` → 200 `{share,public_url,preserved_previous}`. Recovers the copyable link or issues the share's single additional link. |
 | `DELETE /api/v1/agent-shares/{share_id}` | `{expected_revision}` → `{share_id,revision,status:"revoked"}` |
 
 A denied catalog contains only `{can_share:false,reason,can_include_future:false,
@@ -619,6 +620,7 @@ plain-language guidance without collapsing every failure into "unavailable":
 | `manager_unsupported` | 409 (or denied catalog `reason`) | The connected manager lacks `agent_sharing.v1` or is too old for the node's sharing projection. |
 | `authority_unavailable` | 409 / 503 (or denied catalog `reason`) | Sharing authority is stale/missing for a non-derived machine, or the responsible manager/store is unreachable. |
 | `ownership_unbound`, `not_owner`, `owner_enrollment_required` | 403 / 409 (or denied catalog `reason`) | Ownership or device-enrollment preconditions are not met. |
+| `share_link_unrecoverable` | 409 | The owner requested `/link` for a share that already has an additional link, and the stored capability could not be recovered. The request leaves both links in place. |
 
 Reachability is checked before node capability so an offline computer reports
 `machine_offline` rather than `node_outdated` or `source_unsupported`, and
@@ -644,12 +646,11 @@ Creation uses that exact policy:
 Future and tools default off; lifetime defaults to 3 days. Only 1, 3, 7 and 30 days
 are accepted. Every later expiry is capped at creation plus 30 days. The capability
 is canonical base64url of a 16-byte opaque roster routing handle plus a CSPRNG
-32-byte secret (64 characters, 256 bits of secret entropy). Only SHA-256 of the
-**complete token** is stored, never the raw token or a recoverable token secret.
+32-byte secret (64 characters, 256 bits of secret entropy).
 An identical committed creation replay returns 409 `creation_already_committed`
 with tokenless metadata; a changed request under the same UUID returns 409
-`idempotency_conflict`. A lost link is recovered by list, revoke and recreate,
-never by token reconstruction or automatic create retries.
+`idempotency_conflict`. After a lost creation response, check the owner list for
+the share and its recoverable URL.
 
 Update preview uses `operation:"update"`, `share_id`, `expected_revision`,
 `expected_content_version`, proposed optional `include_future`, `show_tools`,
@@ -665,6 +666,39 @@ Replacement, tools-on, future-on/reactivation, or expiry extension needs
 `remove_message_ids` and selection replacement are mutually exclusive.
 Policy changes advance revision; public content changes advance content version.
 Revoked and expired capabilities cannot be revived.
+
+### Recover or issue a link
+
+The manager stores the SHA-256 hash of the complete original token in
+`agent_shares.token_hash`. `secondary_token_hash` holds the hash of an optional
+additional token on the same share. `token_sealed` holds the one copyable token
+encrypted with AES-256-GCM using the manager's `secret.key`. The sealing registry
+includes this column for manager key rotation. The manager uses the plaintext
+transiently to issue or recover a link. Stored share headers, bodies, and logs
+exclude plaintext tokens and URLs.
+
+The enrolled owner can receive `public_url` from create, list, detail, update, and
+`/link`. Recovery requires an active, unexpired share, a usable public origin,
+and a decrypted token that matches one of the row's hashes and the current
+routing handle. Other owner subjects, administrators, anonymous callers, and
+system callers cannot recover a URL. Owner responses that carry a URL use
+`Cache-Control: no-store`. Revocation clears `token_sealed` and disables both
+links. Expired shares omit the URL and both links stop serving content.
+
+`/link` requires current sharing authority. It returns a recoverable URL
+idempotently, with `preserved_previous` set to whether an additional token exists.
+Revoked or expired shares return `404 not_found`.
+When recovery fails and `secondary_token_hash` is empty, including for a legacy
+hash-only share, the server can issue one additional token. It stores the new
+hash and ciphertext on that share, preserves the original hash, and returns
+`preserved_previous:true`. Both tokens share the same policy, expiry, and
+revocation lifecycle.
+
+If recovery fails after an additional link was issued, `/link` returns
+`409 share_link_unrecoverable` before changing either stored hash or the
+ciphertext. Public reads use the hashes independently of the ciphertext.
+A retired routing handle or lost sharing authority can still
+prevent either link from resolving.
 
 ## Future publication and public read
 
@@ -695,9 +729,11 @@ GET /api/public/agent-shares/{token}?limit=100&cursor=<opaque>
 ```
 
 Public reads consume prepared Postgres content only. The token selects one original
-manager routing identity, with no fan-out/default fallback. Manager removal retires
-its handle permanently; machine moves and remove/recreate advance assignment
-identity. Every successful public response carries separate private authority
+manager routing identity, with no fan-out/default fallback. The manager hashes the
+presented token, matches either stored hash, and scopes cursors to the presented
+token's hash. Manager removal retires its handle permanently. Moving or
+recreating a machine advances its assignment identity. Every successful public
+response carries separate private authority
 metadata in the bus envelope; the hub verifies it against the current authoritative
 roster and removes it. Moving a machine back does not revive old capabilities.
 Unknown/unavailable authority, invalid token, revoked or expired shares return the
@@ -750,7 +786,8 @@ fixture, never the production database.
 - API5/function authorization: closed admin/CSRF boundary, ordinary enrolled device
   management only, exact anonymous exemption in direct and center dispatch.
 - API6/sensitive flows: preview bound to policy/actor/incarnation/assignment/revisions,
-  one-time capability, hash-only idempotency, no expiry/revoke revival.
+  tokenless creation replay, encrypted owner-only recovery, one additional link
+  per share, and no expiry/revoke revival.
 - API8/configuration: independent HTTP or HTTPS origin, HTTP warning/ack, missing
   public build, strict CSP/security headers on success/error/panic, no app fallback.
 - API9/inventory: explicit manager/node capabilities and honest source denials,

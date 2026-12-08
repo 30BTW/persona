@@ -1318,16 +1318,19 @@ func (d *Devices) assistantShareIssueLink(w http.ResponseWriter, r *http.Request
 		if err != nil {
 			return err
 		}
-		origin, handle := d.sharingOrigin()
-		if origin == "" || len(handle) != 16 {
-			return shareFail("public_origin_unavailable")
-		}
 		if existingURL := d.recoverShareURL(row, s.Meta); existingURL != "" {
 			metaOut := s.Meta
 			metaOut.PublicURL = existingURL
 			body = map[string]any{"share": metaOut, "public_url": existingURL, "preserved_previous": row.SecondaryHash != ""}
 			shareReportAssistant(w, auth)
 			return nil
+		}
+		if row.SecondaryHash != "" {
+			return shareFail("share_link_unrecoverable")
+		}
+		origin, handle := d.sharingOrigin()
+		if origin == "" || len(handle) != 16 {
+			return shareFail("public_origin_unavailable")
 		}
 		token, err := d.mintShareToken(handle)
 		if err != nil {

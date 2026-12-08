@@ -92,10 +92,12 @@ than requiring per-conversation claims:
 | `PUT /api/v1/admin/managers/{id}/owner` | `{owner_subject,expected_revision,reason}` binds or rebinds the manager and writes `manager_owner_binding_audit` |
 | `DELETE /api/v1/admin/managers/{id}/owner` | `{expected_revision,reason}` unbinds the manager and writes `manager_owner_binding_audit` |
 
-Every assistant management request and every public read verifies the live manager-owner
-binding on the primary hub (`server/internal/hub/sharing_admin_assistant.go`):
+The primary hub checks the current manager-owner binding for assistant management
+and public reads (`server/internal/hub/sharing_admin_assistant.go`).
 
-- Unbound managers return `manager_owner_unbound` (pointing to **Hub Admin › Sharing › Sharing owners › Assistants**).
+- An unbound manager returns `manager_owner_unbound` for creation, `/link`, and widening
+  (pointing to **Hub Admin › Sharing › Sharing owners › Assistants**). The recorded owner
+  can still view, narrow, or revoke an existing share.
 - Enrolled devices belonging to a different owner subject receive uniform `404 not_found`
   with no existence leak.
 - Managers without attached computers still receive a manager-scoped sharing routing
@@ -118,8 +120,8 @@ Lifecycle semantics (`server/internal/devices/sharing_assistant.go`):
 ## Management API
 
 Assistant sharing routes use the same enrolled device bearer header, explicit
-`X-Persona-Manager`, JSON write checks, and one-time capability semantics as Agent
-session sharing:
+`X-Persona-Manager`, JSON write checks, and owner-only link recovery as Agent
+session sharing.
 
 | Request | Response |
 | --- | --- |
@@ -127,14 +129,35 @@ session sharing:
 | `POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview` | Byte-identical preview with `can_create`, `omissions`, `omission_counts`, `automated_summary_warning` (`show_tools` must be `false`) |
 | `GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview/{preview_id}` | Paginated preview |
 | `POST /api/v1/assistant-shares` | 201 `{share,public_url}`; refuses empty previews and `show_tools:true` |
-| `GET /api/v1/assistant-shares?machine=&session_id=` | Tokenless share metadata for the conversation |
-| `GET /api/v1/assistant-shares/{share_id}` | `{share,can_widen,reason}` |
+| `GET /api/v1/assistant-shares?machine=&session_id=` | `{shares:ShareMetadata[]}` for the conversation, with `public_url` on recoverable active shares |
+| `GET /api/v1/assistant-shares/{share_id}` | `{share,can_widen,reason}`, with `share.public_url` when recoverable |
 | `GET /api/v1/assistant-shares/{share_id}/messages` | Sealed messages for offline narrowing |
-| `PATCH /api/v1/assistant-shares/{share_id}` | Narrowing, expiry, replacement, or `include_future` update (`show_tools:true` refused) |
+| `PATCH /api/v1/assistant-shares/{share_id}` | Narrowing, expiry, replacement, or `include_future` update (`show_tools:true` refused) → `{share}`, with `share.public_url` when recoverable |
+| `POST /api/v1/assistant-shares/{share_id}/link` | Empty body or `{}` → 200 `{share,public_url,preserved_previous}`. Recovers the copyable link or issues the share's single additional link. |
 | `DELETE /api/v1/assistant-shares/{share_id}` | Owner revocation with `{expected_revision}` |
 
+Assistant shares use the same `agent_shares` storage and
+[link recovery contract](agent-sharing.md#recover-or-issue-a-link). The manager
+stores SHA-256 hashes in `token_hash` and `secondary_token_hash` and encrypts the
+copyable token in `token_sealed` with AES-256-GCM under its `secret.key`. The
+column participates in key rotation and is cleared on revocation, including
+revocation during conversation deletion. Plaintext tokens and URLs are excluded
+from stored metadata and logs.
+
+The enrolled owner can recover a URL from an active, unexpired share when
+the token matches the current public routing handle and a stored hash. `/link`
+also requires a current manager-owner binding and returns the same URL on
+repeat calls when recovery succeeds. For a legacy hash-only share it can issue
+one additional link and set `preserved_previous:true`
+while keeping the original token hash. If the share already has a secondary
+hash and recovery fails, `/link` returns `409 share_link_unrecoverable` and
+preserves both hashes and the ciphertext. Either token can serve the same
+publication until expiry or revocation while its routing and authority remain
+valid.
+
 Public reads continue to use `GET /api/public/agent-shares/{token}` on the configured
-independent sharing origin (`sharing.public_origin`).
+independent sharing origin (`sharing.public_origin`). They verify the presented
+token against the stored hashes.
 
 ## Audited admin revoke
 
