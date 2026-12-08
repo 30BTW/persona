@@ -112,30 +112,26 @@ func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 	}
 }
 
-// The Inbox AI twin and Lark /agent follow Agents but run headless: on the desktop app's launcher they run on Claude
-// Code, and their row says why; one set apart keeps its own choice.
+// The Inbox AI twin follows Agents but runs headless: on the desktop app's launcher it runs on Claude Code, and its row
+// says why; set apart it keeps its own choice. Lark /agent's model follows the Conversation defaults instead (#25834).
 func TestHeadlessAgentsUsesDoNotFollowTheDesktopApp(t *testing.T) {
 	s, _ := desktopHub(t)
 	l := s.models().RequestCtxLang(context.Background())
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.claude-desktop", Model: "opus"})
-	for _, id := range []string{models.PurposeAgent, models.PurposeLarkAgent} {
-		p := purposeOf(t, s, id)
-		if p.Effective.Provider != "launcher.claude" || p.Effective.Model != "" || p.InheritedFrom != models.Mc(l, "source_desktop_fallback") ||
-			p.Status == models.Mc(l, "status_provider_incompatible") {
-			t.Fatalf("%s: %+v from %q (%s)", id, p.Effective, p.InheritedFrom, p.Status)
-		}
-		b, err := s.models().ResolveModel(context.Background(), id)
-		if err != nil || b.Provider != "launcher.claude" {
-			t.Fatalf("%s resolves to %+v %v", id, b, err)
-		}
+	p := purposeOf(t, s, models.PurposeAgent)
+	if p.Effective.Provider != "launcher.claude" || p.Effective.Model != "" || p.InheritedFrom != models.Mc(l, "source_desktop_fallback") ||
+		p.Status == models.Mc(l, "status_provider_incompatible") {
+		t.Fatalf("inbox.agent: %+v from %q (%s)", p.Effective, p.InheritedFrom, p.Status)
+	}
+	if b, err := s.models().ResolveModel(context.Background(), models.PurposeAgent); err != nil || b.Provider != "launcher.claude" {
+		t.Fatalf("inbox.agent resolves to %+v %v", b, err)
 	}
 	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
 	if p := purposeOf(t, s, models.PurposeAgent); p.Effective.Model != "sonnet" || p.InheritedFrom != "" {
 		t.Fatalf("set apart: %+v from %q", p.Effective, p.InheritedFrom)
 	}
-	// Following another launcher, they follow it again.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.other"})
-	if p := purposeOf(t, s, models.PurposeLarkAgent); p.Effective.Provider != "launcher.other" || p.InheritedFrom != models.PurposeName(l, "agent.new") {
+	if p := purposeOf(t, s, models.PurposeLarkAgent); p.Effective.Provider != "launcher.claude" || p.InheritedFrom != models.PurposeName(l, "assistant") {
 		t.Fatalf("Lark /agent after Agents moved: %+v from %q", p.Effective, p.InheritedFrom)
 	}
 }

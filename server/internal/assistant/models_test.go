@@ -156,24 +156,24 @@ func TestModelConfigurationPreservesLegacyBaselines(t *testing.T) {
 			t.Errorf("%s: %+v %v", id, b, err)
 		}
 	}
-	for id, want := range map[string]string{"assistant": "conversation", "lark.agent": "claude", "inbox.agent": "claude"} {
+	for id, want := range map[string]string{"assistant": "conversation", "lark.agent": "conversation", "inbox.agent": "claude"} {
 		b, err := s.models().ResolveModel(ctx, id)
 		if err != nil || b.Provider != models.LauncherProvider(want) {
 			t.Errorf("%s: %+v %v", id, b, err)
 		}
 	}
-	for _, id := range []string{models.PurposeLarkAgent, models.PurposeAgent} {
+	for id, want := range map[string]string{models.PurposeLarkAgent: "launcher.conversation", models.PurposeAgent: "launcher.claude"} {
 		if err := s.models().PutSetting(ctx, models.ModelKey(id), models.ModelRecord{Revision: 9, Binding: ModelBinding{Provider: "launcher.old"}}); err != nil {
 			t.Fatal(err)
 		}
-		if b, _ := s.models().ResolveModel(ctx, id); b.Provider != "launcher.claude" {
+		if b, _ := s.models().ResolveModel(ctx, id); b.Provider != want {
 			t.Fatalf("%s: deprecated use override still applied", id)
 		}
 	}
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.new"})
-	for _, id := range []string{models.PurposeLarkAgent, models.PurposeAgent} {
-		if b, _ := s.models().ResolveModel(ctx, id); b.Provider != "launcher.new" {
-			t.Fatalf("%s: category selection did not reach it", id)
+	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.new"}) // Lark /agent follows the Conversation defaults (#25834)
+	for id, want := range map[string]string{models.PurposeLarkAgent: "launcher.conversation", models.PurposeAgent: "launcher.new"} {
+		if b, _ := s.models().ResolveModel(ctx, id); b.Provider != want {
+			t.Fatalf("%s: %s after the Agents selection, want %s", id, b.Provider, want)
 		}
 	}
 	// manager.json's inbox.agent.machine (the hub has it) is where the AI twin runs.

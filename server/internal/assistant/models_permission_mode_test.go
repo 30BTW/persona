@@ -385,8 +385,8 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sess.PermissionMode != "auto" || f.sends[len(f.sends)-1]["permission_mode"] != "auto" {
-			t.Fatalf("lark.agent start mode: sess=%q send=%v", sess.PermissionMode, f.sends[len(f.sends)-1])
+		if ep := purposeOf(t, s, models.PurposeLarkAgent).EffectivePermission; sess.PermissionMode != "auto" || f.sends[len(f.sends)-1]["permission_mode"] != "auto" || ep == nil || ep.Mode != "auto" || ep.SourcePurposeID != "agent.new" {
+			t.Fatalf("lark.agent start mode: sess=%q send=%v row=%+v", sess.PermissionMode, f.sends[len(f.sends)-1], ep)
 		}
 
 		// OriginInbox uses only the AI twin's own saved override, never an inherited Agents mode.
@@ -709,13 +709,16 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 	// agent.new is machine-agnostic so "plan" is valid via mac's advertised capabilities.
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.grok", PermissionMode: "plan"})
 
-	// Headless start on server (where grok only supports default + bypassPermissions) must drop inherited "plan".
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "handle lark", Purpose: models.PurposeLarkAgent}, false); err != nil {
-		t.Fatalf("lark.agent startOn server: %v", err)
-	}
-	last := f.sends[len(f.sends)-1]
-	if _, exists := last["permission_mode"]; exists {
-		t.Fatalf("headless start forwarded unsupported per-machine mode: %v", last)
+	// Lark /agent runs on the Conversation defaults' Claude but keeps Agents' plan, not the assistant's bypass (#25834).
+	for _, c := range []struct{ launcher, mode string }{{"claude", "plan"}, {"grok", ""}} {
+		if _, err := s.startOn(ctx, "server", StartParams{Text: "handle lark", Purpose: models.PurposeLarkAgent}, false); err != nil {
+			t.Fatalf("lark.agent startOn server on %s: %v", c.launcher, err)
+		}
+		last := f.sends[len(f.sends)-1]
+		if mode, exists := last["permission_mode"]; last["launcher"] != c.launcher || exists != (c.mode != "") || exists && mode != c.mode {
+			t.Fatalf("lark.agent on %s, where only claude takes plan: %v", c.launcher, last)
+		}
+		setModel(t, s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.grok"}) // then on grok, which drops it
 	}
 
 	// Supported inherited mode on server is preserved.

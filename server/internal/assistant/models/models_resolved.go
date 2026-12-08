@@ -740,11 +740,12 @@ func (s *Component) resolvePurposePermission(ctx context.Context, l i18n.Lang, p
 		}
 	}
 	purposeDisplay := cmp.Or(p.Name, PurposeName(l, p.ID), p.ID)
-	parentBroken := p.ID != PurposeAgent && p.Parent != "" && base.PermissionMode != "" && p.Override.Provider != "" && p.Override.Provider != base.Provider
+	parent := PermissionParent(p) // base is its binding (permissionBaseline)
+	parentBroken := p.ID != PurposeAgent && parent != "" && base.PermissionMode != "" && p.Override.Provider != "" && p.Override.Provider != base.Provider
 	var brokenParentID, brokenParentName string
 	if parentBroken {
-		brokenParentID = p.Parent
-		brokenParentName = cmp.Or(PurposeName(l, p.Parent), p.Parent)
+		brokenParentID = parent
+		brokenParentName = cmp.Or(PurposeName(l, parent), parent)
 	}
 	resolveUnpinned := func() resolvedPermission {
 		if p.ID == PurposeAgent {
@@ -762,14 +763,14 @@ func (s *Component) resolvePurposePermission(ctx context.Context, l i18n.Lang, p
 				SourceLabel: Mc(l, "perm_source_launcher_default"),
 			}
 		}
-		if p.Parent != "" && base.PermissionMode != "" && (p.Override.Provider == "" || p.Override.Provider == base.Provider) {
+		if parent != "" && base.PermissionMode != "" && (p.Override.Provider == "" || p.Override.Provider == base.Provider) {
 			if PermissionModeSupportedForPurpose(p.ID, agent, listed, base.PermissionMode) {
-				parentName := cmp.Or(PurposeName(l, p.Parent), p.Parent)
+				parentName := cmp.Or(PurposeName(l, parent), parent)
 				return resolvedPermission{
 					Mode:            base.PermissionMode,
 					SourceKind:      "parent",
 					SourceLabel:     Mc(l, "perm_source_parent", i18n.Args{"parent": parentName}),
-					SourcePurposeID: p.Parent,
+					SourcePurposeID: parent,
 				}
 			}
 		}

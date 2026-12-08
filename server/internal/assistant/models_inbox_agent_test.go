@@ -635,17 +635,17 @@ func TestValidateModelOfflineUnlistedAndModelCheckDefenseInDepth(t *testing.T) {
 				provider, got.Status, got.ProviderIncompatible, models.Mc(l, "status_machine_offline"))
 		}
 	}
-	// On lark.agent, codex on offline server falls through to Machine offline, while traex is genuinely incompatible even offline.
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex"})
+	// On lark.agent (it follows the Conversation defaults), codex on offline server is Machine offline; traex is incompatible.
+	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.codex"})
 	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.Mc(l, "status_machine_offline") || got.ProviderIncompatible {
 		t.Fatalf("offline server lark.agent inheriting codex: status=%q incompatible=%v", got.Status, got.ProviderIncompatible)
 	}
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.traex"})
+	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.traex"})
 	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.Mc(l, "status_lark_agent_incompatible", i18n.Args{"launcher": "traex"}) || !got.ProviderIncompatible {
 		t.Fatalf("offline server lark.agent inheriting traex: status=%q incompatible=%v", got.Status, got.ProviderIncompatible)
 	}
 	// Compatible Paseo grok on offline server for lark.agent stays Machine offline (provider_incompatible=false).
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.grok"})
+	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.grok"})
 	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.Mc(l, "status_machine_offline") || got.ProviderIncompatible {
 		t.Fatalf("offline server lark.agent inheriting grok: status=%q incompatible=%v", got.Status, got.ProviderIncompatible)
 	}

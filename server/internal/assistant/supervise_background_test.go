@@ -1174,6 +1174,7 @@ func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
 	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shared"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}})
 	l := s.models().RequestCtxLang(context.Background())
 	main, own, room, mainOnly := models.PurposeName(l, "assistant"), models.PurposeName(l, models.PurposeSupervise), models.PurposeName(l, purposeMeetingRoom), models.PurposeName(l, models.PurposeMain)
+	lark := models.PurposeName(l, models.PurposeLarkAgent) // Lark /agent follows the main chat's defaults too (#25834)
 	uses := func(name string) []string {
 		t.Helper()
 		r := request(s, "GET", "/api/v1/launchers/"+name+"/uses", "")
@@ -1193,12 +1194,12 @@ func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
 		t.Fatalf("it does not follow the main chat: %+v", p)
 	}
 	// The In-meeting conversation follows the main chat as well (#7980).
-	if got := uses("shared"); !reflect.DeepEqual(got, []string{main, own, room, mainOnly}) || main == own {
-		t.Fatalf("uses while it follows the main chat: %v; want %q, %q, %q and %q", got, main, own, room, mainOnly)
+	if got := uses("shared"); !reflect.DeepEqual(got, []string{main, lark, own, room, mainOnly}) || main == own {
+		t.Fatalf("uses while it follows the main chat: %v; want %q, %q, %q, %q and %q", got, main, lark, own, room, mainOnly)
 	}
 	r := request(s, "DELETE", "/api/v1/launchers/shared", "")
 	sep := i18n.T(l, "assistant-models_launchers.list_sep")
-	want := i18n.T(l, "assistant-models_launchers.err_in_use", i18n.Args{"uses": main + sep + own + sep + room + sep + mainOnly})
+	want := i18n.T(l, "assistant-models_launchers.err_in_use", i18n.Args{"uses": main + sep + lark + sep + own + sep + room + sep + mainOnly})
 	var refused struct {
 		Error string `json:"error"`
 	}
@@ -1215,8 +1216,8 @@ func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
 	if got := uses("supervise-only"); !reflect.DeepEqual(got, []string{own}) {
 		t.Fatalf("uses of its own provider: %v; want %q", got, own)
 	}
-	if got := uses("shared"); !reflect.DeepEqual(got, []string{main, room, mainOnly}) {
-		t.Fatalf("uses of the main chat's provider once it has its own: %v; want %q, %q and %q", got, main, room, mainOnly)
+	if got := uses("shared"); !reflect.DeepEqual(got, []string{main, lark, room, mainOnly}) {
+		t.Fatalf("uses of the main chat's provider once it has its own: %v; want %q, %q, %q and %q", got, main, lark, room, mainOnly)
 	}
 }
 

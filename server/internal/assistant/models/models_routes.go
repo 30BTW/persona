@@ -200,7 +200,11 @@ func (c *Component) ModelPurpose(ctx context.Context, id string, providers []Mod
 		}
 	}
 	p.EffectiveResolved = c.resolvePurposeBinding(ctx, l, p, base, from, providers)
-	p.EffectivePermission = c.resolvePurposePermission(ctx, l, p, base, providers, stored)
+	permBase, err := c.permissionBaseline(ctx, p, base)
+	if err != nil {
+		return p, err
+	}
+	p.EffectivePermission = c.resolvePurposePermission(ctx, l, p, permBase, providers, stored)
 	return p, nil
 }
 
