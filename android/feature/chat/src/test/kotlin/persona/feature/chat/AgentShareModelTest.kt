@@ -6,6 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
+import persona.core.designsystem.UiText
 import java.time.Instant
 
 internal fun syntheticShare(status: String = "active") = ShareMetadata("sealed", 1, 1, ShareSelectionSummary("all", 101),
@@ -134,6 +135,69 @@ class AgentShareModelTest {
         assertFalse(model.uncertainCreation); assertEquals(1, api.createCount)
         model.close()
     }
+    @Test fun preCommitRefusalsUseSpecificGuidanceAndRequireFreshAcknowledgementBeforeRetry() = runTest {
+        val cases = listOf(
+            Triple("source_unsupported", 409, R.string.chat_agent_share_source),
+            Triple("source_incomplete", 409, R.string.chat_agent_share_source),
+            Triple("source_limit", 409, R.string.chat_agent_share_source_limit),
+            Triple("node_outdated", 409, R.string.chat_agent_share_node_outdated),
+            Triple("machine_offline", 503, R.string.chat_agent_share_machine_offline),
+            Triple("mesh_machine_unsupported", 409, R.string.chat_agent_share_mesh_machine_unsupported),
+            Triple("manager_unsupported", 409, R.string.chat_agent_share_manager_unsupported),
+        )
+        for ((code, status, message) in cases) {
+            val api = object : ShareModelApi() {
+                var refused: ShareCreateRequest? = null
+
+                override suspend fun create(request: ShareCreateRequest): ShareCreated {
+                    if (refused == null) {
+                        refused = request
+                        throw AgentShareFailure(code, status)
+                    }
+                    return super.create(request)
+                }
+            }
+            val model = AgentShareModel(api, SessionKey("machine", "session"), this)
+            assertEquals(UiText.Res(message), failureText(code))
+            model.newShare(); runCurrent()
+            model.preparePreview(); runCurrent(); model.acknowledge(true)
+            model.create(); runCurrent()
+            assertEquals(code, UiText.Res(message), model.notice)
+            assertFalse(code, model.uncertainCreation)
+            assertNull(model.publicLink)
+            assertNull(model.preview)
+            assertFalse(model.confirmed)
+
+            model.create(); runCurrent()
+            assertEquals(0, api.createCount)
+            model.preparePreview(); runCurrent(); model.acknowledge(true)
+            model.create(); runCurrent()
+            assertEquals(1, api.createCount)
+            assertNotEquals(api.refused!!.clientRequestId, api.createRequest!!.clientRequestId)
+            assertNotNull(model.publicLink)
+            model.close()
+        }
+    }
+
+    @Test fun mismatchedFailureStatusKeepsLinkCreationUncertain() = runTest {
+        val api = object : ShareModelApi() {
+            override suspend fun create(request: ShareCreateRequest): ShareCreated {
+                createCount++
+                throw AgentShareFailure("node_outdated", 502)
+            }
+        }
+        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
+        model.newShare(); runCurrent()
+        model.preparePreview(); runCurrent(); model.acknowledge(true)
+        model.create(); runCurrent()
+        assertTrue(model.uncertainCreation)
+        assertEquals(UiText.Res(R.string.chat_agent_share_lost), model.notice)
+        assertNull(model.publicLink)
+        model.create(); runCurrent()
+        assertEquals(1, api.createCount)
+        model.close()
+    }
+
     @Test fun offlineNarrowingUsesEditorIdsAndRevisionWithoutSourceCatalogOrPreview() = runTest {
         val api = object : ShareModelApi() {
             override suspend fun catalog(snapshotId: String?, cursor: String?): ShareCatalog = error("Offline narrowing must not reach source")
@@ -257,7 +321,7 @@ class AgentShareModelTest {
             model.newShare(); runCurrent()
             assertFalse(model.catalog!!.canShare)
             assertEquals(code, model.catalog!!.reason)
-            assertEquals(persona.core.designsystem.UiText.Res(message), failureText(model.catalog!!.reason))
+            assertEquals(UiText.Res(message), failureText(model.catalog!!.reason))
             model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); runCurrent()
             assertTrue(api.previewRequests.isEmpty()); assertEquals(0, api.createCount); assertNull(model.preview)
             model.close()

@@ -269,6 +269,11 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
                 publicLink = response.publicUrl; shares = listOf(response.share) + shares.filterNot { it.shareId == response.share.shareId }
                 invalidatePreview(); notice = null
             } catch (error: Exception) {
+                if (error is AgentShareFailure && isPreCommitShareRefusal(error)) {
+                    submitted = false
+                    creationBaseline = null
+                    throw error
+                }
                 uncertainCreation = true; listVerified = false; publicLink = null; notice = UiText.Res(R.string.chat_agent_share_lost)
                 if (error is CancellationException) throw error
                 throw AgentShareFailure("creation_uncertain")
@@ -304,6 +309,13 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
     }
 }
 
+private fun isPreCommitShareRefusal(error: AgentShareFailure): Boolean = when (error.code) {
+    "source_unsupported", "source_incomplete", "source_limit", "node_outdated",
+    "mesh_machine_unsupported", "manager_unsupported" -> error.status == 409
+    "machine_offline" -> error.status == 503
+    else -> false
+}
+
 /** Structural codes only (docs/server/agent-sharing.md); never a hub's error text. */
 internal fun failureText(code: String?): UiText = UiText.Res(when (code) {
     "creation_uncertain", "creation_already_committed", "idempotency_conflict" -> R.string.chat_agent_share_lost
@@ -312,7 +324,12 @@ internal fun failureText(code: String?): UiText = UiText.Res(when (code) {
     "ownership_unbound" -> R.string.chat_agent_share_unbound
     "owner_enrollment_required" -> R.string.chat_agent_share_enrollment
     "not_owner" -> R.string.chat_agent_share_not_owner
-    "source_unsupported", "source_incomplete", "source_limit", "manager_unsupported" -> R.string.chat_agent_share_source
+    "source_unsupported", "source_incomplete" -> R.string.chat_agent_share_source
+    "source_limit" -> R.string.chat_agent_share_source_limit
+    "node_outdated" -> R.string.chat_agent_share_node_outdated
+    "machine_offline" -> R.string.chat_agent_share_machine_offline
+    "mesh_machine_unsupported" -> R.string.chat_agent_share_mesh_machine_unsupported
+    "manager_unsupported" -> R.string.chat_agent_share_manager_unsupported
     "preview_required", "preview_changed", "insecure_transport_ack_required" -> R.string.chat_agent_share_preview_required
     "invalid_expiry" -> R.string.chat_agent_share_expiry_past
     "public_origin_unavailable" -> R.string.chat_agent_share_origin

@@ -62,7 +62,12 @@
     <string name="chat_agent_share_unbound">This conversation has no verified owner yet. It may have started before your device was enrolled for sharing, or been started on your behalf. Ask an administrator to review and claim it on the primary hub under Hub Admin › Sharing › Claim sessions, then refresh.</string>
     <string name="chat_agent_share_enrollment">This device is not enrolled for sharing yet. Ask an administrator to enroll it on the primary hub under Hub Admin › Devices, then refresh.</string>
     <string name="chat_agent_share_not_owner">Only the verified owner of this conversation can share it.</string>
-    <string name="chat_agent_share_source">This source cannot currently provide complete, verified sharing history. Existing links can still be inspected or revoked.</string>
+    <string name="chat_agent_share_source">This kind of conversation can\'t be shared.</string>
+    <string name="chat_agent_share_source_limit">This conversation exceeds secure sharing limits.</string>
+    <string name="chat_agent_share_node_outdated">Persona on this computer needs an update.</string>
+    <string name="chat_agent_share_machine_offline">This computer is currently unavailable.</string>
+    <string name="chat_agent_share_mesh_machine_unsupported">Sharing isn\'t available yet for computers connected through another hub.</string>
+    <string name="chat_agent_share_manager_unsupported">This assistant doesn\'t support sharing yet.</string>
     <string name="chat_agent_share_preview_required">Prepare and review a fresh preview, then acknowledge it.</string>
     <string name="chat_agent_share_origin">Your hub needs a configured independent public sharing origin before creating links.</string>
     <string name="chat_agent_share_transport_ack">I accept unencrypted sharing</string>
