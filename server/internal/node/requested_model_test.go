@@ -1,8 +1,10 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -45,5 +47,90 @@ func TestRequestedModelSurvivesStateReloadAndGatewayEcho(t *testing.T) {
 	n.decorateState(&row, true)
 	if row.RequestedModel != nil {
 		t.Fatal("an observed session has no requested model evidence")
+	}
+}
+
+func TestAssistantStartReportsRequestedModelAndKeepsProcessOnFollowUp(t *testing.T) {
+	f := cliTestBash(t)
+	f.fakeLaunch(t)
+	gw := proto.ManagedLauncher{
+		Name:    "gw",
+		Kind:    "api",
+		API:     "messages",
+		BaseURL: "https://gw.example.com",
+		APIKey:  "sk-example",
+		Model:   "default-200k",
+		ProcRev: "r1",
+		Rev:     "1",
+		Models: []proto.ProviderModel{
+			{ID: "default-200k", ContextWindow: 200000},
+			{ID: "large-1m", ContextWindow: 1000000},
+		},
+	}
+	f.n.setManaged([]proto.ManagedLauncher{gw})
+	modelProbeCache.Lock()
+	for _, m := range []string{"default-200k", "large-1m"} {
+		modelProbeCache.results[f.n.home+"\x00gw\x00"+m] = modelProbeResult{at: time.Now(), agent: "claude"}
+	}
+	modelProbeCache.Unlock()
+
+	// Verify the default model and explicit model have distinct process keys (different context windows),
+	// so reverting Turn 2 to launcher default would force a procKey window mismatch and restart.
+	defaultKey := f.n.processKey("gw", modelExecution{Model: "", Fingerprint: "fp-def", ProcFingerprint: "proc-gw"})
+	largeKey := f.n.processKey("gw", modelExecution{Model: "large-1m", Fingerprint: "fp-large", ProcFingerprint: "proc-gw"})
+	if defaultKey == largeKey {
+		t.Fatalf("test setup requires distinct process keys for default-200k vs large-1m")
+	}
+
+	cwd := t.TempDir()
+	execLarge := modelExecution{
+		Model:           "large-1m",
+		Effort:          "high",
+		UseEffort:       true,
+		Fingerprint:     "fp-large",
+		ProcFingerprint: "proc-gw",
+		Origin:          "lark_agent",
+	}
+	id, err := f.n.assistantSend(context.Background(), "", cwd, "gw", "turn 1", nil, proto.ModeBypass, "", execLarge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Immediately after start (before the first reply completes), state and session listing report requested_model.
+	st, ok := f.n.state.get(id)
+	if !ok || st.Model != "large-1m" {
+		t.Fatalf("pre-reply session state lost requested model: ok=%v st=%+v", ok, st)
+	}
+	var listed *proto.Session
+	for _, s := range f.n.assistantSessionsIn(nil) {
+		if s.SessionID == id {
+			cp := s
+			listed = &cp
+			break
+		}
+	}
+	if listed == nil || listed.RequestedModel == nil || *listed.RequestedModel != "large-1m" {
+		t.Fatalf("assistantSessionsIn pre-reply requested_model = %+v", listed)
+	}
+	f.idle(t, id)
+	firstProc := f.proc(id)
+
+	// Follow-up message carrying the persisted model/fingerprint stays in the running process with zero restarts.
+	if _, err := f.n.assistantSend(context.Background(), id, cwd, "gw", "turn 2", nil, "", "", modelExecution{
+		Model:           "large-1m",
+		Effort:          "high",
+		UseEffort:       true,
+		Fingerprint:     "fp-large",
+		ProcFingerprint: "proc-gw",
+		OriginKnown:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	if f.proc(id) != firstProc || f.starts() != 1 {
+		t.Fatalf("follow-up restarted process: starts=%d sameProc=%v log=%s", f.starts(), f.proc(id) == firstProc, f.log.String())
+	}
+	st, _ = f.n.state.get(id)
+	if st.Model != "large-1m" || st.ModelEffort != "high" {
+		t.Fatalf("post-follow-up state overwritten: %+v", st)
 	}
 }

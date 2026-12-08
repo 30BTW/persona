@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/manager"
+	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/testhome"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -19,6 +20,12 @@ import (
 // binary is the assistant's process (TestAssistantProcessIsSupervised), and as the processes of the listening-socket
 // tests (listenHelpers, listen_unix_test.go) with theirs.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "runner" {
+		if err := noderunner.Command(context.Background(), os.Args[2:], "fixture"); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if code, isCutover := runCutoverFixture(); isCutover {
 		os.Exit(code)
 	}

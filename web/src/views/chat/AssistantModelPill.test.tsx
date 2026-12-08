@@ -182,6 +182,20 @@ describe("a Persona chat's pill on a hub that keeps picks", () => {
     expect(strip()!.textContent).toBe(t("chat-modelpill.header_default", { setup: "Claude Code · Opus 5.5" }));
   });
 
+  it("shows requested_model before the first reply arrives instead of the launcher default", async () => {
+    await show(chat({
+      session_id: "c2",
+      origin: "lark_agent",
+      model: "",
+      requested_model: "haiku",
+      effort: "low",
+    }));
+    expect(pill().textContent).toContain("Haiku 5.5");
+    expect(pill().textContent).not.toContain("Opus 5.5");
+    await open();
+    expect(panel.props!.state.current).toEqual({ provider: "claude", model: "haiku", effort: "low" });
+  });
+
   it("a default that names no model: the strip names the model Claude Code's default entry runs, as the pill; a pick of the entry says it follows", async () => {
     defaultSetup = { provider: "claude", model: "", effort: "high" };
     await show(chat({ model: undefined }));

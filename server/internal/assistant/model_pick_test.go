@@ -568,13 +568,12 @@ func TestStartTakesAModelAndKeepsThePick(t *testing.T) {
 			t.Fatalf("main pick: %+v %v", p, ok)
 		}
 	})
-	t.Run("a side conversation keeps nothing", func(t *testing.T) {
+	t.Run("a side conversation keeps its explicit pick", func(t *testing.T) {
 		s, _ := pickFixture(t)
-		if code, got := start(t, s, `{"prompt":"hi","launcher":"cx"}`); code != 200 || got["pick"] != nil {
+		if code, got := start(t, s, `{"prompt":"hi","launcher":"cx","model":"vendor/typed-1","effort":"high"}`); code != 200 || got["pick"] != (proto.ModelPick{Launcher: "cx", Model: "vendor/typed-1", Effort: "high"}) {
 			t.Fatalf("%d %v", code, got)
-		}
-		if picks, _ := s.models().ModelPicksSet(); len(picks) != 0 {
-			t.Fatalf("kept: %v", picks)
+		} else if p, ok := s.models().ModelPickOf(context.Background(), "server", got["sid"].(string)); !ok || p.Launcher != "cx" || p.Model != "vendor/typed-1" || p.Effort != "high" {
+			t.Fatalf("kept: %+v %v", p, ok)
 		}
 	})
 	t.Run("nothing named", func(t *testing.T) {

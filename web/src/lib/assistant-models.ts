@@ -199,9 +199,9 @@ export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | unde
   if (pick) return { provider: pick.launcher || (pick.runtime && pick.channel ? executionProviderId(pick.channel, pick.runtime) : pick.channel || pick.runtime || ""), ...(pick.runtime ? { runtime: pick.runtime } : {}), ...(pick.channel ? { channel: pick.channel } : {}), model: pick.model, effort: pick.effort ?? sessionEffort(pick.model), ...speed, source: "pick" };
   const def = c.def === undefined ? info?.def : c.def;
   const mismatch = mainChatAgentMismatch(c, info);
-  if (s && mismatch) return { provider: mismatch.actualLauncher, model: s.model, effort: s.effort, ...speed, source: "own" };
+  if (s && mismatch) return { provider: mismatch.actualLauncher, model: s.model || s.requested_model || undefined, effort: s.effort, ...speed, source: "own" };
   const keepRunning = runningConnectionProvider(c, info, def);
-  if (s && keepRunning) return { provider: keepRunning, model: s.model, effort: s.effort, ...speed, source: "own" };
+  if (s && keepRunning) return { provider: keepRunning, model: s.model || s.requested_model || undefined, effort: s.effort, ...speed, source: "own" };
   if (!s || (c.followsDefault ?? c.isMain)) {
     const actual = s ? sessionActualLauncher(s) : undefined;
     const provider = def?.provider || c.config || actual || "claude";
@@ -213,7 +213,7 @@ export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | unde
   // The catalog lists launchers for new Assistant chats. An existing chat can run an Inbox-only or hidden launcher.
   const actual = sessionActualLauncher(s);
   if (!actual && c.config && canonicalLauncher(c.config) !== "claude") return { provider: c.config, source: "own" };
-  return { provider: actual || c.config || "claude", model: s.model, effort: s.effort, ...speed, source: "own" };
+  return { provider: actual || c.config || "claude", model: s.model || s.requested_model || undefined, effort: s.effort, ...speed, source: "own" };
 }
 
 /** What the pill draws: the launcher (its name for people), the model as its list names it (none set: what its default
@@ -241,7 +241,7 @@ export function assistantPillView(c: AssistantChat, setup: AssistantSetup, info:
     (matchesSession ? sessionEng : "") ||
     sessionEng,
   );
-  const sessionModel = setup.source !== "pick" && matchesSession ? c.session?.model : undefined;
+  const sessionModel = setup.source !== "pick" && matchesSession ? (c.session?.model || c.session?.requested_model) : undefined;
   // a pick with no model runs the model the chat's default names on its launcher, if any
   const activeModel = setup.model || sessionModel || (setup.source === "pick" ? followedModel(c.def === undefined ? info?.def : c.def, setup.provider) : undefined);
   const id = activeModel || explicitLauncherModel(launcher?.model);

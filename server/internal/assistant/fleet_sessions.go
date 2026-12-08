@@ -702,6 +702,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			}
 			fleetinventory.RestoreAsideParent(&list[i])
 			list[i].ModelPick = v.ModelPick // what its next messages run on (model_pick.go)
+			models.FillRequestedModel(&list[i])
 			reconcileFoldedEffort(&list[i])
 			// Messages from other conversations wait in the assistant while it runs: shown like typed-ahead input, after
 			// the user's own (the node's), and counted so the apps leave them alone: the assistant delivers them when the
