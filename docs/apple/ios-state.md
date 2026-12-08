@@ -377,6 +377,9 @@ most of each frame: docs/lessons/ios.md「Animated jumps redraw every text they 
 - To a line (the edge navigator's line, a quote's message, a call): SwiftUI's animated `scrollTo(id:anchor: .center)`
   as before. Run on the list, a far one cost a longer frame than SwiftUI's own worst there, and one partly on screen
   moved where SwiftUI's did not (docs/lessons/ios.md「Animated jumps redraw every text they pass」).
+  Except the navigator's pick that only an older page just brought in (#25685): it is put there without animation,
+  looked for again 0.3 s later once the rows around it are laid out, then lit up, as a chat opening on its saved
+  place lands (docs/lessons/ios.md "A jump to a row an older page just brought in lands off it").
 - Offsets stay on whole pixels on the way; the last frame is the exact target. Reduce Motion: there at once.
 - `-showSwiftUIJumps YES` (DEBUG) keeps SwiftUI's animated scroll for these too, to measure against in one build
   (`-showJumpPerf`, `-showAutoScroll`'s sweep, which runs on the list by default; docs/operations/testing.md「Long Agent

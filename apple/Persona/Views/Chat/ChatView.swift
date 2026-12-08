@@ -3073,6 +3073,8 @@ struct ChatView: View {
         let opening = questionReadOpening
         defer { if navigationJump == mark { navigationJump = nil } }
         let deadline = ContinuousClock.now + .seconds(60)
+        // An older page came in for this pick: the line is far from anything laid out (#25685).
+        var loadedOlder = false
         for _ in 0...Self.entryPageLimit {
             guard !Task.isCancelled, shownKey == key, store.history == history,
                   model.api(key.group)?.config == api.config, ContinuousClock.now < deadline else { return }
@@ -3084,7 +3086,7 @@ struct ChatView: View {
                 #if os(iOS)
                 if let receipt = line.questionRead, let (hub, conversation) = opening { hub.jump(receipt, in: conversation) }
                 #endif
-                jumpToLine(line.id)
+                if loadedOlder { landOnLoadedLine(line.id) } else { jumpToLine(line.id) }
                 return
             }
             #if os(iOS)
@@ -3103,6 +3105,7 @@ struct ChatView: View {
                       page.history == nil || page.history == history else { return }
                 guard let earlier = page.items.first, earlier.seq < first.seq else { break }
                 store.prepend(page.items, hasMore: page.hasMore)
+                loadedOlder = true
             } catch {
                 store.isLoadingOlder = false
                 if error.isHistoryNotFound, !Task.isCancelled, shownKey == key, store.history == history,
@@ -3123,6 +3126,29 @@ struct ChatView: View {
         Task { @MainActor in
             withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.standard) { position.scrollTo(id: id, anchor: .center) }
             try? await Task.sleep(for: .milliseconds(250))
+            quoteFlash = QuoteFlashMark(line: id)
+        }
+    }
+
+    /// A line that came in with an older page just now (the navigator's pick, #25685): neither it nor the rows between
+    /// it and the screen have been laid out, so an animated scroll aimed by their estimated heights and came to rest a
+    /// message or two off it, either way. It is put there at once, looked for again once the rows around it are laid
+    /// out, as a chat opening on its saved place lands (`landEntry`), and then lit up.
+    private func landOnLoadedLine(_ id: String) {
+        userScrolled = true
+        entry = nil
+        setFollow { $0.read() }
+        let key = shownKey
+        Task { @MainActor in
+            await Task.yield()
+            guard shownKey == key else { return }
+            position.scrollTo(id: id, anchor: .center)
+            try? await Task.sleep(for: .milliseconds(300))
+            // A finger that took the list meanwhile has decided where it reads.
+            guard shownKey == key, pin.list?.isTracking != true else { return }
+            position.scrollTo(id: id, anchor: .center)
+            try? await Task.sleep(for: .milliseconds(100))
+            guard shownKey == key else { return }
             quoteFlash = QuoteFlashMark(line: id)
         }
     }
