@@ -399,6 +399,7 @@ go server/internal/memguard core
 go server/internal/memtrim core
 go server/internal/modapi core
 go server/internal/modelhttp core
+go server/internal/modelname core
 go server/internal/modelretry core
 go server/internal/moduleswitch core
 go server/internal/moduleswitch/switchtest core
