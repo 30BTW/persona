@@ -124,7 +124,7 @@ func (d *Store) claimWorkspaceReclaim(ctx context.Context, candidate taskworkspa
 		}
 		if r.ReclaimClaim == nil {
 			r.Revision++
-			r.ReclaimClaim = &taskworkspace.ReclaimClaim{Attempt: r.Revision, PriorState: r.State}
+			r.ReclaimClaim = &taskworkspace.ReclaimClaim{Attempt: r.Revision, PriorState: repositorywire.WorkspaceReclaimPriorState(r.State)}
 			if selected != nil {
 				r.ReclaimClaim.Attempt = -r.Revision
 				r.ReclaimClaim.Selected = selected
@@ -154,7 +154,7 @@ func (d *Store) SaveWorkspaceReclaim(ctx context.Context, candidate taskworkspac
 		if r.ReclaimClaim != nil && reply.ReclaimAttempt == taskworkspace.ClaimAttempt(*r) &&
 			reply.OperationID == r.OperationID && reply.NodeOperationID == r.OperationID && reply.WorkspaceID == r.WorkspaceID &&
 			reply.InputDigest == r.InputDigest && reply.Plan.Digest == r.Plan.Digest {
-			r.State = r.ReclaimClaim.PriorState
+			r.State = string(r.ReclaimClaim.PriorState)
 			if reply.Cleanup != nil {
 				if err := taskworkspace.ValidateCleanup(reply); err != nil {
 					r.ReclaimError = taskworkspace.Failure("result_mismatch", "reclaim", r.OperationID, "", r.Plan.RootPath)

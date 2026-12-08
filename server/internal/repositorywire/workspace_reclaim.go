@@ -31,10 +31,33 @@ func (p WorkspaceMergeProof) Valid() bool {
 		FullOID(string(p.HeadOID)) && FullOID(string(p.ResultOID)) && len(p.HeadOID) == len(p.ResultOID) && !p.MergedAt.IsZero()
 }
 
+// WorkspaceReclaimPriorState is the state a claimed workspace was in, and returns to when its Node does not finish
+// the attempt: one of the states a reclaim may claim from.
+type WorkspaceReclaimPriorState string
+
+const (
+	WorkspaceReclaimFromReady     WorkspaceReclaimPriorState = "ready"
+	WorkspaceReclaimFromCancelled WorkspaceReclaimPriorState = "cancelled"
+	WorkspaceReclaimFromFailed    WorkspaceReclaimPriorState = "failed"
+	WorkspaceReclaimFromCleaning  WorkspaceReclaimPriorState = "cleaning"
+	// WorkspaceReclaimFromRemoved is an explicit claim's only: one that names targets of a workspace already removed.
+	WorkspaceReclaimFromRemoved WorkspaceReclaimPriorState = "removed"
+)
+
+// Valid reports whether s is a state a reclaim claims from.
+func (s WorkspaceReclaimPriorState) Valid() bool {
+	switch s {
+	case WorkspaceReclaimFromReady, WorkspaceReclaimFromCancelled, WorkspaceReclaimFromFailed,
+		WorkspaceReclaimFromCleaning, WorkspaceReclaimFromRemoved:
+		return true
+	}
+	return false
+}
+
 // WorkspaceReclaimClaim fences a closed task until the Node acknowledges this attempt.
 type WorkspaceReclaimClaim struct {
-	Attempt    int64  `json:"attempt"`
-	PriorState string `json:"prior_state"`
+	Attempt    int64                      `json:"attempt"`
+	PriorState WorkspaceReclaimPriorState `json:"prior_state"`
 	// An explicit claim stores its attempt as a negative value. Older Nodes
 	// reject it on the automatic method even if an old Manager discards Selected.
 	Selected  []StorageTarget `json:"selected,omitempty"`
