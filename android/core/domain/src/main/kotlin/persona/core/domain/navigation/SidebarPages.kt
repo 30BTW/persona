@@ -2,6 +2,7 @@ package persona.core.domain.navigation
 
 import persona.core.contracts.api.SIDEBAR_GROUPS_MAX
 import persona.core.contracts.api.SIDEBAR_GROUP_TITLE_MAX
+import persona.core.contracts.api.SIDEBAR_PAGES_MAX
 import persona.core.contracts.api.SidebarPageGroup
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.clampSidebarTitleCodePoints
@@ -238,8 +239,25 @@ fun SidebarPrefs.withSidebarPageShown(key: String, shown: Boolean): SidebarPrefs
 fun SidebarPrefs.withTurnedOnSidebarPage(key: String): SidebarPrefs =
     if (key in shown || key in hidden || key in assign) this else withSidebarPageShown(key, true)
 
-/** Writes the full page order list. */
-fun SidebarPrefs.withSidebarPageOrder(keys: List<String>): SidebarPrefs = copy(order = keys.toList())
+/** Writes the available pages in their new order while keeping saved slots for unavailable pages. */
+fun SidebarPrefs.withSidebarPageOrder(keys: List<String>): SidebarPrefs {
+    val available = keys.distinct()
+    val availableKeys = available.toSet()
+    val reordered = available.iterator()
+    var remainingUnavailableSlots = SIDEBAR_PAGES_MAX - available.size
+    val nextOrder = buildList {
+        for (key in order) {
+            if (key in availableKeys) {
+                add(reordered.next())
+            } else if (remainingUnavailableSlots > 0) {
+                add(key)
+                remainingUnavailableSlots--
+            }
+        }
+        addAll(reordered.asSequence())
+    }
+    return copy(order = nextOrder)
+}
 
 /** Moves [key] by [delta] (-1 up, +1 down) within [keys]. */
 fun SidebarPrefs.withSidebarPageMoved(keys: List<String>, key: String, delta: Int): SidebarPrefs {

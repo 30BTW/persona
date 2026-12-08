@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.api.SIDEBAR_PAGES_MAX
 import persona.core.contracts.api.SidebarPageGroup
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.canonicalSidebarPageKey
@@ -29,6 +30,33 @@ class SidebarPagesTest {
             listOf("todos", "home", "inbox", "routines", "p:ext/new", "settings"),
             orderedSidebarPages(defaults, listOf("todos", "todos", "inbox", "settings")),
         )
+    }
+
+    @Test fun reorderingAvailablePagesKeepsTheSavedPositionOfADisabledPage() {
+        val original = SidebarPrefs(
+            order = listOf("inbox", "health", "todos", "routines", "kb", "settings"),
+            hidden = listOf("health"),
+            assign = mapOf("kb" to ""),
+        )
+        val afterReorder = original.withSidebarPageOrder(listOf("inbox", "kb", "todos", "routines", "settings"))
+        assertEquals(original.copy(order = listOf("inbox", "health", "kb", "todos", "routines", "settings")), afterReorder)
+
+        val available = listOf("inbox", "todos", "routines", "kb", "health", "p:notes/new", "settings")
+        assertEquals(
+            listOf("inbox", "health", "kb", "todos", "routines", "p:notes/new", "settings"),
+            orderedSidebarPages(available, afterReorder.order),
+        )
+    }
+
+    @Test fun reorderingPrefersAvailablePagesToTheLastAbsentKeysAtTheServerLimit() {
+        val previouslyAvailable = List(SIDEBAR_PAGES_MAX - 2) { "p:old$it/page" }
+        val original = SidebarPrefs(order = listOf("inbox") + previouslyAvailable + "todos")
+        val next = original.withSidebarPageOrder(listOf("todos", "todos", "inbox", "p:notes/new"))
+        assertEquals(
+            listOf("todos") + previouslyAvailable.dropLast(1) + listOf("inbox", "p:notes/new"),
+            next.order,
+        )
+        assertEquals(SIDEBAR_PAGES_MAX, next.order.size)
     }
 
     @Test fun defaultVisibilityMatchesWebSingleSourceOfTruth() {

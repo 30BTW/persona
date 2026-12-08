@@ -1,5 +1,6 @@
 package persona.feature.settings
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -149,10 +150,40 @@ class SidebarPagesSettingsPageTest {
         rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsOff()
     }
 
+    @Test fun organizerReorderKeepsThePositionOfARestoredPage() {
+        val prefs = SidebarPrefs(order = listOf("inbox", "health", "todos", "routines", "settings"))
+        val store = FakeStore(SidebarNavigationState(prefs = prefs, syncStatus = NavigationSyncStatus.Synced))
+        val original = samplePages().filter { it.key in setOf("inbox", "todos", "routines", "settings") }
+        val available = mutableStateOf(original)
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                SidebarPagesSettingsPage(store = store, availablePages = available.value, onBack = {})
+            }
+        }
+        rule.onAllNodesWithTag("sidebar-organizer-row-health").assertCountEquals(0)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-todos"))
+        rule.onNodeWithTag("sidebar-organizer-up-todos").performClick()
+        rule.waitForIdle()
+        assertEquals(
+            prefs.copy(order = listOf("todos", "health", "inbox", "routines", "settings")),
+            store.updates.single(),
+        )
+
+        rule.runOnIdle {
+            available.value = original.toMutableList().apply {
+                add(3, SidebarOrganizerPage("health", "Health", PersonaIcons.skills))
+            }
+        }
+        val restored = rule.onNodeWithTag("sidebar-organizer-row-health")
+        val inbox = rule.onNodeWithTag("sidebar-organizer-row-inbox")
+        assertTrue(restored.fetchSemanticsNode().boundsInRoot.top < inbox.fetchSemanticsNode().boundsInRoot.top)
+    }
+
     @Test fun legacyAssignAndMovingHiddenPageIntoGroupMatchWeb() {
         val store = FakeStore(
             SidebarNavigationState(
                 prefs = SidebarPrefs(
+                    order = listOf("inbox", "health", "todos", "routines", "settings"),
                     hidden = listOf("routines"),
                     groups = listOf(SidebarPageGroup("", null), SidebarPageGroup("u:daily", "Daily")),
                     assign = mapOf("settings" to ""),
@@ -177,10 +208,18 @@ class SidebarPagesSettingsPageTest {
         rule.waitForIdle()
         rule.onNode(hasText("Daily") and hasClickAction()).performClick()
         rule.waitForIdle()
-        assertFalse("routines" in store.state.value.prefs.hidden)
-        assertEquals("u:daily", store.state.value.prefs.assign["routines"])
+        val moved = store.updates.single()
+        assertFalse("routines" in moved.hidden)
+        assertEquals("u:daily", moved.assign["routines"])
+        assertEquals(listOf("inbox", "health", "todos", "routines", "settings"), moved.order)
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-routines"))
-        rule.onNodeWithTag("sidebar-organizer-toggle-routines").assertIsOn()
+        rule.onNodeWithTag("sidebar-organizer-toggle-routines").assertIsOn().performClick()
+        rule.waitForIdle()
+        val folded = store.updates[1]
+        assertEquals(2, store.updates.size)
+        assertTrue("routines" in folded.hidden)
+        assertEquals(moved.order, folded.order)
+        rule.onNodeWithTag("sidebar-organizer-toggle-routines").assertIsOff()
     }
 
     @Test fun readOnlyDeviceShowsNoticeAndDisablesEdits() {
