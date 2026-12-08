@@ -223,41 +223,86 @@ func (n *Node) modelRecoveryLoop(ctx context.Context) {
 }
 
 func (n *Node) probeModelRecoveries(ctx context.Context) {
-	ids := map[string]bool{}
+	type probeTarget struct {
+		from      string
+		probeFrom string
+		to        string
+		at        time.Time
+		launcher  string
+		fromLive  bool
+	}
+	targets := map[string]probeTarget{}
 	n.mu.Lock()
+	var stateSessions map[string]sessionState
+	if n.state != nil {
+		n.state.mu.Lock()
+		stateSessions = n.state.Sessions
+	}
 	for id, r := range n.recoveryMarks {
-		if modelRecoverySwitched(r) && modelRecoveryProbeFrom(r) != "" {
-			ids[id] = true
+		if modelRecoverySwitched(r) && !r.Returning {
+			if pf := modelRecoveryProbeFrom(r); pf != "" {
+				var launcher string
+				if stateSessions != nil {
+					launcher = stateSessions[id].Launcher
+				}
+				if launcher != "" {
+					targets[id] = probeTarget{from: r.From, probeFrom: pf, to: r.To, at: r.At, launcher: launcher, fromLive: true}
+				}
+			}
 		}
 	}
 	// A reconnect starts with an empty recoveryMarks map. Include markers that exist only in session state, with any
 	// live map entry winning over its persisted copy. n.mu -> state.mu is the established lock order.
-	n.state.mu.Lock()
-	for id, st := range n.state.Sessions {
+	for id, st := range stateSessions {
 		if _, live := n.recoveryMarks[id]; live {
 			continue
 		}
-		if r := st.ModelRecovery; modelRecoverySwitched(r) && modelRecoveryProbeFrom(r) != "" {
-			ids[id] = true
+		if r := st.ModelRecovery; modelRecoverySwitched(r) && !r.Returning && st.Launcher != "" {
+			if pf := modelRecoveryProbeFrom(r); pf != "" {
+				targets[id] = probeTarget{from: r.From, probeFrom: pf, to: r.To, at: r.At, launcher: st.Launcher}
+			}
 		}
 	}
-	n.state.mu.Unlock()
+	if n.state != nil {
+		n.state.mu.Unlock()
+	}
 	n.mu.Unlock()
-	for id := range ids {
+	for id, want := range targets {
+		if ctx.Err() != nil {
+			return
+		}
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		ok := n.configuredModelAvailable(cctx, id)
+		ok := n.launcherModelAnswers(cctx, want.launcher, want.probeFrom)
 		cancel()
 		if !ok {
 			continue
 		}
-		r := n.modelRecovery(id)
-		if r == nil || r.Returning {
-			continue
+		updated := false
+		n.mu.Lock()
+		r := n.recoveryMarks[id]
+		var curLauncher string
+		if n.state != nil {
+			n.state.mu.Lock()
+			st := n.state.Sessions[id]
+			curLauncher = st.Launcher
+			if r == nil && !want.fromLive {
+				r = st.ModelRecovery
+			}
+			n.state.mu.Unlock()
 		}
-		c := *r
-		c.Returning = true
-		n.putModelRecovery(id, &c)
-		n.notifySessions()
+		if modelRecoverySwitched(r) && !r.Returning &&
+			r.From == want.from && modelRecoveryProbeFrom(r) == want.probeFrom &&
+			r.To == want.to && r.At.Equal(want.at) && curLauncher == want.launcher {
+			c := *r
+			c.Returning = true
+			n.putModelRecoveryLocked(id, &c)
+			updated = true
+		}
+		n.mu.Unlock()
+		if updated {
+			n.persistModelRecovery(id)
+			n.notifySessions()
+		}
 	}
 }
 
