@@ -22,8 +22,11 @@ var errNotRunning = errors.New("not running")
 // call runs one method on the running program.
 func (c *Conn) call(ctx context.Context, method string, params, out any) error {
 	if l := c.cfg.Link; l != nil {
-		ctx, cancel := context.WithTimeout(ctx, callTimeout)
-		defer cancel()
+		// The plugin host owns the single per-call timer for a linked plugin (host.Proc.call bounds the call with
+		// Spec.CallTimeout, 2m for a connector's spec, or a WithCallTimeout override). Do not wrap ctx with another
+		// same-length timeout here: the stacked outer deadline was already done when the host's timer fired, so
+		// host.go's `ctx.Err() == nil` branch never ran and the structured ErrCallTimeout attribution and
+		// p.strike() were skipped, leaving callers with a bare context deadline exceeded.
 		err := l.call(ctx, method, params, out)
 		if errors.Is(err, errNotRunning) {
 			return fmt.Errorf("%s: %w", c.cfg.Name, errNotRunning)

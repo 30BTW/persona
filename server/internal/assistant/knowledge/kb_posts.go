@@ -24,8 +24,8 @@ import (
 
 var errKBNone = i18n.Err("assistant-kb_posts.none")
 
-// kbPostsEngine is the knowledge base, for a connector's posts (kb_unavailable while it is not open: the program
-// reads the same again next round).
+// kbPostsEngine is the knowledge base for a connector's write call (the posts archive and the pushed items):
+// kb_unavailable while it is not open: the program reads the same again next round.
 func (c *Component) kbPostsEngine(ctx context.Context) (*kb.Engine, error) {
 	if c.ReadOnly(ctx) {
 		return nil, kbError(kb.ErrReadOnly)
@@ -99,6 +99,28 @@ func (s *Component) PutPosts(ctx context.Context, p assistantwire.KBPosts) ([]st
 	}
 	s.kb.postsDirty.Store(true)
 	return out, nil
+}
+
+// PutItems stores a connector's pushed document/meeting/event batch through the single kb.Engine.IngestItems core
+// the items.list pull uses (docs/assistant/knowledge.md "Pipeline"). The extmgr has already bound
+// p.Connector to the calling connector and run the enabled/feed/read-only gates; here the component checks it may
+// write and holds itemWrites for the whole ingestion, so it serializes against the pull lane's ingestion phase and
+// Forget's item deletion (lock order sourceWrites → postWrites → itemWrites in Forget).
+func (s *Component) PutItems(ctx context.Context, p assistantwire.KBItemsPutParams) (assistantwire.KBItemsPutResult, error) {
+	if len(p.Items) > connector.ItemsPerPut {
+		return assistantwire.KBItemsPutResult{}, errors.New("too many items in one call")
+	}
+	s.kb.itemWrites.Lock()
+	defer s.kb.itemWrites.Unlock()
+	e, err := s.kbPostsEngine(ctx)
+	if err != nil {
+		return assistantwire.KBItemsPutResult{}, err
+	}
+	res, err := e.IngestItems(ctx, p.Connector, p.Items)
+	if err != nil {
+		return assistantwire.KBItemsPutResult{}, kbError(err)
+	}
+	return assistantwire.KBItemsPutResult{Written: res.Written, Updated: res.Updated, Skipped: res.Skipped}, nil
 }
 
 func (s *Component) kbPutComments(ctx context.Context, p assistantwire.KBPosts) error {

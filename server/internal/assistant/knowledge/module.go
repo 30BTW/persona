@@ -91,6 +91,7 @@ func (c *Component) bus(k seam.Kernel) {
 	k.Bus(seam.NewTypedBusMethod(assistantwire.KBProjectsMethod, c.kbProjectsCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.KBForgetMethod, c.kbForgetCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.KBPostsPutMethod, c.kbPostsPutCall))
+	k.Bus(seam.NewTypedBusMethod(assistantwire.KBItemsPutMethod, c.kbItemsPutCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.KBPostsCommentsMethod, c.kbPostsCommentsCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.KBPostsPendingMethod, c.kbPostsPendingCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.KBArchivedChatsMethod, c.kbArchivedChatsCall))

@@ -75,6 +75,7 @@ const (
 	// The knowledge base (connector.KnowledgeBase): PostsPutParams → PostsPutResult, PostsPendingParams →
 	// PostsPendingResult, ArchiveChatsParams → ArchiveChatsResult.
 	MPostsPut      = "posts.put"
+	MItemsPut      = "items.put" // ItemsPutParams → ItemsPutResult: push documents/meetings/events into the item store
 	MPostsComments = "posts.comments"
 	MPostsPending  = "posts.pending"
 	MArchiveChats  = "archive.chats"
@@ -290,6 +291,10 @@ type (
 	OutboundPrepareResult = connectorwire.OutboundPrepareResult
 	OutboundSendParams    = connectorwire.OutboundSend // outbound.send's
 	OutboundSendResult    = connectorwire.OutboundSendResult
+	// connector.items.put's params and acknowledgment are the contract types (the items share kbwire.Item with
+	// ItemsResult); aliased here so the proc layer and conformance hold them as serve wire types.
+	ItemsPutParams = connectorwire.ItemsPutParams
+	ItemsPutResult = connectorwire.ItemsPutResult
 )
 
 // Error codes a program answers with (rpc.Error.Code), for callers that act on the kind of failure.

@@ -7180,6 +7180,27 @@ export interface ConnectorPostsPut {
 }
 
 /**
+ * connector.items.put (archive): a connector's documents, meetings and calendar events into the knowledge base's
+ * unified item store, at most 200 a call, in the same shape connector.items.list returns. The hub binds the items'
+ * source to the calling connector's id; a source the program sends is replaced.
+ */
+export interface ConnectorItemsPutParams {
+  contribution: string;
+  items: ConnectorKBItem[];
+}
+
+/**
+ * connector.items.put's durable acknowledgment: counts of the single ingestion core for this batch. written is newly
+ * stored, updated is an existing item changed and rewritten, skipped is an item not written (idempotent unchanged, a
+ * selection or ownership gate, a stale revision or an expired document).
+ */
+export interface ConnectorItemsPut {
+  written: number;
+  updated: number;
+  skipped: number;
+}
+
+/**
  * connector.posts.comments: replace one of its archived posts' comments, read when it had comment_count.
  */
 export interface ConnectorPostsCommentsParams {
@@ -12216,6 +12237,7 @@ export const CALLS: Record<string, Call> = {
   "connector.secrets.save": { from: "program", params: "ConnectorSecretSaveParams", result: "Empty" },
   "connector.secrets.delete": { from: "program", params: "ConnectorParams", result: "Empty" },
   "connector.posts.put": { from: "program", params: "ConnectorPostsPutParams", result: "ConnectorPostsPut" },
+  "connector.items.put": { from: "program", params: "ConnectorItemsPutParams", result: "ConnectorItemsPut" },
   "connector.posts.comments": { from: "program", params: "ConnectorPostsCommentsParams", result: "Empty" },
   "connector.posts.pending": { from: "program", params: "ConnectorPostsPendingParams", result: "ConnectorPostsPending" },
   "connector.archive.chats": { from: "program", params: "ConnectorArchiveChatsParams", result: "ConnectorArchivedChats" },

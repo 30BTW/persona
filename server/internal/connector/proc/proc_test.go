@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 			serveRawAutoConfirm()
 			os.Exit(0)
 		}
+		if os.Getenv("PERSONA_PROC_KIND") == "raw-hang-items" { // raw extension that never answers items.put (linked_call_timeout_test.go)
+			serveRawHangItems()
+			os.Exit(0)
+		}
 		err := serve.Main(context.Background(), os.Stdin, os.Stdout, func(cfg json.RawMessage, s connector.Secrets) (connector.Connector, error) {
 			switch os.Getenv("PERSONA_PROC_KIND") {
 			case "recall-go", "recall-go-undeclared":

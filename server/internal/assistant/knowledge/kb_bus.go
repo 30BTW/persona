@@ -58,6 +58,8 @@ func (c *Component) Request(ctx context.Context, method string, params json.RawM
 		return answerRequest(ctx, assistantwire.KBForgetMethod, decode, c.kbForgetCall)
 	case assistantwire.MethodKBPostsPut:
 		return answerRequest(ctx, assistantwire.KBPostsPutMethod, decode, c.kbPostsPutCall)
+	case assistantwire.MethodKBItemsPut:
+		return answerRequest(ctx, assistantwire.KBItemsPutMethod, decode, c.kbItemsPutCall)
 	case assistantwire.MethodKBPostsComments:
 		return answerRequest(ctx, assistantwire.KBPostsCommentsMethod, decode, c.kbPostsCommentsCall)
 	case assistantwire.MethodKBPostsPending:
@@ -100,6 +102,11 @@ func (c *Component) kbForgetCall(ctx context.Context, p assistantwire.KBForget) 
 func (c *Component) kbPostsPutCall(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsPutResult, error) {
 	statuses, err := c.PutPosts(ctx, p)
 	return assistantwire.KBPostsPutResult{Statuses: statuses}, err
+}
+
+// kbItemsPutCall is kb.items_put: the items a connector's program pushes into the unified item store (PutItems).
+func (c *Component) kbItemsPutCall(ctx context.Context, p assistantwire.KBItemsPutParams) (assistantwire.KBItemsPutResult, error) {
+	return c.PutItems(ctx, p)
 }
 
 // kbPostsCommentsCall is kb.posts_comments: a post's comments.
@@ -188,10 +195,15 @@ func kbContext(e *kb.Engine, c *kb.Chat) *prompts.KBContext {
 
 // Forget removes a connector's archived content, index rows, project associations and cursors (DELETE /api/v1/connectors/{id}/data and …/archive, DELETE /api/v1/imessage/data).
 func (c *Component) Forget(ctx context.Context, source string, archiveSources ...string) (assistantwire.KBForgotten, error) {
+	// Fixed lock order sourceWrites → postWrites → itemWrites: it drains in-flight connector reads, post writes and
+	// item ingestions before deleting, and every other path takes a prefix of this order (CollectItems takes
+	// sourceWrites then itemWrites; PutPosts takes postWrites; PutItems takes itemWrites), so no cycle is possible.
 	c.kb.sourceWrites.Lock()
 	defer c.kb.sourceWrites.Unlock()
 	c.kb.postWrites.Lock()
 	defer c.kb.postWrites.Unlock()
+	c.kb.itemWrites.Lock()
+	defer c.kb.itemWrites.Unlock()
 	if c.ReadOnly(ctx) {
 		return assistantwire.KBForgotten{}, kb.ErrReadOnly
 	}

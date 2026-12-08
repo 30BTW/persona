@@ -211,6 +211,7 @@ A connector read tool (`tools.call`) can return declarative UI views (`views: [V
 | `secrets.delete` | `{}` → `{}` | |
 | `credentials.gh_token` | `{machine, host?}` → `{token}` | Computer gh token (#2830), only extensions allowed `gh_login` (`docs/extensions/extensions.md` “Permissions”), otherwise permission_denied. Missing token errors `no_machine` / offline / `node_too_old` / `no_gh` / not_signed_in. Token memory only, never disk / logs / returned to anyone |
 | `posts.put` | `{posts: [{post, comments?}]}` → `{statuses}` | Public feed posts to knowledge post archive below; statuses per post: new, changed (comment count), empty (seen unchanged), refused (no ID / another connector's post) |
+| `items.put` | `{items: [ConnectorKBItem]}` (max 200) → `{written, updated, skipped}` | Push documents, meetings and calendar events into the same unified item store `items.list` reads from (single ingestion core); needs the `items` capability and the archive feed ("Add to knowledge base"). The hub binds every item's source to the calling connector; the counts are the durable ACK — a backfill advances its own cursor only after the call returns without error, and retries are idempotent by `(kind, id)` |
 | `posts.comments` | `{id, comment_count, comments}` → `{}` | Replace own archived post comments, record count at read time; post unchanged. Used rereading `posts.pending` |
 | `posts.pending` | `{limit?}` → `{posts: [{id, comment_count, at}]}` | Changed-comment-count posts needing reread within text retention, newest first, max 500 |
 | `archive.chats` | `{source?}` → `{chats: [{id, name, cursor, last_at, messages}]}` | Own source (ID or `archive_sources`) knowledge chats with upstream ID / cursor; initial archive resumes here, no duplicates / gaps |
@@ -309,7 +310,7 @@ Messages have the `archive.changes` shape (see `mentioned` below) and are filed 
 
 ### Knowledge base
 
-`posts.*` / `archive.chats` require archive capability; disabling Add to Knowledge returns error. Touch only connector-owned content.
+`posts.*` / `archive.chats` require archive capability; disabling Add to Knowledge returns error. `items.put` requires the items capability and the same archive feed switch; it pushes the same item shape `items.list` returns into the one ingestion core the pull lane uses, and answers `{written, updated, skipped}`. Touch only connector-owned content.
 
 - **Post archive** (`docs/assistant/knowledge.md` “Pipeline”, External posts): post `{id, feed?, author?, author_id?, anonymous?, categories?, text, images?, reactions?, comment_count, at, mine?}`. Feed names archive heading, absent Posts. Comments `[{author?, reply_to?, text, at}]`; **present, including empty array, means comments read this time**, and hub records current count. Absent updates post only, retaining comments. Zero-comment posts automatically marked read. Connector formats “Me” / “Anonymous” in comments. Max 200 posts per call, 5000 comments each, post / each comment max 64 KB, truncated.
 - User-related concerns determined by hub: corresponding post-ID chat under any connector source means related (user posts / replies / mentions, normally archived as chats).

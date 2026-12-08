@@ -80,6 +80,7 @@ type kbState struct {
 	// sourceWrites lets deletion finish after already running connector reads and writes.
 	sourceWrites     sync.Mutex
 	postWrites       sync.Mutex // separate: a connector read may synchronously submit posts
+	itemWrites       sync.Mutex // serializes the unified item ingestion core (pull CollectItems and push PutItems) and Forget's item deletion; lock order is sourceWrites → postWrites → itemWrites
 	archiveCleanupMu sync.Mutex
 	archiveCleanup   map[string]archiveReservation
 	mu               sync.Mutex

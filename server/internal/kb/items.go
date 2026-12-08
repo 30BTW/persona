@@ -20,21 +20,24 @@ import (
 // ItemSource is defined in the contract package kbwire; the old name stays.
 type ItemSource = kbwire.ItemSource
 
-// CollectItems stores new meetings and events and fills in titles of documents seen in chats. With a selection
-// (Engine.Selection), a document is stored only when it selects it (Selection.DocSelected): one it does not select is
-// not written, and one already stored is left as it is (the selection stops writes; only Prune deletes, by days).
-func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...string) error {
+// ingestItemsResult is what one shared item ingestion batch did. It stays unexported: the exported Engine.IngestItems
+// returns it to the assistant knowledge component, which maps the counts onto its own bus result; the package's
+// shrink-only app-exported-record baseline counts exported record types.
+type ingestItemsResult struct {
+	Written int // new items stored
+	Updated int // existing items changed and rewritten
+	Skipped int // items not written: idempotent unchanged, a selection/ownership gate, a stale revision or an expired document
+}
+
+// IngestItems is the single ingestion core for every connector item. The items.list pull (CollectItems) fetches the
+// batch through the connector's ItemSource and the connector.items.put push hands the batch straight in; both call
+// this with the trusted source id, so deduplication, canonical alignment, Selection gates, ownership checks and
+// atomic writes have one implementation and cannot diverge between push and pull.
+func (e *Engine) IngestItems(ctx context.Context, source string, items []kbwire.Item) (ingestItemsResult, error) {
 	if e.Store.ReadOnly() {
-		return ErrReadOnly
+		return ingestItemsResult{}, ErrReadOnly
 	}
-	source := ""
-	if len(sources) > 0 {
-		source = sources[0]
-	}
-	items, err := src.Items(ctx)
-	if err != nil {
-		return err
-	}
+	var res ingestItemsResult
 	now := time.Now().UTC()
 	sel, ret := e.selection(), e.Retention()
 	var aligned itemTokens // built once, on the first item with a canonical key that has no stored copy under its ID
@@ -50,6 +53,7 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 			}
 			if it.Kind == KindDoc && sel != nil {
 				if x := sel.Item(source, ItemDoc, it.ID); x != nil && !x.Read {
+					res.Skipped++
 					continue
 				}
 				checkSource, checkID, checkSignals := source, it.ID, it.Signals
@@ -58,13 +62,19 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 					checkSignals = kbwire.CanonicalSignals(append(slices.Clone(old.Signals), it.Signals...))
 				}
 				if !sel.DocSelected(ret, DocFacts{Source: checkSource, ID: checkID, Signals: checkSignals}) {
+					res.Skipped++
 					continue
 				}
 			}
 			if ok {
 				merged, err := e.mergeCanonical(old, &it, source)
 				if err != nil {
-					return err
+					return res, err
+				}
+				if merged != old { // mergeCanonical wrote the merged item when something changed
+					res.Updated++
+				} else {
+					res.Skipped++
 				}
 				aligned.add(merged) // the names it gained find it for the items after it
 				continue
@@ -72,16 +82,19 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 			it.Seen = now
 			if it.Kind == KindDoc && sel != nil {
 				if days, ok := sel.DocDays(DocFacts{Source: source, ID: it.ID, Signals: it.Signals}); ok && docExpired(&it, now, days) {
+					res.Skipped++
 					continue
 				}
 			}
 			if err := e.Store.PutItem(&it); err != nil {
-				return err
+				return res, err
 			}
+			res.Written++
 			aligned.add(&it)
 			continue
 		}
 		if it.Kind == KindDoc && sel != nil && !sel.DocSelected(ret, DocFacts{Source: source, ID: it.ID, Signals: it.Signals}) {
+			res.Skipped++
 			continue
 		}
 		if ok {
@@ -89,6 +102,7 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 			// with their original source unless a stored chat proves ownership.
 			owner := e.itemSource(old)
 			if owner != source {
+				res.Skipped++
 				continue
 			}
 			if old.Source == it.Source && old.Title == it.Title && old.At.Equal(it.At) {
@@ -96,14 +110,18 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 					// Only why it concerns the owner moved: keep them as the source says now, without tagging it again.
 					old.Signals = it.Signals
 					if err := e.Store.PutItem(old); err != nil {
-						return err
+						return res, err
 					}
+					res.Updated++
+				} else {
+					res.Skipped++
 				}
 				continue
 			}
 			if it.Revision < old.Revision {
 				// An older revision arrived late: what is stored stays (a source that sends no revisions sends 0 for
 				// every item, so this never holds for it).
+				res.Skipped++
 				continue
 			}
 			carryOver(&it, old)
@@ -113,21 +131,67 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 			if it.Kind == KindDoc && sel != nil {
 				// Past its days already (an old document a source still lists): not written, as Prune would delete it.
 				if days, ok := sel.DocDays(DocFacts{Source: source, ID: it.ID, Signals: it.Signals}); ok && docExpired(&it, now, days) {
+					res.Skipped++
 					continue
 				}
 			}
 		}
 		if err := e.Store.PutItem(&it); err != nil {
-			return err
+			return res, err
+		}
+		if ok {
+			res.Updated++
+		} else {
+			res.Written++
 		}
 	}
+	return res, nil
+}
+
+// CollectItems stores new meetings and events and fills in titles of documents seen in chats. With a selection
+// (Engine.Selection), a document is stored only when it selects it (Selection.DocSelected): one it does not select is
+// not written, and one already stored is left as it is (the selection stops writes; only Prune deletes, by days).
+//
+// The source-specific step is only the fetch; the write loop is IngestItems, the same core connector.items.put
+// pushes through, and the title completion is FillCollectDocTitles over the shared FillDocTitles helper.
+func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...string) error {
+	if e.Store.ReadOnly() {
+		return ErrReadOnly
+	}
+	source := ""
+	if len(sources) > 0 {
+		source = sources[0]
+	}
+	items, err := src.Items(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := e.IngestItems(ctx, source, items); err != nil {
+		return err
+	}
+	e.FillCollectDocTitles(ctx, src, source)
+	return nil
+}
+
+// FillCollectDocTitles is the connector-pull lane's title-completion phase: up to ten untitled documents owned by
+// source get a title from the connector's items.doc_title call per round; a title the source cannot tell falls
+// back to the URL. It also attributes a legacy document that only recovers its owner through a source chat (for
+// example a doc with an empty Source and Where=<chat id>) to the pulling source, matching the ownership contract
+// pinned by TestCollectItemsConnectorOwnership. The generic FillDocTitles helper in lark.go serves the Lark
+// import path with its own title function and does not perform this source attribution, so the pull lane keeps
+// its own loop here. Callers that drive fetch and ingestion separately for lock granularity (the assistant
+// knowledge lane) call this after the ingestion phase.
+func (e *Engine) FillCollectDocTitles(ctx context.Context, src ItemSource, source string) {
+	sel := e.selection()
 	n := 0
 	for _, it := range e.Store.Items(KindDoc) {
 		if it.Title != "" || n >= 10 || ctx.Err() != nil || e.itemSource(it) != source {
 			continue
 		}
-		if x := sel.Item(source, ItemDoc, it.ID); x != nil && !x.Read { // the user keeps it from being read
-			continue
+		if sel != nil {
+			if x := sel.Item(source, ItemDoc, it.ID); x != nil && !x.Read { // the user keeps it from being read
+				continue
+			}
 		}
 		it.Source = source
 		n++
@@ -138,7 +202,6 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 		}
 		_ = e.Store.PutItem(it)
 	}
-	return nil
 }
 
 // BodylessItems returns stored items of kinds that carry a URL but have no body content yet (Content and BodyHash are

@@ -6914,6 +6914,23 @@ type ConnectorPostsPut struct {
 	Statuses []string `json:"statuses"`
 }
 
+// ConnectorItemsPutParams: connector.items.put (archive): a connector's documents, meetings and calendar events into
+// the knowledge base's unified item store, at most 200 a call, in the same shape connector.items.list returns. The
+// hub binds the items' source to the calling connector's id; a source the program sends is replaced.
+type ConnectorItemsPutParams struct {
+	Contribution string            `json:"contribution"`
+	Items        []ConnectorKBItem `json:"items"`
+}
+
+// ConnectorItemsPut: connector.items.put's durable acknowledgment: counts of the single ingestion core for this
+// batch. written is newly stored, updated is an existing item changed and rewritten, skipped is an item not written
+// (idempotent unchanged, a selection or ownership gate, a stale revision or an expired document).
+type ConnectorItemsPut struct {
+	Written int `json:"written"`
+	Updated int `json:"updated"`
+	Skipped int `json:"skipped"`
+}
+
 // ConnectorPostsCommentsParams: connector.posts.comments: replace one of its archived posts' comments, read when it
 // had comment_count.
 type ConnectorPostsCommentsParams struct {
@@ -12788,6 +12805,8 @@ var newDef = map[string]func() any{
 	"ConnectorPost":                  func() any { return new(ConnectorPost) },
 	"ConnectorPostComment":           func() any { return new(ConnectorPostComment) },
 	"ConnectorPostsPut":              func() any { return new(ConnectorPostsPut) },
+	"ConnectorItemsPutParams":        func() any { return new(ConnectorItemsPutParams) },
+	"ConnectorItemsPut":              func() any { return new(ConnectorItemsPut) },
 	"ConnectorPostsCommentsParams":   func() any { return new(ConnectorPostsCommentsParams) },
 	"ConnectorPostsPendingParams":    func() any { return new(ConnectorPostsPendingParams) },
 	"ConnectorPostsPending":          func() any { return new(ConnectorPostsPending) },
@@ -13154,6 +13173,7 @@ var Calls = map[string]Call{
 	"connector.secrets.save":          {Name: "connector.secrets.save", From: "program", Params: "ConnectorSecretSaveParams", Result: "Empty"},
 	"connector.secrets.delete":        {Name: "connector.secrets.delete", From: "program", Params: "ConnectorParams", Result: "Empty"},
 	"connector.posts.put":             {Name: "connector.posts.put", From: "program", Params: "ConnectorPostsPutParams", Result: "ConnectorPostsPut"},
+	"connector.items.put":             {Name: "connector.items.put", From: "program", Params: "ConnectorItemsPutParams", Result: "ConnectorItemsPut"},
 	"connector.posts.comments":        {Name: "connector.posts.comments", From: "program", Params: "ConnectorPostsCommentsParams", Result: "Empty"},
 	"connector.posts.pending":         {Name: "connector.posts.pending", From: "program", Params: "ConnectorPostsPendingParams", Result: "ConnectorPostsPending"},
 	"connector.archive.chats":         {Name: "connector.archive.chats", From: "program", Params: "ConnectorArchiveChatsParams", Result: "ConnectorArchivedChats"},

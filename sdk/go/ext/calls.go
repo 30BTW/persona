@@ -122,6 +122,13 @@ func (h *Hub) PutPosts(ctx context.Context, p wire.ConnectorPostsPutParams) (wir
 	return callHub[wire.ConnectorPostsPut](ctx, h, ConnectorNamespace+".posts.put", p)
 }
 
+// PutItems keeps a connector's documents, meetings and calendar events in the knowledge base's unified item store
+// (a connector that declares items and has the archive feed switched on). The hub binds the source to this
+// connector; the answer carries the written/updated/skipped counts of the single ingestion core.
+func (h *Hub) PutItems(ctx context.Context, p wire.ConnectorItemsPutParams) (wire.ConnectorItemsPut, error) {
+	return callHub[wire.ConnectorItemsPut](ctx, h, ConnectorNamespace+".items.put", p)
+}
+
 // PutComments replaces the comments of one of the connector's archived posts.
 func (h *Hub) PutComments(ctx context.Context, p wire.ConnectorPostsCommentsParams) error {
 	return h.Call(ctx, ConnectorNamespace+".posts.comments", p, nil)

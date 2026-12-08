@@ -109,9 +109,25 @@ func (c *Component) CollectItems(ctx context.Context, e *kb.Engine, more bool) b
 		return more
 	}
 	for _, id := range list.Items {
-		if err := e.CollectItems(ctx, BusItems{s: c, id: id}, id); err != nil {
+		src := BusItems{s: c, id: id}
+		// The fetch is the slow, source-specific part and stays under sourceWrites only; the shared ingestion core
+		// takes itemWrites briefly so the push path (Component.PutItems) and Forget's deletion cannot read-modify-
+		// write the same events/<id>.json concurrently. Lock order with Forget is sourceWrites → itemWrites.
+		items, err := src.Items(ctx)
+		if err != nil {
 			c.host.Logf("kb: items: %v", err)
+			continue
 		}
+		c.kb.itemWrites.Lock()
+		_, err = e.IngestItems(ctx, id, items)
+		c.kb.itemWrites.Unlock()
+		if err != nil {
+			c.host.Logf("kb: items: %v", err)
+			continue
+		}
+		// The title phase is pull-only and uses the shared FillDocTitles helper via the kb adapter; it does not
+		// need the item ingestion lock (its own read-modify-write goes through the store's atomic item writes).
+		e.FillCollectDocTitles(ctx, src, id)
 	}
 	return c.tagItems(ctx, e)
 }

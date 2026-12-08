@@ -133,6 +133,10 @@ const (
 	MethodKBPostsComments = "kb.posts_comments"
 	MethodKBPostsPending  = "kb.posts_pending"
 	MethodKBArchivedChats = "kb.archived_chats"
+	// The items a connector's program pushes into the unified item store (connector.items.put, the push twin of
+	// kb's connector items pull), for that connector (KBItemsPutParams.Connector; the extmgr binds it):
+	//   kb.items_put {connector, items} → {written, updated, skipped}
+	MethodKBItemsPut = "kb.items_put"
 
 	// EventKBKick: KBKick: a source has something new (a connector's realtime event, a feed turned on): go round soon,
 	// and read that connector's chats (or the items) at that round even before its poll interval. A manager before
@@ -152,6 +156,7 @@ var (
 	KBPostsCommentsMethod = buswire.Method[KBPosts, KBPostsCommentsAck]{Name: MethodKBPostsComments}
 	KBPostsPendingMethod  = buswire.Method[KBPosts, KBPostsPendingResult]{Name: MethodKBPostsPending}
 	KBArchivedChatsMethod = buswire.Method[KBPosts, KBArchivedChatsResult]{Name: MethodKBArchivedChats}
+	KBItemsPutMethod      = buswire.Method[KBItemsPutParams, KBItemsPutResult]{Name: MethodKBItemsPut}
 )
 
 // The knowledge base's bus methods and events are its kernel module's (module_methods.go; the assistant's
@@ -161,7 +166,7 @@ func init() {
 		MethodKBRecent, MethodKBGet, MethodKBDay, MethodKBExtensionDay, MethodKBSearch, MethodKBUpdate,
 		MethodKBExtensionUpdate, MethodKBExtensionPutRecording, MethodKBPutRecording, MethodKBExtensionPutDoc,
 		MethodKBPutDoc, MethodKBCLIPutDoc, MethodKBOwner, MethodKBContext, MethodKBProjects, MethodKBForget, MethodKBPostsPut,
-		MethodKBPostsComments, MethodKBPostsPending, MethodKBArchivedChats)
+		MethodKBPostsComments, MethodKBPostsPending, MethodKBArchivedChats, MethodKBItemsPut)
 	addModuleEvents(EventKBKick, EventKBAgentTurn)
 }
 
@@ -341,6 +346,20 @@ type KBAgentTurn struct {
 // KBItems is connectors.items' answer.
 type KBItems struct {
 	Items []kbwire.Item `json:"items"`
+}
+
+// KBItemsPutParams is kb.items_put's params: a connector's pushed item batch. The extmgr binds Connector to the
+// calling connector's id before the call reaches the knowledge base, so a program cannot name another source.
+type KBItemsPutParams struct {
+	Connector string        `json:"connector"`
+	Items     []kbwire.Item `json:"items"`
+}
+
+// KBItemsPutResult is kb.items_put's durable acknowledgment: the unified ingestion core's counts.
+type KBItemsPutResult struct {
+	Written int `json:"written"`
+	Updated int `json:"updated"`
+	Skipped int `json:"skipped"`
 }
 
 // KBChatInboxItem is an Inbox item as a knowledge base chat's page lists it (GET /api/v1/kb/chats/{id}, "inbox"):
