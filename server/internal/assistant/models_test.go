@@ -861,7 +861,9 @@ func TestLauncherHTTPSendsWithTheKey(t *testing.T) {
 	ctx := context.Background()
 	var gotAgent, gotProviderHeader string
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAgent, gotProviderHeader = r.UserAgent(), r.Header.Get("X-Provider")
+		if r.URL.Path != "/v1/models" { // #25509's catalog discovery: the provider's own headers to its own gateway
+			gotAgent, gotProviderHeader = r.UserAgent(), r.Header.Get("X-Provider")
+		}
 		if r.Header.Get("Authorization") != "Bearer sk-gw" {
 			http.Error(w, "bad key", http.StatusUnauthorized)
 			return
@@ -872,11 +874,10 @@ func TestLauncherHTTPSendsWithTheKey(t *testing.T) {
 	key, _ := s.models().SealKey("sk-gw")
 	headers, _ := s.models().SealKey("User-Agent: provider/1\nX-Provider: private")
 	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: gw.URL, Model: "m"}, KeySealed: key, HeadersSealed: headers})
-	out, err := s.models().LauncherHTTP(ctx, "gw", "", nil)
-	if err != nil || fmt.Sprint(out) != "map[base_url:"+gw.URL+" machine:]" {
+	if out, err := s.models().LauncherHTTP(ctx, "gw", "", nil); err != nil || fmt.Sprint(out) != "map[base_url:"+gw.URL+" machine:]" {
 		t.Fatalf("%v %v", out, err)
 	}
-	out, err = s.models().LauncherHTTP(ctx, "gw", "", &quota.Request{Method: "GET", URL: "/me", Headers: map[string]string{"Authorization": "Bearer " + quota.KeyPlaceholder}})
+	out, err := s.models().LauncherHTTP(ctx, "gw", "", &quota.Request{Method: "GET", URL: "/me", Headers: map[string]string{"Authorization": "Bearer " + quota.KeyPlaceholder}})
 	resp, _ := out.(quota.Response)
 	if err != nil || resp.Status != 200 || strings.Contains(resp.Body, "sk-gw") || !strings.Contains(resp.Body, quota.KeyPlaceholder) {
 		t.Fatalf("%+v %v", out, err)
@@ -884,8 +885,7 @@ func TestLauncherHTTPSendsWithTheKey(t *testing.T) {
 	if gotAgent != modelhttp.UserAgent() || gotProviderHeader != "" {
 		t.Fatalf("quota inherited provider headers: User-Agent %q, X-Provider %q", gotAgent, gotProviderHeader)
 	}
-	_, err = s.models().LauncherHTTP(ctx, "gw", "", &quota.Request{URL: "/me", Headers: map[string]string{"Authorization": "Bearer " + quota.KeyPlaceholder, "User-Agent": "plugin/1"}})
-	if err != nil || gotAgent != "plugin/1" || gotProviderHeader != "" {
+	if _, err = s.models().LauncherHTTP(ctx, "gw", "", &quota.Request{URL: "/me", Headers: map[string]string{"Authorization": "Bearer " + quota.KeyPlaceholder, "User-Agent": "plugin/1"}}); err != nil || gotAgent != "plugin/1" || gotProviderHeader != "" {
 		t.Fatalf("quota plugin headers: User-Agent %q, X-Provider %q, error %v", gotAgent, gotProviderHeader, err)
 	}
 	var re *rpc.Error
