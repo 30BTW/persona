@@ -1,6 +1,6 @@
 {
   "name": "task_plan",
-  "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send; retry via task_retry. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo wins; skip non-repo lookup. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes 1 immediately dispatchable task up to 50s: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Never answers, accepts, resends, or cancels; `task_review` applies. Older nodes time out.",
+  "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send; retry via task_retry. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work; not a required preflight. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes up to 50s after dispatch, inline: `completed` (this input's `reply`), `question` (pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, known input/session ids. Never answers questions, accepts tasks, resends or cancels. `task_review` supervision applies. Older nodes time out, never an unrelated reply. Only immediately dispatchable one-task plans wait.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -45,11 +45,11 @@
             },
             "skip_project_memory": {
               "type": "boolean",
-              "description": "default false; true skips project/direction memory in prompt"
+              "description": "default false; true: no project/direction memory in prompt"
             },
             "pool": {
               "type": "string",
-              "description": "pool id/alias"
+              "description": "id/alias"
             },
             "machine": {
               "type": "string",
@@ -84,8 +84,7 @@
                   }
                 },
                 "require_hub": {
-                  "type": "boolean",
-                  "description": "default false"
+                  "type": "boolean"
                 },
                 "workload": {
                   "type": "string",
@@ -113,7 +112,6 @@
                 "string",
                 "object"
               ],
-              "description": "new/none/scratch or object",
               "oneOf": [
                 {
                   "type": "string",
@@ -265,7 +263,7 @@
             },
             "model": {
               "type": "string",
-              "description": "model id/alias"
+              "description": "id/alias"
             },
             "model_aliases": {
               "type": "object",
@@ -282,8 +280,7 @@
                 "plan",
                 "auto",
                 "bypassPermissions"
-              ],
-              "description": "empty: default"
+              ]
             },
             "role": {
               "type": "string",
@@ -304,15 +301,15 @@
                 "goal",
                 "teamwork"
               ],
-              "description": "agy only; empty: none"
+              "description": "agy only"
             },
             "multi_issue_report": {
               "type": "boolean",
-              "description": "multi-issue; needs findings"
+              "description": "needs findings"
             },
             "readonly": {
               "type": "boolean",
-              "description": "true: no edits/writes"
+              "description": "true: no writes"
             },
             "work_mode": {
               "type": "string",
@@ -336,7 +333,7 @@
             },
             "user_requested": {
               "type": "boolean",
-              "description": "only if the latest user message asked"
+              "description": "only if the user's last message asked"
             },
             "owner_step": {
               "type": "string",
@@ -368,11 +365,11 @@
               "items": {
                 "type": "string"
               },
-              "description": "Forbidden actions or areas, in Chinese."
+              "description": "Forbidden actions/areas (Chinese)."
             },
             "due": {
               "type": "string",
-              "description": "date, RFC3339 or 2h/3d"
+              "description": "RFC3339 or 2h/3d"
             },
             "continues": {
               "type": "string",
@@ -433,8 +430,7 @@
               "enum": [
                 "human",
                 "autonomous"
-              ],
-              "description": "to-do audience"
+              ]
             },
             "direction_id": {
               "type": "string"
@@ -460,7 +456,7 @@
             },
             "tier": {
               "type": "string",
-              "description": "preset; explicit launch fields override"
+              "description": "preset; launcher/model/effort/speed win"
             },
             "speed": {
               "type": "string",
@@ -469,7 +465,7 @@
                 "fast",
                 "ultrafast"
               ],
-              "description": "standard/fast/ultrafast"
+              "description": "speed: standard/fast/ultrafast"
             },
             "effort": {
               "type": "string",

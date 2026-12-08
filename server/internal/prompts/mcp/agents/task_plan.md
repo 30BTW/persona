@@ -1,6 +1,6 @@
-Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send; retry via task_retry. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo wins; skip non-repo lookup. Rules: persona-work references/task-plan.md.
+Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send; retry via task_retry. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work; not a required preflight. Rules: persona-work references/task-plan.md.
 
-`wait_seconds` observes 1 immediately dispatchable task up to 50s: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Never answers, accepts, resends, or cancels; `task_review` applies. Older nodes time out.{{template "shared/mcp_language" .}}
+`wait_seconds` observes up to 50s after dispatch, inline: `completed` (this input's `reply`), `question` (pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, known input/session ids. Never answers questions, accepts tasks, resends or cancels. `task_review` supervision applies. Older nodes time out, never an unrelated reply. Only immediately dispatchable one-task plans wait.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -44,11 +44,11 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           },
           "skip_project_memory": {
             "type": "boolean",
-            "description": "default false; true skips project/direction memory in prompt"
+            "description": "default false; true: no project/direction memory in prompt"
           },
           "pool": {
             "type": "string",
-            "description": "pool id/alias"
+            "description": "id/alias"
           },
           "machine": {
             "type": "string",
@@ -66,7 +66,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "properties": {
               "os": {"type": "string", "enum": ["linux", "darwin", "windows"]},
               "capabilities": {"type": "array", "maxItems": 16, "items": {"type": "string"}},
-              "require_hub": {"type": "boolean", "description": "default false"},
+              "require_hub": {"type": "boolean"},
               "workload": {"type": "string", "enum": ["light", "standard", "heavy"]},
               "candidate_machines": {"type": "array", "maxItems": 32, "items": {"type": "string"}}
             }
@@ -77,7 +77,6 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           },
           "workspace": {
             "type": ["string", "object"],
-            "description": "new/none/scratch or object",
             "oneOf": [
               { "type": "string", "enum": ["new", "none", "scratch"] },
               { "type": "object", "required": ["none"], "additionalProperties": false, "properties": { "none": { "type": "boolean", "const": true } } },
@@ -101,7 +100,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           },
           "model": {
             "type": "string",
-            "description": "model id/alias"
+            "description": "id/alias"
           },
           "model_aliases": {"type":"object","description":"Claude Code ids","additionalProperties":{"type":"string"}},
           "permission": {
@@ -112,8 +111,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
               "plan",
               "auto",
               "bypassPermissions"
-            ],
-            "description": "empty: default"
+            ]
           },
           "role": {
             "type": "string",
@@ -127,12 +125,12 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           "agy_mode": {
             "type": "string",
             "enum": ["boost", "goal", "teamwork"],
-            "description": "agy only; empty: none"
+            "description": "agy only"
           },
-          "multi_issue_report": {"type":"boolean","description":"multi-issue; needs findings"},
+          "multi_issue_report": {"type":"boolean","description":"needs findings"},
           "readonly": {
             "type": "boolean",
-            "description": "true: no edits/writes"
+            "description": "true: no writes"
           },
           "work_mode": {
             "type": "string",
@@ -146,7 +144,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           },
           "user_requested": {
             "type": "boolean",
-            "description": "only if the latest user message asked"
+            "description": "only if the user's last message asked"
           },
           "owner_step": {"type": "string", "enum": ["money", "outward", "irreversible"]},
           "why": {
@@ -171,9 +169,9 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "items": {
               "type": "string"
             },
-            "description": "{{if eq .Lang "en"}}Forbidden actions or areas, in English.{{else if eq .Lang "ja"}}禁止事項・対象外（日本語）。{{else}}Forbidden actions or areas, in Chinese.{{end}}"
+            "description": "{{if eq .Lang "en"}}Forbidden actions/areas (English).{{else if eq .Lang "ja"}}禁止事項・対象外（日本語）。{{else}}Forbidden actions/areas (Chinese).{{end}}"
           },
-          "due": {"type": "string", "description": "date, RFC3339 or 2h/3d"},
+          "due": {"type": "string", "description": "RFC3339 or 2h/3d"},
           "continues": {
             "type": "string",
             "description": "original todo id; needs continues_why"
@@ -233,8 +231,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "enum": [
               "human",
               "autonomous"
-            ],
-            "description": "to-do audience"
+            ]
           },
           "direction_id": {
             "type": "string"
@@ -260,12 +257,12 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
           },
           "tier": {
             "type": "string",
-            "description": "preset; explicit launch fields override"
+            "description": "preset; launcher/model/effort/speed win"
           },
           "speed": {
             "type": "string",
             "enum": ["standard", "fast", "ultrafast"],
-            "description": "standard/fast/ultrafast"
+            "description": "speed: standard/fast/ultrafast"
           },
           "effort": {
             "type": "string",
