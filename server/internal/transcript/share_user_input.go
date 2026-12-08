@@ -165,7 +165,14 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 	}
 	if from, body, ok := CrossSession(trimmed); ok {
 		if from == PersonaPeer {
-			body = personaWords(body)
+			// A Persona-signed envelope carries either the owner head (the
+			// owner's own words) or the relay head (someone else's words,
+			// #25840). Relay content is not the owner's input (#25848).
+			attribution := classifyPersonaPeerBody(body)
+			if attribution.relay {
+				return shareUserInputResult{outcome: shareUserInputOmit, reason: "relayed_turn"}
+			}
+			body = attribution.words
 		}
 		s = strings.TrimSpace(body)
 		trimmed = s

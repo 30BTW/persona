@@ -452,7 +452,23 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 						rawText = r.originBody
 					}
 					if r.originName == PersonaPeer {
-						rawText = personaWords(rawText)
+						// Persona signs both the owner's own words (owner head) and
+						// someone else's relayed words (relay head, #25840). Only the
+						// owner-head line is the owner's input; a relay line is
+						// automated/sender-attributed and is dropped as relayed_turn
+						// (#25848), matching internal/assistantshare. The chat view
+						// still attributes it to its sender via peerItem.
+						attribution := classifyPersonaPeerBody(rawText)
+						if attribution.relay {
+							// Close any turn this peer line interrupts, exactly as the
+							// classifier's omit path does, then drop the relay turn.
+							if !finish(true) {
+								return deny("source_limit")
+							}
+							omission("relayed_turn")
+							continue
+						}
+						rawText = attribution.words
 					}
 					if !emitUserInput(rawText, "user:") {
 						return deny("source_limit")
