@@ -5,7 +5,10 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { ClientModel } from '../models/ClientModel';
 import { segment } from '../models/HubRepository';
-import { RemoteDocument, loadRemoteDocument } from '../models/RemoteDocument';
+import { matchReviewSnapshotForFile } from '../core/ReviewShares';
+import type { ReviewShareDraft, ReviewSnapshotSummary } from '../core/ReviewShares';
+import { RemoteDocument, isShareableReviewDocument, loadRemoteDocument, remoteDocumentShareTitle } from '../models/RemoteDocument';
+import { ReviewCenterStore, reviewCenterStore } from '../models/ReviewCenterStore';
 import { ResourceRow, Wire } from '../models/Wire';
 import { previewDocument } from '../platform/NativePreview';
 import { Tokens } from '../design/Tokens';
@@ -13,6 +16,8 @@ import { tr } from '../design/Strings';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { archiveBaseName, isArchiveFile } from '../core/FileArchive';
 import { ArchivePreviewView } from './ArchivePreviewView';
+import { ReviewCenterPage } from './ReviewCenterPage';
+import { ReviewShareSheet } from './ReviewShareSheet';
 import { RichFileContentView } from './RichFileContentView';
 
 function decodeBase64ForResource(raw: string): Uint8Array {
@@ -76,13 +81,79 @@ export struct RemoteDocumentPage {
   @Local opening: boolean = false;
   @Local archiveDownloading: boolean = false;
   @Local archiveDownloadError: string = '';
+  @Local private reviewStore: ReviewCenterStore = reviewCenterStore;
+  @Local private shareSheetOpen: boolean = false;
+  @Local private reviewCenterOpen: boolean = false;
+  @Local private targetReviewId: string = '';
   private revision: number = 0;
   private visible: boolean = false;
+  private releaseReviewStore: (() => void) | undefined = undefined;
 
-  aboutToAppear(): void { this.visible = true; void this.load(); }
-  aboutToDisappear(): void { this.visible = false; this.revision++; this.document = undefined; }
-  @Monitor('model.connected', 'active', 'row') changed(): void {
+  aboutToAppear(): void {
+    this.visible = true;
+    this.releaseReviewStore = this.reviewStore.attach(this.model);
+    void this.load();
+  }
+  aboutToDisappear(): void {
+    this.visible = false;
+    this.revision++;
+    this.document = undefined;
+    if (this.releaseReviewStore) {
+      this.releaseReviewStore();
+      this.releaseReviewStore = undefined;
+    }
+  }
+  @Monitor('model', 'model.connected', 'model.profile', 'active', 'row') changed(): void {
+    this.reviewStore.configure(this.model);
     if (this.active && this.visible && (!this.document || this.isArchiveTarget())) void this.load();
+  }
+
+  private matchedReview(): ReviewSnapshotSummary | undefined {
+    return matchReviewSnapshotForFile(
+      this.reviewStore.reviews,
+      this.row.path || '',
+      this.row.machine || '',
+      this.row.session || ''
+    );
+  }
+
+  private shareDraft(): ReviewShareDraft {
+    const matched = this.matchedReview();
+    return {
+      title: remoteDocumentShareTitle(this.document, this.row),
+      markdown: this.document?.text || '',
+      source_machine: this.row.machine || undefined,
+      source_session: this.row.session || undefined,
+      source_item_id: this.row.path || undefined,
+      supersedes_snapshot_id: matched?.id || undefined
+    };
+  }
+
+  @Builder shareReviewSheetBuilder() {
+    ReviewShareSheet({
+      model: this.model,
+      store: this.reviewStore,
+      draft: this.shareDraft(),
+      existingReviewId: this.matchedReview()?.id || '',
+      onClose: () => {
+        this.shareSheetOpen = false;
+      },
+      onOpenReviewCenter: (snapshotId: string) => {
+        this.targetReviewId = snapshotId;
+        this.reviewCenterOpen = true;
+      }
+    })
+  }
+
+  @Builder reviewCenterSheetBuilder() {
+    ReviewCenterPage({
+      model: this.model,
+      store: this.reviewStore,
+      initialSnapshotId: this.targetReviewId,
+      onClose: () => {
+        this.reviewCenterOpen = false;
+      }
+    })
   }
 
   private isArchiveTarget(): boolean {
@@ -242,17 +313,89 @@ export struct RemoteDocumentPage {
           fetchResource: (path: string): Promise<Uint8Array | undefined> => this.fetchSiblingResource(path),
           onOpenLink: (address: string): void => this.onLink(address)
         })
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(IconActions.symbol('session_tools_preview_file')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('session_tools_preview_file', false)])
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(IconActions.symbol('session_tools_preview_file')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('session_tools_preview_file', false)])
+          }
+          .attributeModifier(ButtonStyles.icon)
+          .accessibilityText(tr('session_tools_preview_file'))
+          .bindTips(tr('session_tools_preview_file'))
+          .enabled(!this.opening)
+          .margin({ right: Tokens.spaceS, bottom: Tokens.spaceXs })
+          .onClick(() => { void this.preview(); })
+          .id('document.preview')
+
+          if (isShareableReviewDocument(this.document) && !this.model.demo) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: Tokens.spaceXs }) {
+                SymbolGlyph($r('sys.symbol.share')).fontSize('15vp').fontColor([Colors.onAction]).accessibilityLevel('no')
+                Text(tr('review_center_action_share'))
+                  .fontSize(Tokens.typeSize('buttonSecondary', nativeEnvironment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+                  .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.onAction)
+              }
+            }
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+            .backgroundColor(Colors.action)
+            .margin({ right: Tokens.spaceS, bottom: Tokens.spaceXs })
+            .accessibilityText(tr('review_center_action_share'))
+            .onClick(() => {
+              this.shareSheetOpen = true;
+            })
+            .id('document.share_review')
+          }
+
+          if (this.matchedReview()) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: Tokens.spaceXs }) {
+                SymbolGlyph($r('sys.symbol.text_bubble_left_2')).fontSize('15vp').fontColor([Colors.link]).accessibilityLevel('no')
+                Text(
+                  this.matchedReview()!.unread_comment_count > 0
+                    ? tr('review_center_manage_reviews') + ' (' + String(this.matchedReview()!.unread_comment_count) + ')'
+                    : tr('review_center_manage_reviews')
+                )
+                  .fontSize(Tokens.typeSize('buttonSecondary', nativeEnvironment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+                  .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.link)
+              }
+            }
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+            .backgroundColor(Colors.control)
+            .margin({ bottom: Tokens.spaceXs })
+            .accessibilityText(tr('review_center_manage_reviews'))
+            .onClick(() => {
+              this.targetReviewId = this.matchedReview()?.id || '';
+              this.reviewCenterOpen = true;
+            })
+            .id('document.manage_review')
+          }
+        }.width('100%')
+      }
+      }
+      Column().width(0).height(0).bindSheet($$this.shareSheetOpen, this.shareReviewSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground,
+        onDisappear: () => {
+          this.shareSheetOpen = false;
         }
-        .attributeModifier(ButtonStyles.icon)
-        .accessibilityText(tr('session_tools_preview_file'))
-        .bindTips(tr('session_tools_preview_file'))
-        .enabled(!this.opening)
-        .onClick(() => { void this.preview(); })
-        .id('document.preview')
-      }
-      }
+      })
+      Column().width(0).height(0).bindSheet($$this.reviewCenterOpen, this.reviewCenterSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground,
+        onDisappear: () => {
+          this.reviewCenterOpen = false;
+        }
+      })
     }.padding(Tokens.page).width('100%').height('100%')
   }
 }

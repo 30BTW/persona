@@ -3,8 +3,11 @@ import { PhoneIconButton, PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { ClientModel, client } from '../models/ClientModel';
+import { ReviewCenterStore, reviewCenterStore } from '../models/ReviewCenterStore';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { ReviewCenterPage } from './ReviewCenterPage';
 
 /**
  * Right-edge phone `More` places overlay (#25823):
@@ -18,10 +21,31 @@ export struct PhoneMoreOverlay {
   @Param todoCount: number = 0;
   @Param hubName: string = '';
   @Param interactive: boolean = true;
+  @Param model: ClientModel = client;
+  @Param reviewStore: ReviewCenterStore = reviewCenterStore;
   @Event onSelectSpace: (kind: string) => void = (_kind: string): void => {};
+  @Event onOpenReviewCenter?: () => void;
   @Event onClose: () => void = (): void => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
+  @Local private reviewCenterOpen: boolean = false;
+  private releaseReviewStore: (() => void) | undefined = undefined;
+
+  aboutToAppear(): void {
+    this.releaseReviewStore = this.reviewStore.attach(this.model);
+  }
+
+  aboutToDisappear(): void {
+    if (this.releaseReviewStore) {
+      this.releaseReviewStore();
+      this.releaseReviewStore = undefined;
+    }
+  }
+
+  @Monitor('model', 'model.connected', 'model.profile')
+  syncReviewStore(): void {
+    this.reviewStore.configure(this.model);
+  }
 
   private titleFor(kind: string): string {
     if (kind === 'hub') return this.hubName || tr('hub');
@@ -35,6 +59,7 @@ export struct PhoneMoreOverlay {
     if (kind === 'notifications') return tr('notif_center_title');
     if (kind === 'token_usage') return tr('token_usage_title');
     if (kind === 'recordings') return tr('knowledge_kind_meetings');
+    if (kind === 'review_center') return tr('review_center_title');
     return tr(kind);
   }
 
@@ -51,6 +76,7 @@ export struct PhoneMoreOverlay {
     if (kind === 'devices') return $r('sys.symbol.matebook_and_phone_fill');
     if (kind === 'notifications') return $r('sys.symbol.bell');
     if (kind === 'token_usage' || kind === 'resources') return Symbols.health;
+    if (kind === 'review_center') return $r('sys.symbol.text_bubble_left_2');
     if (kind === 'settings') return Symbols.gear;
     if (kind === 'applications') return Symbols.apps;
     return Symbols.spaces;
@@ -59,6 +85,7 @@ export struct PhoneMoreOverlay {
   private badgeCount(kind: string): number {
     if (kind === 'inbox') return this.inboxCount;
     if (kind === 'todo') return this.todoCount;
+    if (kind === 'review_center') return this.reviewStore.unreadTotal;
     return 0;
   }
 
@@ -67,8 +94,23 @@ export struct PhoneMoreOverlay {
     for (const key of this.spaces) {
       if (key && !out.includes(key)) out.push(key);
     }
+    if (!out.includes('review_center')) {
+      const settingsIndex = out.indexOf('settings');
+      if (settingsIndex >= 0) out.splice(settingsIndex, 0, 'review_center');
+      else out.push('review_center');
+    }
     if (!out.includes('settings')) out.push('settings');
     return out;
+  }
+
+  @Builder reviewCenterSheet() {
+    ReviewCenterPage({
+      model: this.model,
+      store: this.reviewStore,
+      onClose: () => {
+        this.reviewCenterOpen = false;
+      }
+    })
   }
 
   build() {
@@ -141,6 +183,14 @@ export struct PhoneMoreOverlay {
           .onClick(() => {
             if (!this.interactive) return;
             Haptics.tap();
+            if (kind === 'review_center') {
+              if (this.onOpenReviewCenter) {
+                this.onOpenReviewCenter();
+              } else {
+                this.reviewCenterOpen = true;
+              }
+              return;
+            }
             this.onSelectSpace(kind);
           })
           .id('phone_more.item.' + kind)
@@ -156,6 +206,15 @@ export struct PhoneMoreOverlay {
     .backgroundColor(Colors.grouped)
     .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
+    .bindSheet($$this.reviewCenterOpen, this.reviewCenterSheet(), {
+      height: SheetSize.LARGE,
+      showClose: false,
+      dragBar: true,
+      backgroundColor: Colors.sheetBackground,
+      onDisappear: () => {
+        this.reviewCenterOpen = false;
+      }
+    })
     .id('shell.phone_more')
   }
 }

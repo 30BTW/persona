@@ -14,8 +14,19 @@ export class RemoteDocument {
 }
 
 function isDecodableTextDocument(name: string, mime: string): boolean {
-  if (/\.(md|txt|json|csv|tsv|tab|ipynb|html|htm|xhtml|log|xml)$/i.test(name)) return true;
+  if (/\.(md|markdown|txt|json|csv|tsv|tab|ipynb|html|htm|xhtml|log|xml)$/i.test(name)) return true;
   return /^(text\/(plain|markdown|csv|tab-separated-values|html)|application\/(xhtml\+xml|x-ipynb\+json))$/i.test(mime);
+}
+
+export function isShareableReviewDocument(doc: RemoteDocument | undefined | null): boolean {
+  if (!doc || !doc.text || !doc.text.trim()) return false;
+  return /\.(md|markdown|txt)$/i.test(doc.name) || /^text\/(markdown|plain)$/i.test(doc.mime);
+}
+
+export function remoteDocumentShareTitle(doc: RemoteDocument | undefined | null, row: ResourceRow): string {
+  const leaf = (doc?.name || '').trim() || (row.path.split('/').pop() || '').trim();
+  const stripped = leaf.replace(/\.[^.]+$/, '').trim();
+  return stripped || (row.title || '').trim() || 'Document Review';
 }
 
 function decodeBase64ToBytes(raw: string): Uint8Array {
