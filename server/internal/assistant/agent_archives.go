@@ -236,8 +236,9 @@ func agentArchiveBusy(s proto.Session) bool {
 	}
 	// Awaiting the user's reply (a finished turn that ends with a question, #5096) is not busy: the agent is idle,
 	// and the user archiving it is the reply. "Delete chat" took those too, and archive replaces it.
-	return s.Starting || s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked ||
-		s.State == proto.StateWorking || s.State == proto.StateNeedsYou || s.BackgroundWorking ||
+	unanswerable := s.IsUnanswerableClaudeBg()
+	return s.Starting || s.Status == proto.StatusWorking || s.State == proto.StateWorking ||
+		(!unanswerable && (s.Status == proto.StatusBlocked || s.State == proto.StateNeedsYou)) || s.BackgroundWorking ||
 		s.BackgroundWaiting || s.PendingInteractions > 0 || len(s.Background) > 0
 }
 

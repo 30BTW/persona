@@ -53,7 +53,7 @@ type agentArchiveCloseResult struct {
 
 // agentCloseBusy: closing the agent now would cut off work, or something it runs the user may be using.
 func agentCloseBusy(s proto.Session) bool {
-	return agentArchiveBusy(s) || s.Loop != nil || len(s.Queued) > 0 || len(s.Ports) > 0
+	return agentArchiveBusy(s) || s.Status == proto.StatusBlocked || s.State == proto.StateNeedsYou || s.Loop != nil || len(s.Queued) > 0 || len(s.Ports) > 0
 }
 
 // archiveAndCloseAgentSession archives machine mid's session sid and closes its agent on its computer. The error is a

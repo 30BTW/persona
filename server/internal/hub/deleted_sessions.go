@@ -157,7 +157,7 @@ func (h *Hub) deleteSession(w http.ResponseWriter, r *http.Request, m *Machine) 
 	case s.Assistant:
 		writeErr(w, http.StatusBadRequest, errDeleteAssistant)
 		return
-	case s.Starting || s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked:
+	case s.Starting || s.Status == proto.StatusWorking || (s.Status == proto.StatusBlocked && !s.IsUnanswerableClaudeBg()):
 		writeErr(w, http.StatusConflict, errDeleteRunning)
 		return
 	case holdsMessages(s):
