@@ -775,7 +775,7 @@
   },
   {
     "name": "agent_send",
-    "description": "Send the user's request; busy Agents may queue it. Resume stopped Agents with resume and resume_why, including unknown stops; user/exit stops need the owner's Resume. Give task unless it has your open task. Full contexts compact first. Use agent_start for unrelated work; ask_user if unsure. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.\n\nFor dialog_open, retry with dismiss_notice only when Enter alone closes the notice. For permissions and pickers, tell the user or use interaction_answer.\n\nGive task for new work, with done_when in text. Your task keeps its title and updates criteria; a changed scope restarts user_check. Other titles or owners are refused. Failed sends create no task. Omit task for replies; blank fields are omitted. Same-feature follow-ups use this Agent, not a new task.\n\nUse `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own open to-do with `todo_id` (never `task`).\n\n`wait_seconds` waits up to 50s. JSON: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`; it never answers, accepts tasks, resends or cancels. `task_review` applies; older nodes may time out.",
+    "description": "Send the user's request; busy Agents may queue it. Resume stopped Agents with resume and resume_why, including unknown stops; user/exit stops need the owner's Resume. Give task unless it has your open task. Full contexts compact first. Use agent_start for unrelated work; ask_user if unsure. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.\n\nFor dialog_open, retry with dismiss_notice only when Enter alone closes the notice. For permissions and pickers, tell the user or use interaction_answer.\n\nGive task for new work, with done_when in text. Your task keeps its title and updates criteria; a changed scope restarts user_check. Other titles or owners are refused. Failed sends create no task. Omit task for replies; blank fields are omitted. Same-feature follow-ups use this Agent, not a new task.\n\nUse `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own to-do with `todo_id` (never `task`); a done to-do reopens after owner confirmation.\n\n`wait_seconds` observes up to 50s after dispatch, inline JSON: `completed` (this input's `reply`), `question` (pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, known input/session ids. It never answers questions, accepts tasks, resends or cancels. `task_review` supervision applies. Older nodes time out, never an unrelated reply.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -819,7 +819,7 @@
         },
         "todo_id": {
           "type": "string",
-          "description": "with resume: the stopped Agent's open unassigned to-do to re-link; omit for task adoption"
+          "description": "with resume: the stopped Agent's open unassigned or done to-do to re-link (done reopens after owner confirmation); omit for task adoption"
         },
         "dismiss_notice": {
           "type": "boolean",
@@ -5121,7 +5121,7 @@
   },
   {
     "name": "todo_reopen",
-    "description": "Open a done Persona to-do again, when the user says it is not done after all. The user's own to-do is reopened at once; a task's, or one agents worked on, is confirmed on the phone first.",
+    "description": "Open a done Persona to-do again, when the user says it is not done after all. The user's own to-do is reopened at once; a task's, or one agents worked on, is confirmed on the phone first. With resume true and text, also resumes its latest stopped Agent in the same session after one confirmation (or starts a successor via task_plan with continues instead).",
     "input_schema": {
       "type": "object",
       "required": [
@@ -5131,6 +5131,22 @@
         "id": {
           "type": "string",
           "description": "the to-do's id (todo_…), as todo_list gives it"
+        },
+        "resume": {
+          "type": "boolean",
+          "description": "reopen and resume this to-do's latest stopped Agent in the same session (requires text)"
+        },
+        "resume_why": {
+          "type": "string",
+          "description": "with resume: why this Agent's own context is needed (shown on the confirmation card)"
+        },
+        "resume_session": {
+          "type": "string",
+          "description": "with resume: optional session_id guard; must match the to-do's latest stopped Agent"
+        },
+        "text": {
+          "type": "string",
+          "description": "with resume: first message sent when the stopped Agent resumes"
         }
       }
     },
@@ -5725,7 +5741,7 @@
   },
   {
     "name": "task_reopen",
-    "description": "按用户要求重新打开任务。已有执行记录时可能需要确认。",
+    "description": "按用户要求重新打开任务。已有执行记录时可能需要确认。传入 resume 为 true 和 text 时，会在确认后用同一会话恢复该任务最近停止的 Agent。",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -5734,6 +5750,18 @@
       ],
       "properties": {
         "id": {
+          "type": "string"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "resume_why": {
+          "type": "string"
+        },
+        "resume_session": {
+          "type": "string"
+        },
+        "text": {
           "type": "string"
         }
       }
