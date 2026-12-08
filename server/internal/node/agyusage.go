@@ -473,7 +473,13 @@ func (n *Node) agyDesktopTranscriptMeta(conversation string) (agySessionMeta, bo
 	if n == nil || conversation == "" || !uuidRe.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
-	return n.agyTranscriptMetaIn(n.agyDesktopDataRoot(), conversation, time.Now().UTC(), agyTranscriptPath)
+	now := time.Now().UTC()
+	for _, root := range n.agyDesktopDataRoots() {
+		if meta, ok := n.agyTranscriptMetaIn(root, conversation, now, agyTranscriptPath); ok {
+			return meta, true
+		}
+	}
+	return agySessionMeta{}, false
 }
 
 func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time, rel string) (agySessionMeta, bool) {

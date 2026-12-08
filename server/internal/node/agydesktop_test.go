@@ -1,6 +1,7 @@
 package node
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -258,5 +259,91 @@ func TestAgyDesktopScopedNodeDoesNotFallbackToHome(t *testing.T) {
 
 	if rows := listSessions(t, n); len(rows) != 0 {
 		t.Fatalf("scoped node leaked out-of-scope empty-cwd desktop row: %+v", rows)
+	}
+}
+
+func TestAgyDesktopEnrichReadsAntigravityIDERoot(t *testing.T) {
+	n, _ := testNode(t)
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", t.TempDir())
+
+	ideRoot := filepath.Join(n.home, ".gemini", "antigravity-ide")
+	rootID := "99991111-2222-4333-8444-555566667777"
+	diskParentID := "99992222-3333-4444-8555-666677778888"
+	diskOnlySubID := "99993333-4444-4555-8666-777788889999"
+
+	repoDir := filepath.Join(n.home, "repos", "ide-workspace")
+	parentRepoDir := filepath.Join(n.home, "repos", "ide-parent")
+
+	// An empty brain directory under ~/.gemini/antigravity must not shadow a real transcript under ~/.gemini/antigravity-ide.
+	if err := os.MkdirAll(filepath.Join(n.home, ".gemini", "antigravity", "brain", rootID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	agyTestFile(t, ideRoot, rootID,
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>\nContent of persona-context:///workspace.txt:\n<persona-context>\nWorking directory: `+repoDir+`\n</persona-context>\n\nDebug Antigravity IDE reconnect\n</USER_REQUEST>"}`+"\n"+
+			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-xhigh","input_tokens":1200,"output_tokens":300,"content":"Checking reconnect flow."}`+"\n",
+	)
+	agyTestFile(t, ideRoot, diskParentID,
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Content of persona-context:///workspace.txt:\n<persona-context>\nWorking directory: `+parentRepoDir+`\n</persona-context>\n\nParent IDE task"}`+"\n",
+	)
+	agyTestFile(t, ideRoot, diskOnlySubID,
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-30T04:37:15Z sender=`+diskParentID+` priority=HIGH content=Verify IDE subagent logs\n</SYSTEM_MESSAGE>"}`+"\n",
+	)
+
+	n.runtimes = newRuntimeRegistry()
+	rt := n.runtimes.add(nil)
+	rt.ready = true
+	rt.hello.Runtime = agyDesktopRuntimeID
+	rt.hello.Agent = agyDesktopRuntimeID
+	rt.hello.Name = agyStandIn
+
+	n.runtimes.setSessions(rt, normalizeRuntimeSessions(rt, []proto.Session{
+		{
+			SessionID:     agyDesktopPrefix + rootID,
+			Agent:         agyDesktopRuntimeID,
+			AgentLabel:    agyStandIn,
+			Title:         agyStandIn,
+			Cwd:           "",
+			Model:         "gemini-4-neon-xhigh",
+			ContextTokens: 1200,
+			Status:        proto.StatusDone,
+		},
+		{
+			SessionID:  agyDesktopPrefix + diskOnlySubID,
+			Agent:      agyDesktopRuntimeID,
+			AgentLabel: agyDesktopStandIn,
+			Title:      agyDesktopStandIn,
+			Cwd:        "",
+			Status:     proto.StatusIdle,
+			UpdatedAt:  time.Now().UTC(),
+		},
+	}))
+
+	byID := map[string]proto.Session{}
+	for _, row := range listSessions(t, n) {
+		byID[row.SessionID] = row
+	}
+
+	rootRow := byID[agyDesktopPrefix+rootID]
+	if rootRow.Cwd != repoDir {
+		t.Fatalf("IDE root cwd = %q, want %q", rootRow.Cwd, repoDir)
+	}
+	if rootRow.SpaceID != repoDir || rootRow.SpaceName != "ide-workspace" {
+		t.Fatalf("IDE root space = (%q, %q), want (%q, %q)", rootRow.SpaceID, rootRow.SpaceName, repoDir, "ide-workspace")
+	}
+	if rootRow.Title != "Debug Antigravity IDE reconnect" || rootRow.TitleSource != proto.TitleSourcePrompt {
+		t.Fatalf("IDE root title = %q (source %q), want %q", rootRow.Title, rootRow.TitleSource, "Debug Antigravity IDE reconnect")
+	}
+	if rootRow.UpdatedAt.IsZero() {
+		t.Fatalf("IDE root UpdatedAt was not backfilled from transcript mtime")
+	}
+
+	subRow := byID[agyDesktopPrefix+diskOnlySubID]
+	if subRow.Cwd != parentRepoDir {
+		t.Fatalf("IDE disk-parent subagent cwd = %q, want %q", subRow.Cwd, parentRepoDir)
+	}
+	if subRow.Title != "Verify IDE subagent logs" || subRow.TitleSource != proto.TitleSourcePrompt {
+		t.Fatalf("IDE disk-parent subagent title = %q (source %q), want %q", subRow.Title, subRow.TitleSource, "Verify IDE subagent logs")
 	}
 }
