@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/testkit"
 	"net/http"
 	"strings"
 	"sync"
@@ -392,6 +393,7 @@ func TestDirectionClearPreservesConversationRelay(t *testing.T) {
 }
 
 func TestDirectionClearPreservesSupervisionReport(t *testing.T) {
+	testkit.Slow(t, "waits out the relay look gap (about 10 s)")
 	ctx := t.Context()
 	s, d, devices := clearTestFixture(t, proto.StatusIdle, true)
 	superviseTimed(t, s, superviseTimings{gather: 900 * time.Millisecond})

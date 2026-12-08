@@ -559,6 +559,7 @@ func TestTranscriptionVerbatimSessionsAskForCaptions(t *testing.T) {
 // so no sentence is sent twice or left to the captions and no healthy session is dropped or replaced. Accelerated
 // with the short settle times, and at real time with the production ones.
 func TestTranscriptionFastReplies(t *testing.T) {
+	slow(t, "transcribes real-time audio at 1x speed (about 30 s)")
 	gaps := []float64{0.1, 0.2, 0.5}
 	check := func(t *testing.T, frames []extwire.TranscriptionFrame, logs *lockedLog) {
 		t.Helper()

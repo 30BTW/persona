@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/testkit"
 	"log"
 	"os"
 	"path/filepath"
@@ -173,6 +174,7 @@ func slowToStop(t *testing.T) {
 // exited, also past the wait's bound and whatever the process prints on its way out, and then goes into a new process
 // with every tool: written into the one going away (its input closed), it was lost.
 func TestAMessageWaitsForAStoppedRoundToExit(t *testing.T) {
+	testkit.Slow(t, "waits out the 5 s stopped-round exit in each case (about 22 s)")
 	for _, c := range []struct {
 		name string
 		task bool // the turn started a background task and goes on, and prints its result as it stops

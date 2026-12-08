@@ -236,6 +236,7 @@ func TestSearchMatchesTheWalk(t *testing.T) {
 // The same on the benchmark archive: a hundred chats with a day file each for the same dates, where how the days of one
 // date are ordered depends on the sort.
 func TestSearchMatchesTheWalkOnTheArchive(t *testing.T) {
+	testkit.Slow(t, "searches a whole archive both ways (about 6 s)")
 	testkit.Slow(t, "builds the ~37k-file benchmark archive")
 	e := &Engine{Store: benchStore(t)}
 	compareSearch(t, "archive", e, []string{"周报 draft", "build"}, []int{1, 40, 500})

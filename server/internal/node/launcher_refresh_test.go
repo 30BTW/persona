@@ -169,6 +169,7 @@ func TestManagedLauncherRefreshCatalog(t *testing.T) {
 }
 
 func TestManagedLauncherRefreshDefersActiveSessions(t *testing.T) {
+	testkit.Slow(t, "waits out the launcher refresh timers (about 9 s)")
 	for _, activity := range []string{"working", "background command"} {
 		t.Run(activity, func(t *testing.T) {
 			status := proto.StatusIdle

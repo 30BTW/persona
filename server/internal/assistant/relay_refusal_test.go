@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/testkit"
 	"os"
 	"regexp"
 	"slices"
@@ -152,6 +153,7 @@ func relayRefusalEnv(t *testing.T, refusal error) (*Service, *fakeHub, *[]string
 
 // Not-now refusals stay queued and retry after relayRetryGap; setup refusals notify the owner once.
 func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
+	testkit.Slow(t, "drains every relay failure code through the database (about 10 s)")
 	for _, code := range append(slices.Clone(relayBusyCodes), relaySetupCodes...) {
 		t.Run(code, func(t *testing.T) {
 			s, f := newQuietService(t)

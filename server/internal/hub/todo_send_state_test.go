@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/testkit"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -601,6 +602,7 @@ func TestTodoRelayWaitsPastTheManager(t *testing.T) {
 // answer that says nothing was typed, unknown for words that may be with the Agent or are, delivered for a 2xx; asked
 // again, the same reply and no second state.
 func TestTodoWriteOutcomeFixtures(t *testing.T) {
+	testkit.Slow(t, "each fixture's negative check waits out its timeout (about 6 s)")
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "fixtures", "todo-writes", "outcomes.json"))
 	if err != nil {
 		t.Fatal(err)
