@@ -127,7 +127,9 @@ describe("the model panel's columns", () => {
     // the price is no thinking level: it follows the levels' group rather than sit in it
     const group = column.querySelector('[role="group"]')!;
     expect(group.getAttribute("aria-label")).toBe(t("ui-modelpanel.effort"));
-    expect(group.querySelectorAll("[data-panel-level]")).toHaveLength(2);
+    // the model's own default (no effort set, none recommended) is the first choice, and the one ticked (#26534)
+    expect([...group.querySelectorAll<HTMLElement>("[data-panel-level]")].map((b) => b.dataset.panelLevel)).toEqual(["", "low", "high"]);
+    expect(group.querySelector('[data-panel-level=""]')?.getAttribute("aria-pressed")).toBe("true");
     expect(details.closest('[role="group"]')).toBeNull();
     expect(group.nextElementSibling).toBe(details);
     act(() => rows()[1].click());
@@ -288,7 +290,10 @@ describe("the model panel's columns", () => {
     await flush();
     expect(side("traex").querySelector('[data-agent-mark="trae"]')).not.toBeNull();
     expect(side("traex").querySelector('[data-agent-mark="generic"]')).toBeNull();
-    expect(rows()[0].textContent).toBe("GPT-5.5");
+    // the row names the model and what it takes, never the provider the left column already says
+    expect(label(rows()[0])).toBe("GPT-5.5");
+    expect(rows()[0].textContent).not.toContain("Claude Code");
+    expect(rows()[0].querySelector("[data-row-id]")).toBeNull(); // the id is the name, but for its letters' case
   });
 
   it("groups models by series (Orchestrator under Gemini, GPT-OSS under GPT) with Other for unrecognized rows in three-column mode", async () => {
@@ -420,7 +425,7 @@ describe("the model panel's columns", () => {
     ]);
   });
 
-  it("an Agent's Claude Code default entry keeps the model it runs as its second line, with no ID line; the effort column names that model", async () => {
+  it("an Agent's Claude Code default entry: Default model, the model it runs now on its second line and its id under it; the effort column names that model", async () => {
     const list: LauncherModels = { agent: "claude", models: [
       { id: "default", name: "Default (recommended)", default: true, resolved: "claude-opus-5-5", efforts: ["low", "medium", "high"] },
       { id: "opus", name: "Opus 5.5", resolved: "claude-opus-5-5", efforts: ["low", "medium", "high"] },
@@ -431,10 +436,10 @@ describe("the model panel's columns", () => {
     act(() => root.render(<ModelPanel anchor={anchor} onClose={vi.fn()} providers={providers} state={running} scope="agent" onPick={vi.fn(async () => true)} />));
     await flush();
     const entry = rows().find((r) => r.dataset.panelRow === "model:claude\ndefault")!;
-    expect(label(entry)).toBe(t("lib-new-agent-panel.follow_launcher"));
-    expect(entry.querySelector('[title="Opus 5.5"]')?.textContent).toBe("Opus 5.5");
-    expect(entry.querySelector("[data-row-id]")).toBeNull();
-    expect(document.body.querySelector("[data-panel-levels] span.ml-auto")?.textContent).toBe("Opus 5.5");
+    expect(label(entry)).toBe(t("ui-modelpanel.default_row"));
+    expect(entry.querySelector("[data-row-description]")?.textContent).toBe(t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }));
+    expect(entry.querySelector("[data-row-id]")?.textContent).toBe("claude-opus-5-5");
+    expect(document.body.querySelector("[data-panel-levels-model]")?.textContent).toBe("Opus 5.5");
   });
 });
 
@@ -495,7 +500,7 @@ describe("four independent dimensions (engine, channel, model, effort)", () => {
     act(() => rows()[1].click());
     await flush();
     expect(onPick).toHaveBeenLastCalledWith({ provider: "relaygate-codex", model: "gpt-5.5-mini" });
-    expect(levels().map((b) => b.dataset.panelLevel)).toEqual(["low"]);
+    expect(levels().map((b) => b.dataset.panelLevel)).toEqual(["", "low"]);
     // engine Claude Code keeps the RelayGate channel and reveals RelayGate (Direct API) as compatible
     act(() => option("runtime", "claude")[0].click());
     expect(rows().map((r) => r.dataset.panelRow)).toEqual(["model:relaygate\nopus"]);

@@ -18,7 +18,7 @@ import { followedModel, type AssistantSetup } from "./assistant-models";
 import { ALL_EFFORTS, defaultModel, effortOfModel, modelName, typedModelOffered, type AgentModel, type LauncherDefault, type LauncherModels } from "./launcher-models";
 import { launcherSupervisionPolicy } from "./launcher-supervision";
 import { validModelId } from "./model-id";
-import { localizeModelDescription } from "./model-copy";
+import { modelRowDescription } from "./model-copy";
 import { cleanSetup, followDefaultRow, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
 import { providerTitle } from "./provider-names";
 import { currentModelRow, defaultRunsName, modelLabel, type AssistantLaunchers, type ModelList } from "./session-models";
@@ -29,7 +29,8 @@ import type { ModelPick } from "./types";
  *  knows which it has). */
 function panelModel(m: AgentModel, engine: string, starting: boolean): PanelModel {
   const out: PanelModel = { id: m.id, name: modelName(m), efforts: m.efforts ?? (m.custom && engine === "claude" ? ALL_EFFORTS : []) };
-  if (m.description) out.description = localizeModelDescription(m.description);
+  const description = modelRowDescription(m);
+  if (description) out.description = description;
   if (m.resolved) out.resolved = m.resolved;
   if (m.aliases?.length) out.aliases = m.aliases;
   if (m.default_effort) out.defaultEffort = m.default_effort;

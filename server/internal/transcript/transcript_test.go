@@ -122,9 +122,15 @@ func TestCommandMessage(t *testing.T) {
 		t.Fatalf("unexpected item %+v", it)
 	}
 
-	items, _ = parse(t, `{"type":"user","uuid":"u5","message":{"role":"user","content":"<command-name>/model</command-name><command-args>opus</command-args>"}}`)
-	if it := only(t, items); it.Text != "/model opus" {
+	items, _ = parse(t, `{"type":"user","uuid":"u5","message":{"role":"user","content":"<command-name>/review</command-name><command-args>42</command-args>"}}`)
+	if it := only(t, items); it.Text != "/review 42" {
 		t.Fatalf("command args were dropped: %q", it.Text)
+	}
+
+	// an older Claude Code's /model user line is in Claude's /rewind list: it stays a message (rewindlist.go)
+	items, _ = parse(t, `{"type":"user","uuid":"u6","message":{"role":"user","content":"<command-name>/model</command-name><command-args>opus</command-args>"}}`)
+	if it := only(t, items); it.Text != "/model opus" {
+		t.Fatalf("an older /model user line: %+v", it)
 	}
 }
 
@@ -1214,8 +1220,35 @@ func TestLocalCommandLines(t *testing.T) {
 			got = append(got, it.Role+":"+it.Text)
 		}
 	}
-	if want := "user:/model opus|system:Set model to Opus"; strings.Join(got, "|") != want {
+	if want := "system:Set model to Opus"; strings.Join(got, "|") != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// A model switch, Persona's live switch included, is one notice naming the model it went to (Item.ModelSwitch): the
+// id the command passed, else the name Claude Code confirms. It opens no turn and is not counted as one (#26534).
+func TestModelSwitchIsANoticeNotAMessage(t *testing.T) {
+	meta := &Meta{}
+	var items []proto.Item
+	for i, l := range []string{
+		`{"type":"system","subtype":"local_command","uuid":"c1","content":"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>passthrough/route/seed-lite</command-args>"}`,
+		`{"type":"system","subtype":"local_command","uuid":"c2","content":"<local-command-stdout>Set model to seed-lite</local-command-stdout>"}`,
+		`{"type":"system","subtype":"local_command","uuid":"c3","content":"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>"}`,
+		`{"type":"system","subtype":"local_command","uuid":"c4","content":"<local-command-stdout>Set model to \u001b[1mOpus (1M context)\u001b[22m</local-command-stdout>"}`,
+		`{"type":"system","subtype":"local_command","uuid":"c5","content":"<local-command-stdout>Total cost: $0.04</local-command-stdout>"}`,
+	} {
+		items = append(items, ParseLine(i+1, []byte(l), meta)...)
+	}
+	if len(items) != 3 {
+		t.Fatalf("got %d items, want 3: %+v", len(items), items)
+	}
+	for i, want := range []string{"passthrough/route/seed-lite", "Opus (1M context)", ""} {
+		if it := items[i]; it.Role != "system" || it.Kind != proto.KindNotice || it.ModelSwitch != want {
+			t.Fatalf("item %d = %+v, want a notice switching to %q", i, it, want)
+		}
+	}
+	if meta.Turns != 0 || meta.TurnOpen {
+		t.Fatalf("a switch opened a turn: turns %d, open %v", meta.Turns, meta.TurnOpen)
 	}
 }
 

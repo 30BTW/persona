@@ -1609,7 +1609,12 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "kind":"text|thinking|tool_use|tool_result|notice|image|fold|turn_duration|visualization",
  "text":"…",                                           // text of text / thinking / notice / tool_result
  "model":"claude-opus-5-5",                           // assistant items only, optional: the model that wrote the item as the transcript records it (Claude Code's message.model, never its "<synthetic>";
-                                                      // a Codex turn's turn_context model). Absent when the transcript does not say and from older nodes; clients draw a divider where the replies' model changes (#5034)
+                                                      // a Codex turn's turn_context model). Absent when the transcript does not say and from older nodes. Clients name it under the reply by its name for
+                                                      // people, the id itself in the reply's detail, and say when it is not the model picked (#26534, docs/assistant/model-config.md "Model names")
+ "model_switch":"seed-lite",                          // optional, kind=notice: the notice Claude Code writes when it confirms a switch of the model ("Set model to …") names the model it went to:
+                                                      // the id the switch passed (Persona's live switch, a /model typed into the terminal), else the name the confirmation gives. A newer Claude Code's
+                                                      // system /model line itself becomes no item: a switch is never a message the owner typed. Clients draw it on the next reply ("Switched to …"),
+                                                      // not as a line. Older nodes reported the switch as a user message "/model <id>" and a plain notice (#26534)
  "usage":[{"model":"claude-opus-5-5","in":3,"out":412,"cache_read":40210,"cache_write":1180}], // optional: the tokens of the model requests this item stands for, one entry per model and speed; see "Token usage on items" (#5426)
  "text_lang":"zh",                                    // optional, assistant text: the language the reply is written in, "zh", "ja" or "en", read off its words by the node, which the hub forwards
                                                       // (server/internal/textlang; a clipped reply without its note). Absent when it can't tell and from older nodes and hubs. A client offers Translate

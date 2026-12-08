@@ -2620,9 +2620,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const displayItems = reCtl?.items ?? earlier.liveItems;
   const displayFeed = reCtl?.feed ?? feed;
   const compactingTail = compactingOnly && !detached && !viewingHistory;
+  // what the latest replies were picked to run on, for their footers (#26534): never the pick for the next message
+  const askedModel = session?.requested_model || undefined;
   const allLines = useMemo(
-    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail })),
-    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail],
+    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail, asked: askedModel })),
+    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail, askedModel],
   );
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.

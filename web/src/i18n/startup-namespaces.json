@@ -151,6 +151,7 @@
   "composer.history_list",
   "composer.recall_clear",
   "context.label",
+  "context.meter",
   "context.summary",
   "conversation-menu.actions",
   "conversation-menu.archive",

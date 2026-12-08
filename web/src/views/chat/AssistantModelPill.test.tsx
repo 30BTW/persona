@@ -216,15 +216,15 @@ describe("a Persona chat's pill on a hub that keeps picks", () => {
     await show(chat({ model: undefined }));
     await open();
     expect(panel.props!.state.current).toMatchObject({ provider: "claude", model: "default" });
-    // the entry reads as New Agent's Default row
-    expect(panel.props!.providers[0].models![0]).toMatchObject({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", providerDefault: true });
+    // the entry reads in plain words, the model it runs now on its second line (#26534)
+    expect(panel.props!.providers[0].models![0]).toMatchObject({ id: "default", name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }), providerDefault: true });
     expect(pill().textContent).toContain("Opus 5.5");
     expect(strip()!.textContent).toBe(t("chat-modelpill.header_default", { setup: "Claude Code · Opus 5.5" }));
     act(() => root.render(<></>));
     await flush();
     await show(chat({ model_pick: { launcher: "claude" } }));
     await open();
-    expect(strip()!.querySelector("span")!.textContent).toBe(t("chat-modelpill.header_picked", { setup: `Claude Code · ${t("lib-new-agent-panel.follow_launcher")}` }));
+    expect(strip()!.querySelector("span")!.textContent).toBe(t("chat-modelpill.header_picked", { setup: `Claude Code · ${t("ui-modelpanel.default_row")}` }));
   });
 
   it("keeps a pick for the conversation (PUT), drawn at once, and follows the default again (DELETE)", async () => {
@@ -426,7 +426,7 @@ describe("an older hub and the new-conversation page", () => {
     pickEffort(NEW_CONVERSATION, "max");
     await show(undefined);
     expect([pickedLauncher(NEW_CONVERSATION), pickedModel(NEW_CONVERSATION), pickedEffort(NEW_CONVERSATION)]).toEqual(["gone-gw", "glm-5", "max"]);
-    expect(pill().textContent).toContain("glm-5");
+    expect(pill().textContent).toContain("GLM 5");
   });
 
   it("the new-conversation page offers Fast only for a model whose catalog advertises it, independently of effort", async () => {

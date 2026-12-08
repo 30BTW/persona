@@ -2,8 +2,7 @@
 // replies whose models are both known and differ. Only what the transcript says wrote a reply counts (Item.model), never
 // the model picker; a reply whose model is unknown is skipped, and nothing goes inside an exchange.
 
-import { modelShort } from "./context-usage";
-import { modelName } from "./launcher-models";
+import { modelDisplayName, sameModelId } from "./model-display";
 import type { ChatLine, Segment } from "./turns";
 import type { Item } from "./types";
 
@@ -17,7 +16,7 @@ export interface ModelChange {
 
 /** A model id without what only says where it runs or which snapshot it is, its case kept: a gateway's vendor path
  *  ("vendor/glm-5.1"), Bedrock's region and vendor prefix and version suffix ("us.anthropic.…-v1:0"), Vertex's
- *  "@<date>", a trailing "-YYYYMMDD". A context-size suffix ("[1m]") stays: modelShort names it as another model. */
+ *  "@<date>", a trailing "-YYYYMMDD". A context-size suffix ("[1m]") stays: it names another model to compare with. */
 export function bareModel(id: string): string {
   let s = id.trim();
   s = s.slice(s.lastIndexOf("/") + 1);
@@ -28,8 +27,8 @@ export function bareModel(id: string): string {
   return s || id.trim();
 }
 
-/** A model id as the chat names it: Claude's "claude-sonnet-4-5-20250929" → "Sonnet 4.5" (modelShort), a raw GPT id
- *  made readable (modelName), any other id as it is, each without its wrappers (bareModel). */
+/** A model id as the chat names it, its name for people (#26534, lib/model-display.ts): "claude-sonnet-4-5-20250929" →
+ *  "Sonnet 4.5", "model_api/seed-lite-20261124-1" → "Seed Lite". The id itself is the reply's model detail. */
 export function replyModelName(id: string): string {
   return modelIdentity(id).name;
 }
@@ -49,9 +48,7 @@ export function modelIdentity(id: string): ModelIdentity {
   const known = IDENTITIES.get(id);
   if (known) return known;
   const bare = bareModel(id);
-  const short = modelShort(bare);
-  const name = short && short !== bare ? short[0].toUpperCase() + short.slice(1) : modelName({ id: bare });
-  const identity = { canonical: bare.toLowerCase(), name };
+  const identity = { canonical: bare.toLowerCase(), name: modelDisplayName(id) || bare };
   if (IDENTITIES.size >= MAX_IDENTITIES) IDENTITIES.delete(IDENTITIES.keys().next().value!);
   IDENTITIES.set(id, identity);
   return identity;
@@ -129,6 +126,77 @@ export function markModelChanges(lines: ChatLine[]): ChatLine[] {
     }
     out.push(line);
     lastSegment = out.length - 1;
+  }
+  return out;
+}
+
+/** What an exchange's footer says of the model that wrote its reply (#26534, docs/web/web.md "Model names"): `answered`
+ *  the id the transcript reports (the real upstream name, shown with the reply's model detail); `picked` the id that was
+ *  asked for then, where known; `switched` the model a switch just before the exchange went to; `off` the reply was
+ *  answered by another model than the one picked (a fallback, a re-route, a swap), which the reply says plainly. */
+export interface ReplyModel {
+  answered: string;
+  picked?: string;
+  switched?: string;
+  off?: boolean;
+}
+
+/** The model a switch's notice went to (Item.model_switch, #26534); undefined for any other item. */
+const switchOf = (item: Item | undefined): string | undefined =>
+  item?.role === "system" && item.kind === "notice" && typeof item.model_switch === "string" ? item.model_switch : undefined;
+
+/** `lines` with each visible exchange's reply model (Segment.replyModel). Which model was picked for a reply is known
+ *  after a switch (its notice names it) and, for the replies since the model last changed, from `asked`: the model the
+ *  conversation was last asked to run (Session.requested_model, never the pick for the next message). Before a change
+ *  nothing explains (a launcher restarted, an older switch) it is unknown, and the footer names the model without
+ *  comparing. While the latest exchange has no reply yet, `asked` may already be the next one's: nothing is compared
+ *  with it then. A switch's notice draws nothing of its own (`onDivider`): the next reply says it. */
+export function markReplyModels(lines: ChatLine[], asked?: string): ChatLine[] {
+  const out = lines.slice();
+  const eras: { pick?: string; marked: boolean }[] = [{ marked: false }];
+  const marks: { at: number; answered: string; switched?: string; era: number }[] = [];
+  let pending: string | undefined;
+  let previous: string | undefined;
+  let latestAnswered = false;
+  out.forEach((line, i) => {
+    const switched = line.kind === "notice" ? switchOf(line.item) : undefined;
+    if (switched !== undefined) {
+      pending = switched;
+      out[i] = { ...line, onDivider: true } as ChatLine;
+      return;
+    }
+    if (line.kind !== "segment") return;
+    const answered = replyModel(line.seg);
+    latestAnswered = Boolean(answered);
+    if (answered) {
+      let to: string | undefined;
+      if (pending !== undefined) {
+        to = pending || undefined;
+        eras.push({ pick: to, marked: true });
+        pending = undefined;
+      } else if (previous && !sameModelId(previous, answered) && modelIdentity(previous).canonical !== modelIdentity(answered).canonical) {
+        eras.push({ marked: false });
+      }
+      marks.push({ at: i, answered, ...(to ? { switched: to } : {}), era: eras.length - 1 });
+      previous = answered;
+    }
+    // a switch inside the exchange's own work applies from the next one
+    for (const st of line.seg.steps) {
+      const inner = st.kind === "notice" ? switchOf(st.item) : undefined;
+      if (inner !== undefined) pending = inner;
+    }
+  });
+  const last = eras[eras.length - 1];
+  if (asked && latestAnswered && !last.marked) last.pick = asked;
+  for (const m of marks) {
+    const line = out[m.at];
+    if (line.kind !== "segment") continue;
+    const pick = eras[m.era].pick;
+    const rm: ReplyModel = { answered: m.answered };
+    if (pick) rm.picked = pick;
+    if (m.switched) rm.switched = m.switched;
+    if (pick && !sameModelId(pick, m.answered)) rm.off = true;
+    out[m.at] = { ...line, seg: { ...line.seg, replyModel: rm } };
   }
   return out;
 }

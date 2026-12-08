@@ -2,7 +2,7 @@
 
 ## Friendly names must never flow back into requests (#2201)
 
-- The input bar and model picker share a display helper. Format only the name portion of GPT IDs; do not maintain a guessed catalog of models. Preserve versions, variants, and date suffixes.
+- The input bar and model picker share a display helper. Do not maintain a guessed catalog of models; the shared formatter (#26534, below) formats ids by rule, keeping versions and variants.
 - If a list item's `name` differs from its `id` (case-insensitive), treat it as an explicit alias and preserve it verbatim. An empty name falls back to the ID; non-GPT names keep their existing display behavior.
 - Preserve known aliases after the list closes, too. This is temporary UI state scoped to a machine / launcher; it does not change model selection or persisted configuration.
 - To decide whether a detail row needs to show the ID as well, keep comparing the raw `name` and `id`, not the friendly name. Otherwise, merely stripping a prefix creates an unnecessary second line for every GPT item.
@@ -15,7 +15,28 @@ If Android's existing input bar has no model list / current-model data, do not a
 
 A gateway can echo a different model ID from the one the launcher accepted. Keep the launch ID in node state and use it for assistant carry-over; leave the echoed name available for display. Distinguish an explicitly empty launch model (launcher default) from missing metadata on an older node. Configuration and conversation picks still take precedence.
 
-Do not fold `Session.Model` back to a bare declared launcher ID in node decoration or strip `/` routing prefixes in display helpers (`modelShort`, `modelLabel`, `pillView`): upstream gateway route prefixes (`route-a/model-x`) show which channel actually served the turn. Keep `/` suffix and `[1m]` matching strictly in carry-over validation (`resolveLauncherModel`, `SameLauncherModel`), context-window detection, and picker active-row matching (`isCurrentModel`, `currentModelRow`), while clearing only angle-bracketed stand-ins (`<synthetic>`).
+Do not fold `Session.Model` back to a bare declared launcher ID in node decoration: the echoed name is still data. Keep `/` suffix and `[1m]` matching strictly in carry-over validation (`resolveLauncherModel`, `SameLauncherModel`), context-window detection, and picker active-row matching (`isCurrentModel`, `currentModelRow`), while clearing only angle-bracketed stand-ins (`<synthetic>`).
+
+## The echo is detail, not the label (#26534)
+
+#10125 / #11594 kept a gateway's echoed route (`model_api/<deployment>-<date>`) on the composer's pill so the channel
+stayed visible. A UX review showed the cost: after the first reply the pill no longer matched the model the picker
+ticked, and share pages printed internal deployment names to visitors. The owner's call: friendly names first, the real
+name one step away, never silent about a swap.
+
+- One formatter for a name (`server/internal/modelname`, `web/src/lib/model-display.ts`, `spec/fixtures/model-names`).
+  It strips the route, the window marker and the snapshot date for display only; requests still carry the raw id.
+  Adding a client means checking the same fixture, not writing a new formatter.
+- The pill shows what was asked for (`model_pick`, `requested_model`); the echo goes to the reply's model label and its
+  detail, verbatim, with a copy button. Compare a reply's echo with the pick through `Same`, never by string equality:
+  a gateway's longer spelling or a dated snapshot is the same model.
+- "Which pick applied to this reply" is only known after a switch notice or from `requested_model` for the replies
+  since the model last changed. `model_pick` is the next message's pick: comparing old replies with it flags every
+  reply wrong the moment the owner picks another model.
+- Hiding a transcript row changes more than the screen: an older Claude Code's user-line `/model` is in its `/rewind`
+  list (`transcript/rewindlist.go`), so only the newer system-line form becomes a notice. A notice placed in a turn
+  stretches that turn's "Worked for" time; a switch closes the exchange before it instead.
+- Public pages read names only: a share stores the picked model's name and drops a routed name at serve time.
 
 Session metadata has two encoders: adding a field to `proto.Session` also requires its line and layout hash in `session_wire.go`. Run the wire/reflection equality and allocation tests together; falling back to reflection preserves data but can break otherwise unrelated session-list allocation budgets.
 

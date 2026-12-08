@@ -7,6 +7,7 @@ import { quotaReset, weeklyQuota, type LauncherQuotaAnswer } from "../../lib/quo
 import { runtimeName, sourceRuntime, type AxisOption } from "../../lib/route-axes";
 import type { SpeedOption } from "../../lib/session-speed";
 import { effortTitle } from "../../lib/session-actions";
+import { AUTO_EFFORT } from "../../lib/session-models";
 import { cx } from "../atoms";
 import { Icon } from "../icons";
 import { PriceDetails } from "./Price";
@@ -81,10 +82,11 @@ export function LauncherColumn({ providers, state, quotas, side, saved, frozen, 
           <span className="min-w-0 flex-1 truncate">{t("ui-modelpanel.quick_picks")}</span>
         </button>
       )}
+      {/* one engine's launchers together, set apart by a hairline: each launcher's mark already says its engine, and a
+          heading repeated its own launcher's name ("Claude Code" over "Claude Code", #26534) */}
       {grouped
         ? groups.map((g, i) => (
-            <div key={g.runtime} role="group" aria-label={g.label} data-panel-launcher-group={g.runtime} className={cx("flex flex-col gap-px", (i > 0 || saved) && "pt-1.5")}>
-              <div className="px-2.5 pt-0.5 pb-1 text-submeta text-ink-3 truncate">{g.label}</div>
+            <div key={g.runtime} role="group" aria-label={g.label} data-panel-launcher-group={g.runtime} className={cx("flex flex-col gap-px", (i > 0 || saved) && "mt-1 border-t border-line pt-1")}>
               {g.items.map(renderProvider)}
             </div>
           ))
@@ -107,18 +109,36 @@ export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
   const own = model?.efforts ?? [];
   // a model listed per level or with no levels of its own keeps its own list; else its levels, then the engine's others greyed
   const levels = model && own.length && !model.variants && all?.some((e) => !own.includes(e)) ? [...own, ...all.filter((e) => !own.includes(e))] : own;
-  const now = row && model ? shownEffort(row.setup, model) : "";
+  const shown = row && model ? shownEffort(row.setup, model) : "";
+  // "auto" is no effort of its own: the model decides, as before one was set (#26534)
+  const now = shown === AUTO_EFFORT ? "" : shown;
   const note = model?.effortUnavailable || model?.effortNote;
+  // with no effort set and none the model recommends, the current choice is the model's own default: said and ticked
+  const unset = Boolean(model && levels.length > 0 && !model.variants && !model.defaultEffort);
   return (
     // the levels' group and, after it, the model's price: they keep their height (*:shrink-0), so a model with more
     // levels and a price than the column holds scrolls rather than squeezing a level's reason line over the next entry
     <div data-panel-levels className="flex w-[156px] shrink-0 flex-col overflow-y-auto overscroll-contain border-l border-line p-1.5 *:shrink-0">
       <div role="group" aria-label={t("ui-modelpanel.effort")} className="flex flex-col gap-px">
-        <div className="flex min-w-0 items-baseline gap-2 px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
-          <span className="shrink-0">{t("ui-modelpanel.effort")}</span>
-          {/* a provider's Default row: the model it runs, as the default view's Auto line says it */}
-          {model && <span className="ml-auto min-w-0 truncate">{model.runs || model.name}</span>}
+        {/* the title on a line of its own, and under it the model the levels are for (a provider's Default row: the
+            model it runs), never cut into "Thinking effort see…" (#26534) */}
+        <div className="flex min-w-0 flex-col px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
+          <span className="truncate">{t("ui-modelpanel.effort")}</span>
+          {model && <span data-panel-levels-model title={model.runs || model.name} className="truncate text-ink-2">{model.runs || model.name}</span>}
         </div>
+        {unset && (
+          <button
+            type="button"
+            data-panel-level=""
+            aria-pressed={!now}
+            disabled={disabled || Boolean(model?.effortUnavailable)}
+            onClick={() => now && onLevel("")}
+            className={cx(ENTRY, "disabled:opacity-50")}
+          >
+            <span className="min-w-0 truncate">{t("ui-modelpanel.effort_default")}</span>
+            {!now && <Icon name="check" size={13} stroke={2.5} className="ml-auto shrink-0 text-ink" />}
+          </button>
+        )}
         {model && levels.length > 0 &&
           levels.map((e) => {
             const off = !own.includes(e);

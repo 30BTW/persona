@@ -12,7 +12,7 @@ import { explicitLauncherModel } from "./compatibility";
 import { conversationKey, NEW_CONVERSATION, pickedExecutionRoute, pickedEffort, pickedLauncher, pickedModel, pickedServiceTier, type AssistantLauncher } from "./assistant-chat";
 import { effortOfModel, LAUNCHER_DEFAULT_MODEL_ID, type LauncherDefault } from "./launcher-models";
 import { providerTitle } from "./provider-names";
-import { currentModelRow, defaultRunsName, pillModel, sessionModelHost, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
+import { AUTO_EFFORT, currentModelRow, defaultRunsName, pillModel, sessionModelHost, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
 import { speedId, startSpeedTier } from "./session-speed";
 import type { ModelPick, Session } from "./types";
 
@@ -241,9 +241,16 @@ export function assistantPillView(c: AssistantChat, setup: AssistantSetup, info:
     (matchesSession ? sessionEng : "") ||
     sessionEng,
   );
-  const sessionModel = setup.source !== "pick" && matchesSession ? (c.session?.model || c.session?.requested_model) : undefined;
+  // The pill names the model asked for, never what a gateway echoed answering it (#26534): a pick, the default's model,
+  // else the model the conversation was started or switched with (`requested_model`, "" for its launcher's default
+  // entry, which the list names). The echo only where nothing says what was asked (an older node), and then by name.
+  // The setup itself (what the panel ticks and a pick sends) stays as assistantSetup says.
+  const s = c.session;
+  const asked = s?.requested_model;
+  const shownSetupModel = setup.model && s?.model && setup.model === s.model && asked !== undefined ? asked || undefined : setup.model;
+  const sessionModel = setup.source !== "pick" && matchesSession ? (asked !== undefined ? asked || undefined : s?.model) : undefined;
   // a pick with no model runs the model the chat's default names on its launcher, if any
-  const activeModel = setup.model || sessionModel || (setup.source === "pick" ? followedModel(c.def === undefined ? info?.def : c.def, setup.provider) : undefined);
+  const activeModel = shownSetupModel || sessionModel || (setup.source === "pick" ? followedModel(c.def === undefined ? info?.def : c.def, setup.provider) : undefined);
   const id = activeModel || explicitLauncherModel(launcher?.model);
   const models = e.list?.models ?? [];
   const row = currentModelRow(models, activeModel) ?? (id !== activeModel ? currentModelRow(models, id) : undefined);
@@ -259,7 +266,7 @@ export function assistantPillView(c: AssistantChat, setup: AssistantSetup, info:
   };
   if (c.session?.agent_label && matchesSession && engine === agentId(sessionEng)) out.engineLabel = c.session.agent_label;
   // a suffixed id says its effort itself (the runtime is passed none of its own): that is what the next message runs at
-  if (setup.effort && !effortOfModel(row, activeModel)) out.effort = setup.effort;
+  if (setup.effort && setup.effort !== AUTO_EFFORT && !effortOfModel(row, activeModel)) out.effort = setup.effort;
   if (setup.speed && (c.session || startSpeedTier(row, setup.speed))) out.speed = setup.speed;
   return out;
 }

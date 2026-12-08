@@ -23,7 +23,7 @@ describe("the lazy refusal notice", () => {
       root.render(<ChatLineView line={line} mid="m" sid="s" expandFold={async () => {}} />);
       await RefusalNoticePage.preload();
     });
-    expect(host.textContent).toContain("primary-x → fallback-y");
+    expect(host.textContent).toContain("Primary X → Fallback Y");
     expect(host.textContent).toContain("被拒绝");
     await act(async () => root.unmount());
     host.remove();

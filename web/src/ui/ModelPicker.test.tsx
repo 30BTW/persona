@@ -17,9 +17,9 @@ describe("模型选择项的显示名称", () => {
     expect(render("gpt-6.1-sol", "我的模型")).toContain("我的模型");
   });
 
-  it("keeps non-GPT and unknown ids; an empty selection still says 默认", () => {
-    expect(render("model-x")).toContain("model-x");
-    expect(render("gpt-")).toContain("gpt-");
+  it("names unknown ids for people (#26534); an empty selection still says 默认", () => {
+    expect(render("model-x")).toContain("Model X");
+    expect(render("gpt-")).toContain("GPT");
     expect(render("")).toContain("默认");
   });
 });

@@ -69,7 +69,7 @@ describe("formatFollowDetail", () => {
       list,
       [{ name: "claude" }],
     );
-    expect(detail).toBe("Claude Code · deepseek-v4.1-flash · Max");
+    expect(detail).toBe("Claude Code · DeepSeek V4.1 Flash · Max");
   });
 });
 

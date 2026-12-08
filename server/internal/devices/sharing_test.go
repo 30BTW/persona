@@ -751,7 +751,7 @@ func TestShareTitleMetadataAndMetaEndpoint(t *testing.T) {
 
 	anon := devicewire.Caller{Kind: "anonymous"}
 	code, pub, _ := call(anon, "GET", "/api/public/agent-shares/"+token, nil)
-	if code != 200 || pub["title"] != "Rate limiter architecture review" || pub["agent"] != "claude" || pub["agent_label"] != "Claude Code" || pub["model"] != "sonnet-4.6" || pub["total_messages"] != float64(2) || pub["created_at"] == "" {
+	if code != 200 || pub["title"] != "Rate limiter architecture review" || pub["agent"] != "claude" || pub["agent_label"] != "Claude Code" || pub["model"] != "Sonnet 4.6" || pub["total_messages"] != float64(2) || pub["created_at"] == "" {
 		t.Fatalf("unexpected public metadata: %d %v", code, pub)
 	}
 	// ?meta=1 returns only the title and never any message content.
@@ -798,12 +798,23 @@ func TestSharePublicMetadataHelpers(t *testing.T) {
 	if got := sanitizeShareText("中文标题很长需要按字符截断", 4); got != "中文标题" {
 		t.Fatalf("sanitizeShareText UTF-8 truncation = %q, want %q", got, "中文标题")
 	}
-	reqModel := "fallback-model"
-	if got := sessionShareModel(proto.Session{Model: "sonnet-4.6", RequestedModel: &reqModel}); got != "sonnet-4.6" {
-		t.Fatalf("sessionShareModel(Model) = %q, want sonnet-4.6", got)
-	}
-	if got := sessionShareModel(proto.Session{RequestedModel: &reqModel}); got != "fallback-model" {
-		t.Fatalf("sessionShareModel(RequestedModel) = %q, want fallback-model", got)
+	// The model the owner picked, as people read it; never a gateway's route (#26534).
+	reqModel, routed, launcherDefault := "seed-ultrafast[1m]", "model_api/seed-serving-dev-test-20261128", ""
+	for _, c := range []struct {
+		name string
+		sess proto.Session
+		want string
+	}{
+		{"the pick first", proto.Session{Model: routed, RequestedModel: &reqModel, ModelPick: &proto.ModelPick{Launcher: "gw", Model: "seed-lite"}}, "Seed Lite"},
+		{"then the model asked for", proto.Session{Model: routed, RequestedModel: &reqModel}, "Seed Ultrafast"},
+		{"a picked route by its model", proto.Session{RequestedModel: new("passthrough/model_api/seed-flash")}, "Seed Flash"},
+		{"a reported route never", proto.Session{Model: routed, RequestedModel: &launcherDefault}, ""},
+		{"a reported plain id by its name", proto.Session{Model: "claude-opus-5-5"}, "Opus 5.5"},
+		{"nothing", proto.Session{}, ""},
+	} {
+		if got := sessionShareModel(c.sess); got != c.want {
+			t.Errorf("%s: sessionShareModel = %q, want %q", c.name, got, c.want)
+		}
 	}
 
 	// Meta.Title takes precedence over ConversationTitle; assistant shares default agentLabel to Persona.
@@ -813,8 +824,15 @@ func TestSharePublicMetadataHelpers(t *testing.T) {
 		Model:             "sonnet-4.6",
 		Meta:              shareMetadata{Title: "Custom share title"},
 	})
-	if title != "Custom share title" || agent != "" || label != "Persona" || model != "sonnet-4.6" {
+	if title != "Custom share title" || agent != "" || label != "Persona" || model != "Sonnet 4.6" {
 		t.Fatalf("assistant sharePublicMetadata = (%q,%q,%q,%q)", title, agent, label, model)
+	}
+	// A share stored before names were kept may hold a route: visitors don't read it.
+	if _, _, _, model = sharePublicMetadata(sealedShare{TargetKind: db.ShareTargetAgent, Model: "model_api/seed-serving-dev-test-20261128"}); model != "" {
+		t.Fatalf("a stored route reached visitors: %q", model)
+	}
+	if _, _, _, model = sharePublicMetadata(sealedShare{TargetKind: db.ShareTargetAgent, Model: "Seed Ultrafast"}); model != "Seed Ultrafast" {
+		t.Fatalf("a stored name changed: %q", model)
 	}
 
 	// Older sealed shares with only ConversationTitle still expose a display title.

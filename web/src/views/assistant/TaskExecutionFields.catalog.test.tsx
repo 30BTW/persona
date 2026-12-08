@@ -42,13 +42,13 @@ it.each(["computer", "launcher"])("does not expose another %s's catalog during l
   await flush();
   await reply(0, "first-model");
   await act(async () => picker().click());
-  expect(options()).toContain("first-model");
+  expect(options()).toContain("First Model");
 
   draft = kind === "computer" ? { ...draft, execution_machine_id: "second" } : { ...draft, launcher: "second" };
   await render();
   expect(pending).toHaveLength(2);
   expect(picker().closest("fieldset")?.disabled).toBe(true);
-  expect(options()).not.toContain("first-model");
+  expect(options()).not.toContain("First Model");
   draft = { ...draft, launcher: "third" };
   await render();
   expect(pending).toHaveLength(3);
@@ -56,14 +56,14 @@ it.each(["computer", "launcher"])("does not expose another %s's catalog during l
   if (kind === "computer") {
     await reply(1, "stale-model");
     expect(picker().closest("fieldset")?.disabled).toBe(true);
-    expect(options()).not.toContain("stale-model");
+    expect(options()).not.toContain("Stale Model");
   }
   await act(async () => pending[2].resolve(json({ error: "Current catalog unavailable" }, 503)));
   await flush();
   if (kind === "launcher") await reply(1, "stale-model");
   await act(async () => picker().click());
-  expect(options()).not.toContain("first-model");
-  expect(options()).not.toContain("stale-model");
+  expect(options()).not.toContain("First Model");
+  expect(options()).not.toContain("Stale Model");
   expect(host.textContent).toContain("Current catalog unavailable");
   expect(changed).not.toHaveBeenCalled();
   // A failed model read must not disable the saved-launcher inheritance recovery control.

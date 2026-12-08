@@ -88,12 +88,13 @@ describe("the setup a Persona chat's next message runs on", () => {
     expect(assistantPickOf({ provider: "relay", model: "gemini-4-neon", effort: "xhigh" }, gw.list, state.current)).toBeNull();
   });
 
-  it("the main chat names the model its transcript says answered when it runs what the default asks, not the configured name", () => {
+  it("the main chat's pill names the model asked for (the launcher's own), not the one its transcript says answered (#26534)", () => {
     const gw: AssistantLaunchers = { ...info, launchers: [...info.launchers, { name: "gate", source: "persona", model: "claude-opus-5-5" }] };
     const onGate = (x: Partial<Session>) => chat({ isMain: true, def: { provider: "gate", model: "claude-opus-5-5", effort: "high", model_source: "launcher" }, session: session({ launcher: "gate", ...x }) });
-    // the launcher's own default, answered by another model on its gateway
+    // the launcher's own default, answered by another model on its gateway: the setup keeps what ran (the panel's row),
+    // the pill names what was asked for; the reply's own label names what answered
     expect(assistantSetup(onGate({ model: "gemini-4-neon", requested_model: "" }), gw)).toMatchObject({ provider: "gate", model: "gemini-4-neon", source: "default" });
-    expect(assistantPillView(onGate({ model: "gemini-4-neon", requested_model: "" }), assistantSetup(onGate({ model: "gemini-4-neon", requested_model: "" }), gw), gw, { list: { agent: "claude", models: [] } }).model).toBe("gemini-4-neon");
+    expect(assistantPillView(onGate({ model: "gemini-4-neon", requested_model: "" }), assistantSetup(onGate({ model: "gemini-4-neon", requested_model: "" }), gw), gw, { list: { agent: "claude", models: [] } }).model).toBe("Opus 5.5");
     // started with another model than the default runs: the next message runs the default's
     expect(assistantSetup(onGate({ model: "gemini-4-neon", requested_model: "kimi" }), gw)).toMatchObject({ model: "claude-opus-5-5" });
     // a purpose that names its model: only a session started with that very model shows what answered it
@@ -134,7 +135,7 @@ describe("the setup a Persona chat's next message runs on", () => {
     expect(assistantPillView(mainAgy, loadingSetup, undefined, {})).toMatchObject({
       engine: "agy",
       provider: "Antigravity CLI",
-      model: "gemini-3-pro-high",
+      model: "Gemini 3 Pro High",
       effort: "high",
     });
 
@@ -219,12 +220,13 @@ describe("the setup a Persona chat's next message runs on", () => {
     // the chat's own default (Main chat's) over the one the launcher list gives
     expect(view(chat({ isMain: true, def: { provider: "claude", model: "haiku" }, session: session({ model_pick: { launcher: "claude" } }) })).model).toBe("Haiku 5.5");
     expect(view(chat({ session: session({ model_pick: { launcher: "codex", model: "gpt-5.5" } }) }))).toMatchObject({ engine: "codex", model: "GPT-5.5" });
-    // A side conversation whose session model carries a gateway route prefix keeps the route on the pill while matching the panel row.
+    // A side conversation whose session model carries a gateway route prefix: the pill names the model (the route is in the
+    // reply's detail and Session info) while the panel matches the row.
     const gwInfo: AssistantLaunchers = { launchers: [{ name: "gw", source: "persona" }], def: { provider: "claude", model: "opus" }, unavailable: [] };
     const gwList: ModelList = { list: { agent: "claude", models: [{ id: "gemini-4-carbon", name: "Gemini 4 Carbon" }] } };
     const side = chat({ isMain: false, session: session({ launcher: "gw", model: "route-a/gemini-4-carbon" }) });
     const sideSetup = assistantSetup(side, gwInfo);
-    expect(assistantPillView(side, sideSetup, gwInfo, gwList).model).toBe("route-a/gemini-4-carbon");
+    expect(assistantPillView(side, sideSetup, gwInfo, gwList).model).toBe("Gemini 4 Carbon");
     expect(assistantPanel(sideSetup, gwInfo, () => gwList).state.current?.model).toBe("gemini-4-carbon");
   });
 
@@ -276,17 +278,17 @@ describe("the panel's providers", () => {
     const haikuDefault: AssistantLaunchers = { ...info, def: { provider: "claude", model: "haiku", effort: "high" } };
     const entryOf = (providers: ReturnType<typeof assistantPanel>["providers"], id: string) => providers.find((p) => p.id === id)!.models!.find((m) => m.id === "default")!;
     const { providers } = assistantPanel(assistantSetup(chat({ isMain: true }), haikuDefault), haikuDefault, listOf);
-    expect(entryOf(providers, "claude")).toMatchObject({ name: t("newagent.follow_row"), description: "Haiku 5.5", runs: "Haiku 5.5", providerDefault: true });
+    expect(entryOf(providers, "claude")).toMatchObject({ name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_setting", { model: "Haiku 5.5" }), runs: "Haiku 5.5", providerDefault: true });
     expect(providers.find((p) => p.id === "claude")!.defaultModel).toBe("Haiku 5.5");
     // another launcher follows its own default; one that fixes its own --model names that model
-    expect(entryOf(providers, "relay")).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "sonnet", runs: "sonnet" });
+    expect(entryOf(providers, "relay")).toMatchObject({ name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_runs", { model: "Sonnet" }), runs: "Sonnet" });
     // the chat's own default (Main chat's, the supervisor's) over the one the launcher list gives
     const own = assistantPanel(assistantSetup(chat({ isMain: true }), info), info, listOf, { def: { provider: "claude", model: "haiku" } }).providers;
-    expect(entryOf(own, "claude")).toMatchObject({ name: t("newagent.follow_row"), runs: "Haiku 5.5" });
+    expect(entryOf(own, "claude")).toMatchObject({ name: t("ui-modelpanel.default_row"), runs: "Haiku 5.5" });
     // a default that names no model of its own, or the launcher's own one (model_source "launcher"): the launcher's default
     for (const def of [{ provider: "claude" }, { provider: "claude", model: "claude-haiku-5-5", model_source: "launcher" }]) {
       const launcherDefault = assistantPanel(assistantSetup(chat({ isMain: true }), { ...info, def }), { ...info, def }, listOf).providers;
-      expect(entryOf(launcherDefault, "claude")).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", runs: "Opus 5.5" });
+      expect(entryOf(launcherDefault, "claude")).toMatchObject({ name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }), runs: "Opus 5.5" });
     }
   });
 
@@ -383,10 +385,10 @@ describe("a gateway provider's folded list (#10365)", () => {
     expect(rows.map((r) => [r.model.id, r.model.name, r.current])).toEqual([
       ["claude-opus-5-5", "Opus 5.5", true],
       // Claude Code's own default entry reads as New Agent's Default row, the model it runs on its second line
-      ["default", t("lib-new-agent-panel.follow_launcher"), false],
+      ["default", t("ui-modelpanel.default_row"), false],
       ["kiro/claude-opus-5-5", "Opus 5.5 (kiro)", false],
     ]);
-    expect(rows[1].model).toMatchObject({ providerDefault: true, description: "Opus 5.5", runs: "Opus 5.5" });
+    expect(rows[1].model).toMatchObject({ providerDefault: true, description: t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }), runs: "Opus 5.5" });
     expect(assistantPickOf({ provider: "gateway-api", model: "kiro/claude-opus-5-5" }, gateway, state.current)).toEqual({ launcher: "gateway-api", model: "kiro/claude-opus-5-5" });
     expect(assistantPickOf({ provider: "gateway-api", model: "claude-opus-5-5", effort: "medium" }, gateway, state.current)).toBeNull();
   });

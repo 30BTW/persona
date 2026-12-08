@@ -30,16 +30,25 @@ import { navigate } from "../../lib/router";
 import { quotaReset, weeklyQuota, type LauncherQuotaAnswer } from "../../lib/quota";
 import { hasFinePointer, keyboardFrame } from "../../lib/viewport";
 import { settingsHref } from "../../lib/settings-href";
-import { Button, cx, Spinner } from "../atoms";
+import { Button, cx, Spinner, toast } from "../atoms";
 import { Icon } from "../icons";
 import { NARROW_QUERY, returnFocus, SHEET_QUERY, useMedia } from "../overlay";
 import { AxisColumn, LauncherColumn, LevelColumn, SAVED_SIDE, SpeedSwitch } from "./Columns";
 import { axisChoices, entryOf, pairSource, routeAxes, routeWords, runtimeName, sourceFor } from "../../lib/route-axes";
 import { effortTitle } from "../../lib/session-actions";
+import { AUTO_EFFORT } from "../../lib/session-models";
 import { Flyout, type FlyoutMode } from "./Flyout";
 import { LauncherRow } from "./LauncherRow";
 import { Row } from "./Row";
 import { useModelGroupRules, usePanelStore } from "./store";
+
+/** A model's thinking efforts in a few words, for a row its list describes no further (#26534): "Thinking effort: Low to
+ *  Max", one level by its name, or that it takes none. */
+function effortRange(efforts: readonly string[]): string {
+  if (!efforts.length) return t("ui-modelpanel.desc_no_efforts");
+  if (efforts.length === 1) return t("ui-modelpanel.desc_effort", { level: effortTitle(efforts[0]) });
+  return t("ui-modelpanel.desc_efforts", { from: effortTitle(efforts[0]), to: effortTitle(efforts[efforts.length - 1]) });
+}
 
 export interface ModelPanelProps {
   /** The element it opens from (the pill); the panel opens above it, right edges aligned. */
@@ -556,9 +565,15 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
     if (ok && !columns) onClose();
     return ok;
   };
-  const pick = (row: PanelRow) => {
+  const pick = async (row: PanelRow) => {
     if (columns) setSelectedKey(row.key);
-    return apply(() => (row.kind === "preset" && row.preset && onPreset ? onPreset(row.preset.key) : onPick(row.setup)), row.setup);
+    const was = state.current?.effort;
+    const ok = await apply(() => (row.kind === "preset" && row.preset && onPreset ? onPreset(row.preset.key) : onPick(row.setup)), row.setup);
+    // a switch keeps the effort (rowSetup); one the new model doesn't take is said, never dropped quietly (#26534)
+    if (ok && row.kind === "model" && !row.current && !state.starting && was && was !== AUTO_EFFORT && !row.setup.effort && !row.model.variants) {
+      toast(t("ui-modelpanel.effort_not_kept", { model: row.model.name, effort: effortTitle(was) }), "info");
+    }
+    return ok;
   };
 
   const star = (row: PanelRow) => {
@@ -738,7 +753,9 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
       return { text: searching ? `${name} · ${row.model.description}` : row.model.description };
     }
     if (!searching && !columns && row.kind === "model" && providers.some((p) => p.id !== row.provider.id && p.models?.some((m) => m.name === row.model.name))) return { text: name };
-    if (!searching && row.kind === "model") return { text: row.model.description ?? "", describes: true };
+    // every model row says what it is in a line (#26534): its list's description, else the thinking it takes (the
+    // provider is the left column's already)
+    if (!searching && row.kind === "model") return { text: row.model.description || effortRange(row.model.efforts), describes: true };
     return { text: name };
   };
 

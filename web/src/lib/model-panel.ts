@@ -7,6 +7,7 @@ import { formatTokens } from "./tokens";
 import { effortVariantBase, LAUNCHER_DEFAULT_MODEL_ID, matches } from "./launcher-models";
 import { cleanModelId, validModelId } from "./model-id";
 import { localizeModelDescription } from "./model-copy";
+import { AUTO_EFFORT } from "./session-models";
 import { isCurrentModel } from "./model-switch";
 import { familyBlocks, type PanelBlock } from "./model-families";
 import type { ModelGroupRule } from "./model-group-rules";
@@ -241,22 +242,31 @@ export function resetOverride(all: PanelOverrides, provider: string, model: stri
 // ── a provider's Default row ──────────────────────────────────────────────────
 
 /** Claude Code's own "no model given" entry (`default`, "Default (recommended)" in its /model menu) in an Agent's or a
- *  Persona chat's panel, as New Agent's Default row reads (#18970): "Follow launcher default" ("Follow Model settings"
- *  where they name the model it runs, `setting`), the model it runs (`runs`, lib/session-models.ts defaultRunsName)
- *  first on its second line, then the list's own description only while the entry itself is what runs (`own`: the
- *  row its list marks default, no setting naming another model), without the model it names first again. Not a model
- *  of its own. Every other row stays as it is. */
+ *  Persona chat's panel, as New Agent's Default row reads (#18970), in plain words (#26534): "Default model", and on
+ *  its second line the model it runs now (`runs`, lib/session-models.ts defaultRunsName; "Set in Model settings: …"
+ *  where they name it, `setting`), then the list's own description while the entry itself is what runs (`own`: the
+ *  row its list marks default, no setting naming another model), less its "Use the default model (currently …)"
+ *  boilerplate and the model it names first again. Not a model of its own. Every other row stays as it is. */
 export function followDefaultRow(m: PanelModel, runs: string, o: { own?: boolean; setting?: boolean } = {}): PanelModel {
   if (m.id !== LAUNCHER_DEFAULT_MODEL_ID || m.custom) return m;
   const { description, ...row } = m;
-  const out: PanelModel = { ...row, name: t(o.setting ? "newagent.follow_row" : "lib-new-agent-panel.follow_launcher"), providerDefault: true };
+  const out: PanelModel = { ...row, name: t("ui-modelpanel.default_row"), providerDefault: true };
   let note = o.own ? description : undefined;
   if (note && runs && (note === runs || note.startsWith(`${runs} · `))) note = note.slice(runs.length + 3);
   note = localizeModelDescription(note);
-  const detail = [runs, note].filter(Boolean).join(" · ");
-  if (detail) out.description = detail;
+  if (note && defaultBoilerplate(note)) note = undefined;
+  const first = runs ? t(o.setting ? "ui-modelpanel.default_row_setting" : "ui-modelpanel.default_row_runs", { model: runs }) : t("ui-modelpanel.desc_use_default");
+  out.description = [first, note].filter(Boolean).join(" · ");
   if (runs) out.runs = runs;
   return out;
+}
+
+/** Whether a (localized) note is Claude Code's own "Use the default model" or "Use the default model (currently …)":
+ *  the default row's second line says it better. */
+function defaultBoilerplate(note: string): boolean {
+  if (note === t("ui-modelpanel.desc_use_default")) return true;
+  const [before, after = ""] = t("ui-modelpanel.desc_use_default_currently", { model: "\u0000" }).split("\u0000");
+  return Boolean(before) && note.startsWith(before) && note.endsWith(after);
 }
 
 // ── rows ──────────────────────────────────────────────────────────────────────
@@ -276,16 +286,19 @@ const takes = (model: Pick<PanelModel, "efforts">, effort: string | undefined) =
 /**
  * The setup a model's row stands for, and what picking it sends. The model that runs now shows what runs, never a
  * browser override for an unknown session value. An Agent not started yet keeps only supported form values. Any
- * other: the effort last chosen for it here (its override), else none: the model's own default (#12315; the effort
- * running now no longer carries over to another model, so a model always opens at what it was left at). New agy starts
- * use their native effort unless the user picks one. Speed comes from the override when offered.
+ * other: the effort last chosen for it here (its override), else, in a running chat, the effort running now where that
+ * model takes it (#26534: a switch keeps the effort; one the new model doesn't take is said when picked, ModelPanel),
+ * else none: the model's own default (a start's draft, #13764). New agy starts use their native effort unless the user picks one. Speed comes from the
+ * override when offered.
  */
 export function rowSetup(provider: Pick<PanelProvider, "id" | "models" | "runtime" | "channel"> & { engine?: string }, model: PanelModel, state: Pick<PanelState, "current" | "currentEffortDisplayOnly" | "starting">, override?: PanelOverride): PanelConfig {
   const current = state.current;
   const now = runsNow(provider, model, current);
   const displayOnly = state.currentEffortDisplayOnly === "all" || (state.currentEffortDisplayOnly === "agy" && provider.engine === "agy");
   const currentEffort = displayOnly ? undefined : current?.effort;
-  const effort = now ? (state.starting ? takes(model, currentEffort) : currentEffort) : takes(model, override?.effort);
+  // a running conversation's switch keeps its effort (#26534); a start's draft keeps none (#13764: a model starts at its own)
+  const kept = state.starting || currentEffort === AUTO_EFFORT ? undefined : currentEffort;
+  const effort = now ? (state.starting ? takes(model, currentEffort) : currentEffort) : takes(model, override?.effort) ?? takes(model, kept);
   const speed = now && !state.starting ? current?.speed : takesSpeed(model, now ? current?.speed : override?.speed);
   const route = now && (current?.runtime || current?.channel) ? current : undefined;
   return cleanSetup({ provider: provider.id, runtime: route?.runtime ?? provider.runtime, channel: route?.channel ?? provider.channel, model: route?.model ?? model.id, effort, speed });

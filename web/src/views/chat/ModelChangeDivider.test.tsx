@@ -28,13 +28,13 @@ describe("ModelChangeDivider", () => {
     expect(renderToStaticMarkup(<ModelChangeDivider from="claude-opus-5-5" to="claude-opus-5" />)).not.toContain("data-model-refusal");
   });
 
-  it("stands between the message and the reply of the exchange the new model answered", () => {
+  it("an ordinary change of model draws no divider: each reply names its own model under its words (#26534)", () => {
     const lines = chatLines([user(1, "first question"), said(2, "claude-opus-5-5", "first answer"), user(3, "second question"), said(4, "claude-sonnet-4-5", "second answer")]);
     const html = lines.map((l) => (l.kind === "segment" ? renderToStaticMarkup(<SegmentView seg={l.seg} live={false} mid="m" sid="s" expandFold={async () => {}} />) : "")).join("");
-    expect(html.match(/data-model-change/g)).toHaveLength(1);
-    const at = html.indexOf("data-model-change");
-    expect(html.indexOf("second question")).toBeLessThan(at);
-    expect(html.indexOf("second answer")).toBeGreaterThan(at);
-    expect(html.indexOf("first answer")).toBeLessThan(html.indexOf("second question"));
+    expect(html).not.toContain("data-model-change");
+    expect(html.match(/data-reply-model=/g)).toHaveLength(2);
+    expect(html.indexOf("Sonnet 4.5")).toBeGreaterThan(html.indexOf("second answer"));
+    expect(html.indexOf("Opus 5.5")).toBeGreaterThan(html.indexOf("first answer"));
+    expect(html.indexOf("Opus 5.5")).toBeLessThan(html.indexOf("second question"));
   });
 });

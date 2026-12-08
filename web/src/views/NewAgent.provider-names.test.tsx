@@ -127,7 +127,7 @@ describe("New agent: provider display names (#5029)", () => {
     await openPanel();
     const follow = q("[data-follow-row]")!;
     expect(follow.getAttribute("aria-pressed")).toBe("true");
-    expect(follow.textContent).toBe("跟随模型配置我的中转 站 · glm-5");
+    expect(follow.textContent).toBe("跟随模型配置我的中转 站 · GLM 5");
   });
 
   it("names a blocked launcher by its title in its group, its ID beside it in mono in the note and its help", async () => {
@@ -155,7 +155,7 @@ describe("New agent: provider display names (#5029)", () => {
   it("says a picked preset's launcher as \"Title (id)\", an rc alias's as its ID", async () => {
     await flush();
     await openPanel();
-    expect(row("preset:quick").textContent).toContain("我的中转 站 · glm-5");
+    expect(row("preset:quick").textContent).toContain("我的中转 站 · GLM 5");
     expect(row("preset:alias").textContent).toContain("cc_glm");
     act(() => row("preset:quick").click());
     await flush();

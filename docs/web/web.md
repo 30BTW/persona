@@ -808,7 +808,7 @@ use it only on the intranet / VPN, and put an HTTPS reverse proxy in front befor
     A child's requests (its approvals and questions; `folded_under` on the card) are on this chat's page with its own, answered there, each saying **From subagent · <its title>**. Old links to a child (`/s/<machine>/<child>`, an "agent" panel for one) open this chat with the child's card opened and in view, loading earlier history if the card is not placed yet. The screenshot fixture is `MOCK_CHILD_SESSIONS=1` (a Paseo lead with four created Agents, one waiting for you, one with a Codex subagent of its own, one done, one failed, and an Agent whose creator is not listed); `scripts/test/web_child_sessions_e2e.py` checks the list, the cards, the request and an old link at desktop and phone widths, light and dark, and with `--paged` on a paging hub.
   - **User bubbles** are right-aligned, at most 488 wide, and anything over 14 lines collapses to 10. Your own messages (input, dictation, quick commands) use iOS Agents' pale blue `--user-bubble` (`#dceaff` light, `#1d3557` dark, #2672 / #6451); messages forwarded from another Persona chat via conversation_send keep `--neutral-bubble` (`isOwnMessage` still controls alignment and actions in `lib/turns.ts`). Replies have no bubble; body text is 15 / 1.6, code blocks are highlighted with highlight.js (loaded on demand) and wrap. A table has the same kind of copy button as a code block (`web/src/ui/Markdown.tsx`): hidden until hover or keyboard focus, and shown on a screen with no hover. It puts tab-separated cells on the clipboard, so they paste into a spreadsheet as cells, and the table's HTML, so a document keeps the table. The button never covers header words (web usability audit 2026-11-14, item 77): the last header cell keeps room for it (`.md-table th:last-child`), and it sits on a cap the header row's height and `--inset` color with a short fade on its left, so the header words of a wide table scrolled under it fade out at the edge; the cap shows and hides with the button. The table's margins and scroll do not change. The button is placed from the table's ResizeObserver, so opening a long chat does not measure every table (#2905). Columns are as narrow as their words: headers never wrap and have no minimum width, a cell whose words fit on one line in about 5.5em (`cellFits`: a CJK, full-width or emoji character counts 1em, any other about half; never one with a line break or a picture) is marked `data-fit` and stays on one line with no minimum, and only longer cells keep the 7em minimum, so a squeezed table does not stack a sentence a word per line while a "#" column takes 28 px instead of 91.
   - **The hover bar beside your bubbles** (with a pointer: the time when it is not the latest, Copy message, Quote, Edit, ⋯): to the left of the bubble, 6 px away, where it fits inside what shows the chat; where a narrow window leaves a wide bubble no room there, the same buttons sit under the bubble, right-aligned, as a small floating bar (`rounded-control`, `bg-surface`, `shadow-hairline`) over what comes next (web usability audit 2026-11-14, item 73: at 390 px Copy and Quote sat at x = -50 and -24, and Tab focused them out of sight). Where it goes is measured when the pointer comes or focus moves into the bubble's row (`sideBarFits` in `views/chat/MessageActions.tsx`), not for every bubble as a chat opens, and only its classes change, so the button Tab reached keeps the focus. Hidden, the bar under a bubble takes no clicks (`pointer-events-none` until the bubble is hovered or the bar has the focus); a transparent bridge over its 4 px gap keeps the hover while the pointer goes down to it. The chat column is 880 wide; its items stand 14 px apart under 28 px of top padding, and an exchange's blocks 14 px apart too, as cindy's stream (`msg-stream-items gap-3.5`, `pt-7`; #5155).
-  - **Model change divider** (#5034, `lib/model-change.ts`, `views/chat/ModelChangeDivider.tsx`, after cindy's model-only switch chip at the user's request, 2026-11-12): when an exchange's reply came from another model than the previous visible reply, a line across the chat with a centered chip `⇄ Opus 5.5 → Sonnet 4.5` (11 px, `--ink-3`, a `--line-strong` hairline and border, `bg-page/50`) stands between that exchange's message and its reply, as cindy puts it after the message that started the turn.
+  - **Model change divider** (#5034, `lib/model-change.ts`, `views/chat/ModelChangeDivider.tsx`, after cindy's model-only switch chip at the user's request, 2026-11-12): a line across the chat with a centered chip `⇄ Opus 5.5 → Opus 5 · ⚠ Refused` (11 px, `--ink-3`, a `--line-strong` hairline and border, `bg-page/50`) stands between an exchange's message and its reply only where an upstream refusal's fallback changed the model (#23233). Any other change of model is said by the replies' own model labels ("Model names" below, #26534), not by a line.
     The model is what the transcript says wrote the reply (`Item.model`: Claude Code's `message.model`, a Codex turn's `turn_context`; `../protocol/protocol.md`), never the model picker: a switch shows once the new model has answered, and only then. A reply's model is that of the exchange's latest assistant item that names one (its answer and every step, tool calls included, by `seq`), so work a fallback model did after the last words counts; a reply whose model is unknown (an older node, Claude Code's own `<synthetic>` lines such as API errors) gets no line and does not end the run, so the next known reply is compared with the last known one. Folded rounds (supervision, background) are not visible replies and are skipped; nothing is drawn inside an exchange, so a fallback halfway through a turn shows once, before that exchange's reply. Only the loaded pages are compared: the first exchange of a page after a switch gets its line once the older page is loaded.
     Names: Claude ids read as Claude Code names them (`claude-sonnet-4-5-20250929` → "Sonnet 4.5", `modelShort` capitalized), raw GPT ids as the model lists show them (`modelName`), any other id as it is. Models are compared by a canonical id: lowercase, without a gateway's vendor path (`vendor/glm-5.1`), Bedrock's region and vendor prefix and `-v1:0` suffix, Vertex's `@<date>` or a trailing `-YYYYMMDD`, so an alias, a pinned snapshot and Bedrock's or Vertex's form of one model are no change (`us.anthropic.claude-sonnet-4-5-20250929-v1:0` reads "Sonnet 4.5"); a `[1m]` suffix stays, as it names another model ("Opus 5.5 1M"). Two ids the chat names alike are one model too. Each id is worked out once (`modelIdentity`, at most 256 kept). The exchange's guessed height off screen ("Long chats") includes the divider (`MODEL_DIVIDER_HEIGHT`, 42.5 px as drawn, plus the 14 px gap). The ids are in the chip's hover text; screen readers hear "Model changed from … to …" (`role="separator"`). It is not a control. Deviation from cindy: names instead of raw ids, as Persona never shows raw model ids on primary screens.
     Mock: `MOCK_MODEL_CHANGE=1` gives the recipes agent two exchanges answered by Opus, then Sonnet.
@@ -3160,6 +3160,42 @@ A prepaid account with no rate-limit window (the official DeepSeek launcher, #11
 **Pinning chosen accounts and windows (#12418, #13870):** By default the collapsed strip shows the two window accounts with the least headroom plus live prepaid balance rows. Inside the popover, each live account (window or balance) and each individual `UsageWindow` row has a pin toggle to choose which account(s) or specific progress window(s) (such as Antigravity's per-model `7d` window) stay visible in the collapsed strip in pinned order, with a **Reset to automatic** action whenever custom pins are active. The selection is stored per browser in `localStorage` (`persona.usage.pinnedAccounts`) using plain account IDs for account-level pins (backward-compatible) and `window:<encoded-account-id>:<windowKey>` entries for specific windows, syncs across tabs via `storage` events, falls back cleanly to tab-local in-memory state when `localStorage` is unavailable, and is display-only (it does not affect launchers, models, sign-in state, scheduling, or backend polling). A pinned window renders its own remaining-quota circular ring (`remainingTone` colour and compact percentage, with localized `"N% left"` in its tooltip) with the account/model title and window length tag (`5h`, `7d`). The popover still lists every live account and window; if some pinned windows or accounts temporarily disappear, surviving pins remain shown, and if all pinned items are offline, expired, or hidden by an administrator, the collapsed strip falls back automatically to the default ranking rather than rendering empty.
 Code: `lib/usage-windows.ts` (pure helpers and pinned-account/window store, with unit tests), `lib/usage-pace.ts` (popover pace calculation), `lib/usage-popover.ts` (popover-only plan normalization, window grouping sort, provider card, and axis helpers), `lib/usage-popover-model.ts` (popover-only window section grouping, table model, overlap hints, and browser-local view/timeline preferences), `lib/usage-timeline.ts` (the popover's unified timeline and pause rules), `views/UsageBars.tsx`, `views/UsagePopover.tsx`; the mock hub has `MOCK_USAGE=none` to simulate no data and `MOCK_USAGE=gateways` to simulate a mix of computer and gateway accounts.
 
+## Model names (#26534)
+
+Who it serves: everyone in a Persona chat, who picks and reads models by name, and Agents people, who need the real
+upstream name one step away. The shared rules and the server side are in `docs/assistant/model-config.md` ("Model names").
+
+- **Names for people**: every model the web names goes through `lib/model-display.ts` (`modelDisplayName`, the hub's
+  `modelname.Display`, pinned by `spec/fixtures/model-names`): `lib/launcher-models.ts` `modelName` for a list's row whose
+  name is its id, `lib/session-models.ts` `modelLabel` for an id no list names, the conversation rows
+  (`lib/context-usage.ts` `sessionModelName`) and the Agents list's model filter. No gateway route, no `[1m]`.
+- **Composer button**: a Persona chat's pill names the model asked for (`lib/assistant-models.ts` `assistantPillView`:
+  the pick, the default's model, else `requested_model`, "" being the launcher's default entry), never the gateway's
+  echo in `Session.model`; the setup the panel ticks and a pick sends is still `assistantSetup`'s. An effort of `auto` is
+  no effort of its own: no effort shows, as before one was set.
+- **Picker rows** (`ui/model-panel/Row.tsx`): the name, a one-line description (the list's, less a gateway's "From
+  gateway"; the context size the id carries, "1M context"; else the thinking efforts it takes), and the real model id in
+  small monospace under them (the model a Default row runs; none when the id is the name but for its letters' case).
+  The left column sets an engine's launchers apart with a hairline, never a heading that repeats a launcher's name. The
+  effort column's title is on a line of its own with the model under it; a model with levels and no recommended one
+  lists **Default** first, ticked while no effort is set. The footer says **Advanced** and **By provider / By model**.
+- **The reply's model** (`views/chat/ReplyModel.tsx`, `lib/model-change.ts` `markReplyModels`): under every finished
+  reply's words a quiet label names the model that wrote it; a click or tap opens the detail (`ReplyModelDetail.tsx`,
+  loaded then): the name, the id exactly as reported with a copy button, the model picked where known, and why the two
+  differ. The first reply after a switch says "Switched to …". A reply whose model is not the one picked says so in the
+  warning colour, "Answered by X (you picked Y)", with **Details**; which model was picked comes from the switch before
+  it, or for the replies since the model last changed from `requested_model` (never compared while the latest exchange
+  has no reply yet). A switch's notice (`Item.model_switch`) closes the exchange before it and draws nothing itself.
+- **Effort across a switch** (`lib/model-panel.ts` `rowSetup`): another model's row carries the effort running now where
+  that model takes it; when it doesn't, the pick says so ("Seed Lite has no High thinking effort, so it uses its own
+  default").
+- **Context usage**: the meter under the composer says the context's size, and its share where the model's window is
+  known, in one format: "Context 31.8K", "Context 58.8K · 6%".
+- **Session info** (`views/chat/SessionInfoDialog.tsx`): Picked model (name and id), Launcher (and channel), Answered by
+  (exactly as reported), Thinking effort, Context window.
+- **Screenshots**: the mock hub with `MOCK_MODEL_PICK=1 MOCK_MODEL_NAMES=1` (`scripts/mock/model_names_mock.py`; `=old`
+  for the switch as an older hub reported it).
+
 ## Model pill and model panel (#5032)
 
 Who it serves: people working with coding Agents in the **Agents** chats, and everyone in a Persona chat (#5033), where it
@@ -3190,9 +3226,9 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   the model offers it. Choosing a different model sends no speed request based on the previous model's tiers.
 - **Widths**: the composer card is a container (`@container/composer`). From 600 px the pill takes 72–320 px; under 600 it
   takes the width its words need with the name at most 108 px, and a name's trailing qualifier in brackets is left out
-  there ("Default (recommended)" reads "Default", "GPT-5 (beta)" "GPT-5"), except a context size, which names another
-  model and stays as a short mark, as the model change divider has it ("Opus 5.5 (1M context)" and "Opus 5.5 [1m]" read
-  "Opus 5.5 1M"; `pillShortName`, the tooltip and the accessible name keep the whole name). A fixed 148 px used to cut "Opus 5.5" to "Opus …" beside free room (web usability
+  there ("Default (recommended)" reads "Default", "GPT-5 (beta)" "GPT-5"; `pillShortName`, the tooltip and the
+  accessible name keep the whole name). A model's name carries no context-window marker anywhere ("Model names" below);
+  the picker's row says the size. A fixed 148 px used to cut "Opus 5.5" to "Opus …" beside free room (web usability
   audit 2026-11-14, item 50). It shrinks only when the row is short of room: the name gives way first, the engine mark stays, and the effort truncates only
   once the name has no room left. Under 520 px its text is 12 px and its marks a step smaller. Under 420 px the
   compact pill is 64 px for the engine mark and chevron, and grows to fit a speed mark or a waiting switch's clock.
@@ -3347,20 +3383,21 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   whose gateway lists IDs the recognition partly misses.
 - **Claude Code's default entry says what it runs** (`lib/model-panel.ts` `followDefaultRow`, `lib/session-models.ts`
   `defaultRunsName`): in an Agent's and a Persona chat's panels, the `default` entry Claude Code's /model menu calls
-  "Default (recommended)" reads as New Agent's Default row (#18970): **Follow launcher default**, its second line the
-  model a start with no model runs ("Opus 5.5", the list's name for it, else a short form of the ID such as
-  `opus 5.5`), then the list's description while the entry itself is what runs, without naming that model twice; the
+  "Default (recommended)" reads in plain words (#18970, #26534): **Default model**, its second line "Currently" and the
+  model a start with no model runs ("Opus 5.5", the list's name for it, else the ID's name for people), then the list's
+  description while the entry itself is what runs (less Claude Code's "Use the default model" boilerplate), without
+  naming that model twice, and under it the id that model runs as, in monospace; the
   line shows in the columns too, and the effort column's header names the model. Where a launcher's own settings fix
   a model, the node marks that model's row default and the entry keeps only what it resolves to: the line names the
   model the settings fix, which the node says a start with no model override runs (`/model default` in a running
   Agent is Claude Code's to resolve), and leaves out the entry's own description. A launcher that fixes its own
   `--model` names that model. In a Persona chat whose default (the Model configuration purpose the chat runs on, the
   one its pill follows) names a model on that launcher, a pick of its entry sends no model and the hub runs that one
-  (`lib/assistant-models.ts` `followedModel`): the entry reads **Follow Model settings** with that model on its second
-  line. The row is no model of its own: no ID line, its own engine alone in its flyout, left out of a launcher's model
+  (`lib/assistant-models.ts` `followedModel`): the entry's second line reads "Set in Model settings: …" with that
+  model. The row is no model of its own: its own engine alone in its flyout, left out of a launcher's model
   count; the launcher's summary names the same model. The default view's "Auto:" line names the model it runs rather
   than the label, and so does a Persona chat's strip while the chat follows a default (as its pill does); a pick of the
-  entry reads "Picked for this chat · Claude Code · Follow launcher default". The pills name that model too wherever
+  entry reads "Picked for this chat · Claude Code · Default model". The pills name that model too wherever
   the list says it, rather than "Default (recommended)": an Agent's before its model is reported and while a switch to
   another launcher with no model picked waits, a Persona chat's after a pick of the entry. Web only: Apple and Android
   still list the entry as "Default (recommended)". Why: "Default (recommended)" said nothing about the model it

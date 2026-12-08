@@ -59,9 +59,9 @@
   "speed_ultrafast": "超快",
   "no_levels": "该模型没有可选的思考强度",
   "launchers": "启动器",
-  "choose_route": "按启动器",
+  "choose_route": "按服务商",
   "back_to_models": "按模型选",
-  "advanced_routing": "引擎与渠道",
+  "advanced_routing": "高级",
   "axis_runtime": "引擎",
   "axis_channel": "渠道",
   "axis_native": "原生登录",
@@ -89,5 +89,13 @@
   "desc_claude_sonnet": "高效处理常规任务",
   "desc_claude_haiku": "最快响应，适合快速问答",
   "desc_claude_fable": "能力最强，适合最复杂与长程任务",
-  "desc_requires_credits": "需消耗用量额度"
+  "desc_requires_credits": "需消耗用量额度",
+  "default_row": "默认模型",
+  "default_row_runs": "当前是 {model}",
+  "default_row_setting": "模型配置里设为 {model}",
+  "effort_default": "默认",
+  "effort_not_kept": "{model} 没有「{effort}」这一档思考强度，改用它自己的默认",
+  "desc_efforts": "思考强度：{from}到{to}",
+  "desc_effort": "思考强度：{level}",
+  "desc_no_efforts": "没有思考强度设置"
 }

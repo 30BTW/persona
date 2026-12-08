@@ -30,6 +30,8 @@ import { CardReplyPlaces } from "../../lib/card-reply-place";
 import { CardReplyNote } from "./CardReplyNote";
 import { InjectedHint, LoopTick, MergedBubble, PeerMessage } from "./Messages";
 import { ModelChangeDivider } from "./ModelChangeDivider";
+import { ReplyModelLabel } from "./ReplyModel";
+import type { ReplyModel } from "../../lib/model-change";
 import { EngineSwitchDivider } from "./EngineSwitchDivider";
 import { SourceMessage } from "./SourceMessage";
 import { SideRequestFrame } from "./SideRequestLabel";
@@ -395,7 +397,7 @@ const ANSWER = "[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leadin
  *  it); only a finished turn's last reply has the bar under it (`bar`, #5314).
  *  Memo'd: the chat context changes with every streamed item, so each SegmentView re-renders; a finished answer's
  *  props stay the same and it is skipped (#3024). */
-export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, fade, stripCloseout, bar, cut, usage, usageMs, ttftMs }: {
+export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, fade, stripCloseout, bar, cut, usage, usageMs, ttftMs, replyModel }: {
   item?: Item;
   streaming?: string;
   mid?: string;
@@ -412,6 +414,8 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
   usage?: string;
   usageMs?: number;
   ttftMs?: number;
+  /** The model that wrote it, under its words (#26534, ReplyModel.tsx): a finished exchange's reply only. */
+  replyModel?: ReplyModel;
 }) {
   // a long answer the hub cut for the page: its start, and "View full text" under it
   const live = streaming !== undefined;
@@ -441,6 +445,7 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
       {full.more}
       {!live && mid && sid && <LazyReplyFiles text={text} mid={mid} cwd={cwd} />}
       {!live && mid && sid && <LazyReplyPorts text={text} mid={mid} sid={sid} cwd={cwd} />}
+      {!live && replyModel && <div className="mt-1.5"><ReplyModelLabel model={replyModel} /></div>}
     </MessageActions>
   );
 });
@@ -448,13 +453,13 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
 /** Freshness reaches only the single visible persisted text, not every paragraph hidden in its execution summary: it
  *  reads its own id (fresh-words.ts), so a new reply renders these words, not every exchange. `done`: its turn is over,
  *  so the words have the bar under them (cindy: never while the turn runs). */
-const LatestAnswer = memo(function LatestAnswer({ item, streaming, mid, sid, lineId, noCloseout, done, cut, usage, usageMs, ttftMs }: { item?: Item; streaming?: string; mid: string; sid: string; lineId?: string; noCloseout?: boolean; done?: boolean; cut?: boolean; usage?: string; usageMs?: number; ttftMs?: number }) {
+const LatestAnswer = memo(function LatestAnswer({ item, streaming, mid, sid, lineId, noCloseout, done, cut, usage, usageMs, ttftMs, replyModel }: { item?: Item; streaming?: string; mid: string; sid: string; lineId?: string; noCloseout?: boolean; done?: boolean; cut?: boolean; usage?: string; usageMs?: number; ttftMs?: number; replyModel?: ReplyModel }) {
   const persisted = streaming === undefined ? item?.id : undefined;
   const fresh = useFreshWords(mid, sid, persisted);
   const bar = Boolean(done && persisted);
   const stripCloseout = useCloseoutReader(Boolean(noCloseout));
   if (stripCloseout && item?.text?.trim() && !item.full_size && !stripCloseout(item.text)) return null;
-  return <div data-latest-text><Answer item={item} streaming={streaming} mid={mid} sid={sid} lineId={lineId} fade={persisted ? fresh : undefined} stripCloseout={stripCloseout} bar={bar || undefined} cut={cut} usage={bar ? usage : undefined} usageMs={bar ? usageMs : undefined} ttftMs={bar ? ttftMs : undefined} /></div>;
+  return <div data-latest-text><Answer item={item} streaming={streaming} mid={mid} sid={sid} lineId={lineId} fade={persisted ? fresh : undefined} stripCloseout={stripCloseout} bar={bar || undefined} cut={cut} usage={bar ? usage : undefined} usageMs={bar ? usageMs : undefined} ttftMs={bar ? ttftMs : undefined} replyModel={persisted ? replyModel : undefined} /></div>;
 });
 
 /** Move a running reply between its two positions without restarting streaming or discarding loaded full text. */
@@ -635,7 +640,8 @@ export const SegmentView = memo(function SegmentView({
     const el = box.current;
     return offscreen && el ? offscreen(el) : undefined;
   }, [offscreen]);
-  const divided = Boolean(seg.modelChange);
+  // only a refusal's fallback draws a divider; any other change of model is the reply's own label (#26534)
+  const divided = Boolean(seg.modelChange?.refusal);
   // the files this finished Agent exchange changed (cindy's TurnChangesCard): its own edits, never a Persona
   // conversation's (super rules 0 and 4), never while it runs, never in a supervision trace, and never when the page
   // starts inside it (no message of the user's): edits before the page would be missing from its counts
@@ -668,11 +674,13 @@ export const SegmentView = memo(function SegmentView({
     const user = seg.user?.promotedRelay ? [] : [seg.user?.text, ...(seg.user?.contexts.map((c) => c.text) ?? [])];
     return [...user, ...own.flatMap((s) => s.kind === "tool" ? [toolChip(s.use), s.result?.text] : [s.item.text])].filter(Boolean).join("\n");
   }, [mounted, own, seg.user]);
+  // the model that wrote the finished reply: named for people, the provider's own name a tap away (#26534)
+  const replyModel = !live && !trace ? seg.replyModel : undefined;
   const latestAnswer = (latestItem || streaming !== undefined) && (
     <Suspense key="latest-text" fallback={null}>
       <LatestAnswer item={streaming === undefined ? latestItem : undefined} streaming={streaming} mid={mid} sid={sid} lineId={resolvedLineId}
         noCloseout={noCloseout || undefined} done={(!live && !busy) || undefined} cut={(!live && seg.cut) || undefined}
-        usage={usage} usageMs={usageMs} ttftMs={!live && !trace ? seg.ttftMs : undefined} />
+        usage={usage} usageMs={usageMs} ttftMs={!live && !trace ? seg.ttftMs : undefined} replyModel={replyModel} />
     </Suspense>
   );
   const moveAnswer = latestAnswer && wasLive.current && typeof document !== "undefined";
@@ -699,7 +707,7 @@ export const SegmentView = memo(function SegmentView({
           : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} />))}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
-      {seg.modelChange && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
+      {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
       <WorkNodes nodes={nodes.slice(0, cut)} p={p} live={live} fade liveAnswerTarget={moveAnswer && narrationInWork ? workAnswer : undefined} />
       {liveRow}
@@ -712,6 +720,8 @@ export const SegmentView = memo(function SegmentView({
           <LiveAnswerPosition target={narrationInWork ? workAnswer : replyAnswer}>{latestAnswer}</LiveAnswerPosition>
         </>
       ) : latestAnswer}
+      {/* the model that wrote the reply, under its words (Answer) or, with no words, under its work (#26534) */}
+      {replyModel && !latestAnswer && <ReplyModelLabel model={replyModel} />}
       {own.some(botmuxStep) && <Suspense key="botmux-replies" fallback={null}><BotmuxPart steps={own} mid={mid} /></Suspense>}
       {sourced && <Suspense key="turn-sources" fallback={null}><TurnSources steps={own} /></Suspense>}
       {changes && <LazyTurnChanges key="turn-changes" changes={changes} mid={mid} sid={sid} cwd={cwd} />}

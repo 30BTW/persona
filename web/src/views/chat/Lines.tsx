@@ -153,6 +153,8 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
 /** A notice on a line of its own: a wake opening new work (a hairline divider), "Interrupted", or a long local command's output. */
 function LineNotice({ item, onDivider }: { item: Item; onDivider?: boolean }) {
   const [open, setOpen] = useState(false);
+  // a switch of the model is said by the next reply's model label, never as a line of its own (#26534)
+  if (onDivider && typeof item.model_switch === "string") return null;
   if (item.model_refusal) {
     // a refusal whose switch the exchange's model divider already says, with its reason (#23233, #24276)
     if (onDivider) return null;

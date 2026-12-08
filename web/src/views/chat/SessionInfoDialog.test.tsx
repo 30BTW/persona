@@ -51,7 +51,7 @@ describe("Session info", () => {
     info = { session_id: "paseo-g1", model: "grok-5", context_tokens: 0, output_tokens: 0, compactions: 0, turns: 0, usage_unknown: true, last_activity: new Date().toISOString() };
     await show(grok);
     const rows = rowsOf();
-    expect(rows.Model).toBe("grok-5");
+    expect(rows["Answered by"]).toBe("grok-5");
     expect(rows["Permission mode"]).toBe(LAUNCHER_DEFAULT.title);
     expect(Object.keys(rows)).not.toContain("Context");
     expect(Object.keys(rows)).not.toContain("Turns");

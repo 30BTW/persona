@@ -64,6 +64,8 @@ describe("the pill's states", () => {
 
   it.each([
     ["agy", "Gemini 4 Neon (Medium)", "medium", "Gemini 4 Neon", "Medium"],
+    // a variant named for people from its id (#26534): its effort said once
+    ["agy", "Gemini 3 Pro High", "high", "Gemini 3 Pro", "High"],
     ["codex", "GPT-5.5 (Minimal) [1m]", "xhigh", "GPT-5.5 [1m]", "XHigh"],
     ["claude", "Opus 5.5 (1M context) (Max)", "max", "Opus 5.5 (1M context)", "Max"],
     ["opencode", "Example (Ultra)", "ultra", "Example", "Ultra"],

@@ -45,8 +45,14 @@ const SessionModelPanel = lazyOverlay(() => import("./SessionModelPanel").then((
 
 function pillDisplayName({ model, effort, engine }: PillSetup): string | undefined {
   if (!model || !effort) return model;
-  // Before the catalog arrives, Antigravity can report only the variant ID and its effort.
-  return (engine === "agy" && effortVariantBase(model, effort)) || withoutEffortQualifier(model);
+  // Before the catalog arrives, Antigravity can report only the variant ID and its effort: by its id
+  // ("gemini-3-pro-high") or by its name for people ("Gemini 3 Pro High", #26534), the effort is said once.
+  if (engine === "agy") {
+    const named = model.toLowerCase().endsWith(` ${effort.toLowerCase()}`) ? model.slice(0, -effort.length - 1) : undefined;
+    const base = effortVariantBase(model, effort) || named;
+    if (base) return base;
+  }
+  return withoutEffortQualifier(model);
 }
 
 // the composer card's widths (Composer.tsx `@container/composer`): narrow < 600, dense < 520, ultra < 420

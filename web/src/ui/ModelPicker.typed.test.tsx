@@ -155,7 +155,7 @@ describe("New agent: a typed model ID (#1644)", () => {
     act(() => root.render(<Picker key="error" models={{ status: "error", error: "claude 没有登录" }} initial="acme/coder-9" />));
     expect(button("输入模型 ID…")).toBeTruthy();
     // the typed pick stays on the trigger while the list is out
-    expect(host.querySelector("button[aria-expanded]")!.textContent).toContain("acme/coder-9");
+    expect(host.querySelector("button[aria-expanded]")!.textContent).toContain("Coder 9");
   });
 });
 

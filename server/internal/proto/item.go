@@ -318,6 +318,12 @@ type Item struct {
 	// (never its "<synthetic>" placeholder), a Codex turn's turn_context model. Absent when the transcript does not
 	// say, on other roles, and from older nodes. Clients draw a divider where the model of the replies changes.
 	Model string `json:"model,omitempty"`
+	// ModelSwitch is the model a switch of the model went to, on the notice Claude Code writes when it confirms one
+	// ("Set model to …"): the id the switch passed (Persona's own live switch, a /model typed into the terminal), else
+	// the name the confirmation gives. The apps draw it as a marker on the next reply, never as a message the owner
+	// typed (#26534). Absent on every other item and from older nodes, which reported a switch as a user message
+	// "/model <id>" followed by that notice.
+	ModelSwitch string `json:"model_switch,omitempty"`
 	// TextLang is the language an assistant text item is written in: "zh", "ja" or "en" (textlang.Of). Set by the
 	// node on every path that hands items to the hub, which forwards it to the apps; they offer Translate under a reply
 	// only when it is not in their language (#21695). Absent when the node can't tell, on other items, and from older

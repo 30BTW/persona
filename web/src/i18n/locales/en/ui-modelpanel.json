@@ -59,9 +59,9 @@
   "speed_ultrafast": "Ultrafast",
   "no_levels": "No thinking effort to choose for this model",
   "launchers": "Launchers",
-  "choose_route": "By launcher",
+  "choose_route": "By provider",
   "back_to_models": "By model",
-  "advanced_routing": "Engine & channel",
+  "advanced_routing": "Advanced",
   "axis_runtime": "Engine",
   "axis_channel": "Channel",
   "axis_native": "Native sign-in",
@@ -89,5 +89,13 @@
   "desc_claude_sonnet": "Efficient for routine tasks",
   "desc_claude_haiku": "Fastest for quick answers",
   "desc_claude_fable": "Most capable for your hardest and longest-running tasks",
-  "desc_requires_credits": "Requires usage credits"
+  "desc_requires_credits": "Requires usage credits",
+  "default_row": "Default model",
+  "default_row_runs": "Currently {model}",
+  "default_row_setting": "Set in Model settings: {model}",
+  "effort_default": "Default",
+  "effort_not_kept": "{model} has no {effort} thinking effort, so it uses its own default",
+  "desc_efforts": "Thinking effort: {from} to {to}",
+  "desc_effort": "Thinking effort: {level}",
+  "desc_no_efforts": "No thinking effort setting"
 }

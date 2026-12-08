@@ -58,10 +58,13 @@ describe("模型显示名称", () => {
     ["gpt-4o-mini", "GPT-4o Mini"],
     ["gpt-4.1-2025-04-14", "GPT-4.1 2025 04 14"],
     ["gpt-oss-120b", "GPT-oss 120b"],
-    ["claude-opus-5-5", "claude-opus-5-5"],
-    ["model-x", "model-x"],
-    ["gpt-", "gpt-"],
-    ["gpt-6.1--sol", "gpt-6.1--sol"],
+    // every id by its name for people (#26534, spec/fixtures/model-names): no route, no context-window marker
+    ["claude-opus-5-5", "Opus 5.5"],
+    ["model-x", "Model X"],
+    ["seed-ultrafast[1m]", "Seed Ultrafast"],
+    ["passthrough/model_api/seed-flash", "Seed Flash"],
+    ["gpt-", "GPT"],
+    ["gpt-6.1--sol", "GPT 6.1 Sol"],
     ["", ""],
   ])("formats %s as %s without a model catalog", (id, label) => {
     expect(modelName({ id })).toBe(label);
@@ -261,15 +264,15 @@ describe("启动时发什么", () => {
 
 describe("启动器的默认值 (#2455)", () => {
   it("names the default's provider and model", () => {
-    expect(defaultLabel({ provider: "kcc", model: "kimi-k2.6", effort: "high" })).toBe("默认：kcc · kimi-k2.6");
-    expect(defaultLabel({ provider: "kcc", model: "gateway/glm-5.3" })).toBe("默认：kcc · glm-5.3");
+    expect(defaultLabel({ provider: "kcc", model: "kimi-k2.6", effort: "high" })).toBe("默认：kcc · Kimi K2.6");
+    expect(defaultLabel({ provider: "kcc", model: "gateway/glm-5.3" })).toBe("默认：kcc · GLM 5.3");
     expect(defaultLabel({ provider: "kcc", model: "" })).toBe("默认：kcc");
     expect(defaultLabel(null, "claude")).toBe("默认：Claude Code");
     expect(defaultLabel(undefined)).toBe("默认");
   });
   it("titles the default's provider by its display name (#5029)", () => {
     const names = [{ name: "relay-example-com", display_name: "我的中转 站" }, { name: "kcc" }];
-    expect(defaultLabel({ provider: "relay-example-com", model: "glm-5.3" }, "", names)).toBe("默认：我的中转 站 · glm-5.3");
+    expect(defaultLabel({ provider: "relay-example-com", model: "glm-5.3" }, "", names)).toBe("默认：我的中转 站 · GLM 5.3");
     expect(defaultLabel(null, "relay-example-com", names)).toBe("默认：我的中转 站");
     // an rc alias, or one not in the list: its ID as before
     expect(defaultLabel({ provider: "kcc", model: "" }, "", names)).toBe("默认：kcc");

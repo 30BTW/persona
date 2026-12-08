@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"strings"
@@ -153,6 +154,17 @@ func userText(mk func(int, string, string) proto.Item, s string, meta *Meta) []p
 			meta.localInput = true
 			return nil
 		}
+		if strings.TrimSpace(name) == "/model" && meta.systemCommand && !meta.tree.sidechain {
+			// A switch of the model (Persona's own live switch, a /model typed into the terminal) is no message to
+			// the agent and none the owner wrote: its confirmation becomes one notice that names the model
+			// (Item.ModelSwitch), which the apps draw as a marker on the next reply (#26534). Only the system line a
+			// newer Claude Code writes: an older one's user line is in Claude's /rewind list, so it stays a message
+			// there and here (rewindlist.go), and its confirmation still names the switch.
+			meta.localInput = true
+			meta.modelSwitch = strings.TrimSpace(args)
+			meta.LastTurnWake = false // as the message it used to be did: the owner acted after a background task's turn
+			return nil
+		}
 		if strings.TrimSpace(name) == "/compact" {
 			// Persona compacts assistant conversations with instructions (node/assistant_compact.go,
 			// node/assistant_reap.go) and users may run /compact with focus text: a notice, not a user
@@ -174,9 +186,12 @@ func userText(mk func(int, string, string) proto.Item, s string, meta *Meta) []p
 			return nil
 		}
 		meta.claudeGoalOutput(it.Text, meta.Updated)
+		switched := meta.modelSwitch
+		meta.modelSwitch = ""
 		if strings.HasPrefix(trimmed, "<local-command-stdout>") && !meta.tree.sidechain {
-			if strings.HasPrefix(it.Text, "Set model to ") {
+			if to, ok := strings.CutPrefix(it.Text, "Set model to "); ok {
 				meta.clearModelFallback()
+				it.ModelSwitch = cmp.Or(switched, strings.TrimSpace(to))
 			}
 			if items, ok := meta.claudeUltracodeOutput(it.Text, it.TS, it); ok {
 				return items

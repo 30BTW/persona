@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { agentId, agentName, isTraeCli, sessionAgent } from "./agent-kind";
-import { modelShort } from "./context-usage";
+import { sessionModelName } from "./context-usage";
+import { modelDisplayName } from "./model-display";
 import { baseName, activityOf, failureReason, sessionPreview, sessionTitle, stateOf } from "./format";
 import { machineWithHub } from "./mesh";
 import { isPinned, type AgentPins } from "./pins";
@@ -152,14 +153,15 @@ export function sessionProjectName(s: Session): string {
   return baseName(s.cwd) || "";
 }
 
-/** Normalized model identifier for a session (from `model` or `launcher`). */
+/** A session's model as the list's filter names it (from `model` or `launcher`), by its name for people (#26534): one
+ *  model reached through two gateway routes is one choice. */
 export function sessionModelId(s: Session): string {
-  const raw = s.model?.trim() || "";
-  if (raw) return modelShort(raw) || raw;
+  const raw = sessionModelName(s);
+  if (raw) return raw;
   const launcher = s.launcher?.trim() || "";
   if (!launcher) return "";
   const cleaned = launcher.replace(/^(claude|codex|opencode|gemini|pi)[-_:/\s]+/i, "").trim();
-  return modelShort(cleaned) || cleaned;
+  return modelDisplayName(cleaned) || cleaned;
 }
 
 /** Whether a session has an active error, turn error, start refusal, or blocked state. */

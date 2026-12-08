@@ -30,5 +30,14 @@
   "engine_switched": "Switched from {from} to {to}",
   "engine_handoff_view": "View handoff context",
   "engine_continued": "Continued from summary",
-  "engine_resumed": "session resumed"
+  "engine_resumed": "session resumed",
+  "reply_switched": "Switched to {model}",
+  "reply_off": "Answered by {answered} (you picked {picked})",
+  "reply_model_aria": "{model}. Show model details",
+  "reply_model_details": "Details",
+  "reply_model_title": "Model",
+  "reply_model_answered": "Answered by",
+  "reply_model_picked": "You picked",
+  "reply_model_copy": "Copy model name",
+  "reply_model_off_note": "Your provider answered with a different model than the one you picked. This happens when a gateway re-routes a request or falls back to another model."
 }

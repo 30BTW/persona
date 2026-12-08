@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modelname"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -258,14 +259,37 @@ func sanitizeShareText(raw string, maxRunes int) string {
 	return b.String()
 }
 
+// sessionShareModel is the model a share names to its visitors: the one the owner picked (the conversation's pick,
+// else what Persona last asked the session to run), as people read it (modelname.Display), never what a gateway
+// reported answering: its route can name an internal deployment (#26534). A session Persona asked for no model (an
+// Agent started in a terminal, a chat on its launcher's default) names what its transcript says only when that is not
+// a routed name.
 func sessionShareModel(sess proto.Session) string {
-	if m := sanitizeShareText(sess.Model, 128); m != "" {
-		return m
+	if sess.ModelPick != nil {
+		if m := shareModelName(sess.ModelPick.Model); m != "" {
+			return m
+		}
 	}
 	if sess.RequestedModel != nil {
-		return sanitizeShareText(*sess.RequestedModel, 128)
+		if m := shareModelName(*sess.RequestedModel); m != "" {
+			return m
+		}
 	}
-	return ""
+	return reportedShareModel(sess.Model)
+}
+
+// shareModelName is a model id as a share page shows it, its name for people (modelname.Display).
+func shareModelName(id string) string {
+	return sanitizeShareText(modelname.Display(id), 128)
+}
+
+// reportedShareModel is shareModelName of a model a transcript reported, or of a share stored before shares kept names:
+// "" for a routed id ("vendor/model"), so a visitor never reads a gateway's route. A name for people has no "/".
+func reportedShareModel(id string) string {
+	if strings.Contains(id, "/") {
+		return ""
+	}
+	return shareModelName(id)
 }
 
 func sharePublicMetadata(s sealedShare) (title, agent, agentLabel, model string) {
@@ -278,7 +302,7 @@ func sharePublicMetadata(s sealedShare) (title, agent, agentLabel, model string)
 	if agentLabel == "" && s.TargetKind == db.ShareTargetAssistant {
 		agentLabel = "Persona"
 	}
-	model = sanitizeShareText(s.Model, 128)
+	model = reportedShareModel(s.Model)
 	return title, agent, agentLabel, model
 }
 

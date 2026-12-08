@@ -48,12 +48,12 @@ describe("the providers of an Agent's chat", () => {
     const { providers } = sessionPanel(session(), launchers, lists({ gateway: { list: claudeList } }));
     const own = providers.find((p) => p.id === "gateway")!;
     expect(own.models).toEqual([
-      // Claude Code's own default entry reads as New Agent's Default row: what it follows, and the model it runs
-      { id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", runs: "Opus 5.5", providerDefault: true, resolved: "claude-opus-5-5", efforts: ALL, defaultEffort: "high" },
+      // Claude Code's own default entry in plain words: Default model, and the model it runs now (#26534)
+      { id: "default", name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }), runs: "Opus 5.5", providerDefault: true, resolved: "claude-opus-5-5", efforts: ALL, defaultEffort: "high" },
       { id: "opus", name: "Opus 5.5", resolved: "claude-opus-5-5", efforts: ALL, defaultEffort: "high", description: "Most capable", context: 200000, price: { input: 4, output: 20, cache_read: 0.2 } },
       { id: "haiku", name: "Haiku 5.5", resolved: "claude-haiku-5-5", efforts: ["low", "high"] },
       // a typed ID's efforts aren't known: Claude Code takes any
-      { id: "vendor/model-x", name: "vendor/model-x", efforts: ALL, custom: true },
+      { id: "vendor/model-x", name: "Model X", efforts: ALL, custom: true },
     ]);
   });
 
@@ -66,8 +66,9 @@ describe("the providers of an Agent's chat", () => {
     const { providers } = sessionPanel(session(), launchers, lists({ gateway: { list: fixedList } }));
     const own = providers.find((p) => p.id === "gateway")!;
     expect(own.models!.map((m) => [m.id, m.name, m.description, m.providerDefault])).toEqual([
-      ["default", t("lib-new-agent-panel.follow_launcher"), "Fable", true],
-      ["claude-fable-5-2[1m]", "Fable", undefined, undefined],
+      ["default", t("ui-modelpanel.default_row"), t("ui-modelpanel.default_row_runs", { model: "Fable" }), true],
+      // the context window its id carries is the row's line (its name no longer says it)
+      ["claude-fable-5-2[1m]", "Fable", t("ui-modelpanel.context", { value: "1M" }), undefined],
     ]);
     // the launcher's summary names the same model
     expect(own.defaultModel).toBe("Fable");
@@ -79,7 +80,7 @@ describe("the providers of an Agent's chat", () => {
       ...claudeList.models.slice(1),
     ] };
     const own = sessionPanel(session(), launchers, lists({ gateway: { list: described } })).providers.find((p) => p.id === "gateway")!;
-    expect(own.models![0]).toMatchObject({ id: "default", description: "Opus 5.5 · Most capable for complex work", runs: "Opus 5.5" });
+    expect(own.models![0]).toMatchObject({ id: "default", description: `${t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" })} · Most capable for complex work`, runs: "Opus 5.5" });
     expect(own.defaultModel).toBe("Opus 5.5");
   });
 
@@ -276,12 +277,12 @@ describe("what the pill says", () => {
     expect(pillView(session(unreported), { list: { agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] } }).model).toBeUndefined();
 
     const requested = session({ ...unreported, requested_model: "relay/ark/kuka-t[1m]" });
-    expect(pillView(requested, { list: claudeList }, "stale-local-model")).toMatchObject({ model: "relay/ark/kuka-t[1m]" });
-    expect(pillView(requested, {}).model).toBe("relay/ark/kuka-t[1m]");
-    expect(pillView(session({ model: "relay/ark/kuka-t", requested_model: "relay/ark/kuka-t[1m]" }), {})).toMatchObject({ model: "relay/ark/kuka-t" });
+    expect(pillView(requested, { list: claudeList }, "stale-local-model")).toMatchObject({ model: "Kuka T" });
+    expect(pillView(requested, {}).model).toBe("Kuka T");
+    expect(pillView(session({ model: "relay/ark/kuka-t", requested_model: "relay/ark/kuka-t[1m]" }), {})).toMatchObject({ model: "Kuka T" });
 
     // An absent field is an older node / not observed yet, so this browser's optimistic launch value may fill in.
-    expect(pillView(session(unreported), { list: claudeList }, "relay/ark/kuka-t[1m]").model).toBe("relay/ark/kuka-t[1m]");
+    expect(pillView(session(unreported), { list: claudeList }, "relay/ark/kuka-t[1m]").model).toBe("Kuka T");
     // An explicit empty string means launcher default and is authoritative over a stale local launch value.
     const defaultRequested = session({ ...unreported, requested_model: "" });
     expect(pillView(defaultRequested, { list: claudeList }, "stale-model")).toMatchObject({ model: "Opus 5.5", effort: "high" });
@@ -295,7 +296,7 @@ describe("what the pill says", () => {
     const requested = session({ model: undefined, requested_model: "relay/ark/kuka-t[1m]" });
     const panel = sessionPanel(requested, [], lists({ gateway: { list: claudeList } }));
     expect(panel.state.current).toMatchObject({ provider: "gateway", model: "relay/ark/kuka-t[1m]" });
-    expect(panel.providers[0].models!.at(-1)).toMatchObject({ id: "relay/ark/kuka-t[1m]", name: "relay/ark/kuka-t[1m]" });
+    expect(panel.providers[0].models!.at(-1)).toMatchObject({ id: "relay/ark/kuka-t[1m]", name: "Kuka T" });
     expect(pickPlan(requested, { provider: "gateway", model: "relay/ark/kuka-t[1m]", effort: "high" }, () => claudeList)).toEqual([]);
 
     const absent = session({ model: undefined, requested_model: undefined });
@@ -321,7 +322,7 @@ describe("what the pill says", () => {
     // a launcher that fixes its own --model, or whose list marks no default: the launcher's model
     expect(defaultRunsName({ ...claudeList, locked: "--model" }, "claude-haiku-5-5")).toBe("Haiku 5.5");
     expect(defaultRunsName({ ...claudeList, locked: "--model" })).toBe("");
-    expect(defaultRunsName({ agent: "claude", models: [{ id: "opus", name: "Opus 5.5" }] }, "glm-5.3")).toBe("glm-5.3");
+    expect(defaultRunsName({ agent: "claude", models: [{ id: "opus", name: "Opus 5.5" }] }, "glm-5.3")).toBe("GLM 5.3");
     // Model settings name a model on it: that one, by the list's name, even where the entry resolves to it too; a launcher
     // that fixes its own --model still runs that
     expect(defaultRunsName(claudeList, undefined, "haiku")).toBe("Haiku 5.5");
@@ -329,27 +330,27 @@ describe("what the pill says", () => {
     expect(defaultRunsName({ ...claudeList, locked: "--model" }, "claude-haiku-5-5", "opus")).toBe("Haiku 5.5");
   });
 
-  it("names ids briefly where no list does, keeping gateway routing prefixes intact", () => {
+  it("names ids by their names for people where no list does: no gateway route, no context-window marker (#26534)", () => {
     expect(modelLabel("claude-opus-5-5")).toBe("Opus 5.5");
-    expect(modelLabel("anthropic/claude-opus-5-5")).toBe("anthropic/claude-opus-5-5");
-    expect(modelLabel("claude-opus-5-5[1m]")).toBe("Opus 5.5 1M");
-    expect(modelLabel("claude-fable-5-2[1m]")).toBe("Fable 5.2 1M");
-    expect(modelLabel("claude-sonnet-5-5[1m]")).toBe("Sonnet 5.5 1M");
+    expect(modelLabel("anthropic/claude-opus-5-5")).toBe("Opus 5.5");
+    expect(modelLabel("claude-opus-5-5[1m]")).toBe("Opus 5.5");
+    expect(modelLabel("claude-fable-5-2[1m]")).toBe("Fable 5.2");
+    expect(modelLabel("claude-sonnet-5-5[1m]")).toBe("Sonnet 5.5");
     expect(modelLabel("claude-opus-5-5-20260101")).toBe("Opus 5.5");
     expect(modelLabel("claude-haiku-5-5")).toBe("Haiku 5.5");
     expect(modelLabel("gpt-5.5-codex")).toBe("GPT-5.5 Codex");
-    expect(modelLabel("vendor/model-x")).toBe("vendor/model-x");
-    expect(modelLabel("route-a/gemini-4-carbon")).toBe("route-a/gemini-4-carbon");
-    expect(modelLabel("acme/gpt-5-pro")).toBe("acme/gpt-5-pro");
+    expect(modelLabel("vendor/model-x")).toBe("Model X");
+    expect(modelLabel("route-a/gemini-4-carbon")).toBe("Gemini 4 Carbon");
+    expect(modelLabel("acme/gpt-5-pro")).toBe("GPT-5 Pro");
     expect(currentModelRow(claudeList.models, "CLAUDE-HAIKU-5-5")?.id).toBe("haiku");
     expect(currentModelRow(claudeList.models, "nothing")).toBeUndefined();
   });
 
-  it("keeps a gateway's echoed route on the pill while still matching the declared row in the panel", () => {
+  it("names a gateway's echoed route by its model on the pill (the route is in the reply's details) while still matching the declared row in the panel", () => {
     const carbonList: LauncherModels = { agent: "claude", models: [{ id: "gemini-4-carbon", name: "Gemini 4 Carbon" }] };
     const routed = session({ model: "route-a/gemini-4-carbon" });
-    expect(pillView(routed, { loading: true }).model).toBe("route-a/gemini-4-carbon");
-    expect(pillView(routed, { list: carbonList }).model).toBe("route-a/gemini-4-carbon");
+    expect(pillView(routed, { loading: true }).model).toBe("Gemini 4 Carbon");
+    expect(pillView(routed, { list: carbonList }).model).toBe("Gemini 4 Carbon");
     const { state } = sessionPanel(routed, launchers, lists({ gateway: { list: carbonList } }));
     expect(state.current).toEqual({ provider: "gateway", model: "gemini-4-carbon", effort: "high" });
     expect(pickPlan(routed, { provider: "gateway", model: "gemini-4-carbon", effort: "high" }, () => carbonList)).toEqual([]);

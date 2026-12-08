@@ -144,6 +144,7 @@ DOMAINS = [
     "still_running_mock",  # a closed task's Agent still running something: still_running on close (#25811), MOCK_STILL_RUNNING
     "link_press_mock",  # links to press and hold at the end of the main conversation (#26211), MOCK_LINK_PRESS
     "assistant_archived_mock",  # n archived Persona chats for the drawer's and All Chats' Archived (#25970), MOCK_ASSISTANT_ARCHIVED
+    "model_names_mock",  # gateway model ids, a re-routed reply and a model switch in Persona chats (#26534), MOCK_MODEL_NAMES
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")

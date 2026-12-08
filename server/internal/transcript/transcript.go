@@ -307,6 +307,12 @@ type Meta struct {
 	tree treeLine
 	// localInput: the line being parsed is input the terminal handles itself (a slash command, "! cmd"), no message.
 	localInput bool
+	// systemCommand: the line being parsed is a newer Claude Code's system local_command line, which its /rewind list
+	// never counts (rewindlist.go); an older one's user line is counted there, so the app keeps it as a message.
+	systemCommand bool
+	// modelSwitch: the model a /model command named, kept until Claude Code confirms the switch ("Set model to …"),
+	// whose notice carries it (Item.ModelSwitch, #26534).
+	modelSwitch string
 	// localTurn: the open turn was started by a local command (localInput), with no reply from the agent since; its
 	// local output ends it, putting back the turn state from before it (beforeLocal) (#4661).
 	localTurn   bool
@@ -878,7 +884,10 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		case "local_command":
 			// Newer Claude Code writes slash commands and their output as system lines (older ones as user lines):
 			// "<command-name>/model</command-name>…" is what the user typed, "<local-command-stdout>…" the answer.
-			return userText(mk, rawString(e.Content), meta)
+			meta.systemCommand = true
+			items := userText(mk, rawString(e.Content), meta)
+			meta.systemCommand = false
+			return items
 		case "scheduled_task_fire":
 			// A /loop or cron job firing: the turn that follows was started by the schedule, not by a message.
 			meta.cronFired(e.LoopTaskID, e.Cron)

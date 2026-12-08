@@ -17,18 +17,19 @@ function marks(lines: ChatLine[]): string[] {
 }
 
 describe("replyModelName", () => {
-  it("names Claude's models as Claude Code does and keeps other ids readable", () => {
+  it("names every model for people, without its context-window marker (#26534)", () => {
     expect(replyModelName(OPUS)).toBe("Opus 5.5");
     expect(replyModelName(SONNET)).toBe("Sonnet 4.5");
-    expect(replyModelName("claude-opus-5-5[1m]")).toBe("Opus 5.5 1M");
+    expect(replyModelName("claude-opus-5-5[1m]")).toBe("Opus 5.5");
     expect(replyModelName("gpt-6.1-sol")).toBe("GPT-6.1 Sol"); // as the model lists name a raw GPT id
-    expect(replyModelName("glm-5.1")).toBe("glm-5.1");
+    expect(replyModelName("glm-5.1")).toBe("GLM 5.1");
+    expect(replyModelName("model_api/seed-serving-dev-test-20261128")).toBe("Seed Serving Dev Test");
   });
 
   it("reads through a gateway's, Bedrock's and Vertex's way of writing an id", () => {
     expect(replyModelName("us.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBe("Sonnet 4.5");
     expect(replyModelName("claude-sonnet-4-5@20250929")).toBe("Sonnet 4.5");
-    expect(replyModelName("vendor/glm-5.1")).toBe("glm-5.1");
+    expect(replyModelName("vendor/glm-5.1")).toBe("GLM 5.1");
     expect(replyModelName("openrouter/anthropic/claude-opus-5-5")).toBe("Opus 5.5");
   });
 });

@@ -895,8 +895,12 @@ export interface Item {
   /** A notice for a Claude Code model_refusal_* record (#2289), kept as recorded. */
   model_refusal?: ModelRefusal;
   /** The model that wrote this assistant item, as its transcript records it (proto.Item.Model, #5034); absent when the
-   *  transcript does not say and from older nodes. Drawn only as a divider where the replies' model changes. */
+   *  transcript does not say and from older nodes. Named in the reply's footer, the id itself in its detail (#26534). */
   model?: string;
+  /** On the notice Claude Code writes when it confirms a switch of the model ("Set model to …"): the model it went to,
+   *  as the switch named it (proto.Item.ModelSwitch, #26534). Drawn as a marker on the next reply, never as a message;
+   *  absent from older hubs, which reported a switch as a user message "/model <id>". */
+  model_switch?: string;
   /** The language an assistant reply is written in, "zh", "ja" or "en" (proto.Item.TextLang, #21695): set by the hub,
    *  absent when it can't tell and from older hubs. A reply already in the interface language gets no Translate button
    *  (lib/reply-translation.ts offersTranslation). */

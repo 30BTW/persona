@@ -70,7 +70,7 @@ describe("Agent status line", () => {
     const known = renderToStaticMarkup(<AgentStatusLine session={{ ...agy, context_window: 131_072 }} />);
     expect(known).toContain('role="progressbar"');
     expect(known).toContain('aria-valuenow="25"');
-    expect(known).toContain(t("context.label", { percent: 25 }));
+    expect(known).toContain(t("context.meter_share", { tokens: "32.8K", percent: 25 }));
     const unknown = renderToStaticMarkup(<AgentStatusLine session={{ ...agy, model: "custom", context_window: 0 }} />);
     expect(unknown).toContain(t("context.current_tokens", { tokens: "32.8K" }));
     expect(unknown).not.toMatch(/progressbar|%/);

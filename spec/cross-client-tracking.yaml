@@ -1314,6 +1314,43 @@ items:
         - harmony/entry/src/main/ets/components/IntegrationsV2Page.ets
         - harmony/entry/src/main/ets/core/ExtensionLinks.ts
         - docs/extensions/extensions.md
+  - id: model-names-and-reply-model
+    title: Friendly model names, the answering model on each reply, and switches that are no message
+    priority: P2
+    kind: feature
+    client_changes:
+      - Name models through the shared formatter checked against `spec/fixtures/model-names`; the composer button and lists name the model picked, never the gateway's echo.
+      - Under each reply, name the model that answered; its exact reported id and a copy button one tap away; say plainly when it is not the model picked.
+      - Draw a `model_switch` notice as "Switched to ..." on the next reply instead of a user message; keep the thinking effort across a switch where the model takes it.
+    impact: People choose and read models by name, see which model actually answered, and never see a switch as a message they did not type.
+    rollout: The new `model_switch` notice field is optional; older clients show it as a notice, and newer clients keep drawing an older hub's `/model` user message as before.
+    clients:
+      server:
+        status: shipped
+        note: "`server/internal/modelname` names models for share pages; the transcript parser turns a newer Claude Code's `/model` system line into one `model_switch` notice."
+      web:
+        status: shipped
+        note: "Composer button, picker rows, reply model label and detail, mismatch note, switch marker, kept effort, one context format and Session info's model chain."
+      ios:
+        status: gap
+        note: "`SessionModes.modelName` keeps its own formatter and the composer names the echoed model; no reply model label or `model_switch` handling yet."
+      android:
+        status: gap
+        note: "Tracked in #26575."
+      harmony:
+        status: gap
+        note: "Tracked in #26576."
+    exit_bar: Every client passes the shared model-names fixture, names the picked model on its composer, labels each reply with the model that answered (loud when it differs from the pick), and draws a switch as a marker on the next reply.
+    evidence:
+      issues: [26534, 26575, 26576]
+      paths:
+        - spec/fixtures/model-names/names.json
+        - server/internal/modelname/modelname.go
+        - server/internal/transcript/user_text.go
+        - server/internal/devices/sharing.go
+        - web/src/lib/model-display.ts
+        - web/src/views/chat/ReplyModel.tsx
+        - docs/assistant/model-config.md
   - id: share-first-use-and-one-dialog
     title: First share on a single-owner hub, one Share entry, and the prerequisite-first Share dialog
     priority: P1

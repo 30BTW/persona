@@ -208,8 +208,8 @@ describe("the setup a row sends", () => {
     expect(rowSetup(codex(), gpt, state({ current: { provider: "codex", model: "gpt-5.5", effort: "low", speed: "fast" } }))).toEqual({ provider: "codex", model: "gpt-5.5", effort: "low", speed: "fast" });
   });
 
-  it("another model opens at its own default, not at the effort running now (#12315)", () => {
-    expect(rowSetup(claude(), sonnet, state())).toEqual({ provider: "claude", model: "sonnet" });
+  it("another model keeps the effort running now where it takes it, else opens at its own default (#26534)", () => {
+    expect(rowSetup(claude(), sonnet, state())).toEqual({ provider: "claude", model: "sonnet", effort: "xhigh" });
     expect(rowSetup(claude(), haiku, state())).toEqual({ provider: "claude", model: "haiku" });
     expect(rowSetup(codex(), gpt, state({ current: { provider: "claude", model: "opus", effort: "max" } }))).toEqual({ provider: "codex", model: "gpt-5.5" });
   });
@@ -217,8 +217,10 @@ describe("the setup a row sends", () => {
   it("an override wins for its effort, and is the only source of Fast", () => {
     expect(rowSetup(claude(), sonnet, state(), { effort: "low" })).toEqual({ provider: "claude", model: "sonnet", effort: "low" });
     expect(rowSetup(codex(), gpt, state(), { effort: "high", speed: "fast" })).toEqual({ provider: "codex", model: "gpt-5.5", effort: "high", speed: "fast" });
-    // Fast on a model that has none, an effort it doesn't take: left out
-    expect(rowSetup(claude(), sonnet, state(), { effort: "ultra", speed: "fast" })).toEqual({ provider: "claude", model: "sonnet" });
+    // Fast on a model that has none: left out; an effort it doesn't take: the one running now, which it takes
+    expect(rowSetup(claude(), sonnet, state(), { effort: "ultra", speed: "fast" })).toEqual({ provider: "claude", model: "sonnet", effort: "xhigh" });
+    // "auto" (no effort set) is nothing to keep
+    expect(rowSetup(claude(), sonnet, state({ current: { provider: "claude", model: "opus", effort: "auto" } }))).toEqual({ provider: "claude", model: "sonnet" });
   });
 
   it("a saved copy drops what the model no longer takes; one whose list isn't read stays as it is", () => {
@@ -535,27 +537,29 @@ describe("a model listed per thinking level (#12315)", () => {
 describe("a provider's Default row (Claude Code's `default` entry, #18970's wording)", () => {
   const entry = (description?: string): PanelModel => ({ id: "default", name: "Default (recommended)", ...(description ? { description } : {}), efforts: CLAUDE_EFFORTS });
 
-  it("reads the entry as New Agent's Default row: what it follows, the model it runs first on its second line, then its own description", () => {
+  it("reads the entry in plain words: Default model, the model it runs now on its second line, then its own description (#26534)", () => {
+    // Claude Code's own "Use the default model" says less than the second line already does: left out
     const row = followDefaultRow(entry("Use the default model"), "Opus 5.5", { own: true });
-    expect(row).toEqual({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: `Opus 5.5 · ${t("ui-modelpanel.desc_use_default")}`, runs: "Opus 5.5", providerDefault: true, efforts: CLAUDE_EFFORTS });
-    // nothing known it runs: the label alone, no second line made up
-    expect(followDefaultRow({ id: "default", name: "Default (recommended)", efforts: [] }, "", { own: true })).toEqual({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), providerDefault: true, efforts: [] });
+    expect(row).toEqual({ id: "default", name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }), runs: "Opus 5.5", providerDefault: true, efforts: CLAUDE_EFFORTS });
+    expect(followDefaultRow(entry("Use the default model (currently claude-opus-5-5)"), "Opus 5.5", { own: true }).description).toBe(t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }));
+    // nothing known it runs: what the row does, in a line
+    expect(followDefaultRow({ id: "default", name: "Default (recommended)", efforts: [] }, "", { own: true })).toEqual({ id: "default", name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.desc_use_default"), providerDefault: true, efforts: [] });
     // a Default row is not a model of its own: a launcher's "N models" leaves it out
     expect(modelCount([row, opus])).toBe(1);
   });
 
   it("says the model it runs once: a description that names it first already keeps the rest only", () => {
-    expect(followDefaultRow(entry("Opus 5.5 · Most capable for complex work"), "Opus 5.5", { own: true }).description).toBe("Opus 5.5 · Most capable for complex work");
-    expect(followDefaultRow(entry("Opus 5.5"), "Opus 5.5", { own: true }).description).toBe("Opus 5.5");
+    expect(followDefaultRow(entry("Opus 5.5 · Most capable for complex work"), "Opus 5.5", { own: true }).description).toBe(`${t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" })} · Most capable for complex work`);
+    expect(followDefaultRow(entry("Opus 5.5"), "Opus 5.5", { own: true }).description).toBe(t("ui-modelpanel.default_row_runs", { model: "Opus 5.5" }));
   });
 
   it("leaves out its own description where it is not what runs: another row marked default, or a model Model settings name", () => {
     // a launcher's own settings fix Fable: the node marks Fable's row default, and the entry's words are about another model
     const fixed = followDefaultRow(entry("Opus 5.5 · Most capable"), "Fable", { own: false });
-    expect(fixed).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "Fable", runs: "Fable", providerDefault: true });
+    expect(fixed).toMatchObject({ name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_runs", { model: "Fable" }), runs: "Fable", providerDefault: true });
     // a Persona chat whose Model settings name Haiku on this launcher: a pick of the entry runs Haiku
     const setting = followDefaultRow(entry("Opus 5.5 · Most capable"), "Haiku 5.5", { setting: true });
-    expect(setting).toMatchObject({ name: t("newagent.follow_row"), description: "Haiku 5.5", runs: "Haiku 5.5", providerDefault: true });
+    expect(setting).toMatchObject({ name: t("ui-modelpanel.default_row"), description: t("ui-modelpanel.default_row_setting", { model: "Haiku 5.5" }), runs: "Haiku 5.5", providerDefault: true });
   });
 
   it("leaves every other row as its list names it, an ID typed before that reads default too", () => {

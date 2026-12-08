@@ -117,7 +117,7 @@ describe("the panel's providers", () => {
     const blocked = provider(panel(), "work_gw");
     expect(blocked.unavailable).toBeTruthy();
     // no list: its Default row alone, named by the model the launcher runs
-    expect(blocked.models?.map((m) => [m.name, m.description])).toEqual([["跟随启动器默认", "glm-5.3"]]);
+    expect(blocked.models?.map((m) => [m.name, m.description])).toEqual([["跟随启动器默认", "GLM 5.3"]]);
   });
 
   it("a provider left out on this computer comes after the launchers, off with the hub's reason (#8109)", () => {
@@ -138,7 +138,7 @@ describe("the panel's providers", () => {
   it("a launcher that fixes its own --model offers its Default row alone, with why, and no typed ID", () => {
     const locked = provider(panel(), "sonnetcc");
     expect(locked.models).toHaveLength(1);
-    expect(locked.models?.[0]).toMatchObject({ id: "default", name: "跟随启动器默认", description: "sonnet · This launcher fixes its own model" });
+    expect(locked.models?.[0]).toMatchObject({ id: "default", name: "跟随启动器默认", description: "Sonnet · This launcher fixes its own model" });
     expect(locked.typable).toBeUndefined();
     expect(locked.locked).toBeUndefined();
   });
@@ -426,7 +426,7 @@ describe("the pill", () => {
   it("a model picked, a launcher's own default, a fixed model, a Codex launcher (reported effort only)", () => {
     expect(newAgentPill({ launchers, runs: "claude", list: lists.claude, choice: { launcher: "claude", model: "opus", effort: "max" }, configured: null, fallback: "" })).toMatchObject({ model: "Opus 5.5", effort: "max" });
     expect(newAgentPill({ launchers, runs: "claude", list: lists.claude, choice: { launcher: "claude", model: "", effort: "" }, configured: null, fallback: "" }).model).toBe("Opus 5.5");
-    expect(newAgentPill({ launchers, runs: "sonnetcc", list: lists.sonnetcc, choice: { launcher: "sonnetcc", model: "", effort: "" }, configured: null, fallback: "" }).model).toBe("sonnet");
+    expect(newAgentPill({ launchers, runs: "sonnetcc", list: lists.sonnetcc, choice: { launcher: "sonnetcc", model: "", effort: "" }, configured: null, fallback: "" }).model).toBe("Sonnet");
     expect(newAgentPill({ launchers, runs: "codex", list: lists.codex, choice: { launcher: "codex", model: "gpt-5.5", effort: "" }, configured: null, fallback: "" })).toMatchObject({ engine: "codex", model: "GPT-5.5" });
     expect(newAgentPill({ launchers, runs: "codex", list: lists.codex, choice: { launcher: "codex", model: "gpt-5.5", effort: "" }, configured: null, fallback: "" }).effort).toBeUndefined();
     expect(newAgentPill({ launchers, runs: "codex", list: lists.codex, choice: { launcher: "codex", model: "gpt-5.5", effort: "high" }, configured: null, fallback: "" })).toMatchObject({ engine: "codex", model: "GPT-5.5", effort: "high" });

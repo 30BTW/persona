@@ -27,5 +27,14 @@
   "engine_switched": "已从 {from} 切换到 {to}",
   "engine_handoff_view": "查看交接内容",
   "engine_continued": "已通过摘要继续",
-  "engine_resumed": "已恢复原会话"
+  "engine_resumed": "已恢复原会话",
+  "reply_switched": "已切换到 {model}",
+  "reply_off": "由 {answered} 回答（你选的是 {picked}）",
+  "reply_model_aria": "{model}。查看模型详情",
+  "reply_model_details": "详情",
+  "reply_model_title": "模型",
+  "reply_model_answered": "回答的模型",
+  "reply_model_picked": "你选的模型",
+  "reply_model_copy": "复制模型名",
+  "reply_model_off_note": "服务商用了和你选的不一样的模型回答。网关改走其他线路或回退到别的模型时会这样。"
 }

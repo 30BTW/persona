@@ -579,6 +579,36 @@ It is the Settings side of #4633's decision: reusing an existing profile means c
 - **Older nodes, unknown agents**: one too old to be told a profile (`node_outdated`) gets the start, or the warm-up, again without it, and the conversation starts where it always has. So does a launcher whose agent the hub cannot tell (the machine's launcher list did not come): it is asked for in the profile, and the node, which alone has profiles for Claude Code, refuses it for another agent before starting anything (`profileRefused`, #6884).
 - **Clients**: the web edits it in the Main chat editor, for a Claude Code provider only, and shows it under what runs now (`web/e2e/main-chat-profile.mjs`). The Apple and Android editors do not show it yet. They send sparse PATCHes, so they leave a saved choice as it is. Without an editor it is set through `PATCH /api/v1/model-config/purposes/assistant` (`{"revision": <n>, "config_dir": "legacy"}`).
 
+## Model names (#26534)
+
+Who it serves: everyone who picks a model in a Persona chat, and the Agents people who need the real upstream name. A
+model is chosen and scanned by a name for people; the name a gateway or runtime reports is kept, exactly, one step away.
+
+- **One formatter**: `server/internal/modelname` (`Display`, `ContextSize`, `Same`) and its web twin
+  `web/src/lib/model-display.ts`, both pinned by `spec/fixtures/model-names/names.json`. A name leaves out where the model
+  runs (a gateway's route `vendor/model`, Bedrock's region and vendor, Vertex's `@date`, a snapshot's date stamp) and its
+  context-window marker (`[1m]`, said as "1M context" on the picker row instead): `seed-ultrafast[1m]` is "Seed
+  Ultrafast", `claude-opus-5-5` "Opus 5.5", `gpt-6.2-sol` "GPT-6.2 Sol". A name a list gives that is not its id stays as
+  the list wrote it. Requests always carry the raw id; a name never flows back.
+- **What the pick shows is the pick**: the composer's button, the picker, the conversation list and share pages name the
+  model the user picked (`model_pick`, else `requested_model`), never the gateway's echo (`Session.model`), which can be
+  a deployment's name. An older node without `requested_model` falls back to the echo, by its name.
+- **What answered is on the reply**: every finished reply has a quiet label naming the model that wrote it
+  (`Item.model`); a click or tap shows the name exactly as reported, with a copy button. When that model is not the one
+  picked for the reply (`Same` is false: a fallback, a gateway re-route, a swap) the reply says so plainly in the
+  warning colour, "Answered by X (you picked Y)". Which model was picked for a reply is known after a switch (its
+  notice) and, for the replies since the model last changed, from `requested_model` (never `model_pick`, the next
+  message's); before a change nothing explains, nothing is compared.
+- **A switch is no message**: a newer Claude Code writes a switch of the model, Persona's own live switch included, as a
+  `/model` system line and its "Set model to …" output. The node turns that into one notice with `model_switch`
+  (`server/internal/transcript/user_text.go`); the apps draw it as "Switched to …" on the next reply. An older Claude
+  Code's user-line `/model` stays a message: its `/rewind` list counts it (`transcript/rewindlist.go`). The thinking
+  effort goes along with a switch where the new model takes it; where it doesn't, the picker says so.
+- **Session info** has the whole chain: the model picked (name and id), the launcher and channel, the model that
+  answered exactly as reported, the effort and the context window.
+- **Public share pages** name only the picked model by its name (`devices/sharing.go` `sessionShareModel`); a routed
+  name a transcript reported, or a share stored before names were kept, is never shown to visitors.
+
 ## A conversation's own model (#5033)
 
 The model panel of a Persona chat switches that conversation to another launcher, model or reasoning effort, and the choice stays with the conversation: its next messages run on it, on every device, until the user switches again or goes back to the default (the user's ask on 2026-11-12). Model configuration › Main chat stays the default: a conversation without a pick follows it (the main chat, a scheduled task's own conversation, a leader conversation and the background supervisor) or keeps what it runs (the others), as before.

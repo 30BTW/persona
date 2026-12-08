@@ -59,9 +59,9 @@
   "speed_ultrafast": "超高速",
   "no_levels": "このモデルには選べる思考の強さがありません",
   "launchers": "ランチャー",
-  "choose_route": "ランチャー別",
+  "choose_route": "プロバイダー別",
   "back_to_models": "モデル別に選ぶ",
-  "advanced_routing": "エンジンとチャネル",
+  "advanced_routing": "詳細設定",
   "axis_runtime": "エンジン",
   "axis_channel": "チャネル",
   "axis_native": "ネイティブのサインイン",
@@ -89,5 +89,13 @@
   "desc_claude_sonnet": "定常タスクを効率的に処理",
   "desc_claude_haiku": "素早い回答に最速",
   "desc_claude_fable": "最も高度で長時間のタスク向け",
-  "desc_requires_credits": "利用クレジットが必要"
+  "desc_requires_credits": "利用クレジットが必要",
+  "default_row": "デフォルトのモデル",
+  "default_row_runs": "現在は {model}",
+  "default_row_setting": "モデル設定で {model} に設定",
+  "effort_default": "デフォルト",
+  "effort_not_kept": "{model} には思考の強さ「{effort}」がないため、このモデルのデフォルトを使います",
+  "desc_efforts": "思考の強さ：{from}〜{to}",
+  "desc_effort": "思考の強さ：{level}",
+  "desc_no_efforts": "思考の強さの設定なし"
 }

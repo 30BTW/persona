@@ -72,7 +72,8 @@ describe("plain object lists and compact empty-array preservation", () => {
 describe("extension model and effort field helpers", () => {
   it("formats display name alongside canonical model ID", () => {
     expect(formatModelChoiceLabel({ id: "synth-alpha", name: "Synth Alpha" })).toBe("Synth Alpha (synth-alpha)");
-    expect(formatModelChoiceLabel({ id: "synth-alpha", name: "synth-alpha" })).toBe("synth-alpha");
+    // an id named only by itself reads as people read it, the id beside it (#26534)
+    expect(formatModelChoiceLabel({ id: "synth-alpha", name: "synth-alpha" })).toBe("Synth Alpha (synth-alpha)");
   });
 
   it("warns on fixed-channel unlisted models and missing launchers without dropping values", () => {

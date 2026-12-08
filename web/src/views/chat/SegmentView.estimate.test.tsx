@@ -28,7 +28,8 @@ const user: Item = { id: "u1#0", seq: 1, role: "user", kind: "text", text: "sort
 const call: Item = { id: "t2#0", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "c2", tool_name: "Bash", tool_input: { command: "ls" }, model: "claude-sonnet-4-5" };
 // no answer: the exchange's steps are the very array the view groups, so only the mark differs between the two
 const plain: Segment = segments([user, call])[0];
-const divided: Segment = { ...plain, modelChange: { from: "claude-opus-5-5", to: "claude-sonnet-4-5" } };
+// only a refusal's fallback draws the divider (#26534)
+const divided: Segment = { ...plain, modelChange: { from: "claude-opus-5-5", to: "claude-sonnet-4-5", refusal: { category: "frontier_llm" } } };
 
 const estimate = () => parseFloat(host.querySelector<HTMLElement>("[data-segment]")!.style.getPropertyValue("--seg-est"));
 // the same callbacks every time, as the chat passes them: only the exchange changes between draws

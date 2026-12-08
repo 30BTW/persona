@@ -80,9 +80,9 @@ describe("ModelFallbackCard in a Persona conversation", () => {
     expect(card(pending, true, () => {})).toContain("新建主对话"); // the way out stays while a restore is pending
   });
   it("names the cause the node's recovery gives, and falls back to the configured-model wording without an original", () => {
-    expect(card({ model_fallback: { ...fallback, category: "rate_limited" } })).toContain("已自动从 primary-model 换用 fallback-model（触发限流）。");
+    expect(card({ model_fallback: { ...fallback, category: "rate_limited" } })).toContain("已自动从 Primary Model 换用 Fallback Model（触发限流）。");
     const unknown = card({ model_fallback: { ...fallback, original_model: undefined } } as Partial<Session>);
-    expect(unknown).toContain("上一条请求被拒绝了，已自动换用 fallback-model。");
+    expect(unknown).toContain("上一条请求被拒绝了，已自动换用 Fallback Model。");
     expect(buttons(unknown)[0]).toBe("恢复已配置模型");
   });
   it("once a probe was answered: the model is available again and the next message goes back by itself", () => {
@@ -145,7 +145,7 @@ describe("ModelFallbackCard in a terminal session (#24276)", () => {
   });
   it("names no model it does not know, and drops the step once the model comes back by itself", () => {
     const unknown = card({ model_fallback: { ...fallback, original_model: undefined } } as Partial<Session>, false);
-    expect(unknown).toContain("上一条请求被拒绝了，已自动换用 fallback-model。");
+    expect(unknown).toContain("上一条请求被拒绝了，已自动换用 Fallback Model。");
     expect(unknown).toContain("要换回原来的模型，请在 Claude Code 里输入");
     const back = card({ model_fallback: { ...fallback, original_model: "claude-opus-5-5", recovery_returning: true } }, false);
     expect(back).toContain("Opus 5.5 恢复可用了");

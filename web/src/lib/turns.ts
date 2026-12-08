@@ -11,7 +11,7 @@ import { foldCompactions, isCompaction, isCompactionCommand } from "./compaction
 import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
-import { markModelChanges, type ModelChange } from "./model-change";
+import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { addUsage, countUsage, itemUsage, markFirstUsage, type TurnUsage } from "./turn-usage";
@@ -112,8 +112,12 @@ export interface Segment {
   folds: Item[];
   /** Part of a supervision round: its visibility tools stay outside the ordinary work fold. */
   supervision?: boolean;
-  /** Its reply came from another model than the previous visible reply (lib/model-change.ts): a divider before it. */
+  /** Its reply came from another model than the previous visible reply (lib/model-change.ts); drawn as a divider only
+   *  when an upstream refusal's fallback made the change (its reason with it). */
   modelChange?: ModelChange;
+  /** The model that wrote its reply, the one picked for it where known and a switch just before it (#26534,
+   *  lib/model-change.ts markReplyModels): the reply's footer. */
+  replyModel?: ReplyModel;
   /** Its message is the first the conversation's new engine got (#5054, lib/engine-switch.ts): the switch divider
    *  before it, with the handoff its block carried (never a context chip). */
   engineSwitch?: EngineSwitch;
@@ -958,7 +962,9 @@ export function buildBlocks(items: readonly Item[], background = false): Block[]
       blocks.push({ kind: "row", item: it });
       continue;
     }
-    if (it.kind === "recap" || isCompactionCommand(it)) {
+    // a switch of the model (#26534) closes the exchange before it, whose work it is no part of (it may come hours
+    // later), and draws nothing of its own: the next reply says it (markReplyModels)
+    if (it.kind === "recap" || isCompactionCommand(it) || isModelSwitch(it)) {
       close();
       blocks.push({ kind: "row", item: it });
       continue;
@@ -988,6 +994,9 @@ export function buildBlocks(items: readonly Item[], background = false): Block[]
   close();
   return blocks;
 }
+
+/** The notice of a switch of the model (Item.model_switch, #26534). */
+export const isModelSwitch = (it: Item): boolean => it.kind === "notice" && typeof it.model_switch === "string";
 
 /** The transcript's "Interrupted" notice: a line of its own after the exchange it stopped. */
 export function isInterruptNotice(it: Item): boolean {
@@ -1047,6 +1056,9 @@ export interface ChatLinesOptions {
   statusUnknown?: boolean;
   /** The latest unanswered turn is awaiting a confirming full-page transcript read before being marked empty. */
   confirmingEmpty?: boolean;
+  /** The model the conversation was last asked to run (Session.requested_model): which model its latest replies were
+   *  picked to run on, for their footers (markReplyModels, #26534). */
+  asked?: string;
 }
 
 const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/;
@@ -1180,7 +1192,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   if (opts.live && !liveId) append([{ kind: "segment", id: "live", seg: { id: "live", steps: [], tools: 0, thoughts: 0, replies: 0, folds: [] }, live: true }], [], true);
   flush();
   lineUsage(out, items);
-  const lines = markModelChanges(foldRecaps(foldAPIErrors(out)));
+  const lines = markReplyModels(markModelChanges(foldRecaps(foldAPIErrors(out))), opts.asked);
   if (background) hideScheduledPrompts(lines);
   let previous: string | undefined;
   for (const line of lines) {

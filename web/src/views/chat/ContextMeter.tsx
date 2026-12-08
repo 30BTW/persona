@@ -138,6 +138,11 @@ export function ContextMeter({
 
   const tier = usage ? contextTier(usage) : "ok";
   const tip = usage ? contextTooltip(usage) : t(controlledTokens === undefined && current ? "context.current_tokens" : "chat-runningstatusbar.token_count", { tokens: formatTokens(tokens) });
+  // one format whatever the model (#26534): the context's size, and its share of the window where the window is known
+  const shownTokens = usage ? usage.tokens : controlledTokens === undefined ? current : 0;
+  const label = shownTokens
+    ? t(usage ? "context.meter_share" : "context.meter", { tokens: formatTokens(shownTokens), percent: usage?.used ?? 0 })
+    : usage ? contextLabel(usage) : tip;
   const description = usage ? contextHint(usage) : undefined;
   const title = description ? [tip, description].join("\n") : tip;
 
@@ -157,10 +162,10 @@ export function ContextMeter({
         {usage ? (
           <>
             {!compact && <ContextUsageBar usage={usage} className="h-1 w-10" />}
-            <span className={cx("tabular-nums", TIER_TEXT[tier])}>{contextLabel(usage)}</span>
+            <span className={cx("tabular-nums", TIER_TEXT[tier])}>{label}</span>
           </>
         ) : (
-          <span className="tabular-nums" data-context-tokens>{tip}</span>
+          <span className="tabular-nums" data-context-tokens>{label}</span>
         )}
       </button>
       {isOpen && (renderPopover ? (

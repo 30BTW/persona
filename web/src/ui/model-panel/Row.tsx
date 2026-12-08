@@ -1,10 +1,10 @@
-// One row of the model panel's list (#5032, after Cindy's UnifiedModelRow), two lines. The first: the Agent's mark (#5497),
-// the model's name, a star and Customize that show under the pointer (or on keyboard focus, or always on a touch screen),
-// its reference price where known and where the row has room left for it ("$4 / $20"), and on the right what a pick
-// applies: the effort and speed. The second: where it comes from (All,
-// Recent, Favorites) or what the model is (a provider's own view). The model that runs now has a whole-row fill and no
-// check mark. Enter or Space picks it, ← or a right-click opens its setup flyout. A name cut short shows the model's whole
-// ID as its second line (a touch screen has no tooltip), and a touch screen adds the full ID to the provider's line.
+// One row of the model panel's list (#5032, after Cindy's UnifiedModelRow), up to three lines. The first: the Agent's mark
+// (#5497), the model's name for people, a star and Customize that show under the pointer (or on keyboard focus, or always
+// on a touch screen), its reference price where known and where the row has room left for it ("$4 / $20"), and on the
+// right what a pick applies: the effort and speed. The second: where it comes from (All, Recent, Favorites) or a line on
+// what the model is (a provider's own view; the columns too, #26534). The third: the real model id, small, in monospace,
+// on every screen (#26534). The model that runs now has a whole-row fill. Enter or Space picks it, ← or a right-click
+// opens its setup flyout.
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
 import { shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
@@ -81,7 +81,7 @@ interface RowProps {
   onForget?: () => void;
 }
 
-export function Row({ row, second, describes, keepSecond, asButton, dense, showPrice, routeTag, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
+export function Row({ row, second, describes, asButton, dense, showPrice, routeTag, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
   const { model, provider } = row;
   const saved = row.kind === "favorite" || row.kind === "recent";
   const displayName = localizeModelName(model.name, model.id);
@@ -121,10 +121,10 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, showP
     ro.observe(el);
     return () => ro.disconnect();
   }, [name]);
-  // a typed ID's row is its ID already; a preset's second line describes it; a provider-default row uses synthetic "default"
-  const hasId = row.kind !== "typed" && row.kind !== "preset" && !model.providerDefault;
-  const idLine = hasId && cut ? "always" : hasId && !describes && model.id !== name ? "touch" : null;
-  const idContext = describes ? provider.name : second || provider.name;
+  // the real model id, small and in monospace under the name and the description (#26534): what the row sends, the
+  // model a provider's default entry runs now; none for a typed ID's row (its name is the ID) or a preset
+  const realId = row.kind === "typed" || row.kind === "preset" ? "" : model.providerDefault ? (model.resolved ?? "") : model.id;
+  const idLine = !saved && realId && realId.toLowerCase() !== name.toLowerCase() ? realId : "";
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
     if (e.key === "ArrowLeft") {
@@ -251,16 +251,14 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, showP
         )}
       </div>
       {model.unavailable && <div className="truncate pt-px pl-[26px] text-submeta text-ink-3">{model.unavailable}</div>}
-      {!saved && shownSecond && !(dense && describes) && (keepSecond || idLine !== "always") && (
-        <div title={shownSecond} className={cx("min-w-0 truncate pt-px pl-[26px] text-[12px] leading-[1.4] text-ink-2", describes && "max-w-[30ch]", !keepSecond && idLine === "touch" && "[@media(hover:none)]:hidden")}>
+      {!saved && shownSecond && (
+        <div data-row-description title={shownSecond} className="min-w-0 truncate pt-px pl-[26px] text-[12px] leading-[1.4] text-ink-2">
           {shownSecond}
         </div>
       )}
-      {!saved && idLine && (
-        <div data-row-id={idLine} className={cx("min-w-0 pt-px pl-[26px]", idLine === "touch" && "hidden [@media(hover:none)]:block")}>
-          <div title={`${idContext} · ${model.id}`} className="line-clamp-2 font-mono text-xs leading-[1.4] break-all text-ink-2">
-            {idContext} · {model.id}
-          </div>
+      {idLine && (
+        <div data-row-id title={idLine} className="min-w-0 truncate pl-[26px] font-mono text-submeta leading-[1.4] text-ink-3">
+          {idLine}
         </div>
       )}
       {row.current && model.effortUnavailable && (

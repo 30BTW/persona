@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { t } from "../i18n";
 import { ApiError, credentialOwner, errorText, onCredentialChange } from "./api";
 import { agentId, sessionAgent } from "./agent-kind";
-import { modelShort } from "./context-usage";
+import { modelDisplayName, withoutContextQualifier } from "./model-display";
 import { isExecutionProviderId } from "./execution-id";
 import { sessionCan, activityOf, stateOf } from "./format";
 import { runsAssistant, type AssistantLauncher } from "./assistant-chat";
@@ -452,12 +452,12 @@ export function currentModelRow(models: AgentModel[], model: string | undefined)
   return hits.find((m) => !m.default) ?? hits[0];
 }
 
-/** A model ID said briefly where no list names it: Claude's as "opus 5.5", GPT's as their list would; gateway paths keep
- *  their routing prefix so the upstream channel stays visible (#10125). */
+/** A model ID by its name for people where no list names it (#26534, lib/model-display.ts): "Opus 5.5", "GPT-6.2 Sol",
+ *  "Seed Ultrafast", without a gateway's route or a context-window marker. The ID itself is in the model's details
+ *  (the panel's row, the reply's model label, Session info), never the label. */
 export function modelLabel(id: string): string {
   const trimmed = id.trim();
-  const claude = modelShort(trimmed);
-  return claude !== trimmed ? claude : modelName({ id: trimmed });
+  return modelDisplayName(trimmed) || trimmed;
 }
 
 /** A model by the name its list gives it on a row of its own ("Opus 5.5"; never Claude Code's `default` entry, which
@@ -483,6 +483,10 @@ export function defaultRunsName(list: LauncherModels | null | undefined, fixed?:
   return d.id === LAUNCHER_DEFAULT_MODEL_ID ? "" : modelName(d);
 }
 
+/** The effort a session reports when none is set for its model: the model decides (#26534). The pill and the panel
+ *  say it as no effort, the same as before one was ever set. */
+export const AUTO_EFFORT = "auto";
+
 export function pillModel(row: AgentModel | undefined, active: string | undefined, fallback = active): Pick<PillSetup, "model" | "effort"> {
   if (!row || !namesWholeModel(row, active)) return { model: fallback ? modelLabel(fallback) : undefined };
   // a suffixed id the hub folded into its model's row: the model's own name, at the effort the id carries
@@ -491,7 +495,7 @@ export function pillModel(row: AgentModel | undefined, active: string | undefine
   const base = effortVariantBase(row.id, row.default_effort);
   if (!base) return { model: modelName(row) };
   const name = row.name?.trim() || row.id;
-  return { model: name === row.id ? modelLabel(base) : withoutEffortQualifier(name), effort: row.default_effort };
+  return { model: name === row.id ? modelLabel(base) : withoutContextQualifier(withoutEffortQualifier(name))[0], effort: row.default_effort };
 }
 
 /** One setup as the pill draws it. */
@@ -559,7 +563,8 @@ export function pillView(s: Session, e: ModelList, displayModel?: string): PillV
   const runs = active === "" && row?.id === LAUNCHER_DEFAULT_MODEL_ID && defaultRunsName(e.list);
   const out: PillView = { ...(runs ? { model: runs } : pillModel(row, active)), engine: sessionEngine(s), provider: sessionLauncher(s), loading: e.list === undefined && Boolean(e.loading), failed: e.list === undefined && Boolean(e.error) };
   if (s.agent_label) out.engineLabel = s.agent_label;
-  if (s.effort && !effortOfModel(row, active)) out.effort = s.effort; // a suffixed id says its effort itself
+  // a suffixed id says its effort itself; "auto" is no effort of its own (the model decides), as before one was set
+  if (s.effort && s.effort !== AUTO_EFFORT && !effortOfModel(row, active)) out.effort = s.effort;
   if (s.service_tier) out.speed = speedId(s.service_tier);
   return out;
 }

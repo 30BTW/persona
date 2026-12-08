@@ -322,12 +322,14 @@ describe("the model panel", () => {
     const { onPick, onClose } = await open();
     key(row("Sonnet"), "Enter");
     await flush();
+    // the effort running now goes along where the model takes it (#26534)
     expect(onPick).toHaveBeenCalledWith({
       provider: "claude",
       model: "sonnet",
+      effort: "xhigh",
     });
     expect(onClose).toHaveBeenCalled();
-    expect(stored("recent")).toEqual([{ provider: "claude", model: "sonnet" }]);
+    expect(stored("recent")).toEqual([{ provider: "claude", model: "sonnet", effort: "xhigh" }]);
   });
 
   it("a refused pick keeps the panel open and records nothing", async () => {
@@ -828,7 +830,7 @@ describe("a long list", () => {
     expect(document.body.querySelector("[data-panel-more]")).toBeNull();
   });
 
-  it.each(["", "A detailed model"])("a name cut short shows the launcher and whole model ID; others add them only on a touch screen (description: %s)", async (description) => {
+  it.each(["", "A detailed model"])("every row shows its real model id in monospace under the name and the description, whatever the screen (#26534; description: %s)", async (description) => {
     const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
     const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
     // a name longer than 20 characters does not fit
@@ -850,7 +852,7 @@ describe("a long list", () => {
         providers: [
           claude({
             models: [
-              { id: long, name: long, description, efforts: [] },
+              { id: long, name: "Preview Model", description, efforts: [] },
               { id: "sonnet", name: "Sonnet 5", efforts: [] },
             ],
           }),
@@ -859,15 +861,16 @@ describe("a long list", () => {
         state: { current: null, recommended: [] },
       });
       act(() => launcher("claude").click());
-      const cut = row(long).querySelector<HTMLElement>("[data-row-id]")!;
-      expect(cut.dataset.rowId).toBe("always");
-      expect(cut.textContent).toBe(`Claude · ${long}`);
-      expect(cut.firstElementChild!.className).toContain("line-clamp-2");
+      // the id itself, whole, is a line of its own (no launcher: the left column says it)
+      const cut = row("Preview Model").querySelector<HTMLElement>("[data-row-id]")!;
+      expect(cut.textContent).toBe(long);
+      expect(cut.className).toContain("font-mono");
+      expect(cut.className).not.toContain("hidden");
+      expect(cut.title).toBe(long);
       type(search(), "sonnet");
       const short = row("Sonnet 5").querySelector<HTMLElement>("[data-row-id]")!;
-      expect(short.dataset.rowId).toBe("touch");
-      expect(short.className).toContain("hidden");
-      expect(short.textContent).toBe("Claude · sonnet");
+      expect(short.textContent).toBe("sonnet");
+      expect(short.className).not.toContain("hidden");
     } finally {
       if (sw) Object.defineProperty(HTMLElement.prototype, "scrollWidth", sw);
       if (cw) Object.defineProperty(HTMLElement.prototype, "clientWidth", cw);

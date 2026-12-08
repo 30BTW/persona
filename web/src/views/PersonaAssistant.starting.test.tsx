@@ -232,7 +232,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     await act(async () => root.render(<PersonaAssistant fresh onToggleSidebar={() => {}} />));
     await flush();
     const pill = host.querySelector<HTMLButtonElement>("[data-new-conversation] button[data-model-pill]")!;
-    expect(pill.textContent).toContain("claude/claude-opus-5-5");
+    expect(pill.textContent).toContain("Opus 5.5");
     await act(async () => pill.click());
     await act(async () => vi.dynamicImportSettled());
     await flush();

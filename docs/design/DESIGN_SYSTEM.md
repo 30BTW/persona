@@ -890,6 +890,27 @@ on-demand model panel, not the everyday Assistant home (#6887).
   with the newer transcript. The record is read when the chat opens and when its mode or waiting restart
   changes, never on a timer, a refresh or the app back in front.
 
+#### Reply model label
+
+Who it serves: everyone reading a reply, who wants to know which model wrote it without reading an upstream id; the
+real name stays a tap away for the people who need it (#26534, `docs/assistant/model-config.md` "Model names").
+
+- **Where**: under a finished reply's words, before its action bar (web `views/chat/ReplyModel.tsx`), one per exchange;
+  under the work when the reply has no words. Never on a live reply, never in a supervision trace, never on public share
+  pages.
+- **Quiet** (the model answered as picked, or nothing says what was picked): one line, web `text-submeta` `--ink-3`
+  (hover `--ink-2` on `--hover`), the `spark` icon at 12 px, the model's name for people. It is a button: a click or tap
+  opens the detail.
+- **After a switch**: the same line with the `arrowLeftRight` icon, "Switched to {model}". A switch is never drawn as a
+  message nor as a line across the chat.
+- **Not the model picked** (a fallback, a re-route, a swap): never quiet. A note in the warning colour (web
+  `bg-orange-tint` `text-orange`, `text-label`, `rounded-control`, the `warning` icon at 13 px): "Answered by {answered}
+  (you picked {picked})", which may take two lines on a phone, and a one-line **Details** button.
+- **Detail** (loaded when first opened): a `bg-surface` `shadow-overlay` `rounded-card` panel, 320 px at most, under
+  the label (over it with no room): **Model**, then **Answered by** with the name and, in `font-mono text-submeta`, the
+  id exactly as reported with a copy button; **You picked** with name and id where known; and when they differ, why, in
+  the warning colour. A press elsewhere, Escape (focus back on the label) or a scroll closes it.
+
 ### 3.3 Cards and surfaces
 
 Web task acceptance uses one inset card per criterion: readable status, original evidence, dated external observations, and reviewer provenance. Existing authenticated file/HTML viewers and image thumbnails open the evidence. Unknown or old PR observations never imply a current merge. Review-list progress counts the criteria marked met by the current ledger, excluding server-expired evidence. The Needs You panel places decisions above optional owner acceptance, retaining their existing separate count meanings; combined tasks appear once, with a compact acceptance summary below their decision. Full detail uses the same order. Revision-bound per-item Pass/Return reuse Button and Dialog; returning requires a reason, preserves that draft on failure, and never changes another criterion or answers a task-level decision.

@@ -1,7 +1,7 @@
-// The line across the chat where the replies' model changed (#5034, lib/model-change.ts): cindy's model-only switch
-// chip, "⇄ Opus 5.5 → Sonnet 4.5", between two hairlines. Not a control: there is nothing to open. In every chat
-// an upstream refusal's fallback is this line with its reason, "⇄ Opus 5.5 → Opus 5 · ⚠ Refused" (#23233; a terminal
-// session too, #24276): the switch said once, in the chat's own record, instead of a card.
+// The line across the chat where an upstream refusal's fallback changed the replies' model (#5034, lib/model-change.ts):
+// cindy's model-only switch chip with the refusal's reason, "⇄ Opus 5.5 → Opus 5 · ⚠ Refused" (#23233; a terminal session
+// too, #24276), between two hairlines: the switch said once, in the chat's own record, instead of a card. Not a control.
+// Any other change of model is said by the replies' own model labels (ReplyModel.tsx, #26534), never a line.
 import { replyModelName } from "../../lib/model-change";
 import { recoveryCause } from "../../lib/model-fallback";
 import { Icon } from "../../ui/icons";
