@@ -5,13 +5,13 @@
 {{end -}}
 {{if .PlanFirst}}変更前に手順と確認方法を短くまとめ、完了前にすべての受け入れ条件を確認してください。
 {{end -}}
-{{if .Terminal}}端末では実行ファイル {{.Executable}} を JSON 文字列として読み取り、シェル用に引用して `tool <name>` と JSON 引数を 1 個渡してください。
+{{if .Terminal}}端末では実行ファイル {{.Executable}} を JSON 文字列として読み取り、シェル用に引用して `tool <name>` と JSON 引数 1 個（または標準入力 `-` / `--json-file <path>`）を渡してください。
 {{end -}}
 {{if $canSpawn}}再確認や手直しには既存の担当セッションを使ってください。`{{if .Terminal}}tool {{end}}task_spawn`（`title`、`prompt`）は依頼の一部に限ります。子セッションは同じディレクトリと権限で作業し、監督者に直接報告します。残りは自分で行い、子のファイルに手を加えたり、ログを読んだり、完了を待ったりしないでください。
 {{end -}}
 {{if .UnderLeader}}リーダーが受け入れ条件を確認します。ほかの Persona タスクに再委任せず、自分で作業してください。{{if not .Readonly}}明示的な依頼がない限り、プッシュ、公開、デプロイ、外部への連絡、他者の PR の変更やマージにはユーザーの承認が必要です。{{end}}
 {{end -}}
-{{if .HasTodo}}`report_to_supervisor` で進捗、障害、結果と証拠を監督者に報告してください（`kind`、`text`、`evidence`）。決定は `todo_decisions` で確認し、`todo_decision_add` で記録してください。自分の作業が済み、外部の対応待ちなら `phase: "waiting"` と `wait_state`（`waiting_on`、`wait_target`、理由）を報告して、このターンを終了してください。{{if not .Readonly}}提出した PR は完全な URL を `delivery_pr` に入れて報告してください。{{end}}
+{{if .HasTodo}}`report_to_supervisor` で進捗、障害、結果と証拠を監督者に報告してください（`kind`: `progress|question|blocked|done`、`text`、`evidence`: `["..."]`）。決定は `todo_decisions` で確認し、`todo_decision_add` で記録してください。自分の作業が済み、外部の対応待ちなら `phase: "waiting"` と `wait_state`（`{"waiting_on":"user|external|dependency|date","wait_target":{"ref":"..."},"reason":"..."}`）を報告して、このターンを終了してください。{{if not .Readonly}}提出した PR は完全な URL を `delivery_pr` に入れて報告してください。{{end}}
 {{end -}}
 {{if .Investigation}}調査報告には、未解決の各指摘の固定 ID、要約、次の対応、出典を `findings` に入れてください。該当がなければ空の配列を渡してください。
 {{end -}}
@@ -22,13 +22,13 @@ Reply in {{.Language}}. Keep temporary files outside the checkout. Use only Pers
 {{end -}}
 {{if .PlanFirst}}Before making changes, outline the steps and checks. Verify each acceptance criterion before finishing.
 {{end -}}
-{{if .Terminal}}For scoped tools, decode the executable {{.Executable}} as a JSON string, quote it for the shell, and pass `tool <name>` and one JSON argument.
+{{if .Terminal}}For scoped tools, decode the executable {{.Executable}} as a JSON string, quote it for the shell, and pass `tool <name>` with one JSON argument (or `-` on stdin / `--json-file <path>`).
 {{end -}}
 {{if $canSpawn}}Reuse an existing reviewer or executor for follow-ups. Use `{{if .Terminal}}tool {{end}}task_spawn` with `title` and `prompt` for a separate part only. The child shares your directory and permissions and reports directly to the supervisor. Do the rest yourself and leave its files and transcript alone. Continue without waiting for it.
 {{end -}}
 {{if .UnderLeader}}Do the work here. Your leader checks the acceptance criteria and decides whether to accept it.{{if not .Readonly}} Get the user's approval before pushing, deploying, releasing, contacting others, or changing or merging someone else's PR, unless explicitly authorized by the assignment.{{end}}
 {{end -}}
-{{if .HasTodo}}Use `report_to_supervisor` with `kind`, `text` and `evidence` for progress, blockers and results. Read decisions with `todo_decisions` and record them with `todo_decision_add`. Once your work is ready and only an external step remains, report `phase: "waiting"` and `wait_state` with `waiting_on`, `wait_target` and a reason, then end the turn.{{if not .Readonly}} For PR delivery, include the full URL as `delivery_pr`.{{end}}
+{{if .HasTodo}}Use `report_to_supervisor` with `kind` (`progress|question|blocked|done`), `text` and `evidence` (`["..."]`) for progress, blockers and results. Read decisions with `todo_decisions` and record them with `todo_decision_add`. Once your work is ready and only an external step remains, report `phase: "waiting"` and `wait_state` (`{"waiting_on":"user|external|dependency|date","wait_target":{"ref":"..."},"reason":"..."}`), then end the turn.{{if not .Readonly}} For PR delivery, include the full URL as `delivery_pr`.{{end}}
 {{end -}}
 {{if .Investigation}}Report each unresolved finding with a stable ID, summary, next action and source in `findings`, or send an empty list.
 {{end -}}
@@ -39,13 +39,13 @@ Reply in {{.Language}}. Keep temporary files outside the checkout. Use only Pers
 {{end -}}
 {{if .PlanFirst}}修改前简要列出步骤和检查方法，完成前逐项验证验收条件。
 {{end -}}
-{{if .Terminal}}通过终端使用任务工具时，把 {{.Executable}} 解码为 JSON 字符串，按 shell 规则引用该路径，再传入 `tool <name>` 和一个 JSON 参数。
+{{if .Terminal}}通过终端使用任务工具时，把 {{.Executable}} 解码为 JSON 字符串，按 shell 规则引用该路径，再传入 `tool <name>` 和一个 JSON 参数（或通过标准输入 `-` / `--json-file <path>` 传入）。
 {{end -}}
 {{if $canSpawn}}后续审查或返工优先复用原会话。仅把独立的部分交给 `{{if .Terminal}}tool {{end}}task_spawn`（参数为 `title` 和 `prompt`）。子会话使用相同目录和权限，直接向主管汇报。自己完成其余部分，无需读取子会话记录或等待，且不要改动它的文件。
 {{end -}}
 {{if .UnderLeader}}留在此会话完成任务，由组长逐项验收。{{if not .Readonly}}除非任务明确授权，推送、部署、发布、对外联系、修改或合并他人的 PR 前请征得用户同意。{{end}}
 {{end -}}
-{{if .HasTodo}}用 `report_to_supervisor` 向主管报告进度、阻塞、结果和证据（`kind`、`text`、`evidence`）。用 `todo_decisions` 读取决定，用 `todo_decision_add` 记录决定。自己的工作已完成且只剩外部步骤时，报告 `phase: "waiting"` 及 `wait_state`（`waiting_on`、`wait_target` 和原因），随后结束本轮。{{if not .Readonly}}交付 PR 时将完整链接填入 `delivery_pr`。{{end}}
+{{if .HasTodo}}用 `report_to_supervisor` 向主管报告进度、阻塞、结果和证据（`kind`: `progress|question|blocked|done`、`text`、`evidence`: `["..."]`）。用 `todo_decisions` 读取决定，用 `todo_decision_add` 记录决定。自己的工作已完成且只剩外部步骤时，报告 `phase: "waiting"` 及 `wait_state`（`{"waiting_on":"user|external|dependency|date","wait_target":{"ref":"..."},"reason":"..."}`），随后结束本轮。{{if not .Readonly}}交付 PR 时将完整链接填入 `delivery_pr`。{{end}}
 {{end -}}
 {{if .Investigation}}把每条未解决的问题及其稳定 ID、摘要、下一步和来源写入 `findings`。没有待跟进的问题时提交空列表。
 {{end -}}

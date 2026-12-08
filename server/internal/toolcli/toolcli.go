@@ -131,10 +131,10 @@ var call = func(ctx context.Context, name string, args any) (proto.ToolResult, e
 }
 
 const (
-	usageTool = "personad tool <tool> [<json args> | -]"
+	usageTool = "personad tool <tool> [<json args> | - | --json-file <path> | --schema | --example]"
 	usageCLI  = "personad tool --cli <connector> [--format json|text] <words…>"
 	usage     = "personad tool: a connector's tools from the assistant's shell, through the Persona hub\n  " + usageTool + "\n  " + usageCLI +
-		"\n  from an Agent's pane: its own tools (task_spawn, todo_decisions, a task leader's task_plan, …), as its MCP server calls them" +
+		"\n  from an Agent's pane: its own tools (task_spawn, todo_decisions, report_to_supervisor, a task leader's task_plan, …), as its MCP server calls them" +
 		"\n  a2a_sessions, a2a_read, a2a_send, a2a_get, a2a_report, a2a_cancel: communicate through Persona A2A" +
 		"\n  onepassword_vaults, onepassword_search, onepassword_item: read-only 1Password metadata (no values, no desktop prompts)" +
 		"\n  personad tool secret_store --from-file <private metadata manifest | ->: phone-approved encrypted writes from local field files"
@@ -156,24 +156,48 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		return commandLine(ctx, args[1:], stdin, stdout, stderr)
 	}
 	out := failer{name: "personad tool", stderr: stderr}
+	if len(args) == 2 && (args[0] == "--schema" || args[0] == "--example") && args[1] != "" && !strings.HasPrefix(args[1], "-") {
+		if args[0] == "--schema" {
+			return printToolSchema(args[1], stdout, out)
+		}
+		return printToolExample(args[1], stdout, out)
+	}
 	var toolArgs json.RawMessage = json.RawMessage(`{}`)
 	switch {
 	case len(args) == 0 || args[0] == "":
 		return out.fail(exitUsage, "no tool named: "+usageTool+", or "+usageCLI, 0)
 	case strings.HasPrefix(args[0], "-"):
 		return out.fail(exitUsage, "unknown option "+args[0]+": "+usageTool+", or "+usageCLI, 0)
-	case len(args) > 2:
-		return out.fail(exitUsage, "one tool and one JSON object of its arguments", 0)
+	case len(args) == 2 && args[1] == "--schema":
+		return printToolSchema(args[0], stdout, out)
+	case len(args) == 2 && args[1] == "--example":
+		return printToolExample(args[0], stdout, out)
 	case len(args) == 2 && args[1] == "-":
 		b, err := readStdin(stdin)
 		if err != nil {
 			return out.fail(exitUsage, err.Error(), 0)
 		}
 		toolArgs = b
+	case len(args) == 2 && strings.HasPrefix(args[1], "--json-file="):
+		b, err := readJSONFile(strings.TrimPrefix(args[1], "--json-file="), stdin)
+		if err != nil {
+			return out.fail(exitUsage, err.Error(), 0)
+		}
+		toolArgs = b
+	case len(args) == 3 && args[1] == "--json-file":
+		b, err := readJSONFile(args[2], stdin)
+		if err != nil {
+			return out.fail(exitUsage, err.Error(), 0)
+		}
+		toolArgs = b
+	case len(args) == 2 && args[1] == "--json-file":
+		return out.fail(exitUsage, "--json-file needs a file path (or - for stdin)", 0)
+	case len(args) > 2:
+		return out.fail(exitUsage, "one tool and one JSON object of its arguments (or --json-file <path>)", 0)
 	case len(args) == 2:
 		toolArgs = json.RawMessage(args[1])
 	}
-	if mistake := argsMistake(toolArgs); mistake != "" {
+	if mistake := argsMistakeFor(args[0], toolArgs); mistake != "" {
 		return out.fail(exitUsage, mistake, 0)
 	}
 	wait, read := deadline(args[0])
@@ -189,7 +213,7 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 	text := firstText(res)
 	if res.IsError {
 		code, retry := classify(res)
-		return out.fail(code, text, retry)
+		return out.fail(code, enrichToolError(args[0], code, text), retry)
 	}
 	fmt.Fprintln(stdout, text)
 	return exitOK

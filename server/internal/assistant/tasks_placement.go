@@ -699,7 +699,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	language := answerLanguage(s.hello(ctx).Locale)
 	var entry prompts.TaskHandoff // none verified: no to-do
 	if t.TodoID != "" {
-		entry = s.taskEntry(ctx, m.ID, fit)
+		entryHost, _ := params["host"].(string)
+		if t.inPane != "" && entryHost == "" {
+			entryHost = proto.EngineHerdr
+		}
+		entry = s.taskEntryWithHost(ctx, m.ID, fit, entryHost)
 	}
 	entry.Readonly = t.Readonly
 	criteria := t.DoneWhen

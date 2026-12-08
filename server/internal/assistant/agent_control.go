@@ -1115,6 +1115,10 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 		if errors.Is(err, errNoSupervisor) {
 			return proto.TextResult(res, false) // not an error: there is nobody to tell, and the agent goes on
 		}
+		var limited supervisequeue.ReportRateLimitError
+		if errors.As(err, &limited) {
+			return proto.ErrorResult(proto.ToolErrorRateLimited, limited.Error(), limited.RetryAfter)
+		}
 		if err != nil {
 			return proto.TextResult(err.Error(), true)
 		}
@@ -1183,7 +1187,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		Watch      *agentParkWatchRequest       `json:"watch"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("arguments: %v", err)
+		return "", supervisequeue.FormatReportArgsError(err)
 	}
 	switch a.Kind {
 	case upReportProgress, upReportQuestion, upReportBlocked, upReportDone:
@@ -1314,14 +1318,23 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	if err != nil {
 		return "", err
 	}
-	if !s.upReports.Allow(machine, session, now, reportLimit, reportWindow) {
-		return "", fmt.Errorf("too many reports: at most %d in %d minutes; put what is left into one report later", reportLimit, int(reportWindow.Minutes()))
-	}
+	var findings []investigationFinding
 	if a.Findings != nil {
-		findings, err := cleanInvestigationFindings(*a.Findings)
+		findings, err = cleanInvestigationFindings(*a.Findings)
 		if err != nil {
 			return "", err
 		}
+	}
+	allowed, retryAfter := s.upReports.AllowRetry(machine, session, now, reportLimit, reportWindow)
+	if !allowed {
+		return "", supervisequeue.ReportRateLimitError{Limit: reportLimit, Window: reportWindow, RetryAfter: supervisequeue.RetryAfterSeconds(retryAfter)}
+	}
+	defer func() {
+		if reportErr != nil {
+			s.upReports.Release(machine, session, now)
+		}
+	}()
+	if a.Findings != nil {
 		version, err := s.recordInvestigationFindings(ctx, t, SessionRef{MachineID: machine, SessionID: session}, findings, now)
 		if err != nil {
 			return "", err

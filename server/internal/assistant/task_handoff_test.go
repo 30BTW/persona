@@ -502,6 +502,16 @@ func TestTaskHandoffManagedAgyKeepsRuntimeBoundary(t *testing.T) {
 	if taskHandoffTestExecutable(t, prompt) != "" || strings.Contains(prompt, "task_spawn") || len(h.infoCalls) != 0 {
 		t.Fatalf("managed agy's runtime was treated as a terminal: %s, %v", prompt, h.infoCalls)
 	}
+	// ACP-backed agy runtime mounts Persona MCP via mcp-proxy.mjs --agent; terminal agy keeps scoped CLI.
+	if e := s.taskEntry(ctx, "box", models.StartAgent{Agent: "agy", Source: proto.HostAgy}); !e.MCP || e.Terminal() {
+		t.Fatalf("ACP agy entry = %+v, want MCP", e)
+	}
+	if e := s.taskEntryWithHost(ctx, "box", models.StartAgent{Agent: "agy", Source: "persona"}, proto.HostAgy); !e.MCP || e.Terminal() {
+		t.Fatalf("companion-routed managed agy entry = %+v, want MCP", e)
+	}
+	if e := s.taskEntryWithHost(ctx, "box", models.StartAgent{Agent: "agy", Source: proto.HostAgy}, proto.EngineHerdr); e.MCP || !e.Terminal() {
+		t.Fatalf("forced terminal agy entry = %+v, want terminal CLI", e)
+	}
 }
 
 func TestGoldenTaskHandoffCallerLanguages(t *testing.T) {
