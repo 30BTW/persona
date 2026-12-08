@@ -104,17 +104,32 @@ type toolchainDeps struct {
 // toolchainState holds the node's on-demand toolchain cache and single-flight
 // state. Zero-value safe so Node instances constructed without New still work.
 type toolchainState struct {
-	mu       sync.Mutex
-	cached   *proto.MachineToolchainReport
-	cachedAt time.Time
-	inFlight *toolchainFlight
-	deps     *toolchainDeps // test hook; nil uses real host dependencies
+	mu        sync.Mutex
+	cached    *proto.MachineToolchainReport
+	cachedAt  time.Time
+	cachedSeq uint64
+	probeSeq  uint64
+	inFlight  *toolchainFlight
+	deps      *toolchainDeps // test hook; nil uses real host dependencies
 }
 
 type toolchainFlight struct {
+	seq      uint64
 	done     chan struct{}
 	report   proto.MachineToolchainReport
 	complete bool
+}
+
+func (s *toolchainState) storeCachedLocked(seq uint64, cachedCopy proto.MachineToolchainReport, now time.Time) {
+	if seq <= s.cachedSeq {
+		return
+	}
+	s.cached = &cachedCopy
+	s.cachedAt = now
+	s.cachedSeq = seq
+	if s.inFlight != nil && s.inFlight.seq < seq {
+		s.inFlight = nil
+	}
 }
 
 func (n *Node) machineToolchain(ctx context.Context, params json.RawMessage) (any, error) {
@@ -211,7 +226,8 @@ func (s *toolchainState) get(ctx context.Context, deps toolchainDeps, refresh bo
 				return proto.MachineToolchainReport{}, ctx.Err()
 			}
 		}
-		flight := &toolchainFlight{done: make(chan struct{})}
+		s.probeSeq++
+		flight := &toolchainFlight{seq: s.probeSeq, done: make(chan struct{})}
 		s.inFlight = flight
 		s.mu.Unlock()
 
@@ -223,8 +239,7 @@ func (s *toolchainState) get(ctx context.Context, deps toolchainDeps, refresh bo
 			s.mu.Lock()
 			cachedCopy := cloneToolchainReport(rep)
 			if complete {
-				s.cached = &cachedCopy
-				s.cachedAt = deps.now()
+				s.storeCachedLocked(flight.seq, cachedCopy, deps.now())
 			}
 			flight.report = cachedCopy
 			flight.complete = complete
@@ -244,16 +259,20 @@ func (s *toolchainState) get(ctx context.Context, deps toolchainDeps, refresh bo
 	}
 
 	// Manual refresh runs on the caller's context and only replaces the cache if
-	// it completes without cancellation or overall timeout.
+	// it completes without cancellation or overall timeout and no newer probe has
+	// already populated the cache.
+	s.mu.Lock()
+	s.probeSeq++
+	seq := s.probeSeq
+	s.mu.Unlock()
+
 	rep, complete := probeMachineToolchain(ctx, deps)
 	if ctx.Err() != nil {
 		return proto.MachineToolchainReport{}, ctx.Err()
 	}
 	if complete {
 		s.mu.Lock()
-		cachedCopy := cloneToolchainReport(rep)
-		s.cached = &cachedCopy
-		s.cachedAt = deps.now()
+		s.storeCachedLocked(seq, cloneToolchainReport(rep), deps.now())
 		s.mu.Unlock()
 	}
 	return rep, nil

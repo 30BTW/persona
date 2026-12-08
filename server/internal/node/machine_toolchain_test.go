@@ -1086,3 +1086,209 @@ func TestMachineToolchainGHAuthReceivesTokenEnvWithoutLeaking(t *testing.T) {
 		}
 	}
 }
+
+func gitVersionFromReport(t *testing.T, rep proto.MachineToolchainReport) string {
+	t.Helper()
+	for _, tool := range rep.Tools {
+		if tool.ID == "git" {
+			return tool.Version
+		}
+	}
+	t.Fatalf("git entry missing from report: %+v", rep.Tools)
+	return ""
+}
+
+func newSequencedToolchainNode(t *testing.T, runGit func(ctx context.Context, call int32) ([]byte, error), nowFn func() time.Time) *Node {
+	t.Helper()
+	var runs atomic.Int32
+	n := &Node{home: "/home/dev"}
+	n.toolchain.deps = &toolchainDeps{
+		goos:   "linux",
+		goarch: "amd64",
+		home:   "/home/dev",
+		getenv: func(k string) string {
+			if k == "PATH" {
+				return "/usr/bin"
+			}
+			return ""
+		},
+		now:      nowFn,
+		stat:     func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		readDir:  func(string) ([]os.DirEntry, error) { return nil, os.ErrNotExist },
+		readFile: func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		lookPathIn: func(name string, _ []string) string {
+			if name == "git" {
+				return "/usr/bin/git"
+			}
+			return ""
+		},
+		run: func(ctx context.Context, _ []string, name string, _ ...string) ([]byte, error) {
+			if filepath.Base(name) == "git" {
+				return runGit(ctx, runs.Add(1))
+			}
+			return nil, errors.New("not found")
+		},
+	}
+	return n
+}
+
+func TestMachineToolchainStaleInFlightDoesNotOverwriteFresherRefresh(t *testing.T) {
+	gate1 := make(chan struct{})
+	started1 := make(chan struct{}, 1)
+	var gateOnce sync.Once
+	release1 := func() { gateOnce.Do(func() { close(gate1) }) }
+	t.Cleanup(release1)
+
+	var currentTime atomic.Int64
+	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	currentTime.Store(base.UnixNano())
+
+	n := newSequencedToolchainNode(t, func(_ context.Context, call int32) ([]byte, error) {
+		if call == 1 {
+			started1 <- struct{}{}
+			<-gate1
+			return []byte("git version 2.40.0\n"), nil
+		}
+		return []byte("git version 2.46.0\n"), nil
+	}, func() time.Time { return time.Unix(0, currentTime.Load()).UTC() })
+
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		done1 <- err
+	}()
+	<-started1
+
+	// Newer manual refresh completes while older in-flight probe #1 is still running.
+	currentTime.Store(base.Add(5 * time.Second).UnixNano())
+	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`))
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if got := gitVersionFromReport(t, out.(proto.MachineToolchainReport)); got != "2.46.0" {
+		t.Fatalf("refresh git version = %q, want 2.46.0", got)
+	}
+
+	// Now let older probe #1 finish; it must NOT overwrite the fresher cached report.
+	currentTime.Store(base.Add(10 * time.Second).UnixNano())
+	release1()
+	if err := <-done1; err != nil {
+		t.Fatalf("probe 1: %v", err)
+	}
+
+	out, err = n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("cached read: %v", err)
+	}
+	cachedRep := out.(proto.MachineToolchainReport)
+	if !cachedRep.Cached {
+		t.Fatal("expected cached report within TTL")
+	}
+	if got := gitVersionFromReport(t, cachedRep); got != "2.46.0" {
+		t.Fatalf("cached git version = %q, want 2.46.0 (stale in-flight overwrote fresher refresh)", got)
+	}
+}
+
+func TestMachineToolchainExpiredCacheSkipsSupersededInFlight(t *testing.T) {
+	gate1 := make(chan struct{})
+	started1 := make(chan struct{}, 1)
+	var gateOnce sync.Once
+	release1 := func() { gateOnce.Do(func() { close(gate1) }) }
+	t.Cleanup(release1)
+
+	var currentTime atomic.Int64
+	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	currentTime.Store(base.UnixNano())
+
+	n := newSequencedToolchainNode(t, func(_ context.Context, call int32) ([]byte, error) {
+		switch call {
+		case 1:
+			started1 <- struct{}{}
+			<-gate1
+			return []byte("git version 2.40.0\n"), nil
+		case 2:
+			return []byte("git version 2.46.0\n"), nil
+		default:
+			return []byte("git version 2.48.0\n"), nil
+		}
+	}, func() time.Time { return time.Unix(0, currentTime.Load()).UTC() })
+
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		done1 <- err
+	}()
+	<-started1
+
+	// Manual refresh supersedes probe #1 and populates the cache.
+	currentTime.Store(base.Add(5 * time.Second).UnixNano())
+	if _, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`)); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	// Advance past TTL while stale probe #1 is still blocked: a new !refresh call must NOT coalesce onto probe #1.
+	currentTime.Store(base.Add(5*time.Second + toolchainCacheTTL + time.Second).UnixNano())
+	ctx3, cancel3 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel3()
+	out3, err := n.machineToolchain(ctx3, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("post-TTL probe blocked on superseded inFlight: %v", err)
+	}
+	if got := gitVersionFromReport(t, out3.(proto.MachineToolchainReport)); got != "2.48.0" {
+		t.Fatalf("post-TTL git version = %q, want 2.48.0", got)
+	}
+
+	release1()
+	if err := <-done1; err != nil {
+		t.Fatalf("probe 1: %v", err)
+	}
+}
+
+func TestMachineToolchainOutOfOrderRefreshesKeepFresherCache(t *testing.T) {
+	gate1 := make(chan struct{})
+	started1 := make(chan struct{}, 1)
+	var gateOnce sync.Once
+	release1 := func() { gateOnce.Do(func() { close(gate1) }) }
+	t.Cleanup(release1)
+
+	var currentTime atomic.Int64
+	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	currentTime.Store(base.UnixNano())
+
+	n := newSequencedToolchainNode(t, func(_ context.Context, call int32) ([]byte, error) {
+		if call == 1 {
+			started1 <- struct{}{}
+			<-gate1
+			return []byte("git version 2.40.0\n"), nil
+		}
+		return []byte("git version 2.46.0\n"), nil
+	}, func() time.Time { return time.Unix(0, currentTime.Load()).UTC() })
+
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`))
+		done1 <- err
+	}()
+	<-started1
+
+	// Second manual refresh starts later and finishes first.
+	currentTime.Store(base.Add(5 * time.Second).UnixNano())
+	if _, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`)); err != nil {
+		t.Fatalf("refresh 2: %v", err)
+	}
+
+	// First manual refresh finishes second; must not overwrite the newer cache entry.
+	currentTime.Store(base.Add(10 * time.Second).UnixNano())
+	release1()
+	if err := <-done1; err != nil {
+		t.Fatalf("refresh 1: %v", err)
+	}
+
+	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("cached read: %v", err)
+	}
+	if got := gitVersionFromReport(t, out.(proto.MachineToolchainReport)); got != "2.46.0" {
+		t.Fatalf("cached git version = %q, want 2.46.0 (older refresh overwrote newer refresh)", got)
+	}
+}
