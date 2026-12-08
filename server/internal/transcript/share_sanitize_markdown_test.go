@@ -18,15 +18,15 @@ func TestSanitizeShareTextPreservesMarkdownLinksAndFullWidthPunctuation(t *testi
 	}{
 		{
 			name: "bold_markdown_link_with_query_params",
-			in:   `1. **[Example Inn (Sample)](https://www.example.com/plan/?stayYear=2026&stayMonth=12&stayDay=31&stayCount=1&roomCount=1&adultNum=2&dateUndecided=0)** — **一句描述**`,
+			in:   `1. **[Example Doc (Draft)](https://www.example.com/docs/?b=2&a=1&page=3&mode=full&flag=0)** — **一句说明**`,
 		},
 		{
 			name: "bold_markdown_link_with_balanced_parens_in_url",
-			in:   `**[Example Article](https://www.example.com/wiki/Item_(2026))** — **说明（参考）**`,
+			in:   `**[Example Article](https://www.example.com/wiki/Item_(v2))** — **说明（参考）**`,
 		},
 		{
 			name: "parenthesized_url_with_balanced_parens_and_period",
-			in:   `(see https://www.example.com/wiki/Item_(2026).)`,
+			in:   `(see https://www.example.com/wiki/Item_(v2).)`,
 		},
 		{
 			name: "trailing_markdown_and_ascii_punctuation",
@@ -39,8 +39,8 @@ func TestSanitizeShareTextPreservesMarkdownLinksAndFullWidthPunctuation(t *testi
 		{
 			name: "url_followed_by_chinese_punctuation",
 			in: strings.Join([]string{
-				`详情见 https://www.example.com/plan/?z=2&a=1，点击即可预订。`,
-				`地址：https://www.example.com/item?b=2&a=1（含早餐）；或者 https://www.example.com/alt?c=3&b=2！`,
+				`详情见 https://www.example.com/docs/?z=2&a=1，点击即可查看。`,
+				`地址：https://www.example.com/item?b=2&a=1（测试版）；或者 https://www.example.com/alt?c=3&b=2！`,
 				`参考 https://www.example.com/page?k=v：这里是说明、细节「示例」【备注】《指南》。`,
 				`这是 https://www.example.com/check?x=1？不确定——请再确认…`,
 			}, "\n"),
@@ -48,9 +48,9 @@ func TestSanitizeShareTextPreservesMarkdownLinksAndFullWidthPunctuation(t *testi
 		{
 			name: "fullwidth_chinese_punctuation_preserved",
 			in: strings.Join([]string{
-				`二、顺手找到的「2 家隐藏房源」（正规旅馆/酒店，立刻能订）`,
-				`1. **[Example Inn (Sample)](https://www.example.com/plan/?stayYear=2026&stayMonth=12&stayDay=31&stayCount=1&roomCount=1&adultNum=2&dateUndecided=0)** — **一句描述**`,
-				`- 亮点：仅 5 间房的口碑小旅馆（评分 4.3–4.4 分），免费停车；自带特色「温泉」浴场，而且退房时间是 11:00（能睡到 10:45！）。`,
+				`二、整理的「2 份参考文档」（草稿/修订版，离线可读）`,
+				`1. **[Example Doc (Draft)](https://www.example.com/docs/?b=2&a=1&page=3&mode=full&flag=0)** — **一句说明**`,
+				`- 要点：支持离线（测试版），默认关闭；详见「设置」页（第 3 步！）。`,
 			}, "\n"),
 		},
 		{
@@ -84,20 +84,20 @@ func TestSanitizeShareTextRedactsOnlySensitiveURLPartsInPlace(t *testing.T) {
 	}{
 		{
 			name:    "bold_link_with_token_param_keeps_order_encoding_and_markdown",
-			in:      `1. **[Example Inn](https://www.example.com/plan/?stayYear=2026&token=synthetic-tok-1&adultNum=2&note=a%20b+c)** — **一句描述（含早餐）！**`,
-			want:    `1. **[Example Inn](https://www.example.com/plan/?stayYear=2026&token=[REDACTED]&adultNum=2&note=a%20b+c)** — **一句描述（含早餐）！**`,
+			in:      `1. **[Example Doc](https://www.example.com/docs/?b=2&token=synthetic-tok-1&a=1&note=a%20b+c)** — **一句说明（测试版）！**`,
+			want:    `1. **[Example Doc](https://www.example.com/docs/?b=2&token=[REDACTED]&a=1&note=a%20b+c)** — **一句说明（测试版）！**`,
 			secrets: []string{"synthetic-tok-1"},
 		},
 		{
 			name:    "bold_link_with_line_scoped_password_param_does_not_eat_rest_of_line",
-			in:      `1. **[Example Inn](https://www.example.com/plan/?password=synthetic-pw-1&adultNum=2)** — **一句描述（含早餐）！**`,
-			want:    `1. **[Example Inn](https://www.example.com/plan/?password=[REDACTED]&adultNum=2)** — **一句描述（含早餐）！**`,
+			in:      `1. **[Example Doc](https://www.example.com/docs/?password=synthetic-pw-1&page=2)** — **一句说明（测试版）！**`,
+			want:    `1. **[Example Doc](https://www.example.com/docs/?password=[REDACTED]&page=2)** — **一句说明（测试版）！**`,
 			secrets: []string{"synthetic-pw-1"},
 		},
 		{
 			name:    "bold_link_no_space_before_chinese_prose",
-			in:      `**[示例](https://www.example.com/plan/?token=synthetic-tok-2)**很不错，推荐！`,
-			want:    `**[示例](https://www.example.com/plan/?token=[REDACTED])**很不错，推荐！`,
+			in:      `**[示例](https://www.example.com/docs/?token=synthetic-tok-2)**内容清晰，已确认！`,
+			want:    `**[示例](https://www.example.com/docs/?token=[REDACTED])**内容清晰，已确认！`,
 			secrets: []string{"synthetic-tok-2"},
 		},
 		{
@@ -120,8 +120,8 @@ func TestSanitizeShareTextRedactsOnlySensitiveURLPartsInPlace(t *testing.T) {
 		},
 		{
 			name:    "userinfo_redacted_in_place_preserving_query_order",
-			in:      `https://alice:synthetic-pw-2@www.example.com/plan/?stayYear=2026&adultNum=2`,
-			want:    `https://[REDACTED]@www.example.com/plan/?stayYear=2026&adultNum=2`,
+			in:      `https://alice:synthetic-pw-2@www.example.com/docs/?b=2&a=1`,
+			want:    `https://[REDACTED]@www.example.com/docs/?b=2&a=1`,
 			secrets: []string{"alice", "synthetic-pw-2"},
 		},
 		{
@@ -156,8 +156,8 @@ func TestSanitizeShareTextRedactsOnlySensitiveURLPartsInPlace(t *testing.T) {
 		},
 		{
 			name:    "balanced_parens_in_url_with_secret_param_inside_bold_link",
-			in:      `**[Wiki](https://www.example.com/wiki/Item_(2026)?token=synthetic-wiki-tok&lang=zh)**`,
-			want:    `**[Wiki](https://www.example.com/wiki/Item_(2026)?token=[REDACTED]&lang=zh)**`,
+			in:      `**[Wiki](https://www.example.com/wiki/Item_(v2)?token=synthetic-wiki-tok&lang=zh)**`,
+			want:    `**[Wiki](https://www.example.com/wiki/Item_(v2)?token=[REDACTED]&lang=zh)**`,
 			secrets: []string{"synthetic-wiki-tok"},
 		},
 	}
@@ -307,7 +307,7 @@ func TestBuildNFKCViewMatchesNormNFKC(t *testing.T) {
 }
 
 func TestSanitizeShareArgumentsPreservesFullWidthStringValues(t *testing.T) {
-	raw := json.RawMessage(`{"note":"详情：见 **[示例](https://www.example.com/plan/?z=2&a=1)**（推荐，别错过）！","\uff54\uff4f\uff4b\uff45\uff4e":"synthetic-secret"}`)
+	raw := json.RawMessage(`{"note":"详情：见 **[示例](https://www.example.com/docs/?z=2&a=1)**（说明，详见正文）！","\uff54\uff4f\uff4b\uff45\uff4e":"synthetic-secret"}`)
 	clean, err := SanitizeShareArguments(raw)
 	if err != nil {
 		t.Fatalf("SanitizeShareArguments error: %v", err)
@@ -316,7 +316,7 @@ func TestSanitizeShareArgumentsPreservesFullWidthStringValues(t *testing.T) {
 	if err := json.Unmarshal([]byte(clean), &got); err != nil {
 		t.Fatalf("invalid JSON %q: %v", clean, err)
 	}
-	wantNote := `详情：见 **[示例](https://www.example.com/plan/?z=2&a=1)**（推荐，别错过）！`
+	wantNote := `详情：见 **[示例](https://www.example.com/docs/?z=2&a=1)**（说明，详见正文）！`
 	if got["note"] != wantNote {
 		t.Errorf("note = %q, want %q", got["note"], wantNote)
 	}
@@ -326,14 +326,14 @@ func TestSanitizeShareArgumentsPreservesFullWidthStringValues(t *testing.T) {
 }
 
 func TestProjectShareBytesPreservesBoldMarkdownLinksAndFullWidthPunctuation(t *testing.T) {
-	reply := "1. **[Example Inn (Sample)](https://www.example.com/plan/?stayYear=2026&stayMonth=12&stayDay=31&stayCount=1&roomCount=1&adultNum=2&dateUndecided=0)** — **一句描述**\n" +
-		"- 亮点：免费停车，含早餐；退房时间 11:00（能睡到 10:45！）。"
+	reply := "1. **[Example Doc (Draft)](https://www.example.com/docs/?b=2&a=1&page=3&mode=full&flag=0)** — **一句说明**\n" +
+		"- 要点：支持离线（测试版），默认关闭；详见「设置」页（第 3 步！）。"
 	replyJSON, err := json.Marshal(reply)
 	if err != nil {
 		t.Fatal(err)
 	}
 	history := []byte(
-		`{"type":"user","uuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"推荐两家房源（带链接）！"}}` + "\n" +
+		`{"type":"user","uuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"列出两份文档（带链接）！"}}` + "\n" +
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":` + string(replyJSON) + `}]}}` + "\n" +
 			`{"type":"system","subtype":"turn_duration","uuid":"end1","parentUuid":"a1"}` + "\n",
 	)
@@ -341,7 +341,7 @@ func TestProjectShareBytesPreservesBoldMarkdownLinksAndFullWidthPunctuation(t *t
 	if err != nil || !proj.Complete || len(proj.Messages) != 2 {
 		t.Fatalf("ProjectShareBytes: %+v %v", proj, err)
 	}
-	if proj.Messages[0].Message.Text != "推荐两家房源（带链接）！" {
+	if proj.Messages[0].Message.Text != "列出两份文档（带链接）！" {
 		t.Errorf("user text = %q, want full-width punctuation preserved", proj.Messages[0].Message.Text)
 	}
 	if proj.Messages[1].Message.Text != reply {
