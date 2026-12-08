@@ -142,6 +142,8 @@ final class CardActionsFixtureTests: XCTestCase {
             "task-decision": "ask_in_main", "task-decision-earlier-round-set-aside": "ask_in_main",
             "task-verification": "later, dismiss", "task-decision-expired-question": "write_other",
             "independent-review": "hand_back, write_other",
+            // a blocked round (#25490) comes only from a hub that sends its card (#25603)
+            "task-decision-blocked": "dismiss, write_other",
         ]
         for c in try Self.cases() {
             switch c.shape {
