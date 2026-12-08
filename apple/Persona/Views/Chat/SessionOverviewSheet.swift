@@ -437,7 +437,7 @@ struct SessionOverviewSheet: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: Theme.Space.xs)
-                ThemedIcon(endedExpanded ? Theme.Icon.collapse : Theme.Icon.expand)
+                DisclosureChevron(open: endedExpanded)
                     .font(Theme.Font.labelStrong)
                     .foregroundStyle(.tertiary)
             }

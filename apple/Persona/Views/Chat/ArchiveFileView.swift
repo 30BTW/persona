@@ -251,7 +251,7 @@ private struct ArchiveRow: View, Equatable {
         HStack(spacing: Theme.Space.s) {
             Group {
                 if node.isDir {
-                    ThemedIcon(open ? Theme.Icon.expand : Theme.Icon.disclosure)
+                    DisclosureChevron(open: open)
                         .font(Theme.Font.labelStrong)
                         .foregroundStyle(.tertiary)
                 }

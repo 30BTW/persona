@@ -209,10 +209,9 @@ struct QueueRowsView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        ThemedIcon(Theme.Icon.expand)
+                        DisclosureChevron(open: relayedExpanded)
                             .font(Theme.Font.captionStrong)
                             .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(relayedExpanded ? 180 : 0))
                     }
                     .padding(.horizontal, Theme.Space.m)
                     .padding(.vertical, Theme.Space.s)

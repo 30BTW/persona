@@ -65,9 +65,8 @@ struct EngineSwitchDividerView: View, Equatable {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
             if hasSummary {
-                ThemedIcon(Theme.Icon.disclosure)
+                DisclosureChevron(open: expanded)
                     .font(Theme.Font.labelStrong)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
             }
         }
         .font(Theme.Font.label)

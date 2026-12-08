@@ -244,10 +244,9 @@ struct SubagentCard: View {
                     .contentTransition(.opacity)
             }
             Spacer(minLength: Theme.Space.xs)
-            ThemedIcon(Theme.Icon.disclosure)
+            DisclosureChevron(open: open)
                 .font(Theme.Font.labelStrong)
                 .foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(open ? 90 : 0))
                 .padding(.top, Theme.Space.xxs)
         }
         .padding(.vertical, WorkCardSlice.timeline ? Theme.Space.s : Theme.Space.m)

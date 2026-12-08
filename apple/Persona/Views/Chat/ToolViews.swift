@@ -323,7 +323,7 @@ struct ToolGroupView: View {
                         Text("\(calls.count) steps").font(Theme.Font.labelMedium)
                         Text(summary(calls)).font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(1)
                         Spacer(minLength: 0)
-                        ThemedIcon(Theme.Icon.expand).font(Theme.Font.labelStrong)
+                        DisclosureChevron(open: false).font(Theme.Font.labelStrong)
                     }
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, Theme.Space.m)
@@ -606,10 +606,9 @@ struct ToolCallRow: View {
                 Spacer(minLength: 4)
                 taskBadge
                 ToolOutcomeMark(call: call)
-                ThemedIcon(Theme.Icon.disclosure)
+                DisclosureChevron(open: isOpen)
                     .font(Theme.Font.labelStrong)
                     .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
             }
             .padding(.vertical, onTimeline ? Theme.Space.s : grouped ? 10 : 7)
             .padding(.leading, grouped ? WorkCardSlice.iconLeading : pad)

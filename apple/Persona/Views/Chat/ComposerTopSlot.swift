@@ -110,10 +110,9 @@ struct ComposerQueuedTop: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
-                    ThemedIcon(Theme.Icon.expand)
+                    DisclosureChevron(open: expanded)
                         .font(Theme.Font.labelStrong)
                         .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
                 if !expanded, let preview, !preview.isEmpty {

@@ -20,8 +20,7 @@ struct SupervisionRecordLine: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: Theme.Space.s) {
-                ThemedIcon(Theme.Icon.disclosure)
-                    .rotationEffect(.degrees(open ? 90 : 0))
+                DisclosureChevron(open: open)
                     .accessibilityHidden(true)
                 Text(verbatim: title)
                     .lineLimit(1)

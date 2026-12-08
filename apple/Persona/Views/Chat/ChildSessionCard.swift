@@ -102,10 +102,9 @@ struct ChildSessionCard: View {
                 statusLabel(status)
             }
             Spacer(minLength: Theme.Space.xs)
-            ThemedIcon(Theme.Icon.disclosure)
+            DisclosureChevron(open: expanded)
                 .font(Theme.Font.label)
                 .foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(expanded ? 90 : 0))
         }
         .padding(.vertical, Theme.Space.m)
         .padding(.leading, WorkCardSlice.iconLeading)

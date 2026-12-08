@@ -1043,10 +1043,9 @@ struct BackgroundTasksStrip: View {
                         Text(first.title).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    ThemedIcon(Theme.Icon.collapse)
+                    DisclosureChevron(open: expanded)
                         .font(Theme.Font.labelHeavy)
                         .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 0 : 180))
                 }
                 .contentShape(.rect)
             }

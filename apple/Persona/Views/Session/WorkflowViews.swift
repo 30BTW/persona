@@ -157,10 +157,9 @@ struct WorkflowCard: View {
             HStack(spacing: Theme.Space.s) {
                 WorkflowHead(run: run)
                 if opens {
-                    ThemedIcon(Theme.Icon.disclosure)
+                    DisclosureChevron(open: expanded)
                         .font(Theme.Font.labelStrong)
                         .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
             }
             if showsBody {
@@ -223,10 +222,9 @@ struct WorkflowEndedRow: View {
                 .fixedSize()
             if opens {
                 // The same › as the running card's, the phases' and the chat card's: turned down while open.
-                ThemedIcon(Theme.Icon.disclosure)
+                DisclosureChevron(open: expanded)
                     .font(Theme.Font.label)
                     .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
             }
         }
     }
@@ -539,10 +537,9 @@ struct WorkflowPhaseView: View {
                     .animation(reduceMotion ? nil : Theme.Motion.state, value: block.count)
             }
             if opens {
-                ThemedIcon(Theme.Icon.disclosure)
+                DisclosureChevron(open: isOpen)
                     .font(Theme.Font.label)
                     .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
             }
         }
         .padding(.horizontal, Theme.Space.s)

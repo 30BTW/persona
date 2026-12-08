@@ -9309,9 +9309,8 @@ struct WorkLine: View, Equatable {
                             summary(now: end ?? .now)
                         }
                         if !isEmpty {
-                            ThemedIcon(Theme.Icon.disclosure)
+                            DisclosureChevron(open: open)
                                 .font(Theme.Font.labelStrong)
-                                .rotationEffect(.degrees(open ? 90 : 0))
                         }
                     }
                     .font(Theme.Font.caption.monospacedDigit())

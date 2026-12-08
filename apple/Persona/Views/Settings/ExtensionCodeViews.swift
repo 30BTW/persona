@@ -399,7 +399,7 @@ struct CodeDiffFileHeader: View {
     private var fold: some View {
         Button(action: toggle) {
             HStack(spacing: Theme.Space.s) {
-                ThemedIcon(folded ? Theme.Icon.disclosure : Theme.Icon.expand)
+                DisclosureChevron(open: !folded)
                     .foregroundStyle(.secondary)
                     .scaledFrame(width: Theme.Size.iconS, height: Theme.Size.iconS)
                 if let l = CodeFileStatus.letter(status) {
