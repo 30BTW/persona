@@ -18,8 +18,8 @@
 }
 
 .share-studio-modal {
-  --studio-primary: #18181b;
-  --studio-primary-ink: #ffffff;
+  --studio-primary: color-mix(in srgb, var(--ink) 89%, var(--ink-2));
+  --studio-primary-ink: var(--surface);
   --studio-ease: cubic-bezier(0.22, 1, 0.36, 1);
   width: 100%;
   max-width: 1090px;
@@ -36,8 +36,8 @@
   animation: shareStudioIn 170ms var(--studio-ease) both;
 }
 .dark .share-studio-modal {
-  --studio-primary: #f4f4f5;
-  --studio-primary-ink: #111113;
+  --studio-primary: var(--ink);
+  --studio-primary-ink: var(--page);
   box-shadow: 0 28px 72px -16px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
 
@@ -139,8 +139,9 @@
   background: var(--ink-3);
   flex-shrink: 0;
 }
-.share-stage-dot.warn { background: #d97706; }
-.share-stage-dot.ok { background: #16a34a; }
+/* the same in either theme, as the markup tokens they mix */
+.share-stage-dot.warn { background: color-mix(in oklab, color-mix(in srgb, var(--mark-red) 42%, var(--mark-yellow)) 88%, var(--mark-black)); }
+.share-stage-dot.ok { background: color-mix(in oklab, var(--mark-black) 14%, var(--mark-green)); }
 
 .share-tool-seg {
   display: inline-flex;
@@ -189,35 +190,44 @@
 }
 
 /* ── Export sheet & 4 dual-theme surfaces ── */
+/* The card's palette, per card theme (data-card-theme). Its neutrals are the theme's tokens: a forced theme pins the
+   sheet's scheme (data-terminal-scheme), so they hold whatever the page's. The surfaces and the highlight colors are
+   fixed colors in the exported picture: mixes of the markup tokens (--mark-*), the same in every theme. Each value keeps
+   the color the studio shipped with (#26411) within a delta E of 2 (OKLab x 100; #26526). */
 .share-export-sheet {
-  --c-canvas: linear-gradient(145deg, #d7dde8 0%, #e5e8f0 100%);
-  --c-card: #ffffff;
+  --c-mist-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 44%, var(--mark-blue)) 37%, var(--mark-white));
+  --c-mist-2: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 43%, var(--mark-blue)) 25%, var(--mark-white));
+  --c-paper-1: color-mix(in oklab, color-mix(in srgb, var(--mark-red) 54%, var(--mark-green)) 26%, var(--mark-white));
+  --c-paper-2: color-mix(in oklab, color-mix(in oklab, var(--mark-red) 50%, var(--mark-green)) 21%, var(--mark-white));
+  --c-paper-card: var(--mark-white);
+  --c-aurora-1: color-mix(in srgb, color-mix(in srgb, var(--mark-red) 14%, var(--mark-blue)) 26%, var(--mark-white));
+  --c-aurora-2: color-mix(in oklab, color-mix(in oklab, var(--mark-red) 35%, var(--mark-blue)) 33%, var(--mark-white));
+  --c-aurora-3: color-mix(in oklab, color-mix(in oklab, var(--mark-green) 67%, var(--mark-blue)) 32%, var(--mark-white));
+  --c-canvas: linear-gradient(145deg, var(--c-mist-1) 0%, var(--c-mist-2) 100%);
+  --c-card: var(--surface);
   --c-card-border: rgba(15, 23, 42, 0.08);
-  --c-ink-1: #141417;
-  --c-ink-2: #52525b;
-  --c-ink-3: #858591;
+  --c-ink-1: var(--ink);
+  --c-ink-2: var(--ink-2);
+  --c-ink-3: color-mix(in srgb, var(--ink-3) 74%, var(--surface));
   --c-line: rgba(24, 24, 27, 0.09);
-  --c-bubble: #efeff4;
-  --c-code-bg: #f6f7f9;
-  --c-code-head: #eceef2;
   --c-inline-code: rgba(24, 24, 27, 0.065);
   --c-redact-bg: rgba(24, 24, 27, 0.075);
-  --c-redact-ink: #3f3f46;
-  --c-mask-solid: #1c1c21;
-  --c-mosaic-a: #27272a;
-  --c-mosaic-b: #52525b;
-  --c-mosaic-c: #3f3f46;
+  --c-redact-ink: color-mix(in srgb, var(--ink) 27%, var(--ink-2));
+  --c-mask-solid: color-mix(in srgb, var(--ink) 82%, var(--ink-2));
+  --c-mosaic-a: color-mix(in srgb, var(--ink) 65%, var(--ink-2));
+  --c-mosaic-b: var(--ink-2);
+  --c-mosaic-c: color-mix(in srgb, var(--ink) 27%, var(--ink-2));
 
   --hl-amber-bg: rgba(250, 204, 21, 0.34);
-  --hl-amber-line: #eab308;
+  --hl-amber-line: color-mix(in oklab, color-mix(in oklch, var(--mark-yellow) 77%, var(--mark-green)) 78%, var(--mark-red));
   --hl-mint-bg: rgba(52, 211, 153, 0.28);
-  --hl-mint-line: #10b981;
+  --hl-mint-line: color-mix(in srgb, var(--mark-blue) 21%, var(--mark-green));
   --hl-sky-bg: rgba(56, 189, 248, 0.27);
-  --hl-sky-line: #0ea5e9;
+  --hl-sky-line: color-mix(in oklab, color-mix(in oklab, var(--mark-green) 24%, var(--mark-blue)) 87%, var(--mark-white));
   --hl-rose-bg: rgba(251, 113, 133, 0.25);
-  --hl-rose-line: #f43f5e;
+  --hl-rose-line: color-mix(in oklab, color-mix(in oklch, var(--mark-red) 90%, var(--mark-blue)) 96%, var(--mark-green));
   --hl-violet-bg: rgba(167, 139, 250, 0.26);
-  --hl-violet-line: #8b5cf6;
+  --hl-violet-line: color-mix(in oklab, color-mix(in oklch, var(--mark-red) 27%, var(--mark-blue)) 98%, var(--mark-black));
 
   width: 390px;
   max-width: 100%;
@@ -240,60 +250,58 @@
   box-shadow: 0 18px 44px -16px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.10);
 }
 .share-export-sheet[data-surface="mist"] {
-  background: linear-gradient(145deg, #d7dde8 0%, #e5e8f0 100%);
+  background: linear-gradient(145deg, var(--c-mist-1) 0%, var(--c-mist-2) 100%);
 }
 .share-export-sheet[data-surface="paper"] {
-  background: linear-gradient(145deg, #e7dccb 0%, #f1e8da 100%);
-  --c-card: #fffdf9;
+  background: linear-gradient(145deg, var(--c-paper-1) 0%, var(--c-paper-2) 100%);
+  --c-card: var(--c-paper-card);
 }
 .share-export-sheet[data-surface="aurora"] {
-  background: linear-gradient(135deg, #c6daf7 0%, #dcd0f3 50%, #c3e6de 100%);
+  background: linear-gradient(135deg, var(--c-aurora-1) 0%, var(--c-aurora-2) 50%, var(--c-aurora-3) 100%);
 }
 
 .share-export-sheet[data-card-theme="dark"] {
-  --c-canvas: linear-gradient(145deg, #323746 0%, #1d202a 100%);
-  --c-card: #151518;
+  --c-mist-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 38%, var(--mark-blue)) 35%, var(--mark-black));
+  --c-mist-2: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 38%, var(--mark-blue)) 21%, var(--mark-black));
+  --c-paper-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 74%, var(--mark-blue)) 27%, var(--mark-black));
+  --c-paper-2: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 73%, var(--mark-blue)) 16%, var(--mark-black));
+  --c-paper-card: color-mix(in srgb, var(--mark-black) 91%, var(--mark-white));
+  --c-aurora-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 14%, var(--mark-blue)) 38%, var(--mark-black));
+  --c-aurora-2: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 28%, var(--mark-blue)) 37%, var(--mark-black));
+  --c-aurora-3: color-mix(in srgb, color-mix(in srgb, var(--mark-green) 60%, var(--mark-blue)) 40%, var(--mark-black));
+  --c-card: var(--surface);
   --c-card-border: rgba(255, 255, 255, 0.11);
-  --c-ink-1: #f4f4f5;
-  --c-ink-2: #a1a1aa;
-  --c-ink-3: #71717a;
+  --c-ink-1: var(--ink);
+  --c-ink-2: var(--ink-2);
+  --c-ink-3: color-mix(in srgb, var(--ink-3) 73%, var(--surface));
   --c-line: rgba(255, 255, 255, 0.09);
-  --c-bubble: #232329;
-  --c-code-bg: #101013;
-  --c-code-head: #1c1c21;
   --c-inline-code: rgba(255, 255, 255, 0.095);
   --c-redact-bg: rgba(255, 255, 255, 0.10);
-  --c-redact-ink: #d4d4d8;
-  --c-mask-solid: #e4e4e7;
-  --c-mosaic-a: #d4d4d8;
-  --c-mosaic-b: #71717a;
-  --c-mosaic-c: #a1a1aa;
+  --c-redact-ink: color-mix(in srgb, var(--ink) 60%, var(--ink-2));
+  --c-mask-solid: color-mix(in srgb, var(--ink) 79%, var(--ink-2));
+  --c-mosaic-a: color-mix(in srgb, var(--ink) 60%, var(--ink-2));
+  --c-mosaic-b: color-mix(in srgb, var(--ink-3) 73%, var(--surface));
+  --c-mosaic-c: var(--ink-2);
 
   --hl-amber-bg: rgba(250, 204, 21, 0.24);
-  --hl-amber-line: #facc15;
+  --hl-amber-line: var(--mark-yellow);
   --hl-mint-bg: rgba(52, 211, 153, 0.22);
-  --hl-mint-line: #34d399;
+  --hl-mint-line: color-mix(in oklab, color-mix(in oklch, var(--mark-green) 86%, var(--mark-blue)) 79%, var(--mark-white));
   --hl-sky-bg: rgba(56, 189, 248, 0.23);
-  --hl-sky-line: #38bdf8;
+  --hl-sky-line: color-mix(in oklab, color-mix(in oklch, var(--mark-green) 22%, var(--mark-blue)) 67%, var(--mark-white));
   --hl-rose-bg: rgba(251, 113, 133, 0.24);
-  --hl-rose-line: #fb7185;
+  --hl-rose-line: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 93%, var(--mark-blue)) 71%, var(--mark-white));
   --hl-violet-bg: rgba(167, 139, 250, 0.25);
-  --hl-violet-line: #a78bfa;
+  --hl-violet-line: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 24%, var(--mark-blue)) 73%, var(--mark-white));
 
   box-shadow: 0 24px 56px -14px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 .share-export-sheet[data-card-theme="dark"][data-surface="plain"] {
   background: var(--c-card);
 }
-.share-export-sheet[data-card-theme="dark"][data-surface="mist"] {
-  background: linear-gradient(145deg, #323746 0%, #1d202a 100%);
-}
+/* The surfaces' stops come from the dark palette above; only the paper card's color must win over its --c-card. */
 .share-export-sheet[data-card-theme="dark"][data-surface="paper"] {
-  background: linear-gradient(145deg, #3d3125 0%, #231d16 100%);
-  --c-card: #191613;
-}
-.share-export-sheet[data-card-theme="dark"][data-surface="aurora"] {
-  background: linear-gradient(135deg, #1d355b 0%, #37255a 50%, #18423c 100%);
+  --c-card: var(--c-paper-card);
 }
 .share-export-sheet[data-export-capturing="1"] {
   box-shadow: none;
@@ -411,12 +419,12 @@
 }
 .share-wm-layer.ribbon.strong .share-wm-ribbon-band {
   background: rgba(24, 24, 27, 0.82);
-  color: #ffffff;
+  color: var(--surface);
   border-color: transparent;
 }
 .share-export-sheet[data-card-theme="dark"] .share-wm-layer.ribbon.strong .share-wm-ribbon-band {
   background: rgba(244, 244, 245, 0.86);
-  color: #111113;
+  color: var(--page);
 }
 
 /* ── Live drag brush preview overlay ── */
@@ -972,26 +980,42 @@
   border: 1px solid rgba(15, 23, 42, 0.16);
   transition: background 160ms var(--studio-ease);
 }
+/* A swatch previews its surface in the card's theme (data-preview-theme), whatever the page's, so its stops are fixed
+   colors mixed from the markup tokens (--mark-*), which are the same in every theme. */
+.share-surface-grid {
+  --sw-plain: var(--mark-white);
+  --sw-check: color-mix(in srgb, var(--mark-black) 10%, var(--mark-white));
+  --sw-mist-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 42%, var(--mark-blue)) 43%, var(--mark-white));
+  --sw-mist-2: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 43%, var(--mark-blue)) 25%, var(--mark-white));
+  --sw-paper-1: color-mix(in srgb, color-mix(in srgb, var(--mark-red) 53%, var(--mark-green)) 34%, var(--mark-white));
+  --sw-paper-2: color-mix(in oklab, color-mix(in oklab, var(--mark-red) 49%, var(--mark-green)) 23%, var(--mark-white));
+  --sw-aurora-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 19%, var(--mark-blue)) 40%, var(--mark-white));
+  --sw-aurora-2: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 30%, var(--mark-blue)) 37%, var(--mark-white));
+  --sw-aurora-3: color-mix(in oklab, color-mix(in oklab, var(--mark-green) 67%, var(--mark-blue)) 40%, var(--mark-white));
+}
+.share-surface-grid[data-preview-theme="dark"] {
+  --sw-plain: color-mix(in oklab, var(--mark-black) 80%, var(--mark-white));
+  --sw-check: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 48%, var(--mark-blue)) 24%, var(--mark-black));
+  --sw-mist-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 40%, var(--mark-blue)) 37%, var(--mark-black));
+  --sw-mist-2: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 38%, var(--mark-blue)) 21%, var(--mark-black));
+  --sw-paper-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 75%, var(--mark-blue)) 30%, var(--mark-black));
+  --sw-paper-2: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 73%, var(--mark-blue)) 16%, var(--mark-black));
+  --sw-aurora-1: color-mix(in srgb, color-mix(in oklab, var(--mark-yellow) 14%, var(--mark-blue)) 44%, var(--mark-black));
+  --sw-aurora-2: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 29%, var(--mark-blue)) 43%, var(--mark-black));
+  --sw-aurora-3: color-mix(in srgb, color-mix(in srgb, var(--mark-green) 60%, var(--mark-blue)) 46%, var(--mark-black));
+}
 .share-swatch.plain {
-  background: #ffffff;
-  background-image: linear-gradient(45deg, #e5e7eb 25%, transparent 25%, transparent 75%, #e5e7eb 75%);
+  background: var(--sw-plain);
+  background-image: linear-gradient(45deg, var(--sw-check) 25%, transparent 25%, transparent 75%, var(--sw-check) 75%);
   background-size: 8px 8px;
 }
-.share-swatch.mist { background: linear-gradient(145deg, #cfd7e5, #e4e8f0); }
-.share-swatch.paper { background: linear-gradient(145deg, #e2d3bd, #f0e6d5); }
-.share-swatch.aurora { background: linear-gradient(135deg, #b8d3f6, #d4c4f1, #b4e1d7); }
+.share-swatch.mist { background: linear-gradient(145deg, var(--sw-mist-1), var(--sw-mist-2)); }
+.share-swatch.paper { background: linear-gradient(145deg, var(--sw-paper-1), var(--sw-paper-2)); }
+.share-swatch.aurora { background: linear-gradient(135deg, var(--sw-aurora-1), var(--sw-aurora-2), var(--sw-aurora-3)); }
 
 .share-surface-grid[data-preview-theme="dark"] .share-swatch {
   border-color: rgba(255, 255, 255, 0.18);
 }
-.share-surface-grid[data-preview-theme="dark"] .share-swatch.plain {
-  background: #151518;
-  background-image: linear-gradient(45deg, #27272d 25%, transparent 25%, transparent 75%, #27272d 75%);
-  background-size: 8px 8px;
-}
-.share-surface-grid[data-preview-theme="dark"] .share-swatch.mist { background: linear-gradient(145deg, #353b4c, #1d202a); }
-.share-surface-grid[data-preview-theme="dark"] .share-swatch.paper { background: linear-gradient(145deg, #433629, #231d16); }
-.share-surface-grid[data-preview-theme="dark"] .share-swatch.aurora { background: linear-gradient(135deg, #213d69, #3f2b68, #1c4c45); }
 
 .share-ctrl-row {
   display: grid;
@@ -1078,11 +1102,12 @@
 .share-hl-dot[aria-checked="true"] {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink);
 }
-.share-hl-dot[data-c="amber"] { background: #facc15; }
-.share-hl-dot[data-c="mint"] { background: #34d399; }
-.share-hl-dot[data-c="sky"] { background: #38bdf8; }
-.share-hl-dot[data-c="rose"] { background: #fb7185; }
-.share-hl-dot[data-c="violet"] { background: #a78bfa; }
+/* the dark card's line colors (--hl-*-line), in either page theme */
+.share-hl-dot[data-c="amber"] { background: var(--mark-yellow); }
+.share-hl-dot[data-c="mint"] { background: color-mix(in oklab, color-mix(in oklch, var(--mark-green) 86%, var(--mark-blue)) 79%, var(--mark-white)); }
+.share-hl-dot[data-c="sky"] { background: color-mix(in oklab, color-mix(in oklch, var(--mark-green) 22%, var(--mark-blue)) 67%, var(--mark-white)); }
+.share-hl-dot[data-c="rose"] { background: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 93%, var(--mark-blue)) 71%, var(--mark-white)); }
+.share-hl-dot[data-c="violet"] { background: color-mix(in srgb, color-mix(in oklch, var(--mark-red) 24%, var(--mark-blue)) 73%, var(--mark-white)); }
 
 .share-pop-sep {
   width: 1px;

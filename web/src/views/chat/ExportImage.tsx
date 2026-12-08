@@ -710,10 +710,11 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
 
       await Promise.all(pageNodes.map(settle));
       const fontEmbedCSS = pageNodes[0] ? await getFontEmbedCSS(pageNodes[0]) : "";
-      const fallbackBg = isDark ? "#151518" : "#ffffff";
+      // The card's color (--c-card is the theme's --surface) under the captured page's own scheme.
+      const fallbackBg = pageNodes[0] ? getComputedStyle(pageNodes[0]).getPropertyValue("--surface").trim() : "";
       const out: Blob[] = [];
       for (const node of pageNodes) {
-        const blob = await toBlob(node, { pixelRatio: scale, backgroundColor: fallbackBg, fontEmbedCSS, filter: keep });
+        const blob = await toBlob(node, { pixelRatio: scale, backgroundColor: fallbackBg || undefined, fontEmbedCSS, filter: keep });
         if (!blob) throw new Error(t("chat-exportimage.failed"));
         out.push(blob);
       }
@@ -721,7 +722,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     } finally {
       captureHost.remove();
     }
-  }, [schemeAttr, prefs.themeMode, prefs.paging, metrics.canvasWidth, isDark, scale]);
+  }, [schemeAttr, prefs.themeMode, prefs.paging, metrics.canvasWidth, scale]);
 
   const handleCopyImage = async () => {
     if (exporting || !messages || failed) return;
