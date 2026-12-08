@@ -91,7 +91,6 @@
   "blocked_other_fix": "请在该电脑上修复其 Key、网关或命令行工具，或改用其他启动器。",
   "blocked_other_clears": "使用它检查或启动成功一次后，此提示将自动清除。",
   "add_provider": "添加模型供应商",
-  "manage_launchers": "管理启动器",
   "try_anyway": "仍然使用",
   "close_help": "关闭",
   "recent_setups": "最近",

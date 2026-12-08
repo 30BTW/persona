@@ -25,13 +25,11 @@ vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),
   api: (path: string, init?: unknown) => api(path, init),
 }));
-const launched: Record<string, unknown>[] = [];
+// what New Agent was asked to open with: a new agent for a to-do starts there (#26246)
+const opened: Record<string, unknown>[] = [];
 vi.mock("../lib/new-agent", async (orig) => ({
   ...(await orig<typeof import("../lib/new-agent")>()),
-  launchAgent: (input: Record<string, unknown>) => {
-    launched.push(input);
-    return "local-1";
-  },
+  openNewAgent: (preset: Record<string, unknown>) => void opened.push(preset),
 }));
 
 const { getState } = await import("../lib/store");
@@ -66,7 +64,7 @@ beforeEach(async () => {
     if (path === "/todos/t1") return { todo };
     return {};
   });
-  launched.length = 0;
+  opened.length = 0;
   seed({ todos: [todo], todosLoaded: true, sessions: {}, interactions: [], answered: {}, machines: [{ id: "m1", name: "Example box", online: true }] });
   host = document.createElement("div");
   document.body.append(host);
@@ -217,7 +215,8 @@ describe("⌘↩ / Ctrl+↩ in the To-dos page's dialogs", () => {
     const prompt = dialog()!.querySelector("textarea")!;
     await write(prompt, "Book the earliest train");
     await press(prompt, { metaKey: true });
-    expect(launched).toHaveLength(1);
-    expect(launched[0]).toMatchObject({ machineId: "m1", todoId: "t1" });
+    // New Agent opens with the to-do and the words (#26246)
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ prompt: "Book the earliest train", continuation: { todo: { id: "t1" } } });
   });
 });

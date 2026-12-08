@@ -10,6 +10,7 @@ import { setRosterDefault } from "../lib/manager-choice";
 import { getState, refreshTodos } from "../lib/store";
 import type { Session } from "../lib/types";
 import type { Todo } from "../lib/todos";
+import type { NewAgentPreset } from "../lib/new-agent";
 
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -17,7 +18,8 @@ vi.hoisted(() => {
 const toast = vi.hoisted(() => vi.fn());
 const launch = vi.hoisted(() => vi.fn());
 vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/atoms")>()), toast }));
-vi.mock("../lib/new-agent", async (orig) => ({ ...(await orig<typeof import("../lib/new-agent")>()), launchAgent: (input: unknown) => { launch(input); return "local-image-todo"; } }));
+// a new agent for a to-do starts in New Agent itself (#26246): what it was asked to open with
+vi.mock("../lib/new-agent", async (orig) => ({ ...(await orig<typeof import("../lib/new-agent")>()), openNewAgent: (preset: unknown) => void launch(preset) }));
 const { TodosView } = await import("./Todos");
 const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
 await HandoverDialog.preload();
@@ -120,14 +122,16 @@ describe("persisted to-do images", () => {
 describe("handoff keeps the stored-image contract", () => {
   it("hands a new Agent the to-do id, not a filename, local path, or fake image placeholder", async () => {
     await click(button(t("todos.hand_over")));
-    await click(button(t("todos.launch_and_hand"), dialog()));
+    await click(button(t("todos.choose_computer"), dialog()));
     expect(launch).toHaveBeenCalledOnce();
-    const input = launch.mock.calls[0][0] as { todoId?: string; text: string; attachments: unknown[] };
-    expect(input.todoId).toBe("t1");
-    expect(input.attachments).toEqual([]);
-    expect(input.text).not.toContain(imageURL);
-    expect(input.text).not.toContain("/Users/");
-    expect(input.text).not.toContain("[image]");
+    const preset = launch.mock.calls[0][0] as NewAgentPreset;
+    // the hub adds the stored pictures for the to-do the start names
+    expect(preset.continuation?.todo?.id).toBe("t1");
+    expect(preset.images).toBeUndefined();
+    const text = JSON.stringify([preset.forwards, preset.prompt]);
+    expect(text).not.toContain(imageURL);
+    expect(text).not.toContain("/Users/");
+    expect(text).not.toContain("[image]");
   });
 
   it("hands an existing Agent the same id and surfaces an unsupported-image refusal", async () => {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #1856: a done to-do offers no "Hand to agent" (the hub refuses every hand-off for it), and its empty agent list says to
-// reopen it first; an open one keeps the button. Handing over to a new agent opens its start page, which says how the start
-// went: no success toast before the hub has answered. The hub is faked; the data made up.
+// reopen it first; an open one keeps the button. Handing over to a new agent opens New Agent with the to-do (#26246), whose
+// start page says how the start went: no success toast before the hub has answered. The hub is faked; the data made up.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,12 +30,15 @@ vi.mock("../lib/router", async (orig) => ({ ...(await orig<typeof import("../lib
 const toast = vi.fn();
 vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/atoms")>()), toast: (...a: unknown[]) => toast(...a) }));
 const launched: Record<string, unknown>[] = [];
+// what New Agent was asked to open with: a new agent for a to-do starts there (#26246)
+const opened: Record<string, unknown>[] = [];
 vi.mock("../lib/new-agent", async (orig) => ({
   ...(await orig<typeof import("../lib/new-agent")>()),
   launchAgent: (input: Record<string, unknown>) => {
     launched.push(input);
     return "local-1";
   },
+  openNewAgent: (preset: Record<string, unknown>) => void opened.push(preset),
 }));
 
 const { getState } = await import("../lib/store");
@@ -73,6 +76,7 @@ beforeEach(() => {
   toast.mockReset();
   navigate.mockReset();
   launched.length = 0;
+  opened.length = 0;
   seed({ todos: [open, done], todosLoaded: true, machines: [{ id: "m1", name: "示例电脑", online: true }], sessions: {} });
   host = document.createElement("div");
   document.body.append(host);
@@ -106,14 +110,14 @@ describe("交给 Agent 与待办是否完成", () => {
     expect(document.body.textContent).toContain("点击下方按钮开始");
   });
 
-  it("交给新 Agent：打开它的启动页，不在 hub 回话前报成功", async () => {
+  it("交给新 Agent：打开新建 Agent，带上这个待办，不先报成功", async () => {
     await show("t1");
     await click(button("交给 Agent"));
-    await click(button("启动并交给 Agent"));
-    expect(launched).toHaveLength(1);
-    expect(launched[0]).toMatchObject({ machineId: "m1", todoId: "t1" });
+    await click(button("选择电脑和启动器"));
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ continuation: { todo: { id: "t1" } } });
+    expect(launched).toEqual([]);
     expect(toast.mock.calls.filter((c) => c[1] === "ok")).toEqual([]);
-    expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 
   it("日历里的接手链接保留视图、模式和日期", async () => {

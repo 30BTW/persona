@@ -31,10 +31,11 @@ vi.mock("../ui/atoms", async (orig) => ({
   ...(await orig<typeof import("../ui/atoms")>()),
   toast: (...a: unknown[]) => toastMock(...a),
 }));
-const launchedMock = vi.hoisted(() => vi.fn((..._a: unknown[]) => "local-1"));
+// a new agent for a to-do starts in New Agent itself (#26246): what it was asked to open with
+const openedMock = vi.hoisted(() => vi.fn((..._a: unknown[]) => undefined));
 vi.mock("../lib/new-agent", async (orig) => ({
   ...(await orig<typeof import("../lib/new-agent")>()),
-  launchAgent: (...a: unknown[]) => launchedMock(...a),
+  openNewAgent: (...a: unknown[]) => openedMock(...a),
 }));
 const openFromPageMock = vi.hoisted(() => vi.fn((..._a: unknown[]) => undefined));
 vi.mock("../lib/handoff", async (orig) => ({
@@ -94,7 +95,7 @@ const before = { ...getState() };
 beforeEach(() => {
   api.mockReset();
   toastMock.mockReset();
-  launchedMock.mockReset();
+  openedMock.mockReset();
   openFromPageMock.mockReset();
   queueToSessionMock.mockReset();
   queueToSessionMock.mockImplementation(() => ({ id: "out-1", sent: Promise.resolve(true) }));
@@ -355,18 +356,18 @@ describe("交给 Agent 对话框开着时", () => {
     expect(openFromPageMock).not.toHaveBeenCalled();
   });
 
-  it("guards rapid double-click and Cmd+Enter+click on submitNew so launchAgent runs only once", async () => {
+  it("guards rapid double-click and Cmd+Enter+click on New agent so New Agent opens only once", async () => {
     await act(async () => root.render(<TodosView selectedId="t1" />));
     await flush();
     await click(button("交给 Agent"));
-    const launchBtn = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("启动并交给"))!;
+    const launchBtn = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("选择电脑和启动器"))!;
     await act(async () => {
       box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
       launchBtn.click();
       launchBtn.click();
     });
     await flush();
-    expect(launchedMock).toHaveBeenCalledTimes(1);
+    expect(openedMock).toHaveBeenCalledTimes(1);
   });
 
   it("hands a task to Main chat by default when assistant is configured, including active decisions and note", async () => {

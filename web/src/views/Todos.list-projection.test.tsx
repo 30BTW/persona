@@ -12,7 +12,8 @@ vi.hoisted(() => {
 });
 const launch = vi.hoisted(() => vi.fn());
 vi.mock("../lib/new-agent", async (original) => ({
-  ...(await original<typeof import("../lib/new-agent")>()), launchAgent: launch,
+  // a new agent for a to-do starts in New Agent itself (#26246): what it was asked to open with
+  ...(await original<typeof import("../lib/new-agent")>()), openNewAgent: launch,
 }));
 
 import { t } from "../i18n";
@@ -358,8 +359,8 @@ it("refreshes the open detail if the revision probe skips the list read", async 
 it("waits for the full row before handing over and sends notes beyond the preview", async () => {
   const pending = deferred();
   holdDetail = pending.promise;
-  await show(<HandoverDialog open todo={row} machines={[machine]} initialMachine={machine.id} onClose={() => {}} />);
-  const send = button(t("todos.launch_and_hand"));
+  await show(<HandoverDialog open todo={row} machines={[machine]} onClose={() => {}} />);
+  const send = button(t("todos.choose_computer"));
   expect(send.disabled).toBe(true);
   expect(getCalls(detailURL)).toHaveLength(1);
   const prompt = document.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -369,18 +370,18 @@ it("waits for the full row before handing over and sends notes beyond the previe
   expect(send.disabled).toBe(false);
   await act(async () => send.click());
   expect(launch).toHaveBeenCalledOnce();
-  expect(launch.mock.calls[0][0].text).toContain(fullNotes);
+  expect(launch.mock.calls[0][0].forwards[0].text).toContain(fullNotes);
 });
 
 it("hands a full list row with empty notes to an agent while the detail refresh is pending", async () => {
   holdDetail = deferred().promise;
-  await show(<HandoverDialog open todo={{ ...full, notes: "", notes_preview: undefined }} machines={[machine]} initialMachine={machine.id} onClose={() => {}} />);
-  const send = button(t("todos.launch_and_hand"));
+  await show(<HandoverDialog open todo={{ ...full, notes: "", notes_preview: undefined }} machines={[machine]} onClose={() => {}} />);
+  const send = button(t("todos.choose_computer"));
   expect(getCalls(detailURL)).toHaveLength(1);
   expect(send.disabled).toBe(false);
   await act(async () => send.click());
   expect(launch).toHaveBeenCalledOnce();
-  expect(launch.mock.calls[0][0].text).toContain('url=""></persona-context>');
+  expect(launch.mock.calls[0][0].forwards[0]).toMatchObject({ kind: "context", url: "", text: "" });
 });
 
 it("requests the bounded notes projection only on demand and shares it across keystrokes", async () => {

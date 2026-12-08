@@ -36,13 +36,11 @@ vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),
   api: (path: string, init?: unknown) => api(path, init),
 }));
-const launched: Record<string, unknown>[] = [];
+// what New Agent was asked to open with: a new agent for a to-do starts there (#26246)
+const opened: Record<string, unknown>[] = [];
 vi.mock("../lib/new-agent", async (orig) => ({
   ...(await orig<typeof import("../lib/new-agent")>()),
-  launchAgent: (input: Record<string, unknown>) => {
-    launched.push(input);
-    return "local-1";
-  },
+  openNewAgent: (preset: Record<string, unknown>) => void opened.push(preset),
 }));
 
 const { getState } = await import("../lib/store");
@@ -70,7 +68,7 @@ const before = { ...getState() };
 beforeEach(async () => {
   api.mockReset();
   api.mockImplementation(async (path) => defaultReply(path));
-  launched.length = 0;
+  opened.length = 0;
   seed({
     todos: [failed("waits", "Rotate the keys"), failed("gone", "Deploy the panel", "p"), finished, failed("again", "Renew the certificate", "p2"), failed("old", "Clean the build cache", undefined, 3 * 86_400_000)],
     todosLoaded: true, sessions: {}, interactions: [], answered: {}, machines: [{ id: "m1", name: "Example box", online: true }],
@@ -233,11 +231,12 @@ describe("the page of a to-do whose agent never started (audit item 13)", () => 
     await act(async () => button(t("todos.hand_over"))!.click());
     await flush();
     expect(calls("PATCH", "/todos/waits")).toEqual([]);
-    await act(async () => button(t("todos.launch_and_hand"))!.click());
+    // going on to New Agent to start one for it (#26246)
+    await act(async () => button(t("todos.choose_computer"))!.click());
     await flush();
     expect(calls("PATCH", "/todos/waits")).toEqual([{ done: false }]);
-    expect(launched).toHaveLength(1);
-    expect(launched[0]).toMatchObject({ machineId: "m1", todoId: "waits" });
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ continuation: { todo: { id: "waits" } } });
   });
 
   it("reads done once it left Needs you (48 hours on): Reopen, as its row", async () => {

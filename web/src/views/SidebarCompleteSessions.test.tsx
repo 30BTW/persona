@@ -356,7 +356,7 @@ describe("the complete catalog on the main first screen", () => {
     ["to-do handover", async () => {
       const { HandoverDialog } = await import("../features/todos/dialogs/HandoverDialog");
       const at = "2026-01-01T00:00:00Z";
-      return <HandoverDialog open todo={{ id: "demo", title: "Example", created_at: at, updated_at: at }} machines={[]} initialMachine="" onClose={noop} />;
+      return <HandoverDialog open todo={{ id: "demo", title: "Example", created_at: at, updated_at: at }} machines={[]} onClose={noop} />;
     }],
     ["recording handoff", async () => {
       const { useRecordingHandoff } = await import("../modules/recording/RecordingHandoff");

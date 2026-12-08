@@ -2,6 +2,7 @@
 // first-screen to-do module avoids sending their XML, source-label and link-resolution code before a view needs it.
 import { t } from "../i18n";
 import { contextBody } from "./context-body";
+import type { ContextRef } from "./links";
 import { findTodoForSpace, isCancelled, type SessionLookup, type Todo, type TodoAgent, type TodoSpace } from "./todos";
 import { reviewState } from "./supervision";
 import type { Session } from "./types";
@@ -60,12 +61,20 @@ export function supersededSummary(
 /** What a to-do is called where it was handed over (#24893): a task on the Tasks page, a to-do on the To-dos page. */
 export type TodoContextKind = "todo" | "task";
 
+const todoContextTitle = (title: string, kind: TodoContextKind) =>
+  kind === "task" ? t("lib-todos.context_title_task", { title }) : t("lib-todos.context_title", { title });
+
 export function formatTodoContext(title: string, notes?: string, kind: TodoContextKind = "todo"): string {
   const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   // a closing tag in the notes would end the block early (either name, #3182)
   const body = contextBody(notes ?? "").trim();
-  const label = kind === "task" ? t("lib-todos.context_title_task", { title }) : t("lib-todos.context_title", { title });
-  return `<persona-context kind="context" title="${escape(label)}" url="">${body}</persona-context>`;
+  return `<persona-context kind="context" title="${escape(todoContextTitle(title, kind))}" url="">${body}</persona-context>`;
+}
+
+/** The same block as the card over New Agent's first message (#26246), as the Inbox's "New agent…" hands its item over
+ *  (`handOffContext`): New Agent writes it out (`contextXML`, which escapes the notes as above). */
+export function todoContextRef(todo: Pick<Todo, "id" | "title" | "notes">, kind: TodoContextKind = "todo"): ContextRef {
+  return { id: `todo:${todo.id}`, kind: "context", title: todoContextTitle(todo.title, kind), url: "", text: (todo.notes ?? "").trim() };
 }
 
 /**
