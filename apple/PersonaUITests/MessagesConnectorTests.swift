@@ -22,11 +22,22 @@ final class MessagesConnectorTests: XCTestCase {
 
     @MainActor func testConversationsAndAThread() throws {
         guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else { throw XCTSkip("needs scripts/mock/mock_hub.py") }
-        // From Settings: the hub's connectors list Messages under Connectors.
+        // From Settings, as a person goes: Integrations (on the iPhone's Settings home in place of Connectors since
+        // #23534) › Connectors (the connectors' one entry since #2540; against this mock, which has no integrations
+        // projection, Integrations lists the domains) › Messages.
         let app = launch(hub, [])
+        let integrations = app.buttons["settings-integrations"]
+        for _ in 0..<8 where !integrations.isHittable { app.swipeUp() }
+        XCTAssertTrue(integrations.isHittable, "no 集成 row in 设置:\n\(app.debugDescription)")
+        integrations.tap()
+        let connectors = app.buttons["integrations-legacy-open-connectors"]
+        XCTAssertTrue(connectors.waitForExistence(timeout: 10), "no 连接器 in 集成:\n\(app.debugDescription)")
+        for _ in 0..<8 where !connectors.isHittable { app.swipeUp() }
+        connectors.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "信息")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no 信息 row in 连接器:\n\(app.debugDescription)")
         for _ in 0..<8 where !row.isHittable { app.swipeUp() }
-        XCTAssertTrue(row.isHittable, "no 信息 row in 设置:\n\(app.debugDescription)")
+        XCTAssertTrue(row.isHittable, "no 信息 row in 连接器:\n\(app.debugDescription)")
         shot(app, "settings")
         row.tap()
         let chats = app.descendants(matching: .any)["messages-chats"]
