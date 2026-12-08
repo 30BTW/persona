@@ -4,6 +4,12 @@ import XCTest
 struct ShellShown: Decodable {
     var strip, selected, tab: String
     var position: Double
+    /// More is the place in front (the Tab Bar layout's last slot, #25697). Optional, so this mirror still reads an
+    /// app built before that key existed — a before/after run takes its frames from one test file against both
+    /// (a non-optional field with a default is still required by the synthesized decoder, and the whole read fails
+    /// without it). `isMore` is what a test asks.
+    private var more: Bool?
+    var isMore: Bool { more == true }
     var moving, lingering, drawerOpen, chatRoot, workRoot: Bool
     var status: String
     var opened, folded: Int

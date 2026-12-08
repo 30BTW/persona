@@ -280,4 +280,84 @@ struct ShellStripOrderTests {
         #expect(shell.page == 1, "a drag to the right went to the place the bar puts on the left")
         #expect(model.selectedTab == .chats)
     }
+
+    // MARK: More as the last place of the strip (#25697)
+
+    @Test func moreIsTheSlotAfterTheLastPlaceOnTheBarAndNowhereElse() {
+        let shell = ShellState(pageCount: 2)
+        #expect(shell.moreSlot == nil, "the Separate layout has no More place")
+        #expect(shell.slotCount == 2)
+        shell.tabBar = true
+        #expect(shell.moreSlot == 2, "Agents · Assistant · More")
+        #expect(shell.slotCount == 3)
+        shell.setPageCount(3)
+        #expect(shell.moreSlot == 3, "Messages takes the slot before it")
+        #expect(shell.slotCount == 4)
+    }
+
+    @Test func choosingMoreSlidesTheStripToItsSlot() async {
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.select(0, animated: false)
+        #expect(shell.pager.page == 1, "Assistant sits beside Agents on the bar")
+        shell.showMore()
+        #expect(shell.moreShown)
+        await nextMainQueueTurn()
+        #expect(shell.pager.page == 2, "More rests to the right of the Assistant page, as the bar reads")
+        shell.leaveMore()
+        #expect(!shell.moreShown)
+        #expect(shell.pager.page == 1, "and comes off it back to the place the strip was on")
+    }
+
+    /// The direction, as a number: a drag to the left from the Assistant page settles on More, and one to the right
+    /// on More comes back to the conversation. The bar reads Agents · Assistant · More and the strip goes the same way.
+    @Test func aDragToTheLeftOfTheConversationSettlesOnMore() {
+        let model = AppModel()
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.attach(to: model)
+        defer { shell.detach(from: model) }
+        shell.select(0, animated: false)
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: -600) // to the left: the slot to the right, where More rests
+        #expect(shell.moreShown, "a drag to the left off the conversation goes to More")
+        #expect(shell.pager.page == 2)
+
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: 600) // and back
+        #expect(!shell.moreShown)
+        #expect(shell.page == 0, "the conversation is in front again")
+        #expect(shell.pager.page == 1)
+    }
+
+    @Test func theLeftmostPlaceStillHasNothingToItsLeft() {
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.select(1, animated: false)
+        #expect(shell.pager.page == 0)
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: 600)
+        #expect(shell.page == 1, "Agents stays put")
+        #expect(!shell.moreShown)
+    }
+
+    @Test func theStripKeepsMoreInFrontWhenTheLayoutChangesUnderIt() async {
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.showMore()
+        await nextMainQueueTurn()
+        #expect(shell.pager.page == 2)
+        shell.tabBar = false
+        #expect(shell.pager.page == 0, "no More place in the Separate layout: the strip rests on the page in front")
+        shell.tabBar = true
+        #expect(shell.pager.page == 2, "and goes back to it when the bar comes back")
+    }
+
+    /// A slide the bar asks for is animated, so the strip stands beside its target one turn of the main queue before
+    /// it settles there (`ShellPager.slide`). FIFO behind that turn, rather than a timing sleep.
+    private func nextMainQueueTurn() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
 }

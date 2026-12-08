@@ -121,7 +121,7 @@ struct ShellView: View {
             // The Tab Bar layout's last place (#24480) lies over the strip, which keeps its own state and comes back
             // as it was. An overlay, not another page of the strip: the Agents list is UIKit's, and inside the stack
             // it drew over a later sibling, so the cards took its rows' taps.
-            .overlay { if shell.moreShown { MoreTab().transition(.opacity) } }
+            .overlay { moreOverlay(width: g.size.width) }
             // Nothing stands in for the pages' own bars in the Tab Bar layout: each one slides with its page
             // (`ShellBarAtRest`). Drawn there, this is the old Assistant | Agents switch over a page that already has
             // the bar along its foot — two navigations at once, which is what a real phone showed (beta 343).
@@ -139,6 +139,29 @@ struct ShellView: View {
             #endif
             .onAppear { shell.pager.width = g.size.width }
             .onChange(of: g.size.width) { _, w in shell.pager.width = w }
+        }
+    }
+
+    /// More over the strip. In the Tab Bar layout it is also a place *of* the strip (`ShellState.moreSlot`, #25697):
+    /// it slides with the pager as a page does, so a drag across the middle of the Assistant page reaches it and one
+    /// the other way comes back — the bar reads Agents · Assistant · More and the strip now moves the same way.
+    ///
+    /// Drawn over the strip rather than in it all the same: as a page of the stack it drew under the Agents list,
+    /// which is UIKit's, and the list's rows took the cards' taps (#24480).
+    @ViewBuilder private func moreOverlay(width: CGFloat) -> some View {
+        let pager = shell.pager
+        if let slot = shell.moreSlot {
+            // One screen to the right of its slot at rest, exactly over the strip when the strip rests on it.
+            let delta = CGFloat(slot) - pager.position
+            if shell.moreShown || abs(delta) < 1 {
+                MoreTab()
+                    .offset(x: pager.moving ? delta * width : 0)
+                    .allowsHitTesting(!pager.moving && shell.moreShown)
+                    .accessibilityHidden(pager.moving || !shell.moreShown)
+            }
+        } else if shell.moreShown {
+            // The Separate layout has no More place; the drawer can still put it over the strip.
+            MoreTab().transition(.opacity)
         }
     }
 
@@ -266,6 +289,8 @@ private struct ShellPagerProbe: View {
 nonisolated struct ShellShown: Encodable, Equatable {
     var strip = "", selected = "", tab = ""
     var position = 0.0
+    /// More is the place in front (the Tab Bar layout's last slot, #25697).
+    var more = false
     var moving = false, lingering = false, drawerOpen = false, chatRoot = true, workRoot = true
     /// The hub's link: `none` or `link` (it floats with the toasts, `ToastWindow`), how many times it came and went.
     var status = "none"
@@ -279,8 +304,10 @@ nonisolated struct ShellShown: Encodable, Equatable {
         // The strip is measured in slots, which the Tab Bar layout orders as its bar reads (`ShellState.slot(for:)`);
         // its page is named here, so what a test reads is the same in either layout. `position` stays the slot, which
         // is what decides the direction of a slide.
-        strip = pager.moving ? "moving" : Self.name(shell.page(atSlot: pager.page))
+        strip = pager.moving ? "moving"
+            : (pager.page == shell.moreSlot ? "more" : Self.name(shell.page(atSlot: pager.page)))
         selected = Self.name(shell.page)
+        more = shell.moreShown
         tab = t == .chats ? "agents" : t == .assistant ? "assistant" : t.rawValue
         position = (pager.position * 100).rounded() / 100
         moving = pager.moving
