@@ -563,6 +563,8 @@ func TestTodosV2BoardProjectionSidebarTree(t *testing.T) {
 func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
 	s, _, _ := briefService(t, "Board projection HTTP test")
 	setTodosV2Enabled(t, s, false)
+	// todo_create takes only a direction_id that names a current direction (#25905).
+	setSettings(t, s, func(v *Settings) { v.Leaders = append(v.Leaders, "dir_alpha") })
 
 	// Empty list: todos_v2=false omits board; todos_v2=true emits empty board.
 	emptyOff := doTodoHTTP(s, http.MethodGet, "/api/v1/todos", "")

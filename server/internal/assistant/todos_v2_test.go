@@ -636,17 +636,7 @@ func TestTodosV2SharedBlockersAndRollback(t *testing.T) {
 // assert zero data loss and identical legacy projection/counts -> re-enable todos_v2 -> assert direction_id preserved.
 func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
 	s, _, _ := briefService(t, "Organize directions without interrupting running tasks")
-
-	req := func(method, path, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		r.Header.Set(RoleHeader, "full")
-		if body != "" {
-			r.Header.Set("Content-Type", "application/json")
-		}
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		return w
-	}
+	req := func(method, path, body string) *httptest.ResponseRecorder { return doTodoHTTP(s, method, path, body) }
 
 	setTodosV2 := func(want, expected bool) {
 		t.Helper()
@@ -711,6 +701,10 @@ func TestTodosV2DirectionIDLosslessRollback(t *testing.T) {
 
 	// 2. Enable todos_v2.
 	setTodosV2(true, false)
+	// todo_create, todo_update and task_plan take only a direction_id that names a current direction (#25905).
+	setSettings(t, s, func(v *Settings) {
+		v.Leaders = append(v.Leaders, "dir_mcp", "dir_running", "dir_running_final", "dir_done_final")
+	})
 
 	// 3a. Personal reminder via HTTP POST/PATCH: set (trimmed), change, clear (""), and reassign.
 	w = req("POST", "/api/v1/todos", `{"title":"Personal reminder","direction_id":"  dir_personal  "}`)
