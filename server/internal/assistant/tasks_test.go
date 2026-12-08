@@ -52,12 +52,7 @@ func TestTaskStartRetriesADroppedLink(t *testing.T) {
 	s, f := newTaskService(t)
 	s.taskRetry = 300 * time.Millisecond
 	f.offline["box"] = true // offline when the task starts
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		f.mu.Lock()
-		f.offline["box"] = false
-		f.mu.Unlock()
-	}()
+	time.AfterFunc(100*time.Millisecond, func() { f.mu.Lock(); f.offline["box"] = false; f.mu.Unlock() })
 	if _, err := s.toolTaskPlan(context.Background(), "conv1", planArgs(true)); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +226,7 @@ func TestTodayCard(t *testing.T) {
 // the scheduled runs that failed or were skipped since yesterday 18:00, newest first, each with a short reason.
 func TestTodayCardListsWhatFailed(t *testing.T) {
 	s, f := newTaskService(t)
-	s.taskRetry = 300 * time.Millisecond
+	s.taskRetry = 10 * time.Millisecond // the wait for box to come back, which it never does
 	ctx := context.Background()
 	f.offline["box"] = true // the task's agent does not start
 	if _, err := s.toolTaskPlan(ctx, "conv1", planArgs(true)); err != nil {
@@ -922,9 +917,7 @@ func TestTaskFinishedWhileItsAgentStarts(t *testing.T) {
 	}
 
 	// The agent that started is a done task's agent: once still, the close loop retires it.
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
+	shorten(t, &taskCloseIdle, 0)
 	f.setSessions("box", idleAgent(time.Now().Add(-time.Hour)))
 	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{})
 	if got := f.retires(); len(got) != 1 || got[0] != "s1" {
@@ -983,14 +976,8 @@ func TestTodayCardListsOnlyFinishedTasks(t *testing.T) {
 // failure gets its own time. On the start's spent context the store refused the write and the task showed "starting" with
 // no agent for ever (#4510).
 func TestTaskStartTimingOutStillEndsTheTask(t *testing.T) {
-	old := taskStartTimeout
-	oldAdoptWait, oldAdoptPoll := taskStartAdoptWait, taskStartAdoptPoll
-	taskStartTimeout = 300 * time.Millisecond
-	taskStartAdoptWait, taskStartAdoptPoll = 300*time.Millisecond, 10*time.Millisecond // #6540: reconcile, then fail at once
-	t.Cleanup(func() {
-		taskStartTimeout = old
-		taskStartAdoptWait, taskStartAdoptPoll = oldAdoptWait, oldAdoptPoll
-	})
+	shorten(t, &taskStartTimeout, 300*time.Millisecond)
+	shortTaskStartAdopt(t) // #6540: reconcile, then fail at once
 	todoStores(t, func(t *testing.T, _ *todoEnv, database *db.DB) {
 		ctx := context.Background()
 		f := newFakeHub()

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -139,154 +140,160 @@ func TestSilentTaskTurnIsNotShownAsDone(t *testing.T) {
 			summary: i18n.T(i18n.Default, "assistant-tasks.stopped"), label: taskStateLabel("stopped"), listed: "被停下了，没做完"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ft := newFleetTaskTest(t)
-			s, ctx := ft.s, context.Background()
-			from := "conv1"
-			if c.stop {
-				from = "lark1"
-				ft.f.known["lark1"] = true
-				ft.sessions("server", proto.Session{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle},
-					proto.Session{SessionID: "lark1", Assistant: true, Status: proto.StatusWorking})
-				s.markReporter(ctx, "server", "lark1")
-			}
-			if _, err := s.toolTaskPlan(ctx, from, planArgs(true)); err != nil {
-				t.Fatal(err)
-			}
-			waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-			ft.f.setItems(prompt)
-			work := proto.Session{SessionID: "s1", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, UpdatedAt: time.Now()}
-			ft.sessions("box", work)
-			waitFor(t, "the turn's start", func() bool {
-				s.tasks.mu.Lock()
-				defer s.tasks.mu.Unlock()
-				_, worked := s.tasks.working[onlyTodo(s).ID]
-				return worked
-			})
-			if c.stop {
-				s.UserStopped(ctx, SessionRef{MachineID: "server", SessionID: "lark1"})
-				if got := ft.f.interrupted(); !slices.Contains(got, "box/s1") {
-					t.Fatalf("the task's agent was not interrupted: %q", got)
+			synctest.Test(t, func(t *testing.T) { // the Continue guard's reads pass on the bubble's clock
+				nt := newFleetTestNoStore(t)
+				nt.f.ownModels = true // no model server: its accept loop would hold a bubble's clock
+				ft := fleetTaskTest(t, nt)
+				endFleetQueue(t, ft.s)
+				t.Cleanup(func() { elapse(continueHold) }) // the Continue guard ends while the bubble's clock still runs
+				s, ctx := ft.s, context.Background()
+				from := "conv1"
+				if c.stop {
+					from = "lark1"
+					ft.f.known["lark1"] = true
+					ft.sessions("server", proto.Session{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle},
+						proto.Session{SessionID: "lark1", Assistant: true, Status: proto.StatusWorking})
+					s.markReporter(ctx, "server", "lark1")
 				}
-			}
-			done := work
-			done.Status, done.UpdatedAt = proto.StatusDone, time.Now()
-			ft.sessions("box", done)
-
-			var rb receiptBody
-			waitFor(t, "the receipt", func() bool {
-				items, _, _ := s.feed(ctx, from, time.Time{})
-				for _, it := range items {
-					if it.Kind == feedReceipt && it.Ref == onlyTodo(s).ID {
-						rb = receiptBody{}
-						_ = json.Unmarshal(it.Body, &rb)
-						return true
+				if _, err := s.toolTaskPlan(ctx, from, planArgs(true)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
+				ft.f.setItems(prompt)
+				work := proto.Session{SessionID: "s1", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, UpdatedAt: time.Now()}
+				ft.sessions("box", work)
+				waitFor(t, "the turn's start", func() bool {
+					s.tasks.mu.Lock()
+					defer s.tasks.mu.Unlock()
+					_, worked := s.tasks.working[onlyTodo(s).ID]
+					return worked
+				})
+				if c.stop {
+					s.UserStopped(ctx, SessionRef{MachineID: "server", SessionID: "lark1"})
+					if got := ft.f.interrupted(); !slices.Contains(got, "box/s1") {
+						t.Fatalf("the task's agent was not interrupted: %q", got)
 					}
 				}
-				return false
-			})
-			if rb.State != "interrupted" || rb.Cause != c.cause || rb.Summary != c.summary {
-				t.Fatalf("receipt %+v", rb)
-			}
-			if c.stop && strings.Contains(rb.Summary+rb.Error, i18n.T(i18n.Default, "assistant-tasks.interrupted")) {
-				t.Fatalf("the owner's Stop is blamed on the model: %+v", rb)
-			}
+				done := work
+				done.Status, done.UpdatedAt = proto.StatusDone, time.Now()
+				ft.sessions("box", done)
 
-			waitFor(t, "the Agent's row to say its turn did not finish", func() bool {
-				return listed(t, s, "box", "s1").TurnError != ""
-			})
-			row := listed(t, s, "box", "s1")
-			if row.TurnErrorKind != c.kind || row.TurnErrorCode != "" {
-				t.Fatalf("row: state=%s turn_error=%q kind=%q code=%q", row.State, row.TurnError, row.TurnErrorKind, row.TurnErrorCode)
-			}
-			todo := onlyTodo(s)
-			look := func(m, sid string) (proto.Session, bool) { return s.decoratedSession(m, sid) }
-			if st := triageStatus(todo, look, time.Now()); st != "interrupted" {
-				t.Fatalf("app task state %q", st)
-			}
-			var shown string
-			for _, task := range s.snapshotTasks(ctx, "") {
-				if task.ID == todo.ID {
-					shown = task.State
+				var rb receiptBody
+				waitFor(t, "the receipt", func() bool {
+					items, _, _ := s.feed(ctx, from, time.Time{})
+					for _, it := range items {
+						if it.Kind == feedReceipt && it.Ref == onlyTodo(s).ID {
+							rb = receiptBody{}
+							_ = json.Unmarshal(it.Body, &rb)
+							return true
+						}
+					}
+					return false
+				})
+				if rb.State != "interrupted" || rb.Cause != c.cause || rb.Summary != c.summary {
+					t.Fatalf("receipt %+v", rb)
 				}
-			}
-			if shown != c.label {
-				t.Fatalf("snapshot %q, want %q", shown, c.label)
-			}
-			// agents_list names it as what it is, filters it with what needs the owner, never with "done, not seen", and
-			// the snapshot's Agents put it there too.
-			if list := s.describeAgents(ctx, "", "box", ""); !strings.Contains(list, "["+c.listed+"]") {
-				t.Fatalf("agents_list:\n%s", list)
-			}
-			if list := s.describeAgents(ctx, proto.StateUnread, "box", ""); strings.Contains(list, "session_id=s1") {
-				t.Fatalf("agents_list state=unread:\n%s", list)
-			}
-			if list := s.describeAgents(ctx, proto.StateNeedsYou, "box", ""); !strings.Contains(list, "session_id=s1") {
-				t.Fatalf("agents_list state=needs_you:\n%s", list)
-			}
-			if g := snapshotAgentGroup(row, time.Now()); g != snapshotAgentNeedsYou {
-				t.Fatalf("snapshot group %q", g)
-			}
-			// A Persona-made verdict is no model error for Session Triage: no card asks the user to see to the model, and
-			// nothing continues the turn by itself.
-			if w, _, skip := triageRules(row, time.UTC, i18n.Default); !skip || w != nil {
-				t.Fatalf("triage %+v (skip %v)", w, skip)
-			}
+				if c.stop && strings.Contains(rb.Summary+rb.Error, i18n.T(i18n.Default, "assistant-tasks.interrupted")) {
+					t.Fatalf("the owner's Stop is blamed on the model: %+v", rb)
+				}
 
-			// "Continue" goes once: a second tap while the agent has not taken it up sends nothing more, though the node's
-			// row has no turn error of its own for the hub's verdict. Not right away; nor once the guard read the row, read
-			// it with no answer (the claim stays), or read its time corrected back from a later one Continue was picked at.
-			var polls atomic.Int32
-			s.continuePolled = func(n int) { polls.Store(int32(n)) }
-			nextPoll := func(what string) {
-				t.Helper()
-				after := polls.Load()
-				waitFor(t, what, func() bool { return polls.Load() >= after+2 }) // the read after one fully handled
-			}
-			moved := done
-			moved.UpdatedAt = done.UpdatedAt.Add(time.Second) // the same turn, its time read a moment late
-			ft.d.setSessions("box", []proto.Session{moved})
-			if listed(t, s, "box", "s1").TurnError == "" {
-				t.Fatal("the verdict does not show a moment later")
-			}
-			for range 2 {
+				waitFor(t, "the Agent's row to say its turn did not finish", func() bool {
+					return listed(t, s, "box", "s1").TurnError != ""
+				})
+				row := listed(t, s, "box", "s1")
+				if row.TurnErrorKind != c.kind || row.TurnErrorCode != "" {
+					t.Fatalf("row: state=%s turn_error=%q kind=%q code=%q", row.State, row.TurnError, row.TurnErrorKind, row.TurnErrorCode)
+				}
+				todo := onlyTodo(s)
+				look := func(m, sid string) (proto.Session, bool) { return s.decoratedSession(m, sid) }
+				if st := triageStatus(todo, look, time.Now()); st != "interrupted" {
+					t.Fatalf("app task state %q", st)
+				}
+				var shown string
+				for _, task := range s.snapshotTasks(ctx, "") {
+					if task.ID == todo.ID {
+						shown = task.State
+					}
+				}
+				if shown != c.label {
+					t.Fatalf("snapshot %q, want %q", shown, c.label)
+				}
+				// agents_list names it as what it is, filters it with what needs the owner, never with "done, not seen", and
+				// the snapshot's Agents put it there too.
+				if list := s.describeAgents(ctx, "", "box", ""); !strings.Contains(list, "["+c.listed+"]") {
+					t.Fatalf("agents_list:\n%s", list)
+				}
+				if list := s.describeAgents(ctx, proto.StateUnread, "box", ""); strings.Contains(list, "session_id=s1") {
+					t.Fatalf("agents_list state=unread:\n%s", list)
+				}
+				if list := s.describeAgents(ctx, proto.StateNeedsYou, "box", ""); !strings.Contains(list, "session_id=s1") {
+					t.Fatalf("agents_list state=needs_you:\n%s", list)
+				}
+				if g := snapshotAgentGroup(row, time.Now()); g != snapshotAgentNeedsYou {
+					t.Fatalf("snapshot group %q", g)
+				}
+				// A Persona-made verdict is no model error for Session Triage: no card asks the user to see to the model, and
+				// nothing continues the turn by itself.
+				if w, _, skip := triageRules(row, time.UTC, i18n.Default); !skip || w != nil {
+					t.Fatalf("triage %+v (skip %v)", w, skip)
+				}
+
+				// "Continue" goes once: a second tap while the agent has not taken it up sends nothing more, though the node's
+				// row has no turn error of its own for the hub's verdict. Not right away; nor once the guard read the row, read
+				// it with no answer (the claim stays), or read its time corrected back from a later one Continue was picked at.
+				var polls atomic.Int32
+				s.continuePolled = func(n int) { polls.Store(int32(n)) }
+				nextPoll := func(what string) {
+					t.Helper()
+					after := polls.Load()
+					waitFor(t, what, func() bool { return polls.Load() >= after+2 }) // the read after one fully handled
+				}
+				moved := done
+				moved.UpdatedAt = done.UpdatedAt.Add(time.Second) // the same turn, its time read a moment late
+				ft.d.setSessions("box", []proto.Session{moved})
+				if listed(t, s, "box", "s1").TurnError == "" {
+					t.Fatal("the verdict does not show a moment later")
+				}
+				for range 2 {
+					if _, err := s.continueTask(ctx, todo); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ft.d.setSessions("box", []proto.Session{done}) // its time corrected: the verdict still shows
+				nextPoll("the guard to read the corrected row")
+				ft.d.setSessions("box", nil) // the node's row gone for a read: no answer
+				nextPoll("the guard to read with no answer")
+				ft.d.setSessions("box", []proto.Session{done})
 				if _, err := s.continueTask(ctx, todo); err != nil {
 					t.Fatal(err)
 				}
-			}
-			ft.d.setSessions("box", []proto.Session{done}) // its time corrected: the verdict still shows
-			nextPoll("the guard to read the corrected row")
-			ft.d.setSessions("box", nil) // the node's row gone for a read: no answer
-			nextPoll("the guard to read with no answer")
-			ft.d.setSessions("box", []proto.Session{done})
-			if _, err := s.continueTask(ctx, todo); err != nil {
-				t.Fatal(err)
-			}
-			continues := 0
-			ft.f.mu.Lock()
-			for _, c := range ft.f.calls {
-				if c.Device == "box" && c.Method == DeviceSessionSend && strings.Contains(string(c.Params), `"session_id":"s1"`) {
-					continues++
+				continues := 0
+				ft.f.mu.Lock()
+				for _, c := range ft.f.calls {
+					if c.Device == "box" && c.Method == DeviceSessionSend && strings.Contains(string(c.Params), `"session_id":"s1"`) {
+						continues++
+					}
 				}
-			}
-			ft.f.mu.Unlock()
-			if n := continues; n != 1 {
-				t.Fatalf("%d sends of Continue, want 1", n)
-			}
-			if n := polls.Load(); n < 3 {
-				t.Fatalf("the guard stopped after %d reads", n)
-			}
+				ft.f.mu.Unlock()
+				if n := continues; n != 1 {
+					t.Fatalf("%d sends of Continue, want 1", n)
+				}
+				if n := polls.Load(); n < 3 {
+					t.Fatalf("the guard stopped after %d reads", n)
+				}
 
-			// The agent works again, its row as it was (the same time, no Rev): the start ends the verdict, and the row
-			// it stops at next carries none.
-			again := done
-			again.Status = proto.StatusWorking
-			ft.sessions("box", again)
-			waitFor(t, "the verdict to end with the start", func() bool { return len(s.quietMarks("box")) == 0 })
-			again.Status = proto.StatusDone
-			ft.d.setSessions("box", []proto.Session{again})
-			if row := listed(t, s, "box", "s1"); row.TurnError != "" {
-				t.Fatalf("a later turn still carries the verdict: %q (%s)", row.TurnError, row.TurnErrorKind)
-			}
+				// The agent works again, its row as it was (the same time, no Rev): the start ends the verdict, and the row
+				// it stops at next carries none.
+				again := done
+				again.Status = proto.StatusWorking
+				ft.sessions("box", again)
+				waitFor(t, "the verdict to end with the start", func() bool { return len(s.quietMarks("box")) == 0 })
+				again.Status = proto.StatusDone
+				ft.d.setSessions("box", []proto.Session{again})
+				if row := listed(t, s, "box", "s1"); row.TurnError != "" {
+					t.Fatalf("a later turn still carries the verdict: %q (%s)", row.TurnError, row.TurnErrorKind)
+				}
+			})
 		})
 	}
 }
@@ -489,9 +496,7 @@ func fleetTaskStarted(t *testing.T, ft *fleetTest, rev int64) proto.Session {
 // The verdict is the turn's whose transcript was read: a row that moved while the transcript was read is looked at
 // again, the row and the transcript together, and the verdict carries the row it was made at.
 func TestQuietTurnTranscriptMovesDuringTheRead(t *testing.T) {
-	old := receiptRetryAfter
-	receiptRetryAfter = 100 * time.Millisecond
-	t.Cleanup(func() { receiptRetryAfter = old })
+	shorten(t, &receiptRetryAfter, 100*time.Millisecond)
 	ft := newFleetTaskTest(t)
 	s := ft.s
 	work := fleetTaskStarted(t, ft, 1)

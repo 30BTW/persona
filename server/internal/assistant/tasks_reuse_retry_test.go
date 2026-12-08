@@ -100,6 +100,14 @@ func TestCurrentPlanAssignmentReadsOnlyMatchingPlans(t *testing.T) {
 // not start, task_retry, the HTTP retry and the start remedies find that plan as they find a continuation's (#8770); a
 // to-do no started plan binds, or no conversation opened, is still not started again. Ids are placeholders.
 
+// recoveryStore is a task recovery database for backend "database", no store for "memory".
+func recoveryStore(t *testing.T, backend string) Store {
+	if backend == "database" {
+		return taskRecoveryDatabase(t)
+	}
+	return nil
+}
+
 // failedDirectionTodoStart is a piece of leader c1x1x1's direction that the leader's read-only plan ran an agent on
 // through todo_id, and that plan, after the start failed with failure: a refusal that kept its tab leaves the start
 // being remedied, any other fails the to-do.
@@ -133,17 +141,11 @@ func failedDirectionTodoStart(t *testing.T, e *threadEnv, failure error) (Todo, 
 func TestDirectionTodoFailedStartRetriesCurrentAssignment(t *testing.T) {
 	// The fake returns DeadlineExceeded on the first start. Shorten only the search for that missing session so
 	// the healthy retry still has its normal budget for database reads and starting the agent.
-	oldWait := taskStartAdoptWait
-	taskStartAdoptWait = time.Second
-	t.Cleanup(func() { taskStartAdoptWait = oldWait })
+	shortTaskStartAdopt(t)
 	for _, backend := range []string{"memory", "database"} {
 		for _, entry := range []string{"http", "mcp"} {
 			t.Run(backend+"/"+entry, func(t *testing.T) {
-				var store Store
-				if backend == "database" {
-					store = taskRecoveryDatabase(t)
-				}
-				e := newThreadEnv(t, store)
+				e := newThreadEnv(t, recoveryStore(t, backend))
 				ctx := context.Background()
 				piece, plan := failedDirectionTodoStart(t, e, context.DeadlineExceeded)
 				if piece.DoneAt == nil || piece.StartError == "" {
@@ -212,11 +214,7 @@ func TestDirectionTodoWithoutAssignmentStaysNotRetryable(t *testing.T) {
 	shortTaskStartAdopt(t)
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var store Store
-			if backend == "database" {
-				store = taskRecoveryDatabase(t)
-			}
-			e := newThreadEnv(t, store)
+			e := newThreadEnv(t, recoveryStore(t, backend))
 			ctx := context.Background()
 			retryTool := func(id string) error {
 				args, _ := json.Marshal(map[string]string{"todo_id": id, "reason": "Start it again."})
@@ -278,11 +276,7 @@ func TestDirectionTodoAmbiguousAssignmentStaysNotRetryable(t *testing.T) {
 	shortTaskStartAdopt(t)
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var store Store
-			if backend == "database" {
-				store = taskRecoveryDatabase(t)
-			}
-			e := newThreadEnv(t, store)
+			e := newThreadEnv(t, recoveryStore(t, backend))
 			ctx := context.Background()
 			piece, _ := failedDirectionTodoStart(t, e, context.DeadlineExceeded)
 			second := &TaskPlan{ID: "plan_second", Conversation: piece.Origin, State: planStarted,
@@ -313,11 +307,7 @@ func TestDirectionTodoAmbiguousAssignmentStaysNotRetryable(t *testing.T) {
 func TestDirectionTodoRemedyExpiresWithItsTab(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var store Store
-			if backend == "database" {
-				store = taskRecoveryDatabase(t)
-			}
-			e := newThreadEnv(t, store)
+			e := newThreadEnv(t, recoveryStore(t, backend))
 			ctx := context.Background()
 			piece, plan := failedDirectionTodoStart(t, e, keptRefusal(proto.CodeShellWaiting))
 			if piece.DoneAt != nil {
@@ -345,10 +335,7 @@ func TestDirectionTodoRemedyExpiresWithItsTab(t *testing.T) {
 func TestRemedyWatchSharesTheSweepsPlanHistoryRead(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var base Store
-			if backend == "database" {
-				base = taskRecoveryDatabase(t)
-			}
+			base := recoveryStore(t, backend)
 			s, f := newQuietServiceOn(t, base)
 			// Hold the supervision digests: their messages also resolve plans, which is not what this sweep measures.
 			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
