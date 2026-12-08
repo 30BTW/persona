@@ -937,7 +937,9 @@ func resolveRuntimeChannel(
 				}
 			}
 			// When both runtime and channel come from space/model defaults (not explicit or preset)
-			// and an explicit model does not match the default pair, route to a healthy pair that serves it.
+			// and an explicit model does not match the default pair, route to a healthy pair whose catalog lists it.
+			// A pair that only passes the ID on (a passthrough channel, a catalog nobody read) is no evidence that it
+			// serves the model: the default pair then answers for it, with its own match or refusal (#26169).
 			if !merged.model.val.IsNone() && isExplicitSource(merged.model.src) &&
 				!isPinnedSource(merged.runtime.src) && !isPinnedSource(merged.channel.src) {
 				q := unwrapModelQuery(merged.model.val)
@@ -949,7 +951,7 @@ func resolveRuntimeChannel(
 					}, facts)
 					if fbOK {
 						fbCands := buildPairCandidatesNoAlts(machine, fbRT, fbCH)
-						if modelMatchesCandidates(q, fbCands) {
+						if modelListedBy(q, fbCands) {
 							return fbRT, fbCH, SourceLauncherDefault(), SourceLauncherDefault(), fbNotice, nil
 						}
 					}
@@ -1467,10 +1469,11 @@ func buildPairCandidatesNoAlts(machine MachineFact, rt RuntimeDecl, ch ChannelDe
 			offers = ch.offers
 		}
 		return ModelCandidates{
-			state:        pairOffer.state,
-			policy:       ch.policy,
-			offers:       offers,
-			nativeFamily: rt.primaryFamily(),
+			state:          pairOffer.state,
+			policy:         ch.policy,
+			offers:         offers,
+			nativeFamily:   rt.primaryFamily(),
+			runtimeAliases: pairOffer.runtimeAliases,
 		}
 	}
 	state := CatalogStateKnown()
@@ -1738,6 +1741,12 @@ func presetOptCapability(has bool, p PresetDecl) opt.Option[Capability] {
 
 func modelMatchesCandidates(q ModelQuery, cands ModelCandidates) bool {
 	return MatchModel(q, opt.None[Effort](), cands).IsOk()
+}
+
+// modelListedBy reports whether cands' catalog lists q, as opposed to passing it on unread.
+func modelListedBy(q ModelQuery, cands ModelCandidates) bool {
+	matched, miss := outcome.Unpack(MatchModel(q, opt.None[Effort](), cands))
+	return miss == nil && matched.verification == VerificationVerified()
 }
 
 func preferSwitchNotice(switchNotice ResolutionNotice, fallback opt.Option[ResolutionNotice]) opt.Option[ResolutionNotice] {

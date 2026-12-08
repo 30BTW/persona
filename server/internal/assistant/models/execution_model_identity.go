@@ -2,6 +2,7 @@ package models
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -11,14 +12,46 @@ const execContextMarker = "[1m]"
 
 type execModelScope struct{ machine, launcher string }
 
-// claudePickAlias covers the tier aliases that select a single model. Default and opusplan keep their own semantics.
+// claudeTierAliases are Claude Code's tier aliases that select a single model. Default and opusplan keep their own
+// semantics.
+var claudeTierAliases = []string{"opus", "sonnet", "haiku", "fable"}
+
+// claudePickAlias is id as one of claudeTierAliases, with its context marker if it has one; "" for anything else.
 func claudePickAlias(id string) string {
 	id = strings.ToLower(strings.TrimSpace(id))
-	switch strings.TrimSuffix(id, execContextMarker) {
-	case "opus", "sonnet", "haiku", "fable":
+	if slices.Contains(claudeTierAliases, strings.TrimSuffix(id, execContextMarker)) {
 		return id
 	}
 	return ""
+}
+
+// tierAliasesOn is what Claude Code's tier aliases mean on machine for the launcher that runs pair, as the launch
+// resolver takes them (#26169). That launcher is asked when it runs pair, else the pair's first. pinned has each alias
+// modelAlias has evidence for, with the model of listed it stands for; own has the ones nothing pins to a listed
+// model, which the CLI resolves itself. An alias whose evidence conflicts is in neither: nothing here says which model
+// it is, so it stays whatever the catalog makes of the name. None for another runtime.
+func (d ExecDecl) tierAliasesOn(machine string, pair execPair, asked string, listed []proto.ChannelModel) (pinned map[string]string, own []string) {
+	if pair.runtime != "claude" {
+		return nil, nil
+	}
+	launcher := d.launcherFor(pair.runtime, pair.channel)
+	if a, ok := d.Alias(asked); ok && a.Spec.Runtime == pair.runtime && a.Spec.Channel == pair.channel {
+		launcher = asked
+	}
+	for _, alias := range claudeTierAliases {
+		target, conflict := d.modelAlias(machine, launcher, alias)
+		switch {
+		case conflict:
+		case target != "" && slices.ContainsFunc(listed, func(m proto.ChannelModel) bool { return m.Canonical == target }):
+			if pinned == nil {
+				pinned = map[string]string{}
+			}
+			pinned[alias] = target
+		default:
+			own = append(own, alias)
+		}
+	}
+	return pinned, own
 }
 
 // execModelAliases holds target IDs from a single launcher scope. An empty stored target denotes conflicting evidence.

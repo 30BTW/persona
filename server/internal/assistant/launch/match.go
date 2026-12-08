@@ -138,11 +138,12 @@ func (o ModelOffer) effectiveWireModel() ModelID {
 // ModelCandidates is the live candidate set for a target (machine, runtime, channel) pair handed to MatchModel.
 // The zero ModelCandidates is unset; only ModelCandidatesBuilder.Build makes one.
 type ModelCandidates struct {
-	state        CatalogState
-	policy       ModelPolicy
-	offers       ModelOfferList
-	nativeFamily opt.Option[ModelFamily]
-	alternatives ExecAlternativeList
+	state          CatalogState
+	policy         ModelPolicy
+	offers         ModelOfferList
+	nativeFamily   opt.Option[ModelFamily]
+	alternatives   ExecAlternativeList
+	runtimeAliases ModelQueryList
 }
 
 // ModelCandidatesBuilder constructs a ModelCandidates value. The zero ModelCandidatesBuilder is an incomplete builder that Build refuses.
@@ -176,6 +177,15 @@ func (b ModelCandidatesBuilder) WithNativeFamily(family ModelFamily) ModelCandid
 func (b ModelCandidatesBuilder) WithAlternatives(alts ExecAlternativeList) ModelCandidatesBuilder {
 	c := b.modelCandidatesBuilder
 	c.alternatives = capAlternatives(alts)
+	return ModelCandidatesBuilder{modelCandidatesBuilder: c}
+}
+
+// WithRuntimeAliases sets the names the pair's runtime resolves itself and nothing in the catalog pins to a model
+// (Claude Code's tier aliases on a computer whose model menu has no row for them). On a passthrough channel such a
+// name goes to the runtime as it is, however many offers it is a prefix of.
+func (b ModelCandidatesBuilder) WithRuntimeAliases(aliases ModelQueryList) ModelCandidatesBuilder {
+	c := b.modelCandidatesBuilder
+	c.runtimeAliases = aliases
 	return ModelCandidatesBuilder{modelCandidatesBuilder: c}
 }
 
@@ -369,7 +379,8 @@ func (m ModelMatch) known(op string) {
 //  5. Unique normalized key prefix match across distinct canonical models (1M and effort variants fold to one model).
 //  6. Bare family name ("claude", "gemini", "gpt") -> declared family default or first listed model of that family
 //     (never emitted raw as a model ID).
-//  7. Declared channel/launcher alias or single default disambiguation among ambiguous matches.
+//  7. Declared channel/launcher alias or single default disambiguation among ambiguous matches; on a passthrough
+//     channel, a name the runtime resolves itself (WithRuntimeAliases) goes to it verbatim instead.
 //  8. Structured failure (ambiguous with candidate list, or not found) carrying the target catalog and alternatives;
 //     or verbatim passthrough only when the catalog is unknown or the channel uses passthrough policy (non-family IDs).
 func MatchModel(query ModelQuery, explicitEffort opt.Option[Effort], candidates ModelCandidates) (out outcome.Of[ModelMatch, Fail]) {
@@ -483,6 +494,10 @@ func MatchModel(query ModelQuery, explicitEffort opt.Option[Effort], candidates 
 		if uniqueDef {
 			return out.Ok(buildVerifiedMatch(defOffer, explicitEffort, MatchStepDisambiguated(), toggle1M(raw)))
 		}
+		// The runtime's own alias names one model there, whichever of the catalog's it is a prefix of here.
+		if candidates.policy == ModelPolicyPassthrough() && isRuntimeAlias(raw, candidates.runtimeAliases) {
+			return out.Ok(verbatimMatch(raw, explicitEffort, VerificationPassthrough()))
+		}
 		return out.Err(modelAmbiguousFailure{
 			Conflict:     fail.NewConflict(fail.NewCode("launch.model.ambiguous")),
 			query:        query,
@@ -494,18 +509,7 @@ func MatchModel(query ModelQuery, explicitEffort opt.Option[Effort], candidates 
 
 	// Step 8: Unmatched -> passthrough only when catalog unknown or channel is passthrough; otherwise explicit failure.
 	if candidates.state == CatalogStateUnknown() {
-		id := ModelID{modelID: raw}
-		return out.Ok(ModelMatch{
-			canonical:     opt.Some(id),
-			wireModel:     opt.Some(id),
-			target:        ModelTargetExplicit(),
-			matchedEffort: explicitEffort,
-			step:          MatchStepPassthrough(),
-			verification:  VerificationUnverified(),
-			tier:          EdgeTierNative(),
-			effortWire:    EffortWireCLIFlag(),
-			oneMillion:    toggle1M(raw),
-		})
+		return out.Ok(verbatimMatch(raw, explicitEffort, VerificationUnverified()))
 	}
 	if candidates.policy == ModelPolicyPassthrough() {
 		if familyMismatch(raw, offers) {
@@ -516,18 +520,7 @@ func MatchModel(query ModelQuery, explicitEffort opt.Option[Effort], candidates 
 				alternatives: candidates.alternatives,
 			})
 		}
-		id := ModelID{modelID: raw}
-		return out.Ok(ModelMatch{
-			canonical:     opt.Some(id),
-			wireModel:     opt.Some(id),
-			target:        ModelTargetExplicit(),
-			matchedEffort: explicitEffort,
-			step:          MatchStepPassthrough(),
-			verification:  VerificationPassthrough(),
-			tier:          EdgeTierNative(),
-			effortWire:    EffortWireCLIFlag(),
-			oneMillion:    toggle1M(raw),
-		})
+		return out.Ok(verbatimMatch(raw, explicitEffort, VerificationPassthrough()))
 	}
 	return out.Err(modelNotFoundFailure{
 		Absence:      fail.NewAbsence(fail.NewCode("launch.model.not_found")),
@@ -535,6 +528,34 @@ func MatchModel(query ModelQuery, explicitEffort opt.Option[Effort], candidates 
 		available:    candidates.offers,
 		alternatives: candidates.alternatives,
 	})
+}
+
+// verbatimMatch is raw sent as the model ID it is, with no offer behind it: how is why (the catalog is unknown, or
+// the channel passes IDs on).
+func verbatimMatch(raw string, effort opt.Option[Effort], how Verification) ModelMatch {
+	id := ModelID{modelID: raw}
+	return ModelMatch{
+		canonical:     opt.Some(id),
+		wireModel:     opt.Some(id),
+		target:        ModelTargetExplicit(),
+		matchedEffort: effort,
+		step:          MatchStepPassthrough(),
+		verification:  how,
+		tier:          EdgeTierNative(),
+		effortWire:    EffortWireCLIFlag(),
+		oneMillion:    toggle1M(raw),
+	}
+}
+
+// isRuntimeAlias reports whether raw, with or without its [1m] marker and in any case, is one of aliases.
+func isRuntimeAlias(raw string, aliases ModelQueryList) bool {
+	name := trimModelWindow(strings.TrimSpace(raw))
+	for _, alias := range aliases.modelQueryList {
+		if strings.EqualFold(name, strings.TrimSpace(alias.modelQuery)) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildVerifiedMatch(o ModelOffer, effort opt.Option[Effort], step MatchStep, oneM Feature) ModelMatch {

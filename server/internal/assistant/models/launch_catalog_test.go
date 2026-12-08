@@ -48,7 +48,7 @@ func TestReadonlyCodexLauncherPreflight(t *testing.T) {
 	machine.Channels = append(machine.Channels, native)
 	d.Machines["m1"] = machine
 	d.readonlyUnsupported = map[string][]string{"m1": {"gw-codex"}}
-	facts := d.factsSnapshot()
+	facts := d.factsSnapshot("")
 	facts.ModelDefaults = assistantwire.LaunchDefaultsInput{Launcher: "gw-codex"}
 	facts.Caller = assistantwire.LaunchCallerInput{Ceiling: "full"}
 	in := assistantwire.LaunchResolveInput{Draft: assistantwire.LaunchDraftInput{Machine: "m1", Launcher: "gw-codex", ReadonlyWork: true}, Facts: facts}

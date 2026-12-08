@@ -212,7 +212,7 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 		channel := cmp.Or(l.Channel, l.Name)
 		if runtime == "claude" {
 			a := execModelAliases{}
-			for _, alias := range []string{"opus", "sonnet", "haiku", "fable"} {
+			for _, alias := range claudeTierAliases {
 				a.add(alias, apiTierAliases[alias](l))
 			}
 			d.modelAliases[execModelScope{launcher: l.Name}] = a

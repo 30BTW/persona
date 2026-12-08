@@ -23,11 +23,13 @@ import (
 )
 
 func (d ExecDecl) launchFacts() (launch.LaunchFacts, bool) {
-	built, fail := kitoutcome.Unpack(launchadapt.BuildLaunchFacts(d.factsSnapshot()))
+	built, fail := kitoutcome.Unpack(launchadapt.BuildLaunchFacts(d.factsSnapshot("")))
 	return built, fail == nil
 }
 
-func (d ExecDecl) factsSnapshot() assistantwire.LaunchFactsSnapshot {
+// factsSnapshot is the declarations as the launch resolver takes them. asked is the launcher the start names ("" for
+// none, and for a catalog view): on the pair it runs, Claude Code's tier aliases mean what that launcher says.
+func (d ExecDecl) factsSnapshot(asked string) assistantwire.LaunchFactsSnapshot {
 	snap := assistantwire.LaunchFactsSnapshot{ReadonlyUnsupported: d.readonlyUnsupported}
 	for _, name := range slices.Sorted(maps.Keys(d.Runtimes)) {
 		snap.Runtimes = append(snap.Runtimes, d.Runtimes[name])
@@ -81,9 +83,11 @@ func (d ExecDecl) factsSnapshot() assistantwire.LaunchFactsSnapshot {
 				cm.Edges = []proto.ChannelEdge{edge}
 				sup.Models = append(sup.Models, cm)
 			}
+			pinned, own := d.tierAliasesOn(id, p, asked, sup.Models)
 			snap.PairCatalogs = append(snap.PairCatalogs, assistantwire.LaunchPairCatalogInput{
 				Machine: id, Runtime: p.runtime, Channel: p.channel, Supply: sup,
-				Known: len(sup.Models) > 0 || proto.EffectiveModelPolicy(ch.ModelPolicy, ch.Models) == proto.ModelPolicyFixed,
+				Known:        len(sup.Models) > 0 || proto.EffectiveModelPolicy(ch.ModelPolicy, ch.Models) == proto.ModelPolicyFixed,
+				ModelAliases: pinned, RuntimeAliases: own,
 			})
 		}
 	}
@@ -670,7 +674,7 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			(req.AllowManagedAgyReadonly && (managed || runtimeRuns(nodeLaunchers, exp)) && !shellLauncherShadows(nodeLaunchers, exp))
 	}
 
-	snap := d.factsSnapshot()
+	snap := d.factsSnapshot(cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher))
 	snap.EffectiveHost, snap.DeferNoModeExplicitEffort = cmp.Or(strings.TrimSpace(draftIn.Host), defaultHost), personStart(ctx)
 	snap.Preset, snap.SpaceDefaults, snap.ModelDefaults, snap.Caller = presetInput, spaceDefs, modelDefs, caller
 	wire, rf := kitoutcome.Unpack(launchadapt.ResolveDraft(req.DraftFn, assistantwire.LaunchResolveInput{

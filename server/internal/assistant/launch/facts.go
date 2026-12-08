@@ -221,10 +221,11 @@ func (b LauncherBinding) WithDefaultEffort(effort Effort) LauncherBinding {
 // MachinePairOffer holds the live/cached model catalog observed on one computer for one (runtime, channel) pair.
 // The zero MachinePairOffer is unset; only NewMachinePairOffer makes one.
 type MachinePairOffer struct {
-	runtime RuntimeName
-	channel ChannelName
-	state   CatalogState
-	offers  ModelOfferList
+	runtime        RuntimeName
+	channel        ChannelName
+	state          CatalogState
+	offers         ModelOfferList
+	runtimeAliases ModelQueryList
 }
 
 // NewMachinePairOffer builds a validated per-machine (runtime, channel) live catalog snapshot.
@@ -242,6 +243,13 @@ func NewMachinePairOffer(
 		return out.Err(invalidParts(parts))
 	}
 	return out.Ok(MachinePairOffer{runtime: runtime, channel: channel, state: state, offers: offers})
+}
+
+// WithRuntimeAliases attaches the names the pair's runtime resolves itself on this computer and the catalog pins to
+// no model (ModelCandidatesBuilder.WithRuntimeAliases).
+func (o MachinePairOffer) WithRuntimeAliases(aliases ModelQueryList) MachinePairOffer {
+	o.runtimeAliases = aliases
+	return o
 }
 
 // UnhealthyPair marks one (optional runtime, channel) pair on a computer as actively failing (same source as

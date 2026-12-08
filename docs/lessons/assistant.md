@@ -1565,3 +1565,24 @@ not stopped it. A strict JSON Schema sent with the call (`ai.Request.Schema`: Re
   shrank that miss and "wrong task", but moved 23% of the lines and sent 17 more lines that belong on a task to "not a
   task" (by kind 11 points under v6). They were dropped; a rule aimed at one error class needs the whole confusion
   table, not that class alone.
+
+## A catalog that passes any name on is not evidence that it serves a model (#26169)
+
+New Agent kept its default launcher, plain Claude Code, and the start opened Codex with `-m opus`. Three things lined
+up. The form restores the model row last started, and for Opus that row is Claude Code's own alias `opus`. #22187
+rewrote the alias rows of a computer's model list to the models they stand for and kept the alias table beside the
+declarations (`ExecDecl.modelAliases`), where only `Judge` read it: the unified resolver of #23406 takes its own facts
+(`factsSnapshot`), and nothing carried the table across, so `opus` was a prefix of every Opus the list names and
+matched none of them. And for an explicit model the default pair cannot place, the resolver took the best other pair
+whose candidates "match", where a passthrough channel or a catalog nobody read matches any ID at all. The same missing
+table refused `opus` on a picked Claude Code launcher and on a Persona-managed provider with two Opus models, and
+dropped the alias Model Settings names when no model was picked.
+
+- When a second reader of the declarations gets a snapshot of its own, list what the first reader takes from fields
+  outside it (aliases, health, scope) and carry each across, with a test at the entry point that reads the computer's
+  real list first. The tests of both changes passed because no fixture read a model list before starting, and an
+  unread catalog passes the alias through.
+- Listed and passed on are different answers. Ask `modelListedBy` when a match decides where a start goes, and
+  `modelMatchesCandidates` only when it decides whether the place already chosen can take the model.
+- A longer catalog made the name fit worse: with one Opus listed the prefix was unique and everything worked. Test a
+  short name against a list with several models of its family.

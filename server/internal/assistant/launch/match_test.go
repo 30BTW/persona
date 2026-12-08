@@ -293,6 +293,46 @@ func TestMatchModelAllEightSteps(t *testing.T) {
 	})
 }
 
+// A name the runtime resolves itself (Claude Code's tier aliases) with no model pinned to it in the catalog goes to the
+// runtime as it is on a passthrough channel, however many offers it is a prefix of (#26169).
+func TestMatchModelRuntimeAliasGoesVerbatim(t *testing.T) {
+	offers := launch.NewModelOfferList([]launch.ModelOffer{
+		mustOffer(t, "claude-opus-5-5", nil, launch.ModelDefaultNo()),
+		mustOffer(t, "claude-opus-4-8", nil, launch.ModelDefaultNo()),
+		mustOffer(t, "claude-sonnet-5-5", nil, launch.ModelDefaultNo(), "sonnet"),
+		mustOffer(t, "claude-sonnet-5", nil, launch.ModelDefaultNo()),
+	})
+	own := launch.NewModelQueryList([]launch.ModelQuery{mustQuery(t, "opus"), mustQuery(t, "sonnet")})
+	candidates := func(policy launch.ModelPolicy) launch.ModelCandidates {
+		return domaintest.Ok(t, launch.NewModelCandidatesBuilder(launch.CatalogStateKnown(), policy).
+			WithOffers(offers).WithRuntimeAliases(own).Build())
+	}
+	passthrough := candidates(launch.ModelPolicyPassthrough())
+	match := func(raw string, cands launch.ModelCandidates) outcome.Of[launch.ModelMatch, launch.Fail] {
+		return launch.MatchModel(mustQuery(t, raw), opt.None[launch.Effort](), cands)
+	}
+
+	for _, raw := range []string{"opus", "Opus", "opus[1m]"} {
+		got := launchtest.ReadMatch(domaintest.Ok(t, match(raw, passthrough)))
+		if got.Canonical != raw || got.WireModel != raw || got.Step != "passthrough" || got.Verification != "passthrough" {
+			t.Fatalf("%s got %+v, want it sent as it is", raw, got)
+		}
+	}
+	// What the catalog declares for the name is the catalog's answer, and wins.
+	if got := launchtest.ReadMatch(domaintest.Ok(t, match("sonnet", passthrough))); got.Canonical != "claude-sonnet-5-5" ||
+		got.Step != "disambiguated" || got.Verification != "verified" {
+		t.Fatalf("declared alias got %+v, want disambiguated claude-sonnet-5-5", got)
+	}
+	// Any other name that fits several offers is still ambiguous, and so is the alias where the channel takes only
+	// what it lists.
+	if code := domaintest.Fails(t, match("claude-opus", passthrough)); code != "conflict launch.model.ambiguous" {
+		t.Fatalf("a prefix of several offers = %q, want conflict launch.model.ambiguous", code)
+	}
+	if code := domaintest.Fails(t, match("opus", candidates(launch.ModelPolicyFixed()))); code != "conflict launch.model.ambiguous" {
+		t.Fatalf("the alias on a fixed channel = %q, want conflict launch.model.ambiguous", code)
+	}
+}
+
 func TestParseValidationAndZeroValueDefects(t *testing.T) {
 	if got := domaintest.Fails(t, launch.ParseModelID("bad model with spaces")); got != "invalid launch.model.invalid model" {
 		t.Fatalf("bad model ID = %q", got)

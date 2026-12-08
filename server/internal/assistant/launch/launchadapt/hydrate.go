@@ -46,7 +46,7 @@ func BuildLaunchFacts(snap assistantwire.LaunchFactsSnapshot) outcome.Of[launch.
 		}
 	}
 	for _, pc := range snap.PairCatalogs {
-		f.AddPairCatalog(pc.Machine, pc.Runtime, pc.Channel, pc.Known, pc.Supply)
+		f.AddPairCatalog(pc)
 	}
 	if snap.Preset != nil {
 		f.AddPreset(*snap.Preset)
