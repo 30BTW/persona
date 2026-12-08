@@ -43,6 +43,9 @@ func (n *Node) markInterruptedIn(rows []proto.Session, live map[string]bool, pas
 		if !st.StartedAt.Before(n.bootAt) {
 			continue // started by this node: it ended on its own, not with a restart
 		}
+		if st.StopCause == proto.StopTaskCompleted || st.StopCause == proto.StopExit {
+			continue // stopped cleanly (completed task or normal exit), never cut off by restart
+		}
 		if !n.paneHostAnswered(st.Pane) {
 			continue // its pane has not been looked at since this node started: not known to have stopped
 		}
