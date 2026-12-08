@@ -812,6 +812,7 @@ struct AssistantSidebar: View {
     @Environment(\.shell) private var shell
     var current: SessionKey?
     var open: (SessionKey) -> Void
+    var openDirectionAgent: (SessionKey) -> Void
     var newConversation: () -> Void
     var openProfile: () -> Void
     var openRoutines: () -> Void
@@ -1959,7 +1960,7 @@ extension AssistantSidebar {
                 let name = model.directionNames[entry.id] ?? entry.session?.title ?? entry.outside?.name ?? ""
                 AssistantSidebarDirection(
                     direction: entry.canDisclose ? model.directionTree?.leader(entry.id) : nil,
-                    id: entry.id, name: name, isShell: isShell, drawer: drawer,
+                    id: entry.id, name: name, isShell: isShell, openAgent: openDirectionAgent,
                     selected: selected, selectedFill: Self.selectedFill, lead: entry.session?.key) { shades in
                     if let session = entry.session {
                         row(session, named: model.directionNames[entry.id], drawsShade: shades)

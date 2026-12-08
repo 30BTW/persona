@@ -242,6 +242,10 @@ struct ShellView: View {
                              model.assistantReveal += 1
                              closeIfLeftOpen()
                          },
+                         openDirectionAgent: { key in
+                             shell.select(0, animated: false)
+                             shell.sidebarDirectionAgent = key
+                         },
                          newConversation: { go(.newConversation) },
                          openProfile: { go(.profile) },
                          openRoutines: { go(.routines) },

@@ -114,6 +114,22 @@ import PersonaWire
         #expect(carryover.assistantAgent == nil && carryover.place == .inbox)
     }
 
+    @Test func directionAgentCarriesItsOriginIntoTheNextTree() {
+        var carryover = FoldNavigationCarryover()
+        let wideTree = UUID()
+        let compactTree = UUID()
+        carryover.recordAssistantAgent(key: agentKey, manager: nil, depth: 1, fromDirection: true,
+                                      tree: wideTree, shown: wideTree)
+
+        carryover.dismissDirectionAgent(agentKey, tree: wideTree, shown: compactTree)
+        let restore = carryover.consumeAssistantRestore(for: compactTree, shown: compactTree)
+        #expect(restore?.agent == .init(key: agentKey, manager: nil, depth: 1, fromDirection: true))
+        #expect(restore?.place == nil)
+
+        carryover.dismissDirectionAgent(agentKey, tree: compactTree, shown: compactTree)
+        #expect(carryover.assistantAgent == nil)
+    }
+
     @Test func sidebarSelectedAgentCarriesIntoShellOnFold() {
         var carryover = FoldNavigationCarryover()
         let sidebarTree = UUID()

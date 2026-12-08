@@ -844,7 +844,7 @@ extension TodoDetailView {
 
 /// Opens an Agent's chat from a todo. On Mac the todos section gives way first, as it does for every other way into a
 /// chat (`MacShellState.willOpen`); the hand-off sheet and the todo's Agent rows share this. `push`: the stack of the page
-/// it is opened from, which it goes on top of (`AppModel.openInPage`); nil from the sidebar.
+/// it is opened from, which it goes on top of (`AppModel.openInPage`); nil for entry points that open the Agent as a root.
 @MainActor func openTodoAgentChat(_ key: SessionKey, in model: AppModel, push: ((SessionKey) -> Void)? = nil) {
     model.openInPage(key, push: push)
 }

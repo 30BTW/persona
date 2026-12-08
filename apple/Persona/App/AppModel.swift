@@ -2674,8 +2674,8 @@ final class AppModel {
     /// An Agent opened from inside a page (a Brief card, Knowledge, a to-do, a meeting, a card in a conversation): a
     /// drill-down (#9971, #12006). `push` puts the chat on top of that page, with Back to it, and the sidebar's selection
     /// stays: the conversation's path (`pushInboxChat`), or a page's own destination (`pushedAgentChat`). A folded child
-    /// opens as its parent with its card shown, as `open` does. With no `push` (the Agents tab's own list, the Mac, the
-    /// sidebar, a sheet), another hub's Agent or a Persona conversation, it opens as `open` does.
+    /// opens as its parent with its card shown, as `open` does. With no `push`, for another hub's Agent, or for a Persona
+    /// conversation, it opens as `open` does.
     func openInPage(_ key: SessionKey, push: ((SessionKey) -> Void)?) {
         guard let push, key.group == (hub?.group ?? ""), session(key)?.assistant != true, key != assistantMain else {
             open(key)

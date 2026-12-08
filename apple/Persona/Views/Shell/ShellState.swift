@@ -109,6 +109,8 @@ import SwiftUI
     var moreShown = false
     /// What the drawer or the home page asked the Assistant page to show; `serial` makes the same request count twice.
     private(set) var request: (page: ShellPage, serial: Int)?
+    /// Taken once by the Assistant stack, including when the drawer first brings that stack to the front.
+    var sidebarDirectionAgent: SessionKey?
     /// What a space's own place asked the Assistant page to start (#24916); `serial` makes the same ask count twice.
     private(set) var spaceStart: (ask: SpaceStartAsk, serial: Int)?
     /// A conversation is spinning up on the Assistant page (`AssistantView.pending`). There is one at a time, so a

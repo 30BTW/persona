@@ -41,7 +41,7 @@ import UIKit
             case .lark: LarkConversationsView()
             case .settings: SettingsView().environment(\.settingsSheet, true)
             case .sidebar:
-                AssistantSidebar(current: nil, open: { _ in }, newConversation: {}, openProfile: {}, openRoutines: {},
+                AssistantSidebar(current: nil, open: { _ in }, openDirectionAgent: { _ in }, newConversation: {}, openProfile: {}, openRoutines: {},
                                  openKnowledge: {}, openSettings: {}, drawer: nil)
             case .todos: TodosView(openDetail: { _ in })
             case .machines: MachinesView()

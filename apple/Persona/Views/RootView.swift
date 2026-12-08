@@ -389,6 +389,8 @@ struct RootView: View {
 @MainActor @Observable final class PadRouter: TabRouter {
     /// What the Persona tab is asked to show; `serial` makes the same request count twice.
     private(set) var request: (page: ShellPage, serial: Int)?
+    /// Taken once by the Assistant stack beside the shared sidebar.
+    var sidebarDirectionAgent: SessionKey?
     /// The tab in front, for Settings to go back to.
     @ObservationIgnored private var front = AppTab.assistant
     /// The Sidebar layout (#6332): no tabs, one page beside the sidebar. A route to Persona goes back to the conversation
@@ -408,6 +410,11 @@ struct RootView: View {
 
     func attach(to model: AppModel) {
         model.tabRouter = self
+        if unified && model.selectedTab == .assistant {
+            // The sidebar starts on the conversation. Attachment leaves any fold carryover for Assistant to restore.
+            front = .assistant
+            return
+        }
         route(model.selectedTab, in: model)
     }
 
@@ -545,6 +552,7 @@ nonisolated struct FoldNavigationCarryover: Equatable, Sendable {
         var key: SessionKey
         var manager: String?
         var depth: Int
+        var fromDirection = false
     }
 
     struct AssistantRestore: Equatable, Sendable {
@@ -607,11 +615,12 @@ nonisolated struct FoldNavigationCarryover: Equatable, Sendable {
     }
 
     /// Records an Agent chat pushed onto Assistant's stack (e.g. from Main Chat, QuestionDock, To-dos, or Inbox).
-    mutating func recordAssistantAgent(key: SessionKey, manager: String?, depth: Int, tree: UUID, shown: UUID?) {
+    mutating func recordAssistantAgent(key: SessionKey, manager: String?, depth: Int, fromDirection: Bool = false,
+                                       tree: UUID, shown: UUID?) {
         guard Self.isActive(tree: tree, shown: shown) else { return }
         if assistantOwner == nil { assistantOwner = tree }
         guard assistantOwner == tree else { return }
-        assistantAgent = PushedAgent(key: key, manager: manager, depth: max(1, depth))
+        assistantAgent = PushedAgent(key: key, manager: manager, depth: max(1, depth), fromDirection: fromDirection)
         sidebarAgent = nil
     }
 
@@ -620,6 +629,13 @@ nonisolated struct FoldNavigationCarryover: Equatable, Sendable {
         guard Self.isActive(tree: tree, shown: shown), assistantOwner == tree else { return }
         if let pushed = assistantAgent, depth < pushed.depth {
             assistantAgent = nil
+        }
+    }
+
+    /// The wide direction Agent sits outside the value path, which can switch roots without changing depth.
+    mutating func dismissDirectionAgent(_ key: SessionKey, tree: UUID, shown: UUID?) {
+        if let agent = assistantAgent, agent.fromDirection, agent.key == key {
+            assistantPathDepthChanged(0, tree: tree, shown: shown)
         }
     }
 
@@ -680,14 +696,21 @@ nonisolated struct FoldNavigationCarryover: Equatable, Sendable {
         carryover.recordPlace(page, tree: tree.id, shown: shown?.tree?.id)
     }
 
-    func recordAssistantAgent(key: SessionKey, manager: String?, depth: Int, tree: BuiltTree?, shown: ShownTree?) {
+    func recordAssistantAgent(key: SessionKey, manager: String?, depth: Int, fromDirection: Bool = false,
+                              tree: BuiltTree?, shown: ShownTree?) {
         guard let tree else { return }
-        carryover.recordAssistantAgent(key: key, manager: manager, depth: depth, tree: tree.id, shown: shown?.tree?.id)
+        carryover.recordAssistantAgent(key: key, manager: manager, depth: depth, fromDirection: fromDirection,
+                                       tree: tree.id, shown: shown?.tree?.id)
     }
 
     func assistantPathDepthChanged(_ depth: Int, tree: BuiltTree?, shown: ShownTree?) {
         guard let tree else { return }
         carryover.assistantPathDepthChanged(depth, tree: tree.id, shown: shown?.tree?.id)
+    }
+
+    func dismissDirectionAgent(_ key: SessionKey, tree: BuiltTree?, shown: ShownTree?) {
+        guard let tree else { return }
+        carryover.dismissDirectionAgent(key, tree: tree.id, shown: shown?.tree?.id)
     }
 
     func clearAssistant(tree: BuiltTree?, shown: ShownTree?) {

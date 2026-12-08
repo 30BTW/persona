@@ -12,13 +12,11 @@ import SwiftUI
 /// right, and while open the rows of its to-dos. Folded at first; this device remembers it per direction. Without a
 /// tree (an older hub, another manager's page, or before it is read) only `head`, as the sidebar drew it before.
 struct AssistantSidebarDirection<Head: View>: View {
-    @Environment(AppModel.self) private var model
     var direction: DirectionTree.Direction?
     /// The direction's name as its row says it, for VoiceOver.
     var name: String
     var isShell: Bool
-    /// The drawer the sidebar is in: closed when an Agent opens (nil as a column).
-    var drawer: AssistantDrawer?
+    var openAgent: (SessionKey) -> Void
     /// Whether the head is the open conversation, and the fill the sidebar marks that with.
     var selected: Bool
     var selectedFill: Color
@@ -32,13 +30,13 @@ struct AssistantSidebarDirection<Head: View>: View {
     @State private var openAgents: Set<String> = []
     @State private var shownTodo: TodoDetailRoute?
 
-    init(direction: DirectionTree.Direction?, id: String, name: String, isShell: Bool, drawer: AssistantDrawer?,
+    init(direction: DirectionTree.Direction?, id: String, name: String, isShell: Bool, openAgent: @escaping (SessionKey) -> Void,
          selected: Bool = false, selectedFill: Color = .clear, lead: SessionKey? = nil,
          @ViewBuilder head: @escaping (_ drawsShade: Bool) -> Head) {
         self.direction = direction
         self.name = name
         self.isShell = isShell
-        self.drawer = drawer
+        self.openAgent = openAgent
         self.selected = selected
         self.selectedFill = selectedFill
         self.lead = lead
@@ -62,7 +60,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         if let direction, open {
             // Whether the filed rows and All › are drawn, and so whether "No open to-dos" still shows, is read by
             // `DirectionFiledRows` alone (P5): the tree's `sessions` and the moves out redraw only it.
-            DirectionFiledRows(direction: direction, name: name, inset: taskInset, drawer: drawer, lead: lead) {
+            DirectionFiledRows(direction: direction, name: name, inset: taskInset, lead: lead, openAgent: openAgent) {
                 Text("No open to-dos")
                     .font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(1)
                     .padding(.leading, taskInset)
@@ -77,10 +75,7 @@ struct AssistantSidebarDirection<Head: View>: View {
                     if openTasks.contains(task.id) {
                         ForEach(task.agentLines(opened: openAgents)) { line in
                             DirectionAgentRow(line: line, inset: taskInset, unfolded: openAgents.contains(line.id),
-                                              toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
-                                drawer?.close()
-                                openTodoAgentChat(key, in: model)
-                            }
+                                              toggle: { openAgents.formSymmetricDifference([line.id]) }, open: openAgent)
                         }
                     }
                 }
@@ -267,18 +262,19 @@ struct DirectionFiledRows<Empty: View, Tasks: View>: View {
     /// The direction's name as its row says it: All › is spoken as whose it is.
     var name: String
     var inset: CGFloat
-    var drawer: AssistantDrawer?
     var lead: SessionKey?
+    var openAgent: (SessionKey) -> Void
     let empty: Empty
     let tasks: Tasks
 
-    init(direction: DirectionTree.Direction, name: String, inset: CGFloat, drawer: AssistantDrawer?, lead: SessionKey?,
+    init(direction: DirectionTree.Direction, name: String, inset: CGFloat, lead: SessionKey?,
+         openAgent: @escaping (SessionKey) -> Void,
          @ViewBuilder empty: () -> Empty, @ViewBuilder tasks: () -> Tasks) {
         self.direction = direction
         self.name = name
         self.inset = inset
-        self.drawer = drawer
         self.lead = lead
+        self.openAgent = openAgent
         self.empty = empty()
         self.tasks = tasks()
     }
@@ -293,10 +289,7 @@ struct DirectionFiledRows<Empty: View, Tasks: View>: View {
         tasks
         if shows {
             ForEach(rows) { row in
-                DirectionFiledRow(row: row, inset: inset) { key in
-                    drawer?.close()
-                    openTodoAgentChat(key, in: model)
-                }
+                DirectionFiledRow(row: row, inset: inset, open: openAgent)
             }
             allRow
         }
