@@ -31,8 +31,7 @@ func cardSupervisionScope(t *testing.T, s *Service, scope string) {
 	})
 }
 
-// With the switch on, a supervised task's Agent's question and permission skip the leader and the main conversation:
-// the apps show them as the owner's (not delegating) and the owner is pushed, as for any card (#20354).
+// The owner switch sends a supervised Agent's question and permission directly to the owner (#20354).
 func TestAgentCardsToOwnerSkipTheSupervisor(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	cardsToOwner(t, e.s, true)
@@ -114,8 +113,7 @@ func TestTurningAgentCardsToOwnerOnReleasesHeldCards(t *testing.T) {
 	waitFor(t, "the released card pushed", func() bool { return e.pushesOf(q.ID) > 0 })
 }
 
-// The default is off: the switch's absence leaves today's routing (TestAskGoesToTheLeaderFirst), and the settings tool
-// reads and writes it.
+// The switch defaults to off and is available to the settings tool.
 func TestAgentCardsToOwnerSetting(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	ctx := context.Background()
@@ -137,8 +135,7 @@ func TestAgentCardsToOwnerSetting(t *testing.T) {
 	}
 }
 
-// With agents.delegate on, the switch also keeps an Agent's question from the assistant's delegate path: it is the
-// owner's at once, not delegating, and the delegate model is never asked (review of #20460).
+// The owner switch takes priority over agents.delegate (#20460).
 func TestAgentCardsToOwnerSuppressesQuestionDelegation(t *testing.T) {
 	df := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
 		return DelegateResult{}, nil
@@ -157,9 +154,7 @@ func TestAgentCardsToOwnerSuppressesQuestionDelegation(t *testing.T) {
 	}
 }
 
-// Only a node's answer that the session is an ordinary Agent hands a card to the owner: an unknown session keeps the
-// existing route, and a scheduled or hub-opened assistant conversation keeps its reviewer from what the manager
-// persisted even when its node reports nothing useful (review of #20460).
+// The owner switch relies on the Node to identify ordinary Agents and preserves hub-recorded reviewers (#20460).
 func TestAgentCardsToOwnerFailsTowardTheExistingRoute(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	cardsToOwner(t, e.s, true)
@@ -211,32 +206,20 @@ func TestAgentCardSupervisionOfCompatibility(t *testing.T) {
 	}
 }
 
-// The default scope (unset Settings) is main_only (#22285): of Agents no party started, only those on main's open
-// to-dos go to a supervisor first; the rest go straight to the owner and record in category 7 without category-0 bugs.
-// An Agent a lead or a side conversation dispatched climbs its custody chain instead, never straight to the owner.
+// The default main_only scope limits supervisor routing for undispatched Agents (#22285).
 func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	ctx := context.Background()
-	// Clear the test-helper override to verify the true zero-value production default.
 	setSettings(t, e.s, func(v *Settings) {
 		off := false
 		v.AgentCardSupervision = ""
 		v.AgentCardsToOwner = nil
 		v.MainTasksQuiet = &off // push cards from closed main-originated tasks too
 	})
-	if got := e.s.agentCardSupervision(ctx); got != agentCardSupervisionMainOnly {
-		t.Fatalf("default agentCardSupervision = %q, want %q", got, agentCardSupervisionMainOnly)
-	}
-	if e.s.agentCardsToOwner(ctx) {
-		t.Fatal("default agentCardsToOwner should be false")
+	if scope, legacy := e.s.agentCardSupervision(ctx), e.s.agentCardsToOwner(ctx); scope != agentCardSupervisionMainOnly || legacy {
+		t.Fatalf("default supervision = (%q, %v), want main_only with the legacy switch off", scope, legacy)
 	}
 
-	// Set up additional ordinary Agents on mac:
-	// - main-worker: open supervised task originated by conv1 (main), supervised by conv1
-	// - main-lead-worker: open supervised task originated by conv1 (main), supervised by lead1
-	// - side-worker: open supervised task originated by side1 (non-main)
-	// - standalone-agent: no open task
-	// - closed-main-worker: accepted task originated by conv1 (closed -> no longer supervised)
 	extra := []proto.Session{
 		{SessionID: "main-worker", MachineID: "mac", Title: "Main task", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()},
 		{SessionID: "main-lead-worker", MachineID: "mac", Title: "Main->Lead task", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()},
@@ -272,8 +255,6 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Task-leader workers: one under a main-originated task leader (in main_only scope), one under a lead1-originated
-	// task leader (dispatched, so on its custody chain).
 	mainLead, leadLead := leaderRef("mac", "main-task-leader"), leaderRef("mac", "lead-task-leader")
 	openTask("Main task leader", "conv1", "conv1", "main-task-leader", sourceLeader, "")
 	openTask("Main sub-worker", mainLead, mainLead, "main-sub-worker", sourceWorker, mainLead)
@@ -286,7 +267,6 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatal("a dispatched task-leader worker must climb its custody chain, not go straight to the owner")
 	}
 
-	// 1. Main-originated tasks (supervised by main OR by lead1) stay routed to their supervisor.
 	mainQ := askQuestion("ix_main_only_in_main", "main-worker")
 	e.raise(mainQ)
 	e.noticeWith("conv1", "interaction_id="+mainQ.ID)
@@ -304,9 +284,6 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatal("main-originated task supervised by lead1 was not routed to lead1 under default main_only")
 	}
 
-	// 2. Agents a lead or a side conversation dispatched climb their custody chain under main_only too: the to-do's
-	// supervisor holds their cards, plans included, and the owner is not pushed. Standalone and closed-main cards go
-	// straight to the owner.
 	sidePlan := askPermission("ix_side_origin_plan", "side-worker")
 	sidePlan.Kind, sidePlan.ToolName = proto.IxPlan, "ExitPlanMode"
 	for _, ix := range []proto.Interaction{askQuestion("ix_lead_origin_q", "worker-1"), askPermission("ix_side_origin_p", "side-worker"), sidePlan} {
@@ -334,7 +311,6 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		}
 	}
 
-	// 3. Card ledger records every out-of-scope ordinary Agent card as category 7 with 0 category-0 bugs.
 	waitFor(t, "out-of-scope cards recorded as agent_cards_to_owner", func() bool {
 		return cardsToday(t, e.s)[cardAgentCardsToOwner].N == len(outOfScope)
 	})
@@ -342,7 +318,6 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatalf("default main_only direct Agent cards produced category-0 bugs: %+v", tally.Bugs)
 	}
 
-	// 4. Safety boundary: lead1's own internal permission still goes to its independent reviewer (conv1).
 	leadOwn := askPermission("ix_lead_internal", "lead1")
 	leadOwn.MachineID = "server"
 	leadOwn.ToolInput = json.RawMessage(`{"command":"ls /tmp | head"}`)
@@ -354,7 +329,6 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 		t.Fatal("lead1 internal permission was pushed to the owner under default main_only")
 	}
 
-	// 5. Main rotation: handOverMainTasks migrates Origin to conv2, so main-worker stays in main_only scope.
 	e.s.handOverMainTasks(ctx, "conv1", "conv2")
 	setSettings(t, e.s, func(v *Settings) { v.Main = "conv2" })
 	if e.s.ownerKeepsAgentCard(ctx, askQuestion("ix_after_rotate", "main-worker")) {
@@ -363,7 +337,7 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 }
 
 func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
-	e := newRouteEnv(t, nil, true)
+	e := newRouteEnv(t, newOrphanPlanFleetMem(), true)
 	cardSupervisionScope(t, e.s, "") // the production default
 	parent := e.agents[0]
 	child := proto.Session{SessionID: "0190abcd-0001-7000-8000-000000000001", MachineID: parent.MachineID, Agent: "codex",
@@ -382,8 +356,7 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	ix := askPermission("ix_native_child_approval", child.SessionID)
 	ix.Agent = "codex"
 	done := e.raise(ix)
-	notice := e.noticeWith("lead1", "interaction_id="+ix.ID)
-	if !strings.Contains(notice, "session_id="+child.SessionID) || e.pushesOf(ix.ID) != 0 {
+	if notice := e.noticeWith("lead1", "interaction_id="+ix.ID); !strings.Contains(notice, "session_id="+child.SessionID) || e.pushesOf(ix.ID) != 0 {
 		t.Fatalf("the approval was not held for the leader with the child's full ID: %s", notice)
 	}
 	if todo, routed := e.s.routedTo(ix.ID, "lead1", false); !routed || todo != e.todo.ID {
@@ -406,13 +379,11 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	raiseNative := func(ix proto.Interaction) <-chan []byte {
 		payload, _ := json.Marshal(map[string]any{"interaction": ix, "codex_parent_session_id": parent.SessionID})
 		reply := make(chan []byte, 1)
-		e.raiseWG.Add(1)
-		go func() {
-			defer e.raiseWG.Done()
+		e.raiseWG.Go(func() {
 			result, _, _ := e.s.NodeRequest(e.raiseCtx, ix.MachineID, "interaction.create", payload)
 			raw, _ := json.Marshal(result)
 			reply <- raw
-		}()
+		})
 		e.noticeWith("lead1", "interaction_id="+ix.ID)
 		return reply
 	}
@@ -428,23 +399,22 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the Node did not receive the supervisor's approval")
 	}
-	assertOwner := func(ix proto.Interaction) {
+	assertOwner := func(t *testing.T, ix proto.Interaction) {
 		t.Helper()
 		e.raise(ix)
-		waitFor(t, "card "+ix.ID+" shown to its owner", func() bool {
-			shown, ok := e.shown(ix.ID)
-			return ok && !shown.Delegating && !heldBySupervisor(e.s, ix.ID)
-		})
+		if shown, ok := e.shown(ix.ID); !ok || shown.Delegating || heldBySupervisor(e.s, ix.ID) {
+			t.Fatalf("card %s was not shown on the owner route", ix.ID)
+		}
 		if err := answer("lead1", ix, ix.SessionID); err == nil {
 			t.Fatalf("the leader approved an owner card %s", ix.ID)
 		}
 	}
-	assertOwner(askPermission("ix_native_manual", manual.SessionID))
+	assertOwner(t, askPermission("ix_native_manual", manual.SessionID))
 	for _, class := range []proto.DecisionClass{proto.DecisionDirection, proto.DecisionOwnerKnows, proto.DecisionOutward,
 		proto.DecisionMoney, proto.DecisionIrreversible, proto.DecisionInPerson} {
 		owner := askPermission("ix_native_child_"+string(class), child.SessionID)
 		owner.DecisionClass = class
-		assertOwner(owner)
+		assertOwner(t, owner)
 	}
 	early.ID = "codex-early-child-off"
 	raiseNative(early)
@@ -456,11 +426,41 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	if err := answer("lead1", early, early.SessionID); err == nil {
 		t.Fatal("the leader answered an unlisted child after supervision was turned off")
 	}
-	assertOwner(askPermission("ix_native_child_off", child.SessionID))
+	assertOwner(t, askPermission("ix_native_child_off", child.SessionID))
+	cardSupervisionScope(t, e.s, "")
+	task := e.todo
+	task.Origin, task.PlanID = "conv1", "plan-shared"
+	task.Supervision = &Supervision{Supervisor: "conv1", SupervisorSource: "plan"}
+	putTodo(e.s, task)
+	if err := e.s.savePlan(t.Context(), &TaskPlan{ID: task.PlanID, Conversation: task.Origin, State: planStarted,
+		Tasks: []PlanTask{{TodoID: task.ID, Machine: child.MachineID, Cwd: child.Cwd, Workspace: &TaskWorkspace{Mode: workspaceNew}}}}); err != nil {
+		t.Fatal(err)
+	}
+	choice := askQuestion("codex-child-choice", child.SessionID)
+	choice.Agent, choice.ToolName, choice.CanCancel, choice.Cwd = "codex", "request_user_input", true, child.Cwd
+	plan := proto.Interaction{ID: "ix_eee38421e86f011b", MachineID: child.MachineID, SessionID: child.SessionID, Cwd: child.Cwd,
+		Kind: proto.IxPlan, Agent: "codex", ToolName: "ExitPlanMode", ToolUseID: "plan-1", Plan: "Run the routing tests.",
+		CreatedAt: choice.CreatedAt, ExpiresAt: choice.ExpiresAt}
+	if got, ok := e.s.dedicatedTaskWorkspaceCard(t.Context(), choice); !ok || got.ID != task.ID {
+		t.Fatal("the child's cwd must match the dedicated task workspace")
+	}
+	t.Run("request_user_input", func(t *testing.T) { assertOwner(t, choice) })
+	t.Run("confirmPlan", func(t *testing.T) { assertOwner(t, plan) })
+	if err := e.s.patchPlanTask(t.Context(), task.PlanID, 0, func(pt *PlanTask) { pt.Readonly = true }); err != nil {
+		t.Fatal(err)
+	}
+	if res, decided, err := e.s.capabilityDecide(t.Context(), plan); err != nil || !decided || res.Approve == nil || *res.Approve {
+		t.Fatalf("read-only child plan must be denied by policy: %+v, decided=%v, err=%v", res, decided, err)
+	}
+	child.ParentSessionID = child.ParentThreadID // The runtime's public parent mapping has not arrived yet.
+	e.listed(parent.MachineID, append(slices.Clone(e.agents), child, manual)...)
+	choice.ID = "codex-child-choice-unmapped-parent"
+	plan.ID, plan.ToolUseID = "ix_cb386a613077a2c8", "plan-2"
+	t.Run("unmapped_parent/request_user_input", func(t *testing.T) { assertOwner(t, choice) })
+	t.Run("unmapped_parent/confirmPlan", func(t *testing.T) { assertOwner(t, plan) })
 }
 
-// Under scope "supervised", any open supervised to-do (including direction-lead tasks) routes to its supervisor,
-// while standalone ordinary Agents with no open supervised to-do go straight to the owner.
+// Supervised tasks route to their supervisor; standalone Agents route to the owner.
 func TestAgentCardSupervisionScopeSupervised(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	cardSupervisionScope(t, e.s, agentCardSupervisionSupervised)

@@ -26,28 +26,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Where a card goes: one function (the unified dispatch and supervision design, section 3.3.2). A card an Agent raises
-// is settled in three steps, the same for every way the Agent was started:
+// An Agent's card is settled in three steps (unified dispatch and supervision, section 3.3.2):
 //
-//  1. Its session's level decides (capability.Decide, capabilityDecide): within the level it is allowed, past a
-//     read-only level it is refused with the reason; neither becomes a card. This runs in nodeInteraction, before the
-//     card exists. A standing authorization answers next.
-//  2. A card that is the owner's own (the six kinds: direction and goals, what only the owner knows, acting in the
-//     owner's name, spending, what cannot be undone, the owner's own action; and an owner proposal) goes to the owner
-//     (ownersOwnCard). Closing or stopping an agent within the asker's own custody is not "cannot be undone".
-//  3. Every other card of an agent a party dispatched (a permission, a question, a plan) climbs that agent's custody
-//     chain (custody.Chain): any agent that started it (asked on its A2A task, chainCardToAgent), the conversation that
-//     dispatched it, its space's supervisor, and the main conversation. Each conversation gets the card as a relay, in
-//     its turn too (a2aAttachInTurn), and answers it itself (interaction_answer); one that does not within askHoldFor of
-//     being shown it, or ends its turns without acting on it, hands it up. The chain stops at the main conversation: there the card waits for the
-//     main conversation, and no timeout ever hands it to the owner (askTick, climbChainCardLocked). The owner is not on
-//     the chain.
+//  1. The session level allows or refuses requests before a card exists (capabilityDecide).
+//     A standing authorization answers next.
+//  2. The owner's six decision classes and owner proposals go to the owner (ownersOwnCard). An asker may still close
+//     or stop an agent within its custody.
+//  3. Other dispatched cards climb the custody chain from the launching agent through the dispatching conversation
+//     and space supervisor to main. Each can answer with interaction_answer while it holds the relay. An inherited
+//     route requires a Node that can apply the supervisor's answer.
 //
-// The owner's switch "Agents' cards to me" (Settings.AgentCardSupervision "off") short-cuts step 3 to the owner; it is
-// the owner's choice, never a timeout's. A supervised to-do's agent still has its cards delivered through its to-do's
-// supervision ladder (routeAsk), whose supervisor is the chain's first conversation; any card that ladder does not take
-// (a task leader's worker) climbs the chain. A card of a conversation itself, or of an Agent no party started, keeps
-// the routes it had (an assistant conversation's own reviewer, the owner).
+// "Agents' cards to me" sends step 3 to the owner. Supervised to-dos try their own ladder first (routeAsk).
 
 // capabilityDecide is step 1 for a permission or plan card ix: the level of the session that raised it settles it when
 // the hub resolved one (sessionLevel). It returns the answer and true when the level settled the card, so no card is
@@ -101,7 +90,7 @@ func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (strin
 	if err != nil || level != "" {
 		return level, err
 	}
-	if dispatch := s.cardDispatch(ctx, ix); dispatch != "" && dispatch != ix.SessionID {
+	if dispatch, _ := s.dispatchForCard(ctx, ix); dispatch != "" && dispatch != ix.SessionID {
 		ix.SessionID = dispatch
 		// Inherit a parent's read-only restriction. Its other modes cannot grant the child a capability.
 		level, err := s.directSessionLevel(ctx, ix)
@@ -173,25 +162,42 @@ func (s *Service) dispatchedAgent(ctx context.Context, machine, session string) 
 	return len(s.custodyRows(ctx, s.canonical(machine), session)) > 0
 }
 
-// cardDispatch returns the recorded dispatch used for this card. Native Codex children inherit their nearest
-// dispatched worker's card route without becoming directly linked to its to-do or gaining general tool custody.
+// cardDispatch finds a card's dispatch. Codex children can inherit the route of their nearest dispatched ancestor.
 func (s *Service) cardDispatch(ctx context.Context, ix proto.Interaction) string {
-	machine, session := s.canonical(ix.MachineID), ix.SessionID
-	if s.dispatchedAgent(ctx, machine, session) {
-		return session
-	}
-	if session == "" || s.settings(ctx).supervisorConversation(session) {
+	dispatch, ownerOnly := s.dispatchForCard(ctx, ix)
+	if ownerOnly {
 		return ""
 	}
-	parent := s.nativeCodexParent(ctx, ix)
-	if parent == "" && ix.Agent == "codex" && ix.Kind == proto.IxPermission && strings.HasPrefix(ix.ID, "codex-") {
-		return "" // Older app-server observers cannot apply a supervisor's answer.
+	return dispatch
+}
+
+// dispatchForCard reports the recorded dispatch and whether the Node requires an owner answer.
+func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (dispatch string, ownerOnly bool) {
+	machine, session := s.canonical(ix.MachineID), ix.SessionID
+	if s.dispatchedAgent(ctx, machine, session) {
+		return session, false
 	}
-	return cardpolicy.CodexDispatchAncestor(session, parent, custodyDepth, func(id string) (proto.Session, bool) {
+	if session == "" || s.settings(ctx).supervisorConversation(session) {
+		return "", false
+	}
+	parent := s.nativeCodexParent(ctx, ix)
+	// Shared requests use codex- IDs, while confirmPlan uses a stable ix_ ID.
+	unverifiedObserver := parent == "" && ix.Agent == "codex" && (strings.HasPrefix(ix.ID, "codex-") ||
+		ix.Kind == proto.IxPlan && ix.ToolName == "ExitPlanMode" && strings.HasPrefix(ix.ID, "ix_"))
+	if unverifiedObserver && ix.Kind == proto.IxPermission {
+		return "", false // Preserve the observer permission boundary for Nodes that omit the parent.
+	}
+	dispatch = cardpolicy.CodexDispatchAncestor(session, parent, custodyDepth, func(id string) (proto.Session, bool) {
 		return s.nodeSession(machine, id)
 	}, func(id string) bool {
 		return s.ensureTodosLoaded(ctx) == nil && s.dispatchedAgent(ctx, machine, id)
 	})
+	if !unverifiedObserver || dispatch != "" {
+		return dispatch, unverifiedObserver
+	}
+	row, listed := s.nodeSession(machine, session)
+	return "", listed && row.Agent == "codex" && row.IsSubagent && !row.IsDeleted() && row.ParentMachineID() == "" &&
+		(row.SourceKind == "codex_app_server" || row.SourceKind == "codex_history")
 }
 
 type nativeCodexCardKey struct{}
@@ -216,9 +222,7 @@ func (s *Service) nativeCodexParent(ctx context.Context, ix proto.Interaction) s
 	return ""
 }
 
-// routeCard is where new card ix goes (announce): the routes fixed before any decision (an Orca owner item, a watch
-// command's reviewer), a standing authorization, then steps 2 and 3 for an agent a party dispatched, and for any other
-// card the routes it had.
+// routeCard announces a card after checking fixed routes and standing authorizations.
 func (s *Service) routeCard(ix proto.Interaction) {
 	// The owner answers this in Orca. Do not delegate it, route it to a supervisor, or fold a quiet task's
 	// copy into the main conversation: an answer from there cannot be written back.
@@ -243,8 +247,7 @@ func (s *Service) routeCard(ix proto.Interaction) {
 		s.tellApps(ix) // Retain the card for explicit inspection without routing it into Assistant context.
 		return
 	}
-	// The owner is in this turn and no task supervises the agent. Do not relay the question, and do not let a
-	// word list call it an outward send. The source stamped here is what the ledger records.
+	// Keep the owner's interactive questions on their own route and ledger source.
 	if s.claimOwnerTurnQuestion(ix) {
 		s.tell(ix)
 		return
@@ -303,27 +306,24 @@ func (s *Service) restoreOnChain(ctx context.Context, ix proto.Interaction) bool
 	return s.routeOnChain(ix)
 }
 
-// routeDispatchedCard is steps 2 and 3 for card ix of an agent a party dispatched: the owner's switch "Agents' cards
-// to me" hands every card to the owner, a supervised to-do's ladder delivers what it takes (and an open to-do's card it
-// declines keeps its routes), the owner's own card goes to the owner, and every other card climbs the agent's custody
-// chain. False for any other card, which keeps the routes it had: a private card, a hub card (an extension or a
-// confirmation), an agent no party started.
+// routeDispatchedCard routes dispatched cards through the task ladder or custody chain, with owner decisions first.
+// Private, hub, and independent Agent cards keep their own routes.
 func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
 	if ix.Private || ix.SessionID == "" || hubCardSource(ix) != "" {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), askOwnerLookup)
 	defer cancel()
-	dispatch := s.cardDispatch(ctx, ix)
-	if dispatch == "" {
-		return false
-	}
-	if s.agentCardsToOwner(ctx) {
+	dispatch, ownerOnly := s.dispatchForCard(ctx, ix)
+	if ownerOnly || dispatch != "" && s.agentCardsToOwner(ctx) {
 		if !s.ownersOwnCard(ctx, ix) {
 			s.stampOwnerAgentCard(ix)
 		}
 		s.tell(ix)
 		return true
+	}
+	if dispatch == "" {
+		return false
 	}
 	if dispatch != ix.SessionID && s.ownersOwnCard(ctx, ix) {
 		s.tell(ix)
