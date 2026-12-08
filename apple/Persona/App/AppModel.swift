@@ -1053,6 +1053,9 @@ final class AppModel {
         }
         connection.lives = { [weak self] in self?.links.map(\.live) ?? [] }
         connection.onPathChange = { [weak self] in self?.recheckRoutes() }
+        #if DEBUG
+        connection.traceShown = { [weak self] phase in self?.traceLink(nil, line: "link shown \(phase)") }
+        #endif
         buildLinks()
         if registry.hubs.isEmpty, !registryUnreadable, UserDefaults.standard.bool(forKey: Self.demoKey) {
             links = [makeLink("", .demo)]
@@ -1234,6 +1237,24 @@ final class AppModel {
     }
 
 
+    #if DEBUG
+    /// The hub link as each open chat saw it, in DEBUG and UI test builds (`ChatTrace`, #25684): `group`'s socket state, or
+    /// `line`, written into its subscribed chats (every group's for a nil group). A UI run once stayed on the loading
+    /// skeleton with Connecting… though the hub had answered the first page and the socket had subscribed, and nothing on
+    /// the device said which way it went.
+    func traceLink(_ group: String?, line: String? = nil) {
+        let text: String
+        if let line {
+            text = line
+        } else if let group, let live = link(group)?.live {
+            text = "link \(ChatTrace.linkState(live.state)) stalled=\(live.stalled ? 1 : 0) grace=\(live.inGrace ? 1 : 0)"
+        } else {
+            return
+        }
+        for key in subscribers.keys where group == nil || key.group == group { ChatTrace.shared.note(key, text) }
+    }
+    #endif
+
     func makeLink(_ group: String, _ config: ServerConfig) -> HubLink {
         let pins = PinsStore(deps: .init(api: { [weak self] in self?.api(group) }, report: { [weak self] in self?.show($0) },
                                          suffix: group))
@@ -1276,6 +1297,9 @@ final class AppModel {
         link.live.onChange = { [weak self] in
             self?.connection.update()
             self?.socketChanged(group)
+            #if DEBUG
+            self?.traceLink(group)
+            #endif
         }
         link.live.onAttempt = { [weak self] config, outcome, since in self?.socketTried(group, config, outcome, since: since) }
         link.live.credential = { [weak self] config in DeviceCredentialTrade.current(config, traded: self?.tradedTokens ?? [:]) }
@@ -2771,6 +2795,9 @@ final class AppModel {
         if let c = chats[key] { return c }
         AgentSync.stopDiskPull(key)
         let c = ChatStore(key: key, cacheFolder: stateFolder)
+        #if DEBUG
+        ChatTrace.shared.note(key, "store made items=\(c.items.count) covered=\(c.covered)")
+        #endif
         c.onArrived = { [weak self] in self?.saveOutbox() }
         c.onArrivedMessages = { [weak self] messages in
             for message in messages { self?.agentSwitch.noteSendEchoed(key, id: message.id) }
@@ -2801,6 +2828,9 @@ final class AppModel {
         #if DEBUG && os(iOS)
         if let store = chats[key] { ProductionContinuityShadow.shared.close(store) }
         #endif
+        #if DEBUG
+        if chats[key] != nil { ChatTrace.shared.note(key, "store dropped: its group went away") }
+        #endif
         chats[key] = nil
         chatUse[key] = nil
         subscribers[key] = nil
@@ -2823,6 +2853,9 @@ final class AppModel {
             chats[k]?.stopCaching()
             #if DEBUG && os(iOS)
             if let store = chats[k] { ProductionContinuityShadow.shared.close(store) }
+            #endif
+            #if DEBUG
+            ChatTrace.shared.note(k, "store evicted from memory")
             #endif
             chats[k] = nil
             chatUse[k] = nil
@@ -3486,6 +3519,15 @@ final class AppModel {
     private func applyBatch(_ store: ChatStore, kind: NativeContinuityInput.Kind, items: [Item], span: ItemSpan,
                             backlog: Bool = false, hasMore: Bool? = nil, moreAfter: Bool = false, fallback: Bool = false) -> ChatStore.Gap {
         guard store.acceptsClearBoundary(span) else { return .none }
+        #if DEBUG
+        let before = (count: store.items.count, resets: store.resets, history: store.history)
+        defer {
+            if store.resets != before.resets || (before.count > 0 && store.items.isEmpty) {
+                ChatTrace.shared.note(store.key, "store emptied by \(kind) batch: items \(before.count)→\(store.items.count) "
+                                      + "resets \(before.resets)→\(store.resets) history \(store.history == before.history ? "same" : "changed")")
+            }
+        }
+        #endif
         applyClearBoundary(span, to: store)
         #if DEBUG
         let gap = store.apply(.batch(kind, items: items, span: span, backlog: backlog,
@@ -3659,6 +3701,9 @@ final class AppModel {
             }
             settle(key, gap)
         } catch {
+            #if DEBUG
+            ChatTrace.shared.note(key, "items failed: \(ChatTrace.failure(error))" + (isAutoRetry ? " (auto retry)" : ""))
+            #endif
             guard !Task.isCancelled, itemsLoadGenerations[key] == generation else { return }
             if (error as? APIError)?.code == "conversation_deleted" {
                 landDeletedConversation(key)
@@ -3727,7 +3772,15 @@ final class AppModel {
         }
         for _ in 0..<8 {
             guard shouldApply?() ?? true else { return }
-            let response = try? await api.items(key, afterSeq: store.covered)
+            let response: APIClient.NewerResponse?
+            do {
+                response = try await api.items(key, afterSeq: store.covered)
+            } catch {
+                #if DEBUG
+                ChatTrace.shared.note(key, "fill failed after covered=\(store.covered): \(ChatTrace.failure(error))")
+                #endif
+                response = nil
+            }
             guard shouldApply?() ?? true else { return }
             guard let r = response, store.acceptsClearBoundary(r.span) else { return }
             let gap = applyBatch(store, kind: .after, items: r.items, span: r.span, moreAfter: r.moreAfter == true, fallback: r.fallback == true)
@@ -3779,6 +3832,9 @@ final class AppModel {
             #endif
             ChatTrace.shared.note(key, "reload n=\(page.items.count) to=\(page.span.to.map(String.init) ?? "?") kept=\(chat(key).items.count - page.items.count)")
         } catch {
+            #if DEBUG
+            ChatTrace.shared.note(key, "reload failed: \(ChatTrace.failure(error))")
+            #endif
             // The defer reports one failed completion for both transport errors and fence cancellation.
             if shouldApply?() ?? true {
                 let store = chat(key)
@@ -4935,6 +4991,9 @@ final class AppModel {
                 guard !isDeletedConversation(key) else { break }
                 connection.caughtUp(Self.catchUpPart(key))
                 let store = chat(key)
+                #if DEBUG
+                ChatTrace.shared.note(key, "hub error frame (items \(store.items.count), anchored \(store.anchored ? 1 : 0))")
+                #endif
                 if store.items.isEmpty || !store.anchored {
                     let failure = ItemsLoadErrorClassifier.classifyAPIError(status: 0, code: nil, message: message, rawMessage: message)
                     store.recordItemsLoadError(failure, historyNotFound: false)

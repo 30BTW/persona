@@ -34,10 +34,20 @@ final class ConnectionStatus {
     /// connected counts as connected for its grace (8 s, 30 s for a hub restart: LiveConnection.inGrace); when that
     /// runs out the titles change at once.
     private(set) var shown: Phase = .online {
-        didSet { if shown != oldValue { onShown?(shown) } }
+        didSet {
+            guard shown != oldValue else { return }
+            onShown?(shown)
+            #if DEBUG
+            traceShown?(shown)
+            #endif
+        }
     }
     /// Told of each new `shown` as it is set (the iPhone shell's floating link pill: docs/apple/shell.md「Connection status and toasts」).
     @ObservationIgnored var onShown: ((Phase) -> Void)?
+    #if DEBUG
+    /// Told of each new `shown` too, for the open chats' traces in DEBUG and UI test builds (`AppModel.traceLink`, #25684).
+    @ObservationIgnored var traceShown: ((Phase) -> Void)?
+    #endif
     private(set) var networkUp = true
     private(set) var catchingUp = false
     /// The last time everything was fine (for the details: 「上次连上 3 分钟前」).

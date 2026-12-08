@@ -71,6 +71,25 @@ final class ChatTrace {
             + (backlog ? " backlog" : "") + " gap=\(gap) covered=\(covered) resets=\(resets)"
     }
 
+    #if DEBUG
+    /// A socket's state for the trace: the failure's words are the system's or the app's own, never a message's.
+    static func linkState(_ state: LiveConnection.State) -> String {
+        switch state {
+        case .idle: "idle"
+        case .connecting: "connecting"
+        case .connected: "connected"
+        case .failed(let why): "failed(\(why))"
+        }
+    }
+
+    /// Why a history read failed, for the trace: the error's domain and code, and the hub's status and code if it answered.
+    static func failure(_ error: Error) -> String {
+        if let api = error as? APIError { return "hub status=\(api.status) code=\(api.code ?? "-")" }
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code)" + (error.isCancellation ? " cancelled" : "")
+    }
+    #endif
+
     /// The end of the chat as drawn: its last lines, newest last, with what the view had then.
     static func screen(_ lines: [ChatLine], live: Int, streaming: Bool, running: Bool, frozen: Bool, withheld: Int) -> String {
         "lines \(lines.count) …" + lines.suffix(5).map { " " + code($0) }.joined()
