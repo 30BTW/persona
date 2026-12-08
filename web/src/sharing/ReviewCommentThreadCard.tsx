@@ -129,27 +129,27 @@ export function ReviewCommentThreadCard({
   return (
     <article
       data-review-thread-id={comment.id}
-      className={`flex flex-col gap-2.5 rounded-card border px-3.5 py-3 text-[13px] transition-colors ${
+      className={`flex flex-col gap-2.5 rounded-card border px-3.5 py-3 text-meta transition-colors ${
         highlighted ? "border-accent-ink bg-accent-tint/30" : "border-line bg-surface"
       }`}
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+      <div className="flex flex-wrap items-center gap-1.5 text-label">
         <strong className="text-ink">{comment.author_name}</strong>
         {comment.author_role === "owner" && (
           <Pill size="sm" tone="accent">{lbl("owner_badge")}</Pill>
         )}
         {comment.invite_label && (
-          <span className="rounded-full bg-field px-2 py-0.5 text-[11px] font-medium text-ink-2" data-review-invite-badge>
+          <span className="rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-ink-2" data-review-invite-badge>
             {lbl("comment_via_invite", { label: comment.invite_label })}
           </span>
         )}
         <Pill size="sm" tone={STATUS_TONE[status]}>
           {lbl(`status_${status}`)}
         </Pill>
-        <span className="ml-auto text-[11px] text-ink-3">{fmtTime(comment.created_at)}</span>
+        <span className="ml-auto text-submeta text-ink-3">{fmtTime(comment.created_at)}</span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-ink-2">
+      <div className="flex flex-wrap items-center gap-2 text-submeta text-ink-2">
         {onSelectSection ? (
           <button
             type="button"
@@ -166,23 +166,23 @@ export function ReviewCommentThreadCard({
 
       {comment.quote_text && (
         <blockquote
-          className="border-l-2 border-accent-ink/70 pl-2.5 text-[12px] text-ink-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
+          className="border-l-2 border-accent-ink/70 pl-2.5 text-label text-ink-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
           data-review-comment-quote
         >
           {comment.quote_text}
         </blockquote>
       )}
 
-      <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed text-ink">
+      <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-meta leading-relaxed text-ink">
         {comment.body}
       </div>
 
       {(comment.resolution_note || comment.resolved_in_snapshot_id) && (
-        <div className="rounded-control border border-line bg-inset px-2.5 py-2 text-[12px] text-ink-2">
+        <div className="rounded-control border border-line bg-inset px-2.5 py-2 text-label text-ink-2">
           <div className="font-medium text-ink">{lbl("fix_note_label")}</div>
           {comment.resolution_note && <p className="mt-0.5 whitespace-pre-wrap">{comment.resolution_note}</p>}
           {comment.resolved_in_snapshot_id && (
-            <div className="mt-1 text-[11px] text-ink-3">
+            <div className="mt-1 text-submeta text-ink-3">
               {lbl("fix_snapshot_label")}:{" "}
               {otherSnapshots.find((s) => s.id === comment.resolved_in_snapshot_id)?.title ?? comment.resolved_in_snapshot_id}
             </div>
@@ -193,17 +193,17 @@ export function ReviewCommentThreadCard({
       {replies.length > 0 && (
         <div className="flex flex-col gap-2 border-l-2 border-line pl-3">
           {replies.map((rep) => (
-            <div key={rep.id} className="flex flex-col gap-1 rounded-control bg-inset px-2.5 py-2 text-[12.5px]">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+            <div key={rep.id} className="flex flex-col gap-1 rounded-control bg-inset px-2.5 py-2 text-tree-row">
+              <div className="flex flex-wrap items-center gap-1.5 text-submeta">
                 <strong className="text-ink">{rep.author_name}</strong>
                 {rep.author_role === "owner" && <Pill size="sm" tone="accent">{lbl("owner_badge")}</Pill>}
                 {rep.visibility === "internal" && <Pill size="sm">{lbl("visibility_internal_badge")}</Pill>}
                 {rep.invite_label && (
-                  <span className="rounded-full bg-field px-1.5 py-0.5 text-[10.5px] text-ink-2">
+                  <span className="rounded-full bg-field px-1.5 py-0.5 text-submeta text-ink-2">
                     {lbl("comment_via_invite", { label: rep.invite_label })}
                   </span>
                 )}
-                <span className="ml-auto text-[11px] text-ink-3">{fmtTime(rep.created_at)}</span>
+                <span className="ml-auto text-submeta text-ink-3">{fmtTime(rep.created_at)}</span>
               </div>
               <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-ink">{rep.body}</div>
             </div>
@@ -211,7 +211,7 @@ export function ReviewCommentThreadCard({
         </div>
       )}
 
-      {errorMsg && <p role="alert" className="text-[12px] text-red">{errorMsg}</p>}
+      {errorMsg && <p role="alert" className="text-label text-red">{errorMsg}</p>}
 
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <Button size="sm" tone="secondary" onClick={() => setReplyOpen((v) => !v)}>
@@ -234,7 +234,7 @@ export function ReviewCommentThreadCard({
 
       {replyOpen && (
         <form onSubmit={(e) => void handleReplySubmit(e)} className="flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+          <div className="flex flex-wrap items-center gap-2 text-submeta">
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input
                 type="radio"
@@ -255,7 +255,7 @@ export function ReviewCommentThreadCard({
             </label>
           </div>
           <textarea
-            className="min-h-[64px] w-full rounded-control border border-line-strong bg-field px-2.5 py-2 text-[12.5px] text-ink outline-none focus:border-accent-ink"
+            className="min-h-[64px] w-full rounded-control border border-line-strong bg-field px-2.5 py-2 text-tree-row text-ink outline-none focus:border-accent-ink"
             placeholder={lbl("reply_placeholder")}
             value={replyBody}
             maxLength={4000}
@@ -280,7 +280,7 @@ export function ReviewCommentThreadCard({
               <button
                 key={st}
                 type="button"
-                className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                className={`rounded-full px-2.5 py-1 text-submeta font-medium transition-colors ${
                   draftStatus === st
                     ? "bg-accent-ink text-page"
                     : "border border-line-strong bg-surface text-ink-2 hover:bg-hover"
@@ -292,7 +292,7 @@ export function ReviewCommentThreadCard({
             ))}
           </div>
           <textarea
-            className="min-h-[56px] w-full rounded-control border border-line-strong bg-field px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent-ink"
+            className="min-h-[56px] w-full rounded-control border border-line-strong bg-field px-2.5 py-1.5 text-tree-row text-ink outline-none focus:border-accent-ink"
             placeholder={lbl("fix_note_placeholder")}
             value={draftNote}
             maxLength={4000}
@@ -300,10 +300,10 @@ export function ReviewCommentThreadCard({
             onChange={(e) => setDraftNote(e.target.value)}
           />
           {otherSnapshots.length > 0 && (
-            <label className="flex flex-col gap-1 text-[11.5px] text-ink-2">
+            <label className="flex flex-col gap-1 text-submeta text-ink-2">
               <span>{lbl("fix_snapshot_label")}</span>
               <select
-                className="rounded-control border border-line-strong bg-field px-2 py-1.5 text-[12px] text-ink"
+                className="rounded-control border border-line-strong bg-field px-2 py-1.5 text-label text-ink"
                 value={draftSnapshotID}
                 disabled={fixBusy}
                 onChange={(e) => setDraftSnapshotID(e.target.value)}
@@ -329,18 +329,18 @@ export function ReviewCommentThreadCard({
       )}
 
       {eventsOpen && events.length > 0 && (
-        <div className="flex flex-col gap-1.5 rounded-control border border-line bg-inset px-2.5 py-2 text-[11.5px] text-ink-2">
+        <div className="flex flex-col gap-1.5 rounded-control border border-line bg-inset px-2.5 py-2 text-submeta text-ink-2">
           {events.map((ev) => (
             <div key={ev.id} className="flex flex-wrap items-baseline gap-1.5">
               <strong className="text-ink">{ev.actor_name}</strong>
               <span>{lbl(`event_kind_${ev.event_kind}`)}</span>
               {ev.from_status && ev.to_status && ev.from_status !== ev.to_status && (
-                <span className="font-mono text-[11px] text-ink">
+                <span className="font-mono text-submeta text-ink">
                   {lbl(`status_${ev.from_status}`)} → {lbl(`status_${ev.to_status}`)}
                 </span>
               )}
               {ev.note && <span className="text-ink-2">· {ev.note}</span>}
-              <span className="ml-auto text-[10.5px] text-ink-3">{fmtTime(ev.created_at)}</span>
+              <span className="ml-auto text-submeta text-ink-3">{fmtTime(ev.created_at)}</span>
             </div>
           ))}
         </div>

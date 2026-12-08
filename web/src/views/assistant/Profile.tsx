@@ -109,8 +109,8 @@ export function Profile({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 <Icon name="read" size={14} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium text-ink">{t("review-sharing.nav_title")}</span>
-                <span className="block truncate text-[11.5px] text-ink-3">{t("review-sharing.assistant_entry_desc")}</span>
+                <span className="block text-meta font-medium text-ink">{t("review-sharing.nav_title")}</span>
+                <span className="block truncate text-submeta text-ink-3">{t("review-sharing.assistant_entry_desc")}</span>
               </span>
               {reviewsUnread > 0 && (
                 <Pill tone="accent">{t("review-sharing.unread_comments", { count: reviewsUnread })}</Pill>

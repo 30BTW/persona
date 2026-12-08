@@ -630,7 +630,7 @@ export function ReviewsPage({
     <div className="flex h-full flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
-        <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">
+        <h1 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">
           {lbl("nav_title")}
         </h1>
         <Button size="sm" tone="quiet" onClick={() => void loadList()} disabled={listBusy}>
@@ -647,7 +647,7 @@ export function ReviewsPage({
           <div className="flex flex-col gap-2 border-b border-line p-3">
             <input
               type="search"
-              className="w-full rounded-control border border-line-strong bg-field px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent-ink"
+              className="w-full rounded-control border border-line-strong bg-field px-2.5 py-1.5 text-tree-row text-ink outline-none focus:border-accent-ink"
               placeholder={lbl("center_search_placeholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -657,7 +657,7 @@ export function ReviewsPage({
                 <button
                   key={f}
                   type="button"
-                  className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                  className={`rounded-full px-2.5 py-1 text-submeta font-medium transition-colors ${
                     listFilter === f
                       ? "bg-accent-ink text-page"
                       : "border border-line bg-inset text-ink-2 hover:bg-hover"
@@ -673,18 +673,18 @@ export function ReviewsPage({
           <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-3">
             {listBusy && reviews.length === 0 && <Loading label={lbl("nav_title")} />}
             {listError && (
-              <div role="alert" className="rounded-control border border-line bg-inset p-3 text-[12px] text-red">
+              <div role="alert" className="rounded-control border border-line bg-inset p-3 text-label text-red">
                 {listError}
               </div>
             )}
             {!listBusy && docGroups.length === 0 && (
-              <p className="px-2 py-4 text-[12.5px] text-ink-2">{lbl("empty_list")}</p>
+              <p className="px-2 py-4 text-tree-row text-ink-2">{lbl("empty_list")}</p>
             )}
 
             {docGroups.map((grp) => (
               <div key={grp.key} className="space-y-1.5">
                 {grp.items.length > 1 && (
-                  <div className="flex items-center justify-between px-2 pt-1 text-[11px] font-medium text-ink-3">
+                  <div className="flex items-center justify-between px-2 pt-1 text-submeta font-medium text-ink-3">
                     <span className="truncate">{grp.title}</span>
                     <span className="shrink-0">{lbl("center_version_group_count", { count: grp.items.length })}</span>
                   </div>
@@ -707,13 +707,13 @@ export function ReviewsPage({
                       }`}
                     >
                       <div className="flex items-start gap-2">
-                        <strong className="min-w-0 flex-1 truncate text-[13px] text-ink">{rev.title}</strong>
+                        <strong className="min-w-0 flex-1 truncate text-meta text-ink">{rev.title}</strong>
                         <Pill size="sm" tone={snapshotTone(rev.status)}>{lbl(`status_${rev.status}`)}</Pill>
                       </div>
                       {rev.source_item_id && (
-                        <div className="mt-1 truncate font-mono text-[11px] text-ink-3">{rev.source_item_id}</div>
+                        <div className="mt-1 truncate font-mono text-submeta text-ink-3">{rev.source_item_id}</div>
                       )}
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-2">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-submeta text-ink-2">
                         {unread > 0 && (
                           <span className="rounded-full bg-status-needs/15 px-1.5 py-0.5 font-semibold text-status-needs tabular-nums">
                             {lbl("unread_comments", { count: unread })}
@@ -739,9 +739,9 @@ export function ReviewsPage({
           {!selectedId && (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <div className="max-w-md space-y-2">
-                <h2 className="text-[16px] font-semibold text-ink">{lbl("nav_title")}</h2>
-                <p className="text-[13px] text-ink-2">{lbl("center_subtitle")}</p>
-                <p className="text-[12.5px] text-ink-3">{lbl("center_select_hint")}</p>
+                <h2 className="text-base font-semibold text-ink">{lbl("nav_title")}</h2>
+                <p className="text-meta text-ink-2">{lbl("center_subtitle")}</p>
+                <p className="text-tree-row text-ink-3">{lbl("center_select_hint")}</p>
               </div>
             </div>
           )}
@@ -754,7 +754,7 @@ export function ReviewsPage({
 
           {selectedId && detailError && !activeReview && (
             <div className="p-6">
-              <div role="alert" className="rounded-control border border-line bg-inset p-4 text-[13px] text-red">
+              <div role="alert" className="rounded-control border border-line bg-inset p-4 text-meta text-red">
                 {detailError}
               </div>
             </div>
@@ -772,7 +772,7 @@ export function ReviewsPage({
                   >
                     {lbl("back")}
                   </Button>
-                  <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">
+                  <h2 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">
                     {activeReview.title}
                   </h2>
                   <Pill size="sm" tone={snapshotTone(activeReview.status)}>
@@ -790,7 +790,7 @@ export function ReviewsPage({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-2">
+                <div className="flex flex-wrap items-center gap-2 text-label text-ink-2">
                   <span>
                     {lbl("meta_summary", { comments: activeReview.comment_count, assets: detail.assets.length })} ·{" "}
                     {fmtTime(activeReview.expires_at)}
@@ -831,7 +831,7 @@ export function ReviewsPage({
                     </Button>
                     {activeReview.status !== "revoked" && activeReview.status !== "expired" && (
                       <>
-                        <label className="flex items-center gap-1.5 text-[12px]">
+                        <label className="flex items-center gap-1.5 text-label">
                           <span>{lbl("lock_toggle")}</span>
                           <Switch
                             label={lbl("lock_toggle")}
@@ -849,7 +849,7 @@ export function ReviewsPage({
                 </div>
 
                 {digestResult && (
-                  <div role="status" className="rounded-control border border-line bg-inset px-3 py-2 text-[12px] text-ink-2">
+                  <div role="status" className="rounded-control border border-line bg-inset px-3 py-2 text-label text-ink-2">
                     {lbl(digestResult.notified ? "digest_sent" : "digest_prepared", {
                       digested: digestResult.digested_count,
                       total: digestResult.total_comments,
@@ -861,12 +861,12 @@ export function ReviewsPage({
               <div className="min-h-0 flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_460px] overflow-hidden">
                 <section className="min-h-0 overflow-y-auto border-b xl:border-b-0 xl:border-r border-line px-5 py-4">
                   <div className="mb-3 flex flex-col gap-2">
-                    <div className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
+                    <div className="text-submeta font-semibold uppercase tracking-wide text-ink-3">
                       {lbl("center_doc_heading")}
                     </div>
                     {commentedSections.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11.5px] text-ink-3">{lbl("center_commented_sections")}:</span>
+                        <span className="text-submeta text-ink-3">{lbl("center_commented_sections")}:</span>
                         {commentedSections.map((sec) => (
                           <button
                             key={sec.sectionKey}
@@ -876,7 +876,7 @@ export function ReviewsPage({
                               const firstComment = allThreads.find((g) => g.comment.section_key === sec.sectionKey)?.comment;
                               scrollPreviewToTarget(sec.sectionKey, firstComment);
                             }}
-                            className={`rounded-full px-2 py-0.5 text-[11px] transition-colors ${
+                            className={`rounded-full px-2 py-0.5 text-submeta transition-colors ${
                               sectionFilter === sec.sectionKey
                                 ? "bg-accent-ink text-page font-medium"
                                 : "border border-line bg-surface text-ink-2 hover:bg-hover"
@@ -908,7 +908,7 @@ export function ReviewsPage({
                         key={key}
                         type="button"
                         onClick={() => setTab(key)}
-                        className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                        className={`rounded-full px-2.5 py-1 text-submeta font-medium transition-colors ${
                           tab === key
                             ? "bg-accent-ink text-page"
                             : "text-ink-2 hover:bg-hover"
@@ -920,7 +920,7 @@ export function ReviewsPage({
                   </div>
 
                   {sectionFilter && tab !== "ledger" && tab !== "invites" && (
-                    <div className="flex shrink-0 items-center justify-between border-b border-line bg-accent-tint/30 px-3 py-1.5 text-[11.5px] text-accent-ink">
+                    <div className="flex shrink-0 items-center justify-between border-b border-line bg-accent-tint/30 px-3 py-1.5 text-submeta text-accent-ink">
                       <span>
                         {lbl("center_filter_section_clear", {
                           section: detail.sectionTitles[sectionFilter] ?? sectionFilter,
@@ -939,7 +939,7 @@ export function ReviewsPage({
                           {lbl("untrusted_warning")}
                         </p>
                         {visibleThreads.length === 0 ? (
-                          <p className="text-[12.5px] text-ink-2 py-4">{lbl("comments_empty")}</p>
+                          <p className="text-tree-row text-ink-2 py-4">{lbl("comments_empty")}</p>
                         ) : (
                           visibleThreads.map((g) => (
                             <ReviewCommentThreadCard
@@ -968,7 +968,7 @@ export function ReviewsPage({
                     {tab === "ledger" && (
                       <div className="space-y-2">
                         {detail.events.length === 0 ? (
-                          <p className="text-[12.5px] text-ink-2 py-4">{lbl("ledger_empty")}</p>
+                          <p className="text-tree-row text-ink-2 py-4">{lbl("ledger_empty")}</p>
                         ) : (
                           detail.events.map((ev) => {
                             const target = detail.comments.find((c) => c.id === ev.comment_id);
@@ -976,7 +976,7 @@ export function ReviewsPage({
                               ? effectiveCommentSectionLabel(target, detail.sectionTitles)
                               : ev.comment_id;
                             return (
-                              <div key={ev.id} className="rounded-control border border-line bg-page p-2.5 text-[12px]">
+                              <div key={ev.id} className="rounded-control border border-line bg-page p-2.5 text-label">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <strong className="text-ink">{ev.actor_name}</strong>
                                   <span className="text-ink-2">{lbl(`event_kind_${ev.event_kind}`)}</span>
@@ -985,9 +985,9 @@ export function ReviewsPage({
                                       {lbl(`status_${ev.from_status}`)} → {lbl(`status_${ev.to_status}`)}
                                     </Pill>
                                   )}
-                                  <span className="ml-auto text-[11px] text-ink-3">{fmtTime(ev.created_at)}</span>
+                                  <span className="ml-auto text-submeta text-ink-3">{fmtTime(ev.created_at)}</span>
                                 </div>
-                                <div className="mt-1 text-[11.5px] text-ink-3">{lbl("section_label", { section: secLabel })}</div>
+                                <div className="mt-1 text-submeta text-ink-3">{lbl("section_label", { section: secLabel })}</div>
                                 {ev.note && <p className="mt-1 whitespace-pre-wrap text-ink-2">{ev.note}</p>}
                               </div>
                             );
@@ -1078,7 +1078,7 @@ export function ReviewsPage({
                                   <strong>{inv.reviewer_label}</strong>
                                   <span className="share-label">{lbl(`status_${inv.status}`)}</span>
                                   {inv.bypass_passcode && (
-                                    <span className="rounded-full bg-field px-2 py-0.5 text-[11px] font-medium text-ink-2">
+                                    <span className="rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-ink-2">
                                       {lbl("invite_bypass_badge")}
                                     </span>
                                   )}

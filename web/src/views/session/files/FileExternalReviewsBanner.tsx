@@ -76,12 +76,12 @@ export function FileExternalReviewsBanner({
   return (
     <section
       data-file-external-reviews
-      className="mx-3 mt-3 mb-1 flex flex-col gap-3 rounded-card border border-line-strong bg-inset px-4 py-3 text-[13px] text-ink"
+      className="mx-3 mt-3 mb-1 flex flex-col gap-3 rounded-card border border-line-strong bg-inset px-4 py-3 text-meta text-ink"
     >
       <div className="flex flex-wrap items-center gap-2">
         <Icon name="chat" size={15} className="shrink-0 text-accent-ink" />
-        <strong className="text-[13px] font-semibold text-ink">{t("review-sharing.file_banner_title")}</strong>
-        <span className="text-[12px] text-ink-2">
+        <strong className="text-meta font-semibold text-ink">{t("review-sharing.file_banner_title")}</strong>
+        <span className="text-label text-ink-2">
           {t("review-sharing.file_banner_summary", { count: review.comment_count })}
         </span>
         {openCount > 0 && (
@@ -90,7 +90,7 @@ export function FileExternalReviewsBanner({
         {unread > 0 && (
           <span
             data-file-external-unread
-            className="rounded-full bg-status-needs/15 px-2 py-0.5 text-[11px] font-semibold text-status-needs tabular-nums"
+            className="rounded-full bg-status-needs/15 px-2 py-0.5 text-submeta font-semibold text-status-needs tabular-nums"
           >
             {t("review-sharing.file_banner_unread", { count: unread })}
           </span>
@@ -111,14 +111,14 @@ export function FileExternalReviewsBanner({
       {expanded && (
         <div className="flex flex-col gap-2 border-t border-line pt-2.5">
           {loading && !comments && <Loading label={t("review-sharing.comments_heading", { count: review.comment_count })} />}
-          {error && <p className="text-[12px] text-red">{t("review-sharing.error")}</p>}
+          {error && <p className="text-label text-red">{t("review-sharing.error")}</p>}
           {comments && (
             <>
-              <p role="note" className="text-[11.5px] text-ink-3">
+              <p role="note" className="text-submeta text-ink-3">
                 {t("review-sharing.untrusted_warning")}
               </p>
               {comments.length === 0 ? (
-                <p className="text-[12px] text-ink-2">{t("review-sharing.comments_empty")}</p>
+                <p className="text-label text-ink-2">{t("review-sharing.comments_empty")}</p>
               ) : (
                 comments.map((c) => {
                   const secTitle = c.section_label?.trim() || sectionTitles[c.section_key];
@@ -128,7 +128,7 @@ export function FileExternalReviewsBanner({
                       data-file-external-comment
                       className="flex flex-col gap-1.5 rounded-control border border-line bg-surface px-3 py-2.5"
                     >
-                      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-2 text-label">
                         <strong className="text-ink">{c.author_name}</strong>
                         {c.author_role === "owner" && (
                           <Pill size="sm" tone="accent">{t("review-sharing.owner_badge")}</Pill>
@@ -139,21 +139,21 @@ export function FileExternalReviewsBanner({
                           </Pill>
                         )}
                         {c.invite_label && (
-                          <span className="rounded-full bg-field px-2 py-0.5 text-[11px] font-medium text-ink-2">
+                          <span className="rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-ink-2">
                             {t("review-sharing.comment_via_invite", { label: c.invite_label })}
                           </span>
                         )}
                         <span className="text-ink-2" title={secTitle ? c.section_key : undefined}>
                           {secTitle ? t("review-sharing.section_label", { section: secTitle }) : c.section_key}
                         </span>
-                        <span className="ml-auto text-[11px] text-ink-3">{formatCommentTime(c.created_at)}</span>
+                        <span className="ml-auto text-submeta text-ink-3">{formatCommentTime(c.created_at)}</span>
                       </div>
                       {c.quote_text && (
-                        <blockquote className="border-l-2 border-accent-ink/60 pl-2.5 text-[12px] text-ink-2 whitespace-pre-wrap">
+                        <blockquote className="border-l-2 border-accent-ink/60 pl-2.5 text-label text-ink-2 whitespace-pre-wrap">
                           {c.quote_text}
                         </blockquote>
                       )}
-                      <div className="text-[13px] leading-relaxed text-ink whitespace-pre-wrap">{c.body}</div>
+                      <div className="text-meta leading-relaxed text-ink whitespace-pre-wrap">{c.body}</div>
                     </div>
                   );
                 })

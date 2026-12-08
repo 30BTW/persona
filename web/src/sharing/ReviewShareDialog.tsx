@@ -540,7 +540,7 @@ export function ReviewSharePanel({
                       <strong className="truncate">{rev.title}</strong>
                       {unread > 0 && (
                         <span
-                          className="rounded-full bg-status-needs/15 px-2 py-0.5 text-[11px] font-semibold text-status-needs tabular-nums"
+                          className="rounded-full bg-status-needs/15 px-2 py-0.5 text-submeta font-semibold text-status-needs tabular-nums"
                           data-review-unread-badge
                         >
                           {label("unread_comments", { count: unread })}
@@ -711,7 +711,7 @@ export function ReviewSharePanel({
                           <strong>{inv.reviewer_label}</strong>
                           <span className="share-label">{statusText(inv.status)}</span>
                           {inv.bypass_passcode && (
-                            <span className="rounded-full bg-field px-2 py-0.5 text-[11px] font-medium text-ink-2">
+                            <span className="rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-ink-2">
                               {label("invite_bypass_badge")}
                             </span>
                           )}
@@ -795,13 +795,13 @@ export function ReviewSharePanel({
                       <div className="share-row">
                         <strong>{c.author_name}</strong>
                         {c.author_role === "owner" && (
-                          <span className="rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-ink">
+                          <span className="rounded-full bg-accent-tint px-2 py-0.5 text-submeta font-medium text-accent-ink">
                             {label("owner_badge")}
                           </span>
                         )}
                         {c.invite_label && (
                           <span
-                            className="rounded-full bg-field px-2 py-0.5 text-[11px] font-medium text-ink-2"
+                            className="rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-ink-2"
                             data-review-invite-badge
                           >
                             {label("comment_via_invite", { label: c.invite_label })}

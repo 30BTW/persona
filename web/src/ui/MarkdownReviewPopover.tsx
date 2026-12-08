@@ -212,7 +212,7 @@ export function MarkdownReviewPopover({
             <Icon name="file" size={14} className="mt-0.5 shrink-0 text-ink-3" />
             <span
               data-markdown-review-path=""
-              className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.45] text-ink-2 [overflow-wrap:anywhere] select-text"
+              className="min-w-0 flex-1 font-mono text-submeta leading-[1.45] text-ink-2 [overflow-wrap:anywhere] select-text"
             >
               {path}
             </span>
