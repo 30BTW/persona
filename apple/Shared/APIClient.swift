@@ -2039,6 +2039,8 @@ nonisolated struct APIClient: Sendable {
         var agentTasks: Bool?
         /// Close an Agent's terminal tab when its session ends (#10355). Off by default.
         var closeEndedTerminals: Bool?
+        var herdrTerminalReclaim: Bool?
+        var herdrTerminalGraceMinutes: Int?
         /// Hours an idle Agent Persona started runs before it is stopped, its terminal kept (#4754): 0 is never, at
         /// most 8760; 12 by default.
         var idleCloseHours: Int?
@@ -2100,6 +2102,8 @@ nonisolated struct APIClient: Sendable {
             case startRequestedTasks = "start_requested_tasks", taskWorkspacePreference = "task_workspace_preference"
             case agentTasks = "agent_tasks", idleCloseHours = "idle_close_hours", archiveClosedDays = "archive_closed_days"
             case closeEndedTerminals = "close_ended_terminals"
+            case herdrTerminalReclaim = "herdr_terminal_reclaim"
+            case herdrTerminalGraceMinutes = "herdr_terminal_grace_minutes"
             case agentAutoNaming = "agent_auto_naming", agentAutoNamingMax = "agent_auto_naming_max"
             case agentAutoNamingIntervalHours = "agent_auto_naming_interval_hours"
             case ownerReplyApproval = "owner_reply_approval", persistentOwnerActionCards = "persistent_owner_action_cards"
@@ -2273,6 +2277,8 @@ nonisolated struct APIClient: Sendable {
         var taskWorkspacePreference: String?
         var agentTasks: Bool?
         var closeEndedTerminals: Bool?
+        var herdrTerminalReclaim: Bool?
+        var herdrTerminalGraceMinutes: Int?
         var idleCloseHours: Int?
         var archiveClosedDays: Int?
         var agentAutoNaming: Bool?
@@ -2318,6 +2324,8 @@ nonisolated struct APIClient: Sendable {
             case startRequestedTasks = "start_requested_tasks", taskWorkspacePreference = "task_workspace_preference"
             case agentTasks = "agent_tasks", idleCloseHours = "idle_close_hours", archiveClosedDays = "archive_closed_days"
             case closeEndedTerminals = "close_ended_terminals"
+            case herdrTerminalReclaim = "herdr_terminal_reclaim"
+            case herdrTerminalGraceMinutes = "herdr_terminal_grace_minutes"
             case agentAutoNaming = "agent_auto_naming", agentAutoNamingMax = "agent_auto_naming_max"
             case agentAutoNamingIntervalHours = "agent_auto_naming_interval_hours"
             case ownerReplyApproval = "owner_reply_approval", persistentOwnerActionCards = "persistent_owner_action_cards"

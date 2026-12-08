@@ -276,6 +276,17 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 // NodeRequest answers a node's requests that are the manager's (devices.Options.Answer); no tombstone check of their ids.
 func (s *Service) nodeRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
 	switch method {
+	case assistantwire.NodeTerminalReclaim:
+		var q assistantwire.TerminalReclaimQuery
+		if err := json.Unmarshal(params, &q); err != nil {
+			return nil, true, err
+		}
+		if err := s.ensureTodosLoaded(ctx); err != nil {
+			return nil, true, err
+		}
+		return assistantwire.TerminalReclaimReply{
+			Allowed: s.terminalReclaimAllowed(ctx, machine, q, time.Now()), IdleChecked: q.IdleSeconds != nil,
+		}, true, nil
 	case assistantwire.MethodOwnerLines: // its Agents' lines, for the owner's words (#25219)
 		out, err := s.ownerWords().NodeLines(ctx, machine, s.settings(ctx).MachineID, params)
 		return out, true, err

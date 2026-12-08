@@ -11,7 +11,7 @@ struct AgentFollowUpTests {
     {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant",
      "default_permission_mode":"default",
      "start_requested_tasks":true,"task_workspace_preference":"prefer-existing","orchestration_policy":"guided","main_supervises_own_tasks":false,
-     "agent_tasks":false,"close_ended_terminals":false,"idle_close_hours":12,"archive_closed_days":3,
+     "agent_tasks":false,"close_ended_terminals":false,"herdr_terminal_reclaim":true,"idle_close_hours":12,"archive_closed_days":3,
      "agent_auto_naming":true,"agent_auto_naming_max":1,"agent_auto_naming_interval_hours":0}
     """#
     private static let old = #"{"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[]}"#
@@ -49,6 +49,7 @@ struct AgentFollowUpTests {
         let s = try #require(page.state)
         #expect(s.startRequestedTasks == true && s.taskWorkspacePreference == "prefer-existing" && s.agentTasks == false)
         #expect(s.closeEndedTerminals == false, "close-on-end is off by default (#10355)")
+        #expect(s.herdrTerminalReclaim == true)
         #expect(s.idleCloseHours == 12 && s.archiveClosedDays == 3 && s.agentAutoNaming == true && s.agentAutoNamingMax == 1)
         #expect(s.agentAutoNamingIntervalHours == 0 && s.manager == "assistant" && page.namesShown)
         #expect(Self.wire(s)["default_permission_mode"] as? String == "default", "the shared new-conversation default must survive decoding")
@@ -80,6 +81,8 @@ struct AgentFollowUpTests {
             (.digestTodoInterval(7), "supervision_todo_interval_minutes", 7),
             (.digestDedupWindow(9), "supervision_dedup_window_minutes", 9),
             (.closeEndedTerminals(true), "close_ended_terminals", true),
+            (.herdrTerminalReclaim(false), "herdr_terminal_reclaim", false),
+            (.herdrTerminalGrace(15), "herdr_terminal_grace_minutes", 15),
             (.idleHours(0), "idle_close_hours", 0), (.archiveDays(30), "archive_closed_days", 30),
             (.naming(false), "agent_auto_naming", false), (.namingMax(1000), "agent_auto_naming_max", 1000),
             (.namingInterval(24), "agent_auto_naming_interval_hours", 24),

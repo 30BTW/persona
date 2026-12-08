@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -257,6 +258,9 @@ func (s *Service) NodeAnswer(ctx context.Context, machine, method string, params
 }
 
 func (s *Service) NodeRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
+	if method == assistantwire.NodeTerminalReclaim {
+		return s.nodeRequest(ctx, machine, method, params)
+	}
 	// A direction or quiet-send request's session_id names the outside coding Agent it reports for (#8236) or files
 	// (#22440) or references (#22439), never the calling conversation, so it is not remapped or refused as a logical
 	// caller.

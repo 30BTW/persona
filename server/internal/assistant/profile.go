@@ -139,8 +139,10 @@ type Settings struct {
 	IdleReleaseMinutes        *int  `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
 	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
 	// (#2559). nil is on (the default).
-	StartRequestedTasks     *bool  `json:"start_requested_tasks,omitempty"`
-	TaskWorkspacePreference string `json:"task_workspace_preference,omitempty"`
+	StartRequestedTasks       *bool  `json:"start_requested_tasks,omitempty"`
+	HerdrTerminalReclaim      *bool  `json:"herdr_terminal_reclaim,omitempty"`
+	HerdrTerminalGraceMinutes *int   `json:"herdr_terminal_grace_minutes,omitempty"`
+	TaskWorkspacePreference   string `json:"task_workspace_preference,omitempty"`
 	// ReadonlyMode leaves runtime protection unchanged unless the owner opts into prompt-only task constraints.
 	ReadonlyMode string `json:"readonly_mode,omitempty"`
 	// OrchestrationPolicy selects the autonomy tier: "guided" (conservative default),
@@ -1238,6 +1240,8 @@ type assistantView struct {
 	IdleReleaseMinutes         int                `json:"idle_release_minutes"`
 	// StartRequestedTasks is in effect, like MainTasksQuiet.
 	StartRequestedTasks             bool   `json:"start_requested_tasks"`
+	HerdrTerminalReclaim            bool   `json:"herdr_terminal_reclaim"`
+	HerdrTerminalGraceMinutes       int    `json:"herdr_terminal_grace_minutes"`
 	TaskWorkspacePreference         string `json:"task_workspace_preference"`
 	ReadonlyMode                    string `json:"readonly_mode"`
 	OrchestrationPolicy             string `json:"orchestration_policy"`
@@ -1400,7 +1404,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ApprovalMirrorMain:   quietOn(v.ApprovalMirrorMain),
 		ApprovalMirrorTools:  approvalMirrorToolNames(v),
 		StartRequestedTasks:  quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
-		RecordingTextDays: recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
+		HerdrTerminalReclaim:      quietOn(v.HerdrTerminalReclaim),
+		HerdrTerminalGraceMinutes: herdrTerminalGraceMinutes(v),
+		RecordingTextDays:         recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
 		IdleAutoCompact: idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
 		MainAutoCompactTokens: mainAutoCompactTokensOf(v),
 		IdleAutoRotate:        rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,

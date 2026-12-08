@@ -968,6 +968,19 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 			return err
 		}
 	}
+	if ref.Kind == host.Herdr {
+		if err := n.saveFinishedTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id); err != nil {
+			if herdr.IsPaneNotFound(err) {
+				return confirmGone()
+			}
+			return err
+		}
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
 	if err := n.sendKeys(ctx, a.PaneID, "ctrl+c"); herdr.IsPaneNotFound(err) {
 		return confirmGone()
 	}

@@ -1458,7 +1458,7 @@ func (m *Machine) passOn(ctx context.Context, method string, params json.RawMess
 // others wrote into the computer's Agent sessions (assistantwire.MethodOwnerLines, #22405). A node sends it only to a
 // manager that asked for it; should one come all the same, it stops here.
 func managerOnly(method string) bool {
-	return method == assistantwire.MethodOwnerLines || method == assistantwire.NodeGoalWait
+	return method == assistantwire.MethodOwnerLines || method == assistantwire.NodeGoalWait || method == assistantwire.NodeTerminalReclaim
 }
 
 // machinePending: a question, plan or permission from this machine is waiting on the phone.

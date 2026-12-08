@@ -87,8 +87,14 @@ func taskTerminalProcess(ctx context.Context, route herdrRoute) (int, string) {
 // resumes and launcher switches while the node checks and closes the pane.
 func (n *Node) closeTaskTerminal(ctx context.Context, target devicewire.TaskTerminal, authorize func() bool) string {
 	const skipped = devicewire.TaskTerminalSkipped
+	if agentTerminalGrace() <= 0 {
+		return skipped
+	}
 	id := target.SessionID
 	if !validID(id) || !validID(target.Token) || target.PID <= 0 || target.Process == "" {
+		return skipped
+	}
+	if host.ParsePane(target.PaneID).Kind == host.Herdr && !n.terminalReclaimAllowed(ctx, id, agentTerminalGrace()) {
 		return skipped
 	}
 	release, ok := n.recovery.tryLock(id)
@@ -117,6 +123,10 @@ func (n *Node) closeTaskTerminal(ctx context.Context, target devicewire.TaskTerm
 	}
 	pid, process := taskTerminalProcess(ctx, route)
 	if pid != target.PID || process != target.Process || !taskTerminalProcessesIdle(ctx, pid) {
+		return skipped
+	}
+	tail, err := route.c.PaneRead(ctx, route.id, "recent", 24)
+	if err != nil || n.writeFinishedTerminalTail(id, target.PaneID, tail) != nil {
 		return skipped
 	}
 	attempted, err := route.c.PaneCloseIf(ctx, route.id, func() bool {

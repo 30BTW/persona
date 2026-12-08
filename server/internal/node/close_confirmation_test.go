@@ -29,7 +29,7 @@ func TestForceCloseTerminalConfirmation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := withoutAgentReports(f.trace())
+			got := f.trace("pane.send_keys", "tab.close")
 			if len(got) < 3 || got[0] != sendKeys("w1:p1", "ctrl+c") || got[1] != sendKeys("w1:p1", "ctrl+c") {
 				t.Fatalf("close did not cancel: %v", got)
 			}

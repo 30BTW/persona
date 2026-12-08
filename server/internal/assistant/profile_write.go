@@ -444,6 +444,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.TodosV2DigestWindowMinutes != nil && s.store() != nil {
 		save = saveSettingsWithAttentionDigest
 	}
+	if minutes := in.HerdrTerminalGraceMinutes; minutes != nil && (*minutes < 1 || *minutes > 1440) {
+		apierr.Write(w, http.StatusBadRequest, errors.New("herdr_terminal_grace_minutes must be between 1 and 1440"))
+		return
+	}
 	if retentionTouched {
 		save = s.workspaceRetentionWriter(in.WorkspaceCleanupRetention, in.TodosV2DigestWindowMinutes != nil)
 	}
@@ -559,6 +563,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.StartRequestedTasks != nil {
 			v.StartRequestedTasks = in.StartRequestedTasks
+		}
+		if in.HerdrTerminalReclaim != nil {
+			v.HerdrTerminalReclaim = in.HerdrTerminalReclaim
+		}
+		if in.HerdrTerminalGraceMinutes != nil {
+			v.HerdrTerminalGraceMinutes = in.HerdrTerminalGraceMinutes
 		}
 		if in.TaskWorkspacePreference != "" {
 			v.TaskWorkspacePreference = in.TaskWorkspacePreference

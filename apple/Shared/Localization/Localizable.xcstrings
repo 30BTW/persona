@@ -183319,6 +183319,38 @@
         }
       }
     },
+    "Automatically Reclaim Stopped Agent Terminals": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically Reclaim Stopped Agent Terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": { "state": "translated", "value": "Herdr のアイドル状態のエージェント端末を閉じる" }
+        },
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "自动回收停下 Agent 的终端" }
+        }
+      }
+    },
+    "Terminal Reclaim Grace Period": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal Reclaim Grace Period"
+          }
+        },
+        "ja": {
+          "stringUnit": { "state": "translated", "value": "端末を閉じるまでの猶予時間" }
+        },
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "终端回收宽限期" }
+        }
+      }
+    },
     "Recording": {
       "extractionState": "manual",
       "localizations": {

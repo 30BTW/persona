@@ -41,13 +41,15 @@ import SwiftUI
         case digestDedupWindow(Int)
         case agentTasks(Bool)
         case closeEndedTerminals(Bool)
+        case herdrTerminalReclaim(Bool)
+        case herdrTerminalGrace(Int)
         case idleHours(Int)
         case archiveDays(Int)
         case naming(Bool)
         case namingMax(Int)
         case namingInterval(Int)
 
-        enum Field: Hashable { case startRequested, defaultPermission, workspace, orchestrationPolicy, mainSupervises, digestEnabled, digestBatch, digestTodoInterval, digestDedupWindow, agentTasks, closeEndedTerminals, idleHours, archiveDays, naming, namingMax, namingInterval }
+        enum Field: Hashable { case startRequested, defaultPermission, workspace, orchestrationPolicy, mainSupervises, digestEnabled, digestBatch, digestTodoInterval, digestDedupWindow, agentTasks, closeEndedTerminals, herdrTerminalReclaim, herdrTerminalGrace, idleHours, archiveDays, naming, namingMax, namingInterval }
 
         var field: Field {
             switch self {
@@ -62,6 +64,8 @@ import SwiftUI
             case .digestDedupWindow: .digestDedupWindow
             case .agentTasks: .agentTasks
             case .closeEndedTerminals: .closeEndedTerminals
+            case .herdrTerminalReclaim: .herdrTerminalReclaim
+            case .herdrTerminalGrace: .herdrTerminalGrace
             case .idleHours: .idleHours
             case .archiveDays: .archiveDays
             case .naming: .naming
@@ -87,6 +91,8 @@ import SwiftUI
             case .digestDedupWindow(let n): b.supervisionDedupWindowMinutes = n
             case .agentTasks(let on): b.agentTasks = on
             case .closeEndedTerminals(let on): b.closeEndedTerminals = on
+            case .herdrTerminalReclaim(let on): b.herdrTerminalReclaim = on
+            case .herdrTerminalGrace(let minutes): b.herdrTerminalGraceMinutes = minutes
             case .idleHours(let hours): b.idleCloseHours = hours
             case .archiveDays(let days): b.archiveClosedDays = days
             case .naming(let on): b.agentAutoNaming = on
@@ -109,6 +115,8 @@ import SwiftUI
             case .digestDedupWindow(let n): s.supervisionDedupWindowMinutes = n
             case .agentTasks(let on): s.agentTasks = on
             case .closeEndedTerminals(let on): s.closeEndedTerminals = on
+            case .herdrTerminalReclaim(let on): s.herdrTerminalReclaim = on
+            case .herdrTerminalGrace(let minutes): s.herdrTerminalGraceMinutes = minutes
             case .idleHours(let hours): s.idleCloseHours = hours
             case .archiveDays(let days): s.archiveClosedDays = days
             case .naming(let on): s.agentAutoNaming = on
@@ -132,6 +140,8 @@ import SwiftUI
         case .digestDedupWindow: if let v = source.supervisionDedupWindowMinutes { target.supervisionDedupWindowMinutes = v }
         case .agentTasks: if let v = source.agentTasks { target.agentTasks = v }
         case .closeEndedTerminals: if let v = source.closeEndedTerminals { target.closeEndedTerminals = v }
+        case .herdrTerminalReclaim: if let v = source.herdrTerminalReclaim { target.herdrTerminalReclaim = v }
+        case .herdrTerminalGrace: if let v = source.herdrTerminalGraceMinutes { target.herdrTerminalGraceMinutes = v }
         case .idleHours: if let v = source.idleCloseHours { target.idleCloseHours = v }
         case .archiveDays: if let v = source.archiveClosedDays { target.archiveClosedDays = v }
         case .naming: if let v = source.agentAutoNaming { target.agentAutoNaming = v }
@@ -544,7 +554,7 @@ struct AgentFollowUpView: View {
 
     /// The value a menu's Custom… asks for.
     struct Custom: Identifiable {
-        enum Kind { case idleHours, archiveDays, namingMax, namingInterval, digestBatch, digestTodoInterval, digestDedupWindow }
+        enum Kind { case idleHours, archiveDays, namingMax, namingInterval, digestBatch, digestTodoInterval, digestDedupWindow, herdrTerminalGrace }
         var kind: Kind
         var id: Kind { kind }
 
@@ -554,6 +564,7 @@ struct AgentFollowUpView: View {
             case .archiveDays: 1...AgentFollowUpText.maxDays
             case .namingMax: 1...AgentFollowUpText.maxNames
             case .digestBatch, .digestTodoInterval, .digestDedupWindow: 0...1440
+            case .herdrTerminalGrace: 1...1440
             }
         }
 
@@ -564,6 +575,7 @@ struct AgentFollowUpView: View {
             case .namingMax: String(localized: "How Many Name Changes?")
             case .namingInterval: String(localized: "Update Every How Many Hours?")
             case .digestBatch: String(localized: "Routine Message Window in Minutes?")
+            case .herdrTerminalGrace: String(localized: "Terminal Reclaim Grace Period")
             case .digestTodoInterval: String(localized: "Minimum Task Gap in Minutes?")
             case .digestDedupWindow: String(localized: "Reminder Dedup Window in Minutes?")
             }
@@ -579,6 +591,7 @@ struct AgentFollowUpView: View {
             case .namingMax: .namingMax(n)
             case .namingInterval: .namingInterval(n)
             case .digestBatch: .digestBatch(n)
+            case .herdrTerminalGrace: .herdrTerminalGrace(n)
             case .digestTodoInterval: .digestTodoInterval(n)
             case .digestDedupWindow: .digestDedupWindow(n)
             }
@@ -775,6 +788,18 @@ struct AgentFollowUpView: View {
 
     /// Closing an Agent's terminal when its session ends (#10355): off by default, only from a hub that has it.
     @ViewBuilder private func terminalsSection(_ s: APIClient.AssistantState) -> some View {
+        if let on = s.herdrTerminalReclaim {
+            Section {
+                SettingsSwitchRow(title: String(localized: "Automatically Reclaim Stopped Agent Terminals"), symbol: Theme.Icon.closeTab, titleLines: 2,
+                                  accessibilityID: "followup-herdr-terminal-reclaim", isOn: binding(on) { .herdrTerminalReclaim($0) })
+                    .disabled(page.saving.contains(.herdrTerminalReclaim))
+                if on, let minutes = s.herdrTerminalGraceMinutes {
+                    menu(String(localized: "Terminal Reclaim Grace Period"), Theme.Icon.time, id: "followup-herdr-terminal-grace", value: minutes,
+                         choices: AgentFollowUpText.choices([5, 15, 30, 60, 120], current: minutes), custom: .herdrTerminalGrace,
+                         saving: page.saving.contains(.herdrTerminalGrace)) { AgentFollowUpText.minutes($0) } change: { .herdrTerminalGrace($0) }
+                }
+            }
+        }
         if let on = s.closeEndedTerminals {
             Section {
                 SettingsSwitchRow(title: String(localized: "Close an Agent's Terminal When It Ends"), symbol: Theme.Icon.closeTab, titleLines: 2,
