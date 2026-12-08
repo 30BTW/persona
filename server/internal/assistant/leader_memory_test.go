@@ -197,50 +197,36 @@ func TestScopedLedgerUserDecisionsDirectionScopeStalenessCompletedTodoAndCountCa
 		{ID: "d-open-todo", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "OPEN_LEAD_TODO_DECISION", Quote: "Hold release", At: now, Tag: []string{"todo:todo_open_lead", "direction:conv_lead"}, Source: proto.AssistantEntrySource{Machine: "server", Session: "conv1", Card: "ix-open"}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{"server"}, Project: []string{"天气-app"}, Personal: true}},
 	}}
 
-	leadGot := s.leaderDecisionsSection(ctx, "server", "conv_lead")
-	for _, want := range []string{"STANDING_GLOBAL_RULE", "OPEN_LEAD_TODO_DECISION"} {
-		if !strings.Contains(leadGot, want) {
-			t.Errorf("leader decisions missing %q:\n%s", want, leadGot)
+	check := func(who, got string, want, bad []string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s decisions missing %q:\n%s", who, w, got)
+			}
+		}
+		for _, b := range bad {
+			if strings.Contains(got, b) {
+				t.Errorf("%s decisions leaked %q:\n%s", who, b, got)
+			}
 		}
 	}
-	for _, bad := range []string{"STALE_UNSCOPED_DECISION", "STALE_LEADER_PROJECT_DECISION", "MAIN_ONE_OFF_TASK_CARD", "OTHER_DIRECTION_DECISION", "COMPLETED_TODO_DECISION"} {
-		if strings.Contains(leadGot, bad) {
-			t.Errorf("leader decisions leaked %q:\n%s", bad, leadGot)
-		}
-	}
+	check("leader", s.leaderDecisionsSection(ctx, "server", "conv_lead"), []string{"STANDING_GLOBAL_RULE", "OPEN_LEAD_TODO_DECISION"},
+		[]string{"STALE_UNSCOPED_DECISION", "STALE_LEADER_PROJECT_DECISION", "MAIN_ONE_OFF_TASK_CARD", "OTHER_DIRECTION_DECISION", "COMPLETED_TODO_DECISION"})
 
 	// Main chat snapshot also expires stale unscoped decisions and completed-todo decisions, while keeping standing rules.
-	mainEntries := s.scopedLedgerUserDecisions(ctx, "server", "conv1", true, "", leaderDecisionsMax)
 	var mainTexts []string
-	for _, e := range mainEntries {
+	for _, e := range s.scopedLedgerUserDecisions(ctx, "server", "conv1", true, "", leaderDecisionsMax) {
 		mainTexts = append(mainTexts, e.Text)
 	}
-	mainJoined := strings.Join(mainTexts, "\n")
-	for _, want := range []string{"STANDING_GLOBAL_RULE", "MAIN_ONE_OFF_TASK_CARD", "OPEN_LEAD_TODO_DECISION"} {
-		if !strings.Contains(mainJoined, want) {
-			t.Errorf("main decisions missing %q:\n%s", want, mainJoined)
-		}
-	}
-	for _, bad := range []string{"STALE_UNSCOPED_DECISION", "STALE_LEADER_PROJECT_DECISION", "COMPLETED_TODO_DECISION"} {
-		if strings.Contains(mainJoined, bad) {
-			t.Errorf("main decisions leaked %q:\n%s", bad, mainJoined)
-		}
-	}
+	check("main", strings.Join(mainTexts, "\n"), []string{"STANDING_GLOBAL_RULE", "MAIN_ONE_OFF_TASK_CARD", "OPEN_LEAD_TODO_DECISION"},
+		[]string{"STALE_UNSCOPED_DECISION", "STALE_LEADER_PROJECT_DECISION", "COMPLETED_TODO_DECISION"})
 
 	// Count cap keeps at most leaderDecisionsMaxCount newest decisions even when byte budget has room.
 	var many []proto.AssistantEntry
 	for i := range leaderDecisionsMaxCount + 5 {
-		many = append(many, proto.AssistantEntry{
-			ID:     proto.AssistantEntryID("d-cap-" + string(rune('a'+i))),
-			Type:   "decision",
-			By:     "user",
-			Trust:  "user_verbatim",
-			Status: "active",
-			Text:   "CAP_ITEM_" + string(rune('A'+i)),
-			Quote:  "CAP_ITEM_" + string(rune('A'+i)),
-			At:     now.Add(time.Duration(i) * time.Second),
-			Scope:  proto.AssistantEntryScope{Executor: "assistant", Personal: true},
-		})
+		many = append(many, proto.AssistantEntry{ID: proto.AssistantEntryID("d-cap-" + string(rune('a'+i))), Type: "decision", By: "user",
+			Trust: "user_verbatim", Status: "active", Text: "CAP_ITEM_" + string(rune('A'+i)), Quote: "CAP_ITEM_" + string(rune('A'+i)),
+			At: now.Add(time.Duration(i) * time.Second), Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}})
 	}
 	s.memoryEntries = &memEntrySource{entries: many}
 	capped := s.scopedLedgerUserDecisions(ctx, "server", "conv_lead", false, "天气-app", 10_000)

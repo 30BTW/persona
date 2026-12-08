@@ -199,16 +199,9 @@ func TestLedgerCardDecisionsAttachTaskProjectDirectionScopeAndTTL(t *testing.T) 
 	row.Supervision = &Supervision{Supervisor: "conv_lead_a"}
 	e.s.todos.mu.Unlock()
 
-	ix := proto.Interaction{
-		ID:        "card-main-task",
-		MachineID: "box",
-		SessionID: "conv_main",
-		TodoID:    wireids.TodoID(todo.ID),
-		Kind:      proto.IxQuestion,
-		ToolName:  "ask_user",
-		CreatedAt: createdAt,
-		Questions: []proto.Question{{Question: "Merge PR #99 now?", Options: []proto.QuestionOption{{Label: "Merge"}, {Label: "Hold"}}}},
-	}
+	ix := proto.Interaction{ID: "card-main-task", MachineID: "box", SessionID: "conv_main", TodoID: wireids.TodoID(todo.ID), Kind: proto.IxQuestion,
+		ToolName: "ask_user", CreatedAt: createdAt,
+		Questions: []proto.Question{{Question: "Merge PR #99 now?", Options: []proto.QuestionOption{{Label: "Merge"}, {Label: "Hold"}}}}}
 	answer := proto.Resolution{Answers: map[string]string{"Merge PR #99 now?": "Merge"}}
 	// Calling twice confirms deterministic TTL keeps idempotent replay intact.
 	for range 2 {
@@ -247,45 +240,25 @@ func TestCardDecisionScopeAndMetaUnit(t *testing.T) {
 	s.todos.todos["todo_noproj"] = &Todo{ID: "todo_noproj", Title: "Main chore", Supervision: &Supervision{Supervisor: "conv1"}}
 	s.todos.mu.Unlock()
 
-	// 1. Main-chat card bound to a leader's todo inherits that leader's project, todo tag, direction tag, and 14d TTL.
-	projects, tags, exp := s.cardDecisionScopeAndMeta(ctx, proto.Interaction{
-		ID:        "ix-1",
-		MachineID: "server",
-		SessionID: "conv1",
-		TodoID:    wireids.TodoID("todo_weather"),
-		CreatedAt: createdAt,
-	})
-	if !reflect.DeepEqual(projects, []string{"天气-app"}) {
-		t.Fatalf("projects = %v, want [天气-app]", projects)
-	}
-	if !slices.Contains(tags, "todo:todo_weather") || !slices.Contains(tags, "direction:conv_lead") {
-		t.Fatalf("tags = %v, want todo:todo_weather and direction:conv_lead", tags)
-	}
-	if !exp.Equal(createdAt.Add(cardDecisionDefaultTTL)) {
-		t.Fatalf("expiresAt = %v, want %v", exp, createdAt.Add(cardDecisionDefaultTTL))
-	}
-
-	// 2. Main-chat card for a project-less main task still carries todo tag and deterministic TTL so it cannot leak to other directions.
-	projects2, tags2, exp2 := s.cardDecisionScopeAndMeta(ctx, proto.Interaction{
-		ID:        "ix-2",
-		MachineID: "server",
-		SessionID: "conv1",
-		ToolInput: json.RawMessage(`{"todo_id":"todo_noproj"}`),
-		CreatedAt: createdAt,
-	})
-	if len(projects2) != 0 || !slices.Contains(tags2, "todo:todo_noproj") || !exp2.Equal(createdAt.Add(cardDecisionDefaultTTL)) {
-		t.Fatalf("project-less task card meta = (%v, %v, %v)", projects2, tags2, exp2)
-	}
-
-	// 3. Direction-leader card without todo_id inherits leader direction tag and bound project.
-	projects3, tags3, exp3 := s.cardDecisionScopeAndMeta(ctx, proto.Interaction{
-		ID:        "ix-3",
-		MachineID: "server",
-		SessionID: "conv_lead",
-		CreatedAt: createdAt,
-	})
-	if !reflect.DeepEqual(projects3, []string{"天气-app"}) || !slices.Contains(tags3, "direction:conv_lead") || !exp3.Equal(createdAt.Add(cardDecisionDefaultTTL)) {
-		t.Fatalf("leader card meta = (%v, %v, %v)", projects3, tags3, exp3)
+	for _, c := range []struct {
+		ix             proto.Interaction
+		projects, tags []string
+	}{
+		// A main-chat card bound to a leader's todo inherits that leader's project, todo tag, direction tag, and 14d TTL.
+		{proto.Interaction{ID: "ix-1", MachineID: "server", SessionID: "conv1", TodoID: wireids.TodoID("todo_weather")},
+			[]string{"天气-app"}, []string{"todo:todo_weather", "direction:conv_lead"}},
+		// A main-chat card for a project-less main task still carries todo tag and deterministic TTL so it cannot leak to other directions.
+		{proto.Interaction{ID: "ix-2", MachineID: "server", SessionID: "conv1", ToolInput: json.RawMessage(`{"todo_id":"todo_noproj"}`)},
+			nil, []string{"todo:todo_noproj"}},
+		// A direction-leader card without todo_id inherits leader direction tag and bound project.
+		{proto.Interaction{ID: "ix-3", MachineID: "server", SessionID: "conv_lead"}, []string{"天气-app"}, []string{"direction:conv_lead"}},
+	} {
+		c.ix.CreatedAt = createdAt
+		projects, tags, exp := s.cardDecisionScopeAndMeta(ctx, c.ix)
+		if !slices.Equal(projects, c.projects) || !exp.Equal(createdAt.Add(cardDecisionDefaultTTL)) ||
+			slices.ContainsFunc(c.tags, func(tag string) bool { return !slices.Contains(tags, tag) }) {
+			t.Errorf("%s: meta = (%v, %v, %v), want projects %v, tags including %v, expiry %v", c.ix.ID, projects, tags, exp, c.projects, c.tags, createdAt.Add(cardDecisionDefaultTTL))
+		}
 	}
 }
 
