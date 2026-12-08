@@ -20,7 +20,7 @@ export function AgentIntroducedUnreadControl({ count, showing, onToggleShowing }
   if (enabled) {
     const k = showing ? (count === 1 ? "shown_one" : "shown_other") : (count === 1 ? "hidden_one" : "hidden_other");
     return (
-      <div data-testid="unread-agent-introduced-filter" className="mt-1 flex items-center gap-1.5 rounded-[7px] bg-inset/70 px-2 py-1 text-xs text-ink-2">
+      <div data-testid="unread-agent-introduced-filter" className="mt-1 flex items-center gap-1.5 rounded-row bg-inset/70 px-2 py-1 text-xs text-ink-2">
         <Icon name="filter" size={11} stroke={2} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1 truncate">{t(`agents-unread.agent_introduced_unread_${k}`, { count })}</span>
         <button type="button" onClick={onToggleShowing} className="touch-hit relative z-10 shrink-0 whitespace-nowrap rounded-control px-1.5 py-0.5 text-xs font-medium text-accent-ink hover:bg-hover">{t(showing ? "agents-unread.agent_introduced_unread_hide" : "agents-unread.agent_introduced_unread_show")}</button>

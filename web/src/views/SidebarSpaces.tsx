@@ -18,7 +18,7 @@ const SpaceMdEditor = lazy(() => import("./spaces/SpaceMdEditor").then((m) => ({
 
 const SPACE_CHATS_INITIAL = 5;
 const AUTO_EXPAND_MAX_SPACES = 3;
-const MORE_BUTTON = "whitespace-nowrap rounded-[7px] px-2 py-1 text-left text-label text-ink-3 hover:text-ink-2 [@media(pointer:coarse)]:min-h-11";
+const MORE_BUTTON = "whitespace-nowrap rounded-row px-2 py-1 text-left text-label text-ink-3 hover:text-ink-2 [@media(pointer:coarse)]:min-h-11";
 const ACTION_BUTTON = "inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink [@media(pointer:coarse)]:size-9";
 
 export function SidebarSpaces({ route, reg, hover, activeKey, go }: { route: Route; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn }) {
@@ -106,7 +106,7 @@ function SidebarSpaceItem({ space, route, reg, hover, go, defaultFolded, onEditM
     <div data-sidebar-space={space.slug} className="flex flex-col">
       <div
         className={cx(
-          "group/space relative flex w-full items-center gap-1 rounded-[7px] px-1.5 sidebar-row transition-colors hover:bg-hover",
+          "group/space relative flex w-full items-center gap-1 rounded-row px-1.5 sidebar-row transition-colors hover:bg-hover",
           inSpace && !activeSid && !activeNew && CURRENT_ROW,
         )}
       >

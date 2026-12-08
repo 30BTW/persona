@@ -68,7 +68,7 @@ export function HerdrNotices({ watch: given }: { watch?: HerdrWatch } = {}) {
 function OrcaNoticeRow({ machine }: { machine: Machine }) {
   const name = machine.name || machine.id;
   return (
-    <div data-testid="orca-notice" className="relative z-10 flex items-start gap-2 rounded-[7px] px-2 py-1.5 [@media(pointer:coarse)]:min-h-11">
+    <div data-testid="orca-notice" className="relative z-10 flex items-start gap-2 rounded-row px-2 py-1.5 [@media(pointer:coarse)]:min-h-11">
       <span className="mt-[3px] flex size-3.5 shrink-0 items-center justify-center text-orange">
         <Icon name="warning" size={13} stroke={2.2} />
       </span>
@@ -84,7 +84,7 @@ function HerdrNoticeRow({ machine, starting, failure, onStart }: { machine: Mach
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const name = machine.name || machine.id;
   return (
-    <div data-testid="herdr-notice" className="relative z-10 flex items-start gap-2 rounded-[7px] px-2 py-1.5 [@media(pointer:coarse)]:min-h-11">
+    <div data-testid="herdr-notice" className="relative z-10 flex items-start gap-2 rounded-row px-2 py-1.5 [@media(pointer:coarse)]:min-h-11">
       <span className="mt-[3px] flex size-3.5 shrink-0 items-center justify-center text-orange">
         {starting ? <Spinner size={11} /> : <Icon name="warning" size={13} stroke={2.2} />}
       </span>

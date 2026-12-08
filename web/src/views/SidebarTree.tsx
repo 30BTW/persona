@@ -868,7 +868,7 @@ function IdleSplit({ foldKey, items, off, ...p }: { foldKey: string; items: Tree
         <Collapse open={!folded} sidebarFold>
           <div className="flex flex-col gap-px pb-px" inert={folded || undefined}>{rows(idle)}</div>
         </Collapse>
-        <button type="button" aria-expanded={!folded} onClick={toggle} data-idle-fold className="flex min-w-0 items-center gap-2 rounded-[7px] px-2 sidebar-row text-left text-label text-ink-3 hover:bg-hover hover:text-ink-2 [@media(pointer:coarse)]:min-h-11">
+        <button type="button" aria-expanded={!folded} onClick={toggle} data-idle-fold className="flex min-w-0 items-center gap-2 rounded-row px-2 sidebar-row text-left text-label text-ink-3 hover:bg-hover hover:text-ink-2 [@media(pointer:coarse)]:min-h-11">
           <Icon name="unfold" size={12} stroke={2.2} className="shrink-0" />
           <span className="shrink-0">{folded ? t("sidebar.more_idle", { count: idle.length }) : t("sidebar.hide_idle", { count: idle.length })}</span>
           {folded && <span className="min-w-0 truncate opacity-80">{idle.slice(0, 6).map((x) => sessionTitle("lead" in x ? x.lead : x)).join(" · ")}</span>}

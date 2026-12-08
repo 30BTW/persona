@@ -363,6 +363,10 @@
   --radius-control: 8px;
   --radius-card: 14px;
   --radius-nav-preview: 16px;
+  /* The sidebar's own two corners, for the sidebar only (docs/design/DESIGN_SYSTEM.md 2.4): a row and its highlight,
+     and the fill a group of rows sits on (the row's 7 px plus the fill's 4 px padding, concentric). */
+  --radius-row: 7px;
+  --radius-row-group: 11px;
 
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-spring: cubic-bezier(0.22, 1.16, 0.36, 1);

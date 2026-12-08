@@ -322,7 +322,7 @@ export const TITLE_ICON_TOUCH = "size-7 before:absolute before:-inset-0.5 before
 export const TITLE_ROW_TOUCH = "[@media(pointer:coarse)]:pr-0";
 
 /** A group's rows on one rounded fill a step off the sidebar, concentric with row corners. */
-export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-[11px] bg-surface p-1";
+export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-row-group bg-surface p-1";
 
 /** The badge of a folded page, as a dot on its icon. */
 export const DOT_CLASS = { attention: "bg-status-needs", neutral: "bg-ink-3", red: "bg-red", orange: "bg-orange", green: "bg-green", accent: "bg-accent" } as const;

@@ -8,10 +8,10 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), "u
 const sidebar = ["./Sidebar.tsx", "./SidebarParts.tsx", "./SidebarRows.tsx", "./SidebarTree.tsx", "./SidebarRail.tsx"].map(source).join("\n");
 const css = source("../styles.css");
 
-// A sidebar row: a rounded row with the sidebar's horizontal inset, or one that presses (active:scale): where a fold
+// A sidebar row: a row with the sidebar's row corner (rounded-row) and horizontal inset, or one that presses (active:scale): where a fold
 // chevron leads the row, its inset is the highlight container's around it since #22605, not the row link's own.
-const rounded = [...sidebar.matchAll(/"([^"]*\brounded-\[7px\][^"]*)"/g)].map((m) => m[1]);
-const rowClasses = rounded.filter((c) => /\brounded-\[7px\] px-2\b/.test(c) || /\bactive:scale-\[0\.98\]/.test(c));
+const rounded = [...sidebar.matchAll(/"([^"]*\brounded-row(?![\w-])[^"]*)"/g)].map((m) => m[1]);
+const rowClasses = rounded.filter((c) => /\brounded-row px-2\b/.test(c) || /\bactive:scale-\[0\.98\]/.test(c));
 // The highlight container that wraps a chevron, the row and its ⋯ as one pill (#22605): its height is the row's inside it.
 const containers = rounded.filter((c) => /\bgroup\/row\b/.test(c) && /\bflex\b/.test(c) && !rowClasses.includes(c));
 

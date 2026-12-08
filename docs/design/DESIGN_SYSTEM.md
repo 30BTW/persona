@@ -303,7 +303,7 @@ Android has a device setting, Settings › Appearance › Layout density (#5564)
 | `page` | 55 | page pushed aside as a card | none | 55 |
 | `appIcon(side)` | side x 0.2237 | home-screen squircle | mark 8/12 | n/a |
 
-Outside the scale: composer 32 (`Shell.composerRadius`, `apple/Shared/Design/Theme.swift:852`), sidebar rows 6-10, watch card 16, chart 4. Styles differ in color and surface, not in corners (only preview tiles vary). Android varies shapes per style (DS-13). The docs list five radii; the code has seven plus `appIcon` (DS-03).
+Outside the scale: composer 32 (`Shell.composerRadius`, `apple/Shared/Design/Theme.swift:852`), sidebar rows 6-10, watch card 16, chart 4. Styles differ in color and surface, not in corners (only preview tiles vary). Android varies shapes per style (DS-13). The docs list five radii; the code has seven plus `appIcon` (DS-03). On the web the sidebar's two corners are tokens of their own, for the sidebar only: `rounded-row` (`--radius-row`, 7 px) for a row and its highlight, and `rounded-row-group` (`--radius-row-group`, 11 px) for the fill a group of rows sits on (the row's 7 px plus the fill's 4 px padding).
 
 ### 2.5 Sizes
 

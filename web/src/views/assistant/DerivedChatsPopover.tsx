@@ -23,6 +23,7 @@ import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { useChildSessions } from "../../lib/use-child-sessions";
 import { cx } from "../../ui/atoms";
+import { SidebarFilterSegments } from "../SidebarFilterSegments";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 
@@ -264,7 +265,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
           go(to);
         }}
         onMouseMove={() => { if (i >= 0) setAt(i); }}
-        className={cx("flex h-8 items-center gap-2 rounded-[7px] px-2 text-meta", current ? "bg-hover-2 font-medium text-ink" : i === at ? "bg-hover text-ink" : "text-ink")}
+        className={cx("flex h-8 items-center gap-2 rounded-chip px-2 text-meta", current ? "bg-hover-2 font-medium text-ink" : i === at ? "bg-hover text-ink" : "text-ink")}
       >
         <StatusMark state={markStateOf(item.state)} size="sm" />
         <span title={machine} className="max-w-16 shrink-0 truncate rounded bg-field px-1 text-submeta text-ink-2">{machine}</span>
@@ -299,7 +300,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
           go(to);
         }}
         onMouseMove={() => { if (i >= 0) setAt(i); }}
-        className={cx("flex h-8 items-center gap-2 rounded-[7px] px-2 text-meta", current ? "bg-hover-2 font-medium text-ink" : i === at ? "bg-hover text-ink" : "text-ink")}
+        className={cx("flex h-8 items-center gap-2 rounded-chip px-2 text-meta", current ? "bg-hover-2 font-medium text-ink" : i === at ? "bg-hover text-ink" : "text-ink")}
       >
         <Icon name="todo" size={12} stroke={2} className="shrink-0 text-ink-3" />
         <StatusMark state={markStateOf(td.state)} size="sm" />
@@ -341,7 +342,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
               go(workerRoute(originConversation));
             }}
             title={t("assistant-history.derived_from_chat", { title: originConversation.label })}
-            className="flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-submeta font-medium text-accent-ink hover:bg-hover"
+            className="flex h-7 items-center gap-1.5 rounded-chip px-2 text-submeta font-medium text-accent-ink hover:bg-hover"
           >
             <Icon name="chat" size={12} stroke={2} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate">{t("assistant-history.derived_from_chat", { title: originConversation.label })}</span>
@@ -366,59 +367,18 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
         </label>
       </div>
       {hasDerived && (
-        <div role="tablist" data-derived-filter-tabs aria-label={t("assistant-history.derived_popover_title")} className="flex min-w-0 items-center gap-3 overflow-x-auto border-b border-line/70 px-3">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === "active"}
-            data-derived-tab="active"
-            onClick={() => { setFilter("active"); setAt(0); }}
-            className={cx(
-              "relative -mb-px flex h-7 shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-0.5 text-[12px] transition-colors",
-              filter === "active" ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2",
-            )}
-          >
-            <StatusMark state="working" size="sm" />
-            <span>{t("assistant-history.derived_filter_active")}</span>
-            {derivedActiveCount > 0 && (
-              <span className={cx("text-[11px] tabular-nums", filter === "active" ? "text-ink-2" : "text-ink-3/80")}>{derivedActiveCount}</span>
-            )}
-          </button>
-          {showTodosSection && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === "todos"}
-              data-derived-tab="todos"
-              onClick={() => { setFilter("todos"); setAt(0); }}
-              className={cx(
-                "relative -mb-px flex h-7 shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-0.5 text-[12px] transition-colors",
-                filter === "todos" ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2",
-              )}
-            >
-              <span>{t("assistant-history.derived_filter_todos")}</span>
-              {derivedTodos.length > 0 && (
-                <span className={cx("text-[11px] tabular-nums", filter === "todos" ? "text-ink-2" : "text-ink-3/80")}>{derivedTodos.length}</span>
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === "all"}
-            data-derived-tab="all"
-            onClick={() => { setFilter("all"); setAt(0); }}
-            className={cx(
-              "relative -mb-px flex h-7 shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-0.5 text-[12px] transition-colors",
-              filter === "all" ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2",
-            )}
-          >
-            <span>{t("assistant-history.derived_filter_all")}</span>
-            {summaryCount > 0 && (
-              <span className={cx("text-[11px] tabular-nums", filter === "all" ? "text-ink-2" : "text-ink-3/80")}>{summaryCount}</span>
-            )}
-          </button>
-        </div>
+        <SidebarFilterSegments
+          label={t("assistant-history.derived_popover_title")}
+          value={filter}
+          onChange={(f) => { setFilter(f); setAt(0); }}
+          data-derived-filter-tabs
+          className="px-3"
+          options={[
+            { id: "active", label: t("assistant-history.derived_filter_active"), count: derivedActiveCount, leading: <StatusMark state="working" size="sm" />, attrs: { "data-derived-tab": "active" } },
+            ...(showTodosSection ? [{ id: "todos" as const, label: t("assistant-history.derived_filter_todos"), count: derivedTodos.length, attrs: { "data-derived-tab": "todos" } }] : []),
+            { id: "all", label: t("assistant-history.derived_filter_all"), count: summaryCount, attrs: { "data-derived-tab": "all" } },
+          ]}
+        />
       )}
       <div role="listbox" aria-label={t("assistant-history.derived_popover_title")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
         {primaryWorkers.length > 0 && (
@@ -436,7 +396,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
               data-derived-older-toggle
               aria-expanded={olderOpen}
               onClick={() => { setOlderOpen((v) => !v); setAt(0); }}
-              className="mt-1 flex h-7 w-full items-center gap-1.5 rounded-[7px] px-2 text-label font-semibold text-ink-3 hover:bg-hover hover:text-ink-2"
+              className="mt-1 flex h-7 w-full items-center gap-1.5 rounded-chip px-2 text-label font-semibold text-ink-3 hover:bg-hover hover:text-ink-2"
             >
               <Icon name={olderOpen ? "chevron" : "chevronRight"} size={11} stroke={2.2} />
               <span className="truncate">{t("sidebar.older_batches", { count: olderWorkers.length })}</span>

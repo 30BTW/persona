@@ -299,7 +299,7 @@ export function HighlightsList({
   return (
     <div data-agents-highlights>
       {offlineOrError && data && (
-        <div data-highlights-offline className="mx-1 mt-1.5 rounded-[7px] bg-inset px-2 py-1 text-submeta text-ink-3">
+        <div data-highlights-offline className="mx-1 mt-1.5 rounded-row bg-inset px-2 py-1 text-submeta text-ink-3">
           {t("agents-highlights.offline_cached")}
         </div>
       )}
