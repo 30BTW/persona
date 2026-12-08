@@ -58,7 +58,7 @@ type prRoutedEvent struct {
 }
 
 func parkedPREvent(held *TaskReview, status TodoPRStatus) bool {
-	return held != nil && !status.CheckedAt.Before(held.At) &&
+	return held != nil && !held.At.IsZero() && !status.CheckedAt.Before(held.At) &&
 		(parkWaitsOnPR(held, status.URL) || externalParkPRURL(held) == triageNormalizePRURL(status.URL))
 }
 

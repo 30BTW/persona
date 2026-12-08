@@ -65,6 +65,9 @@ func (s *busHeaderTestStore) InboxItems(_ context.Context, _ time.Time, each fun
 }
 
 func (s *busHeaderTestStore) StoredInboxSources(context.Context) ([]string, error) { return nil, nil }
+func (s *busHeaderTestStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
+	return nil, nil
+}
 func (s *busHeaderTestStore) DoneInboxItems(context.Context, db.InboxDoneQuery) ([]db.InboxRow, error) {
 	return nil, nil
 }
