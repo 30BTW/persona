@@ -3666,6 +3666,15 @@ When something happened reads one way on every screen and client (the card audit
 - **A time ahead** (the owner chose this on 2026-12-06): one that asks the owner to act or to wait says how long is
   left ("in 2 hr.") — a decision's deadline, how long a question is kept, when an allowance resets; a span kept for the
   long term says its date instead. Apple: `WhenText.ahead`. Durations keep their own wording.
+- **Three kinds of time keep the clock time** (the owner chose this on 2026-12-08), because the minute itself is what
+  the reader needs there:
+  - The time separators inside a conversation (a Feishu chat, Messages) mark where a stretch of it starts; "3 hr. ago"
+    would change while the chat stays open and would not say when that was. They keep the chat apps' form (14:32,
+    Yesterday 21:30, a weekday or a date with the time). Apple: `LarkChatLayout.dayLabel`, `MessagesTime.separator`.
+  - An approval card's calendar event, alarm or reminder times are what is being approved, so the card says the exact
+    date and time. Apple: `CardTime`.
+  - The steps of an Inbox item's processing chain are a log read for its order; several steps within one hour would
+    all read "2 hr. ago". Apple: `LarkTime.short`.
 
 The rule fixes the form, not the letters: relative words within today, the date before today, the exact time on hover
 or long-press. Each client writes those words in its own localization style, and the case table pins the form only.
@@ -3679,7 +3688,8 @@ mistake to fix.
 uses it first (on the web also the Inbox list and its detail); the other time formats move over in batches, each with
 its own issue. In the iPhone app every past moment that `Fmt.relative` said is now said through `WhenText.text(of:)` (#23844);
 `Fmt.relative` is left for the targets that cannot see `WhenText` (the share extension, modules, Shared) and for a time
-ahead marked `// when-ok:`, and `scripts/test/test_apple_when_text.py` keeps the rest of the app off it.
+ahead marked `// when-ok:`, and `scripts/test/test_apple_when_text.py` keeps the rest of the app off it. The Inbox,
+Feishu document and Messages lists (#25677) and code review comments (#25679) followed.
 
 ## 6. Dark mode, Dynamic Type, accessibility baseline
 

@@ -23,8 +23,8 @@ struct LarkNameTag: View {
 }
 
 /// Feishu's time tiers, for the time separators inside a chat (`LarkChatLayout.dayLabel`) and the steps of an Inbox
-/// item's processing chain (`short`), which keep their clock times until the owner decides how they read (#25677). A
-/// list's times say when something happened through `WhenText` instead (`docs/design/DESIGN_SYSTEM.md` "5.8 Times").
+/// item's processing chain (`short`), which keep their clock times (`docs/design/DESIGN_SYSTEM.md` "5.8 Times", the
+/// owner's choice of 2026-12-08). A list's times say when something happened through `WhenText` instead.
 nonisolated enum LarkTime {
     /// How far back a time is, as Feishu tiers it: the chain's steps and the chat's separators word each tier their
     /// own way.
