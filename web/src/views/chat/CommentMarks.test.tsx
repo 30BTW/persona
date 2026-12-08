@@ -242,17 +242,30 @@ describe("selected transcript text actions", () => {
     return host;
   }
 
-  it("uses one toolbar for comments, Quote and Side question, keeping the selected source", async () => {
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query === "(any-pointer: fine)", addEventListener() {}, removeEventListener() {} }));
+  it.each([1280, 390])("opens a side question from the main selection row at %ipx", async (width) => {
+    vi.stubGlobal("innerWidth", width);
     const sideQuestion = vi.fn();
     await select("Read this exact passage.", 5, 15, { source: { mid: "box", sid: "chat" }, sideQuestion });
-    const bars = document.querySelectorAll("[data-comment-bar]");
-    expect(bars).toHaveLength(1);
-    const side = [...bars[0]!.querySelectorAll("button")].find((b) => b.textContent === t("side-question.action"))!;
-    await act(async () => side.click());
+    const bar = document.querySelector("[data-comment-bar]")!;
+    expect(bar.getAttribute("data-dock-mode")).toBe(width === 390 ? "mobile" : null);
+    expect([...bar.querySelectorAll("button")].map((action) => action.getAttribute("aria-label") ?? action.textContent)).not.toContain(t("chat-messageactions.quote"));
+    expect(bar.children).toHaveLength(1);
+    const side = button(t("side-question.action"));
+    expect(side?.parentElement).toBe(button(t("chat-comments.copy_selection"))?.parentElement);
+    await act(async () => side!.click());
     expect(sideQuestion).toHaveBeenCalledWith(expect.objectContaining({ text: "this exact", source: { label: `Chat ${draftKey}`, url: "/s/box/chat?at=reply%230" } }));
     expect(getQuotes(draftKey).list).toEqual([]);
     expect(document.querySelector("[data-comment-bar]")).toBeNull();
+  });
+
+  it("saves an empty note as a numbered quote that jumps back to the selected words", async () => {
+    const host = await select("Read this exact passage.", 5, 15);
+    await act(async () => button(t("chat-comments.save"))!.click());
+    const [quote] = getQuotes(draftKey).list;
+    expect(quote).toMatchObject({ text: "this exact", comment: { body: "", anchor: { item: "reply#0" } } });
+    expect(host.querySelector('[data-comment-pin="1"]')).not.toBeNull();
+    act(() => { expect(jumpToComment(quote!.id!)).toBe(true); });
+    expect(highlightTexts("persona-comment-flash")).toEqual(["this exact"]);
   });
 
   it("handles desktop quote keys while leaving ordinary browser keys untouched", async () => {
@@ -286,17 +299,18 @@ describe("selected transcript text actions", () => {
     } finally { window.removeEventListener("keydown", appShortcut); }
   });
 
-  it("uses Command for a Mac desktop selection", async () => {
+  it.each(["l", "e"])("uses Command+%s for a Mac desktop selection", async (letter) => {
     const previous = Object.getOwnPropertyDescriptor(navigator, "platform");
     Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
     Object.defineProperty(window, "personaDesktop", { configurable: true, value: {} });
     try {
       const sideQuestion = vi.fn();
       await select("Ask about these words.", 10, 21, { sideQuestion });
-      const key = new KeyboardEvent("keydown", { key: "e", metaKey: true, bubbles: true, cancelable: true });
+      const key = new KeyboardEvent("keydown", { key: letter, metaKey: true, bubbles: true, cancelable: true });
       await act(async () => document.body.dispatchEvent(key));
       expect(key.defaultPrevented).toBe(true);
-      expect(sideQuestion).toHaveBeenCalledWith(expect.objectContaining({ text: "these words" }));
+      if (letter === "e") expect(sideQuestion).toHaveBeenCalledWith(expect.objectContaining({ text: "these words" }));
+      else expect(getQuotes(draftKey).list[0]?.text).toBe("these words");
     } finally {
       Reflect.deleteProperty(window, "personaDesktop");
       if (previous) Object.defineProperty(navigator, "platform", previous); else Reflect.deleteProperty(navigator, "platform");

@@ -86,6 +86,23 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     }
   });
 
+  it.each([
+    ["en", "Linux", "Side question", "Ctrl+E"],
+    ["zh-Hans", "Linux", "侧问", "Ctrl+E"],
+    ["ja", "MacIntel", "サイド質問", "⌘E"],
+  ] as const)("labels Side question and shows its desktop shortcut in %s", async (lang, platform, label, shortcut) => {
+    const previous = currentLanguage();
+    vi.stubGlobal("personaDesktop", {});
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    try {
+      await initI18n(lang);
+      await act(async () => root.render(<CommentBar selectionText="An excerpt" onSideQuestion={vi.fn()} onSave={vi.fn()} onCancel={vi.fn()} />));
+      expect(barButton(label)?.title).toBe(`${label} (${shortcut})`);
+    } finally {
+      await initI18n(previous);
+    }
+  });
+
   it("copies the original selection with feedback and hides quick actions while editing a note", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -252,6 +269,36 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     const ctx = bar.querySelector("[data-comment-bar-context]")!;
     expect(ctx.textContent).toContain("2");
     expect(ctx.textContent).toContain("Retry with exponential backoff");
+  });
+
+  it("shows one row for a live phone selection and restores its context when the note is focused", () => {
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    const excerpt = "Retry with exponential backoff";
+    const onSideQuestion = vi.fn();
+    act(() => root.render(
+      <CommentBar
+        anchor={{ x: 300, top: 200, bottom: 220 }}
+        number={2}
+        context={excerpt}
+        selectionText={excerpt}
+        onSideQuestion={onSideQuestion}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    ));
+
+    const bar = document.querySelector<HTMLElement>("[data-comment-bar]")!;
+    const note = bar.querySelector("textarea")!;
+    const sideQuestion = barButton(t("side-question.action"))!;
+    expect(bar.dataset.dockMode).toBe("mobile");
+    expect(bar.children).toHaveLength(1);
+    expect(bar.firstElementChild?.contains(sideQuestion)).toBe(true);
+    expect(sideQuestion.title).toBe(t("side-question.action"));
+
+    act(() => note.focus());
+    expect(barButton(t("side-question.action"))).toBeNull();
+    expect(bar.querySelector("[data-comment-bar-context]")?.textContent).toContain(excerpt);
+    expect(barButton(t("chat-comments.cancel"))).not.toBeNull();
   });
 
   it("previews the first three draft comments and can jump or remove from the preview and the full list", () => {

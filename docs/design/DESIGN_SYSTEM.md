@@ -502,8 +502,12 @@ on-demand model panel, not the everyday Assistant home (#6887).
   On Android, while the clipboard holds a picture not yet offered, the focused composer offers **Paste** (a Secondary button)
   and ✕ **Don't paste** at its top, once per copy, and hardware `Ctrl+V` / `Meta+V` pastes a clipboard picture when present
   and otherwise passes through to text paste (`ComposerPaste.kt`).
-- Web selection comments (#11585, #14518, #25376): selecting chat text opens a floating comment bar by the passage, or
-  above the keyboard on a narrow or touch screen. Save leaves a numbered pin beside the passage. Draft and sent
+- Web selection comments (#11585, #14518, #25376, #25926): selecting text in the transcript opens a single row by the passage, or
+  above the keyboard on a narrow or touch screen. On a phone the live selection stays visible in the transcript while
+  this row shows the note field and its actions. Focusing the note brings back the excerpt and Cancel. On the narrowest
+  phones, open the note to attach an image. Save with an
+  empty note quotes the passage in the composer and leaves a numbered pin in the transcript. The quote in the composer
+  leads back to that passage. Draft and sent
   comments show up to three rows with an accent excerpt or location beside the note. Draft rows offer the pin's editor,
   removal, and a jump back to the source. Sent rows offer a jump and separate details with the full excerpt, note and
   its attached images. The overflow control opens the full list. A sent text excerpt takes the reader to the closest
@@ -3996,9 +4000,9 @@ Who it serves: everyday readers of English text; nothing changes for anyone with
 - **Tokens** (`apple/Shared/Design/TextLookupTokens.swift`): `Theme.TextLookup.tapLimit`, `senseLimit`, `minimumScale`,
   `underline`, `underlineInset`, `underlineInk`.
 
-## Desktop text-selection side questions (#24882)
+## Web text-selection side questions (#24882, #25926)
 
-Audience: people asking a related question while their main conversation continues. Reuse the transcript's one comment toolbar, the composer QuoteBar, the existing side panel, buttons, surfaces and text tokens. With a fine pointer the selection toolbar adds Quote and Side question above its existing comment field. The source-message link travels with the quote. Side question opens a draft immediately; sending creates the saved conversation. The right panel has named, closable tabs, a + action and a saved-question list that can reopen closed tabs. Closing preserves the conversation and draft. Arrow keys, Home/End select tabs; Delete closes one. Browser-reserved address-bar shortcuts are not intercepted; the desktop shell alone binds Ctrl/Cmd+L and Ctrl/Cmd+E while transcript text is selected. Side answers can be quoted into the main composer for the user to send. Promotion preserves the transcript, requires explicit confirmation and waits for an idle side. No new theme, model, permission default or native-mobile interaction is introduced.
+This serves people asking a related question while their main conversation continues. The selection row uses the shared IconButton and Side sessions icon beside Copy and Translate. Its accessible name is Side question, and the desktop shell adds Ctrl+E or ⌘E to its tooltip. Empty-note Save quotes the selected words in the current composer. Side question opens a draft with a source-message link immediately. Sending creates the saved conversation. The side panel has named, closable tabs, a + action and a saved-question list that can reopen closed tabs. Closing preserves the conversation and draft. Arrow keys and Home/End select tabs, and Delete closes one. The desktop shell binds Ctrl/Cmd+L and Ctrl/Cmd+E while transcript text is selected, and ordinary browsers keep their own shortcuts. Side answers can be quoted into the main composer for the user to send. Promotion preserves the transcript, requires explicit confirmation and waits for an idle side.
 
 ## UI change self-check
 

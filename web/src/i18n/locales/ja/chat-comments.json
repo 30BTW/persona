@@ -4,6 +4,7 @@
   "image_target": "画像：{src}",
   "jump_reply_gone": "元の返信は画面に表示されていません",
   "placeholder": "任意のコメントを追加…",
+  "short_placeholder": "メモ",
   "focus_shortcut": "{key} キーでコメント欄にフォーカス",
   "copy_selection": "選択したテキストをコピー",
   "share_image": "画像として共有",

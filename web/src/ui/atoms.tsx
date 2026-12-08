@@ -123,6 +123,7 @@ export function StatePill({ state, awaiting = false, waiting = false, dot = true
 export function IconButton({
   icon,
   label,
+  title = label,
   onClick,
   onKeyDown,
   active,
@@ -135,6 +136,7 @@ export function IconButton({
 }: {
   icon: IconName;
   label: string;
+  title?: string;
   onClick?: (e: React.MouseEvent<HTMLElement>) => void;
   onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>;
   active?: boolean;
@@ -153,7 +155,7 @@ export function IconButton({
       ref={buttonRef}
       aria-label={label}
       aria-pressed={pressed}
-      title={label}
+      title={title}
       disabled={disabled}
       onClick={onClick}
       onKeyDown={onKeyDown}

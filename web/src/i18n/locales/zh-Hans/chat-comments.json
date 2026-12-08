@@ -4,6 +4,7 @@
   "image_target": "图片：{src}",
   "jump_reply_gone": "原回复已不在当前页面上。",
   "placeholder": "添加可选评论…",
+  "short_placeholder": "备注",
   "focus_shortcut": "按 {key} 键聚焦评论",
   "copy_selection": "复制所选文本",
   "share_image": "分享为图片",

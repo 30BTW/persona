@@ -635,8 +635,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
           number={selectionNumber}
           context={draft.text}
           selectionText={draft.text}
-          onQuoteSelection={hasFinePointer() ? () => applySelection(false) : undefined}
-          onSideQuestion={hasFinePointer() && chat?.sideQuestion ? () => applySelection(true) : undefined}
+          onSideQuestion={chat?.sideQuestion ? () => applySelection(true) : undefined}
           onShareImage={chat?.shareSelection ? shareDraftSelection : undefined}
           onTranslateSelection={canCheckTranslation && translationAvailableFor === capabilityKey ? translateSelection : undefined}
           inputRef={barInputRef}

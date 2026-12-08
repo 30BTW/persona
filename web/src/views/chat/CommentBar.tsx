@@ -85,7 +85,6 @@ export interface CommentBarProps {
   shortcutHint?: string;
   /** Exact text to copy from a text selection. Omitted for line picks and existing comments. */
   selectionText?: string;
-  onQuoteSelection?: () => void;
   onSideQuestion?: () => void;
   /** Optional quick action to share the current text selection as an image (#26108). Omitted for line comments & pin edits. */
   onShareImage?: () => void;
@@ -96,7 +95,7 @@ export interface CommentBarProps {
 }
 
 const BAR_MAX_W = 340;
-const SELECTION_BAR_MAX_W = 416;
+const SELECTION_BAR_MAX_W = 448;
 const DOCK_MAX_W = 680;
 const FALLBACK_DOCK_MAX_W = 520;
 const EDGE = 8;
@@ -216,7 +215,6 @@ export function CommentBar({
   captureEscape = false,
   shortcutHint,
   selectionText,
-  onQuoteSelection,
   onSideQuestion,
   onShareImage,
   onTranslateSelection,
@@ -319,6 +317,8 @@ export function CommentBar({
   const mobileDocked = narrow;
   const paneDocked = !narrow && !anchor;
   const docked = mobileDocked || paneDocked;
+  const compactSelection = mobileDocked && showSelectionActions && !onJumpToSource;
+  const sideQuestionLabel = showSelectionActions && onSideQuestion ? t("side-question.action") : undefined;
   const visibleShortcut = focused || docked ? undefined : shortcutHint;
   // Reserve room for the selection actions without changing the width when the user starts typing.
   const floatingWidth = selectionText ? SELECTION_BAR_MAX_W : BAR_MAX_W;
@@ -414,7 +414,7 @@ export function CommentBar({
 
   const submit = () => onSave(body.trim());
   const cleanContext = context ? context.replace(/\s+/g, " ").trim() : "";
-  const showContext = (Boolean(cleanContext) && (docked || showContextOnDesktop)) || Boolean(onJumpToSource);
+  const showContext = (!compactSelection && Boolean(cleanContext) && (docked || showContextOnDesktop)) || Boolean(onJumpToSource);
 
   const node = (
     <div
@@ -503,18 +503,8 @@ export function CommentBar({
           )}
         </div>
       )}
-      {showSelectionActions && onQuoteSelection && (
-        <div className="flex items-center gap-1 border-b border-line pb-1" onPointerDown={keepSelection} onMouseDown={keepSelection}>
-          <Button tone="quiet" size="sm" onClick={onQuoteSelection}>
-            {t("chat-messageactions.quote")}{window.personaDesktop && <kbd className="ml-1 text-submeta text-ink-3">{navigator.platform.includes("Mac") ? "⌘L" : "Ctrl+L"}</kbd>}
-          </Button>
-          {onSideQuestion && <Button tone="quiet" size="sm" onClick={onSideQuestion}>
-            {t("side-question.action")}{window.personaDesktop && <kbd className="ml-1 text-submeta text-ink-3">{navigator.platform.includes("Mac") ? "⌘E" : "Ctrl+E"}</kbd>}
-          </Button>}
-        </div>
-      )}
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-        {!showContext && number !== undefined && <NumberDot n={number} className="ml-1" />}
+      <div className={cx("flex min-w-0 shrink-0 items-center", !compactSelection && "gap-1.5")}>
+        {!showContext && !compactSelection && number !== undefined && <NumberDot n={number} className="ml-1" />}
         <div className={cx("flex min-w-0 flex-1 items-center gap-1", visibleShortcut && "border-r border-line pr-2")}>
           <textarea
             ref={field}
@@ -523,7 +513,7 @@ export function CommentBar({
             maxLength={MAX_COMMENT_CHARS}
             aria-label={ariaLabel ?? t("chat-comments.placeholder")}
             aria-keyshortcuts={visibleShortcut}
-            placeholder={t("chat-comments.placeholder")}
+            placeholder={t(compactSelection ? "chat-comments.short_placeholder" : "chat-comments.placeholder")}
             {...ime.handlers}
             onFocus={() => {
               setFocused(true);
@@ -563,7 +553,10 @@ export function CommentBar({
                 cancel();
               }
             }}
-            className="max-h-24 min-h-7 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-[5px] text-meta leading-[1.4] text-ink outline-none placeholder:text-ink-3"
+            className={cx(
+              "max-h-24 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 text-meta leading-[1.4] text-ink outline-none placeholder:text-ink-3",
+              compactSelection ? "min-h-11 py-3" : "min-h-7 py-[5px]",
+            )}
           />
           {visibleShortcut && (
             <kbd
@@ -577,7 +570,7 @@ export function CommentBar({
           )}
         </div>
         {showSelectionActions && selectionText && (
-          <div className="flex shrink-0 items-center gap-1" onPointerDown={keepSelection} onMouseDown={keepSelection}>
+          <div className={cx("flex shrink-0 items-center", !compactSelection && "gap-1")} onPointerDown={keepSelection} onMouseDown={keepSelection}>
             <IconButton icon="copy" label={t("chat-comments.copy_selection")} className={selectionButtonClass} onClick={() => void copyText(selectionText)} />
             {onShareImage && (
               <IconButton
@@ -597,11 +590,25 @@ export function CommentBar({
                 onClick={() => preview ? closeTranslation() : void startTranslation()}
               />
             )}
+            {sideQuestionLabel && (
+              <IconButton
+                icon="sideSessions"
+                label={sideQuestionLabel}
+                title={window.personaDesktop ? `${sideQuestionLabel} (${navigator.platform.includes("Mac") ? "⌘E" : "Ctrl+E"})` : undefined}
+                className={selectionButtonClass}
+                onClick={onSideQuestion}
+              />
+            )}
           </div>
         )}
         {onAddImages && (
           <>
-            <IconButton icon="image" label={t("chat-comments.add_images")} className="shrink-0" onClick={() => fileInput.current?.click()} />
+            <IconButton
+              icon="image"
+              label={t("chat-comments.add_images")}
+              className={cx(selectionText && selectionButtonClass, compactSelection && "max-xs:hidden")}
+              onClick={() => fileInput.current?.click()}
+            />
             <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => {
               void addImages(Array.from(e.currentTarget.files ?? []));
               e.currentTarget.value = "";
@@ -633,7 +640,10 @@ export function CommentBar({
           onPointerDown={(e) => e.preventDefault()}
           onMouseDown={(e) => e.preventDefault()}
           onClick={submit}
-          className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-accent-ink text-surface transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.95]"
+          className={cx(
+            "flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-accent-ink text-surface transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.95]",
+            selectionText && selectionButtonClass,
+          )}
         >
           <Icon name="check" size={14} stroke={2.4} />
         </button>

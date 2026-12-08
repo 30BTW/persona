@@ -4,6 +4,7 @@
   "image_target": "Image: {src}",
   "jump_reply_gone": "The original reply is no longer on screen",
   "placeholder": "Add optional comment…",
+  "short_placeholder": "Note",
   "focus_shortcut": "Press {key} to focus comment",
   "copy_selection": "Copy selection",
   "share_image": "Share as image",

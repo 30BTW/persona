@@ -90,6 +90,7 @@ export interface OpenAppOptions {
   viewport?: { width: number; height: number };
   reducedMotion?: "reduce" | "no-preference";
   path?: string;
+  features?: string[];
   inboxItems?: MockInboxItem[];
   todos?: Todo[];
 }
@@ -119,6 +120,7 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
         viewport,
         reducedMotion = "reduce",
         path = "/",
+        features = [],
         inboxItems = DEFAULT_INBOX_ITEMS,
         todos = [],
       } = options;
@@ -258,7 +260,7 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
       });
 
       await page.routeWebSocket("**/api/v1/ws**", (ws) => {
-        ws.send(JSON.stringify({ type: "hello", server_version: "demo", hub_name: "Demo hub", features: [] }));
+        ws.send(JSON.stringify({ type: "hello", server_version: "demo", hub_name: "Demo hub", features }));
         ws.onMessage((msg) => {
           if (String(msg).includes("app_ping")) ws.send(JSON.stringify({ type: "pong" }));
         });
