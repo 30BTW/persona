@@ -1,4 +1,4 @@
-Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse live Agents via agent_send. Writable: done_when; readonly: goal. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. An explicit repository URL or path takes precedence. Non-repository tasks need no lookup (not a mandatory dispatch preflight). Retry failed starts via task_retry. Rules: persona-work references/task-plan.md.
+Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work. Retry via task_retry. Rules: persona-work references/task-plan.md.
 
 `wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.{{template "shared/mcp_language" .}}
 
@@ -157,7 +157,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "items": {
               "type": "string"
             },
-            "description": "{{if eq .Lang "en"}}Checkable results in English; required for writable tasks.{{else if eq .Lang "ja"}}確認可能な完了条件（日本語）。書き込みタスクは必須。{{else}}Checkable results in Chinese; required for writable tasks.{{end}}"
+            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable results in {{if eq .Lang "en"}}English{{else}}Chinese{{end}}.{{end}} Required for guided writes; model-led may omit (review against prompt)."
           },
           "goal": {
             "type": "string",

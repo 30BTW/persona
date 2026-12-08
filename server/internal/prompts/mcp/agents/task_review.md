@@ -1,4 +1,4 @@
-Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
+Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -49,10 +49,10 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
               "id":{"type":"string"},
               "follow_up_todo_id":{"type":"string"},
               "follow_up_todo_ids":{"type":"array","items":{"type":"string"}},
-              "needs_user_todo_id":{"type":"string","description":"needs_user"},
+              "needs_user_todo_id":{"type":"string"},
               "wait_target":{"type":"string"},
-              "done_evidence":{"type":"string","description":"proof"},
-              "owner_drop_decision_id":{"type":"string","description":"drop id"}
+              "done_evidence":{"type":"string"},
+              "owner_drop_decision_id":{"type":"string"}
             }
           }
         }
@@ -60,8 +60,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
     },
     "rework_kind": {
       "type": "string",
-      "enum": ["external_input", "substantive_new", "repeated_error", "low_roi_edge"],
-      "description": "rework kind"
+      "enum": ["external_input", "substantive_new", "repeated_error", "low_roi_edge"]
     },
     "checks": {
       "type": "array",
@@ -72,7 +71,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
           "criterion": {"type": "string", "description": "Exact text or unique prefix ending in … or ..."},
           "index": {"type": "integer", "minimum": 1, "description": "1-based done_when index"},
           "met": {"type": "boolean"},
-          "evidence": {"type": "string", "description": "proof"},
+          "evidence": {"type": "string"},
           "artifacts": {"type":"array","maxItems":8,"items":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["pr","file","image","url","deploy"]},"url":{"type":"string"},"machine_id":{"type":"string"},"path":{"type":"string"},"label":{"type":"string"},"head_oid":{"type":"string"},"build":{"type":"string"}}}}
         }
       }
@@ -124,8 +123,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
     },
     "why_owner": {
       "type": "string",
-      "enum": ["irreversible", "visible_to_others", "priority", "acceptance", "only_owner_knows"],
-      "description": "owner reason"
+      "enum": ["irreversible", "visible_to_others", "priority", "acceptance", "only_owner_knows"]
     },
     "options": {
       "type": "array",
@@ -136,7 +134,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
         "required": ["label", "leads_to"],
         "properties": {
           "label": {"type": "string"},
-          "leads_to": {"type": "string", "maxLength": 80, "description": "effect"},
+          "leads_to": {"type": "string", "maxLength": 80},
           "follow_up_message": {
             "type": "object",
             "required": ["channel", "identity", "target", "text"],
@@ -171,8 +169,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
     "also_done": {
       "type": "array",
       "maxItems": 6,
-      "items": {"type": "string"},
-      "description": "extra work"
+      "items": {"type": "string"}
     },
     "withdraw_needs_user": {
       "type": "boolean",
@@ -184,15 +181,12 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
     },
     "deferred_scope": {
       "type": "string",
-      "maxLength": 600
+      "maxLength": 600,
+      "description": "Accepted only. Without follow_up_todo_id: keep an open needs_user decision if user_check is false; else guided rejects, model-led advises."
     },
-    "follow_up_todo_id": {
-      "type": "string",
-      "description": "deferred follow-up"
-    },
+    "follow_up_todo_id": { "type": "string" },
     "reversible": {
-      "type": "boolean",
-      "description": "recommend undoable"
+      "type": "boolean"
     },
     "evidence": {
       "type": "object",
@@ -206,7 +200,7 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
         "wake": {"type": "string", "maxLength": 600, "description": "change ending wait"},
         "next_actor": {"type": "string", "enum": ["external", "internal", "owner"], "description": "internal date: consent; owner: needs_user"},
         "url": {"type": "string", "maxLength": 2000},
-        "interaction_id": {"type": "string", "maxLength": 200, "description": "request id"},
+        "interaction_id": {"type": "string", "maxLength": 200},
         "pr_event": {
           "type": "string",
           "enum": ["merged", "terminal", "terminal_or_review"],
@@ -241,9 +235,9 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
           "required": ["channel", "url", "sender", "sent_at", "request", "status"],
           "properties": {
             "channel": {"type": "string", "maxLength": 100},
-            "url": {"type": "string", "maxLength": 2000, "description": "URL"},
+            "url": {"type": "string", "maxLength": 2000},
             "sender": {"type": "string", "maxLength": 200},
-            "sent_at": {"type": "string", "format": "date-time", "description": "sent time"},
+            "sent_at": {"type": "string", "format": "date-time"},
             "request": {"type": "string", "maxLength": 600},
             "status": {"type": "string", "enum": ["sent"]}
           },
@@ -269,9 +263,9 @@ Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/defe
             "brand": {"type": "string", "enum": ["feishu", "lark"]},
             "app_id": {"type": "string"},
             "account_open_id": {"type": "string"},
-            "person_open_id": {"type": "string", "description": "person"},
+            "person_open_id": {"type": "string"},
             "chat_id": {"type": "string"},
-            "thread_id": {"type": "string", "description": "topic id"},
+            "thread_id": {"type": "string"},
             "request_message_id": {"type": "string"}
           },
           "description": "exact lark-cli ids"

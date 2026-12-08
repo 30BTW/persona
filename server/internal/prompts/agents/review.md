@@ -3,6 +3,7 @@
 現在のディレクトリはレビュー専用の、変更後の独立コピーです。ファイルの読み取りや読み取り専用の検査・テストはできます。コミット、push、ブランチ変更、リモートへの変更は禁止です。レビュー後に削除されるため、ここでファイルを編集しても意味はありません。
 
 レビューのルール：
+- 自動コードレビューの上限は40ターン、ツール呼び出し80回、30分です。まず結論を示し、その後に根拠を詳しく確認してください。
 - この変更が導入した問題と、満たせていない要件・受け入れ基準だけを報告し、既存の問題は報告しません。
 - 各指摘には、優先度（P0阻害：不具合・データ損失・安全上の問題・要件未達、P1重要：起こりやすい不具合・明らかなテスト不足、P2軽微）、diffやリポジトリのpath:line、問題の理由を一文、短い修正案を含めます。
 - 確度の高い指摘だけに絞り、数合わせをしません。スタイルの指摘は一、二件まで、必ずP2にします。
@@ -32,6 +33,7 @@
 The current directory is an independent post-change copy for this review. Read any files and run read-only checks/tests. Do not commit, push, change branches or modify anything remote. This copy will be deleted after review; editing its files is pointless.
 
 Review rules:
+- Automatic code review is limited to 40 turns, 80 tool calls, and 30 minutes. Give the verdict first, then inspect the details.
 - Report only issues introduced by this change and unmet task requirements/acceptance criteria, not pre-existing problems.
 - For every finding include priority (P0 blocking: bugs, data loss, security issues or unmet requirements; P1 important: likely bugs or clearly missing tests; P2 minor), path:line evidence from the diff or repository, one sentence explaining the problem, and a short fix suggestion.
 - Prefer fewer, well-supported findings. Do not invent findings to meet a quota; at most one or two style findings, always P2.
@@ -61,6 +63,7 @@ Changes:
 当前目录是这次改动的一份独立副本（改动之后的状态），只给你评审用：可以读任何文件、跑只读的检查和测试来核对。不要提交、推送、改分支或改任何远端的东西；评审结束后这份副本会被删掉，在这里改文件没有用。
 
 评审规则：
+- 自动代码评审的上限为 40 轮、80 次工具调用和 30 分钟。先给结论，再细查证据。
 - 只报告这次改动引入的问题，以及改动没做到的任务要求和验收标准；改动之前就存在的问题不报。
 - 每条发现写四样：优先级（P0 阻断：错误、数据丢失、安全问题、任务要求没做到；P1 重要：很可能出错或明显缺测试；P2 轻微）、文件与行号证据（path:line，取自 diff 或仓库）、一句话说明为什么是问题、一句简短的修复建议。
 - 宁缺毋滥：只报你有较高把握的问题，不要为了凑数而报；风格问题最多一两条，一律 P2。

@@ -1,6 +1,6 @@
 {
   "name": "task_review",
-  "description": "Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first. 方案/建议：开落地子待办或发卡问是否落地。",
+  "description": "Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first. 方案/建议：开落地子待办或发卡问是否落地。",
   "input_schema": {
     "type": "object",
     "required": [
@@ -76,19 +76,16 @@
                   }
                 },
                 "needs_user_todo_id": {
-                  "type": "string",
-                  "description": "needs_user"
+                  "type": "string"
                 },
                 "wait_target": {
                   "type": "string"
                 },
                 "done_evidence": {
-                  "type": "string",
-                  "description": "proof"
+                  "type": "string"
                 },
                 "owner_drop_decision_id": {
-                  "type": "string",
-                  "description": "drop id"
+                  "type": "string"
                 }
               }
             }
@@ -102,8 +99,7 @@
           "substantive_new",
           "repeated_error",
           "low_roi_edge"
-        ],
-        "description": "rework kind"
+        ]
       },
       "checks": {
         "type": "array",
@@ -126,8 +122,7 @@
               "type": "boolean"
             },
             "evidence": {
-              "type": "string",
-              "description": "proof"
+              "type": "string"
             },
             "artifacts": {
               "type": "array",
@@ -250,8 +245,7 @@
           "priority",
           "acceptance",
           "only_owner_knows"
-        ],
-        "description": "owner reason"
+        ]
       },
       "options": {
         "type": "array",
@@ -269,8 +263,7 @@
             },
             "leads_to": {
               "type": "string",
-              "maxLength": 80,
-              "description": "effect"
+              "maxLength": 80
             },
             "follow_up_message": {
               "type": "object",
@@ -327,8 +320,7 @@
         "maxItems": 6,
         "items": {
           "type": "string"
-        },
-        "description": "extra work"
+        }
       },
       "withdraw_needs_user": {
         "type": "boolean",
@@ -340,15 +332,14 @@
       },
       "deferred_scope": {
         "type": "string",
-        "maxLength": 600
+        "maxLength": 600,
+        "description": "Accepted only. Without follow_up_todo_id: keep an open needs_user decision if user_check is false; else guided rejects, model-led advises."
       },
       "follow_up_todo_id": {
-        "type": "string",
-        "description": "deferred follow-up"
+        "type": "string"
       },
       "reversible": {
-        "type": "boolean",
-        "description": "recommend undoable"
+        "type": "boolean"
       },
       "evidence": {
         "type": "object",
@@ -393,8 +384,7 @@
           },
           "interaction_id": {
             "type": "string",
-            "maxLength": 200,
-            "description": "request id"
+            "maxLength": 200
           },
           "pr_event": {
             "type": "string",
@@ -497,8 +487,7 @@
               },
               "url": {
                 "type": "string",
-                "maxLength": 2000,
-                "description": "URL"
+                "maxLength": 2000
               },
               "sender": {
                 "type": "string",
@@ -506,8 +495,7 @@
               },
               "sent_at": {
                 "type": "string",
-                "format": "date-time",
-                "description": "sent time"
+                "format": "date-time"
               },
               "request": {
                 "type": "string",
@@ -592,15 +580,13 @@
                 "type": "string"
               },
               "person_open_id": {
-                "type": "string",
-                "description": "person"
+                "type": "string"
               },
               "chat_id": {
                 "type": "string"
               },
               "thread_id": {
-                "type": "string",
-                "description": "topic id"
+                "type": "string"
               },
               "request_message_id": {
                 "type": "string"
