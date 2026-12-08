@@ -618,30 +618,25 @@ internal fun ChatLineContent(
             }
         }
         is ChatLine.Work -> Column(Modifier.fillMaxWidth()) {
-            // No live preview: ordinary tools, thoughts and intermediate text stay inside the expandable summary. On Glass
-            // Persona's work line is the Agent chat's, ticking while it runs (iOS has one `WorkLine`, #4339 C13).
-            if (style.compactToolSummary && PersonaTheme.style != AppStyle.Glass) AssistantWorkSummary(
-                line, style.hidesThoughts(), active = line.live && !waiting, onToggle = onToggle)
-            else {
-                // Waiting on you, the turn stays the live one (it folds and opens as while it runs), but its line says it
-                // waits: no "Working", no clock, no spinner, as the header says "Waiting for you".
-                val waits = waiting && line.live
-                val agents = LocalChatSubagents.current?.agents.orEmpty()
-                val answered = LocalChatAnsweredCalls.current
-                val taskIndex = LocalChatTaskIndex.current
-                val working = remember(agents, answered, taskIndex) {
-                    if (answered == null) 0 else agentsWorking(agents.values, answered, taskIndex)
-                }
-                val workingLabel = if (style == ChatRenderStyle.Assistant && line.live && !waits && working > 0)
-                    pluralStringResource(R.plurals.chat_work_subagents_working, working, working) else null
-                val now by rememberNow(1_000, enabled = line.live && !waits)
-                WorkGroup(workSummary(res, line, recordedDuration, now.takeIf { line.live }, waiting = waits, names = LocalToolNames.current), line.open,
-                    { onToggle(line.id) }, running = line.live && !waits,
-                    trailing = if (workingLabel != null) ({ Text(workingLabel) }) else null,
-                    spokenTrailing = workingLabel,
-                    onTerminal = onTerminal?.takeIf { ChatTerminalPlaces.onWorkLine(line.live, PersonaTheme.style) },
-                    terminalLabel = stringResource(R.string.chat_screen_open_terminal)) {}
+            // Every style uses the live ticking WorkGroup across Agent and Assistant conversations (#4339 C13).
+            // Waiting on you, the turn stays the live one (it folds and opens as while it runs), but its line says it
+            // waits: no "Working", no clock, no spinner, as the header says "Waiting for you".
+            val waits = waiting && line.live
+            val agents = LocalChatSubagents.current?.agents.orEmpty()
+            val answered = LocalChatAnsweredCalls.current
+            val taskIndex = LocalChatTaskIndex.current
+            val working = remember(agents, answered, taskIndex) {
+                if (answered == null) 0 else agentsWorking(agents.values, answered, taskIndex)
             }
+            val workingLabel = if (style == ChatRenderStyle.Assistant && line.live && !waits && working > 0)
+                pluralStringResource(R.plurals.chat_work_subagents_working, working, working) else null
+            val now by rememberNow(1_000, enabled = line.live && !waits)
+            WorkGroup(workSummary(res, line, recordedDuration, now.takeIf { line.live }, waiting = waits, names = LocalToolNames.current), line.open,
+                { onToggle(line.id) }, running = line.live && !waits,
+                trailing = if (workingLabel != null) ({ Text(workingLabel) }) else null,
+                spokenTrailing = workingLabel,
+                onTerminal = onTerminal?.takeIf { ChatTerminalPlaces.onWorkLine(line.live, PersonaTheme.style) },
+                terminalLabel = stringResource(R.string.chat_screen_open_terminal)) {}
         }
         // Every open step sits on the work line's rail, the plan and its items too (Glass, iOS's timeline, #4339 C5).
         is ChatLine.Step -> Box(Modifier.fillMaxWidth().workRail(lastWorkStep)) {
@@ -662,34 +657,18 @@ internal fun ChatLineContent(
     }
 }
 
-/** Persona's thoughts stay out of its conversation, except on Glass: there its work line counts them and opens to them, as iOS's does. */
+/** Persona's thoughts stay expandable inside the work line across every style (Glass, Brief, Board). */
 @Composable
-private fun ChatRenderStyle.hidesThoughts(): Boolean = hideThoughts && PersonaTheme.style != AppStyle.Glass
+private fun ChatRenderStyle.hidesThoughts(): Boolean = false
 
 /**
- * Whether a compact assistant work fold (Brief/Board) has any step that would actually render when expanded.
- * Thoughts are hidden on Brief/Board, so a live turn that has only started thinking has zero inspectable steps.
+ * Whether a compact work fold has any step that would render when expanded.
  */
 internal fun ChatLine.Work.hasVisibleCompactSteps(hidesThoughts: Boolean): Boolean = steps.any { step ->
     when (step) {
         is WorkItem.Tool, is WorkItem.Narration, is WorkItem.Folded -> true
         is WorkItem.Thought -> !hidesThoughts || step.item.kind != "thinking"
     }
-}
-
-@Composable
-private fun AssistantWorkSummary(line: ChatLine.Work, hidesThoughts: Boolean, active: Boolean, onToggle: (String) -> Unit) {
-    val label = when {
-        line.tools > 0 -> pluralStringResource(R.plurals.chat_assistant_checked, line.tools, line.tools)
-        !line.hasVisibleCompactSteps(hidesThoughts) -> return
-        line.live -> stringResource(R.string.chat_work_working)
-        else -> {
-            val replies = line.steps.count { it is WorkItem.Narration }
-            if (replies > 0) stringResource(R.string.chat_work_replies, replies)
-            else stringResource(R.string.chat_work_done)
-        }
-    }
-    AssistantFoldLine(label, line.open, onToggle = { onToggle(line.id) }, active = active)
 }
 
 /**
@@ -765,8 +744,8 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
                     return
                 }
             }
-            // Glass draws a subagent as its task card, running or done (#5045, DESIGN_SYSTEM.md 4.7 "Task cards").
-            if (PersonaTheme.style == AppStyle.Glass && Subagents.isAgent(call)) {
+            // Every style draws a subagent as its task card, running or done (#5045, DESIGN_SYSTEM.md 4.7 "Task cards").
+            if (Subagents.isAgent(call)) {
                 SubagentCard(call, live = running, assistant = style == ChatRenderStyle.Assistant)
                 return
             }
@@ -811,8 +790,8 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
                 // Right of the rail on Glass, under the step's words (iOS's timeline, `detailLeading`).
                 if (open) Column(Modifier.unfolding(detailRevealing).fillMaxWidth().workDetail(Tokens.Space.m),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                    // A tool that operates a Mac says its steps in words on Glass, its output and picture with them (iOS ComputerToolDetail).
-                    val computer = PersonaTheme.style == AppStyle.Glass && persona.core.domain.ComputerSteps.isComputerTool(call.name)
+                    // A tool that operates a computer says its steps in words across every style (iOS ComputerToolDetail).
+                    val computer = persona.core.domain.ComputerSteps.isComputerTool(call.name)
                     if (diff != null) {
                         toolPath(call.use.item)?.let { DiffHeader(it, diff.added, diff.removed) }
                         DiffView(diff, call.id)

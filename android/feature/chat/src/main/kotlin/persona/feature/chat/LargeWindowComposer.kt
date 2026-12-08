@@ -78,6 +78,7 @@ fun LargeWindowComposer(
     loop: Boolean = false,
     blockedLabel: String? = null,
     onBlocked: () -> Unit = {},
+    keepToolbar: Boolean = false,
     useShellSurface: Boolean = false,
     modelPill: (@Composable (ModelPillWidth) -> Unit)? = null,
     upload: ComposerAttachmentUpload? = null,
@@ -96,7 +97,7 @@ fun LargeWindowComposer(
             accessory = accessory, hintChips = hintChips, modeHint = modeHint, onOverlay = onOverlay, visible = visible, dictate = dictate.takeUnless { covered },
             agentName = agentName, canInterrupt = canInterrupt, mentions = mentions, onMention = onMention,
             onMentionTask = onMentionTask, onMentionOpen = onMentionOpen, onModel = onModel, onPermissions = onPermissions, onWorkflows = onWorkflows, loop = loop,
-            blockedLabel = blockedLabel, onBlocked = onBlocked, useShellSurface = useShellSurface, modelPill = modelPill, wrapPlaceholder = wrapPlaceholder,
+            blockedLabel = blockedLabel, onBlocked = onBlocked, keepToolbar = keepToolbar, useShellSurface = useShellSurface, modelPill = modelPill, wrapPlaceholder = wrapPlaceholder,
             imageLimits = imageLimits,
         )
     }

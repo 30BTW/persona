@@ -72,11 +72,8 @@ internal fun assistantListTailStatus(
     keptMessages: List<UndeliveredMessage>,
 ): StatusLineState? {
     if (renderStyle != ChatRenderStyle.Assistant) return null
-    // Brief / Board omit an empty compact work summary, so its receipt stays until the row actually takes over.
-    val liveWorkShown = lines.any { line ->
-        line is ChatLine.Work && line.live &&
-            (!renderStyle.compactToolSummary || glass || line.hasVisibleCompactSteps(renderStyle.hideThoughts && !glass))
-    }
+    // Every style renders live ticking WorkGroup rows for Assistant turns, so any live work line takes over the receipt.
+    val liveWorkShown = lines.any { line -> line is ChatLine.Work && line.live }
     return assistantChatFooterStatus(status, messages, composerDeliveries, sendReceipts, keptMessages, glass,
         workStarted = liveWorkShown)
 }

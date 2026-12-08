@@ -225,7 +225,7 @@ internal fun MessageMenuSheet(
     onDelete: ((MessageTarget) -> Unit)? = null,
     /** "Edit" on an unsent message only on this phone ([MessageTarget.pending]): pulls it out of the outbox into the composer. */
     onEditPending: ((MessageTarget) -> Unit)? = null,
-    /** Who answers here and where: on Glass "Share" opens the message's picture (iOS `MessageShareSheet`); without, it shares the text. */
+    /** Who answers here and where: "Share" opens the message's picture across every style (iOS `MessageShareSheet`); without, it shares the text. */
     share: ShareCardSource? = null,
     /** Star state for the currently opened message: null = unavailable, false = offer Star, true = offer Unstar. */
     star: Boolean? = null,
@@ -239,7 +239,7 @@ internal fun MessageMenuSheet(
     viewingHistory: Boolean = false,
 ) {
     var sharing by remember { mutableStateOf<MessagePicture?>(null) }
-    val pictures = share?.takeIf { PersonaTheme.style == AppStyle.Glass }
+    val pictures = share
     var rewinding by remember { mutableStateOf<MessageTarget?>(null) }
     var confirmCode by remember { mutableStateOf<MessageTarget?>(null) }
     val context = LocalContext.current

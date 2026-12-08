@@ -66,7 +66,7 @@ class InternalCardReviewShotsTest {
                 val original = ChatTimeline().lines(items, live, open.value).lines
                 // as the chat page does for Persona's conversation: folding on, the background rounds switch off
                 val lines = AssistantConversation.project(original, items, BackgroundFolding(open.value, rounds = false),
-                    inline = style == AppStyle.Glass).foreground
+                    inline = true).foreground
                 // no ripples: Robolectric has no render thread, so a tapped line would keep a frozen one in the shots
                 CompositionLocalProvider(androidx.compose.material3.LocalRippleConfiguration provides null, LocalHomeChrome provides HomeChrome(
                     listOf(NavItem("assistant", "Assistant", PhIcons.House)), "assistant", onSelect = {}, leading = {})) {

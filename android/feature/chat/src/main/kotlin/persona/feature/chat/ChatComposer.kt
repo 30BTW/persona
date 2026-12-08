@@ -106,6 +106,7 @@ fun ChatComposer(
      */
     blockedLabel: String? = null,
     onBlocked: () -> Unit = {},
+    keepToolbar: Boolean = false,
     useShellSurface: Boolean = false,
     /**
      * The model pill (#5055, Glass): at the right of the toolbar row, before the mic and Send, while the toolbar shows; it
@@ -514,7 +515,7 @@ fun ChatComposer(
     val fullToolbar = !homeAssistant || state.focused || hasContent
     // Expand once on focus, not when the first character arrives. ComposerFrame keeps the field in the same row across
     // this change, so moving the controls cannot dispose the field and cancel the tap or the IME.
-    val expanded = state.focused || hasContent
+    val expanded = state.focused || hasContent || keepToolbar
     val composerPlaceholder = if (homeAssistant && enabled && LocalAssistantChatPlaceholder.current.isNullOrBlank()) {
         stringResource(R.string.chat_composer_ask_persona, LocalPersonaName.current)
     } else {
@@ -546,7 +547,7 @@ fun ChatComposer(
                 leading?.invoke(this)
             }
         },
-        toolbarEnd = if (expanded && enabled && modelPill != null) ({
+        toolbarEnd = if (expanded && (enabled || keepToolbar) && modelPill != null) ({
             ComposerModelPillSlot(composerDp, compactShell, content = modelPill)
         }) else null,
         trailing = {

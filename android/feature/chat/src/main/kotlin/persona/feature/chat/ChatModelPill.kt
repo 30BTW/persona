@@ -360,7 +360,7 @@ internal fun AgentModelPill(
     val context = LocalContext.current.applicationContext
     val panelSettings = remember(context) { PanelPrefsStore(context, PanelScope.Agent) }
     var skipConfirmation by remember(panelSettings) { mutableStateOf(panelSettings.skipsEngineConfirmation()) }
-    LaunchedEffect(openRequested) { if (openRequested) { open = true; onOpenHandled() } }
+    LaunchedEffect(openRequested) { if (openRequested) { open = true; onOverlay(true); onOpenHandled() } }
     LaunchedEffect(open) { onOverlay(open) }
     DisposableEffect(Unit) { onDispose { onOverlay(false) } }
     LaunchedEffect(machine, own, ownHost, creation) {
@@ -594,7 +594,7 @@ fun PersonaModelPill(
     var requestedSwitch by remember(session?.key) { mutableStateOf<ModelPick?>(null) }
     LaunchedEffect(open) { onOverlay(open); if (!open) forceClassicPanel = false }
     LaunchedEffect(openRequested) {
-        if (openRequested) { open = true; onOpenHandled() }
+        if (openRequested) { open = true; onOverlay(true); onOpenHandled() }
     }
     DisposableEffect(Unit) { onDispose { onOverlay(false) } }
     LaunchedEffect(management) {
@@ -692,7 +692,26 @@ fun PersonaModelPill(
         }
     }
     LaunchedEffect(clearRequested) {
-        if (clearRequested) { keep(null); onClearHandled() }
+        if (!clearRequested) return@LaunchedEffect
+        val s = session
+        if (s == null || !kept) {
+            onPagePick(null)
+            onClearHandled()
+            return@LaunchedEffect
+        }
+        val before = drawn
+        drawn = DrawnPick(null, s.rev)
+        try {
+            management?.clearModelPick(s.key)
+        } catch (cancelled: CancellationException) {
+            drawn = before
+            throw cancelled
+        } catch (error: Exception) {
+            drawn = before
+            onNotice(operationFeedback(error).text.resolve(res))
+        } finally {
+            onClearHandled()
+        }
     }
     val executionCatalog = rememberExecutionCatalog(execution, machineId, enabled = open && execution != null)
     val recommended = remember(executionCatalog) { ExecutionRules.recommendedPicks(executionCatalog) }
