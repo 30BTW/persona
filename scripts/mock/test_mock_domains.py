@@ -134,6 +134,25 @@ class RegistryTests(unittest.TestCase):
             self.assertEqual(h.sent[0][0], want)
             self.assertEqual(h.response_headers.get("Allow"), "DELETE" if want == 405 else None)
 
+    def test_screen_held_mock_cards(self):
+        """MOCK_SCREEN_HELD (#25941): the held message's card in each mode, as mock_hub.py served it before the move."""
+        import types
+        import screen_held_mock as held
+        hub = types.SimpleNamespace(REVIEW="review", ago=lambda **_: "then", later=lambda **_: "soon")
+        before = held.card(hub, "before")
+        self.assertNotIn("dialog", before)
+        self.assertEqual(before["session_id"], "review")
+        after = held.card(hub, "after")["dialog"]
+        self.assertEqual(after["held"]["from"], "发布指挥")
+        self.assertEqual([o["label"] for o in after["options"]], ["不送", "送达"])
+        unknown = held.card(hub, "unknown")["dialog"]
+        self.assertNotIn("from", unknown["held"])
+        self.assertIn("deliver", unknown["held"])
+        nokeys = held.card(hub, "nokeys")["dialog"]
+        self.assertEqual(nokeys["options"], [])
+        self.assertNotIn("deliver", nokeys["held"])
+        self.assertEqual(held.HELD["held"]["from"], "发布指挥")  # each card a copy: the template keeps its sender
+
     def test_extension_map_mock_serves_page_card_downgrade_and_tool_views(self):
         import extension_map_mock
 
@@ -436,6 +455,7 @@ class RegistryTests(unittest.TestCase):
 # goldens): mock_hub.py then has the domain a second time, the module's routes answer first, the old copy's state goes
 # its own way, and nothing fails. A domain that moves out of mock_hub.py lists its names here.
 MOVED = {
+    "screen_held_mock": ("#25941", ("_held_screen", "_held_after", "_held_card")),  # MOCK_SCREEN_HELD
     "quiet_run_mock": ("#21047", ()),  # MOCK_QUIET_RUN: its help line stays out of mock_hub.py
     "health_intake_mock": ("#13176", ("HEALTH_INTAKE_ENABLED", "HEALTH_INTAKE_LOCK", "HEALTH_INTAKE_ENTRIES",
                                       "health_intake_seed", "health_intake_snapshot", "health_intake_route")),
