@@ -1,9 +1,8 @@
 // Package autonomy implements the opt-in "autonomous" orchestration tier's trusted internal
-// session-chain evaluator, cardless core-action gates, structured durable audit log, exact
-// reversible rollback with dirty-write and duplicate-rollback protection, and HTTP endpoints.
-//
-// PR-2 scope strictly covers Persona internal core actions; outward messaging, email, GitHub,
-// and phone/extension cardless isolation remain out of scope here.
+// session-chain evaluator, cardless adjudication gates (internal core, outward messaging/mail,
+// extensions, and non-secret device/phone writes), four-layer security isolation (anti-self-escalation,
+// untrusted-source/external-data-turn tainting, redacted durable structured audit log, and exact
+// reversible rollback with dirty-write and duplicate-rollback protection), and HTTP endpoints.
 //
 //persona:layer application
 package autonomy
@@ -11,6 +10,7 @@ package autonomy
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 const (
@@ -26,6 +26,11 @@ const (
 
 	// AutonomousReason tags assistant-resolved interactions decided under the autonomous tier.
 	AutonomousReason = "autonomous"
+
+	// ExternalDataTurnTTL bounds in-memory external-data-turn taint marks when a TurnEnded event is missed.
+	ExternalDataTurnTTL = 2 * time.Hour
+
+	maxExternalDataMarks = 512
 )
 
 var (

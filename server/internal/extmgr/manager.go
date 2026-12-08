@@ -530,7 +530,7 @@ func (h *Manager) waitInteraction(ctx context.Context, ix proto.Interaction) (pr
 		return proto.Resolution{}, errAssistantOffline
 	}
 	r, err := h.opts.Ask(ctx, ix)
-	if r.Allow != nil && *r.Allow && !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !devicecontrol.SupervisorAllowed(ix, r, time.Now()) {
+	if r.Allow != nil && *r.Allow && !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !devicecontrol.SupervisorAllowed(ix, r, time.Now()) && !proto.AutonomousAllowed(ix, r, time.Now()) {
 		r.Allow = nil
 	}
 	if proto.InternalMaintenanceApproval(ix) && r.Remembered {
@@ -578,7 +578,7 @@ func (h *Manager) waitPrepared(ctx context.Context, ix proto.Interaction, op app
 		return approval.Outcome{Text: op.Unanswered}, nil
 	}
 	switch {
-	case r.UserAllowed():
+	case r.UserAllowed() || proto.AutonomousAllowed(ix, r, time.Now()):
 		text, err := op.Apply(ctx, r)
 		return approval.Outcome{Text: text}, err
 	case r.UserDenied():

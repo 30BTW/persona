@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -692,6 +693,44 @@ func (h *Hub) callPhone(ctx context.Context, name string, args json.RawMessage) 
 
 // callPhoneWithWait is callPhone with the ephemeral reporter for an opted-in MCP call; nil keeps the old behavior.
 func (h *Hub) callPhoneWithWait(ctx context.Context, name string, args json.RawMessage, report func(proto.MCPWaitKind)) proto.ToolResult {
+	return h.callPhoneWithWaitAutonomous(ctx, name, args, report, false)
+}
+
+// phoneToolAutonomousEligible is the hub's independent secondary check for autonomous phone writes.
+// OS permission sheets (phone_health_request_access), secret clipboard files (phone_clipboard_set with file),
+// and physical home-security controls (locks/doors/garage/security systems) always stay owner-confirmed.
+func phoneToolAutonomousEligible(name string, args json.RawMessage) bool {
+	if name == "phone_health_request_access" {
+		return false
+	}
+	if name == "phone_clipboard_set" {
+		var in struct {
+			File string `json:"file"`
+		}
+		if len(args) > 0 && json.Unmarshal(args, &in) != nil {
+			return false
+		}
+		return strings.TrimSpace(in.File) == ""
+	}
+	if !phoneConfirmedTools[name] {
+		return false
+	}
+	if name == "phone_home_control" {
+		var in struct {
+			Control string `json:"control"`
+		}
+		if len(args) > 0 && json.Unmarshal(args, &in) != nil {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(in.Control)) {
+		case "lock", "door", "garage_door", "security_system":
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args json.RawMessage, report func(proto.MCPWaitKind), autonomous bool) proto.ToolResult {
 	if result, handled := h.phoneWriteTool(ctx, name, args); handled {
 		return result
 	}
@@ -778,14 +817,19 @@ func (h *Hub) callPhoneWithWait(ctx context.Context, name string, args json.RawM
 		delete(h.calls, id)
 		h.mu.Unlock()
 	}()
-	c.sendJSON(map[string]any{"type": "tool_call", "call_id": id, "name": name, "args": args})
+	autoEligible := autonomous && phoneToolAutonomousEligible(name, args)
+	wireCall := map[string]any{"type": "tool_call", "call_id": id, "name": name, "args": args}
+	if autoEligible {
+		wireCall["autonomous"] = true
+	}
+	c.sendJSON(wireCall)
 	wait, confirmed := phoneCallWait, phoneConfirmedTools[name]
 	if confirmed {
 		wait = phoneConfirmWait
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	if confirmed && report != nil {
+	if confirmed && !autoEligible && report != nil {
 		report(proto.MCPWaitApproval)
 		defer report(proto.MCPWaitComputer)
 	}

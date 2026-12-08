@@ -198,6 +198,8 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 	if err := json.Unmarshal(d.Meta(), &meta); err != nil || meta.ConnectorID == "" {
 		return "", fmt.Errorf("%w: invalid durable connector metadata", approval.ErrNotApplied)
 	}
+	by := asker{machine: d.MachineID(), session: d.SessionID()}
+	inPrivacySpace := inSpace(h.askerCwd(by))
 	ix := proto.Interaction{
 		ID:            d.InteractionID(),
 		MachineID:     d.MachineID(),
@@ -207,9 +209,9 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 		ToolInput:     d.CanonicalArgs(),
 		DecisionClass: d.DecisionClass(),
 		OutwardWrite:  d.DecisionClass() == proto.DecisionOutward,
-		Private:       d.Private() || meta.PrivacyReview,
+		Private:       d.Private() || meta.PrivacyReview || meta.ConfirmEach || inPrivacySpace,
 	}
-	if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) {
+	if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!meta.PrivacyReview && !meta.ConfirmEach && !d.Private() && !inPrivacySpace && proto.AutonomousAllowed(ix, r, time.Now())) {
 		return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 	}
 	if (meta.PrivacyReview || d.Private()) && r.Remembered {
@@ -218,7 +220,6 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 	if h.connectors == nil {
 		return "", fmt.Errorf("%w: connector registry is unavailable", approval.ErrNotApplied)
 	}
-	by := asker{machine: d.MachineID(), session: d.SessionID()}
 	applyCtx := i18n.With(ctx, h.userLang())
 	// Run as the original call (its CallContext and owner mark), not as the replaying request. A descriptor from
 	// before these fields decodes to no CallContext and no owner mark: nothing is invented.
@@ -276,7 +277,17 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 }
 
 func (h *Manager) executeDurableSetting(ctx context.Context, d approval.Durable, r proto.Resolution) (string, error) {
-	if !r.UserAllowed() || (d.Private() && r.Remembered) {
+	ix := proto.Interaction{
+		ID:            d.InteractionID(),
+		MachineID:     d.MachineID(),
+		SessionID:     d.SessionID(),
+		Kind:          proto.IxPermission,
+		ToolName:      d.ToolName(),
+		ToolInput:     d.CanonicalArgs(),
+		DecisionClass: d.DecisionClass(),
+		Private:       d.Private(),
+	}
+	if (!r.UserAllowed() && !(!d.Private() && proto.AutonomousAllowed(ix, r, time.Now()))) || (d.Private() && r.Remembered) {
 		return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 	}
 	var a extSettingDurableArgs
@@ -317,6 +328,9 @@ func (h *Manager) executeDurableSetting(ctx context.Context, d approval.Durable,
 		fresh.effectiveDigest(a.Key, a.Action, fresh.summary) != meta.ExpectedDigest {
 		return "", fmt.Errorf("%s changed since the card was shown; nothing saved: get it again (%w)", a.Key, approval.ErrStale)
 	}
+	if !r.UserAllowed() && (len(fresh.fields) > 0 || (fresh.preview != nil && fresh.preview.redacted) || proto.SecretKey(a.Key) || a.Key == "mail.accounts") {
+		return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
+	}
 	for _, f := range fresh.fields {
 		if !f.Optional && strings.TrimSpace(r.Values[f.Key]) == "" {
 			return "", fmt.Errorf("%w: %s was left empty on the phone: nothing changed", approval.ErrNotApplied, f.Label)
@@ -330,7 +344,17 @@ func (h *Manager) executeDurableSetting(ctx context.Context, d approval.Durable,
 }
 
 func (h *Manager) executeDurableSubscription(ctx context.Context, d approval.Durable, r proto.Resolution) (string, error) {
-	if !r.UserAllowed() || (d.Private() && r.Remembered) {
+	ix := proto.Interaction{
+		ID:            d.InteractionID(),
+		MachineID:     d.MachineID(),
+		SessionID:     d.SessionID(),
+		Kind:          proto.IxPermission,
+		ToolName:      d.ToolName(),
+		ToolInput:     d.CanonicalArgs(),
+		DecisionClass: d.DecisionClass(),
+		Private:       d.Private(),
+	}
+	if (!r.UserAllowed() && !(!d.Private() && proto.AutonomousAllowed(ix, r, time.Now()))) || (d.Private() && r.Remembered) {
 		return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 	}
 	if h.subs == nil {

@@ -2,7 +2,9 @@ package autonomy
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -86,15 +88,76 @@ type WorkQueueItem struct {
 	title   string
 	machine string
 	path    string
+	at      time.Time
 }
 
-// NewWorkQueueItem builds a WorkQueueItem with clipped single-line title.
+// NewWorkQueueItem builds a WorkQueueItem with clipped single-line title and optional sort timestamp.
 func NewWorkQueueItem(id, title, machine, path string, maxTitleRunes int) WorkQueueItem {
 	return WorkQueueItem{
 		id:      id,
 		title:   clipRunes(oneLine(title), maxTitleRunes),
 		machine: machine,
 		path:    path,
+	}
+}
+
+// WithTimestamp attaches the creation or enqueue timestamp used by SortWorkQueueItems.
+func (w WorkQueueItem) WithTimestamp(at time.Time) WorkQueueItem {
+	w.at = at
+	return w
+}
+
+// SortWorkQueueItems sorts items deterministically by timestamp ascending, breaking ties by ID.
+func SortWorkQueueItems(items []WorkQueueItem) {
+	slices.SortFunc(items, func(a, b WorkQueueItem) int {
+		if !a.at.Equal(b.at) {
+			if a.at.Before(b.at) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+}
+
+// PruneTimestampMap evicts expired entries and oldest entries from m when len(m) >= maxEntries.
+func PruneTimestampMap[V any](m map[string]V, maxEntries int, incomingKey string, now time.Time, cooldown time.Duration, atFn func(V) time.Time) {
+	if _, exists := m[incomingKey]; exists || len(m) < maxEntries {
+		return
+	}
+	for k, v := range m {
+		if now.Sub(atFn(v)) >= cooldown {
+			delete(m, k)
+		}
+	}
+	for len(m) >= maxEntries {
+		oldestKey := ""
+		var oldestAt time.Time
+		for k, v := range m {
+			at := atFn(v)
+			if oldestKey == "" || at.Before(oldestAt) || (at.Equal(oldestAt) && k < oldestKey) {
+				oldestKey, oldestAt = k, at
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(m, oldestKey)
+	}
+}
+
+// FormatResourceLine renders one resource status line for <persona-work-queue>.
+func FormatResourceLine(id string, capacity, running, slots, waiting int, hasQueue, unknown bool) string {
+	switch {
+	case hasQueue:
+		if slots <= 0 {
+			slots = capacity
+		}
+		return fmt.Sprintf("%s %d/%d running, %d waiting", id, running, slots, waiting)
+	case unknown:
+		return fmt.Sprintf("%s unknown (cap %d)", id, capacity)
+	default:
+		return fmt.Sprintf("%s idle (cap %d)", id, capacity)
 	}
 }
 

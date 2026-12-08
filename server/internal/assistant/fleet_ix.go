@@ -2431,6 +2431,9 @@ func (s *Service) askHub(ctx context.Context, ix proto.Interaction) (proto.Resol
 			}
 		}
 	}
+	if r, ok := s.tryAutonomousHubCard(ctx, ix); ok {
+		return r, nil
+	}
 	return s.waitInteraction(ctx, s.ownCard(ctx, ix))
 }
 

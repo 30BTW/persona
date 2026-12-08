@@ -1654,8 +1654,10 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 		// old main conversation's) or sent by Siri or the share sheet, never counts, nor does a person's id once
 		// another sent it (secret_handoff.go)
 		s.humanSent.voidSend(p.SessionID, id)
+		s.noteAutonomySendTurn(p.MachineID, p.SessionID, sent, marked)
 	case err == nil && p.Human: // a paired device can also vouch for handoffUserTurn
 		s.clearExternalWatchWake(p.SessionID)
+		s.clearAutonomyExternalTurn(p.MachineID, p.SessionID)
 		s.humanSent.note(p.SessionID, id, sent)
 		if !p.ReplyInput && p.ShareTurnToken != "" && p.Caller != nil && p.Caller.OwnerSubject != "" {
 			s.humanSent.noteShareTurn(p.SessionID, id, sharedelegation.NewTurnToken(p.ShareTurnToken, p.Caller.Issuer, p.Caller.OwnerSubject))

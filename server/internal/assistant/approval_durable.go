@@ -988,7 +988,8 @@ func (s *Service) applyPreparedMessageSend(
 		fail(err)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
-	if !res.UserAllowed() || (meta.NeedsPrivacyReview && res.Remembered) {
+	autonomousSend := !meta.NeedsPrivacyReview && proto.AutonomousAllowed(proto.Interaction{Kind: proto.IxPermission, ToolName: "message_send", Private: meta.NeedsPrivacyReview}, res, time.Now())
+	if (!res.UserAllowed() && !autonomousSend) || (meta.NeedsPrivacyReview && res.Remembered) {
 		err := errors.New("the owner did not approve: nothing was sent.")
 		fail(err)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
@@ -1078,9 +1079,13 @@ func (s *Service) applyPreparedMessageSend(
 		}
 	}
 
+	approvalKind := "card"
+	if autonomousSend {
+		approvalKind = "autonomous"
+	}
 	a := outboundApproval{
 		ID:       cardID,
-		Kind:     "card",
+		Kind:     approvalKind,
 		Scenario: meta.Scenario,
 		Identity: meta.Identity,
 		Machine:  machine,
@@ -1179,7 +1184,7 @@ func (s *Service) applyPreparedMessageSend(
 		fail(dupErr)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, dupErr)
 	}
-	if meta.PlainBotGroupRequest && !meta.PrepErr && !meta.NeedsPrivacyReview && !edited && res.EditedText == "" &&
+	if res.UserAllowed() && meta.PlainBotGroupRequest && !meta.PrepErr && !meta.NeedsPrivacyReview && !edited && res.EditedText == "" &&
 		actualChannel == "larkcli" && actualIdentity == "bot" && actualTarget == in.Target &&
 		((!meta.PrepHasCapOutbound && chosen == nil) || (chosen != nil && chosen.ChatScope == connectorwire.OutboundChatScopeGroup)) {
 		s.ownerMessageSendDecided(applyCtx, machine, session, actualChannel, actualTarget, meta.Scenario, actualIdentity, true, cardID)

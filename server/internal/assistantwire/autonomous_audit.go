@@ -23,7 +23,7 @@ func init() {
 // AutonomousAuditID uniquely identifies one persisted autonomous cardless audit entry.
 type AutonomousAuditID string
 
-// AutonomousActionKind classifies an internal action executed without a confirmation card under autonomous mode.
+// AutonomousActionKind classifies an action executed without a confirmation card under autonomous mode.
 type AutonomousActionKind string
 
 const (
@@ -40,6 +40,10 @@ const (
 	AutonomousActionSubscriptionSave     AutonomousActionKind = "subscription_save"
 	AutonomousActionPersonaSettings      AutonomousActionKind = "persona_settings"
 	AutonomousActionPersonaSettingsBatch AutonomousActionKind = "persona_settings_batch"
+	AutonomousActionOutboundMessage      AutonomousActionKind = "outbound_message"
+	AutonomousActionOutboundMail         AutonomousActionKind = "outbound_mail"
+	AutonomousActionExtensionWrite       AutonomousActionKind = "extension_write"
+	AutonomousActionDeviceWrite          AutonomousActionKind = "device_write"
 )
 
 // Valid reports whether k is one of the known AutonomousActionKind values.
@@ -57,7 +61,11 @@ func (k AutonomousActionKind) Valid() bool {
 		AutonomousActionExternalSources,
 		AutonomousActionSubscriptionSave,
 		AutonomousActionPersonaSettings,
-		AutonomousActionPersonaSettingsBatch:
+		AutonomousActionPersonaSettingsBatch,
+		AutonomousActionOutboundMessage,
+		AutonomousActionOutboundMail,
+		AutonomousActionExtensionWrite,
+		AutonomousActionDeviceWrite:
 		return true
 	default:
 		return false

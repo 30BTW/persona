@@ -267,18 +267,21 @@ func NewRollbackHooks(
 	}
 }
 
-// Engine serializes durable autonomous audit writes and concurrent rollback guards.
+// Engine serializes durable autonomous audit writes, concurrent rollback guards, and per-session
+// external-data-turn taint tracking.
 type Engine struct {
-	mu       sync.Mutex
-	inFlight map[assistantwire.AutonomousAuditID]bool
-	nowFn    func() time.Time
-	idFn     func() assistantwire.AutonomousAuditID
+	mu           sync.Mutex
+	inFlight     map[assistantwire.AutonomousAuditID]bool
+	extDataTurns map[string]externalDataMark
+	nowFn        func() time.Time
+	idFn         func() assistantwire.AutonomousAuditID
 }
 
 // NewEngine constructs an Engine with wall-clock UTC time and crypto-random IDs.
 func NewEngine() *Engine {
 	return &Engine{
-		inFlight: map[assistantwire.AutonomousAuditID]bool{},
+		inFlight:     map[assistantwire.AutonomousAuditID]bool{},
+		extDataTurns: map[string]externalDataMark{},
 	}
 }
 

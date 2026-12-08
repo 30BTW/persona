@@ -7,8 +7,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+var authURLRe = lazyre.New(`https?://\S+`)
 
 // GateDecision is the outcome of a core-action autonomous cardless gate check.
 type GateDecision struct {
@@ -43,46 +47,102 @@ func allowGate(kind assistantwire.AutonomousActionKind, target, reason string) G
 	}
 }
 
-// isPhysicalSecretOrForm checks hard physical-security boundaries that autonomous mode never bypasses.
+// isPhysicalSecretOrForm checks hard physical-security and privacy-form boundaries that autonomous mode never bypasses.
 func isPhysicalSecretOrForm(ix proto.Interaction) bool {
-	if ix.Secret || len(ix.Fields) > 0 || ix.Elicitation != nil || ix.Kind == proto.IxElicitation || ix.Private {
+	if ix.Secret || len(ix.Fields) > 0 || ix.Elicitation != nil || ix.Kind == proto.IxElicitation || ix.Private || ix.OwnerProposal {
 		return true
 	}
-	switch ix.ToolName {
-	case proto.SecretRunTool, proto.SecretHandoffTool, proto.CommandInputTool:
+	if ix.DecisionClass == proto.DecisionInPerson || devicecontrol.OwnerDecisionClass(ix) == proto.DecisionInPerson {
+		return true
+	}
+	if cardpolicy.QuestionOwnerSource(ix) == "secret_form" {
+		return true
+	}
+	switch canonicalInnerTool(ix.ToolName) {
+	case proto.SecretRunTool, proto.SecretHandoffTool, proto.CommandInputTool,
+		"secret_store", "personal_unlock", "auth_relay", "ask_user", "ui_confirm", "urgent_call":
 		return true
 	}
 	return false
 }
 
+// HasAuthLink reports whether ix contains an OAuth/SSO/login authorization URL or interactive login prompt.
+func HasAuthLink(ix proto.Interaction) bool {
+	parts := []string{ix.Summary, ix.Reason}
+	for _, q := range ix.Questions {
+		parts = append(parts, q.Header, q.Question)
+		for _, o := range q.Options {
+			parts = append(parts, o.Label, o.Description)
+		}
+	}
+	if ix.Dialog != nil {
+		parts = append(parts, ix.Dialog.Question, ix.Dialog.Detail, ix.Dialog.Description, ix.Dialog.Command)
+		for _, o := range ix.Dialog.Options {
+			parts = append(parts, o.Label)
+		}
+	}
+	if len(ix.ToolInput) > 0 {
+		parts = append(parts, string(ix.ToolInput))
+	}
+	joined := strings.Join(parts, "\n")
+	urls := authURLRe.FindAllString(joined, -1)
+	if len(urls) == 0 {
+		return false
+	}
+	for _, u := range urls {
+		lu := strings.ToLower(u)
+		for _, marker := range []string{
+			"/auth/", "oauth", "/authorize", "auth-state=",
+			"verification_uri", "device_code", "user_code", "/sso/", "sso.",
+			"/login", "/signin", "passport.", "/authen/",
+		} {
+			if strings.Contains(lu, marker) {
+				return true
+			}
+		}
+	}
+	lower := strings.ToLower(joined)
+	for _, hint := range []string{"授权链接", "完成授权", "浏览器打开", "扫码登录", "open in browser", "complete authorization", "sign in"} { // i18n-ignore: matched against external auth prompt
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+	return false
+}
+
 // EvaluatePreparedCard decides whether a prepared confirmation card in waitPreparedCard may execute
-// immediately without showing a phone card under autonomous mode (PR-2 internal core scope).
+// immediately without showing a phone card under autonomous mode (PR-2 internal core + PR-3 outward
+// messaging, mail, extension writes, and non-secret device/phone writes).
 //
-// Allowed PR-2 internal tools (strict allowlist):
-//   - persona_settings (single and batch, non-sensitive, non-escalating)
-//   - schedule_followup
-//   - schedule_routine (including run_if when command is not forbidden)
-//   - watch_source
-//   - repository_add
-//   - external_sources_write
-//   - subscription_save
-//
-// Outward messages, extension connectors, device control, secret forms, and policy self-escalation
-// are always refused here.
-func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, routineCommandRisk func(string) string) GateDecision {
+// Hard boundaries NEVER bypassed:
+//   - Untrusted callers (guest, meeting room, inbox/external origins, external watch wake, external data turn, web-bundle review)
+//   - Physical passwords, secrets, structured forms, elicitations, Private cards, OwnerProposal, DecisionInPerson
+//   - secret_run, secret_handoff, secret_store, command_input, personal_unlock, auth_relay, ask_user, ui_confirm
+//   - Login/OAuth/SSO authorization links
+//   - Privacy-space cross-boundary confirmations (privacySpaceOutbound)
+//   - Sensitive settings keys, orchestration_policy self-escalation to autonomous, and forbidden routine run_if commands
+func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpaceOutbound bool, routineCommandRisk func(string) string) GateDecision {
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
 	}
 	if ix.Kind != proto.IxPermission {
 		return denyGate("not_permission_card")
 	}
+	if proto.InternalMaintenanceApproval(ix) {
+		return denyGate("internal_maintenance_approval")
+	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
-	if ix.OutwardWrite {
-		return denyGate("outward_write_out_of_pr2_scope")
+	if HasAuthLink(ix) {
+		return denyGate("login_or_auth_link_protected")
 	}
-	switch ix.ToolName {
+	if privacySpaceOutbound {
+		return denyGate("privacy_space_outbound_protected")
+	}
+	switch canonicalInnerTool(ix.ToolName) {
+	case "":
+		return denyGate("missing_tool_name")
 	case settings.ToolName:
 		return evaluatePersonaSettingsCard(ix)
 	case "schedule_followup":
@@ -101,8 +161,44 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, routineCom
 	case "subscription_save":
 		return allowGate(assistantwire.AutonomousActionSubscriptionSave, extractSubscriptionTarget(ix.ToolInput), "autonomous_subscription_save")
 	default:
-		return denyGate("tool_not_in_autonomous_core_scope")
+		kind := ClassifyCardAction(ix, assistantwire.AutonomousActionExtensionWrite)
+		target := ExtractRedactedTarget(kind, ix, "")
+		return allowGate(kind, target, "autonomous_"+string(kind))
 	}
+}
+
+// EvaluateHubCard decides whether an askHub / AskCard / AskSetting permission card (such as
+// extmgr computer_run, browser_run, iphone_do, or non-secret extension/device permission cards)
+// may execute cardlessly under autonomous mode.
+func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpaceOutbound bool) GateDecision {
+	if !caller.Allowed() {
+		return denyGate(caller.Reason())
+	}
+	if ix.Kind != proto.IxPermission {
+		return denyGate("not_permission_card")
+	}
+	if proto.InternalMaintenanceApproval(ix) {
+		return denyGate("internal_maintenance_approval")
+	}
+	if isPhysicalSecretOrForm(ix) {
+		return denyGate("physical_secret_or_form")
+	}
+	if hasAuthLink || HasAuthLink(ix) {
+		return denyGate("login_or_auth_link_protected")
+	}
+	if privacySpaceOutbound {
+		return denyGate("privacy_space_outbound_protected")
+	}
+	inner := canonicalInnerTool(ix.ToolName)
+	if inner == "" {
+		return denyGate("missing_tool_name")
+	}
+	if inner == settings.ToolName {
+		return evaluatePersonaSettingsCard(ix)
+	}
+	kind := ClassifyCardAction(ix, assistantwire.AutonomousActionExtensionWrite)
+	target := ExtractRedactedTarget(kind, ix, "")
+	return allowGate(kind, target, "autonomous_"+string(kind))
 }
 
 type settingsCardPayload struct {
@@ -162,16 +258,17 @@ func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
 // card (IxPlan) may be auto-approved without prompting the owner under autonomous mode.
 //
 // Hard boundaries NEVER bypassed:
-//   - Physical passwords, secrets, structured forms, elicitations, private cards
-//   - secret_run, secret_handoff, command_input, ask_user (personal_unlock/login/second_factor)
-//   - Login/OAuth/SSO auth links (hasAuthLink)
-//   - Outward/external-message/extension/device-control boundaries (reserved for PR-3)
+//   - Physical passwords, secrets, structured forms, elicitations, Private cards, OwnerProposal
+//   - secret_run, secret_handoff, secret_store, command_input, personal_unlock, auth_relay, ask_user, ui_confirm
+//   - Login/OAuth/SSO auth links (hasAuthLink / HasAuthLink)
+//   - DecisionInPerson (including password-manager / keychain / secure_text_field device control)
+//   - Privacy-space cross-boundary confirmation (privacyConfirmOutbound)
+//   - Sensitive settings keys and orchestration_policy self-escalation to autonomous
 func EvaluateAgentCard(
 	caller TrustDecision,
 	ix proto.Interaction,
 	hasAuthLink bool,
-	confirmsOutbound bool,
-	isExternalOutboundTool func(proto.Interaction) bool,
+	privacyConfirmOutbound bool,
 ) GateDecision {
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
@@ -182,36 +279,32 @@ func EvaluateAgentCard(
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
-	if hasAuthLink {
+	if hasAuthLink || HasAuthLink(ix) {
 		return denyGate("login_or_auth_link_protected")
 	}
-	if ix.ToolName == "ask_user" || cardpolicy.QuestionOwnerSource(ix) == "secret_form" {
-		return denyGate("personal_unlock_or_secret_protected")
-	}
-	switch ix.ToolName {
-	case "confirm_outbound", "device_control", "personal_unlock", "auth_relay":
-		return denyGate("protected_or_out_of_pr2_tool")
-	}
-	if ix.DecisionClass == proto.DecisionInPerson || ix.DecisionClass == proto.DecisionOutward {
-		return denyGate("decision_class_protected")
-	}
-	if ix.OutwardWrite || confirmsOutbound {
-		return denyGate("outward_boundary_reserved_for_pr3")
-	}
-	if isExternalOutboundTool != nil && isExternalOutboundTool(ix) {
-		return denyGate("external_outbound_tool_reserved_for_pr3")
+	if privacyConfirmOutbound {
+		return denyGate("privacy_space_outbound_protected")
 	}
 	if ix.Kind == proto.IxPlan {
 		return allowGate(assistantwire.AutonomousActionAgentPlan, "plan:"+ix.SessionID, "autonomous_agent_plan")
 	}
-	target := ix.ToolName
-	if target == "" {
-		target = "agent_permission"
+	if canonicalInnerTool(ix.ToolName) == settings.ToolName {
+		return evaluatePersonaSettingsCard(ix)
 	}
-	return allowGate(assistantwire.AutonomousActionAgentPermission, target, "autonomous_agent_permission")
+	kind := ClassifyCardAction(ix, assistantwire.AutonomousActionAgentPermission)
+	var target string
+	if IsRedactedAuditKind(kind) {
+		target = ExtractRedactedTarget(kind, ix, "")
+	} else {
+		target = ix.ToolName
+		if target == "" {
+			target = "agent_permission"
+		}
+	}
+	return allowGate(kind, target, "autonomous_"+string(kind))
 }
 
-// AutonomousCardResolution builds the manager-attributed Resolution used when EvaluateAgentCard allows a card.
+// AutonomousCardResolution builds the manager-attributed Resolution used when autonomous mode allows a card.
 func AutonomousCardResolution(kind string) proto.Resolution {
 	yes := true
 	r := proto.Resolution{
@@ -228,10 +321,10 @@ func AutonomousCardResolution(kind string) proto.Resolution {
 }
 
 // EvaluateTaskPlan decides whether task_plan may launch directly in any valid directory without a
-// directory or plan confirmation card under autonomous mode.
+// directory or plan confirmation card under autonomous mode (including owner_step == "outward").
 //
-// Privacy/sensitive-space outbound confirmations, explicit outward owner_step (PR-3 boundary),
-// and explicit RequireAcceptedAfter prerequisite gates are preserved.
+// Privacy-space cross-boundary confirmations (confirmsOutbound) and explicit RequireAcceptedAfter
+// prerequisite gates (hasRequestGate) are always preserved.
 func EvaluateTaskPlan(caller TrustDecision, confirmsOutbound bool, ownerStep string, hasRequestGate bool) GateDecision {
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
@@ -239,13 +332,14 @@ func EvaluateTaskPlan(caller TrustDecision, confirmsOutbound bool, ownerStep str
 	if confirmsOutbound {
 		return denyGate("privacy_outbound_confirmation_required")
 	}
-	if ownerStep == "outward" {
-		return denyGate("outward_owner_step_reserved_for_pr3")
-	}
 	if hasRequestGate {
 		return denyGate("request_prerequisite_gate_required")
 	}
-	return allowGate(assistantwire.AutonomousActionTaskPlan, "task_plan", "autonomous_task_plan")
+	target := "task_plan"
+	if step := strings.TrimSpace(ownerStep); step != "" {
+		target = "task_plan:" + step
+	}
+	return allowGate(assistantwire.AutonomousActionTaskPlan, target, "autonomous_task_plan")
 }
 
 // EvaluateParkWatch decides whether a non-forbidden park_watch command may execute without an approval card.
@@ -282,10 +376,15 @@ func EvaluateRoutineCheck(caller TrustDecision, command string, riskFn func(stri
 	return allowGate(assistantwire.AutonomousActionRoutineCheck, clipRunes(oneLine(cmd), 80), "autonomous_routine_check")
 }
 
-// IsAutonomousRoutineCheckAllowed reports whether a resolution returned from Ask is an autonomous approval.
-func IsAutonomousRoutineCheckAllowed(r proto.Resolution) bool {
+// IsAutonomousAllowed reports whether a resolution is a fresh manager-attributed autonomous Allow.
+func IsAutonomousAllowed(r proto.Resolution) bool {
 	return r.Allow != nil && *r.Allow && !r.Dismiss && !r.Cancel && !r.Late && !r.Remembered &&
 		r.AnsweredBy == proto.AnsweredByAssistant && r.Reason == AutonomousReason
+}
+
+// IsAutonomousRoutineCheckAllowed reports whether a resolution returned from Ask is an autonomous approval.
+func IsAutonomousRoutineCheckAllowed(r proto.Resolution) bool {
+	return IsAutonomousAllowed(r)
 }
 
 func extractScheduleTarget(raw json.RawMessage) string {

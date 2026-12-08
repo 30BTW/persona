@@ -13,8 +13,7 @@ import (
 )
 
 // IsExternalOutboundAgentTool reports whether an Agent permission card targets an external
-// messaging, email, GitHub, phone, or connector write tool reserved for PR-3 outbound isolation,
-// or a protected Persona tool that must never be auto-approved in PR-2.
+// messaging, email, GitHub, phone, connector write, or protected Persona tool.
 func IsExternalOutboundAgentTool(ix proto.Interaction) bool {
 	if ix.OutwardWrite {
 		return true
@@ -22,6 +21,7 @@ func IsExternalOutboundAgentTool(ix proto.Interaction) bool {
 	if inner, persona := compat.PersonaMCPTool(ix.ToolName); persona {
 		switch inner {
 		case proto.SecretRunTool, proto.SecretHandoffTool, proto.CommandInputTool,
+			"secret_store", "personal_unlock", "auth_relay",
 			"confirm_outbound", "device_control", "ask_user", "urgent_call":
 			return true
 		default:
@@ -83,6 +83,65 @@ func NewCaptureHooks(
 	}
 }
 
+// ExecuteHubCard evaluates and executes an askHub/AskSetting autonomous cardless permission,
+// recording a structured (redacted where required) audit entry when allowed.
+func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink, privacySpace bool) (proto.Resolution, bool) {
+	gate := EvaluateHubCard(caller, ix, hasAuthLink, privacySpace)
+	if !gate.Allowed() {
+		return proto.Resolution{}, false
+	}
+	if engine != nil && st != nil {
+		_, _ = engine.Record(ctx, st, NewCardAuditInput(caller, gate, ix))
+	}
+	return AutonomousCardResolution(proto.IxPermission), true
+}
+
+// ExecuteAgentCard evaluates and executes a nodeInteraction autonomous permission/plan card,
+// recording a structured (redacted where required) audit entry when allowed.
+func ExecuteAgentCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink, privacyConfirmOutbound bool) (proto.Resolution, bool) {
+	gate := EvaluateAgentCard(caller, ix, hasAuthLink, privacyConfirmOutbound)
+	if !gate.Allowed() {
+		return proto.Resolution{}, false
+	}
+	if engine != nil && st != nil {
+		_, _ = engine.Record(ctx, st, NewCardAuditInput(caller, gate, ix))
+	}
+	return AutonomousCardResolution(ix.Kind), true
+}
+
+// ExecuteParkWatch evaluates a park_watch command and records its audit entry when allowed.
+func ExecuteParkWatch(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, risk, machine, command string) bool {
+	gate := EvaluateParkWatch(caller, risk, machine, command)
+	if !gate.Allowed() {
+		return false
+	}
+	if engine != nil && st != nil {
+		_, _ = engine.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "park_watch", gate.Target(), command).WithBeforeAfter("watch_approval", "admitted"))
+	}
+	return true
+}
+
+// ExecuteRoutineCheck evaluates a schedule_routine run_if command card and records its audit entry when allowed.
+func ExecuteRoutineCheck(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, riskFn func(string) string) (proto.Resolution, bool) {
+	if ix.ToolName != "schedule_routine" {
+		return proto.Resolution{}, false
+	}
+	var params struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(ix.ToolInput, &params) != nil {
+		return proto.Resolution{}, false
+	}
+	gate := EvaluateRoutineCheck(caller, params.Command, riskFn)
+	if !gate.Allowed() {
+		return proto.Resolution{}, false
+	}
+	if engine != nil && st != nil {
+		_, _ = engine.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "schedule_routine", gate.Target(), params.Command).WithBeforeAfter("run_if_approval", "approved"))
+	}
+	return AutonomousCardResolution(proto.IxPermission), true
+}
+
 // ExecutePreparedCard runs an autonomous-admitted prepared approval operation without publishing
 // any owner card, captures exact before/after rollback metadata when supported, and records a
 // structured durable audit entry.
@@ -129,7 +188,15 @@ func ExecutePreparedCard(
 		return approvalops.Outcome{}, err
 	}
 
-	in := NewAuditInput(caller, gate.ActionKind(), ix.ToolName, gate.Target(), ix.Summary)
+	target := gate.Target()
+	summary := ix.Summary
+	if IsRedactedAuditKind(gate.ActionKind()) {
+		if t := ExtractRedactedTarget(gate.ActionKind(), ix, op.Replacement); t != "" {
+			target = t
+		}
+		summary, _, _ = RedactedAuditSummary(gate.ActionKind(), ix.ToolName, target)
+	}
+	in := NewAuditInput(caller, gate.ActionKind(), ix.ToolName, target, summary)
 	var beforeSum, afterSum string
 	var spec *RollbackSpec
 
@@ -193,7 +260,11 @@ func ExecutePreparedCard(
 			afterSum = clipRunes(oneLine(text), 240)
 		}
 	default:
-		beforeSum, afterSum = extractGenericBeforeAfter(ix.ToolInput, text)
+		if IsRedactedAuditKind(gate.ActionKind()) {
+			_, beforeSum, afterSum = RedactedAuditSummary(gate.ActionKind(), ix.ToolName, target)
+		} else {
+			beforeSum, afterSum = extractGenericBeforeAfter(ix.ToolInput, text)
+		}
 	}
 
 	in = in.WithBeforeAfter(beforeSum, afterSum).WithRollback(spec)

@@ -197,7 +197,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			if err := applyCtx.Err(); err != nil {
 				return "", fmt.Errorf("%w: %v", approval.ErrNotApplied, err)
 			}
-			if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) {
+			if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!privacyReview && !confirmEach && !inSpace(ix.Cwd) && proto.AutonomousAllowed(ix, r, time.Now())) {
 				return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 			}
 			if privacyReview && r.Remembered {

@@ -39,10 +39,20 @@ func TestAutonomousPromptAlignmentAndZeroGuidedModelLedDrift(t *testing.T) {
 				"secret_run",
 				"personal_unlock",
 				"only_owner_knows",
+				"privacy-space cross-boundary confirmations",
+				"outward messages/mail",
 				"durable structured audit log",
 			} {
 				if !strings.Contains(autonomous, want) {
 					t.Fatalf("autonomous supervision prompt (%s) missing %q:\n%s", role.name, want, autonomous)
+				}
+			}
+			for _, forbidden := range []string{
+				"Outward actions still gated",
+				"external-communication boundaries",
+			} {
+				if strings.Contains(autonomous, forbidden) {
+					t.Fatalf("autonomous supervision prompt (%s) still contains transitional PR-2 exception %q:\n%s", role.name, forbidden, autonomous)
 				}
 			}
 			if len(autonomous) > 4500 {

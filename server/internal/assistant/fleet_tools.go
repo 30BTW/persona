@@ -525,9 +525,16 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		}
 		var res proto.ToolResult
 		params := map[string]any{"name": name, "args": args}
+		autoPhone, autoPhoneOK := s.tryAutonomousPhoneWrite(ctx, machine, session, name, args)
+		if autoPhoneOK {
+			params["autonomous"] = true
+		}
 		mcpWaitParams(ctx, params)
 		if err := s.appCall(ctx, assistantwire.AppPhone, assistantwire.PhoneCall, params, &res); err != nil {
 			return proto.TextResult(err.Error(), true)
+		}
+		if autoPhoneOK {
+			s.recordAutonomousPhoneWrite(ctx, autoPhone, name, res.IsError)
 		}
 		if name == "phone_notify" && !res.IsError {
 			if phoneNotifyDecision.ConsumeQuoteKey != "" {

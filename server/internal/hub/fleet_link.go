@@ -1173,6 +1173,7 @@ func (h *Hub) fleetAppCall(ctx context.Context, from string, p assistantwire.App
 		InteractionID string          `json:"interaction_id"`
 		Action        string          `json:"action"`
 		CallID        json.RawMessage `json:"call_id"`
+		Autonomous    bool            `json:"autonomous,omitempty"`
 	}
 	if len(p.Params) > 0 {
 		if err := json.Unmarshal(p.Params, &a); err != nil {
@@ -1189,7 +1190,7 @@ func (h *Hub) fleetAppCall(ctx context.Context, from string, p assistantwire.App
 		if a.Name == runtimeCLITool || !strings.HasPrefix(a.Name, "phone_") {
 			out = proto.TextResult("unknown tool "+a.Name, true)
 		} else {
-			out = h.callPhoneWithWait(ctx, a.Name, a.Args, h.mcpWaitReporter(from, a.MachineID, callID))
+			out = h.callPhoneWithWaitAutonomous(ctx, a.Name, a.Args, h.mcpWaitReporter(from, a.MachineID, callID), a.Autonomous)
 		}
 	default:
 		return nil, false, nil

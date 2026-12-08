@@ -55,6 +55,28 @@ func CanonicalDigest(raw json.RawMessage) (string, error) {
 	return DigestBytes([]byte(c)), nil
 }
 
+// MarshalCanonicalDigest JSON-marshals v and returns its CanonicalDigest.
+func MarshalCanonicalDigest(v any) (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return CanonicalDigest(raw)
+}
+
+// MutateJSONStruct marshals src, applies mutate, and unmarshals the result into dst.
+func MutateJSONStruct(src any, mutate func([]byte) ([]byte, error), dst any) error {
+	cur, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	nextRaw, err := mutate(cur)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(nextRaw, dst)
+}
+
 // diffSettingsJSON compares two JSON-encoded assistant Settings blobs and returns the exact
 // field-level deltas plus escalationBlocked=true when reverting would escalate orchestration_policy
 // back to "autonomous".

@@ -135,6 +135,9 @@ func (h settingsHost) RunHubSetting(ctx context.Context, call assistantwire.Tool
 }
 
 func (h settingsHost) AskSetting(ctx context.Context, card proto.Interaction) (proto.Resolution, error) {
+	if r, ok := h.s.tryAutonomousHubCard(ctx, card); ok {
+		return r, nil
+	}
 	return h.s.ask(ctx, card)
 }
 
