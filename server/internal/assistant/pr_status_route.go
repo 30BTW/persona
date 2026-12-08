@@ -23,6 +23,8 @@ const (
 	prEventKindConflict        = "pr_conflict"
 	prEventKindCIFailure       = "ci_failure"
 	prEventKindReview          = "pr_review"
+	prEventKindMerged          = "pr_merged"
+	prEventKindClosed          = "pr_closed"
 	prEventKindComment         = "pr_comment"
 	prEventKindBatch           = "pr_feedback_batch"
 	prEventKindDiscussionBatch = "pr_discussion_batch"
@@ -52,6 +54,12 @@ type prRoutedEvent struct {
 	Summary     string
 	CheckedAt   time.Time // the observation that selected the feedback
 	Feedback    []prFeedbackRecord
+	ParkAt      time.Time `json:",omitzero"`
+}
+
+func parkedPREvent(held *TaskReview, status TodoPRStatus) bool {
+	return held != nil && !status.CheckedAt.Before(held.At) &&
+		(parkWaitsOnPR(held, status.URL) || externalParkPRURL(held) == triageNormalizePRURL(status.URL))
 }
 
 func (ev prRoutedEvent) isFeedback() bool {
@@ -88,7 +96,19 @@ func prEventDedupeKey(ev prRoutedEvent) string {
 
 // extractPREvents returns actionable PR events observed on an open to-do for the current status pass.
 func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) []prRoutedEvent {
-	if !taskOpen(t) || status.State != "open" || status.HeadOID == "" {
+	if !taskOpen(t) {
+		return nil
+	}
+	parked := parkedPREvent(held, status)
+	if parked && (status.State == "merged" || status.State == "closed") {
+		kind := prEventKindClosed
+		if status.State == "merged" {
+			kind = prEventKindMerged
+		}
+		return []prRoutedEvent{{TodoID: t.ID, PRURL: status.URL, HeadSHA: status.HeadOID,
+			Kind: kind, EventID: status.State, CheckedAt: status.CheckedAt, ParkAt: held.At}}
+	}
+	if status.State != "open" || status.HeadOID == "" {
 		return nil
 	}
 	var events []prRoutedEvent
@@ -104,7 +124,7 @@ func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatu
 			EventURL: status.URL,
 		})
 	}
-	if status.URL == cur.PR && status.Checks == "failure" {
+	if (status.URL == cur.PR || parked) && status.Checks == "failure" {
 		eventID := "checks:failure"
 		switch {
 		case status.failingCheck.Digest != "":
@@ -159,8 +179,18 @@ func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatu
 			})
 		}
 	}
+	if parked && status.submittedReview.ID > 0 && status.submittedReview.SubmittedAt.After(held.At) &&
+		!status.submittedReview.SubmittedAt.After(status.CheckedAt) &&
+		!slices.ContainsFunc(events, func(ev prRoutedEvent) bool { return ev.EventID == prReviewEventID(status.submittedReview.ID) }) {
+		events = append(events, prRoutedEvent{TodoID: t.ID, PRURL: status.URL, HeadSHA: status.HeadOID,
+			Kind: prEventKindReview, EventID: prReviewEventID(status.submittedReview.ID),
+			ReviewState: status.submittedReview.State, EventURL: status.URL})
+	}
 	for i := range events {
 		events[i].CheckedAt = status.CheckedAt
+		if parked {
+			events[i].ParkAt = held.At
+		}
 	}
 	return events
 }
@@ -327,6 +357,12 @@ func prEventFallbackSignal(todoID string, ev prRoutedEvent, cause error) supervi
 }
 
 func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g superviseSignal) bool {
+	if p := todoParking(t); p != nil && externalParkPRURL(p) == triageNormalizePRURL(g.PRURL) && p.ExternalPR != nil {
+		f := p.ExternalPR
+		if strings.HasPrefix(g.Key, g.PRURL+"@"+f.HeadOID+":") && f.State == "open" {
+			return g.Report == prEventKindCIFailure || g.Report == prEventKindReview
+		}
+	}
 	if !s.stagePRDelivers(ctx, t.ID, g.PRURL) {
 		return false
 	}
@@ -342,10 +378,16 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 		return false
 	}
 	p := prFacts(t, g.PRURL)
-	if p == nil || p.State != "open" || p.HeadOID == "" {
+	if p == nil {
 		return false
 	}
 	if !strings.HasPrefix(g.Key, p.URL+"@"+p.HeadOID+":") {
+		return false
+	}
+	if g.Report == prEventKindMerged || g.Report == prEventKindClosed {
+		return g.Report == "pr_"+p.State
+	}
+	if p.State != "open" || p.HeadOID == "" {
 		return false
 	}
 	switch g.Report {
@@ -356,7 +398,7 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 	case prEventKindCIFailure:
 		return p.Checks == "failure"
 	case prEventKindReview:
-		if g.PREventID != "" {
+		if g.PREventID != "" || parkedPREvent(todoParking(t), *p) {
 			return t.PRURL == g.PRURL && s.stagePR(t.ID) == g.PRURL && !needsUserWakeEligible(t)
 		}
 		return p.Review == "changes_requested"
@@ -444,7 +486,7 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 		return todoNodeReceipt{}, errors.New("no usable bound agent")
 	}
 	// Discussion goes to the supervisor when its Agent is stopped.
-	if ev.isFeedback() || ev.Kind == prEventKindReview && !strings.EqualFold(ev.ReviewState, "CHANGES_REQUESTED") {
+	if ev.ParkAt.IsZero() && (ev.isFeedback() || ev.Kind == prEventKindReview && !strings.EqualFold(ev.ReviewState, "CHANGES_REQUESTED")) {
 		return todoNodeReceipt{}, errors.New("stopped agent is not resumed for PR discussion feedback")
 	}
 	am, ok := s.device(ctx, lastStopped.MachineID)
@@ -542,6 +584,10 @@ func formatPREventForAgent(t Todo, ev prRoutedEvent) string {
 		fmt.Fprintf(&b, "Event URL: %s\n", ev.EventURL)
 	}
 	switch ev.Kind {
+	case prEventKindMerged:
+		b.WriteString("Details: The PR merged. Continue the task using this delivery result.\n")
+	case prEventKindClosed:
+		b.WriteString("Details: The PR closed without merging. Check whether the task should continue through another PR.\n")
 	case prEventKindConflict:
 		b.WriteString("Details: The open PR has merge conflicts against its target branch at this head commit. Fetch latest base branch, resolve conflicts cleanly while preserving task scope, re-run verification, and push.\n")
 	case prEventKindCIFailure:

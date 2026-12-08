@@ -33,6 +33,9 @@ type prRouteAnswer struct {
 func (s *Service) routePREvent(ctx context.Context, t Todo, ev prRoutedEvent, held *TaskReview) (prRouteAnswer, error) {
 	box, ok := s.todoOutbox()
 	if !ok {
+		if !ev.ParkAt.IsZero() {
+			return prRouteAnswer{cause: errors.New("PR event delivery store unavailable")}, nil
+		}
 		return prRouteAnswer{}, errors.New("PR event delivery store unavailable")
 	}
 	key := prEventDeliveryKey(ev)
@@ -180,8 +183,14 @@ func (s *Service) todoHasDeliveryAgent(t Todo, machine, session string) bool {
 func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, bool, error) {
 	ev := d.Event
 	t, ok := s.todoNow(ev.TodoID)
-	if !ok || !taskOpen(t) || !s.prEventsRouteToAgentOn(ctx) {
+	if !ok || !taskOpen(t) || ev.ParkAt.IsZero() && !s.prEventsRouteToAgentOn(ctx) {
 		return t, false, nil
+	}
+	if !ev.ParkAt.IsZero() {
+		p := todoParking(t)
+		if p == nil || !p.At.Equal(ev.ParkAt) || needsUserWakeEligible(t) {
+			return t, false, nil
+		}
 	}
 	if d.Round != "" && (!needsUserWakeEligible(t) || s.needsUserRoundKey(t) != d.Round) {
 		return t, false, nil
@@ -196,6 +205,20 @@ func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, b
 	excluded, err := s.stagePRExclusions(ctx, t.ID)
 	if err != nil || excluded[normalizePRKey(ev.PRURL)] {
 		return t, false, err
+	}
+	if !ev.ParkAt.IsZero() {
+		p := prFacts(t, ev.PRURL)
+		if p == nil || !s.stageFollows(t.ID, ev.PRURL) || p.HeadOID != ev.HeadSHA {
+			return t, false, nil
+		}
+		switch ev.Kind {
+		case prEventKindMerged:
+			return t, p.State == "merged", nil
+		case prEventKindClosed:
+			return t, p.State == "closed", nil
+		case prEventKindReview:
+			return t, p.State == "open", nil
+		}
 	}
 	if ev.isFeedback() {
 		p := s.prFeedbackBinding(t, ev.PRURL)
@@ -279,8 +302,8 @@ func (s *Service) enqueuePRStatusWake(ctx context.Context, g superviseSignal, fa
 }
 
 type prStatusRoutes struct {
-	conflict, review                 bool
-	conflictFallback, reviewFallback todoruntime.Key
+	conflict, review, terminal                         bool
+	conflictFallback, reviewFallback, terminalFallback todoruntime.Key
 }
 
 func (s *Service) routePREvents(ctx context.Context, t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) (prStatusRoutes, error) {
@@ -291,9 +314,17 @@ func (s *Service) routePREvents(ctx context.Context, t Todo, cur todoStage, held
 			return routes, err
 		}
 		switch {
+		case ev.Kind == prEventKindMerged || ev.Kind == prEventKindClosed:
+			routes.terminal, routes.terminalFallback = answer.cause == nil, answer.fallback
+			if answer.cause != nil && (parkPREvent(held) == prEventMerged && status.State == "closed" ||
+				externalParkPRURL(held) == "" && !parkPRsResolved(t, held, status.URL, nil)) {
+				if err := s.queuePRFallback(ctx, t, ev, answer); err != nil {
+					return routes, err
+				}
+			}
 		case ev.Kind == prEventKindConflict:
 			routes.conflict, routes.conflictFallback = answer.cause == nil, answer.fallback
-		case ev.Kind == prEventKindReview && (parkReviewChangeRequested(held, status) || externalParkPRURL(held) != ""):
+		case ev.Kind == prEventKindReview && (parkReviewChangeRequested(held, status) || externalParkPRURL(held) != "" && status.submittedReview.ID > 0 && parkPREvent(held) == prEventTerminalOrReview):
 			routes.review, routes.reviewFallback = answer.cause == nil, answer.fallback
 		case answer.cause != nil:
 			if err := s.queuePRFallback(ctx, t, ev, answer); err != nil {

@@ -147,7 +147,7 @@ func TestPREventsRouteSettingOffUnchanged(t *testing.T) {
 		t.Fatal("setting off unexpectedly emitted sigPREvent for CI failure")
 	}
 
-	// Merge-parked task: with setting off, bound Agent still receives nothing while conflict and changes_requested both wake supervision (#15611).
+	// The bound PR of a parked task routes independently of the setting for active tasks.
 	s.supervise.mu.Lock()
 	clear(s.supervise.pending)
 	s.supervise.mu.Unlock()
@@ -172,17 +172,82 @@ func TestPREventsRouteSettingOffUnchanged(t *testing.T) {
 	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), parkedStatus); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(sentToAgent(f)) - before; got != 0 {
-		t.Fatalf("setting off still sent %d message(s) to bound Agent", got)
+	if got := len(sentToAgent(f)) - before; got != 3 {
+		t.Fatalf("parked task delivered %d messages, want conflict, CI failure, and review", got)
 	}
-	if _, ok := pendingPRConflictFor(s, task.ID, task.PRURL); !ok {
-		t.Fatal("merge-parked task lost sigPRConflict supervisor wake")
+	if _, ok := pendingPRConflictFor(s, task.ID, task.PRURL); ok {
+		t.Fatal("direct conflict also woke the supervisor")
 	}
-	if !pendingReviewSignal(s, task.ID) || todoNow(s, task.ID).Supervision.State != reviewPending {
-		t.Fatal("setting off lost existing parked changes_requested supervisor wake")
+	if pendingReviewSignal(s, task.ID) {
+		t.Fatal("direct review also woke the supervisor")
 	}
 	if _, ok := pendingPREventSignal(s, task.ID, task.PRURL, prEventKindCIFailure); ok {
 		t.Fatal("setting off unexpectedly emitted sigPREvent for CI failure")
+	}
+}
+
+func TestParkedPREventsResumeBoundAgent(t *testing.T) {
+	for _, kind := range []string{prEventKindReview, prEventKindCIFailure, prEventKindConflict, "pr_merged", "pr_closed"} {
+		for _, reachable := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/reachable=%v", kind, reachable), func(t *testing.T) {
+				stopped := proto.Session{
+					SessionID: "parked-agent", MachineID: "box", Cwd: "/code/app", Agent: "claude",
+					Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: time.Now(),
+					Capabilities:   &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle},
+					ReadOnlyReason: "stopped",
+				}
+				if !reachable {
+					stopped.Capabilities.StopCause = proto.StopUser
+				}
+				s, f, task := newBoundPRTask(t, &memStore{}, stopped)
+				var starts int
+				f.answerNode(DeviceSessionStart, func(_ string, raw json.RawMessage) (any, error) {
+					var p struct {
+						Session string `json:"resume_session_id"`
+						Prompt  string `json:"prompt"`
+					}
+					if err := json.Unmarshal(raw, &p); err != nil {
+						return nil, err
+					}
+					starts++
+					if p.Session != stopped.SessionID || !strings.Contains(p.Prompt, "Event: "+kind) {
+						t.Errorf("unexpected resume: %+v", p)
+					}
+					resumed := stopped
+					resumed.Status, resumed.State = proto.StatusWorking, proto.StateWorking
+					return map[string]any{"session": resumed}, nil
+				})
+				if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
+					t.Fatal(err)
+				}
+				at := todoNow(s, task.ID).Supervision.parking().At
+				status := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "parked-head", CheckedAt: at.Add(2 * time.Second)}
+				switch kind {
+				case prEventKindReview:
+					status.submittedReview = prSubmittedReview{ID: 101, SubmittedAt: at.Add(time.Second)}
+				case prEventKindCIFailure:
+					status.Checks = "failure"
+				case prEventKindConflict:
+					status.Conflicts = true
+				case "pr_merged":
+					status.State = "merged"
+				case "pr_closed":
+					status.State = "closed"
+				}
+				for range 2 {
+					if err := s.applyPRStatus(context.Background(), todoNow(s, task.ID), status); err != nil {
+						t.Fatal(err)
+					}
+					status.CheckedAt = status.CheckedAt.Add(time.Second)
+				}
+				_, event := pendingPREventSignal(s, task.ID, task.PRURL, kind)
+				_, conflict := pendingPRConflict(s, task.ID)
+				fallback := event || conflict || pendingReviewSignal(s, task.ID)
+				if reachable && (starts != 1 || fallback) || !reachable && (starts != 0 || !fallback) {
+					t.Fatalf("starts=%d supervisor fallback=%v", starts, fallback)
+				}
+			})
+		}
 	}
 }
 
