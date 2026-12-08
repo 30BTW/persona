@@ -370,6 +370,11 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	var ask, covered, bypassed []larkCall
 	for _, c := range v.calls {
 		decision := larkDecision(cfg, c)
+		if c.CLI && classified && !confirmWrites && mode == proto.ModeBypass && origin != originInbox &&
+			decision == "confirm" && canBypass(c) {
+			bypassed = append(bypassed, c)
+			continue
+		}
 		if bypass && decision != "allow" {
 			if canBypass(c) || autoApprove {
 				bypassed = append(bypassed, c)

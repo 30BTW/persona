@@ -329,8 +329,8 @@ func (n *Node) currentModes(id string, m quickMeta) (mode, effort string) {
 
 func (n *Node) currentModesWithEffort(id string, m quickMeta, confirmed string, observedAt time.Time) (mode, effort string) {
 	mode, effort = m.mode, m.effort
-	if mode != "" && !slices.Contains(permissionModes, mode) && n.isAssistantSession(id) {
-		mode = modeFromCodex(mode, m.sandbox) // a Codex rollout records its approval policy and sandbox
+	if mode != "" && !slices.Contains(permissionModes, mode) && (m.sandbox != "" || n.isAssistantSession(id)) {
+		mode = modeFromCodex(mode, m.sandbox) // Codex rollouts record the approval policy and sandbox for both session routes
 	}
 	// An assistant conversation's mode and effort set from the app (persisted, persistModes) win over its transcript:
 	// only the node changes them, and a transcript keeps recording the mode it was started in until the next prompt.
