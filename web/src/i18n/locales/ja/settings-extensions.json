@@ -176,5 +176,21 @@
   "schedule_next": "次回：{time}",
   "schedule_last": "前回：{status}",
   "schedule_off": "オフ",
-  "schedule_held": "拡張機能が実行できるまで待機中"
+  "schedule_held": "拡張機能が実行できるまで待機中",
+  "model_use_launcher_default": "ランチャーの既定を使う",
+  "model_pick_launcher_first": "先にランチャーを選択してください",
+  "model_custom_option": "カスタムモデルID…",
+  "model_custom_placeholder": "モデルIDを入力",
+  "model_loading": "モデルを読み込み中…",
+  "model_load_failed": "「{launcher}」のモデル一覧を読み込めませんでした。保存済みの値は保持されます。",
+  "model_unavailable_option": "{model}（利用不可）",
+  "model_not_offered_warning": "モデル「{model}」は「{launcher}」の提供一覧にありません。利用可能なモデルを選ぶか、空にして既定を使ってください。",
+  "model_launcher_missing_warning": "ランチャー「{launcher}」が見つかりません。利用可能なランチャーを選んでください。",
+  "model_without_launcher_warning": "ランチャー未選択のままモデルが設定されています。確認のためランチャーを選んでください。",
+  "model_locked_warning": "「{launcher}」はモデルが固定されているため、この指定は反映されません。",
+  "effort_default": "既定",
+  "effort_unsupported_option": "{effort}（非対応）",
+  "effort_not_supported_warning": "このモデルは思考の強さ「{effort}」に対応していません。",
+  "effort_model_no_levels": "このモデルは思考の強さの設定に対応していません。",
+  "list_restore_defaults": "既定に戻す"
 }

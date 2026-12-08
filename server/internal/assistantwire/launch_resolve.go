@@ -329,9 +329,12 @@ type LaunchFormattedText struct {
 
 // LaunchRefusalError carries a structured launch failure code alongside its localized user-facing message.
 type LaunchRefusalError struct {
-	Code    LaunchFailureCode `json:"code"`
-	Message string            `json:"message"`
-	Cause   error             `json:"-"`
+	Code      LaunchFailureCode `json:"code"`
+	Message   string            `json:"message"`
+	Model     string            `json:"model,omitempty"`
+	Launcher  string            `json:"launcher,omitempty"`
+	Available []string          `json:"available,omitempty"`
+	Cause     error             `json:"-"`
 }
 
 func (e *LaunchRefusalError) Error() string { return e.Message }

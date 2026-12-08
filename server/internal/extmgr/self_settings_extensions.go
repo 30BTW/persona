@@ -325,7 +325,7 @@ func (h *Manager) extensionSettingsText(id string) (string, error) {
 }
 
 func assistantExtensionFields(fields []extension.Field) []extension.Field {
-	return slices.DeleteFunc(slices.Clone(fields), func(f extension.Field) bool { return f.EntryList() })
+	return slices.DeleteFunc(slices.Clone(fields), func(f extension.Field) bool { return f.EntryList() || f.ObjectList() })
 }
 
 func quotedTitle(f extension.Field) string {

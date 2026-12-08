@@ -504,6 +504,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		strings.TrimSpace(p.Runtime) == "" && strings.TrimSpace(p.Channel) == "" {
 		effort = ""
 	}
+	p.Launcher, p.Model = strings.TrimSpace(p.Launcher), strings.TrimSpace(p.Model)
 	params := map[string]any{"cwd": cwd, "launcher": p.Launcher, "text": p.Text, "images": p.Images, "permission_mode": p.PermissionMode,
 		"effort": effort, "is_main": main}
 	params["model_source"] = s.startModelSource(ctx, p, main)
@@ -559,12 +560,10 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		ctx = context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
 	}
 	if p.Launcher != "" && !p.RequireLauncher {
-		fit, refusal := s.models().MainChatFit(ctx, machine, p.Launcher)
-		if fit == models.MainChatRefused {
-			return proto.Session{}, false, refusal
+		strict := p.Purpose == models.PurposeLarkAgent || p.Origin == OriginLarkAgent || p.Origin == OriginExtension
+		if err := s.models().CheckStartLauncher(ctx, machine, p.Launcher, strict); err != nil {
+			return proto.Session{}, false, err
 		}
-		// A missing launcher stays in params: finishMainChatModel owns its bounded rediscovery and explicitly configured
-		// substitutes. Dropping it here would silently turn the start into an ordinary default-launcher start.
 	}
 	if p.TaskModel != nil && p.TaskExecution {
 		params["launch"] = "headless"
@@ -622,11 +621,8 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 			delete(params, "config_dir")
 		}
 	}
-	if model, _ := params["model"].(string); p.Model != "" && model == p.Model {
-		// A launcher that sets its own --model, or whose agent takes none, would not run it (model_pick.go).
-		if err := s.models().PickedModelRefusal(ctx, machine, used, model); err != nil {
-			return proto.Session{}, false, models.RefusePick(http.StatusBadRequest, err)
-		}
+	if err := s.models().CheckPickedStartModel(ctx, machine, used, p.Model, params); err != nil {
+		return proto.Session{}, false, err
 	}
 	if p.TaskExecution {
 		err = s.validateTaskSelections(ctx, machine, "", params, p.PromptSelections)
@@ -1942,8 +1938,8 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	}
 	asked := l != "" // picked in the chat's menu for this message
 	if asked {
-		if err := s.models().OtherKindPick(ctx, machine, sid, l); err != nil {
-			return err // another agent kind can't resume this conversation: refused, not swapped on the node
+		if err := s.models().CheckAskedSendLauncher(ctx, machine, sid, l); err != nil {
+			return err
 		}
 	}
 	if !asked {
@@ -2051,8 +2047,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 			return err
 		}
 	}
-	_, err := s.models().FinishMainChatModel(ctx, machine, purpose, p, pickedLauncher)
-	return err
+	return s.models().FinishAndCheckSendModel(ctx, machine, purpose, p, pickedLauncher, picked)
 }
 
 // preservePermissionMode runs fn against an existing conversation's send params without letting a purpose's

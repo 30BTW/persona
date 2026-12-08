@@ -92,12 +92,9 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 			RequireLauncher:       params["require_launcher"] == true,
 			LauncherDefaultEffort: params["launcher_default_effort"] == true,
 		}
-		resolved, _, err := s.models().ResolveLaunch(models.WithPersonStart(ctx), req)
+		resolved, err := s.models().ResolveAgentLaunch(ctx, req, own)
 		if err != nil {
-			if code, _ := relayErrCode(err); code == proto.CodeLauncherOutOfScope || code == proto.CodeLauncherOwnService {
-				return nil, err
-			}
-			return nil, badRequest(err, s.appLang(ctx, p.Lang))
+			return nil, err
 		}
 		s.models().ApplyResolvedToParams(ctx, resolved, params)
 		delete(params, "capability")

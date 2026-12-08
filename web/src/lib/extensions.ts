@@ -204,8 +204,14 @@ export interface ExtensionField {
   default?: Json;
   required?: boolean;
   enum?: ExtensionChoice[];
-  /** uri | email | hostname | machine (one of the hub's machines, by id) | launcher (one of its launchers, by name). */
+  /** uri | email | hostname | machine | launcher | model | effort */
   format?: string;
+  /** format model: sibling string field (format launcher) whose models this picker lists. */
+  launcher_field?: string;
+  /** format model: optional sibling string field (format machine) scoping the model catalog. */
+  machine_field?: string;
+  /** format effort: sibling string field (format model) whose supported effort levels this picker lists. */
+  model_field?: string;
   /** format machine: only machines of these systems (x-os). */
   os?: string[];
   pattern?: string;
@@ -320,9 +326,9 @@ export interface HubExtensionDetail extends HubExtension {
 // ── the hub ─────────────────────────────────────────────
 
 const base = (id: string) => `${extRoot()}/${enc(id)}/-`;
-// Every detail-returning settings request uses the same capability flag. A response without it would hide the entry
-// editor immediately after a save or lifecycle operation.
-const withEntryLists = (path: string) => `${path}${path.includes("?") ? "&" : "?"}entry_lists=1`;
+// Every detail-returning settings request uses the same capability flags. Responses without them would hide
+// entry-list or plain-object-list editors immediately after a save or lifecycle operation.
+const withEntryLists = (path: string) => `${path}${path.includes("?") ? "&" : "?"}entry_lists=1&object_lists=1`;
 
 type ListAnswer = { extensions?: HubExtension[]; plugins?: HubExtension[]; can_install?: boolean; markets?: boolean };
 
@@ -710,13 +716,18 @@ function setNested(current: Json | undefined, path: string[], value: Json | unde
   return out;
 }
 
-/** Without empty strings and lists the user cleared: "not set" (the schema's default applies). A required entry list
- *  named in requiredEntryLists is the exception: its explicit [] is a present, valid value the hub must receive. */
-export function compact(obj: JsonObject, requiredEntryLists?: ReadonlySet<string>): JsonObject {
+/** Without empty strings and lists the user cleared: "not set" (the schema's default applies). Lists named in
+ *  keepEmptyLists (required entry lists, or array fields with non-empty defaults) keep an explicit [] so the hub
+ *  receives "cleared/disabled" instead of restoring defaults. */
+export function compact(obj: JsonObject, keepEmptyLists?: ReadonlySet<string>): JsonObject {
   const out: JsonObject = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (v === null || v === "" || (Array.isArray(v) && !v.length && !requiredEntryLists?.has(k))) continue;
-    if (typeof v === "object" && !Array.isArray(v)) {
+    if (v === null || v === "" || (Array.isArray(v) && !v.length && !keepEmptyLists?.has(k))) continue;
+    if (Array.isArray(v)) {
+      out[k] = v.map((item) => (isGroup(item) ? compact(item) : item));
+      continue;
+    }
+    if (typeof v === "object") {
       const inner = compact(v);
       if (Object.keys(inner).length) out[k] = inner;
       continue;
@@ -791,7 +802,7 @@ export function prefillDraft(draft: JsonObject, prefill: JsonObject, fields: Ext
     let next = out;
     for (const [name, value] of Object.entries(values)) {
       const field = at.find((f) => f.name === name);
-      if (!field || field.secret || isEntryList(field) || value === null || value === undefined) continue;
+      if (!field || field.secret || isEntryList(field) || isObjectList(field) || value === null || value === undefined) continue;
       if (field.type === "object") {
         if (typeof value !== "object" || Array.isArray(value)) continue;
         next = apply(next, value as JsonObject, field.fields ?? [], [...path, field.name]);
@@ -824,9 +835,32 @@ export function isEntryList(f: ExtensionField): boolean {
   return f.type === "array" && f.items?.type === "object" && !!f.secret && !!f.items.fields?.length;
 }
 
+export function isObjectList(f: ExtensionField): boolean {
+  return f.type === "array" && f.items?.type === "object" && !f.secret && !!f.items.fields?.length;
+}
+
+/** Field names whose explicit [] must be preserved on save (required entry lists or arrays with non-empty defaults). */
+export function keepEmptyArrayFields(fields?: ExtensionField[]): Set<string> {
+  const out = new Set<string>();
+  for (const f of fields ?? []) {
+    if ((isEntryList(f) && f.required) || (isObjectList(f) && (f.required || (Array.isArray(f.default) && f.default.length > 0)))) {
+      out.add(f.name);
+    }
+  }
+  return out;
+}
+
 export function entryItems(draft: JsonObject, path: string[]): JsonObject[] {
   const value = valueAt(draft, path);
   return Array.isArray(value) ? value.filter(isGroup) : [];
+}
+
+/** Items of a plain object list: the saved/edited array (including explicit []), else the schema default array. */
+export function objectListItems(draft: JsonObject, path: string[], f: ExtensionField): JsonObject[] {
+  const value = valueAt(draft, path);
+  if (Array.isArray(value)) return value.filter(isGroup);
+  if (Array.isArray(f.default)) return f.default.filter(isGroup);
+  return [];
 }
 
 export function entryID(entry: JsonObject): string | undefined {

@@ -28,7 +28,7 @@ vi.mock("../lib/api", async (original) => {
       if (path === "/hub/update") return { version: "1.0.0", build: 1, channel: "release", can_update: true, state: "idle" };
       if (path === "/hub/update/history") return { history: [] };
       if (path === "/extensions" || path === "/plugins") return { extensions: [] };
-      if (/^\/(extensions|plugins)\/[^/]+\/-\/\?entry_lists=1$/.test(path)) return { id: "example-ext", name: "示例扩展", kind: "process", status: "running", source: "installed", enabled: true, auth: { title: "Account", state: "signed_in" } };
+      if (/^\/(extensions|plugins)\/[^/]+\/-\/\?entry_lists=1(&object_lists=1)?$/.test(path)) return { id: "example-ext", name: "示例扩展", kind: "process", status: "running", source: "installed", enabled: true, auth: { title: "Account", state: "signed_in" } };
       if (/^\/(extensions|plugins)\/[^/]+\/-\/auth$/.test(path)) return { state: "signed_in" };
       throw new real.ApiError(404, "not found", {});
     }),
@@ -173,7 +173,7 @@ describe("reads again after a hello the hub could not resume", () => {
   it("an extension's page: its sign-in, not the whole page (what is typed into its settings stays)", async () => {
     act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: "example-ext", manager: "assistant" }} />));
     await flush();
-    const detail = /^\/(extensions|plugins)\/example-ext\/-\/\?entry_lists=1$/;
+    const detail = /^\/(extensions|plugins)\/example-ext\/-\/\?entry_lists=1(&object_lists=1)?$/;
     const auth = /^\/(extensions|plugins)\/example-ext\/-\/auth$/;
     const before = [count(detail), count(auth)];
     expect(before[0]).toBe(1);

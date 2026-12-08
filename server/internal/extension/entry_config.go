@@ -45,12 +45,18 @@ func mintEntryID(reserved map[string]bool) (string, error) {
 	return "", errors.New("could not allocate a unique entry id")
 }
 
-// prepareEntryConfig canonicalizes a full configuration write. A legacy writer has no entry-list editor: every list
-// comes from the saved configuration, even when its stale full-config draft submitted an older array.
-func prepareEntryConfig(p *Extension, raw json.RawMessage, preserveLists bool) (preparedConfig, error) {
+// prepareEntryConfig canonicalizes a full configuration write. A legacy writer has no entry-list or plain-object-list
+// editor: preserved lists come from the saved configuration, even when a stale draft submitted an older array.
+func prepareEntryConfig(p *Extension, raw json.RawMessage, preserveEntryLists, preserveObjectLists bool) (preparedConfig, error) {
 	base := compactConfig(p.Record.Config)
+	if normalizedBase, changed, err := p.Schema.NormalizeKVStringLists(base); err == nil && changed {
+		base = normalizedBase
+	}
 	if err := checkEntrySecretNamespace(p.Manifest, p.Schema, base); err != nil {
 		return preparedConfig{}, err
+	}
+	if normalizedNext, changed, err := p.Schema.NormalizeKVStringLists(raw); err == nil && changed {
+		raw = normalizedNext
 	}
 	var next map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &next); err != nil || next == nil {
@@ -87,7 +93,7 @@ func prepareEntryConfig(p *Extension, raw json.RawMessage, preserveLists bool) (
 		seenNext[name] = true
 	}
 	for _, f := range p.Schema.EntryListFields() {
-		if preserveLists {
+		if preserveEntryLists {
 			if old, ok := oldConfig[f.Name]; ok {
 				next[f.Name] = slices.Clone(old)
 			} else {
@@ -132,10 +138,19 @@ func prepareEntryConfig(p *Extension, raw json.RawMessage, preserveLists bool) (
 		}
 		next[f.Name], _ = json.Marshal(rows)
 	}
+	if preserveObjectLists {
+		for _, f := range p.Schema.ObjectListFields() {
+			if old, ok := oldConfig[f.Name]; ok {
+				next[f.Name] = slices.Clone(old)
+			} else {
+				delete(next, f.Name)
+			}
+		}
+	}
 	compact, _ := json.Marshal(next)
 	var checkErr error
-	if preserveLists {
-		checkErr = p.Schema.CheckPreservingEntries(compact)
+	if preserveEntryLists || preserveObjectLists {
+		checkErr = p.Schema.CheckPreservingLists(compact, preserveEntryLists, preserveObjectLists)
 	} else {
 		checkErr = p.Schema.Check(compact)
 	}
@@ -149,7 +164,7 @@ func prepareEntryConfig(p *Extension, raw json.RawMessage, preserveLists bool) (
 	deleted := map[string]bool{}
 	for list, entries := range oldEntries {
 		var nextRows []Entry
-		if !preserveLists {
+		if !preserveEntryLists {
 			nextRows, _ = decodeEntries(Field{}, next[list])
 		} else {
 			nextRows, _ = decodeEntries(Field{}, oldConfig[list])

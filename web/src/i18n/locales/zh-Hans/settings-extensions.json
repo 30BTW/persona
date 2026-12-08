@@ -176,5 +176,21 @@
   "schedule_next": "下次：{time}",
   "schedule_last": "上次：{status}",
   "schedule_off": "已关闭",
-  "schedule_held": "等扩展可以运行时再开始"
+  "schedule_held": "等扩展可以运行时再开始",
+  "model_use_launcher_default": "使用启动器默认",
+  "model_pick_launcher_first": "请先选择启动器",
+  "model_custom_option": "自定义模型 ID…",
+  "model_custom_placeholder": "输入模型 ID",
+  "model_loading": "正在加载模型列表…",
+  "model_load_failed": "无法读取「{launcher}」的模型列表，已保留当前值。",
+  "model_unavailable_option": "{model}（不可用）",
+  "model_not_offered_warning": "模型「{model}」不在「{launcher}」提供的列表中。请改选可用模型，或清空以使用启动器默认。",
+  "model_launcher_missing_warning": "找不到启动器「{launcher}」，请改选可用的启动器。",
+  "model_without_launcher_warning": "已填写模型但未选择启动器，请选择启动器以校验可用性。",
+  "model_locked_warning": "「{launcher}」已固定模型，此处指定的模型不会生效。",
+  "effort_default": "默认",
+  "effort_unsupported_option": "{effort}（不支持）",
+  "effort_not_supported_warning": "当前模型不支持思考强度「{effort}」。",
+  "effort_model_no_levels": "该模型不支持设置思考强度。",
+  "list_restore_defaults": "恢复默认"
 }

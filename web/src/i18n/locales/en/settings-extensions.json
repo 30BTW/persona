@@ -180,5 +180,21 @@
   "schedule_next": "Next: {time}",
   "schedule_last": "Last: {status}",
   "schedule_off": "Off",
-  "schedule_held": "Waiting until the extension can run"
+  "schedule_held": "Waiting until the extension can run",
+  "model_use_launcher_default": "Use launcher default",
+  "model_pick_launcher_first": "Choose a launcher first",
+  "model_custom_option": "Custom model ID…",
+  "model_custom_placeholder": "Enter model ID",
+  "model_loading": "Loading models…",
+  "model_load_failed": "Could not load models for “{launcher}”. Saved value is kept.",
+  "model_unavailable_option": "{model} (unavailable)",
+  "model_not_offered_warning": "Model “{model}” is not offered by “{launcher}”. Choose an available model or clear it to use the launcher default.",
+  "model_launcher_missing_warning": "Launcher “{launcher}” was not found. Pick an available launcher.",
+  "model_without_launcher_warning": "A model is set without a launcher. Choose a launcher so this model can be verified.",
+  "model_locked_warning": "“{launcher}” fixes its own model, so this model override will not take effect.",
+  "effort_default": "Default",
+  "effort_unsupported_option": "{effort} (unsupported)",
+  "effort_not_supported_warning": "Reasoning effort “{effort}” is not supported by this model.",
+  "effort_model_no_levels": "This model does not take a reasoning effort setting.",
+  "list_restore_defaults": "Restore defaults"
 }

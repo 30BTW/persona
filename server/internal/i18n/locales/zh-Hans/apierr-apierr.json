@@ -5,6 +5,8 @@
   "claude_missing_here": "这台电脑上还没装 Claude Code。",
   "launcher_missing": "在 {machine} 上找不到「{launcher}」这个模型入口，可能被删了。",
   "launcher_missing_here": "在这台电脑上找不到「{launcher}」这个模型入口，可能被删了。",
+  "model_not_offered": "启动器「{launcher}」不提供模型「{model}」。",
+  "model_not_offered_available": "启动器「{launcher}」不提供模型「{model}」。可用模型：{models}。",
   "not_logged_in": "这个对话的 Claude Code 配置还没有登录。请登录该配置，或者改用 API Key。",
   "launcher_missing_terminal": "{machine} 上新开的终端标签页（{pane_shell}）里没有「{launcher}」这个命令；Persona 是在 {launcher_shell}（{rc_file}）里找到它的。请在终端的 shell 会读到的启动文件里定义它，或者在 Persona 里把它添加为模型供应商。",
   "launcher_missing_terminal_here": "这台电脑上新开的终端标签页（{pane_shell}）里没有「{launcher}」这个命令；Persona 是在 {launcher_shell}（{rc_file}）里找到它的。请在终端的 shell 会读到的启动文件里定义它，或者在 Persona 里把它添加为模型供应商。",

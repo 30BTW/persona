@@ -220,7 +220,7 @@ func TestExplicitTierLauncherTheComputerLacksIsRefused(t *testing.T) {
 	// New Agent in the apps: the same coded refusal as a launcher the computer lacks.
 	_, err = s.AgentStartParams(ctx, AgentStartParams{MachineID: "l4", Params: map[string]any{"tier": "strong"}, Lang: "en"})
 	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != CodeBadRequest || !strings.Contains(re.Message, "Launcher gateway isn’t on l4") ||
+	if !errors.As(err, &re) || re.Code != proto.CodeLauncherMissing || !strings.Contains(re.Message, "Launcher gateway isn’t on l4") ||
 		!strings.Contains(re.Message, "claude, other") {
 		t.Fatalf("new agent: %v", err)
 	}
@@ -400,7 +400,7 @@ func TestNamedLauncherTheComputerLacksIsRefused(t *testing.T) {
 	}
 	_, err = s.AgentStartParams(ctx, AgentStartParams{MachineID: "l4", Params: map[string]any{"launcher": "gateway"}, Lang: "en"})
 	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != CodeBadRequest || !strings.Contains(re.Message, "Launcher gateway isn’t on l4") || !strings.Contains(re.Message, "claude, other") {
+	if !errors.As(err, &re) || re.Code != proto.CodeLauncherMissing || !strings.Contains(re.Message, "Launcher gateway isn’t on l4") || !strings.Contains(re.Message, "claude, other") {
 		t.Fatalf("new agent: %v", err)
 	}
 	// Where it is, it runs; so do claude and a managed launcher everywhere.

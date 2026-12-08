@@ -193,7 +193,7 @@ describe("implied_events Stop action in Integrations", () => {
     });
     await flush();
 
-    expect(requests.find((r) => r.method === "DELETE")?.url).toBe(`/api/v1/extensions/${current.id}/-/implied-events?entry_lists=1`);
+    expect(requests.find((r) => r.method === "DELETE")?.url).toBe(`/api/v1/extensions/${current.id}/-/implied-events?entry_lists=1&object_lists=1`);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(host.querySelector('[data-permission-key="implied_events"]')).toBeNull();
     expect(host.querySelector('[data-permission-key="network"]')).not.toBeNull();
@@ -320,7 +320,7 @@ describe("implied_events Stop action in Integrations", () => {
 
     const del = requests.find((r) => r.method === "DELETE");
     expect(del).toMatchObject({
-      url: `/api/v1/extensions/${current.id}/-/implied-events?entry_lists=1`,
+      url: `/api/v1/extensions/${current.id}/-/implied-events?entry_lists=1&object_lists=1`,
       method: "DELETE",
       manager: "work",
     });
@@ -452,7 +452,7 @@ describe("implied_events Stop action in Integrations", () => {
     await flush();
 
     expect(requests.find((r) => r.method === "DELETE")).toMatchObject({
-      url: `/api/v1/extensions/${detail.id}/-/implied-events?entry_lists=1`,
+      url: `/api/v1/extensions/${detail.id}/-/implied-events?entry_lists=1&object_lists=1`,
       method: "DELETE",
       manager: "work",
     });

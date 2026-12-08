@@ -827,9 +827,35 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 			res.Models[i].Efforts = catalogClaudeEfforts(id)
 		}
 	}
+	res.ModelPolicy = s.launcherModelPolicy(ctx, name, l, managed, res)
 	s.cacheLauncherModelRows(ctx, machine, name, res.Models, started)
 	s.cacheLauncherLocalDefault(ctx, machine, name, res.Agent, res.LocalDefault)
 	return res, nil
+}
+
+// launcherModelPolicy returns whether name accepts only listed models ("fixed") or any model ID ("passthrough").
+func (s *Component) launcherModelPolicy(ctx context.Context, name string, l StoredLauncher, managed bool, res proto.LauncherModels) proto.ModelPolicyMode {
+	if res.Locked != "" || proto.IsExternalLauncher(name) {
+		return proto.ModelPolicyFixed
+	}
+	if managed {
+		agent := cmp.Or(res.Agent, l.AgentType())
+		if agent != "claude" && agent != "codex" {
+			return proto.ModelPolicyFixed
+		}
+		chName := cmp.Or(l.ChannelAlias, l.Channel, l.Name)
+		if catalog, ok := s.channelCatalog(ctx); ok {
+			if i := slices.IndexFunc(catalog, func(c StoredChannel) bool { return c.Name == chName }); i >= 0 {
+				return proto.EffectiveModelPolicy(catalog[i].ModelPolicy, catalog[i].Models)
+			}
+		}
+		p := managedProtocol(l.ManagedLauncher, MergeRuntimeCaps(BuiltinRuntimeCaps(), nil))
+		return proto.EffectiveModelPolicy(nil, channelModels(l.Models, p))
+	}
+	if res.Agent != "" && res.Agent != "claude" && res.Agent != "codex" {
+		return proto.ModelPolicyFixed
+	}
+	return proto.ModelPolicyPassthrough
 }
 
 const launcherModelRowsTTL = 30 * time.Minute

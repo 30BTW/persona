@@ -610,6 +610,9 @@ const (
 	CodeMachinePending  = "machine_pending"  // the machine has not been confirmed as the user's yet
 	CodeClaudeMissing   = "claude_missing"   // Claude Code is not installed (or not on the launcher's PATH) there
 	CodeLauncherMissing = "launcher_missing" // the launcher (a ~/.zshrc function or alias) is not there
+	// CodeModelNotOffered: the requested model is not in the fixed model list of the resolved launcher/channel.
+	// Permanent until the caller picks an offered model or changes launcher.
+	CodeModelNotOffered = "model_not_offered"
 	// CodeLauncherIncompatible: the resolved or requested launcher cannot run this execution mode or origin (for
 	// example an unattested runtime on origin:inbox, or TRAE CLI outside an attested Inbox conversation). Permanent;
 	// retrying cannot help.

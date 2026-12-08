@@ -5,6 +5,8 @@
   "claude_missing_here": "このコンピューターにはまだ Claude Code がインストールされていません。",
   "launcher_missing": "{machine} でモデルの入口「{launcher}」が見つかりません。削除された可能性があります。",
   "launcher_missing_here": "このコンピューターでモデルの入口「{launcher}」が見つかりません。削除された可能性があります。",
+  "model_not_offered": "ランチャー「{launcher}」はモデル「{model}」を提供していません。",
+  "model_not_offered_available": "ランチャー「{launcher}」はモデル「{model}」を提供していません。利用可能なモデル：{models}。",
   "not_logged_in": "この会話の Claude Code プロファイルにログインしていません。ログインするか、API キーを使ってください。",
   "launcher_missing_terminal": "{machine} の新しいターミナルタブ（{pane_shell}）には「{launcher}」というコマンドがありません。Persona は {launcher_shell}（{rc_file}）でこれを見つけました。ターミナルのシェルが読む起動ファイルで定義するか、Persona でモデルプロバイダーとして追加してください。",
   "launcher_missing_terminal_here": "このコンピューターの新しいターミナルタブ（{pane_shell}）には「{launcher}」というコマンドがありません。Persona は {launcher_shell}（{rc_file}）でこれを見つけました。ターミナルのシェルが読む起動ファイルで定義するか、Persona でモデルプロバイダーとして追加してください。",

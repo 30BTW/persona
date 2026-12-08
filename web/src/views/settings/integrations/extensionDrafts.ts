@@ -5,7 +5,7 @@ import { ConfigurationError } from "../../../lib/configuration/contract";
 import { opOf, operations, operationsListed, watchOperations } from "../../../lib/extension-operations";
 import {
   changed, checkError, clearedSecrets, compact, configError, draftEdits, extensionConfigConflictCurrent,
-  extensionDetail, isDirty, isEntryList, isExtensionConfigConflict,
+  extensionDetail, isDirty, isExtensionConfigConflict, keepEmptyArrayFields,
   fieldPath, numberProblems, prefillDraft, readNumber, rebaseDraft, same, setAt, setExtensionConfig,
   setExtensionConfigPreservingEntries, valueAt, type HubExtensionDetail, type Json, type JsonObject,
 } from "../../../lib/extensions";
@@ -25,7 +25,7 @@ export type ExtensionMutation = (label: "management" | "secret", send: (client: 
 const NO_CONFIG: JsonObject = {};
 const NO_TYPED: Typed = {};
 const configOf = (detail: HubExtensionDetail) => detail.config ?? NO_CONFIG;
-const requiredLists = (detail: HubExtensionDetail) => new Set(detail.form?.fields?.filter((f) => isEntryList(f) && f.required).map((f) => f.name));
+const requiredLists = (detail: HubExtensionDetail) => keepEmptyArrayFields(detail.form?.fields);
 const canEdit = (d: HubExtensionDetail) => !d.read_only && d.source !== "dev" && d.source !== "hub.json";
 
 function keepDraft(remote: HubExtensionDetail, draft: JsonObject, typed: Typed, editedDuringSave = false): Draft | undefined {

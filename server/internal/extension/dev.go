@@ -55,7 +55,7 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 		config = json.RawMessage("{}")
 	}
 	candidate := &Extension{Record: Record{ID: m.ID, Config: devIdentityBaseline(schema, config)}, Manifest: m, Full: m, Schema: schema}
-	prepared, err := prepareEntryConfig(candidate, config, false)
+	prepared, err := prepareEntryConfig(candidate, config, false, false)
 	if err != nil {
 		return nil, fmt.Errorf("配置：%w", err)
 	}

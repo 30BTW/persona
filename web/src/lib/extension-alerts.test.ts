@@ -63,7 +63,7 @@ describe("extension alert categories", () => {
     const put = apiMock.mock.calls.find((call) => call[1]?.method === "PUT");
     expect(put).toBeDefined();
     expect(put?.[0]).toBe(
-      "/extensions/health-reminders/-/contributions/notification_categories/hydration?entry_lists=1",
+      "/extensions/health-reminders/-/contributions/notification_categories/hydration?entry_lists=1&object_lists=1",
     );
     expect(put?.[1]).toMatchObject({ method: "PUT", json: { enabled: false } });
     expect(slotsRefresh).toHaveBeenCalled();

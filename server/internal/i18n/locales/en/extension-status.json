@@ -40,6 +40,8 @@
   "schema_hostname": "Must be a hostname",
   "schema_machine": "Must be a machine ID",
   "schema_launcher": "Must be a launcher name",
+  "schema_model": "Must be a valid model ID",
+  "schema_effort": "Must be a supported reasoning effort level",
   "schema_enum": "Not an available choice",
   "schema_bytes": "{count} bytes, more than {max}",
   "schema_min_items": "At least {count} items",

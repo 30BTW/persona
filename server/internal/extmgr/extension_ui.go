@@ -662,7 +662,7 @@ func ordinarySettingsFields(fields []extension.Field, patch map[string]json.RawM
 			return false
 		}
 		f := fields[i]
-		if f.EntryList() || f.Secret != nil {
+		if f.EntryList() || f.ObjectList() || f.Secret != nil {
 			return false
 		}
 		if f.Type == "object" {

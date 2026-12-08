@@ -221,6 +221,8 @@ func Body(status int, code string, err error) map[string]any {
 		body["retryable"], body["delivered"] = false, "none"
 	case proto.CodeClaudeNotLoggedIn: // the pre-start `claude auth status` gate refused before a tab or first message (#22966)
 		body["retryable"], body["delivered"] = false, "none"
+	case proto.CodeModelNotOffered: // refused before starting because the fixed channel does not offer the requested model
+		body["retryable"], body["delivered"] = false, "none"
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		body["delivered"] = "none"
@@ -1280,6 +1282,8 @@ var wordedWithoutAction = map[string]bool{
 	// Post-dispatch agy registration timeout (#24107): the hub words the accurate sentence (with last_error when the
 	// bridge has a reason); the recovery is the task's retry / launcher switch, not a structured HTTP action.
 	proto.CodeAgyStartTimeout: true,
+	// Fixed channel does not offer the explicitly requested model; available_models lists what it offers.
+	proto.CodeModelNotOffered: true,
 }
 
 // hubWords is whether the hub writes code's words itself (codeActions, wordedWithoutAction) instead of passing on
@@ -1389,6 +1393,29 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 			return i18n.T(l, key+"_reason", i18n.Args{"last_error": reason})
 		}
 		return i18n.T(l, key)
+	}
+	if code == proto.CodeModelNotOffered {
+		model, _ := data["model"].(string)
+		launcher, _ := data["launcher"].(string)
+		var available []string
+		switch raw := data["available_models"].(type) {
+		case []string:
+			available = raw
+		case []any:
+			for _, v := range raw {
+				if s, ok := v.(string); ok && s != "" {
+					available = append(available, s)
+				}
+			}
+		}
+		if len(available) > 0 {
+			return i18n.T(l, "apierr-apierr.model_not_offered_available", i18n.Args{
+				"launcher": launcher, "model": model, "models": strings.Join(available, ", "),
+			})
+		}
+		return i18n.T(l, "apierr-apierr.model_not_offered", i18n.Args{
+			"launcher": launcher, "model": model,
+		})
 	}
 	if code == proto.CodeCodexInvalidConfigModel {
 		model, _ := data["model"].(string)

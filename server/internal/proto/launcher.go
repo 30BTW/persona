@@ -215,6 +215,9 @@ type LocalCLIDefault struct {
 type LauncherModels struct {
 	Agent  string       `json:"agent"`
 	Models []AgentModel `json:"models"`
+	// ModelPolicy is how this launcher's channel treats models not in Models: "fixed" (listed models only) or
+	// "passthrough" (any model ID accepted; Models are recommendations). Omitted by older nodes/hubs.
+	ModelPolicy ModelPolicyMode `json:"model_policy,omitempty"`
 	// Locked: why a model picked here would not reach the agent (the launcher fixes its own --model); empty: it would.
 	Locked string `json:"locked,omitempty"`
 	// SupportsStartModel: the node verified a new native omp session can take a model in this host.

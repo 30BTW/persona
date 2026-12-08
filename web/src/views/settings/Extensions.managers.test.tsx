@@ -72,7 +72,7 @@ beforeEach(() => {
       if (roster === null) return reply(servedRoster);
       return new Promise((done) => (roster = () => done(reply(servedRoster))));
     }
-    if (/\/(plugins|extensions)\/example-wechat\/-\/\?entry_lists=1$/.test(url)) return reply(detail);
+    if (/\/(plugins|extensions)\/example-wechat\/-\/\?entry_lists=1(&object_lists=1)?$/.test(url)) return reply(detail);
     if (url.endsWith("/assistant/extension-trust")) return reply({ items: [grants[header ?? "assistant"]] });
     if (url.endsWith(`/assistant/extension-trust/${DETAIL.id}`) && init?.method === "PUT") {
       const grant = { extension: DETAIL.id, ...JSON.parse(String(init.body)) };
@@ -144,7 +144,7 @@ describe("another manager's extension page", () => {
     expect(calls.some((c) => c.url.includes("/assistant/external-source-policies") && c.header === "assistant")).toBe(true);
     expect(calls.some((c) => c.url.endsWith("/assistant/leaders") && c.header === "assistant")).toBe(true);
     expect(calls.filter((c) => c.url.endsWith("/assistant/extension-trust")).map((c) => c.header)).toEqual(["assistant"]);
-    const detail = calls.find((c) => /example-wechat\/-\/\?entry_lists=1$/.test(c.url));
+    const detail = calls.find((c) => /example-wechat\/-\/\?entry_lists=1(&object_lists=1)?$/.test(c.url));
     expect(detail?.header).toBe("assistant");
     expect(calls.find((c) => c.url.endsWith("/connectors"))?.header).toBe("assistant");
   });

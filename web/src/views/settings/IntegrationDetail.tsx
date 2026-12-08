@@ -38,7 +38,7 @@ import { ExtensionInfoAccess } from "./ExtensionInfoAccess";
 import { PackMemberRow, UninstallDialog, useInstalledNames } from "./integrations/ExtensionPack";
 import { Permissions, SandboxGroup, StopImpliedEventsDialog } from "./integrations/ExtensionAccess";
 import {
-  FieldRow, hasLauncherField, SecretDialog, SecretProviderGroups, useFormLaunchers, type FieldProps,
+  FieldRow, hasLauncherField, hasModelField, SecretDialog, SecretProviderGroups, useFormLaunchers, useFormModelCatalogs, type FieldProps,
 } from "./integrations/ExtensionConfiguration";
 import {
   enableFooter, Information as ExtensionInformationGroup, lifecycleReason,
@@ -154,7 +154,7 @@ function SectionFieldGroups({
             <div key={f.name} className="divide-y divide-line">
               <div className="px-4 pt-2.5 pb-1 text-label font-medium text-ink-3">{fieldLabel(f)}</div>
               {(f.fields ?? []).map((child) => (
-                <FieldRow key={child.name} {...fieldProps} field={child} path={[f.name, child.name]} />
+                <FieldRow key={child.name} {...fieldProps} scopeFields={f.fields} field={child} path={[f.name, child.name]} />
               ))}
               {f.description && <SettingsHint>{f.description}</SettingsHint>}
             </div>
@@ -187,7 +187,7 @@ function SectionFieldGroups({
         run.kind === "object" ? (
           <Group key={run.field.name} title={fieldLabel(run.field)} footer={run.field.description}>
             {(run.field.fields ?? []).map((child) => (
-              <FieldRow key={child.name} {...fieldProps} field={child} path={[run.field.name, child.name]} />
+              <FieldRow key={child.name} {...fieldProps} scopeFields={run.field.fields} field={child} path={[run.field.name, child.name]} />
             ))}
           </Group>
         ) : (
@@ -1019,6 +1019,7 @@ function ExtensionCapabilityResource({
   const computers = !!detail?.contributes?.computer;
   const nodes = detail?.node_machines ? { field: detail.node_machines, states: detail.nodes ?? [] } : undefined;
   const launchers = useFormLaunchers(hasLauncherField(detail?.form?.fields), detail?.id);
+  const modelCatalogs = useFormModelCatalogs(hasModelField(detail?.form?.fields) ? detail?.form?.fields : undefined, draft, edit, manager);
   const memberNames = useInstalledNames(!!detail?.extension_pack?.length, binding.client);
 
   const sharedFieldProps: Omit<FieldProps, "field" | "path"> = {
@@ -1032,6 +1033,8 @@ function ExtensionCapabilityResource({
     computers,
     nodes,
     launchers,
+    modelCatalogs,
+    scopeFields: detail?.form?.fields,
     secrets: detail?.secrets,
     onSecret: setSecret,
   };

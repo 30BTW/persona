@@ -218,13 +218,22 @@ type legacyDetail struct {
 	UI []legacyUIPlace `json:"ui,omitempty"`
 }
 
-// detailOut is d for r: the old keys under an old path. Entry-list editors require an explicit capability opt-in;
-// raw configuration stays intact, but older clients cannot turn object entries into destructive string-list controls.
+// detailOut is d for r: the old keys under an old path. Entry-list and plain-object-list editors require explicit
+// capability opt-ins (entry_lists=1 and object_lists=1); raw configuration stays intact, but older clients cannot
+// turn object entries into destructive string-list controls.
 func detailOut(r *http.Request, d ExtensionDetail) any {
 	entryLists := r.URL.Query().Get("entry_lists") == "1"
-	if !entryLists && d.Form != nil {
+	objectLists := r.URL.Query().Get("object_lists") == "1"
+	if objectLists && d.Form != nil && len(d.Config) > 0 {
+		if normalized, changed, err := d.Form.NormalizeKVStringLists(d.Config); err == nil && changed {
+			d.Config = normalized
+		}
+	}
+	if (!entryLists || !objectLists) && d.Form != nil {
 		form := *d.Form
-		form.Fields = slices.DeleteFunc(slices.Clone(d.Form.Fields), func(f extension.Field) bool { return f.EntryList() })
+		form.Fields = slices.DeleteFunc(slices.Clone(d.Form.Fields), func(f extension.Field) bool {
+			return (!entryLists && f.EntryList()) || (!objectLists && f.ObjectList())
+		})
 		d.Form = &form
 	}
 	out := extensionDetailResponse{ExtensionDetail: d, Secrets: detailSecrets(d, entryLists)}

@@ -229,7 +229,21 @@ func FormatFailureForModel(f launch.Fail, langCode, rawModel string) error {
 		}
 		text += " " + i18n.T(lang, "assistant-execution.refusal_alternatives", i18n.Args{"alternatives": strings.Join(alts, ", ")})
 	}
-	return &assistantwire.LaunchRefusalError{Code: d.Code, Message: text}
+	refusal := &assistantwire.LaunchRefusalError{Code: d.Code, Message: text}
+	switch d.Code {
+	case assistantwire.LaunchFailModelNotFound:
+		refusal.Model = d.Query
+		avail := make([]string, 0, len(d.Available))
+		for _, m := range d.Available {
+			if m.Canonical != "" && !slices.Contains(avail, m.Canonical) {
+				avail = append(avail, m.Canonical)
+			}
+		}
+		refusal.Available = avail
+	case assistantwire.LaunchFailLauncherUnknown:
+		refusal.Launcher = d.Query
+	}
+	return refusal
 }
 
 // FormatFailureWithContext translates any launch.Fail into its structured RPC/API error

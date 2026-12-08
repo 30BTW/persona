@@ -80,6 +80,8 @@ export interface LauncherModels {
   agent: string;
   /** Empty: this agent has no list (no picker). */
   models: AgentModel[];
+  /** How this launcher's channel treats models outside `models`: "fixed" (listed only) or "passthrough" (any ID). */
+  model_policy?: "fixed" | "passthrough";
   /** Why a pick would not reach the agent (the launcher fixes its own --model); the start sends no model then. */
   locked?: string;
   /** The node accepts a model when starting the native omp launcher on the queried host (#11964). */
@@ -229,6 +231,10 @@ export function nativeOmpStart(agent: string, launcher: Pick<Launcher, "name" | 
 /** omp's start capability belongs to the terminal host, including when another launcher's destination is a desktop app. */
 export const startCatalogHost = (launcher: Pick<Launcher, "name" | "source"> | undefined, host: string | undefined, terminalHost: string) =>
   launcher?.name === "omp" && terminalOmp("omp", launcher) ? terminalHost || undefined : host;
+
+/** Whether a launcher catalog restricts model selection strictly to its listed models. */
+export const isFixedModelPolicy = (list: LauncherModels | null | undefined): boolean =>
+  !!list && (Boolean(list.locked) || list.model_policy === "fixed" || (!list.model_policy && !takesTypedModel(list.agent)));
 
 /** A fixed launcher keeps its model. Live pickers do not opt into the native omp start capability. */
 export const typedModelOffered = (agent: string, list: LauncherModels | null | undefined, nativeOmp = false) =>

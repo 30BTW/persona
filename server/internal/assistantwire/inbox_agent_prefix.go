@@ -94,12 +94,49 @@ func agentPrefixNeedsBoundary(prefix string) bool {
 	return unicode.IsLetter(last) || unicode.IsDigit(last)
 }
 
+type agentPrefixRouteItem struct {
+	prefix string
+}
+
+func (r *agentPrefixRouteItem) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("agent_prefix_routes item must be a string or object")
+	}
+	if trimmed[0] == '"' {
+		var line string
+		if err := json.Unmarshal(trimmed, &line); err != nil {
+			return err
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			r.prefix = ""
+			return nil
+		}
+		if prefixRaw, _, ok := strings.Cut(line, "="); ok {
+			r.prefix = strings.TrimSpace(prefixRaw)
+		}
+		return nil
+	}
+	if trimmed[0] == '{' {
+		var obj struct {
+			Prefix string `json:"prefix"`
+		}
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return err
+		}
+		r.prefix = strings.TrimSpace(obj.Prefix)
+		return nil
+	}
+	return errors.New("agent_prefix_routes item must be a string or object")
+}
+
 type agentPrefixConfig struct {
-	Agent              bool     `json:"agent"`
-	AgentPrefix        string   `json:"agent_prefix"`
-	AgentPrefixAliases []string `json:"agent_prefix_aliases"`
-	AgentPrefixRoutes  []string `json:"agent_prefix_routes"`
-	AgentTriggerPrefix bool     `json:"agent_trigger_prefix"`
+	Agent              bool                   `json:"agent"`
+	AgentPrefix        string                 `json:"agent_prefix"`
+	AgentPrefixAliases []string               `json:"agent_prefix_aliases"`
+	AgentPrefixRoutes  []agentPrefixRouteItem `json:"agent_prefix_routes"`
+	AgentTriggerPrefix bool                   `json:"agent_trigger_prefix"`
 }
 
 // ParseAgentPrefixConfig extracts active trigger prefixes from an extension's saved and effective configuration JSON.
@@ -152,12 +189,8 @@ func ParseAgentPrefixConfig(saved, effective json.RawMessage) (prefixes []string
 		add(alias)
 	}
 	for _, route := range cfg.AgentPrefixRoutes {
-		line := strings.TrimSpace(route)
-		if line == "" {
-			continue
-		}
-		if prefixRaw, _, ok := strings.Cut(line, "="); ok {
-			add(prefixRaw)
+		if route.prefix != "" {
+			add(route.prefix)
 		}
 	}
 	sortAgentPrefixes(out)

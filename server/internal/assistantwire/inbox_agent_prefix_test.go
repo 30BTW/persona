@@ -133,6 +133,26 @@ func TestParseAgentPrefixConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("structured object entries in agent_prefix_routes", func(t *testing.T) {
+		raw := json.RawMessage(`{
+			"agent": true,
+			"agent_prefix": "/ask",
+			"agent_prefix_routes": [
+				{"prefix": "/main", "target": "main"},
+				{"prefix": " /work ", "target": "session", "launcher": "synth-gw", "model": "synth-m1"},
+				"/legacy=target=conversation,launcher=synth-gw"
+			]
+		}`)
+		prefixes, active, err := ParseAgentPrefixConfig(raw, raw)
+		if err != nil || !active {
+			t.Fatalf("got (%v, %v, %v), want active", prefixes, active, err)
+		}
+		want := []string{"/legacy", "/main", "/work", "/ask"}
+		if !slices.Equal(prefixes, want) {
+			t.Fatalf("prefixes = %v, want %v", prefixes, want)
+		}
+	})
+
 	t.Run("default primary when agent_prefix empty or omitted", func(t *testing.T) {
 		raw := json.RawMessage(`{"agent": true, "agent_prefix": "  ", "agent_prefix_aliases": [">>"]}`)
 		prefixes, active, err := ParseAgentPrefixConfig(raw, raw)
