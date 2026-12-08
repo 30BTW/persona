@@ -54,6 +54,8 @@ import { Empty, FileGlyph, GitDot, GitBadge, useStoredFlag } from "./files/parts
 type Listed = { at: string; listing?: FsListing; error?: string };
 type OpenFile = { path: string; line?: number; to?: number; markdown?: MarkdownAnchor };
 
+const scopeKey = (a: string, b: string) => `${a}\u0000${b}`;
+
 const NON_TEXT_INPUT = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "file", "image", "color"]);
 
 function isTextField(target: EventTarget | null): boolean {
@@ -100,10 +102,26 @@ export function FilesPanel({
   const backToPanel = useSidePanelBack();
   // Where it starts: `path` (a folder to open at) or the session's folder; Back / Forward walk what was shown since.
   const startDir = path || cwd;
-  const [history, setHistory] = useState<FilesHistory>({ current: startDir, back: [], forward: [] });
-  useEffect(() => setHistory({ current: startDir, back: [], forward: [] }), [startDir]);
+  const historyScope = scopeKey(mid, startDir);
+  const [historyState, setHistoryState] = useState<{ scope: string; value: FilesHistory }>(() => ({
+    scope: historyScope,
+    value: { current: startDir, back: [], forward: [] },
+  }));
+  const history = useMemo(
+    () => (historyState.scope === historyScope ? historyState.value : { current: startDir, back: [], forward: [] }),
+    [historyState, historyScope, startDir],
+  );
+  const setHistory = useCallback(
+    (next: FilesHistory | ((h: FilesHistory) => FilesHistory)) =>
+      setHistoryState((cur) => {
+        const base = cur.scope === historyScope ? cur.value : { current: startDir, back: [], forward: [] };
+        return { scope: historyScope, value: typeof next === "function" ? next(base) : next };
+      }),
+    [historyScope, startDir],
+  );
+  useEffect(() => setHistoryState({ scope: historyScope, value: { current: startDir, back: [], forward: [] } }), [historyScope, startDir]);
   const dir = history.current;
-  const go = useCallback((p: string) => onBrowse ? onBrowse(p) : setHistory((h) => historyGo(h, p)), [onBrowse]);
+  const go = useCallback((p: string) => onBrowse ? onBrowse(p) : setHistory((h) => historyGo(h, p)), [onBrowse, setHistory]);
   const machine = useStore((s) => s.machines.find((m) => m.id === mid));
   const home = machine?.home;
   const [highlight, setHighlight] = useState(marked);
@@ -130,8 +148,20 @@ export function FilesPanel({
   const [reloads, setReloads] = useState(0);
   const [dirTick, setDirTick] = useState(0); // the folder shown changed on the computer (drill-in view)
   const [gitTick, setGitTick] = useState(0); // the folder's Git status did
-  const [git, setGit] = useState<GitStatus | null>(null);
-  const [open, setOpen] = useState<OpenFile[]>(file ? [{ path: file, line, to, markdown }] : []); // files opened in the workbench, newest last
+  const gitScope = scopeKey(mid, cwd);
+  const [gitState, setGitState] = useState<{ scope: string; status: GitStatus | null }>({ scope: gitScope, status: null });
+  const git = gitState.scope === gitScope ? gitState.status : null;
+  const initialOpen = useMemo<OpenFile[]>(() => (file ? [{ path: file, line, to, markdown }] : []), [file, line, to, markdown]);
+  const [openState, setOpenState] = useState<{ mid: string; files: OpenFile[] }>(() => ({ mid, files: initialOpen })); // files opened in the workbench, newest last
+  const open = openState.mid === mid ? openState.files : initialOpen;
+  const setOpen = useCallback(
+    (next: OpenFile[] | ((o: OpenFile[]) => OpenFile[])) =>
+      setOpenState((cur) => {
+        const base = cur.mid === mid ? cur.files : [];
+        return { mid, files: typeof next === "function" ? next(base) : next };
+      }),
+    [mid],
+  );
   const [treePref, setTreePref] = useState<boolean | null>(null);
   // whether the tree shows beside a file on a wide panel, as last chosen there (kept in this browser, #25359); a narrow
   // panel's tree covers the file, so it starts hidden there whatever was chosen
@@ -184,6 +214,17 @@ export function FilesPanel({
   const [selection, setSelection] = useState<{ scope: object; items: Map<string, OpTarget> } | null>(null);
   const [rowMenu, setRowMenu] = useState<{ scope: object; x: OpTarget; at: MenuAt; open: () => void } | null>(null);
   const [dropDir, setDropDir] = useState<string | null>(null);
+  const prevMid = useRef(mid);
+  useEffect(() => {
+    if (prevMid.current === mid) return;
+    prevMid.current = mid;
+    setOpenState({ mid, files: initialOpen });
+    setHeaderPopoverOpen(false);
+    setNewKind(null);
+    setInfo(null);
+    setPerm(null);
+    setDropDir(null);
+  }, [mid, initialOpen]);
   const endSelect = useCallback(() => setSelection(null), []);
   useEffect(() => endSelect(), [dir, tree, endSelect]); // a selection is of the folder shown
   // Changing files: what changed is listed again (the live watch would too, a moment later), and a selection is done.
@@ -255,23 +296,33 @@ export function FilesPanel({
 
   useEffect(() => {
     if (readOnly || !dir || tree) return;
+    const key = scopeKey(mid, dir);
+    setListed((m) => {
+      if (!m[key]?.error || m[key]?.listing) return m;
+      const next = { ...m };
+      delete next[key];
+      return next;
+    });
     const ac = new AbortController();
     api<FsListing>(`/machines/${enc(mid)}/fs?path=${enc(dir)}&cwd=${enc(cwd)}`, { signal: ac.signal })
-      .then((l) => setListed((m) => ({ ...m, [dir]: { at: dir, listing: l } })))
+      .then((l) => setListed((m) => ({ ...m, [key]: { at: dir, listing: l } })))
       .catch((e) => {
         if (isAbort(e)) return;
         if (gone(e) && dir === keptStart) startGone();
-        else setListed((m) => ({ ...m, [dir]: { at: dir, listing: m[dir]?.listing, error: errorText(e) } }));
+        else setListed((m) => ({ ...m, [key]: { at: dir, listing: m[key]?.listing, error: errorText(e) } }));
       });
     return () => ac.abort();
   }, [mid, cwd, dir, reloads, dirTick, tree, readOnly, keptStart, startGone]);
 
   useEffect(() => {
     if (readOnly || !cwd) return;
+    const scope = scopeKey(mid, cwd);
     const ac = new AbortController();
     api<GitStatus>(`/machines/${enc(mid)}/git/status?cwd=${enc(cwd)}`, { signal: ac.signal })
-      .then(setGit)
-      .catch(() => {}); // marks are extra: without Git the list is the same
+      .then((status) => setGitState({ scope, status }))
+      .catch((e) => {
+        if (!isAbort(e)) setGitState({ scope, status: null });
+      }); // marks are extra: without Git the list is the same
     return () => ac.abort();
   }, [mid, cwd, reloads, gitTick, readOnly]);
 
@@ -281,7 +332,7 @@ export function FilesPanel({
     if (!readOnly && !tree && dir && c.dirs.includes(dir)) setDirTick((n) => n + 1);
   });
 
-  const here = listed[dir];
+  const here = listed[scopeKey(mid, dir)];
   // The folder as the computer names it (absolute) once listed; the home for "~" before that.
   const shown = here?.listing?.path ?? treeRoot;
   const sessionFolder = cwd.startsWith("/") ? cwd.replace(/\/+$/, "") || "/" : null;
@@ -364,7 +415,7 @@ export function FilesPanel({
   // A path the viewer links to: a folder already listed opens in the list, anything else in the viewer.
   const openPath = (p: string) => {
     setHeaderPopoverOpen(false);
-    if (listed[p]?.listing) {
+    if (listed[scopeKey(mid, p)]?.listing) {
       setOpen([]);
       go(p);
     } else setOpen((o) => [...o, { path: p }]);
@@ -592,7 +643,7 @@ export function FilesPanel({
       {viewing && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <FileView
-            key={viewing.path}
+            key={scopeKey(mid, viewing.path)}
             mid={mid}
             sid={sid || undefined}
             path={viewing.path}
@@ -785,9 +836,9 @@ function FilesBrowserContent({
         }}
       >
         {dropDir && <DropHint dir={dropDir} />}
-        <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto" key={finding ? "find" : treeMode ? `tree:${treeRoot}` : dir}>
+        <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto" key={finding ? "find" : treeMode ? `tree:${mid}:${sid}:${cwd}:${treeRoot}` : `dir:${mid}:${dir}`}>
           {finding ? (
-            <FindResults mid={mid} dir={shown} query={query} onOpen={onOpenFindHit} />
+            <FindResults mid={mid} dir={shown} query={query} reloads={reloads} onOpen={onOpenFindHit} />
           ) : treeMode ? (
             treeRoot ? (
               <FilesTree
@@ -937,31 +988,60 @@ function FindField({ folder, value, onChange }: { folder: string; value: string;
 }
 
 /** The folder's files are read once a minute at most (fs/find), the folders they are in added, matched as typed. */
-const findLists = new Map<string, { at: number; hits: NameHit[]; truncated: boolean }>();
+const FIND_CACHE_MAX = 64;
+type FindCacheEntry = { at: number; hits: NameHit[]; truncated: boolean };
+const findLists = new Map<string, FindCacheEntry>();
 
-function FindResults({ mid, dir, query, onOpen }: { mid: string; dir: string; query: string; onOpen: (hit: NameHit) => void }) {
-  const key = `${mid}\u0000${dir}`;
-  const [list, setList] = useState(() => findLists.get(key));
-  const [error, setError] = useState("");
+function cacheFindList(key: string, entry: FindCacheEntry) {
+  findLists.delete(key);
+  findLists.set(key, entry);
+  while (findLists.size > FIND_CACHE_MAX) {
+    const oldest = findLists.keys().next().value;
+    if (oldest === undefined) break;
+    findLists.delete(oldest);
+  }
+}
+
+function freshFindList(key: string): FindCacheEntry | undefined {
+  const cached = findLists.get(key);
+  return cached && Date.now() - cached.at < 60_000 ? cached : undefined;
+}
+
+function FindResults({ mid, dir, query, reloads, onOpen }: { mid: string; dir: string; query: string; reloads: number; onOpen: (hit: NameHit) => void }) {
+  const key = scopeKey(mid, dir);
+  const [retry, setRetry] = useState(0);
+  const [state, setState] = useState<{ key: string; list?: FindCacheEntry; error: string }>(() => ({
+    key,
+    list: freshFindList(key),
+    error: "",
+  }));
+  const lastReloads = useRef(reloads);
+  const lastRetry = useRef(retry);
   useEffect(() => {
-    const cached = findLists.get(key);
-    if (cached && Date.now() - cached.at < 60_000) {
-      setList(cached);
+    const force = reloads !== lastReloads.current || retry !== lastRetry.current;
+    lastReloads.current = reloads;
+    lastRetry.current = retry;
+    const cached = force ? undefined : freshFindList(key);
+    if (cached) {
+      setState({ key, list: cached, error: "" });
       return;
     }
+    setState({ key, list: undefined, error: "" });
     const ac = new AbortController();
-    setError("");
     api<{ files?: string[]; truncated?: boolean }>(`/machines/${enc(mid)}/fs/find?cwd=${enc(dir)}`, { signal: ac.signal })
       .then((r) => {
         const next = { at: Date.now(), hits: nameEntries(r.files ?? []), truncated: Boolean(r.truncated) };
-        findLists.set(key, next);
-        setList(next);
+        cacheFindList(key, next);
+        setState({ key, list: next, error: "" });
       })
-      .catch((e) => !isAbort(e) && setError(errorText(e)));
+      .catch((e) => !isAbort(e) && setState({ key, list: undefined, error: errorText(e) }));
     return () => ac.abort();
-  }, [mid, dir, key]);
+  }, [mid, dir, key, reloads, retry]);
+  const scoped = state.key === key ? state : undefined;
+  const list = scoped?.list;
+  const error = scoped?.error ?? "";
   const hits = useMemo(() => (list ? searchNames(list.hits, query) : []), [list, query]);
-  if (error) return <Empty icon="search" title={t("files-nav.find_failed")} detail={error} />;
+  if (error) return <Empty icon="search" title={t("files-nav.find_failed")} detail={error} action={<Button icon="retry" onClick={() => setRetry((n) => n + 1)}>{t("session-filespanel.retry")}</Button>} />;
   if (!list) return <div className="flex h-40 items-center justify-center"><Loading label={t("files-nav.finding")} /></div>;
   return (
     <div className="py-1" data-testid="files-find">
