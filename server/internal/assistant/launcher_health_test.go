@@ -320,7 +320,7 @@ func TestPickerKeepsTheConfiguredDefaultWithItsReason(t *testing.T) {
 func TestLauncherHealthStaggersMachines(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	models.HealthStagger = 150 * time.Millisecond
-	s.models().HealthRound(context.Background(), true)
+	synctest.Test(t, func(t *testing.T) { s.models().HealthRound(context.Background(), true) }) // the gaps on the bubble's clock
 	if len(f.checkedAt) != 3 {
 		t.Fatalf("checked %v", f.checked)
 	}

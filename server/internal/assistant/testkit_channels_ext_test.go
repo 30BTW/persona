@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -877,6 +878,19 @@ func answerAgentDoneBotFeatures(ft *fleetTest, features FeishuFeatures) {
 		var m map[string]any
 		_ = json.Unmarshal(p, &m)
 		return map[string]any{"message_id": "om_done"}, nil
+	})
+}
+
+// runAgentDoneBubble runs fn as t's subtest name on a newFleetTest with fastDone in a synctest bubble: the finished
+// push's delay and the windows that are to see no card pass on its clock, so a card posted late still lands in them.
+func runAgentDoneBubble(t *testing.T, name string, fn func(t *testing.T, ft *fleetTest)) {
+	t.Run(name, func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ft := newFleetTest(t)
+			endFleetQueue(t, ft.s)
+			fastDone(ft)
+			fn(t, ft)
+		})
 	})
 }
 

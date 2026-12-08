@@ -39,9 +39,7 @@ func TestFeishuAgentDoneCard(t *testing.T) {
 		{"failed", "改了一半", "exit status 1", "red", "模型服务出错，中断了"},
 		{"cut off", "API Error: 529 overloaded", "", "red", "模型服务出错，中断了"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ft := newFleetTest(t)
-			fastDone(ft)
+		runAgentDoneBubble(t, tc.name, func(t *testing.T, ft *fleetTest) {
 			answerAgentDoneBot(ft, true)
 			sess := agentSession()
 			sess.LastText = tc.lastText
@@ -127,9 +125,7 @@ func TestFeishuAgentDoneGated(t *testing.T) {
 			ft.s.fleetTakeSnapshot(Snapshot{Channels: &ChannelsReport{Turns: []ChannelTurn{{MachineID: "mac", SessionID: "s1"}}}})
 		}, agentSession, 0},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ft := newFleetTest(t)
-			fastDone(ft)
+		runAgentDoneBubble(t, tc.name, func(t *testing.T, ft *fleetTest) {
 			answerAgentDoneBot(ft, tc.pushes)
 			tc.setup(ft)
 			driveAgentDone(ft, tc.sess())
@@ -147,6 +143,7 @@ func TestFeishuAgentDoneGated(t *testing.T) {
 // A finished agent's result goes out as one card: a long one shows its beginning with the rest folded and the one
 // button, primary, opening its conversation; one longer than the card's budget is marked as cut short.
 func TestFeishuAgentDoneLooks(t *testing.T) {
+	needsLarkLayer(t) // the chat is the lark module's
 	for _, tc := range []struct {
 		name, text string
 		looks      func(card string) bool
@@ -157,10 +154,7 @@ func TestFeishuAgentDoneLooks(t *testing.T) {
 		}},
 		{"over the budget", strings.Repeat("很长的结果。", 500), func(card string) bool { return strings.Contains(card, "只发了开头") }},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			needsLarkLayer(t) // the chat is the lark module's
-			ft := newFleetTest(t)
-			fastDone(ft)
+		runAgentDoneBubble(t, tc.name, func(t *testing.T, ft *fleetTest) {
 			answerAgentDoneBot(ft, true)
 			sess := agentSession()
 			sess.LastText = tc.text
@@ -209,8 +203,7 @@ func TestFeishuAgentDoneHalvedCardMarksClipped(t *testing.T) {
 // turns still deliver.
 func TestFeishuAgentDoneLayeringDefaultOff(t *testing.T) {
 	needsLarkLayer(t)
-	t.Run("ordinary completion stays off Feishu DM by default", func(t *testing.T) {
-		ft := newFleetTest(t)
+	runAgentDoneBubble(t, "ordinary completion stays off Feishu DM by default", func(t *testing.T, ft *fleetTest) {
 		answerAgentDoneBotFeatures(ft, FeishuFeatures{Main: true, Cards: true, Sync: true, Pushes: true})
 		sess := agentSession()
 		sess.Agent = "agy"
@@ -224,8 +217,7 @@ func TestFeishuAgentDoneLayeringDefaultOff(t *testing.T) {
 		}
 	})
 
-	t.Run("normal completion titled with alert emoji stays green and suppressed by default", func(t *testing.T) {
-		ft := newFleetTest(t)
+	runAgentDoneBubble(t, "normal completion titled with alert emoji stays green and suppressed by default", func(t *testing.T, ft *fleetTest) {
 		answerAgentDoneBotFeatures(ft, FeishuFeatures{Main: true, Cards: true, Sync: true, Pushes: true})
 		sess := agentSession()
 		sess.Title = "⚠️ Fix flaky test"
@@ -268,9 +260,7 @@ func TestFeishuAgentDoneLayeringDefaultOff(t *testing.T) {
 		}, "orange", "需要确认发布窗口"},
 		{"awaits reply", func(s *proto.Session) { s.Agent, s.AwaitsReply, s.LastText = "agy", true, "继续合入吗？" }, "orange", "继续合入吗？"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ft := newFleetTest(t)
-			fastDone(ft)
+		runAgentDoneBubble(t, tc.name, func(t *testing.T, ft *fleetTest) {
 			answerAgentDoneBotFeatures(ft, FeishuFeatures{Main: true, Cards: true, Sync: true, Pushes: true})
 			sess := agentSession()
 			tc.edit(&sess)

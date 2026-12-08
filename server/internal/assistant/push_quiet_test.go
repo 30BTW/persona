@@ -56,9 +56,7 @@ func (e *routeEnv) announced(id string) bool {
 // so a failure names the step.
 func TestQuietPermissionCardStaysWithItsSupervisor(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	oldHold := askHoldFor
-	askHoldFor = 2 * time.Minute
-	t.Cleanup(func() { askHoldFor = oldHold })
+	shorten(t, &askHoldFor, 2*time.Minute)
 	pushQuietFor(t, e.s, true)
 	step := func(name string, f func(t *testing.T)) bool {
 		return t.Run(name, func(st *testing.T) {
@@ -151,9 +149,7 @@ func TestQuietPermissionCardStaysWithItsSupervisor(t *testing.T) {
 // and long after, even with its supervisor busy, without an owner notification.
 func TestQuietOwnerOnlyCardHasNoDeadline(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	oldHold := askHoldFor
-	askHoldFor = 2 * time.Minute
-	t.Cleanup(func() { askHoldFor = oldHold })
+	shorten(t, &askHoldFor, 2*time.Minute)
 	pushQuietFor(t, e.s, true)
 	e.raise(askPermission("ix1", "worker-1"))
 	e.noticeWith("lead1", "interaction_id=ix1")
@@ -187,9 +183,7 @@ func TestQuietOwnerOnlyCardHasNoDeadline(t *testing.T) {
 // elapsed time, with internal reminders and no owner push.
 func TestQuietQuestionHasNoAbsoluteDeadline(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	oldHold := askHoldFor
-	askHoldFor = 2 * time.Minute
-	t.Cleanup(func() { askHoldFor = oldHold })
+	shorten(t, &askHoldFor, 2*time.Minute)
 	pushQuietFor(t, e.s, true)
 	e.raise(askQuestion("ix1", "worker-1"))
 	e.noticeWith("lead1", "interaction_id=ix1")
@@ -246,9 +240,7 @@ func TestQuietOwnerOnlyNeedsYouReleaseStopsAtTheLastRung(t *testing.T) {
 // A parked card stays with its supervisor when the switch goes off: no timeout hands it to the owner either way.
 func TestParkedCardStaysWhenTheSwitchIsOff(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	oldHold := askHoldFor
-	askHoldFor = time.Minute
-	t.Cleanup(func() { askHoldFor = oldHold })
+	shorten(t, &askHoldFor, time.Minute)
 	on := true
 	e.s.setQuietForTest(&on)
 	t.Cleanup(func() { e.s.setQuietForTest(nil) })
@@ -278,9 +270,7 @@ func TestParkedCardStaysWhenTheSwitchIsOff(t *testing.T) {
 // leader, not to the owner; and nothing goes to the owner's held list either (a P1 would push with the switch off).
 func TestQuietOffPermissionCardGoesBackToItsSupervisor(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	oldHold := askHoldFor
-	askHoldFor = 2 * time.Minute
-	t.Cleanup(func() { askHoldFor = oldHold })
+	shorten(t, &askHoldFor, 2*time.Minute)
 	pushQuietFor(t, e.s, false)
 	e.raise(askPermission("ix1", "worker-1"))
 	e.noticeWith("lead1", "interaction_id=ix1")

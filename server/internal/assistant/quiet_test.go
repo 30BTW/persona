@@ -193,7 +193,9 @@ func TestQuietNoticeWaitsForTheTurn(t *testing.T) {
 	waitFor(t, "the notice to queue", func() bool { return s.queuedFor("conv1") == 1 })
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "第二次做完", 0)
-	time.Sleep(4 * shortSuperviseTimings.every) // the next message is due: it takes the queued one's place
+	waitFor(t, "the next message, due, to take the queued one's place", func() bool {
+		return slices.ContainsFunc(queuedRelays(s, "conv1"), func(m relayMsg) bool { return strings.Contains(m.Text, "第二次做完") })
+	}) // the checks below, one queued and nothing sent, are taken at the replacement
 	if n := s.queuedFor("conv1"); n != 1 {
 		t.Fatalf("%d queued", n)
 	}

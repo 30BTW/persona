@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -145,7 +146,7 @@ func TestModelRetryProcessHelper(t *testing.T) {
 	e := entryOf(t, s, "s1")
 	if phase == "stop" {
 		// A new failure schedules another retry; Stop must persist its retirement.
-		e.WakeAt = ptrRetryTime(time.Now())
+		e.WakeAt = new(time.Now())
 		e.Work.WakeAt = *e.WakeAt
 		s.putWork(ctx, e)
 		s.UserStopped(ctx, SessionRef{MachineID: "box", SessionID: "s1"})
@@ -164,13 +165,7 @@ func TestModelRetryProcessHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := 0
-	for _, ch := range b {
-		if ch == '\n' {
-			n++
-		}
-	}
-	if n != 1 {
+	if n := bytes.Count(b, []byte("\n")); n != 1 {
 		t.Fatalf("side effects=%d: %s", n, b)
 	}
 	got := entryOf(t, s, "s1")
@@ -188,5 +183,3 @@ func TestModelRetryProcessHelper(t *testing.T) {
 		t.Fatal("Stop lost on restart")
 	}
 }
-
-func ptrRetryTime(at time.Time) *time.Time { return &at }
