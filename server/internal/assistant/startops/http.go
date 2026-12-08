@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -165,6 +166,27 @@ func ReconcileNodeStart(
 		finalize(ctx, sess)
 	}
 	return EncodeResult(lang, buildResponse(sess), 0, nil, false), true
+}
+
+// hubReconnectWait bounds how long a reconcile waits for the manager's own connection to the hub: a reconnecting
+// manager is handed requests on its new connection a moment before its own calls can use it (#26662).
+const hubReconnectWait = 5 * time.Second
+
+// UntilConnected calls call, and calls it again while it fails only because this manager is not connected to the
+// hub yet (bus.ErrOffline), for at most hubReconnectWait or until ctx ends; any other result is returned at once.
+func UntilConnected(ctx context.Context, call func() error) error {
+	deadline := time.Now().Add(hubReconnectWait)
+	for {
+		err := call()
+		if !errors.Is(err, bus.ErrOffline) || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(DefaultPollInterval / 2):
+		}
+	}
 }
 
 // ReconciledSession builds the proto.Session returned when start.status(op_id) confirms a session already started on

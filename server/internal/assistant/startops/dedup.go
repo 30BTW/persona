@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -202,6 +203,8 @@ type flight struct {
 	done      chan struct{}
 	outcome   Outcome
 	hasResult bool
+	// waiters are the requests waiting on this attempt besides its own (tests watch it).
+	waiters atomic.Int32
 }
 
 func (d *Deduper) now() time.Time {
@@ -403,6 +406,23 @@ func (d *Deduper) Do(
 	run func(execCtx context.Context) Outcome,
 	reconcile ...func(context.Context) (Outcome, bool),
 ) (Outcome, error) {
+	return d.do(ctx, st, lang, opID, caller, digest, execLimit, run, true, reconcile...)
+}
+
+// do is Do. settleJoined: a request that joined another's attempt which then ended in doubt settles it once more
+// itself (Do's own call), as a later retry would; the second time round it hands on what it gets.
+func (d *Deduper) do(
+	ctx context.Context,
+	st Store,
+	lang i18n.Lang,
+	opID proto.StartOpID,
+	caller string,
+	digest string,
+	execLimit time.Duration,
+	run func(execCtx context.Context) Outcome,
+	settleJoined bool,
+	reconcile ...func(context.Context) (Outcome, bool),
+) (Outcome, error) {
 	if execLimit <= 0 {
 		execLimit = DefaultExecTimeout
 	}
@@ -418,8 +438,16 @@ func (d *Deduper) Do(
 			d.mu.Unlock()
 			return conflictOutcome(lang), nil
 		}
+		existing.waiters.Add(1)
 		d.mu.Unlock()
-		return waitFlight(ctx, lang, existing)
+		out, err := waitFlight(ctx, lang, existing)
+		if err != nil || !settleJoined || (existing.hasResult && existing.outcome.disposition != dispositionUnknown) {
+			return out, err
+		}
+		// The attempt this request joined ended in doubt (cut off mid-start, #26662): its receipt is recorded unknown by
+		// now, so going round again reconciles through it (start.status) and never runs the start a second time. A
+		// definite outcome (done, failed, retryable) is handed on as it is.
+		return d.do(ctx, st, lang, opID, caller, digest, execLimit, run, false, reconcile...)
 	}
 	f := &flight{
 		caller: caller,
