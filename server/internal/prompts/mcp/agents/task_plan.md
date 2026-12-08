@@ -86,9 +86,9 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
               { "type": "object", "required": ["new"], "additionalProperties": false, "properties": { "new": { "type": "object", "additionalProperties": false, "properties": { "branch": { "type": "string" } } } } }
             ]
           },
-          "runtime": {"type": "string", "description": "runtime"},
-          "channel": {"type": "string", "description": "channel"},
-          "capability": {"type": "string", "enum": ["readonly", "plan", "workspace", "full"], "description": "capability"},
+          "runtime": {"type": "string"},
+          "channel": {"type": "string"},
+          "capability": {"type": "string", "enum": ["readonly", "plan", "workspace", "full"]},
           "launcher": {
             "type": "string",
             "description": "legacy alias"
@@ -235,8 +235,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "description": "to-do audience"
           },
           "direction_id": {
-            "type": "string",
-            "description": "direction id"
+            "type": "string"
           },
           "part_of": {
             "type": "string",

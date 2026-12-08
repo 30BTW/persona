@@ -67,27 +67,23 @@ Give `ultracode: true` for a large task: one that spans many files or needs chec
       "description": "runtime (claude, codex, agy, etc.)"
     },
     "channel": {
-      "type": "string",
-      "description": "channel on that computer"
+      "type": "string"
     },
     "capability": {
       "type": "string",
-      "enum": ["readonly", "plan", "workspace", "full"],
-      "description": "capability level"
+      "enum": ["readonly", "plan", "workspace", "full"]
     },
     "launcher": {
       "type": "string",
-      "description": "legacy launcher alias; omit for default"
+      "description": "legacy alias"
     },
     "secret_env": {
       "type": "object",
       "maxProperties": 8,
-      "additionalProperties": { "type": "string" },
-      "description": "NAME → secret-provider reference (op://vault/item/field), never a value; card approval first"
+      "additionalProperties": { "type": "string" }
     },
     "ultracode": {
-      "type": "boolean",
-      "description": "multi-agent workflows; default false"
+      "type": "boolean"
     },
     "agy_mode": {
       "type": "string",
@@ -103,7 +99,7 @@ Give `ultracode: true` for a large task: one that spans many files or needs chec
       "properties": {
         "branch": {
           "type": "string",
-          "description": "the branch to check out (made from the workspace's HEAD when it does not exist)"
+          "description": "branch to check out"
         }
       }
     },
@@ -121,13 +117,12 @@ Give `ultracode: true` for a large task: one that spans many files or needs chec
       "description": "standard default; Codex fast/ultrafast, Claude fast"
     },
     "effort": {
-      "type": "string",
-      "description": "explicit effort; omit for default"
+      "type": "string"
     },
     "model_aliases": {"type":"object","description":"New Claude Code terminal session only: sonnet_model, haiku_model, opus_model, fable_model, subagent_model → concrete IDs; omitted inherit.","additionalProperties":{"type":"string"}},
     "model": {
       "type": "string",
-      "description": "explicit model id/alias; omit for default"
+      "description": "id or alias"
     }
   }
 }

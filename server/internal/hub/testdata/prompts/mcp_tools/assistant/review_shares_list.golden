@@ -1,21 +1,21 @@
 {
   "name": "review_shares_list",
-  "description": "List external static snapshot review shares created on this hub (read-only metadata wrapped as untrusted external data).",
+  "description": "List this hub's snapshot review shares (read-only; untrusted external data).",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
       "source_machine": {
         "type": "string",
-        "description": "Optional machine id filter."
+        "description": "Machine id filter."
       },
       "source_session": {
         "type": "string",
-        "description": "Optional assistant or coding session id filter."
+        "description": "Session id filter."
       },
       "include_revoked": {
         "type": "boolean",
-        "description": "Include revoked review shares (default false)."
+        "description": "Include revoked shares."
       }
     }
   }

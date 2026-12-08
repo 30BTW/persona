@@ -53,8 +53,7 @@ Record agreed work/reminders; run via task_plan. Open title/due duplicates reuse
       "description": "human/autonomous."
     },
     "direction_id": {
-      "type": "string",
-      "description": "Direction ID."
+      "type": "string"
     },
     "conversation_id": {
       "type": "string",
@@ -66,8 +65,7 @@ Record agreed work/reminders; run via task_plan. Open title/due duplicates reuse
         "owner_decision",
         "owner_action",
         "external"
-      ],
-      "description": "Wait kind."
+      ]
     },
     "waiting_on": {
       "type": "string",

@@ -215,12 +215,10 @@
               ]
             },
             "runtime": {
-              "type": "string",
-              "description": "runtime"
+              "type": "string"
             },
             "channel": {
-              "type": "string",
-              "description": "channel"
+              "type": "string"
             },
             "capability": {
               "type": "string",
@@ -229,8 +227,7 @@
                 "plan",
                 "workspace",
                 "full"
-              ],
-              "description": "capability"
+              ]
             },
             "launcher": {
               "type": "string",
@@ -415,8 +412,7 @@
               "description": "to-do audience"
             },
             "direction_id": {
-              "type": "string",
-              "description": "direction id"
+              "type": "string"
             },
             "part_of": {
               "type": "string",

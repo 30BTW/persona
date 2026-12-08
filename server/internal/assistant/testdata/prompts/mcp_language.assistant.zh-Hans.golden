@@ -1131,8 +1131,7 @@
           "description": "runtime (claude, codex, agy, etc.)"
         },
         "channel": {
-          "type": "string",
-          "description": "channel on that computer"
+          "type": "string"
         },
         "capability": {
           "type": "string",
@@ -1141,24 +1140,21 @@
             "plan",
             "workspace",
             "full"
-          ],
-          "description": "capability level"
+          ]
         },
         "launcher": {
           "type": "string",
-          "description": "legacy launcher alias; omit for default"
+          "description": "legacy alias"
         },
         "secret_env": {
           "type": "object",
           "maxProperties": 8,
           "additionalProperties": {
             "type": "string"
-          },
-          "description": "NAME → secret-provider reference (op://vault/item/field), never a value; card approval first"
+          }
         },
         "ultracode": {
-          "type": "boolean",
-          "description": "multi-agent workflows; default false"
+          "type": "boolean"
         },
         "agy_mode": {
           "type": "string",
@@ -1178,7 +1174,7 @@
           "properties": {
             "branch": {
               "type": "string",
-              "description": "the branch to check out (made from the workspace's HEAD when it does not exist)"
+              "description": "branch to check out"
             }
           }
         },
@@ -1200,8 +1196,7 @@
           "description": "standard default; Codex fast/ultrafast, Claude fast"
         },
         "effort": {
-          "type": "string",
-          "description": "explicit effort; omit for default"
+          "type": "string"
         },
         "model_aliases": {
           "type": "object",
@@ -1212,7 +1207,7 @@
         },
         "model": {
           "type": "string",
-          "description": "explicit model id/alias; omit for default"
+          "description": "id or alias"
         }
       }
     },
@@ -2377,8 +2372,7 @@
           "enum": [
             "stdin",
             "env"
-          ],
-          "description": "stdin (default): sudo -S only; env: PERSONA_SECRET for one-off non-sudo commands"
+          ]
         },
         "timeout_seconds": {
           "type": "integer",
@@ -3358,12 +3352,10 @@
                 ]
               },
               "runtime": {
-                "type": "string",
-                "description": "runtime"
+                "type": "string"
               },
               "channel": {
-                "type": "string",
-                "description": "channel"
+                "type": "string"
               },
               "capability": {
                 "type": "string",
@@ -3372,8 +3364,7 @@
                   "plan",
                   "workspace",
                   "full"
-                ],
-                "description": "capability"
+                ]
               },
               "launcher": {
                 "type": "string",
@@ -3558,8 +3549,7 @@
                 "description": "to-do audience"
               },
               "direction_id": {
-                "type": "string",
-                "description": "direction id"
+                "type": "string"
               },
               "part_of": {
                 "type": "string",
@@ -4869,8 +4859,7 @@
           "description": "human/autonomous."
         },
         "direction_id": {
-          "type": "string",
-          "description": "Direction ID."
+          "type": "string"
         },
         "conversation_id": {
           "type": "string",
@@ -4882,8 +4871,7 @@
             "owner_decision",
             "owner_action",
             "external"
-          ],
-          "description": "Wait kind."
+          ]
         },
         "waiting_on": {
           "type": "string",
@@ -5121,7 +5109,7 @@
   },
   {
     "name": "todo_reopen",
-    "description": "Open a done Persona to-do again, when the user says it is not done after all. The user's own to-do is reopened at once; a task's, or one agents worked on, is confirmed on the phone first. With resume true and text, also resumes its latest stopped Agent in the same session after one confirmation (or starts a successor via task_plan with continues instead).",
+    "description": "Open a done Persona to-do again, when the user says it is not done after all. The user's own to-do is reopened at once; a task's, or one agents worked on, is confirmed on the phone first. `resume` with `text` also resumes its latest stopped Agent in its session under that one confirmation (or use task_plan `continues` for a successor).",
     "input_schema": {
       "type": "object",
       "required": [
@@ -5134,19 +5122,19 @@
         },
         "resume": {
           "type": "boolean",
-          "description": "reopen and resume this to-do's latest stopped Agent in the same session (requires text)"
+          "description": "also resume its latest stopped Agent (needs text)"
         },
         "resume_why": {
           "type": "string",
-          "description": "with resume: why this Agent's own context is needed (shown on the confirmation card)"
+          "description": "why its own context is needed (on the card)"
         },
         "resume_session": {
           "type": "string",
-          "description": "with resume: optional session_id guard; must match the to-do's latest stopped Agent"
+          "description": "optional guard: that Agent's session_id"
         },
         "text": {
           "type": "string",
-          "description": "with resume: first message sent when the stopped Agent resumes"
+          "description": "first message to the resumed Agent"
         }
       }
     },
@@ -5741,7 +5729,7 @@
   },
   {
     "name": "task_reopen",
-    "description": "按用户要求重新打开任务。已有执行记录时可能需要确认。传入 resume 为 true 和 text 时，会在确认后用同一会话恢复该任务最近停止的 Agent。",
+    "description": "按用户要求重新打开任务。已有执行记录时可能需要确认。传 resume 和 text 时，确认后在原会话恢复最近停止的 Agent。",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -6005,22 +5993,22 @@
   },
   {
     "name": "review_shares_list",
-    "description": "List external static snapshot review shares created on this hub (read-only metadata wrapped as untrusted external data).",
+    "description": "List this hub's snapshot review shares (read-only; untrusted external data).",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "source_machine": {
           "type": "string",
-          "description": "Optional machine id filter."
+          "description": "Machine id filter."
         },
         "source_session": {
           "type": "string",
-          "description": "Optional assistant or coding session id filter."
+          "description": "Session id filter."
         },
         "include_revoked": {
           "type": "boolean",
-          "description": "Include revoked review shares (default false)."
+          "description": "Include revoked shares."
         }
       }
     },
@@ -6028,7 +6016,7 @@
   },
   {
     "name": "review_comments_get",
-    "description": "Read external reviewer comments, quote anchors, and activity events for a snapshot review share by id (read-only, wrapped as untrusted external data).",
+    "description": "Read a review share's reviewer comments, quote anchors and activity (read-only; untrusted external data).",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
@@ -6039,15 +6027,15 @@
         "id": {
           "type": "string",
           "minLength": 1,
-          "description": "Review snapshot share id."
+          "description": "Share id."
         },
         "section_key": {
           "type": "string",
-          "description": "Optional heading section_key filter."
+          "description": "Heading section_key filter."
         },
         "include_comments": {
           "type": "boolean",
-          "description": "Include comment bodies and quotes (default true)."
+          "description": "Include bodies and quotes (default true)."
         }
       }
     },

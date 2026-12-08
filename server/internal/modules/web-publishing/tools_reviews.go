@@ -20,7 +20,7 @@ type mcpReviewCommentsGetArgs struct {
 	IncludeComments *bool                       `json:"include_comments,omitempty"`
 }
 
-const reviewSharesListDesc = "List external static snapshot review shares created on this hub (read-only metadata wrapped as untrusted external data)."
+const reviewSharesListDesc = "List this hub's snapshot review shares (read-only; untrusted external data)."
 
 var reviewSharesListSchema = modapi.ToolSchema(`{
   "type": "object",
@@ -28,20 +28,20 @@ var reviewSharesListSchema = modapi.ToolSchema(`{
   "properties": {
     "source_machine": {
       "type": "string",
-      "description": "Optional machine id filter."
+      "description": "Machine id filter."
     },
     "source_session": {
       "type": "string",
-      "description": "Optional assistant or coding session id filter."
+      "description": "Session id filter."
     },
     "include_revoked": {
       "type": "boolean",
-      "description": "Include revoked review shares (default false)."
+      "description": "Include revoked shares."
     }
   }
 }`)
 
-const reviewCommentsGetDesc = "Read external reviewer comments, quote anchors, and activity events for a snapshot review share by id (read-only, wrapped as untrusted external data)."
+const reviewCommentsGetDesc = "Read a review share's reviewer comments, quote anchors and activity (read-only; untrusted external data)."
 
 var reviewCommentsGetSchema = modapi.ToolSchema(`{
   "type": "object",
@@ -51,15 +51,15 @@ var reviewCommentsGetSchema = modapi.ToolSchema(`{
     "id": {
       "type": "string",
       "minLength": 1,
-      "description": "Review snapshot share id."
+      "description": "Share id."
     },
     "section_key": {
       "type": "string",
-      "description": "Optional heading section_key filter."
+      "description": "Heading section_key filter."
     },
     "include_comments": {
       "type": "boolean",
-      "description": "Include comment bodies and quotes (default true)."
+      "description": "Include bodies and quotes (default true)."
     }
   }
 }`)

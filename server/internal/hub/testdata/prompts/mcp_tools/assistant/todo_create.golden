@@ -53,8 +53,7 @@
         "description": "human/autonomous."
       },
       "direction_id": {
-        "type": "string",
-        "description": "Direction ID."
+        "type": "string"
       },
       "conversation_id": {
         "type": "string",
@@ -66,8 +65,7 @@
           "owner_decision",
           "owner_action",
           "external"
-        ],
-        "description": "Wait kind."
+        ]
       },
       "waiting_on": {
         "type": "string",
