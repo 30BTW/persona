@@ -23,16 +23,16 @@ import (
 //
 // Waits that give a real agent, node or transcript time to show something are shorter here too: a screen card's head
 // start for the card its agent asks for itself, a missing launcher's rediscovery (its budget and polls), and the
-// re-reads of a supervision message's transcript. A fake shows at once what it will ever show, so the forty tests that
-// only pass through one of these waited out about seventy seconds for nothing. A test about one of them gives itself
-// the product's value (productionWait) or sets its own.
+// re-reads of a supervision message's transcript (all three, a microsecond apart). A fake shows at once what it will
+// ever show, so the forty tests that only pass through one of these waited out about seventy seconds for nothing. A
+// test about one of them gives itself the product's value (productionWait) or sets its own.
 func TestMain(m *testing.M) {
 	testkit.LimitEachTest(5 * time.Minute) // a hung test fails by name, not the run at -timeout (#24464)
 	inboxMemoVerify = true
 	taskDoneRetryAfter, phoneToolRetry = time.Millisecond, time.Millisecond
 	screenCardCodexWait, screenCardHookWait = 100*time.Millisecond, 100*time.Millisecond
 	*launcherRecoverySecond, *launcherRecoveryPoll = 250*time.Millisecond, 250*time.Millisecond
-	supervisionConfirmDelays = []time.Duration{15 * time.Millisecond, 35 * time.Millisecond, 50 * time.Millisecond}
+	supervisionConfirmDelays = []time.Duration{time.Microsecond, time.Microsecond, time.Microsecond}
 	os.Exit(testhome.Main(func() int { return staleListedCheck(dbtest.Main(m)) }))
 }
 
