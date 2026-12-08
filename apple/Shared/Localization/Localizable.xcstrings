@@ -9404,6 +9404,29 @@
       },
       "extractionState": "manual"
     },
+    "%lld covered [Plan Card]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld covered"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対応済み%lld件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个已覆盖"
+          }
+        }
+      }
+    },
     "%lld criteria": {
       "extractionState": "manual",
       "localizations": {
@@ -72747,6 +72770,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "倒计时中"
+          }
+        }
+      }
+    },
+    "Covered by another task [To-dos Line]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Covered by another task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のタスクで対応済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由其他任务覆盖"
+          }
+        }
+      }
+    },
+    "Covered by “%@” [To-dos Line]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Covered by “%@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」で対応済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由「%@」覆盖"
           }
         }
       }
@@ -267195,6 +267264,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "View Task [To-dos Superseded]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看任务"
+          }
+        }
+      }
     },
     "View Terminal": {
       "localizations": {

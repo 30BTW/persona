@@ -123,7 +123,8 @@ nonisolated enum AssistantEntries {
     static func status(_ todo: TodoItem, lookup: TodosLogic.SessionLookup?, plans: [String: TaskPlan], view: TodoSummary? = nil) -> Status {
         let st = todoStatus(todo, lookup: lookup, view: view)
         guard st == .notStarted, todo.agents.isEmpty, let plan = todo.planID.flatMap({ plans[$0] }),
-              let error = plan.tasks.first(where: { $0.todoID == todo.id })?.error, !error.isEmpty else { return st }
+              let task = plan.tasks.first(where: { $0.todoID == todo.id }), !task.isCoveredOrSkipped,
+              let error = task.error, !error.isEmpty else { return st }
         return .failed
     }
 
@@ -131,10 +132,11 @@ nonisolated enum AssistantEntries {
     static func startInFlight(_ todo: TodoItem, plans: [String: TaskPlan]) -> Bool {
         if todo.doneAt != nil || todo.failedToStart { return false }
         if todo.agents.isEmpty, let plan = todo.planID.flatMap({ plans[$0] }),
-           let error = plan.tasks.first(where: { $0.todoID == todo.id })?.error, !error.isEmpty { return false }
+           let task = plan.tasks.first(where: { $0.todoID == todo.id }),
+           task.isCoveredOrSkipped || !(task.error ?? "").isEmpty { return false }
         if todo.planID != nil { return true }
         return plans.values.contains { plan in
-            plan.state != .dismissed && plan.tasks.contains { $0.todoID == todo.id && ($0.error ?? "").isEmpty }
+            plan.state != .dismissed && plan.tasks.contains { $0.todoID == todo.id && ($0.error ?? "").isEmpty && !$0.isCoveredOrSkipped }
         }
     }
 
@@ -353,23 +355,24 @@ nonisolated enum AssistantEntries {
         var asking: [(row: Row, first: Date?)] = []
         var deciding: [Ranked] = [], verifying: [Ranked] = [], open: [Ranked] = [], shelved: [Ranked] = [], finished: [Finished] = []
         var starting: Set<String> = []
-        // failed starts whose work finished in a related to-do: closed, as the To-dos page has them (#3713)
-        let superseded = TodoTriageLogic.supersededFailedStarts(todos)
+        // failed starts whose work is covered by a related active or finished to-do: closed, as the To-dos page has them (#3713, #21809)
+        let superseded = TodoTriageLogic.supersededFailedStarts(todos, now: now, views: views)
         let activeSubtasks = TodosLogic.activeSubtaskStatuses(in: todos, lookup: lookup, views: views)
         for todo in todos {
             guard let when = at[todo.id] else { continue }
-            let active = todo.doneAt != nil ? [] : todo.activeAgents
+            let isSuperseded = superseded.contains(todo.id) || views[todo.id]?.isSuperseded == true
+            let active = (todo.doneAt != nil || isSuperseded) ? [] : todo.activeAgents
             let own = active.filter { home[pair($0.machineID, $0.sessionID)] == todo.id }
-            let all = Self.status(todo, lookup: lookup, plans: plans, view: views[todo.id])
+            let all = isSuperseded ? .done : Self.status(todo, lookup: lookup, plans: plans, view: views[todo.id])
             // what the task waits on the user for is its own Agents' (an Agent another task holds asks there)
             var mine = todo
             mine.agents = own
-            let liveStatus = own.count < active.count ? withNeeds(all, own: todoStatus(mine, lookup: lookup, view: views[todo.id])) : all
+            let liveStatus = isSuperseded ? .done : (own.count < active.count ? withNeeds(all, own: todoStatus(mine, lookup: lookup, view: views[todo.id])) : all)
             var status: Status = liveStatus == .notStarted && placementWaits[todo.id] != nil ? .waiting : liveStatus
-            if status == .notStarted, !todo.isDone, !todo.isCancelled, let rolled = activeSubtasks[todo.id] {
+            if status == .notStarted, !todo.isDone, !todo.isCancelled, !isSuperseded, let rolled = activeSubtasks[todo.id] {
                 status = rolled == .working ? .working : .waiting
             }
-            if status == .notStarted && Self.startInFlight(todo, plans: plans) { starting.insert(todo.id) }
+            if !isSuperseded, status == .notStarted && Self.startInFlight(todo, plans: plans) { starting.insert(todo.id) }
             // a card the task's supervising conversation holds (delegating) is that conversation's until it passes it up
             let routed = own.flatMap { asksOf[pair($0.machineID, $0.sessionID)] ?? [] }
             let asks = routed.filter { $0.delegating != true }
@@ -380,17 +383,17 @@ nonisolated enum AssistantEntries {
             let row = Row.task(id: todo.id, status: status, agents: active.count)
             let listed = { folded.formUnion(active.map { pair($0.machineID, $0.sessionID) }) }
             let triage = TodoTriageLogic.triage(todo, lookup: lookup, now: now, restoredAt: restored[todo.id],
-                                                superseded: superseded.contains(todo.id), view: views[todo.id])
+                                                superseded: isSuperseded, view: views[todo.id])
             let bucket = TodoTriageLogic.bucket(todo, triage)
             // First keep the legacy slot. Direct-user filtering removes rows from Needs You only; it never moves an
             // excluded permission, retry, failed start or supervisor review into In Progress.
             let legacyWaits = status == .failed ? bucket == .open && !supervised
-                : todo.doneAt == nil && (status == .needsYou || status == .interrupted) && !held
-            let legacyDecision = awaitsDecision(todo, now: now)
-            let legacyDelivery = todo.doneAt == nil && todo.delivery?.waitsForOwner == true
+                : !isSuperseded && todo.doneAt == nil && (status == .needsYou || status == .interrupted) && !held
+            let legacyDecision = !isSuperseded && awaitsDecision(todo, now: now)
+            let legacyDelivery = !isSuperseded && todo.doneAt == nil && todo.delivery?.waitsForOwner == true
             let userCheck = isCalmUserCheck(todo)
             let waits = !directAttention && legacyWaits
-            let decision = directAttention ? (status != .failed && directUserDecision(todo)) : legacyDecision
+            let decision = directAttention ? (status != .failed && !isSuperseded && directUserDecision(todo)) : legacyDecision
             let deliveryApproval = (!directAttention || status != .failed) && legacyDelivery
             if !asks.isEmpty, !directAttention || status != .failed { asking.append((row, asks.map { $0.createdAt ?? .distantPast }.min())); listed() }
             else if legacyWaits || legacyDecision || legacyDelivery {
@@ -412,11 +415,11 @@ nonisolated enum AssistantEntries {
                 listed()
             }
             // its supervisor's review is under way (not the owner's yet): in progress, whatever the To-dos page files it under
-            else if bucket == .open || supervisorReviewing(todo, now: now) || (!todo.isDone && !todo.isCancelled && activeSubtasks[todo.id] != nil) { open.append((row, rank(todo, status), when)); listed() }
-            else if bucket == .shelved { shelved.append((row, rank(todo, status), when)); listed() }
+            else if !isSuperseded, bucket == .open || supervisorReviewing(todo, now: now) || (!todo.isDone && !todo.isCancelled && activeSubtasks[todo.id] != nil) { open.append((row, rank(todo, status), when)); listed() }
+            else if !isSuperseded, bucket == .shelved { shelved.append((row, rank(todo, status), when)); listed() }
             // finished work handed out by a conversation, for a day after it finished, seen or not (#10922); a failed start
-            // that a related to-do finished is history, not news
-            else if triage.section == .justDone || triage.section == .done, status != .failed, !(todo.origin ?? "").isEmpty {
+            // that a related to-do covered is history, not news
+            else if !isSuperseded, triage.section == .justDone || triage.section == .done, triage.rule != .superseded, status != .failed, !(todo.origin ?? "").isEmpty {
                 let ended = TodoTriageLogic.finishedAt(todo, triage)
                 if ended > .distantPast, now.timeIntervalSince(ended) < TodoTriageLogic.justDone {
                     finished.append(Finished(row: row, fresh: showsJustFinished(todo, triage, now: now), at: ended))

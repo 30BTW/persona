@@ -101,7 +101,30 @@ struct TaskDetailSheet: View {
                 }
                 Divider()
                 Group {
-                    if let failure = store.startFailure(todo) ?? todo.agents.first?.startError {
+                    if let superseded = store.supersededInfo(for: todo) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                                Text(superseded.text)
+                                    .font(Theme.Font.secondary)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let targetID = superseded.todoID {
+                                    Button {
+                                        store.openCoveringTodo(id: targetID)
+                                    } label: {
+                                        Label(String(localized: "View Task [To-dos Superseded]"), systemImage: Theme.Icon.open)
+                                            .font(Theme.Font.secondaryStrong)
+                                            .foregroundStyle(Theme.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("task.superseded.open.\(targetID)")
+                                }
+                            }
+                            .padding(Theme.Space.page)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .accessibilityIdentifier("task.superseded")
+                    } else if let failure = store.startFailure(todo) ?? todo.agents.first?.startError {
                         ScrollView {
                             VStack(alignment: .leading, spacing: Theme.Space.m) {
                                 let summary = store.startFailureSummary(todo) ?? failure
@@ -317,6 +340,7 @@ struct TaskBoardSheet: View {
     }
 
     private func subtitle(_ todo: TodoItem) -> String {
+        if let superseded = store.supersededInfo(for: todo) { return superseded.text }
         let lead = store.leadSession(todo)
         let place = TaskPlace.line(todo, lead: lead)
         if let failure = store.startFailure(todo) { return place.isEmpty ? failure : place + " · " + failure }

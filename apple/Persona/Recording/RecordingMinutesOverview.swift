@@ -311,7 +311,7 @@ struct MinutesTodoCircle: View {
     static func open(_ todo: TodoItem, now: Date) -> Bool {
         TodoTriageLogic.checksAsOpen(todo, among: { TodoStore.shared.todos },
                                      lookup: { TodosLogic.makeSessionLookup(AppModel.shared.sessionsNow) },
-                                     now: now, calendar: TodoCalendar.userCalendar)
+                                     now: now, calendar: TodoCalendar.userCalendar, views: TodoStore.shared.views)
     }
 
     var body: some View {

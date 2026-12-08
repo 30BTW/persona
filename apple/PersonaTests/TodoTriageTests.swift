@@ -1059,4 +1059,156 @@ extension TodoTriageTests {
         #expect(r.groups(.shelved).map { $0.members.map(\.id) } == [["stale-task"]])
         #expect(r.open == 1 && r.shelved == 1 && r.finished == 0)
     }
+
+    // MARK: Superseded failed starts (#21809)
+
+    @Test func workIdentityKeysOmitPlanIDAndMatchPRIssueOrLongTitle() {
+        let t = todo("t1", title: "Fix #412 login timeout") {
+            $0.planID = "plan_shared"
+            $0.prURL = "https://github.com/org/repo/pull/99/?w=1#files"
+        }
+        let work = TodoTriageLogic.workIdentityKeys(t)
+        #expect(work == ["pr:https://github.com/org/repo/pull/99", "issue:412", "title:fix412logintimeout"])
+        #expect(!work.contains { $0.hasPrefix("plan:") })
+        #expect(TodoTriageLogic.relatedKeys(t) == work + ["plan:plan_shared"])
+
+        let shortTitle = todo("t2", title: "Test!")
+        #expect(TodoTriageLogic.workIdentityKeys(shortTitle).isEmpty)
+    }
+
+    @Test func activeReplacementSupersedesFailedStartImmediatelyByWorkIdentity() {
+        let failedByTitle = todo("f-title", title: "Fix login timeout!", done: 1) { $0.startError = "no launcher" }
+        let activeByTitle = todo("a-title", title: "Fix login timeout", agents: ["run"])
+        let failedByIssue = todo("f-issue", title: "Investigate #21809 dispatch") { $0.startError = "computer offline" }
+        let activeByIssue = todo("a-issue", title: "Retry #21809 on backup host", agents: ["run"])
+        let failedByPR = todo("f-pr", title: "Alpha") {
+            $0.startError = "rpc: closed"
+            $0.prURL = "https://example.com/pull/42/"
+        }
+        let activeByPR = todo("a-pr", title: "Beta", agents: ["run"]) {
+            $0.prURL = "https://example.com/pull/42#discussion"
+        }
+
+        let list = [failedByTitle, activeByTitle, failedByIssue, activeByIssue, failedByPR, activeByPR]
+        let targets = TodoTriageLogic.supersededFailedStartTargets(list, now: now)
+        #expect(targets["f-title"] == TodoSupersededTarget(id: "a-title", title: "Fix login timeout"))
+        #expect(targets["f-issue"] == TodoSupersededTarget(id: "a-issue", title: "Retry #21809 on backup host"))
+        #expect(targets["f-pr"] == TodoSupersededTarget(id: "a-pr", title: "Beta"))
+
+        let r = TodoTriageLogic.triageTodos(list, lookup: lookup, now: now)
+        #expect(r.groups(.waiting).isEmpty)
+        #expect(Set(r.groups(.done).flatMap { $0.members.map(\.id) }) == ["f-title", "f-issue", "f-pr"])
+        #expect(Set(r.groups(.working).flatMap { $0.members.map(\.id) }) == ["a-title", "a-issue", "a-pr"])
+        #expect(r.open == 3 && r.finished == 3)
+
+        // Canonical (doneAt == nil) superseded failed start checks closed and does not merge into the open row.
+        let issueTriage = r.groups(.done).first { $0.lead.id == "f-issue" }?.triage["f-issue"]
+        #expect(issueTriage?.rule == .superseded)
+        #expect(!TodoTriageLogic.checksAsOpen(failedByIssue, issueTriage))
+        #expect(!TodoTriageLogic.checksAsOpen(failedByIssue, among: { list }, lookup: { self.lookup }, now: now))
+    }
+
+    @Test func activeSiblingInSamePlanNeverMasksUnrelatedFailedSibling() {
+        let failedSibling = todo("f-sibling", title: "Migrate billing schema", done: 1) {
+            $0.planID = "plan_multi"
+            $0.startError = "no launcher"
+        }
+        let activeSibling = todo("a-sibling", title: "Update release changelog", agents: ["run"]) {
+            $0.planID = "plan_multi"
+        }
+        let list = [failedSibling, activeSibling]
+        #expect(TodoTriageLogic.supersededFailedStartTargets(list, now: now).isEmpty)
+        #expect(TodoTriageLogic.supersededFailedStarts(list, now: now).isEmpty)
+
+        let r = TodoTriageLogic.triageTodos(list, lookup: lookup, now: now)
+        #expect(r.groups(.waiting).map(\.lead.id) == ["f-sibling"])
+        #expect(r.groups(.working).map(\.lead.id) == ["a-sibling"])
+        #expect(r.open == 2 && r.finished == 0)
+    }
+
+    @Test func cancelledOpenConcernAndActiveSomedayNeverSupersede() {
+        let title = "Rebuild search index"
+        let failed = todo("f", title: title, done: 1) { $0.startError = "offline" }
+
+        let cancelledAt = todo("c1", title: title, done: 0.5) { $0.cancelledAt = now.addingTimeInterval(-1800) }
+        let cancelledBy = todo("c2", title: title, done: 0.5) { $0.doneBy = "cancelled" }
+        let cancelledView = todo("c3", title: title)
+        let viewCanceled: [String: TodoSummary] = [
+            "c3": TodoSummary(phase: .done, section: .done, reason: .canceled, rank: 0)
+        ]
+        #expect(TodoTriageLogic.supersededFailedStarts([failed, cancelledAt], now: now).isEmpty)
+        #expect(TodoTriageLogic.supersededFailedStarts([failed, cancelledBy], now: now).isEmpty)
+        #expect(TodoTriageLogic.supersededFailedStarts([failed, cancelledView], now: now, views: viewCanceled).isEmpty)
+
+        let openConcern = todo("concern", title: title) { $0.kind = "concern" }
+        #expect(TodoTriageLogic.supersededFailedStarts([failed, openConcern], now: now).isEmpty)
+
+        let activeSomeday = todo("someday-active", title: title) {
+            $0.somedayUntil = now.addingTimeInterval(3600)
+        }
+        let viewSomeday = todo("someday-view", title: title)
+        let somedayViews: [String: TodoSummary] = [
+            "someday-view": TodoSummary(phase: .someday, section: .someday, reason: .deferred, rank: 0)
+        ]
+        #expect(TodoTriageLogic.supersededFailedStarts([failed, activeSomeday], now: now).isEmpty)
+        #expect(TodoTriageLogic.supersededFailedStarts([failed, viewSomeday], now: now, views: somedayViews).isEmpty)
+
+        // Once someday expires (`now >= somedayUntil`), the active replacement supersedes the failed start.
+        let expiredSomeday = todo("someday-expired", title: title) {
+            $0.somedayUntil = now.addingTimeInterval(-60)
+        }
+        #expect(TodoTriageLogic.supersededFailedStartTargets([failed, expiredSomeday], now: now)["f"]
+                == TodoSupersededTarget(id: "someday-expired", title: title))
+    }
+
+    @Test func supersededTargetTieBreaksDeterministically() {
+        let title = "Rotate signing certs"
+        let failed = todo("f", title: title, updated: 5, done: 5) { $0.startError = "offline" }
+
+        // 1. Newer updatedAt wins regardless of finished vs open.
+        let olderDone = todo("a-done", title: title, updated: 4, done: 4)
+        let newerOpen = todo("z-open", title: title, updated: 1)
+        #expect(TodoTriageLogic.supersededFailedStartTargets([failed, olderDone, newerOpen], now: now)["f"]?.id == "z-open")
+
+        // 2. Equal updatedAt: finished beats open.
+        let sameTimeOpen = todo("a-open", title: title, updated: 2)
+        let sameTimeDone = todo("z-done", title: title, updated: 2, done: 2)
+        #expect(TodoTriageLogic.supersededFailedStartTargets([failed, sameTimeOpen, sameTimeDone], now: now)["f"]?.id == "z-done")
+
+        // 3. Equal updatedAt and finished status: lexicographically smaller ID wins.
+        let tieB = todo("b-tie", title: title, updated: 2)
+        let tieA = todo("a-tie", title: title, updated: 2)
+        #expect(TodoTriageLogic.supersededFailedStartTargets([failed, tieB, tieA], now: now)["f"]?.id == "a-tie")
+    }
+
+    @MainActor @Test func serverViewSupersededAppliesEvenWhenCoveringTodoIsOutsideWindow() {
+        let failed = todo("f-window", title: "Deploy billing worker") { $0.startError = "computer offline" }
+        let supersededView = TodoSummary(
+            phase: .done,
+            section: .done,
+            reason: .superseded,
+            line: TodoLine(key: "superseded", args: ["todo_id": "outside_cover", "todo_title": "Deploy billing worker v2"]),
+            rank: 0
+        )
+        let views = ["f-window": supersededView]
+
+        #expect(supersededView.isSuperseded)
+        #expect(TodoTriageLogic.supersededFailedStarts([failed], now: now, views: views) == ["f-window"])
+
+        let r = TodoTriageLogic.triageTodos([failed], lookup: lookup, now: now, views: views)
+        #expect(r.groups(.waiting).isEmpty)
+        #expect(r.groups(.done).map(\.lead.id) == ["f-window"])
+        #expect(r.open == 0 && r.finished == 1)
+
+        let placed = r.groups(.done)[0].triage["f-window"]
+        #expect(placed?.rule == .superseded)
+        #expect(!TodoTriageLogic.checksAsOpen(failed, placed, view: supersededView))
+        #expect(!TodoTriageLogic.checksAsOpen(failed, among: { [failed] }, lookup: { self.lookup }, now: now, views: views))
+        #expect(!TodoStore.countsForOwner(failed, view: supersededView))
+
+        let info = TodoTriageLogic.supersededSummary(view: supersededView)
+        #expect(info?.todoID == "outside_cover")
+        #expect(info?.todoTitle == "Deploy billing worker v2")
+        #expect(info?.text.contains("Deploy billing worker v2") == true)
+    }
 }

@@ -1,4 +1,5 @@
 import BeautifulUI
+import PersonaWire
 import SwiftUI
 
 struct TodoDetailView: View {
@@ -45,9 +46,10 @@ struct TodoDetailView: View {
         // no restores read (UserDefaults, P2): a restore only takes a to-do out of Shelved, never into Just finished; the
         // sessions as they are now, not watched (an action, AllSessionsReadersTests)
         let lookup = TodosLogic.makeSessionLookup(model.sessionsNow)
+        let superseded = TodoTriageLogic.supersededFailedStarts(store.todos, now: .now, views: store.views).contains(todo.id)
         let t = TodoTriageLogic.triage(todo, lookup: lookup, now: .now,
-                                       superseded: TodoTriageLogic.supersededFailedStarts(store.todos).contains(todo.id),
-                                       calendar: TodoCalendar.userCalendar)
+                                       superseded: superseded,
+                                       calendar: TodoCalendar.userCalendar, view: store.views[todo.id])
         guard t.section == .justDone else { return }
         try? await store.setSeen(id: todo.id, true, after: t.last)
     }
@@ -200,8 +202,19 @@ struct TodoDetailView: View {
             return nil
         }()
         let hasActiveSubtasks = rolledSubtaskState != nil
+        let view = store.views[todo.id]
+        let supersededTarget: TodoSupersededTarget? = (todo.failedToStart || view?.isSuperseded == true)
+            ? TodoTriageLogic.supersededFailedStartTargets(store.todos, now: .now, views: store.views)[todo.id]
+            : nil
+        let supersededInfo = TodoTriageLogic.supersededSummary(
+            view: view,
+            superseded: supersededTarget != nil,
+            target: supersededTarget,
+            titleOf: { store.byID[$0]?.title }
+        )
         let rawStatus = TodosLogic.todoStatus(todo, lookup: lookup)
-        let status: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (rolledSubtaskState ?? .working) : rawStatus
+        let computedStatus: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (rolledSubtaskState ?? .working) : rawStatus
+        let status: TaskState = supersededInfo != nil ? .done : computedStatus
         let activeAgents = todo.agents.filter { $0.releasedAt == nil }
         let releasedAgents = todo.agents.filter { $0.releasedAt != nil }
 
@@ -290,7 +303,38 @@ struct TodoDetailView: View {
 
             stageSection(todo)
 
-            if let failure = tasks.startFailure(todo) {
+            if let supersededInfo {
+                Section {
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        Text(supersededInfo.text)
+                            .font(Theme.Font.secondary)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let targetID = supersededInfo.todoID {
+                            let route = TodoDetailRoute(id: targetID)
+                            if let openDetail {
+                                Button { openDetail(route) } label: {
+                                    Label(String(localized: "View Task [To-dos Superseded]"), systemImage: Theme.Icon.open)
+                                        .font(Theme.Font.captionStrong)
+                                        .foregroundStyle(Theme.accent)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("todo.superseded.open.\(targetID)")
+                            } else {
+                                NavigationLink(value: route) {
+                                    Label(String(localized: "View Task [To-dos Superseded]"), systemImage: Theme.Icon.open)
+                                        .font(Theme.Font.captionStrong)
+                                        .foregroundStyle(Theme.accent)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("todo.superseded.open.\(targetID)")
+                            }
+                        }
+                    }
+                    .padding(.vertical, Theme.Space.xs)
+                }
+                .accessibilityIdentifier("todo.superseded")
+            } else if let failure = tasks.startFailure(todo) {
                 Section {
                     let summary = tasks.startFailureSummary(todo) ?? failure
                     ReadinessCard(title: String(localized: "The agent didn't start"), detail: summary, tone: .danger,
@@ -645,7 +689,8 @@ struct TodoDetailView: View {
     @ViewBuilder private func bottomButtons(_ todo: TodoItem, lookup: @escaping TodosLogic.SessionLookup, hasActiveSubtasks: Bool) -> some View {
         // A failed start can carry done_at while it still checks open and waits for its owner (#3713). The page's own
         // lookup (`content`), not a second read of every Agent (AllSessionsReadersTests).
-        let open = TodoTriageLogic.checksAsOpen(todo, among: { store.todos }, lookup: { lookup }, now: .now)
+        let open = TodoTriageLogic.checksAsOpen(todo, among: { store.todos }, lookup: { lookup }, now: .now,
+                                                views: store.views)
         let state = tasks.state(todo)
         let canRetry = open && state == .failed && !(todo.origin ?? "").isEmpty
         let instead = canRetry ? tasks.retryLauncher(todo, features: model.hubFeatures) : nil

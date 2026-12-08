@@ -169,6 +169,73 @@ struct DispatchedTasksTests {
         }
         #expect(DispatchedTasks.entries(for: feed(.message), plans: [:], titleOf: { _ in nil }, fallback: "Task") == nil)
     }
+
+    @Test func planTaskDecodesSkippedAndCoveredByWithoutReEncoding() throws {
+        let raw = """
+        {"title":"Fix login timeout","prompt":"Work","machine":"computer","cwd":"/example",
+         "skipped":true,"error":"ignored stale error",
+         "covered_by":{"todo_id":"todo_active","todo_title":"Fix login timeout","todo_url":"/todos/todo_active","auto":true}}
+        """
+        let decoded = try JSONDecoder().decode(PlanTask.self, from: Data(raw.utf8))
+        #expect(decoded.skipped == true)
+        #expect(decoded.isCoveredOrSkipped)
+        #expect(decoded.coveredBy?.todoId == TodoID("todo_active"))
+        #expect(decoded.coveredBy?.todoTitle == "Fix login timeout")
+        #expect(decoded.coveredBy?.todoUrl == "/todos/todo_active")
+        #expect(decoded.coveredBy?.auto == true)
+
+        let reencoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]
+        #expect(reencoded?["skipped"] == nil)
+        #expect(reencoded?["covered_by"] == nil)
+    }
+
+    @Test func coveredAndSkippedPlanTasksBuildCalmEntriesAndSuppressFailure() throws {
+        let coveredTask = PlanTask(
+            title: "Fix login",
+            prompt: "Work",
+            machine: "computer",
+            cwd: "/example",
+            error: "pre-admission overlap",
+            skipped: true,
+            coveredBy: PlanTaskCoveredBy(todoId: TodoID("todo_live"), todoTitle: "Fix login timeout", todoUrl: "/todos/todo_live", auto: true)
+        )
+        let urlOnlyCovered = PlanTask(
+            title: "Clean logs",
+            prompt: "Work",
+            machine: "computer",
+            cwd: "/example",
+            coveredBy: PlanTaskCoveredBy(todoId: TodoID(""), todoTitle: nil, todoUrl: "/todos/todo_logs", auto: false)
+        )
+        let skippedOnly = PlanTask(
+            title: "Already handled",
+            prompt: "Work",
+            machine: "computer",
+            cwd: "/example",
+            error: "stale failure",
+            skipped: true
+        )
+        let p = plan([coveredTask, urlOnlyCovered, skippedOnly])
+        let entries = try #require(DispatchedTasks.entries(for: feed(.plan), plans: [p.id: p],
+                                                          titleOf: { $0 == "todo_logs" ? "Rotate audit logs" : nil },
+                                                          fallback: "Task"))
+        #expect(entries.count == 3)
+        #expect(entries[0].covered && entries[0].skipped)
+        #expect(entries[0].detailTodoID == "todo_live")
+        #expect(entries[0].coveredTodoTitle == "Fix login timeout")
+        #expect(entries[0].error == nil)
+
+        #expect(entries[1].covered && !entries[1].skipped)
+        #expect(entries[1].detailTodoID == "todo_logs")
+        #expect(entries[1].coveredTodoTitle == "Rotate audit logs")
+
+        #expect(entries[2].covered && entries[2].skipped)
+        #expect(entries[2].detailTodoID == nil)
+        #expect(entries[2].error == nil)
+
+        // Covered entries never expand into failed/old agent cards.
+        let todo = TodoItem(id: "t", title: "Fix login", agents: [agent("s1", at: .now)])
+        #expect(DispatchedTasks.cards(of: entries[0], todo: todo) == [entries[0]])
+    }
 }
 
 @MainActor
@@ -265,5 +332,51 @@ struct DispatchHandoffFailureTests {
         #expect(DispatchHandoffCard.limited(state: .working, closed: false, lead: limited))
         #expect(!DispatchHandoffCard.limited(state: .needsYou, closed: false, lead: limited))
         #expect(!DispatchHandoffCard.limited(state: .working, closed: true, lead: limited))
+    }
+
+    @Test func handoffMetaRendersCoveredAndSupersededCalmlyWhileKeepingRealFailuresRed() {
+        let coveredWithTitle = DispatchedTasks.Entry(
+            id: "plan:p:0", todoID: nil, title: "Fix login", covered: true, skipped: true,
+            coveredTodoID: "todo_live", coveredTodoTitle: "Fix login timeout"
+        )
+        let coveredNoTitle = DispatchedTasks.Entry(
+            id: "plan:p:1", todoID: nil, title: "Fix login", covered: true, skipped: false,
+            coveredTodoID: "todo_live"
+        )
+        let skippedOnly = DispatchedTasks.Entry(
+            id: "plan:p:2", todoID: nil, title: "Already handled", covered: true, skipped: true
+        )
+        let failedEntry = DispatchedTasks.Entry(id: "todo:f1", todoID: "f1", title: "Deploy panel", error: "offline")
+        let supersededInfo = TodoSupersededInfo(todoID: "todo_new", todoTitle: "Deploy panel v2",
+                                                text: String(localized: "Covered by “\("Deploy panel v2")” [To-dos Line]"))
+
+        #expect(DispatchHandoffCard.resolveUnstartedMeta(
+            entry: coveredWithTitle, todo: nil, superseded: nil,
+            startFailureCard: "Didn't start", fallbackFailure: "offline", hasLoadedTodos: true
+        ) == .covered(String(localized: "Covered by “\("Fix login timeout")” [To-dos Line]")))
+
+        #expect(DispatchHandoffCard.resolveUnstartedMeta(
+            entry: coveredNoTitle, todo: nil, superseded: nil,
+            startFailureCard: nil, fallbackFailure: nil, hasLoadedTodos: true
+        ) == .covered(String(localized: "Covered by another task [To-dos Line]")))
+
+        #expect(DispatchHandoffCard.resolveUnstartedMeta(
+            entry: skippedOnly, todo: nil, superseded: nil,
+            startFailureCard: nil, fallbackFailure: nil, hasLoadedTodos: true
+        ) == .covered(String(localized: "Skipped")))
+
+        // Superseded failed start settles calmly instead of showing a red start failure or starting spinner.
+        #expect(DispatchHandoffCard.resolveUnstartedMeta(
+            entry: failedEntry, todo: TodoItem(id: "f1", title: "Deploy panel", startError: "offline"),
+            superseded: supersededInfo, startFailureCard: "Didn't start: offline",
+            fallbackFailure: "offline", hasLoadedTodos: true
+        ) == .covered(supersededInfo.text))
+
+        // Genuine uncovered start failure still surfaces in red.
+        #expect(DispatchHandoffCard.resolveUnstartedMeta(
+            entry: failedEntry, todo: TodoItem(id: "f1", title: "Deploy panel", startError: "offline"),
+            superseded: nil, startFailureCard: "Didn't start: offline",
+            fallbackFailure: "offline", hasLoadedTodos: true
+        ) == .failed("Didn't start: offline"))
     }
 }

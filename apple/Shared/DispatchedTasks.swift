@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 /// The dispatch's own links, not the conversation's running-task list. This uses the existing feed contract shared
 /// with web and Android (#3718): task.ref, and a started plan's tasks[].todo_id in plan order. No new wire fields.
@@ -6,7 +7,10 @@ nonisolated enum DispatchedTasks {
     struct Entry: Identifiable, Equatable, Sendable {
         var id: String
         var todoID: String?
-        var detailTodoID: String? { todoID.flatMap { $0.isEmpty ? nil : $0 } }
+        var detailTodoID: String? {
+            if let coveredTodoID, !coveredTodoID.isEmpty { return coveredTodoID }
+            return todoID.flatMap { $0.isEmpty ? nil : $0 }
+        }
         var title: String
         /// How the hand-off came about: active or resumed from a task item, continuation from a plan, or new (nil).
         var wake: String? = nil
@@ -21,6 +25,14 @@ nonisolated enum DispatchedTasks {
         var sessionID: String? = nil
         /// The Agent row's title, used until the session has one of its own.
         var agentTitle: String? = nil
+        /// Settled as already covered or skipped rather than dispatched (#21809).
+        var covered = false
+        /// Explicitly skipped without a separate covering target (#21809).
+        var skipped = false
+        /// Covering to-do target when settled via `covered_by` (#21809).
+        var coveredTodoID: String? = nil
+        var coveredTodoTitle: String? = nil
+        var coveredTodoURL: URL? = nil
     }
 
     /// Agents linked within this of the first belong to the same hand-off. A later one is its own card (the web's
@@ -40,6 +52,7 @@ nonisolated enum DispatchedTasks {
     /// One card per Agent this hand-off started (#5110). No Agent yet: the one task card, which says it is starting,
     /// why it did not, or that it closed.
     static func cards(of entry: Entry, todo: TodoItem?) -> [Entry] {
+        if entry.covered { return [entry] }
         let started = (todo?.agents ?? []).filter { ($0.startError ?? "").isEmpty && !$0.sessionID.isEmpty }
         let shown = handoffAgents(started)
         guard let todo, !shown.isEmpty else { return [entry] }
@@ -78,10 +91,25 @@ nonisolated enum DispatchedTasks {
             guard let ref = item.ref, let plan = plans[ref] ?? item.plan,
                   plan.conversation == item.conversation, plan.state == .started else { return nil }
             return plan.tasks.enumerated().map { index, task in
-                Entry(id: "plan:\(plan.id):\(index)", todoID: task.todoID,
-                      title: task.todoID.flatMap(titleOf) ?? task.title,
-                      wake: task.continues?.isEmpty == false ? "continuation" : nil,
-                      error: task.error, placementWait: task.placementWait, quotaNote: task.error == nil ? task.dispatch?.quotaNote : nil, conversation: item.conversation)
+                if task.isCoveredOrSkipped {
+                    let parsed = PlanOverlapNotice.parseTarget(todoID: task.coveredBy?.todoId.rawValue,
+                                                               rawURL: task.coveredBy?.todoUrl ?? "")
+                    let rawTitle = task.coveredBy?.todoTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lookupTitle = parsed.todoID.flatMap(titleOf)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let coveredTitle = (rawTitle?.isEmpty == false ? rawTitle : nil)
+                        ?? (lookupTitle?.isEmpty == false ? lookupTitle : nil)
+                    return Entry(id: "plan:\(plan.id):\(index)", todoID: task.todoID,
+                                 title: task.todoID.flatMap(titleOf) ?? task.title,
+                                 wake: task.continues?.isEmpty == false ? "continuation" : nil,
+                                 error: nil, placementWait: nil, quotaNote: nil, conversation: item.conversation,
+                                 covered: true, skipped: task.skipped == true,
+                                 coveredTodoID: parsed.todoID, coveredTodoTitle: coveredTitle,
+                                 coveredTodoURL: parsed.url)
+                }
+                return Entry(id: "plan:\(plan.id):\(index)", todoID: task.todoID,
+                             title: task.todoID.flatMap(titleOf) ?? task.title,
+                             wake: task.continues?.isEmpty == false ? "continuation" : nil,
+                             error: task.error, placementWait: task.placementWait, quotaNote: task.error == nil ? task.dispatch?.quotaNote : nil, conversation: item.conversation)
             }
         case .task:
             guard let id = item.ref else { return [] }

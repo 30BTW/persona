@@ -45,6 +45,10 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     var scheduleTitle: String?
     /// The Agent preset the assistant chose, resolved when this task starts.
     var tier: String?
+    /// True when this planned task was skipped because existing work already covers it (#21809). Read-only.
+    var skipped: Bool?
+    /// Attribution to the existing to-do covering this skipped or reconciled task (#21809). Read-only.
+    var coveredBy: PlanTaskCoveredBy?
 
     nonisolated struct Dispatch: Decodable, Hashable, Sendable {
         var quotaNote: String?
@@ -54,15 +58,15 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     var dispatch: Dispatch?
 
     enum CodingKeys: String, CodingKey {
-        case title, prompt, machine, cwd, launcher, model, effort, permission, ultracode, readonly, why, error, queue, brief, schedule, dispatch
-        case todoID = "todo_id", scheduleTitle = "schedule_title", tier, continues, errorCode = "error_code", errorArgs = "error_args", retryWith = "retry_with"
+        case title, prompt, machine, cwd, launcher, model, effort, permission, ultracode, readonly, why, error, queue, brief, schedule, dispatch, skipped
+        case todoID = "todo_id", scheduleTitle = "schedule_title", tier, continues, errorCode = "error_code", errorArgs = "error_args", retryWith = "retry_with", coveredBy = "covered_by"
     }
 
     init(title: String, prompt: String, machine: String, cwd: String, launcher: String? = nil, model: String? = nil,
          permission: String? = nil, ultracode: Bool? = nil, readonly: Bool? = nil, why: String? = nil, todoID: String? = nil,
          error: String? = nil, errorCode: String? = nil, errorArgs: [String: String]? = nil, retryWith: [String]? = nil,
          brief: TaskBrief? = nil, schedule: String? = nil, scheduleTitle: String? = nil, tier: String? = nil,
-         effort: String? = nil) {
+         effort: String? = nil, skipped: Bool? = nil, coveredBy: PlanTaskCoveredBy? = nil) {
         self.title = title
         self.prompt = prompt
         self.machine = machine
@@ -83,6 +87,8 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
         self.schedule = schedule
         self.scheduleTitle = scheduleTitle
         self.tier = tier
+        self.skipped = skipped
+        self.coveredBy = coveredBy
     }
 
     init(from decoder: Decoder) throws {
@@ -109,6 +115,8 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
         schedule = (try? c.decodeIfPresent(String.self, forKey: .schedule)).flatMap { $0?.isEmpty == false ? $0 : nil }
         scheduleTitle = (try? c.decodeIfPresent(String.self, forKey: .scheduleTitle)) ?? nil
         tier = try c.decodeIfPresent(String.self, forKey: .tier)
+        skipped = (try? c.decodeIfPresent(Bool.self, forKey: .skipped)) ?? nil
+        coveredBy = (try? c.decodeIfPresent(PlanTaskCoveredBy.self, forKey: .coveredBy)) ?? nil
         dispatch = try? c.decodeIfPresent(Dispatch.self, forKey: .dispatch)
     }
 
@@ -132,6 +140,8 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
 
     var placementWait: String? { queue?.key == "pending_placement" ? queue?.reason : nil }
     var isReadOnly: Bool { readonly ?? false }
+    /// Whether this planned task was settled as covered or skipped rather than dispatched (#21809).
+    var isCoveredOrSkipped: Bool { skipped == true || coveredBy != nil }
     /// The directory's last part, which is how the user names a project.
     var project: String { (cwd as NSString).lastPathComponent }
 

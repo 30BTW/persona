@@ -133,6 +133,11 @@ nonisolated extension TodoSummary {
 
     /// Whether the server's view reports active (working or waiting) child steps for this to-do.
     var hasActiveStepView: Bool { activeStepTaskState != nil }
+
+    /// Whether the hub's view marks this failed start as superseded by another to-do (#21809).
+    var isSuperseded: Bool {
+        reason == .superseded || line?.key == TodoLineKey.superseded.rawValue
+    }
 }
 
 nonisolated extension TaskState {

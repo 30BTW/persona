@@ -512,4 +512,72 @@ struct AssistantActionBarTests {
         #expect(abs(h - (line + 2 * Theme.Space.sm)) <= 1, "\(h) pt for a \(line) pt line")
         #expect(h < Theme.Size.tapTarget)
     }
+
+    /// Superseded failed starts (by active replacement or server `.superseded` view outside the window) never appear in
+    /// Needs You, In Progress, Starting, Shelved, or Finished; an unrelated failed sibling in the same plan still waits
+    /// in Needs You (#21809).
+    @Test func supersededFailedStartsLeaveNeedsYouInProgressStartingAndFinished() {
+        var failedSameWork = todo("f-same", at: 20)
+        failedSameWork.title = "Migrate auth tokens"
+        failedSameWork.planID = "plan-mix"
+        failedSameWork.startError = "computer offline"
+
+        var activeReplacement = todo("a-same", agent: "w1", at: 10)
+        activeReplacement.title = "Migrate auth tokens"
+
+        var failedSibling = todo("f-sibling", at: 20)
+        failedSibling.title = "Update billing alerts"
+        failedSibling.planID = "plan-mix"
+        failedSibling.startError = "computer offline"
+
+        var serverSuperseded = todo("f-server", at: 15)
+        serverSuperseded.title = "Rebuild search index"
+        serverSuperseded.startError = "computer offline"
+
+        let views: [String: TodoSummary] = [
+            "f-server": TodoSummary(
+                phase: .done,
+                section: .done,
+                reason: .superseded,
+                line: TodoLine(key: "superseded", args: ["todo_id": "outside_cover", "todo_title": "Rebuild search index v2"]),
+                rank: 0
+            ),
+        ]
+
+        let result = AssistantEntries.split(
+            conversation: "main",
+            main: "main",
+            todos: [failedSameWork, activeReplacement, failedSibling, serverSuperseded],
+            sessions: [session("w1", "working", todo: "a-same")],
+            interactions: [],
+            plans: [:],
+            feed: [],
+            now: now,
+            views: views
+        )
+
+        #expect(ids(result.needsYou) == ["task:f-sibling"])
+        #expect(ids(result.running) == ["task:a-same"])
+        #expect(result.shelved.isEmpty)
+        #expect(result.finished.isEmpty)
+        #expect(!result.starting.contains("f-same"))
+        #expect(!result.starting.contains("f-server"))
+
+        // Covered/skipped plan tasks are never reported as startInFlight or failed.
+        let coveredTask = PlanTask(
+            title: "Already running",
+            prompt: "Work",
+            machine: "mac",
+            cwd: "/code",
+            todoID: "t-skipped",
+            error: "pre-admission overlap",
+            skipped: true,
+            coveredBy: PlanTaskCoveredBy(todoId: TodoID("a-same"), todoTitle: "Migrate auth tokens")
+        )
+        let skippedPlan = TaskPlan(id: "plan-skip", conversation: "main", tasks: [coveredTask], state: .started)
+        var skippedTodo = todo("t-skipped", at: 5)
+        skippedTodo.planID = "plan-skip"
+        #expect(!AssistantEntries.startInFlight(skippedTodo, plans: [skippedPlan.id: skippedPlan]))
+        #expect(AssistantEntries.status(skippedTodo, lookup: nil, plans: [skippedPlan.id: skippedPlan]) == .notStarted)
+    }
 }

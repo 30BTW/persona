@@ -95,6 +95,10 @@ final class TodosListModel {
             var pending: TodoRowWrite?
             /// What this device did with its ask (`AskCardModel.mark`).
             var mark: TodoAnswerMark?
+            /// Locally matched covering target for a superseded failed start (#21809).
+            var supersededTarget: TodoSupersededTarget?
+            /// Resolved covering to-do title when `view.line` passes `todo_id` without `todo_title` (#21809).
+            var supersededTitle: String?
         }
 
         fileprivate init(id: String, inputs: Inputs, content: TodoRowContent) {
@@ -162,6 +166,18 @@ final class TodosListModel {
     /// Whether the list can draw: the views are known (kept from the last run, or the first read ended). Until then it
     /// draws nothing rather than filing its rows twice (`TodoStore.viewsRead`).
     private(set) var ready = false
+    /// A covering to-do opened from a superseded row's inline link (#21809); taken once by `TodoListView`.
+    private(set) var openCoveringTodoID: String?
+
+    func openCoveringTodo(_ id: String) {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        openCoveringTodoID = trimmed
+    }
+
+    func clearCoveringTodo() {
+        openCoveringTodoID = nil
+    }
 
     /// Scrolled or out of sight: the page says which, the hold says when a new filing lands. Made at first use: the
     /// page makes this model in a `@State` initial value, which must stay cheap (P3).
@@ -956,17 +972,28 @@ final class TodosListModel {
         let placed = searchedWords.isEmpty
         let inProject = place.project != nil && placed
         let underDay = place == .upcoming && placed
+        let allItems = Array(snapshot.items.values)
+        let supersededTargets: [String: TodoSupersededTarget] = allItems.contains(where: \.failedToStart)
+            ? TodoTriageLogic.supersededFailedStartTargets(allItems, now: now, views: snapshot.views)
+            : [:]
         for filed in snapshot.filed {
             guard let item = snapshot.items[filed.id] else { continue }
             let key = TodosListLayout.key(filed)
             // What the search found in it waits with the rest while the list is held; it is the cell's own, apart from the
             // inputs, so a key that changes only it works no words out again (P4).
             let hit = placed ? nil : hits[filed.id]
-            let inputs = Row.Inputs(item: item, view: snapshot.views[filed.id], filed: filed, grouped: grouped, inProject: inProject,
+            let view = snapshot.views[filed.id]
+            let target = supersededTargets[filed.id]
+            let lineTargetID = view?.line?.key == TodoLineKey.superseded.rawValue
+                ? view?.line?.args?["todo_id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                : nil
+            let resolvedSupersededTitle = (lineTargetID.flatMap { $0.isEmpty ? nil : snapshot.items[$0]?.title }) ?? target?.title
+            let inputs = Row.Inputs(item: item, view: view, filed: filed, grouped: grouped, inProject: inProject,
                                     underDay: underDay, projects: projects,
                                     pending: snapshot.writes[filed.id].map {
                                         TodoRowWrite(write: $0.write, waits: $0.waits && !$0.answered, unsure: $0.unsure)
-                                    }, mark: snapshot.marks[filed.id])
+                                    }, mark: snapshot.marks[filed.id],
+                                    supersededTarget: target, supersededTitle: resolvedSupersededTitle)
             if let cell = cells[key], !force, cell.inputs == inputs {
                 if !held {
                     if let waiting = cell.waiting {
@@ -980,7 +1007,9 @@ final class TodosListModel {
             let content = TodoRowContentLogic.content(filed, item: item, view: inputs.view, byProject: grouped,
                                                       inProject: inProject, underItsDay: underDay, now: now, calendar: calendar,
                                                       projectName: { TodoProjectLogic.name($0, in: projects) },
-                                                      pending: inputs.pending, answered: inputs.mark)
+                                                      pending: inputs.pending, answered: inputs.mark,
+                                                      titleOf: { self.snapshot.items[$0]?.title },
+                                                      supersededTarget: inputs.supersededTarget)
             if let cell = cells[key] {
                 cell.inputs = inputs
                 // Its ask answered or gone: the card folds with it, so a later ask does not open unasked.

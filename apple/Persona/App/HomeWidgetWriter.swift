@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import PersonaWire
 import WidgetKit
 
 /// Writes the Home Screen widgets' snapshot (docs/apple/home-widgets.md「Data: the snapshot」): what the app shows, in
@@ -351,7 +352,7 @@ extension AppModel {
         let data = HomeWidgetData.shared
         let now = Date()
         s.today = HomeToday.build(calendar: data.events, days: data.days, hub: HomeToday.hubMeetings(TasksStore.shared, now: now), now: now)
-        s.todos = HomeTodos.build(TodoStore.shared.todos, ticks: HomeWidgetActions.ticks, now: now)
+        s.todos = HomeTodos.build(TodoStore.shared.todos, ticks: HomeWidgetActions.ticks, now: now, views: TodoStore.shared.views)
         let stats = mergedFleet().stats
         s.usage = HomeUsage.build(UsageWindows.live(UsageWindowsStore.shared.accounts, now: now), tokens: stats?.tokens ?? 0,
                                   tpm: stats?.tpm ?? 0, hourly: data.hourly, spent: data.spentToday(now))
@@ -418,8 +419,15 @@ enum HomeToday {
 enum HomeTodos {
     static let shown = 8
 
-    static func build(_ todos: [TodoItem], ticks: [String: HomeSnapshot.Tick], now: Date, calendar: Calendar = .current) -> HomeSnapshot.Todos {
-        let open = todos.filter { !$0.isDone && TodoListLogic.matches($0, .today, now: now, calendar: calendar) }
+    static func build(_ todos: [TodoItem], ticks: [String: HomeSnapshot.Tick], now: Date, calendar: Calendar = .current,
+                      views: [String: TodoSummary] = [:]) -> HomeSnapshot.Todos {
+        let superseded = todos.contains(where: \.failedToStart)
+            ? TodoTriageLogic.supersededFailedStarts(todos, now: now, views: views)
+            : Set<String>()
+        let open = todos.filter {
+            !$0.isDone && !superseded.contains($0.id) && views[$0.id]?.isSuperseded != true
+                && TodoListLogic.matches($0, .today, now: now, calendar: calendar)
+        }
         func key(_ t: TodoItem) -> (Int, Date, Int) {
             (TodosLogic.isOverdue(t, now: now, calendar: calendar) ? 0 : 1,
              TodoListLogic.due(t, calendar: calendar) ?? .distantFuture, t.priority == "high" ? 0 : 1)

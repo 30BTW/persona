@@ -121,6 +121,11 @@ struct TodoListView: View {
             }
         }
         .onChange(of: model.draft) { _, draft in if let draft { creating = model.capture(draft) } }
+        .onChange(of: model.openCoveringTodoID) { _, id in
+            guard let id else { return }
+            pushedTodo = TodoDetailRoute(id: id)
+            model.clearCoveringTodo()
+        }
         // The arrangement is kept on this device, as ⋯ left it.
         .onChange(of: model.sort) { _, s in sort = s }
         .onChange(of: model.byProject) { _, on in byProject = on }

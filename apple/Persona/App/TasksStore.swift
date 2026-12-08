@@ -14,6 +14,7 @@ final class TasksStore {
     static let shared = TasksStore(viewStore: .shared)
 
     var todos: [String: TodoItem] { todoStore.byID }
+    var views: [String: TodoSummary] { todoStore.views }
     private(set) var plans: [String: TaskPlan] = [:]
     /// Conversation id → its feed, oldest first.
     private(set) var feeds: [String: [FeedItem]] = [:]
@@ -430,7 +431,23 @@ final class TasksStore {
         return todo.activeAgents.compactMap { lookup(SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID)) }
     }
 
+    /// Calm superseded info when a failed start is covered by a related active or finished to-do, or marked superseded
+    /// by the hub's view (#21809).
+    func supersededInfo(for todo: TodoItem, now: Date = .now) -> TodoSupersededInfo? {
+        let view = todoStore.views[todo.id]
+        let target: TodoSupersededTarget? = (todo.failedToStart || view?.isSuperseded == true)
+            ? TodoTriageLogic.supersededFailedStartTargets(todoStore.todos, now: now, views: todoStore.views)[todo.id]
+            : nil
+        return TodoTriageLogic.supersededSummary(
+            view: view,
+            superseded: target != nil,
+            target: target,
+            titleOf: { self.todoStore.byID[$0]?.title }
+        )
+    }
+
     func state(_ todo: TodoItem) -> TaskState {
+        if supersededInfo(for: todo) != nil { return .done }
         let state = TaskState(todo: todo, sessions: sessions(todo))
         // A hub from before #1077 leaves the todo open when the agent did not start; its plan still says why.
         if state == .notStarted, todo.agents.isEmpty, planError(todo) != nil { return .failed }
@@ -464,7 +481,8 @@ final class TasksStore {
     }
 
     private func planError(_ todo: TodoItem) -> String? {
-        guard let error = planTask(todo)?.error, !error.isEmpty else { return nil }
+        guard let task = planTask(todo), !task.isCoveredOrSkipped,
+              let error = task.error, !error.isEmpty else { return nil }
         return error
     }
 
@@ -881,6 +899,12 @@ final class TasksStore {
                 #endif
             }
         }
+    }
+
+    /// Opens the covering to-do referenced by a superseded failed start or covered plan task, reusing the same
+    /// native-first routing as `openPlanOverlap` (#21809).
+    func openCoveringTodo(id: String?, url: URL? = nil) {
+        openPlanOverlap(PlanOverlapNotice(message: "", todoID: id, todoURL: url))
     }
 
     private func openExistingTodo(_ id: String) {

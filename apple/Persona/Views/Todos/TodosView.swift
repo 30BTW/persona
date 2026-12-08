@@ -1,4 +1,5 @@
 import BeautifulUI
+import PersonaWire
 import SwiftUI
 
 public struct TodoDetailRoute: Codable, Hashable, Sendable, Identifiable {
@@ -196,18 +197,22 @@ struct TodosView: View {
                 emptySection(resetScope: scopeIsEmpty || (scope != .all && emptyDirections))
             } else {
                 if let directions {
-                    directionSections(directions, result: result, activeSubtasks: state.activeSubtasks, calendar: calendar)
+                    directionSections(directions, result: result, activeSubtasks: state.activeSubtasks,
+                                      supersededTargets: state.supersededTargets, calendar: calendar)
                 } else if shown == .project {
-                    projectSections(result, activeSubtasks: state.activeSubtasks)
+                    projectSections(result, activeSubtasks: state.activeSubtasks,
+                                    supersededTargets: state.supersededTargets)
                 } else if shown == .due, let due = store.due {
                     // By Due Date (#19376): the hub's buckets, then Done and Cancelled as by Pinned (no directions)
                     let triage = TodoDueGroups.triage(result)
                     TodoDueSections(sections: TodoDueGroups.sections(due, searched: searched, filter: listFilter,
                                                                      narrowed: searched.count != store.todos.count,
                                                                      now: clock, calendar: calendar)) { todo in
-                        todoRow(todo, triage: triage[todo.id], activeSubtaskState: state.activeSubtasks[todo.id])
+                        todoRow(todo, triage: triage[todo.id], activeSubtaskState: state.activeSubtasks[todo.id],
+                                supersededTarget: state.supersededTargets[todo.id])
                     }
-                    directionSections([], result: result, activeSubtasks: state.activeSubtasks, calendar: calendar)
+                    directionSections([], result: result, activeSubtasks: state.activeSubtasks,
+                                      supersededTargets: state.supersededTargets, calendar: calendar)
                 } else {
                     ForEach(TodoSection.allCases, id: \.self) { section in
                         let groups = TodoListLogic.sorted(result.groups(section), by: listSort, calendar: calendar)
@@ -215,7 +220,8 @@ struct TodosView: View {
                             let folded = section.startsFolded && !isUnfolded(section)
                             // The to-dos its rows list, a merged row's related ones too: the number says what is under it.
                             sectionView(section, groups: groups, count: groups.reduce(0) { $0 + $1.members.count },
-                                        folded: folded, activeSubtasks: state.activeSubtasks)
+                                        folded: folded, activeSubtasks: state.activeSubtasks,
+                                        supersededTargets: state.supersededTargets)
                                 .listSectionSpacing(folded ? .custom(Theme.Space.flush) : .compact)
                         }
                     }
@@ -323,13 +329,18 @@ struct TodosView: View {
 
     /// By Pinned direction (#4352), in the hub's order; then Done and Cancelled as by status.
     @ViewBuilder private func directionSections(_ directions: [DirectionTodoSections.Section], result: TodoTriageResult,
-                                                activeSubtasks: [String: TaskState], calendar: Calendar) -> some View {
+                                                activeSubtasks: [String: TaskState],
+                                                supersededTargets: [String: TodoSupersededTarget],
+                                                calendar: Calendar) -> some View {
         let triage = result.sections.values.joined().reduce(into: [String: TodoTriage]()) { all, g in
             all.merge(g.triage) { first, _ in first }
         }
         ForEach(directions) { d in
             Section {
-                ForEach(d.todos) { todo in todoRow(todo, triage: triage[todo.id], activeSubtaskState: activeSubtasks[todo.id]) }
+                ForEach(d.todos) { todo in
+                    todoRow(todo, triage: triage[todo.id], activeSubtaskState: activeSubtasks[todo.id],
+                            supersededTarget: supersededTargets[todo.id])
+                }
             } header: {
                 HStack(spacing: Theme.Space.s) {
                     Text(model.directionTitle(d.direction))
@@ -348,14 +359,14 @@ struct TodosView: View {
         if !done.isEmpty {
             let folded = TodoSection.done.startsFolded && !isUnfolded(.done)
             sectionView(.done, groups: done, count: done.reduce(0) { $0 + $1.members.count },
-                        folded: folded, activeSubtasks: activeSubtasks)
+                        folded: folded, activeSubtasks: activeSubtasks, supersededTargets: supersededTargets)
                 .listSectionSpacing(folded ? .custom(Theme.Space.flush) : .compact)
         }
         let cancelled = TodoListLogic.sorted(result.groups(.cancelled), by: listSort, calendar: calendar)
         if !cancelled.isEmpty {
             let folded = TodoSection.cancelled.startsFolded && !isUnfolded(.cancelled)
             sectionView(.cancelled, groups: cancelled, count: cancelled.reduce(0) { $0 + $1.members.count },
-                        folded: folded, activeSubtasks: activeSubtasks)
+                        folded: folded, activeSubtasks: activeSubtasks, supersededTargets: supersededTargets)
                 .listSectionSpacing(folded ? .custom(Theme.Space.flush) : .compact)
         }
     }
@@ -363,7 +374,8 @@ struct TodosView: View {
     /// By project (#7077, the web's grouping by project): a section per knowledge-base project with open to-dos, where its
     /// most pressing one comes in the list, then Unsorted; then Done and Cancelled, folded, as by status. The search and
     /// the filter narrow them as they narrow the sections.
-    @ViewBuilder private func projectSections(_ result: TodoTriageResult, activeSubtasks: [String: TaskState]) -> some View {
+    @ViewBuilder private func projectSections(_ result: TodoTriageResult, activeSubtasks: [String: TaskState],
+                                              supersededTargets: [String: TodoSupersededTarget]) -> some View {
         let calendar = TodoCalendar.userCalendar
         let open = TodoSection.allCases.filter { $0 != .done }.flatMap { section in
             TodoListLogic.sorted(result.groups(section), by: listSort, calendar: calendar).flatMap(\.members)
@@ -373,7 +385,10 @@ struct TodosView: View {
         }
         ForEach(TodoProjectLogic.sections(open, projects: projects.list)) { p in
             Section {
-                ForEach(p.todos) { todo in todoRow(todo, triage: triage[todo.id], activeSubtaskState: activeSubtasks[todo.id]) }
+                ForEach(p.todos) { todo in
+                    todoRow(todo, triage: triage[todo.id], activeSubtaskState: activeSubtasks[todo.id],
+                            supersededTarget: supersededTargets[todo.id])
+                }
             } header: {
                 SectionHeader(title: p.title, count: p.todos.count, tone: StatusPalette.idle)
                     .font(Theme.Font.sectionHeader)
@@ -388,14 +403,14 @@ struct TodosView: View {
         if !done.isEmpty {
             let folded = TodoSection.done.startsFolded && !isUnfolded(.done)
             sectionView(.done, groups: done, count: done.reduce(0) { $0 + $1.members.count },
-                        folded: folded, activeSubtasks: activeSubtasks)
+                        folded: folded, activeSubtasks: activeSubtasks, supersededTargets: supersededTargets)
                 .listSectionSpacing(folded ? .custom(Theme.Space.flush) : .compact)
         }
         let cancelled = TodoListLogic.sorted(result.groups(.cancelled), by: listSort, calendar: calendar)
         if !cancelled.isEmpty {
             let folded = TodoSection.cancelled.startsFolded && !isUnfolded(.cancelled)
             sectionView(.cancelled, groups: cancelled, count: cancelled.reduce(0) { $0 + $1.members.count },
-                        folded: folded, activeSubtasks: activeSubtasks)
+                        folded: folded, activeSubtasks: activeSubtasks, supersededTargets: supersededTargets)
                 .listSectionSpacing(folded ? .custom(Theme.Space.flush) : .compact)
         }
     }
@@ -406,7 +421,8 @@ struct TodosView: View {
     }
 
     @ViewBuilder private func sectionView(_ section: TodoSection, groups: [TodoTriageGroup], count: Int, folded: Bool,
-                                          activeSubtasks: [String: TaskState]) -> some View {
+                                          activeSubtasks: [String: TaskState],
+                                          supersededTargets: [String: TodoSupersededTarget]) -> some View {
         let title = section.title(rules: groups.flatMap { $0.triage.values.map(\.rule) })
         Section {
             if !folded {
@@ -416,7 +432,7 @@ struct TodosView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(groups) { group in
-                    groupRows(group, activeSubtasks: activeSubtasks)
+                    groupRows(group, activeSubtasks: activeSubtasks, supersededTargets: supersededTargets)
                 }
             }
         } header: {
@@ -446,17 +462,20 @@ struct TodosView: View {
 
     /// A row: the group's lead, its "N related" inside it (under its words, #3712), and the others under it when open,
     /// a level in with a line down their side.
-    @ViewBuilder private func groupRows(_ group: TodoTriageGroup, activeSubtasks: [String: TaskState]) -> some View {
+    @ViewBuilder private func groupRows(_ group: TodoTriageGroup, activeSubtasks: [String: TaskState],
+                                        supersededTargets: [String: TodoSupersededTarget]) -> some View {
         let opened = openedGroups.contains(group.key)
         let related = group.related.isEmpty ? nil : TodoRelatedToggle(count: group.related.count, open: opened, key: group.key) {
             withAnimation(Theme.Motion.state) {
                 if opened { openedGroups.remove(group.key) } else { openedGroups.insert(group.key) }
             }
         }
-        todoRow(group.lead, triage: group.triage[group.lead.id], activeSubtaskState: activeSubtasks[group.lead.id], related: related)
+        todoRow(group.lead, triage: group.triage[group.lead.id], activeSubtaskState: activeSubtasks[group.lead.id],
+                supersededTarget: supersededTargets[group.lead.id], related: related)
         if opened {
             ForEach(group.related) { member in
-                todoRow(member, triage: group.triage[member.id], activeSubtaskState: activeSubtasks[member.id])
+                todoRow(member, triage: group.triage[member.id], activeSubtaskState: activeSubtasks[member.id],
+                        supersededTarget: supersededTargets[member.id])
                     .padding(.leading, Theme.Space.xl)
                     .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: Theme.Size.rule) }
             }
@@ -464,21 +483,26 @@ struct TodosView: View {
     }
 
     @ViewBuilder private func todoRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState? = nil,
+                                      supersededTarget: TodoSupersededTarget? = nil,
                                       related: TodoRelatedToggle? = nil) -> some View {
         if let picked {
-            pickRow(todo, triage: triage, activeSubtaskState: activeSubtaskState, related: related, on: picked.has(todo.id))
+            pickRow(todo, triage: triage, activeSubtaskState: activeSubtaskState,
+                    supersededTarget: supersededTarget, related: related, on: picked.has(todo.id))
         } else {
-            linkRow(todo, triage: triage, activeSubtaskState: activeSubtaskState, related: related)
+            linkRow(todo, triage: triage, activeSubtaskState: activeSubtaskState,
+                    supersededTarget: supersededTarget, related: related)
         }
     }
 
     /// A row while selecting (#23288): its pick mark where the tick is, as the Inbox marks its rows (#2059), and a tap
     /// anywhere on it picks or unpicks it; nothing in it opens or acts, and it does not swipe.
-    private func pickRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState?, related: TodoRelatedToggle?,
+    private func pickRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState?,
+                         supersededTarget: TodoSupersededTarget?, related: TodoRelatedToggle?,
                          on: Bool) -> some View {
         // the row's own buttons stand down; the whole row, around them, takes the tap (the Inbox's way)
         HStack(spacing: Theme.Space.flush) {
-            TodoRow(todo: todo, triage: triage, activeSubtaskState: activeSubtaskState, now: clock, onToggleDone: {},
+            TodoRow(todo: todo, triage: triage, activeSubtaskState: activeSubtaskState,
+                    supersededTarget: supersededTarget, now: clock, onToggleDone: {},
                     related: related, picked: on)
                 .allowsHitTesting(false)
         }
@@ -490,16 +514,19 @@ struct TodosView: View {
     }
 
     private func linkRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState?,
+                         supersededTarget: TodoSupersededTarget?,
                          related: TodoRelatedToggle?) -> some View {
         // a failed start waiting on the owner reads open: its checkbox and swipe close it (#3713)
-        let open = TodoTriageLogic.checksAsOpen(todo, triage)
+        let open = TodoTriageLogic.checksAsOpen(todo, triage, view: store.views[todo.id])
         // Got It only when Seen really files the row; acceptance is a separate action (#5707, #5732).
         let seen: (() -> Void)? = triage?.section == .justDone && TodoTriageLogic.seenCanFile(todo) && model.hubFeatures.contains(TodoSeen.feature)
             ? { markSeen(todo, after: triage?.last ?? .distantPast) } : nil
         return NavigationLink(value: TodoDetailRoute(id: todo.id)) {
-            TodoRow(todo: todo, triage: triage, activeSubtaskState: activeSubtaskState, now: clock,
+            TodoRow(todo: todo, triage: triage, activeSubtaskState: activeSubtaskState,
+                    supersededTarget: supersededTarget, now: clock,
                     onToggleDone: { store.toggleDone(todo, done: open) },
-                    onRestore: triage?.section == .shelved ? { restore(todo) } : nil, onSeen: seen, related: related)
+                    onRestore: triage?.section == .shelved ? { restore(todo) } : nil, onSeen: seen,
+                    onOpenTodo: { openDetail(TodoDetailRoute(id: $0)) }, related: related)
         }
         .swipeActions(edge: .leading) {
             if triage?.section == .shelved {
@@ -599,7 +626,7 @@ struct TodosView: View {
         let groups = TodoSection.allCases.flatMap { result.groups($0) }
         let todos = picked.chosen(groups.flatMap(\.members))
         let triage = groups.reduce(into: [String: TodoTriage]()) { all, g in all.merge(g.triage) { first, _ in first } }
-        let plan = TodoBulkPlan.completing(todos) { TodoTriageLogic.checksAsOpen($0, triage[$0.id]) }
+        let plan = TodoBulkPlan.completing(todos) { TodoTriageLogic.checksAsOpen($0, triage[$0.id], view: store.views[$0.id]) }
         return Selection(todos: todos, completing: plan.todos, concerns: plan.concerns)
     }
 
@@ -893,6 +920,8 @@ struct TodoRow: View {
     var triage: TodoTriage? = nil
     /// Rolled-up active state from open `part_of` subtasks or the server step view when this to-do has no direct agents.
     var activeSubtaskState: TaskState? = nil
+    /// Locally matched covering to-do target when this failed start is superseded (#21809).
+    var supersededTarget: TodoSupersededTarget? = nil
     /// Current clock supplied by the list for formatting waiting timestamps without reading `Date.now` per row.
     var now: Date = .now
     var onToggleDone: () -> Void
@@ -900,6 +929,8 @@ struct TodoRow: View {
     var onRestore: (() -> Void)? = nil
     /// Set for a Just finished row while the hub keeps seen marks: Got It files it under Done (#5707).
     var onSeen: (() -> Void)? = nil
+    /// Navigates directly to a covering to-do when this failed start is superseded (#21809).
+    var onOpenTodo: ((String) -> Void)? = nil
     /// Set for a merged row's lead: its "N related", which opens the others under it.
     var related: TodoRelatedToggle? = nil
     /// Set while the list is selecting (#23288): whether the row is picked; its mark takes the tick's place.
@@ -907,18 +938,26 @@ struct TodoRow: View {
 
     var body: some View {
         let lookup = TodosLogic.makeSessionLookup(AppModel.shared.allSessions(inFront: inFront))
+        let view = TodoStore.shared.views[todo.id]
+        let supersededInfo = TodoTriageLogic.supersededSummary(
+            view: view,
+            superseded: triage?.rule == .superseded || supersededTarget != nil,
+            target: supersededTarget,
+            titleOf: { TodoStore.shared.byID[$0]?.title }
+        )
         let effectiveSubtaskState = !todo.isDone && !todo.isCancelled
-            ? (activeSubtaskState ?? TodoStore.shared.views[todo.id]?.activeStepTaskState) : nil
+            ? (activeSubtaskState ?? view?.activeStepTaskState) : nil
         let hasActiveSubtasks = effectiveSubtaskState != nil
         let rawStatus = TodosLogic.todoStatus(todo, lookup: lookup)
-        let status: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (effectiveSubtaskState ?? .working) : rawStatus
+        let computedStatus: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (effectiveSubtaskState ?? .working) : rawStatus
+        let status: TaskState = supersededInfo != nil ? .done : computedStatus
         let urgent = TodosLogic.mostUrgentAgent(todo, lookup: lookup)
         let activeAgents = todo.agents.filter { $0.releasedAt == nil }
         let lead = TodosLogic.taskLeadAgent(todo, lookup: lookup)
         let ultracode = Ultracode.todoShown(todo, lookup: lookup)
         // a failed start waiting on the owner reads open, not done, and says why in red (#3713, DESIGN_SYSTEM 5.6)
-        let shownDone = !TodoTriageLogic.checksAsOpen(todo, triage)
-        let failedOpen = !shownDone && todo.failedToStart
+        let shownDone = !TodoTriageLogic.checksAsOpen(todo, triage, view: view)
+        let failedOpen = !shownDone && todo.failedToStart && supersededInfo == nil
 
         HStack(alignment: .top, spacing: Theme.Space.m) {
             if let picked {
@@ -1018,7 +1057,24 @@ struct TodoRow: View {
                     .accessibilityIdentifier("todos.restore")
                 }
 
-                if failedOpen, let error = todo.startError {
+                if let supersededInfo {
+                    HStack(spacing: Theme.Space.s) {
+                        Text(supersededInfo.text)
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        if let targetID = supersededInfo.todoID, picked == nil, let onOpenTodo {
+                            Button { onOpenTodo(targetID) } label: {
+                                Text("View Task [To-dos Superseded]")
+                                    .font(Theme.Font.captionStrong)
+                                    .foregroundStyle(Theme.accent)
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("todos.superseded.open.\(targetID)")
+                        }
+                    }
+                } else if failedOpen, let error = todo.startError {
                     Text("Failed to start: \(error)")
                         .font(Theme.Font.caption)
                         .foregroundStyle(Theme.danger)

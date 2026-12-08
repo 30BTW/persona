@@ -353,14 +353,20 @@ final class TodoStore {
     var openTodos: [TodoItem] { scopedTodos.filter { !$0.isDone } }
     /// The To-dos badge (the drawer, the Mac's sidebar): the current assistant's open todos, quiet tasks left out (#1731,
     /// the main conversation tells about them). The list itself still has them.
-    var badgeCount: Int { scopedTodos.count(where: Self.countsForOwner) }
+    var badgeCount: Int {
+        let scoped = scopedTodos
+        let superseded = scoped.contains(where: \.failedToStart)
+            ? TodoTriageLogic.supersededFailedStarts(todos, now: .now, views: views)
+            : Set<String>()
+        return scoped.count { Self.countsForOwner($0, view: views[$0.id], superseded: superseded.contains($0.id)) }
+    }
 
     /// Whether an open to-do counts in the badge: one the owner made (no `origin`), or one a conversation handed out that
     /// waits on the owner (a decision, a check only they can do, a delivery for them to accept). A handed-out task nothing
     /// works on is its supervisor's to pick up, not the owner's, so it is not counted, as the web's `ownerNeeds` leaves
-    /// it out (docs/designs cards rule 2, #13702).
-    static func countsForOwner(_ todo: TodoItem) -> Bool {
-        guard !todo.isDone, !todo.quiet else { return false }
+    /// it out (docs/designs cards rule 2, #13702). Superseded failed starts are closed history and never count (#21809).
+    static func countsForOwner(_ todo: TodoItem, view: TodoSummary? = nil, superseded: Bool = false) -> Bool {
+        guard !todo.isDone, !todo.quiet, !superseded, view?.isSuperseded != true else { return false }
         if (todo.origin ?? "").isEmpty { return true }
         return todo.waitsForOwner || todo.reviewState == .userCheck || todo.delivery?.waitsForOwner == true
     }
