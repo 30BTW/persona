@@ -794,3 +794,31 @@ func TestEgoUnreachableSaysWhatFixesIt(t *testing.T) {
 		t.Fatalf("another failure's probe note: %q", why)
 	}
 }
+
+func TestEgoExitZeroWithoutResultSurfacesDiagnostic(t *testing.T) {
+	fakeEgoHome(t, true, false, false, `#!/bin/sh
+cat >/dev/null
+printf 'A browser permission prompt for clipboard access has appeared. The user now controls this task space.\n' >&2
+`)
+	_, err := browserCall(context.Background(), json.RawMessage(`{"session":"persona-1","script":"return 1"}`))
+	if err == nil || !strings.Contains(err.Error(), "The user now controls this task space.") {
+		t.Fatalf("expected stderr diagnostic on exit 0 without marker, got: %v", err)
+	}
+
+	fakeEgoHome(t, true, false, false, `#!/bin/sh
+cat >/dev/null
+exit 1
+`)
+	_, err = browserCall(context.Background(), json.RawMessage(`{"session":"persona-1","script":"return 1"}`))
+	if err == nil || !strings.Contains(err.Error(), "ego-browser：") {
+		t.Fatalf("expected exit error when empty stderr and rc=1, got: %v", err)
+	}
+
+	fakeEgoHome(t, true, false, false, `#!/bin/sh
+cat >/dev/null
+`)
+	_, err = browserCall(context.Background(), json.RawMessage(`{"session":"persona-1","script":"return 1"}`))
+	if err == nil || err.Error() != "ego-browser 没有给出结果" {
+		t.Fatalf("expected generic empty-result error, got: %v", err)
+	}
+}
