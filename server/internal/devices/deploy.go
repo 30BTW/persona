@@ -411,9 +411,9 @@ func (m *Machine) setDeployPhase(phase string) {
 	}
 }
 
-// waitAutoDeployIdle holds an automatic update of a node that cannot hand over until the machine is idle, by the
-// same check the update protocol waits on (nodeUpdateBusy), without pausing new headless turns: it asks again every
-// deployRetry. It returns nil once the machine is idle or a manual Redeploy closed skip, and an error wrapping
+// waitAutoDeployIdle holds an automatic update of a node that cannot hand over until restarting it would cut no work
+// (stdioRestartBusy: Agents in a terminal host go on through the restart), without pausing new headless turns: it
+// asks again every deployRetry. It returns nil once the machine is idle or a manual Redeploy closed skip, and an error wrapping
 // errAutoDeployDeferred when the wait ends otherwise; the caller then records nothing.
 func (m *Machine) waitAutoDeployIdle(ctx context.Context, skip <-chan struct{}, target string) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -466,7 +466,7 @@ func (m *Machine) waitAutoDeployIdle(ctx context.Context, skip <-chan struct{}, 
 		if !m.isOnline() {
 			return deferred(i18n.Err("hub-machine.deploy_offline"))
 		}
-		busy, err := m.nodeUpdateBusy(ctx, false)
+		busy, err := m.stdioRestartBusy(ctx)
 		if err != nil {
 			return deferred(err)
 		}

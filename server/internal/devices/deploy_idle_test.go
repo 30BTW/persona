@@ -18,6 +18,12 @@ var busyRows = []proto.Session{{SessionID: "s1", State: proto.StateWorking, Stat
 // at work. The manager asks a busy node again after a millisecond, so the wait shows in the node's sessions.list calls.
 func busyStdioMachine(t *testing.T, ctx context.Context, auto bool) (*Devices, *Machine, *buildNode, string) {
 	t.Helper()
+	return stdioMachineWith(t, ctx, auto, busyRows)
+}
+
+// stdioMachineWith is busyStdioMachine with rows as the node's sessions.
+func stdioMachineWith(t *testing.T, ctx context.Context, auto bool, rows []proto.Session) (*Devices, *Machine, *buildNode, string) {
+	t.Helper()
 	hubNodeBinary(t, "linux", "amd64", "hub-build") // builds the binary with the go tool, before fakeSSH replaces PATH
 	calls := fakeSSH(t)
 	d := newTestDevices(t)
@@ -28,7 +34,7 @@ func busyStdioMachine(t *testing.T, ctx context.Context, auto bool) (*Devices, *
 	d.mu.Unlock()
 	n := &buildNode{
 		info: proto.NodeInfo{Hostname: "box", OS: "linux", Arch: "amd64", Version: "old-build"},
-		rows: busyRows,
+		rows: rows,
 	}
 	m := newMachine(d, MachineConfig{ID: "box", Name: "box", Kind: "ssh", SSHHost: "box.invalid"})
 	m.deployRetry = time.Millisecond
@@ -190,5 +196,46 @@ func TestAutoUpdateWaitingForIdleEndsOnShutdownWithoutRecord(t *testing.T) {
 	}
 	if _, _, _, deployErr := deployState(m); deployErr != "" {
 		t.Fatalf("a deferred update shows an error: %q", deployErr)
+	}
+}
+
+// Agents in a terminal host (herdr, the Herdr App, Orca) run in that app's process and go on through the node's
+// restart: however busy they are, they do not hold an automatic update of a node that does not report update_busy, as
+// no build since #23899 does (#24458).
+func TestAutoUpdateGoesPastAgentsInTerminalHosts(t *testing.T) {
+	terminals := []proto.Session{
+		{SessionID: "p1", Host: proto.EngineHerdr, PaneID: "w1:p1", State: proto.StateWorking, Status: proto.StatusWorking,
+			Background: []proto.BackgroundTask{{ID: "b1", Kind: proto.BackgroundTaskKindShell}}},
+		{SessionID: "p2", Host: proto.EngineHerdrCore, State: proto.StateNeedsYou, PendingInteractions: 1,
+			Subagents: []proto.Subagent{{ID: "a1", Running: true}}},
+		{SessionID: "p3", Host: proto.EngineOrca, Status: proto.StatusWorking},
+	}
+	d, m, _, calls := stdioMachineWith(t, context.Background(), true, terminals)
+	eventually(t, 5*time.Second, "the build sent while Agents in terminal hosts worked", func() bool { return len(sshCalls(t, calls)) > 0 })
+	eventually(t, 5*time.Second, "the outcome kept", func() bool {
+		record, found := deployRecord(t, d, m)
+		return found && record.Target == "hub-build"
+	})
+}
+
+func TestRestartCutsOnlyWhatTheNodeHolds(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		s    proto.Session
+		cuts bool
+	}{
+		{"headless conversation at work", proto.Session{State: proto.StateWorking}, true},
+		{"headless conversation waiting on its background", proto.Session{Background: []proto.BackgroundTask{{ID: "b1"}}}, true},
+		{"headless conversation asking on the phone", proto.Session{PendingInteractions: 1}, true},
+		{"headless conversation, idle", proto.Session{State: proto.StateIdle}, false},
+		{"Agent in a host the node does not name", proto.Session{Host: "botmux", Status: proto.StatusWorking}, true},
+		{"Agent in herdr at work", proto.Session{Host: proto.EngineHerdr, State: proto.StateWorking, Status: proto.StatusWorking}, false},
+		{"Agent in the Herdr App asking on the phone", proto.Session{Host: proto.EngineHerdrCore, State: proto.StateNeedsYou, PendingInteractions: 1}, false},
+		{"Agent in Orca with running subagents", proto.Session{Host: proto.EngineOrca, Subagents: []proto.Subagent{{ID: "a1", Running: true}}}, false},
+		{"Agent in herdr still starting", proto.Session{Host: proto.EngineHerdr, Starting: true}, true},
+	} {
+		if got := restartCutsWork(c.s); got != c.cuts {
+			t.Errorf("%s: restartCutsWork = %v, want %v", c.name, got, c.cuts)
+		}
 	}
 }
