@@ -11,6 +11,10 @@
       "status": "web",
       "note": "Agent profiles."
     },
+    "artifact-sign-in": {
+      "status": "none",
+      "note": "A browser sign-in hop on the way to a published page (its owner session), never opened in the app."
+    },
     "authorize-browser": {
       "status": "none",
       "note": "Authorises a browser; the Mac app pairs with its own link."
