@@ -1044,7 +1044,7 @@ func TestOrchestrationPolicyC2ScheduledWorkQueueInjection(t *testing.T) {
 		}
 	}
 
-	// Hard truncation stress test: many long titles still stay <= 800 runes with balanced tags.
+	// Hard truncation stress test: many long titles still stay within the bound with balanced tags.
 	for i := 0; i < 20; i++ {
 		id := "todo_stress_" + string(rune('a'+i))
 		s.todos.mu.Lock()

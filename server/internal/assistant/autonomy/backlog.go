@@ -163,7 +163,14 @@ func FormatResourceLine(id string, capacity, running, slots, waiting int, hasQue
 
 // FormatScheduledWorkQueue formats the bounded <persona-work-queue> block for scheduled rounds.
 func FormatScheduledWorkQueue(active, queued []WorkQueueItem, resLines []string, maxRunes int) string {
+	return FormatScheduledWorkQueueWithPrefix(nil, active, queued, resLines, maxRunes)
+}
+
+// FormatScheduledWorkQueueWithPrefix formats the bounded <persona-work-queue> block with optional leading lines
+// ahead of the active/queued/resource lines. The block is cut from its end, so leading lines survive truncation.
+func FormatScheduledWorkQueueWithPrefix(prefix []string, active, queued []WorkQueueItem, resLines []string, maxRunes int) string {
 	var lines []string
+	lines = append(lines, prefix...)
 	if len(active) == 0 {
 		lines = append(lines, "Active tasks: 0")
 	} else {
