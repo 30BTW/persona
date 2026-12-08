@@ -3,8 +3,10 @@ package meetingbot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,8 +15,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
+	"github.com/nwverse/persona/server/internal/modules/lark/feishubot"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -323,5 +327,206 @@ func TestNoMeetingAudioExtensionFallsBackToDeviceCaptions(t *testing.T) {
 	svc.OnEnded(ctx, larkmeetingwire.Ended{MeetingID: larkmeetingwire.MeetingID(feishu.joinMeetingID)})
 	if err := svc.Wait(ctx); err != nil {
 		t.Fatalf("svc.Wait: %v", err)
+	}
+}
+
+func TestFormatRealtimeEndpointFailureSanitized(t *testing.T) {
+	const secret = "secret-live-ticket-xyz"
+	const secretHost = "wss://secret.example.com/ws?token=" + secret
+	cases := []struct {
+		name string
+		ep   larkmeetingwire.RealtimeEndpoint
+		err  error
+		want string
+	}{
+		{
+			name: "permission denied api code",
+			err:  &botcard.APIError{Op: "realtime endpoint", Code: 99991672, Msg: "missing scope " + secretHost},
+			want: " category=permission_denied code=99991672",
+		},
+		{
+			name: "token invalid api code",
+			err:  &botcard.APIError{Op: "realtime endpoint", Code: 99991663, Msg: "token expired " + secret},
+			want: " category=token_invalid code=99991663",
+		},
+		{
+			name: "rate limited api code",
+			err:  &botcard.APIError{Op: "realtime endpoint", Code: 99991400, Msg: "rate limit"},
+			want: " category=rate_limited code=99991400",
+		},
+		{
+			name: "meeting state api code",
+			err:  &botcard.APIError{Op: "realtime endpoint", Code: 121104, Msg: "bot not in meeting"},
+			want: " category=meeting_state code=121104",
+		},
+		{
+			name: "other api code",
+			err:  &botcard.APIError{Op: "realtime endpoint", Code: 125432, Msg: "tenant policy " + secretHost},
+			want: " category=api_error code=125432",
+		},
+		{
+			name: "http 403",
+			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusForbidden},
+			want: " category=permission_denied http_status=403",
+		},
+		{
+			name: "http 429",
+			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusTooManyRequests},
+			want: " category=rate_limited http_status=429",
+		},
+		{
+			name: "http 502",
+			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusBadGateway},
+			want: " category=http_error http_status=502",
+		},
+		{
+			name: "http decode error",
+			err:  &feishubot.HTTPStatusError{Op: "realtime endpoint", Status: http.StatusOK, Err: &json.SyntaxError{Offset: 1}},
+			want: " category=decode http_status=200",
+		},
+		{
+			name: "timeout",
+			err:  context.DeadlineExceeded,
+			want: " category=timeout",
+		},
+		{
+			name: "canceled",
+			err:  context.Canceled,
+			want: " category=canceled",
+		},
+		{
+			name: "network url error does not leak url",
+			err:  &url.Error{Op: "Get", URL: secretHost, Err: errors.New("connection refused " + secret)},
+			want: " category=network",
+		},
+		{
+			name: "missing url reports safe keys only",
+			err:  &feishubot.MissingRealtimeEndpointError{Keys: []string{"endpoint_status", secretHost, "expire_at"}},
+			want: " category=empty_url keys=endpoint_status,expire_at",
+		},
+		{
+			name: "empty endpoint with nil error",
+			ep:   larkmeetingwire.NewRealtimeEndpoint("   "),
+			want: " category=empty_url",
+		},
+		{
+			name: "unknown error never leaks text",
+			err:  errors.New("unexpected " + secretHost),
+			want: " category=unknown",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatRealtimeEndpointFailure(tc.ep, tc.err)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if strings.Contains(got, secret) || strings.Contains(got, "secret.example.com") {
+				t.Fatalf("sanitized failure leaked secret: %q", got)
+			}
+		})
+	}
+}
+
+func TestAudioExtensionLogsSanitizedRealtimeEndpointError(t *testing.T) {
+	feishu := newFakeFeishuServer(t)
+	const secretMsg = "access denied for wss://leak.example.com/ws?ticket=secret-token-999"
+	feishu.realtimeEndpoint = ""
+	feishu.realtimeErrCode = 99991672
+	feishu.realtimeErrMsg = secretMsg
+
+	var gotCode atomic.Value
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		ctx := r.Context()
+		if _, _, err := c.Read(ctx); err != nil {
+			return
+		}
+		reqRaw, _ := json.Marshal(extwire.MeetingAudioFrame{Type: extwire.MAFGetEndpoint, RequestID: "ep-fail"})
+		if err := c.Write(ctx, websocket.MessageText, reqRaw); err != nil {
+			return
+		}
+		_, raw, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		var epResp extwire.MeetingAudioFrame
+		if json.Unmarshal(raw, &epResp) == nil {
+			gotCode.Store(epResp.Code)
+		}
+		for {
+			_, raw, err := c.Read(ctx)
+			if err != nil {
+				return
+			}
+			var msg extwire.MeetingAudioFrame
+			if json.Unmarshal(raw, &msg) == nil && msg.Type == extwire.MAFStop {
+				doneRaw, _ := json.Marshal(extwire.MeetingAudioFrame{Type: extwire.MAFDone})
+				_ = c.Write(ctx, websocket.MessageText, doneRaw)
+				return
+			}
+		}
+	}))
+	t.Cleanup(extSrv.Close)
+
+	capPort := newFakeCapturePort(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	host := &fakeHost{
+		t:           t,
+		runCtx:      ctx,
+		client:      feishu.client(),
+		ownerOpenID: "ou_owner",
+		botOpenID:   "ou_bot_self",
+		enabled:     true,
+		cap:         capPort,
+		dialAudio: func(dctx context.Context, kind string) (meetingAudioConn, error) {
+			wsURL := "ws" + strings.TrimPrefix(extSrv.URL, "http")
+			c, _, err := websocket.Dial(dctx, wsURL, nil)
+			if err != nil {
+				return nil, err
+			}
+			return &testWSMeetingAudioConn{conn: c}, nil
+		},
+	}
+
+	svc := NewService(host)
+	svc.SetIntervals(20*time.Millisecond, 50*time.Millisecond)
+	svc.SetAudioRetryDelay(20 * time.Millisecond)
+	svc.Start(ctx)
+
+	svc.OnInvite(ctx, larkmeetingwire.Invite{
+		EventID:       "evt_audio_err_1",
+		MeetingNo:     "777888999",
+		CallID:        "call_audio_err_1",
+		Topic:         "Permission Check",
+		InviterOpenID: "ou_owner",
+	})
+
+	waitUntil(t, "endpoint_unavailable returned", func() bool {
+		v := gotCode.Load()
+		return v != nil && v.(extwire.MeetingAudioCode) == extwire.MACodeEndpointUnavailable
+	})
+
+	svc.OnEnded(ctx, larkmeetingwire.Ended{MeetingID: larkmeetingwire.MeetingID(feishu.joinMeetingID)})
+	if err := svc.Wait(ctx); err != nil {
+		t.Fatalf("svc.Wait: %v", err)
+	}
+
+	host.logMu.Lock()
+	allLogs := strings.Join(host.logs, "\n")
+	host.logMu.Unlock()
+	if !strings.Contains(allLogs, "meetingbot: fetch realtime endpoint failed") ||
+		!strings.Contains(allLogs, "category=permission_denied code=99991672") {
+		t.Fatalf("expected sanitized category and code in logs:\n%s", allLogs)
+	}
+	if strings.Contains(allLogs, "secret-token-999") || strings.Contains(allLogs, "leak.example.com") {
+		t.Fatalf("logs leaked raw upstream error message or URL:\n%s", allLogs)
 	}
 }

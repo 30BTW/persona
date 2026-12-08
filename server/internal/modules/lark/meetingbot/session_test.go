@@ -48,6 +48,8 @@ type fakeFeishuServer struct {
 	meetingHits        atomic.Int32
 	realtimeEndpoint   string
 	realtimeEndpointFn func(call int) string
+	realtimeErrCode    int
+	realtimeErrMsg     string
 	endpointHits       atomic.Int32
 
 	cardSeq      int
@@ -175,13 +177,21 @@ func (f *fakeFeishuServer) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		epURL := f.realtimeEndpoint
 		epFn := f.realtimeEndpointFn
+		errCode := f.realtimeErrCode
+		errMsg := f.realtimeErrMsg
 		f.mu.Unlock()
 		if epFn != nil {
 			epURL = epFn(call)
 		}
 		if epURL == "" {
+			if errCode == 0 {
+				errCode = 9999
+			}
+			if errMsg == "" {
+				errMsg = "endpoint unavailable"
+			}
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 9999, "msg": "endpoint unavailable"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": errCode, "msg": errMsg})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{

@@ -595,14 +595,45 @@ func TestRealtimeEndpointRedactsCredentials(t *testing.T) {
 func TestRealtimeEndpointMissingURLDoesNotLeakBody(t *testing.T) {
 	noBackoff(t)
 	c := meetingTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		okJSON(w, map[string]any{"code": 0, "data": map[string]any{"extra": "sensitive-body-value"}})
+		okJSON(w, map[string]any{"code": 0, "data": map[string]any{
+			"extra":                          "sensitive-body-value",
+			"status":                         "pending",
+			"wss://leak.example.com?tok=abc": "nope",
+		}})
 	})
 	_, err := c.RealtimeEndpoint(t.Context(), "7000777")
 	if err == nil {
 		t.Fatal("expected error when websocket_url is absent")
 	}
-	if strings.Contains(err.Error(), "sensitive-body-value") {
+	if strings.Contains(err.Error(), "sensitive-body-value") || strings.Contains(err.Error(), "leak.example.com") {
 		t.Fatalf("error leaked body: %v", err)
+	}
+	var missing *MissingRealtimeEndpointError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected *MissingRealtimeEndpointError, got %T (%v)", err, err)
+	}
+	wantKeys := []string{"extra", "status"}
+	if !slices.Equal(missing.Keys, wantKeys) {
+		t.Fatalf("missing.Keys = %v, want %v", missing.Keys, wantKeys)
+	}
+}
+
+func TestRealtimeEndpointHTTPStatusPreserved(t *testing.T) {
+	noBackoff(t)
+	c := meetingTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code":0,"msg":"secret-token-value"}`))
+	})
+	_, err := c.RealtimeEndpoint(t.Context(), "7000777")
+	if err == nil {
+		t.Fatal("expected HTTP error")
+	}
+	var httpErr *HTTPStatusError
+	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusForbidden {
+		t.Fatalf("expected HTTPStatusError(403), got %T (%v)", err, err)
+	}
+	if strings.Contains(err.Error(), "secret-token-value") {
+		t.Fatalf("error leaked response body: %v", err)
 	}
 }
 

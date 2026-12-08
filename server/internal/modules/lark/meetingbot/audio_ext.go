@@ -4,12 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/larkmeetingwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -179,8 +185,10 @@ func (sess *session) runAudioAttempt(
 			ep, fetchErr := sess.client.RealtimeEndpoint(fetchCtx, meetingID)
 			cancelFetch()
 			if fetchErr != nil || strings.TrimSpace(ep.WebSocketURL()) == "" {
-				// Never log raw URLs or credentials; report a scrubbed status.
-				sess.svc.logf("meetingbot: fetch realtime endpoint failed meeting_id=%s recording=%s", meetingID, recordingID)
+				// Never log raw URLs, query strings, tokens, response bodies, or raw error text; log only
+				// the sanitized failure category, numeric error code / HTTP status, and key names on empty_url.
+				sess.svc.logf("meetingbot: fetch realtime endpoint failed meeting_id=%s recording=%s%s",
+					meetingID, recordingID, formatRealtimeEndpointFailure(ep, fetchErr))
 				resp.Code = extwire.MACodeEndpointUnavailable
 			} else {
 				resp.URL = ep.WebSocketURL()
@@ -211,4 +219,146 @@ func (sess *session) runAudioAttempt(
 			return nil
 		}
 	}
+}
+
+type httpStatusCoder interface {
+	HTTPStatus() int
+}
+
+type responseKeyLister interface {
+	ResponseKeys() []string
+}
+
+type realtimeEndpointFailure struct {
+	category   string
+	apiCode    int
+	httpStatus int
+	keys       []string
+}
+
+// classifyRealtimeEndpointFailure turns a RealtimeEndpoint error (or empty URL) into strictly sanitized
+// diagnostic fields (category, numeric code, numeric HTTP status, and top-level JSON key names). It never
+// extracts error messages, URLs, query parameters, tokens, or JSON values.
+func classifyRealtimeEndpointFailure(ep larkmeetingwire.RealtimeEndpoint, err error) realtimeEndpointFailure {
+	if err == nil {
+		if strings.TrimSpace(ep.WebSocketURL()) == "" {
+			return realtimeEndpointFailure{category: "empty_url"}
+		}
+		return realtimeEndpointFailure{category: "unknown"}
+	}
+	var keyErr responseKeyLister
+	if errors.As(err, &keyErr) {
+		return realtimeEndpointFailure{category: "empty_url", keys: sanitizeDiagnosticKeys(keyErr.ResponseKeys())}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return realtimeEndpointFailure{category: "timeout"}
+	}
+	if errors.Is(err, context.Canceled) {
+		return realtimeEndpointFailure{category: "canceled"}
+	}
+	var apiErr *botcard.APIError
+	if errors.As(err, &apiErr) {
+		return realtimeEndpointFailure{
+			category: classifyFeishuAPICode(apiErr.Code),
+			apiCode:  apiErr.Code,
+		}
+	}
+	var statusErr httpStatusCoder
+	if errors.As(err, &statusErr) {
+		status := statusErr.HTTPStatus()
+		var syntaxErr *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		cat := "http_error"
+		switch {
+		case status == http.StatusTooManyRequests:
+			cat = "rate_limited"
+		case status == http.StatusUnauthorized:
+			cat = "token_invalid"
+		case status == http.StatusForbidden:
+			cat = "permission_denied"
+		case errors.As(err, &syntaxErr) || errors.As(err, &typeErr):
+			cat = "decode"
+		}
+		return realtimeEndpointFailure{category: cat, httpStatus: status}
+	}
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+		return realtimeEndpointFailure{category: "decode"}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return realtimeEndpointFailure{category: "timeout"}
+		}
+		return realtimeEndpointFailure{category: "network"}
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return realtimeEndpointFailure{category: "network"}
+	}
+	if code := botcard.ErrorCode(err); code != 0 {
+		return realtimeEndpointFailure{category: classifyFeishuAPICode(code), apiCode: code}
+	}
+	return realtimeEndpointFailure{category: "unknown"}
+}
+
+func classifyFeishuAPICode(code int) string {
+	switch {
+	case botcard.TokenGone(code):
+		return "token_invalid"
+	case code == 99991672 || code == 99991676 || code == 99991679 || code == 99991401:
+		return "permission_denied"
+	case code == 99991400 || code == 230429:
+		return "rate_limited"
+	case code == 121005 || code == 131006 || code == 121104 || code == 20001:
+		return "meeting_state"
+	default:
+		return "api_error"
+	}
+}
+
+func sanitizeDiagnosticKeys(keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(keys), 12))
+	for _, k := range keys {
+		if len(k) == 0 || len(k) > 48 {
+			continue
+		}
+		ok := true
+		for i := 0; i < len(k); i++ {
+			ch := k[i]
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, k)
+			if len(out) == 12 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func formatRealtimeEndpointFailure(ep larkmeetingwire.RealtimeEndpoint, err error) string {
+	f := classifyRealtimeEndpointFailure(ep, err)
+	var b strings.Builder
+	b.WriteString(" category=")
+	b.WriteString(f.category)
+	if f.apiCode != 0 {
+		fmt.Fprintf(&b, " code=%d", f.apiCode)
+	}
+	if f.httpStatus != 0 {
+		fmt.Fprintf(&b, " http_status=%d", f.httpStatus)
+	}
+	if len(f.keys) > 0 {
+		b.WriteString(" keys=")
+		b.WriteString(strings.Join(f.keys, ","))
+	}
+	return b.String()
 }

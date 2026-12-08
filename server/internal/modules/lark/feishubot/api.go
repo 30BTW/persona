@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,6 +135,35 @@ func decodeBoundedJSON(r io.Reader, limit int64, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
+// HTTPStatusError records a Feishu HTTP status failure without carrying any response body or credentials.
+type HTTPStatusError struct {
+	Op     string
+	Status int
+	Err    error
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("feishu %s: HTTP %d: %v", e.Op, e.Status, e.Err)
+	}
+	return fmt.Sprintf("feishu %s: HTTP %d", e.Op, e.Status)
+}
+
+func (e *HTTPStatusError) Unwrap() error   { return e.Err }
+func (e *HTTPStatusError) HTTPStatus() int { return e.Status }
+
+// MissingRealtimeEndpointError reports that GET /open-apis/vc/v1/realtime/endpoint succeeded without a
+// recognized WebSocket URL field. Keys holds only sanitized top-level JSON key names, never field values.
+type MissingRealtimeEndpointError struct {
+	Keys []string
+}
+
+func (e *MissingRealtimeEndpointError) Error() string {
+	return "feishu realtime endpoint: response did not contain websocket_url"
+}
+
+func (e *MissingRealtimeEndpointError) ResponseKeys() []string { return e.Keys }
+
 const (
 	codeRateLimited     = 99991400         // the open platform's rate-limit body code
 	codeChatRateLimited = 230020           // 5 messages a second into one chat or to one user; also a message updated too often
@@ -231,13 +261,13 @@ func (c *Client) callBody(ctx context.Context, op, method, path string, payload 
 				after = retryWait(resp.Header, resp.StatusCode, env.Code)
 				switch {
 				case jerr != nil: // a gateway's HTML page on 429/5xx is transient; other non-JSON answers fail at once
-					lastErr = fmt.Errorf("feishu %s: HTTP %d: %w", op, resp.StatusCode, jerr)
+					lastErr = &HTTPStatusError{Op: op, Status: resp.StatusCode, Err: jerr}
 					retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 				case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 					if env.Code != 0 { // a parseable body on 429/5xx still means the request did not land
 						lastErr = &APIError{Op: op, Code: env.Code, Msg: env.Msg}
 					} else {
-						lastErr = fmt.Errorf("feishu %s: HTTP %d", op, resp.StatusCode)
+						lastErr = &HTTPStatusError{Op: op, Status: resp.StatusCode}
 					}
 					retry = true
 				case env.Code != 0:
@@ -252,7 +282,7 @@ func (c *Client) callBody(ctx context.Context, op, method, path string, payload 
 				case resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices:
 					// A gateway's JSON may omit code or report zero despite rejecting the request.
 					// Keep its body out of the error and never decode it as a successful receipt.
-					lastErr = fmt.Errorf("feishu %s: HTTP %d", op, resp.StatusCode)
+					lastErr = &HTTPStatusError{Op: op, Status: resp.StatusCode}
 				case out == nil:
 					return nil
 				case len(env.Data) > 0 && string(env.Data) != "null":
@@ -713,21 +743,60 @@ func (c *Client) RealtimeEndpoint(ctx context.Context, meetingID string) (larkme
 	if meetingID == "" {
 		return larkmeetingwire.RealtimeEndpoint{}, errors.New("feishu realtime endpoint: meeting_id is required")
 	}
+	var rawData json.RawMessage
+	path := "/open-apis/vc/v1/realtime/endpoint?meeting_id=" + url.QueryEscape(meetingID)
+	if err := c.call(ctx, "realtime endpoint", http.MethodGet, path, nil, &rawData); err != nil {
+		return larkmeetingwire.RealtimeEndpoint{}, err
+	}
 	var out struct {
 		WebsocketURL      string `json:"websocket_url"`
 		WebsocketURLCamel string `json:"websocketUrl"`
 		WSURL             string `json:"ws_url"`
 		URL               string `json:"url"`
 	}
-	path := "/open-apis/vc/v1/realtime/endpoint?meeting_id=" + url.QueryEscape(meetingID)
-	if err := c.call(ctx, "realtime endpoint", http.MethodGet, path, nil, &out); err != nil {
-		return larkmeetingwire.RealtimeEndpoint{}, err
+	if len(rawData) > 0 && string(rawData) != "null" {
+		if err := json.Unmarshal(rawData, &out); err != nil {
+			return larkmeetingwire.RealtimeEndpoint{}, err
+		}
 	}
 	wsURL := firstNonEmptyString(out.WebsocketURL, out.WebsocketURLCamel, out.WSURL, out.URL)
 	if wsURL == "" {
-		return larkmeetingwire.RealtimeEndpoint{}, errors.New("feishu realtime endpoint: response did not contain websocket_url")
+		return larkmeetingwire.RealtimeEndpoint{}, &MissingRealtimeEndpointError{Keys: safeTopLevelKeys(rawData)}
 	}
 	return larkmeetingwire.NewRealtimeEndpoint(wsURL), nil
+}
+
+// safeTopLevelKeys extracts up to 12 sorted top-level JSON object key names (never values), keeping only safe
+// identifier characters so diagnostics cannot leak tokens or URLs even if an upstream puts data in a key.
+func safeTopLevelKeys(raw json.RawMessage) []string {
+	var obj map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		if isSafeDiagnosticKey(k) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	if len(keys) > 12 {
+		keys = keys[:12]
+	}
+	return keys
+}
+
+func isSafeDiagnosticKey(k string) bool {
+	if k == "" || len(k) > 48 {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		ch := k[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 type rawMeetingDetail struct {
