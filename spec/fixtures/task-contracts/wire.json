@@ -90,6 +90,33 @@
           "url": "https://example.com/runs/Build-27"
         }
       }
+    },
+    {
+      "name": "the owner's Done while the task's Agent still runs a loop (#25811)",
+      "schema": "todo-view",
+      "expected": {
+        "definition": "TodoStillRunning",
+        "value": {
+          "machine_id": "mac-mini",
+          "session_id": "session-7",
+          "agent": "Fix the export button",
+          "kinds": ["loop"]
+        }
+      }
+    },
+    {
+      "name": "every kind the Agent still runs, in order, with its scheduled wake (#25811)",
+      "schema": "todo-view",
+      "expected": {
+        "definition": "TodoStillRunning",
+        "value": {
+          "machine_id": "mac-mini",
+          "session_id": "session-7",
+          "agent": "Fix the export button",
+          "kinds": ["loop", "background", "monitor", "wake"],
+          "wake_at": "2026-01-12T09:30:00Z"
+        }
+      }
     }
   ]
 }
