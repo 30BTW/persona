@@ -1404,3 +1404,134 @@ func TestAgyStartTimeoutCountsAsLauncherTimeout(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+func TestRecordHealthPreservesAGYPerModelQuotaForChannelAndManagedLaunchers(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	ctx := context.Background()
+	f.mu.Lock()
+	f.sessions["worker"] = nil
+	f.devices = []Device{
+		{ID: "worker", Name: "Worker", Home: "/home/me", Online: true, Reachable: true, ClaudeVersion: "2.1.50"},
+	}
+	f.zshrc = map[string][]proto.Launcher{
+		"worker": {
+			{Name: "claude", Source: "builtin", Agent: "claude"},
+			{Name: "agy", Source: "builtin", Agent: "agy"},
+		},
+	}
+	f.mu.Unlock()
+
+	if err := s.models().SaveChannel(ctx, proto.ChannelConfig{
+		Name:    "relay",
+		BaseURL: "https://gw.example",
+		APIKey:  "test-key",
+		Share:   "all",
+		Endpoints: []proto.ChannelEndpoint{
+			{Protocol: proto.ProtocolAnthropicMessages},
+			{Protocol: proto.ProtocolGeminiNative},
+		},
+		Aliases: []proto.LauncherAlias{},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	catalog, _ := s.models().ReadChannelCatalog(ctx)
+	catalog[0].AliasNames = []models.ChannelAliasName{
+		{Runtime: "claude", Name: "relay"},
+		{Runtime: "agy", Name: "agy-relay"},
+	}
+	if err := s.models().PutSetting(ctx, models.ExecChannelsKey, catalog); err != nil {
+		t.Fatal(err)
+	}
+	s.models().ExecChannelState().Set(catalog)
+
+	reset1 := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
+	reset2 := reset1.Add(time.Hour)
+	t.Run("channel-backed agy launcher keeps per-model quota and updates reset", func(t *testing.T) {
+		s.models().RecordHealth(ctx, "worker", "agy-relay", models.HealthResult{
+			Agent:    "agy",
+			Model:    "gemini-4-neon-high",
+			Kind:     models.ErrKindUsageLimit,
+			Err:      "Individual quota reached. Resets in 2h.",
+			ResetsAt: &reset1,
+			Source:   models.HealthSourceSession,
+		})
+		h, ok := s.models().LauncherHealth(ctx, "worker", "agy-relay")
+		if !ok || !h.AgyQuota() {
+			t.Fatalf("LauncherHealth(agy-relay) = (%+v, %v), want AgyQuota=true", h, ok)
+		}
+		gotReset, blocked := h.AgyModelQuota("gemini-4-neon-high")
+		if !blocked || gotReset == nil || !gotReset.Equal(reset1) {
+			t.Fatalf("AgyModelQuota(gemini-4-neon-high) = (%v, %v), want (%v, true)", gotReset, blocked, reset1)
+		}
+		if _, otherBlocked := h.AgyModelQuota("gemini-4-hydrogen-high"); otherBlocked {
+			t.Fatal("unrelated model gemini-4-hydrogen-high must not be blocked")
+		}
+		if _, unavailable := s.models().ModelQuotaUnavailable(ctx, "worker", "agy-relay", "gemini-4-neon-high"); !unavailable {
+			t.Fatal("ModelQuotaUnavailable(agy-relay, gemini-4-neon-high) = false, want true")
+		}
+		if _, unavailable := s.models().ModelQuotaUnavailable(ctx, "worker", "agy-relay", "gemini-4-hydrogen-high"); unavailable {
+			t.Fatal("ModelQuotaUnavailable(agy-relay, gemini-4-hydrogen-high) = true, want false")
+		}
+		if probe, _ := h.AgyQuotaProbe(time.Now().UTC()); probe != "gemini-4-neon-high" {
+			t.Fatalf("AgyQuotaProbe = %q, want gemini-4-neon-high", probe)
+		}
+
+		// Newer limit evidence on the same model updates the per-model reset time.
+		s.models().RecordHealth(ctx, "worker", "agy-relay", models.HealthResult{
+			Agent:    "agy",
+			Model:    "gemini-4-neon-high",
+			Kind:     models.ErrKindUsageLimit,
+			Err:      "Individual quota reached. Resets in 3h.",
+			ResetsAt: &reset2,
+			Source:   models.HealthSourceSession,
+		})
+		h2, _ := s.models().LauncherHealth(ctx, "worker", "agy-relay")
+		gotReset2, blocked2 := h2.AgyModelQuota("gemini-4-neon-high")
+		if !blocked2 || gotReset2 == nil || !gotReset2.Equal(reset2) {
+			t.Fatalf("updated AgyModelQuota(gemini-4-neon-high) = (%v, %v), want (%v, true)", gotReset2, blocked2, reset2)
+		}
+
+		// A passing turn on another model keeps gemini-4-neon-high blocked; passing on gemini-4-neon-high clears it.
+		s.models().RecordHealth(ctx, "worker", "agy-relay", models.HealthResult{
+			Ok:     true,
+			Agent:  "agy",
+			Model:  "gemini-4-hydrogen-high",
+			Source: models.HealthSourceSession,
+		})
+		h3, _ := s.models().LauncherHealth(ctx, "worker", "agy-relay")
+		if _, stillBlocked := h3.AgyModelQuota("gemini-4-neon-high"); !stillBlocked {
+			t.Fatal("unrelated model success cleared gemini-4-neon-high quota block")
+		}
+		s.models().RecordHealth(ctx, "worker", "agy-relay", models.HealthResult{
+			Ok:     true,
+			Agent:  "agy",
+			Model:  "gemini-4-neon-high",
+			Source: models.HealthSourceSession,
+		})
+		h4, _ := s.models().LauncherHealth(ctx, "worker", "agy-relay")
+		if h4.State != models.HealthOK {
+			t.Fatalf("after gemini-4-neon-high success, state = %q, want ok (%+v)", h4.State, h4)
+		}
+	})
+
+	t.Run("single-endpoint managed agy launcher records model quota even when r.Agent is empty", func(t *testing.T) {
+		putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+			Name: "agy-managed", Agent: "agy", BaseURL: "https://gw.example",
+		}})
+		s.models().RecordHealth(ctx, "worker", "agy-managed", models.HealthResult{
+			Model:    "gemini-4-neon-high",
+			Kind:     models.ErrKindUsageLimit,
+			Err:      "You have exhausted your capacity on this model. Resets in 2h.",
+			ResetsAt: &reset1,
+			Source:   models.HealthSourceSession,
+		})
+		h, ok := s.models().LauncherHealth(ctx, "worker", "agy-managed")
+		if !ok || !h.AgyQuota() {
+			t.Fatalf("LauncherHealth(agy-managed) = (%+v, %v), want AgyQuota=true", h, ok)
+		}
+		gotReset, blocked := h.AgyModelQuota("gemini-4-neon-high")
+		if !blocked || gotReset == nil || !gotReset.Equal(reset1) {
+			t.Fatalf("AgyModelQuota(gemini-4-neon-high) = (%v, %v), want (%v, true)", gotReset, blocked, reset1)
+		}
+	})
+}

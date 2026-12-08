@@ -222,7 +222,12 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		cleanErr = textfmt.LauncherErrorSummary(cleanErr, 400)
 	}
 	families := limitFamilies(cleanErr)
-	if (r.Agent == "agy" || launcher == "agy" || rec != nil && rec.Agent == "agy") && r.Model != "" {
+	agent := cmp.Or(r.Agent, target.runtime)
+	if agent == "" && rec != nil {
+		agent = rec.Agent
+	}
+	agyModel := (agent == "agy" || launcher == "agy") && r.Model != ""
+	if agyModel {
 		families = []string{"model:" + strings.ToLower(r.Model)}
 	}
 	kind := ""
@@ -329,6 +334,24 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		rec.Agent = target.runtime
 	}
 	rec.ResetsAt, rec.LimitModels, rec.LimitResets = nil, nil, nil
+	foldUsageLimit := func() {
+		merged := LauncherHealth{}
+		if limited {
+			merged = old
+		}
+		FoldLimit(&merged, families, LimitResetOf(r, at))
+		if agyModel && !at.Before(old.CheckedAt) {
+			resets := merged.limitResets()
+			key := "model:" + strings.ToLower(r.Model)
+			if reset := LimitResetOf(r, at); reset != nil {
+				resets[key] = *reset
+			} else {
+				delete(resets, key)
+			}
+			merged.LimitResets, merged.ResetsAt = resets, familiesReset(merged.LimitModels, resets)
+		}
+		rec.LimitModels, rec.LimitResets, rec.ResetsAt = merged.LimitModels, merged.LimitResets, merged.ResetsAt
+	}
 	if target.multiProto && target.protocol != "" {
 		ep := assistantwire.EndpointHealth{
 			Protocol:  target.protocol,
@@ -357,12 +380,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			}
 			if kind == ErrKindUsageLimit {
 				rec.BlockedReason = ""
-				merged := LauncherHealth{}
-				if limited {
-					merged = old
-				}
-				FoldLimit(&merged, limitFamilies(cleanErr), LimitResetOf(r, at))
-				rec.LimitModels, rec.LimitResets, rec.ResetsAt = merged.LimitModels, merged.LimitResets, merged.ResetsAt
+				foldUsageLimit()
 			}
 		}
 		rec.Endpoints = upsertEndpointHealth(rec.Endpoints, ep)
@@ -402,22 +420,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			// The request got through to the subscription, whose limit is used up: nothing is broken, so no repair
 			// is due (repairNow) and a block for an earlier error no longer stands. The reset clears it.
 			rec.State, rec.BlockedReason = HealthFailing, ""
-			merged := LauncherHealth{}
-			if limited {
-				merged = old
-			}
-			FoldLimit(&merged, families, LimitResetOf(r, at))
-			if (r.Agent == "agy" || launcher == "agy" || old.Agent == "agy") && r.Model != "" && !at.Before(old.CheckedAt) {
-				resets := merged.limitResets()
-				key := "model:" + strings.ToLower(r.Model)
-				if reset := LimitResetOf(r, at); reset != nil {
-					resets[key] = *reset
-				} else {
-					delete(resets, key)
-				}
-				merged.LimitResets, merged.ResetsAt = resets, familiesReset(merged.LimitModels, resets)
-			}
-			rec.LimitModels, rec.LimitResets, rec.ResetsAt = merged.LimitModels, merged.LimitResets, merged.ResetsAt
+			foldUsageLimit()
 		case rec.State == "" || rec.State == HealthOK || rec.State == HealthNotLoggedIn:
 			rec.State = HealthFailing
 		}
