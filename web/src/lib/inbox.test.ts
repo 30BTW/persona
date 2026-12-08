@@ -293,6 +293,8 @@ describe("小工具", () => {
     expect(shortTime(new Date(2026, 6, 1, 12, 0).toISOString(), now)).toBe("7月1日");
     expect(shortTime(new Date(2025, 0, 2, 12, 0).toISOString(), now)).toBe("2025-01-02");
     expect(shortTime("0001-01-01T00:00:00Z", now)).toBe("");
+    // the Apple reference date's zero a rewound logical conversation carries (#25251): no pseudo-date, as when() has none
+    expect(shortTime("2001-01-01T00:00:00Z", now)).toBe("");
     expect(shortTime(undefined, now)).toBe("");
   });
 });

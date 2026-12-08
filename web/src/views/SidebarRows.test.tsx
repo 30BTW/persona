@@ -194,7 +194,8 @@ describe("where an agent was opened, as a mark at its row's end (#2526)", () => 
   });
   it("gives the title the text column instead of reserving room for source words", () => {
     const html = render({ space_kind: "codex_app", source_kind: "codex_history", agent_name: "Codex App" });
-    expect(html).toMatch(/<span class="[^"]*flex-1 truncate[^"]*min-w-0[^"]*">整理文档<\/span>/);
+    // the title is what a row is read by: it keeps its minimum width (never squeezed to nothing by the source mark)
+    expect(html).toMatch(/<span class="[^"]*flex-1 truncate[^"]*min-w-\(--row-title-min\)[^"]*">整理文档<\/span>/);
     expect(html).not.toMatch(/>[^<]*Codex App[^<]*</);
     expect(html).not.toContain("basis-auto");
     expect(link(html)).not.toContain(" title=");
@@ -205,6 +206,28 @@ describe("where an agent was opened, as a mark at its row's end (#2526)", () => 
     expect(html).toMatch(/class="[^"]*font-medium text-ink[^"]*">1125 \| Design \| Sidebar review<\/span>/);
     expect(html).not.toMatch(/>[^<]*Antigravity[^<]*</);
     expect(html).not.toContain("data-row-age");
+  });
+});
+
+// A narrow sidebar that squeezed the title to nothing (the owner's screenshot, 2026-12-07): a switched-machine capsule
+// and a time, both shrink-0, took every pixel of a row whose title was `flex-1 … min-w-0`. The title now keeps a named
+// minimum and the secondary items give way first (container queries on the sidebar root).
+describe("a row's title keeps its room beside end metadata", () => {
+  const render = (extra = {}) => renderToStaticMarkup(<SessionRow {...rowProps} s={{ ...session, updated_at: "2026-12-07T11:06:00Z" }} active={false} onMenu={() => {}} {...extra} />);
+  const titleSpan = (html: string) => html.match(/<span class="([^"]*)">整理文档<\/span>/)?.[1] ?? "";
+  it("always keeps the named minimum width on the title, never min-w-0", () => {
+    const html = render({ hint: "2 need you", hintFull: true, keepTrailing: true });
+    expect(titleSpan(html)).toContain("min-w-(--row-title-min)");
+    expect(titleSpan(html)).not.toContain("min-w-0");
+  });
+  it("lets the time give way in a narrow column (container query), after the capsule has", () => {
+    const html = render({ hintFull: true, keepTrailing: true });
+    const when = html.match(/<time [^>]*class="([^"]*)"/)?.[1] ?? "";
+    expect(when).toContain("@max-[250px]:hidden");
+  });
+  it("lets a source mark give way at the least widths (the switched-machine capsule goes first, from 320px)", () => {
+    const html = renderToStaticMarkup(<SessionRow {...rowProps} s={{ ...session, space_kind: "codex_app", source_kind: "codex_history" }} active={false} />);
+    expect(html).toMatch(/data-source="desktop"[^>]*class="[^"]*@max-\[264px\]:hidden/);
   });
 });
 

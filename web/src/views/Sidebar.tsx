@@ -643,7 +643,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: mainWaiting.count, onMenu: onMainMenu };
   return (
     <InSidebarRoot.Provider value>
-    <aside data-sidebar-root className="flex h-full w-full flex-col bg-canvas">
+    <aside data-sidebar-root className="@container flex h-full w-full flex-col bg-canvas">
       <div className="px-2.5 pt-2.5">
         {/* the head: the assistant, then search (⌘K) as an icon beside it, then the fold to the rail; the main chat is
             Persona chats' first row (a phone's drawer keeps its icon here, where the rows are further down) */}

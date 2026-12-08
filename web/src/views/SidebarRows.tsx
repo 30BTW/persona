@@ -129,12 +129,13 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
           <PersonaAvatar size={18} />
           {result && <span className="absolute -bottom-1 -right-1 flex rounded-full bg-canvas"><UnseenResultMark small /></span>}
         </span>
-        <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink">{label}</span>
+        <span className="min-w-(--row-title-min) flex-1 truncate text-meta font-medium text-ink">{label}</span>
         {execMachine && main && (
           <span
             data-execution-machine={main.execution_machine_id}
             title={t("chat-chatview.running_on_computer", { computer: execMachine })}
-            className="max-w-24 shrink-0 truncate rounded-full bg-field px-1.5 py-0.5 text-label text-ink-3"
+            // the title keeps its room (--row-title-min); the capsule shrinks first, then leaves the line in a narrow column
+            className="max-w-24 shrink-0 truncate rounded-full bg-field px-1.5 py-0.5 text-label text-ink-3 @max-[320px]:hidden"
           >
             {execMachine}
           </span>
@@ -619,8 +620,11 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const aside = overlayMenu && !active ? "group-hover/row:invisible" : undefined;
   // A 常驻 row's counts stay on screen while the ⋯ fades in beside them (#6214).
   const hintAside = keepTrailing ? undefined : aside;
-  // Behind a prefix or beside a lead's full hint, the title keeps room for a few characters: secondary text gives way first.
-  const titleMin = prefix || (hintFull && tail) ? ROW_TITLE_MIN : "min-w-0";
+  // The title is what a row is read by, so it always keeps room for a few characters (ROW_TITLE_MIN): every other
+  // item at the row's end gives way first (`asideItemsGiveWay` below), and the machine capsule shrinks. Without a floor
+  // a title sized `flex-1 … min-w-0` (basis 0) was squeezed to 0px — a blank row — by the shrink-0 capsule, counts and
+  // time, even at the default width when a row ran on another computer (the owner's screenshot, 2026-12-07).
+  const titleMin = ROW_TITLE_MIN;
   // The tab's name gives way before the session title does.
   const titleFirst = tail ? "basis-auto" : undefined;
   const heldCards = heldOnly || (s.view?.reason?.kind === "cards" && s.view.reason.held);
@@ -644,6 +648,17 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const execMachine = useStore((st) =>
     chatRow && isSwitchedMachine(s, st.assistant?.machine_id) ? machineWithHub(executionMachineId(s), st.machines) : "",
   );
+  // Secondary items at the row's end step aside for the ⋯ on hover, and in a narrow sidebar give way to the title
+  // instead of taking its room. The sidebar root is a container (Sidebar.tsx `@container`), so these variants test the
+  // column's own width, not the window. The machine capsule goes first (its tooltip keeps "running on …") from 320px,
+  // so the 284px default keeps the title, the waiting count and the time; then, at the least widths a drag allows, the
+  // decorations (the source/origin/status marks, a tab's name) and finally the time. Optional, not `hidden`: a hidden
+  // element still lays out for `sr-only`/`space-y` parents, and no selector here names `.hidden`, so the hover-⋯
+  // overlay still hides what it hid (`.invisible(hover)`).
+  const capsuleGiveWay = "@max-[320px]:hidden";
+  const asideItemsGiveWay = "@max-[264px]:hidden";
+  // The time outlives the capsule and the decorations: it is what the row's end says (S-D4), so it leaves last.
+  const timeGiveWay = "@max-[250px]:hidden";
   // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by. A long
   // title no longer squeezes the name away (the owner, 2026-12-02): the name keeps its width up to 40% of the line,
   // truncated past that, and the title gives way
@@ -885,43 +900,44 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           {displayTitle}
         </span>
       )}
-      {host && <span className={cx("shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3", aside)}>{host}</span>}
+      {host && <span className={cx("shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3", aside, asideItemsGiveWay)}>{host}</span>}
       {showTodoTag && !thin && s.todo && (
         <span
-          className={cx("flex shrink-0 items-center justify-center rounded bg-hover px-1 py-0.5 text-ink-3", aside)}
+          className={cx("flex shrink-0 items-center justify-center rounded bg-hover px-1 py-0.5 text-ink-3", aside, asideItemsGiveWay)}
           title={t("sidebar.todo_tag", { title: s.todo.title })}
           aria-label={t("sidebar.todo_tag", { title: s.todo.title })}
         >
           <Icon name="todo" size={10} stroke={2} />
         </span>
       )}
-      {pinned && <Icon name="pin" size={10} stroke={2} className={cx("shrink-0 text-ink-3", aside)} />}
+      {pinned && <Icon name="pin" size={10} stroke={2} className={cx("shrink-0 text-ink-3", aside, asideItemsGiveWay)} />}
       {execMachine && (
         <span
           data-execution-machine={s.execution_machine_id}
           title={t("chat-chatview.running_on_computer", { computer: execMachine })}
-          className={cx("max-w-24 shrink-0 truncate rounded-full bg-field px-1.5 py-0.5 text-label text-ink-3", aside)}
+          // the capsule is the first to give way (the title and the count stay)
+          className={cx("max-w-24 shrink-0 truncate rounded-full bg-field px-1.5 py-0.5 text-label text-ink-3", aside, capsuleGiveWay)}
         >
           {execMachine}
         </span>
       )}
-      {origin && <OriginMark origin={origin} size={16} className={aside} session={s} />}
+      {origin && <OriginMark origin={origin} size={16} className={cx(aside, asideItemsGiveWay)} session={s} />}
       {/* the row's ⋯ takes the end on hover: what is there steps aside instead of showing half under it */}
-      {tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside)}>{tail}</span>}
+      {tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside, asideItemsGiveWay)}>{tail}</span>}
       {/* the row's end says one thing (S-D4): what waits on you when something does (a count, or Awaiting reply, its mark the
           same green), else when it last moved, by the one time rule (<When>, DESIGN_SYSTEM.md "5.8 Times": "Just now",
           minutes, hours within today, the date before it; the exact time on hover), as the phone's list does;
           a Lark group or desktop app keeps its mark, which opens where it came from, while a terminal (most rows) needs none */}
-      {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={aside} />}
-      {thin && awaiting && pendingCount === 0 && <span className={cx("shrink-0 whitespace-nowrap text-submeta font-medium text-green", aside)}>{stateName("awaits_reply")}</span>}
-      {endsInTime && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside)} />}
+      {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={cx(aside, asideItemsGiveWay)} />}
+      {thin && awaiting && pendingCount === 0 && <span className={cx("shrink-0 whitespace-nowrap text-submeta font-medium text-green", aside, asideItemsGiveWay)}>{stateName("awaits_reply")}</span>}
+      {endsInTime && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside, timeGiveWay)} />}
       {!chatRow && result ? (
         <span className={cx("inline-flex shrink-0 items-center gap-1", aside)}>
           <UnseenResultMark small />
           {pendingBadge}
         </span>
       ) : pendingBadge}
-      {chatRow && !tail && s.updated_at && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside)} />}
+      {chatRow && !tail && s.updated_at && <When at={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", aside, timeGiveWay)} />}
     </RowTag>
   );
   // 常驻 rows keep their counts on hover (#6214): the ⋯ lives in a reserved end slot that fades in instead of an

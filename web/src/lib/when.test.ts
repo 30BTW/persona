@@ -98,6 +98,21 @@ describe("when", () => {
     }
   });
 
+  // The owner's screenshot (2026-12-07): a sidebar row drew "2001年1月1日". That is the Apple reference date's zero
+  // (`Date(timeIntervalSinceReferenceDate: 0)`), a placeholder an Apple client sends for "no time"; Apple's own
+  // `isMeaningful` floors at 2000-01-01 and lets it through, so the web floors later (lib/times.ts, 2020) and a row
+  // never draws a pseudo-date. Any real placeholder before 2020 is a "no time" too.
+  it("treats the Apple reference-date zero (2001-01-01) and other pre-2020 placeholders as empty", async () => {
+    process.env.TZ = "Asia/Shanghai";
+    for (const lang of LANGS) {
+      await initI18n(lang);
+      for (const bad of ["2001-01-01T00:00:00Z", "2001-12-31T23:59:59Z", "2019-12-31T23:59:59Z"]) {
+        expect(when(bad, Date.parse("2026-12-06T10:00:00Z")), `${lang} ${bad}`).toBe("");
+        expect(whenExact(bad), `${lang} exact ${bad}`).toBe("");
+      }
+    }
+  });
+
   it("gives the exact moment for hover and screen readers", async () => {
     process.env.TZ = "Asia/Shanghai";
     await initI18n("en");

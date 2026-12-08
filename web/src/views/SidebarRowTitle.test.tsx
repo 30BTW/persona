@@ -29,10 +29,11 @@ describe("a pinned direction row's title beside long metadata", () => {
     expect(metadata).toContain("truncate");
     expect(metadata).not.toContain("shrink-0");
   });
-  it("keeps the ordinary title basis when there is no trailing metadata", () => {
+  it("keeps the same named minimum when there is no trailing metadata, so no time or count can ever zero it", () => {
     const html = renderToStaticMarkup(<SessionRow {...props} hintFull showState={false} keepTrailing onMenu={() => {}} />);
-    expect(titleOf(html)).toContain("min-w-0");
-    expect(titleOf(html)).not.toContain("--row-title-min");
+    // (the title used to fall back to min-w-0 here, and a switched-machine capsule beside it crushed it to a blank row)
+    expect(titleOf(html)).toContain("min-w-(--row-title-min)");
+    expect(titleOf(html)).not.toContain("min-w-0");
   });
   it("keeps the same minimum on the title column when a draft adds a second line", () => {
     localStorage.setItem("draft:mac/s1", "unfinished");
@@ -66,10 +67,11 @@ describe("an agent row's title with a prefix after it", () => {
     expect(titleOf(html)).toContain("truncate");
   });
 
-  it("without a prefix it is what it was", () => {
+  it("without a prefix it keeps the same named minimum as with one", () => {
     const html = renderToStaticMarkup(<SessionRow {...props} />);
-    expect(titleOf(html)).toContain("min-w-0");
-    expect(html).not.toContain("--row-title-min");
+    // the title always keeps room for a few characters (ROW_TITLE_MIN); a bare row is not the exception that collapsed
+    expect(titleOf(html)).toContain("min-w-(--row-title-min)");
+    expect(titleOf(html)).not.toContain("min-w-0");
   });
 
   it("draws no 终端 mark for a terminal pane, and a tab with several panes leaves a desktop mark to its pane rows", () => {

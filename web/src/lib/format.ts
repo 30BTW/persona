@@ -6,6 +6,7 @@ import { agentId, normalizeTraeCliName, sessionAgent, sessionAgentName } from ".
 import { usageLimitLabel } from "./usage-limit";
 import { workLine } from "./work";
 import { closeoutLine, closeoutSuffix, shownCloseout } from "./closeout";
+import { isMeaningfulTime } from "./times";
 
 // Missing session metadata is not permission to write. A native row (no source_kind) that carries capabilities is held
 // to them, as every other source is: a stopped Agent's row says read and terminal only (#4754). A native row without
@@ -356,11 +357,12 @@ export function clock(iso?: string): string {
   return t("lib-format.date_time", { date: formatDate(d, { month: "short", day: "numeric" }), time: hm });
 }
 
-/** 18:20 today, "Yesterday", "Wed" within the week, "Oct 28" this year, else 2025-10-28 (LarkTime.short). */
+/** 18:20 today, "Yesterday", "Wed" within the week, "Oct 28" this year, else 2025-10-28 (LarkTime.short). "" for no
+ *  real time (lib/times.ts): the same floor `when` holds, so a row given the Apple reference date's zero (2001-01-01, a
+ *  logical conversation rewound by a 0-step segment, #25251/#25258) reads no pseudo-date here either. */
 export function shortTime(iso?: string, now = new Date()): string {
-  if (!iso) return "";
+  if (!iso || !isMeaningfulTime(iso, now.getTime())) return "";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime()) || d.getFullYear() < 2000) return "";
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 86400_000);
   if (days <= 0) return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -393,15 +395,15 @@ export function whenForm(at: number, now: number): WhenForm {
 }
 
 /** A past moment in words by the one time rule (whenForm): "Just now", "18 minutes ago", "3 hours ago", "Dec 4",
- *  "Dec 30, 2025". "" when there is no valid time (including Go's zero time "0001-01-01T00:00:00Z" and the Unix epoch
- *  sentinel). The exact time goes in its hover text and spoken label (whenExact). */
-function validWhenMs(iso?: string): number {
-  const at = iso ? Date.parse(iso) : NaN;
-  return Number.isFinite(at) && at >= 86_400_000 ? at : NaN;
+ *  "Dec 30, 2025". "" when there is no real time: not a time at all, Go's zero time "0001-01-01T00:00:00Z", the Unix
+ *  epoch sentinel, or the Apple reference date's zero ("2001-01-01T00:00:00Z"). `isMeaningfulTime` decides (lib/times.ts),
+ *  with the floor every one of those falls under. The exact time goes in its hover text and spoken label (whenExact). */
+function validWhenMs(iso: string | undefined, now: number): number {
+  return isMeaningfulTime(iso, now) ? Date.parse(iso) : NaN;
 }
 
 export function when(iso?: string, now = Date.now()): string {
-  const at = validWhenMs(iso);
+  const at = validWhenMs(iso, now);
   if (!Number.isFinite(at)) return "";
   const w = whenForm(at, now);
   switch (w.form) {
@@ -418,7 +420,7 @@ export function when(iso?: string, now = Date.now()): string {
 
 /** The exact moment behind `when`, for its hover text and spoken label: "Dec 4, 2026, 14:41". */
 export function whenExact(iso?: string): string {
-  const at = validWhenMs(iso);
+  const at = validWhenMs(iso, Date.now());
   return Number.isFinite(at) ? formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : "";
 }
 
