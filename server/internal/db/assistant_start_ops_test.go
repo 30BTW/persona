@@ -11,6 +11,27 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// The state column's text and AssistantStartOpState convert both ways for every state the CHECK constraint allows,
+// and any other text is no state.
+func TestAssistantStartOpStateColumnText(t *testing.T) {
+	for raw, want := range map[string]AssistantStartOpState{
+		"pending": AssistantStartOpPending, "done": AssistantStartOpDone, "failed": AssistantStartOpFailed, "unknown": AssistantStartOpUnknown,
+	} {
+		got, ok := ParseAssistantStartOpState(raw)
+		if !ok || got != want || !got.Valid() || got.String() != raw {
+			t.Errorf("%q: parsed %v (%v), valid %v, written back %q", raw, got, ok, got.Valid(), got.String())
+		}
+	}
+	for _, raw := range []string{"", "PENDING", " done", "started", "unknown\n"} {
+		if got, ok := ParseAssistantStartOpState(raw); ok || got.Valid() || got != (AssistantStartOpState{}) {
+			t.Errorf("%q read as state %q", raw, got.String())
+		}
+	}
+	if (AssistantStartOpState{}).Valid() || (AssistantStartOpState{}).String() != "" {
+		t.Error("the zero state is valid")
+	}
+}
+
 func TestAssistantStartOpsLifecycleAndLateFinishAfterRecovery(t *testing.T) {
 	if !slices.Contains(ManagerTables(), "assistant_start_ops") || slices.Contains(HubTables(), "assistant_start_ops") {
 		t.Fatalf("assistant_start_ops must belong to ManagerTables only: manager=%v hub=%v",

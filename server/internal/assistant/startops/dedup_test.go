@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -363,7 +368,7 @@ func TestSlotSwitchLateFinishGraceAndExpiry(t *testing.T) {
 	}
 }
 
-func TestNoHeaderInvalidUUIDAndPanicHandling(t *testing.T) {
+func TestNoHeaderAndInvalidUUID(t *testing.T) {
 	st := NewMemStore(nil, 64)
 	d := New()
 
@@ -396,19 +401,8 @@ func TestNoHeaderInvalidUUIDAndPanicHandling(t *testing.T) {
 		t.Fatalf("invalid UUID = %d %s", wBad.Code, wBad.Body.String())
 	}
 
-	// Panic inside run does not deadlock and finalizes receipt as unknown.
-	const panicOp proto.StartOpID = "88888888-8888-4888-8888-888888888888"
-	wPanic := httptest.NewRecorder()
-	d.ServeStart(t.Context(), st, wPanic, startReq(panicOp.String(), "extension", "lark", ""), samplePayload("panic"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
-		panic(errors.New("boom"))
-	})
-	if wPanic.Code != http.StatusBadGateway {
-		t.Fatalf("panic status = %d %s", wPanic.Code, wPanic.Body.String())
-	}
-	op, err := st.AssistantStartOp(t.Context(), panicOp)
-	if err != nil || op == nil || op.State != db.AssistantStartOpUnknown {
-		t.Fatalf("panic receipt = %+v err=%v", op, err)
-	}
+	// A start that panics is not answered here: the panic is not swallowed (TestStartPanicEndsTheProcessAfterCleanup),
+	// and a run that never returns leaves an unknown receipt and an in-doubt answer (TestAbandonedRunLeavesUnknownReceipt).
 }
 
 func TestUnknownReceiptReconcilesViaNodeStartStatus(t *testing.T) {
@@ -496,5 +490,64 @@ func TestUnknownReceiptReconcilesViaNodeStartStatus(t *testing.T) {
 	}
 	if runs.Load() != 1 {
 		t.Fatalf("runs = %d, want 1", runs.Load())
+	}
+}
+
+// A run that never returns normally (runtime.Goexit here, which runs the same deferred cleanup a panic does without
+// ending the test binary) leaves its receipt unknown, so no retry starts a second conversation blindly, and answers its
+// caller "in doubt".
+func TestAbandonedRunLeavesUnknownReceipt(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	const opID proto.StartOpID = "88888888-8888-4888-8888-888888888888"
+	w := httptest.NewRecorder()
+	New().ServeStart(t.Context(), st, w, startReq(opID.String(), "extension", "lark", ""), samplePayload("abandoned"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		runtime.Goexit()
+		return Outcome{}
+	})
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != http.StatusBadGateway || err != nil || body["code"] != codeSendInDoubt || body["delivered"] != "unknown" {
+		t.Fatalf("abandoned start answered %d %s, want 502 %s", w.Code, w.Body.String(), codeSendInDoubt)
+	}
+	if op, err := st.AssistantStartOp(t.Context(), opID); err != nil || op == nil || op.State != db.AssistantStartOpUnknown {
+		t.Fatalf("abandoned receipt = %+v err=%v, want unknown", op, err)
+	}
+}
+
+// panicChildEnv makes this test binary the child of TestStartPanicEndsTheProcessAfterCleanup.
+const panicChildEnv = "STARTOPS_PANIC_CHILD"
+
+// printingStore says each receipt write on stdout before making it, so a parent sees what a dying child wrote.
+type printingStore struct{ *MemStore }
+
+func (p printingStore) FinishAssistantStartOp(ctx context.Context, opID proto.StartOpID, state db.AssistantStartOpState, result []byte) error {
+	fmt.Fprintf(os.Stdout, "receipt %s %s\n", opID, state)
+	return p.MemStore.FinishAssistantStartOp(ctx, opID, state, result)
+}
+
+// A panic in a start is not swallowed: it ends the process, as it did before the start ran detached, and only after
+// the deferred cleanup has marked the receipt unknown (the next manager's RecoverAssistantStartOps covers the rest).
+// The panic runs in a child process, since it ends the process it happens in.
+func TestStartPanicEndsTheProcessAfterCleanup(t *testing.T) {
+	const opID proto.StartOpID = "99999999-9999-4999-8999-999999999999"
+	if os.Getenv(panicChildEnv) == "1" {
+		w := httptest.NewRecorder()
+		New().ServeStart(context.Background(), printingStore{NewMemStore(nil, 64)}, w, startReq(opID.String(), "extension", "lark", ""), samplePayload("panic"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+			panic("synthetic start panic")
+		})
+		select {} // the panic ends the process; returning here would mean it was swallowed
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartPanicEndsTheProcessAfterCleanup$", "-test.count=1")
+	cmd.Env = append(os.Environ(), panicChildEnv+"=1")
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || ctx.Err() != nil || !strings.Contains(stderr.String(), "panic: synthetic start panic") {
+		t.Fatalf("the start's panic did not end the child: %v (deadline: %v)\nstderr: %s", err, ctx.Err(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "receipt "+opID.String()+" unknown") {
+		t.Fatalf("the child ended before marking its receipt unknown; stdout: %s", stdout.String())
 	}
 }

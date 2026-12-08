@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,24 +12,33 @@ import (
 )
 
 // AssistantStartOpState is the persisted lifecycle state of a conversation-start deduplication receipt
-// (migrations/manager/20261208023734_assistant_start_ops.sql).
-type AssistantStartOpState string
+// (migrations/manager/20261208023734_assistant_start_ops.sql): one of the four values below, a closed set rather than a
+// named string, so no other text passes for a state. The column is read with ParseAssistantStartOpState and written
+// with String. The zero value is no state: Valid says false.
+type AssistantStartOpState struct{ name string }
 
-const (
-	AssistantStartOpPending AssistantStartOpState = "pending"
-	AssistantStartOpDone    AssistantStartOpState = "done"
-	AssistantStartOpFailed  AssistantStartOpState = "failed"
-	AssistantStartOpUnknown AssistantStartOpState = "unknown"
+var (
+	AssistantStartOpPending = AssistantStartOpState{"pending"}
+	AssistantStartOpDone    = AssistantStartOpState{"done"}
+	AssistantStartOpFailed  = AssistantStartOpState{"failed"}
+	AssistantStartOpUnknown = AssistantStartOpState{"unknown"}
 )
 
-// Valid reports whether s is one of the persisted assistant_start_ops states.
-func (s AssistantStartOpState) Valid() bool {
-	switch s {
-	case AssistantStartOpPending, AssistantStartOpDone, AssistantStartOpFailed, AssistantStartOpUnknown:
-		return true
+// ParseAssistantStartOpState is the state the state column holds; false for any other text.
+func ParseAssistantStartOpState(raw string) (AssistantStartOpState, bool) {
+	for _, s := range []AssistantStartOpState{AssistantStartOpPending, AssistantStartOpDone, AssistantStartOpFailed, AssistantStartOpUnknown} {
+		if s.name == raw {
+			return s, true
+		}
 	}
-	return false
+	return AssistantStartOpState{}, false
 }
+
+// String is the state as the state column holds it ("" for the zero value).
+func (s AssistantStartOpState) String() string { return s.name }
+
+// Valid reports whether s is one of the persisted assistant_start_ops states.
+func (s AssistantStartOpState) Valid() bool { return s.name != "" }
 
 // AssistantStartOp is one durable POST /api/v1/assistant/conversations receipt keyed by X-Persona-Op-Id.
 type AssistantStartOp struct {
@@ -80,7 +90,11 @@ func (d *DB) AssistantStartOp(ctx context.Context, opID proto.StartOpID) (*Assis
 		return nil, err
 	}
 	op.OpID = proto.StartOpID(rawID)
-	op.State = AssistantStartOpState(rawState)
+	state, ok := ParseAssistantStartOpState(rawState)
+	if !ok {
+		return nil, fmt.Errorf("assistant start op %s: unknown state %q", rawID, rawState)
+	}
+	op.State = state
 	if recoveredAt != nil {
 		op.RecoveredAt = recoveredAt.UTC()
 	}
@@ -97,7 +111,7 @@ func (d *DB) FinishAssistantStartOp(ctx context.Context, opID proto.StartOpID, s
 	}
 	_, err := d.pool.Exec(ctx, `UPDATE assistant_start_ops SET state = $2, result = $3, recovered_at = NULL, updated_at = now()
 		WHERE op_id = $1 AND `+unfinishedAssistantStartOp,
-		opID.String(), string(state), payload)
+		opID.String(), state.String(), payload)
 	return err
 }
 

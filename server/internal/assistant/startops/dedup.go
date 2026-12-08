@@ -59,13 +59,16 @@ func StoreOf(st any) Store {
 	return s
 }
 
-type outcomeDisposition uint8
+// outcomeDisposition is what becomes of a start's receipt: one of the four values below, a closed set rather than a
+// named integer. The zero value, an Outcome nobody classified, is handled as unknown, so it never leads to a second
+// start.
+type outcomeDisposition struct{ name string }
 
-const (
-	dispositionDone outcomeDisposition = iota
-	dispositionFailed
-	dispositionRetryable
-	dispositionUnknown
+var (
+	dispositionDone      = outcomeDisposition{"done"}
+	dispositionFailed    = outcomeDisposition{"failed"}
+	dispositionRetryable = outcomeDisposition{"retryable"}
+	dispositionUnknown   = outcomeDisposition{"unknown"}
 )
 
 // Outcome classifies the HTTP response of one conversation-start attempt. All fields are unexported.
@@ -434,15 +437,16 @@ func (d *Deduper) Do(
 		defer execCancel()
 		claimed := false
 		settled := false
+		// A run that does not return (a panic in the start it does not own) still leaves its receipt unknown and answers
+		// its waiters "in doubt" before the panic goes on and ends the manager, as a panic in a start always did; the
+		// next manager's RecoverAssistantStartOps covers a receipt this could not write. Not recovered here: a defect
+		// is never swallowed outside the listed sites (archguard recover_sites.txt).
 		defer func() {
-			if rec := recover(); rec != nil {
-				d.logf("assistant start op %s panicked: %v", opID, rec)
-			}
 			if !settled {
 				if claimed {
 					pctx, pcancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
 					if err := backing.FinishAssistantStartOp(pctx, opID, db.AssistantStartOpUnknown, nil); err != nil {
-						d.logf("finalize panicked assistant start receipt %s: %v", opID, err)
+						d.logf("finalize abandoned assistant start receipt %s: %v", opID, err)
 					}
 					pcancel()
 				}
