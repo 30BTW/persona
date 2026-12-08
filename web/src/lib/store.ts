@@ -1664,6 +1664,20 @@ export function upsertSession(s: Session, opts: { undelivered?: boolean } = {}) 
   set({ sessions: { ...state.sessions, [s.machine_id]: next }, ...syncAssistant(s.machine_id, [s]) });
 }
 
+/**
+ * Optimistically records an archive/unarchive on the machine's live session row (#26006).
+ * The archive POST succeeds and `refreshAssistant()` drops the conversation from the
+ * assistant snapshot (withArchived=false), but the WS `sessions` list can lag; without
+ * this flag `sidebarConversations` re-injects the stale unarchived live row into Recent
+ * until the next push. The hub's own next sessions push agrees (it carries archived).
+ */
+export function setConversationArchived(machineId: string, sessionId: string, archived: boolean) {
+  const list = state.sessions[machineId];
+  if (!list?.some((x) => x.session_id === sessionId)) return;
+  const next = list.map((x) => (x.session_id === sessionId ? { ...x, archived } : x));
+  set({ sessions: { ...state.sessions, [machineId]: next }, ...syncAssistant(machineId, next) });
+}
+
 /** What became of each conversation the assistant was read again for (unlistedConversations), by the page it was read
  *  for (pageOf: another manager's page reads its own answer): the reads so far, at most UNLISTED_TRIES; whether one is
  *  on its way; and whether a row of it came meanwhile (archived, renamed: a state newer than that read's), in which case
