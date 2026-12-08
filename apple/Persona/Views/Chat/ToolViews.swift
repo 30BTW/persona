@@ -977,13 +977,12 @@ struct CodeBlock: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.codeBackground, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
-            if clipped {
+            if lines.count > maxLines {
                 // In the chat its top stays where it is and the rest opens under it (#3757): animated, the block grew
-                // around the tap and moved what was above it.
-                Button("Show All \(lines.count) Lines [Tool Views 3aed77]") {
-                    toggleInPlace(pin, pinKey, animation: Theme.Motion.standard) { full = true }
+                // around the tap and moved what was above it. Show All N Lines / Show Less (3.10.1 `.all`, #23900).
+                DisclosureButton(kind: .all(lines.count, unit: .lines), open: full, identifier: "code-block.fold") {
+                    toggleInPlace(pin, pinKey, animation: Theme.Motion.standard, closing: full) { full.toggle() }
                 }
-                .font(Theme.Font.labelMedium)
             }
         }
         .chatPinned(pinKey)
@@ -1332,13 +1331,13 @@ struct DiffView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.codeBackground)
             .clipShape(.rect(cornerRadius: Theme.Radius.control, style: .continuous))
-            if clipped {
+            if clipped || full {
                 // Held in place: the rows it adds would push the diff's top, and the call's head above it, up under the
                 // top bar of the upside-down chat (docs/lessons/ios.md, "Every expander inside a chat row needs the pin").
-                Button("Show All \(lines.count) Lines [Tool Views 3aed77]") {
-                    toggleInPlace(pin, pinKey, animation: Theme.Motion.standard) { full = true }
+                // Show All N Lines / Show Less (3.10.1 `.all`, #23900).
+                DisclosureButton(kind: .all(lines.count, unit: .lines), open: full, identifier: "diff-block.fold") {
+                    toggleInPlace(pin, pinKey, animation: Theme.Motion.standard, closing: full) { full.toggle() }
                 }
-                .font(Theme.Font.labelMedium).lineLimit(1)
             }
         }
         .chatPinned(pinKey)

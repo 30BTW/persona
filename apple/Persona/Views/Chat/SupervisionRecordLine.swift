@@ -67,9 +67,8 @@ struct SupervisionInputLine: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if item.fullSize != nil, full == nil {
-                Button("Show Full Text") { showFull = true }
-                    .font(Theme.Font.caption)
-                    .lineLimit(1)
+                // The whole text opens in a sheet, as a card's long text does (`CardFold`; 3.10.1 `.full`, #23900).
+                FoldToggle(open: false, prefix: "supervision-input") { showFull = true }
                     .sheet(isPresented: $showFull) { FullOutputSheet(itemID: item.id, load: loadFullText) }
             }
         }

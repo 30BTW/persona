@@ -52905,7 +52905,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chosen · Hide"
+            "value": "Chosen · Show Less"
           }
         },
         "ja": {
@@ -52927,7 +52927,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chosen · Show full text"
+            "value": "Chosen · Show Full Text"
           }
         },
         "ja": {

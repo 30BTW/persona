@@ -1429,6 +1429,9 @@ struct NoticeRow: View {
     @Environment(\.openTools) private var openTools
     @State private var expandedHere = false
     private var expanded: Bool { openTools?.isOpen("notice-" + item.id) ?? expandedHere }
+    /// The long notice's height cut to four lines, and its whole height: the fold shows only when they differ.
+    @State private var cutHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
     @Environment(\.chatPin) private var pin
 
     var body: some View {
@@ -1441,27 +1444,38 @@ struct NoticeRow: View {
     /// gray text, screens tall (a local command's output): it is a left-aligned box of a few lines instead.
     static func isShort(_ s: String) -> Bool { !s.contains("\n") && s.count <= 60 }
 
+    /// A long notice cut to four lines, with the shared Full Text fold under it only when the words run past them
+    /// (3.10.1 `.full`, #23900): the box used to open on a tap with nothing saying it would.
     private var long: some View {
-        Button {
-            toggleInPlace(pin, "notice-" + item.id, animation: Theme.Motion.state, closing: expanded) {
-                if let openTools { openTools.set("notice-" + item.id, !expanded) } else { expandedHere.toggle() }
-            }
-        } label: {
-            HStack(alignment: .top, spacing: Theme.Space.s) {
-                ThemedIcon(Theme.Icon.info).font(Theme.Font.label).foregroundStyle(.tertiary)
+        HStack(alignment: .top, spacing: Theme.Space.s) {
+            ThemedIcon(Theme.Icon.info).font(Theme.Font.label).foregroundStyle(.tertiary)
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(item.text ?? "")
                     .font(Theme.Font.label)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
                     .lineLimit(expanded ? nil : 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in if !expanded { cutHeight = h } }
+                    .background(alignment: .top) {
+                        Text(item.text ?? "")
+                            .font(Theme.Font.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    }
+                if fullHeight > cutHeight + 1 || expanded {
+                    FoldToggle(open: expanded, prefix: "notice") {
+                        toggleInPlace(pin, "notice-" + item.id, animation: Theme.Motion.state, closing: expanded) {
+                            if let openTools { openTools.set("notice-" + item.id, !expanded) } else { expandedHere.toggle() }
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, Theme.Space.m)
-            .padding(.vertical, Theme.Space.s)
-            .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.vertical, Theme.Space.s)
+        .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
         .chatPinned("notice-" + item.id)
         .contextMenu { CopyButton(text: item.text ?? "") }
     }

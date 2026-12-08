@@ -63,6 +63,8 @@ struct ChildSessionCard: View {
     @State private var expanded = false
     @State private var detail: ChildSessions.Detail?
     @State private var fullResult: String?
+    /// The loaded full result shown whole (Show Full Text) or cut to four lines again (Show Less).
+    @State private var resultOpen = false
 
     private var session: Session? { rows[key] }
 
@@ -121,15 +123,17 @@ struct ChildSessionCard: View {
                 Text(standIn).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(4)
             }
             if let result = fullResult ?? detail?.result, !result.isEmpty {
-                Text(result).font(Theme.Font.secondary).lineLimit(fullResult == nil ? 4 : nil)
+                Text(result).font(Theme.Font.secondary).lineLimit(fullResult != nil && resultOpen ? nil : 4)
             }
-            if fullResult == nil, let id = detail?.resultID, detail?.fullSize != nil {
-                Button {
-                    Task { await loadFull(session, id: id) }
-                } label: {
-                    Text("Show full result [Child Session]").font(Theme.Font.label).lineLimit(1).minimumScaleFactor(0.8)
+            // The rest of a long result loads on the first open; then Show Full Text / Show Less (3.10.1 `.full`, #23900).
+            if let id = detail?.resultID, detail?.fullSize != nil {
+                DisclosureButton(kind: .full, open: fullResult != nil && resultOpen, identifier: "child-session.result") {
+                    if fullResult == nil {
+                        Task { await loadFull(session, id: id); resultOpen = true }
+                    } else {
+                        withAnimation(Theme.Motion.standard) { resultOpen.toggle() }
+                    }
                 }
-                .buttonStyle(.plain)
             }
             if let tool = detail?.lastTool {
                 Text("Last tool: \(tool) [Child Session]").font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
