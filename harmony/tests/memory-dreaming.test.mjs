@@ -9,6 +9,7 @@ import {
   buildMemoryDreamingPayload,
   filterMemoryCards,
   parseMemoryCardsResponse,
+  parseMemoryDreamSource,
   parseMemoryDreamingValue,
   verifyMemoryDreamingEcho
 } from '../entry/src/main/ets/core/MemoryDreaming.ts';
@@ -16,7 +17,7 @@ import {
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '@kit.ArkTS') return { url: 'persona-dream:arkts', shortCircuit: true };
-    if (specifier === '../platform/HubTransport') return { url: 'persona-dream:transport', shortCircuit: true };
+    if (specifier === '../platform/HubTransport' || specifier.endsWith('/platform/HubTransport.ets')) return { url: 'persona-dream:transport', shortCircuit: true };
     if (specifier === '../platform/LocalStore') return { url: 'persona-dream:local-store', shortCircuit: true };
     if (specifier === './MutationStore') return { url: 'persona-dream:mutation-store', shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('../core/')) {
@@ -69,6 +70,8 @@ registerHooks({
 
 const { AdminWorkspace } = await import('../entry/src/main/ets/models/AdminWorkspace.ets');
 const { DemoRepository } = await import('../entry/src/main/ets/models/DemoRepository.ets');
+const { MemoryDreamHistory } = await import('../entry/src/main/ets/models/MemoryDreamHistory.ets');
+const { HttpFailure } = await import('../entry/src/main/ets/platform/HubTransport.ets');
 const createAdminWorkspace = testFixture(AdminWorkspace, workspace => workspace.hide());
 
 function adminClientFixture(state = {}) {
@@ -82,6 +85,7 @@ function adminClientFixture(state = {}) {
     machines: [],
     scope() { return 'profile:' + this.profile.manager; },
     connectionGeneration() { return generation; },
+    isAppInForeground() { return state.foreground !== false; },
     owns(gen, sc) { return this.connected && gen === generation && sc === this.scope(); },
     operationBlocked() { return false; },
     repo() {
@@ -101,6 +105,120 @@ function adminClientFixture(state = {}) {
   };
   return { client, calls, reconnect: () => { generation++; } };
 }
+
+test('memory history retains only the active owner and opens safe anchored Persona sources', async () => {
+  assert.deepEqual(parseMemoryDreamSource('/persona/chat-1?machine=computer&manager=work&at=item%3A7'), {
+    session: 'chat-1', machine: 'computer', manager: 'work', item: 'item:7'
+  });
+  for (const path of ['https://example.com/persona/chat?machine=computer', '//persona/chat?machine=computer',
+    '/persona/chat?machine=computer&machine=second', '/persona/%2Fchat?machine=computer',
+    '/persona/chat?machine=computer&at=%0A', '/persona/chat?at=item']) {
+    assert.equal(parseMemoryDreamSource(path), undefined);
+  }
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const first = adminClientFixture({ onCall: () => pending });
+  const second = adminClientFixture({ manager: 'other', onCall: () => ({ current: { state: 'off' }, history: [] }) });
+  const history = new MemoryDreamHistory();
+  try {
+    history.show(first.client);
+    history.show(second.client);
+    await new Promise(setImmediate);
+    release({ current: { state: 'running' }, history: [] });
+    await new Promise(setImmediate);
+    assert.equal(history.data.current.state, 'off');
+    history.hide();
+    await history.load();
+    assert.equal(history.data, undefined);
+    assert.equal(second.calls.length, 1);
+  } finally { history.hide(); }
+});
+
+test('memory history handles an accepted undo, newer edit conflict, and confirmed restore', async () => {
+  const status = (undo) => ({ current: { state: 'waiting', reason: 'daily_limit' }, history: [], last: {
+    id: 'run-1', state: 'changed', kind: 'preferences', started_at: '2026-12-08T00:00:00Z', change: { before: 'Tea', after: 'Coffee', undo }
+  } });
+  let state = 'available';
+  let reply = 'pending';
+  const fixture = adminClientFixture({ onCall(call) {
+    if (call.method === 'GET') return status(state);
+    assert.equal(call.path, '/api/v1/assistant/memory/dreams/run-1/undo');
+    if (reply === 'conflict') {
+      const error = new Error('conflict');
+      Object.setPrototypeOf(error, HttpFailure.prototype);
+      Object.assign(error, { status: 409, rawBody: JSON.stringify(status(reply)) });
+      throw error;
+    }
+    return status(reply);
+  } });
+  const history = new MemoryDreamHistory();
+  try {
+    history.show(fixture.client);
+    await new Promise(setImmediate);
+    assert.equal(await history.undo('run-1'), false);
+    assert.equal(history.run('run-1').change.undo, 'pending');
+    assert.equal(await history.undo('run-1'), false);
+    assert.equal(fixture.calls.filter(call => call.method === 'POST').length, 1);
+    await history.load();
+    reply = 'conflict';
+    assert.equal(await history.undo('run-1'), false);
+    assert.equal(history.run('run-1').change.undo, 'conflict');
+    assert.equal(history.undoFailed, false);
+    await history.load();
+    reply = 'undone';
+    assert.equal(await history.undo('run-1'), true);
+    assert.equal(history.run('run-1').change.undo, 'undone');
+    state = 'undone';
+    await history.load();
+    assert.equal(history.run('run-1').change.undo, 'undone');
+  } finally { history.hide(); }
+});
+
+test('memory history words match across locales and its panel is on the native Memory route', () => {
+  const keys = locale => JSON.parse(readFileSync(new URL(`../entry/src/main/resources/${locale}/element/memory_dream_history.json`, import.meta.url), 'utf8')).string;
+  const expected = keys('base').map(value => value.name);
+  for (const locale of ['en_US', 'zh_CN', 'ja_JP']) {
+    const translated = keys(locale);
+    assert.deepEqual(translated.map(value => value.name), expected);
+    assert.ok(translated.every(value => value.value.length > 0));
+  }
+  const panel = readFileSync(new URL('../entry/src/main/ets/components/MemoryDreamHistoryPanel.ets', import.meta.url), 'utf8');
+  const workspace = readFileSync(new URL('../entry/src/main/ets/components/AdminWorkspacePage.ets', import.meta.url), 'utf8');
+  const shell = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  assert.match(workspace, /memoryContent\(\)[\s\S]*?MemoryDreamHistoryPanel\(/);
+  assert.match(panel, /buildEditDiffContent\(run.change.before/);
+  assert.match(panel, /this\.onSource\(source\.href\)/);
+  assert.match(shell, /openLinkedResource\(row, undefined, source\.item\)/);
+});
+
+test('a deleted conversation replaces the summary and diff while sources and undo remain available', () => {
+  const resources = JSON.parse(readFileSync(new URL('../entry/src/main/resources/zh_CN/element/memory_dream_history.json',
+    import.meta.url), 'utf8')).string;
+  assert.equal(resources.find(entry => entry.name === 'memory_history_source_deleted').value, '原对话已删除');
+  const panel = readFileSync(new URL('../entry/src/main/ets/components/MemoryDreamHistoryPanel.ets', import.meta.url), 'utf8');
+  assert.match(panel, /run\.change\?\.source_deleted === true \? word\('source_deleted'\) :\s*run\.change\?\.summary/);
+  const review = panel.match(/if \(change\.source_deleted === true\) \{([^}]+)\} else \{([^}]+)\}\s*if \(this\.sources\(change\)/);
+  assert.ok(review);
+  assert.match(review[1], /this\.detailText\(word\('source_deleted'\)\)/);
+  assert.doesNotMatch(review[1], /change\.summary|this\.version/);
+  assert.match(review[2], /this\.detailText\(change\.summary/);
+  assert.match(review[2], /this\.version\(word\('before'\), this\.beforeLines\)/);
+  assert.match(review[2], /this\.version\(word\('after'\), this\.afterLines\)/);
+  assert.match(panel, /canWrite && change\.undo === 'available'/);
+  assert.match(panel, /this\.history\.run\(this\.selected\)\?\.change\?\.source_deleted === true\) this\.clearDiff\(\)/);
+});
+
+test('memory settings can read the saved choice while the computer is offline', async () => {
+  const fixture = adminClientFixture({ onCall(call) {
+    if (call.path.startsWith('/api/v1/assistant/memory')) throw new Error('offline');
+    return { manager: 'work', memory_dreaming: false };
+  } });
+  const workspace = createAdminWorkspace();
+  await workspace.open(fixture.client, 'memory', true);
+  assert.equal(workspace.memoryDreamingSupported, true);
+  assert.equal(workspace.memoryDreaming, false);
+  assert.equal(workspace.error, 'offline');
+});
 
 test('parseMemoryDreamingValue, buildMemoryDreamingPayload, and verifyMemoryDreamingEcho cover wire edge cases', () => {
   assert.equal(parseMemoryDreamingValue({ manager: 'assistant', memory_dreaming: true }), true);

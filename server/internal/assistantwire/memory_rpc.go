@@ -6,8 +6,13 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 )
 
+const (
+	RouteGetMemoryDreams = "GET /api/v1/assistant/memory/dreams"
+	RouteUndoMemoryDream = "POST /api/v1/assistant/memory/dreams/{id}/undo"
+)
+
 func init() {
-	Routes = append(Routes, "PATCH /api/v1/assistant/memory/{name}")
+	Routes = append(Routes, "PATCH /api/v1/assistant/memory/{name}", RouteGetMemoryDreams, RouteUndoMemoryDream)
 }
 
 // MemoryCard is the app's structured view of one memory on the assistant's computer.

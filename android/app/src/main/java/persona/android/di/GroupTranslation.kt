@@ -416,6 +416,8 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun notes() = source.notes().let { it.copy(machineId = names.machineId(it.machineId)) }
         override suspend fun setNotes(text: String) = source.setNotes(text)
         override suspend fun memory() = source.memory()
+        override suspend fun memoryDreams() = source.memoryDreams()
+        override suspend fun undoMemoryDream(id: String) = source.undoMemoryDream(id)
         override suspend fun saveMemory(name: String, content: String) = source.saveMemory(name, content)
         override suspend fun deleteMemory(name: String) = source.deleteMemory(name)
         override suspend fun places() = source.places()

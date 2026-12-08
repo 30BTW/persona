@@ -239,6 +239,10 @@ func protectedEntity(v any, t *Tagging, current map[string]json.RawMessage, manu
 			}
 		}
 	}
+	switch v.(type) {
+	case *Chat, *Person:
+		preserveStyleDream(incoming, current)
+	}
 	return incoming
 }
 

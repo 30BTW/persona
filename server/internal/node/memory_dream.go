@@ -2,7 +2,6 @@ package node
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,54 +25,23 @@ func checkDreamMemoryDir(cwd string) error {
 	return nil
 }
 
-// readDreamFile distinguishes an absent file from an empty one. Refuse oversized or indirect files.
-func readDreamFile(path string, limit int64) (*string, error) {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, errors.New("invalid file for memory dreaming")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit || !utf8.Valid(data) {
-		return nil, errors.New("invalid file content for memory dreaming")
-	}
-	text := string(data)
-	return &text, nil
-}
-
 func dreamMemory(dir string, a memoryOp) (any, error) {
-	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
-		return nil, errors.New("invalid memory dreaming directory")
-	}
-	notePath := filepath.Join(dir, dreamNoteName)
-	note, err := readDreamFile(notePath, 8<<10)
+	root, err := openDreamDirectory(dir, false)
 	if err != nil {
 		return nil, err
 	}
-	indexPath := filepath.Join(dir, "MEMORY.md")
-	index, err := readDreamFile(indexPath, 24<<10)
+	if root != nil {
+		defer root.Close()
+	}
+	pair, err := readDreamPair(root)
 	if err != nil {
 		return nil, err
 	}
-	indexText := ""
-	if index != nil {
-		indexText = *index
-	}
+	note, indexText := pair[dreamNote].Content, pair[dreamIndex].text()
 	if a.Op == "dream-read" {
-		return map[string]any{"note": note, "index": indexText}, nil
+		return map[string]any{"note": note, "body": dreamVisibleBody(pair[dreamNote].text()),
+			"index": indexText, "index_present": pair[dreamIndex].Content != nil,
+			"transactional": true, "revision": pair.revision()}, nil
 	}
 	body := strings.TrimSpace(a.Content)
 	if body == "" || len(body) > 4000 || !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
@@ -85,26 +53,27 @@ func dreamMemory(dir string, a memoryOp) (any, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	linked := false
-	for _, line := range strings.Split(indexText, "\n") {
-		if memoryIndexLinks(line, dreamNoteName) {
-			linked = true
-			break
-		}
-	}
-	if !linked {
-		updated := strings.TrimRight(indexText, "\r\n")
-		if updated != "" {
-			updated += "\n"
-		}
-		updated += dreamIndexLine + "\n"
-		if len(updated) > 24<<10 {
-			return nil, errors.New("memory index has no room for dreaming")
+	if !memoryIndexHas(indexText, dreamNoteName) {
+		updated, err := dreamIndexWithLink(indexText)
+		if err != nil {
+			return nil, err
 		}
 		// Publish the pointer first so a partial write can be retried without creating an invisible note.
-		if err := writeFileAtomic(indexPath, []byte(updated)); err != nil {
+		if err := writeFileAtomic(filepath.Join(dir, memoryIndexName), []byte(updated)); err != nil {
 			return nil, err
 		}
 	}
-	return ok(writeFileAtomic(notePath, []byte(dreamNoteHeader+body+"\n")))
+	return ok(writeFileAtomic(filepath.Join(dir, dreamNoteName), []byte(dreamNoteHeader+body+"\n")))
+}
+
+func dreamIndexWithLink(index string) (string, error) {
+	updated := strings.TrimRight(index, "\r\n")
+	if updated != "" {
+		updated += "\n"
+	}
+	updated += dreamIndexLine + "\n"
+	if len(updated) > dreamIndexLimit {
+		return "", errors.New("memory index has no room for dreaming")
+	}
+	return updated, nil
 }

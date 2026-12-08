@@ -35,6 +35,7 @@ import { SkillsGroup } from "./Skills";
 import { lazyPage } from "../../lib/lazy-page";
 import { textareaClass } from "../assistant/parts";
 import { MemoryDialog, MemoryRow } from "./AssistantMemory";
+import { MemoryDreams } from "./MemoryDreams";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { TaskTrust } from "./TaskTrust";
 import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
@@ -1550,6 +1551,8 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
               label={t("settings-assistantsettings.memory_dreaming")}
             />
           </Row>
+          <MemoryDreams manager={manager} owner={owner} saving={dreamingBusy} readOnly={info.manager !== manager}
+            onMemoryChanged={() => void loadMemory()} />
         </Group>
       )}
 

@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "memory_dreaming_title", "value": "将偏好整理进记忆" },
-    { "name": "memory_dreaming_hint", "value": "当个人电脑上的主对话空闲时，将稳定的偏好和纠正总结进可编辑的记忆笔记。" },
-    { "name": "memory_dreaming_footer", "value": "默认关闭。每天最多运行一次，使用你的信息处理模型，仅查看你在主对话中发送的近期消息（绝不读取健康、其他对话或工具输出）。你可以随时在此编辑或删除生成的笔记。" },
+    { "name": "memory_dreaming_title", "value": "自动整理记忆" },
+    { "name": "memory_dreaming_hint", "value": "Persona 可以从主对话中整理长期偏好，并根据你在批准发送前所作的修改了解你的写作风格。" },
+    { "name": "memory_dreaming_footer", "value": "默认关闭。你可以在下方的历史记录中查看并撤销更改。" },
     { "name": "memory_dreaming_status_on", "value": "已开启" },
     { "name": "memory_dreaming_status_off", "value": "已关闭" },
     { "name": "memory_dreaming_status_saving", "value": "保存中…" },

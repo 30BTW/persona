@@ -69,9 +69,13 @@ func (e *Engine) notePersonNote(c *Chat, name, note string) {
 // WritePersonSummary renders people/<id>/summary.md from what is known (no model call): who, where, which projects,
 // and the DM's context.
 func (e *Engine) WritePersonSummary(pid string) {
+	_ = e.writePersonSummary(pid)
+}
+
+func (e *Engine) writePersonSummary(pid string) error {
 	p, ok := e.Store.Person(pid)
 	if !ok || p.Status == "ignored" {
-		return
+		return nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", p.Name)
@@ -119,7 +123,7 @@ func (e *Engine) WritePersonSummary(pid string) {
 			}
 		}
 	}
-	_ = e.Store.PutSummary(KindPerson, pid, b.String())
+	return e.Store.PutSummary(KindPerson, pid, b.String())
 }
 
 func prefixed(p, s string) string {

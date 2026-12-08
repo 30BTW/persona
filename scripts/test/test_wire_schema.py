@@ -339,6 +339,11 @@ def card_links():
         yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
 
 
+def memory_dream_statuses():
+    for where, case in domain_cases("memory-dream"):
+        yield "MemoryDreamStatus", where, case["expected"]
+
+
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "card-actions.schema.json": card_actions,
            "card-links.schema.json": card_links,
@@ -351,7 +356,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "hub-upgrade.schema.json": hub_upgrade_statuses,
            "inbox-offers.schema.json": inbox_offers, "inbox-sources.schema.json": inbox_sources,
            "integrations-projection.schema.json": integrations_projections, "live-calls.schema.json": live_calls_values,
-           "machine-handoff.schema.json": machine_handoffs, "map-tiles.schema.json": map_tiles, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
+           "machine-handoff.schema.json": machine_handoffs, "map-tiles.schema.json": map_tiles, "memory-dream.schema.json": memory_dream_statuses, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
            "recents.schema.json": recent_setups, "session-clear-support.schema.json": session_clear_support,
            "speech-setup.schema.json": speech_setups,
            "urgent-call.schema.json": urgent_call_values,

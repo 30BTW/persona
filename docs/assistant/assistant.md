@@ -3264,11 +3264,36 @@ marked excerpts of up to 3,000 bytes. A message that does not fit in the remaini
 while it is within the latest eight turns.
 
 When there is no new eligible text, the manager skips the model and leaves the message checkpoint and daily attempt
-time alone. The manager log records the first such skip in a quiet stretch.
+time alone. Memory settings shows that Persona is waiting for new information.
 
 The model consolidates durable preferences and explicit corrections into `dreaming.md` in the existing assistant memory,
 visible and editable in the app. It may return no change. The node updates the dedicated note and its index link only if
 the note and index still match the version reviewed by the model. The assistant stores the last attempt time and checkpoints processed messages so they survive a restart. If the transcript is replaced, the new history starts a fresh checkpoint.
+
+The same switch also allows Persona to learn how the owner writes from eligible edits made before sending a message. This
+pass has its own daily limit and only updates existing contact or conversation styles after enough examples pass the
+personal-space and visibility checks. Finished-task lessons have their own switch and history.
+
+The **Memory** settings page shows whether automatic organization is off, waiting or running, with the last result and
+recent history alongside it. A completed review records whether it changed a memory, found no change or failed. Changes
+show a short summary, before and after text, and links to source messages or conversations. The manager checks the
+original conversation’s visibility each time it returns the history. When the original conversation has been deleted,
+history explains the deletion and withholds its link and the run’s summary and versions, which can combine content
+from several conversations. The run and its Undo status remain visible, as do links to any other sources that are
+still visible. Private or temporarily unavailable conversations lose their links while they are inaccessible.
+Routine completions appear in this history without a push or chat message.
+
+Undo restores the previous value only if that memory has not been edited since the recorded change. A later edit wins,
+including a change that put the same words back. A confirmed Undo can be retried without restoring the value again.
+The page keeps 30 recent attempts and offers Undo for up to 45 days. Turning organization off still lets the owner
+review history and undo previous changes. The history is available when the assistant's computer is offline. A note
+write waits for an updated Persona Link if that computer cannot keep the operation receipt needed for Undo.
+
+The owner-only `GET /api/v1/assistant/memory/dreams` returns current state, the last completed run and recent history.
+`POST /api/v1/assistant/memory/dreams/{id}/undo` returns the refreshed history. It can return 202 while the action is
+awaiting confirmation, or 409 with the same history if the memory changed after the recorded run or the Undo expired.
+The assistant records write intent before touching the note or style and confirms the history and message checkpoint
+after it has the target's receipt. A restart resumes that intent rather than requesting the same update from the model.
 
 ## Codex (2026-11-01, `codex app-server`)
 

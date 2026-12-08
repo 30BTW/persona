@@ -321,7 +321,7 @@ func (e *Engine) Get(kind, id string, recentChars int) (*Detail, error) {
 		return nil, ErrNotFound
 	}
 	if kind == KindChat || kind == KindPerson {
-		raw = sanitizeMetaCommunicationStyle(raw)
+		raw = sanitizeMetaCommunicationStyle(omitStyleDreamMetadata(raw))
 	}
 	d.Meta = raw
 	if kind == KindDoc {

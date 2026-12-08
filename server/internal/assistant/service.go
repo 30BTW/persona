@@ -370,7 +370,6 @@ type Service struct {
 	guard            dispatchGuardBook      // dispatch_guard.go
 	main             mainBook               // start.go
 	mainAutoCompact  mainAutoCompactBook    // main_auto_compact.go
-	memoryDreamQuiet atomic.Bool            // memory_dream.go: coalesces no-input logs
 	archived         archiveBook            // conversations.go
 	tags             conversationTagsBook   // conversation_tags.go
 	directionFilings directionSessionsBook  // direction_sessions.go

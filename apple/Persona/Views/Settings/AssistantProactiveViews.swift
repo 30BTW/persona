@@ -1299,12 +1299,13 @@ struct AssistantMemoryView: View {
     @Environment(AppModel.self) private var model
     @State private var page: AssistantMemoryModel
     @State private var dreaming = MemoryDreamingModel()
+    @State private var dreamHistory = MemoryDreamHistoryModel()
     /// The health space's memory (Health › Health Memory, docs/assistant/health.md) instead of the assistant's.
     private var health: Bool { page.space == Session.healthSpace }
     private var showDreaming: Bool { !health && dreaming.value != nil }
 
     /// The current hub and assistant together: either one can move a still-open memory view to another settings scope.
-    private struct DreamingScope: Equatable {
+    private nonisolated struct DreamingScope: Hashable, Sendable {
         var hub: String?
         var assistant: Int
     }
@@ -1319,15 +1320,21 @@ struct AssistantMemoryView: View {
                 Section {
                     Toggle(isOn: Binding(
                         get: { dreaming.value ?? false },
-                        set: { on in Task { await dreaming.set(on) } }
+                        set: { on in Task {
+                            await dreaming.set(on)
+                            if !dreamHistory.unavailable { await dreamHistory.load() }
+                        } }
                     )) {
                         Label("Consolidate Preferences Into Memory", systemImage: Theme.Icon.memory)
                     }
                     .disabled(dreaming.saving)
                     .accessibilityIdentifier("assistant-memory-dreaming")
                 } footer: {
-                    Text("Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime.")
+                    Text("Off by default. Persona reviews what you wrote in your main chat and how you edited messages before sending them. You can review and undo recent changes here.")
                 }
+            }
+            if showDreaming {
+                MemoryDreamHistorySection(history: dreamHistory, refreshMemory: page.load)
             }
             if !page.entries.isEmpty {
                 Section {
@@ -1390,8 +1397,15 @@ struct AssistantMemoryView: View {
         }
         .navigationDestination(item: $debugOpen) { AssistantMemoryDetail(initial: $0, page: page) }
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable {
+            await load()
+            if !health { await dreamHistory.load() }
+        }
+        .tabActiveTask(id: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
+            if !health { await dreamHistory.observe() }
+        }
         .onChange(of: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
+            dreamHistory.reset()
             Task {
                 if health {
                     await page.restart()

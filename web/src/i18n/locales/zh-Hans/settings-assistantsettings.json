@@ -259,7 +259,7 @@
   "standing_memory_unconfirmed": "服务端未确认新的容量，请重新加载后再试。",
   "memory_dreaming": "自动整理偏好记忆",
   "memory_dreaming_hint": "主对话在个人电脑上空闲时，将你明确表达的长期偏好和纠正整理成一条可编辑的记忆。",
-  "memory_dreaming_footer": "默认关闭。每天最多使用「信息处理」模型整理一次，只查看主对话中你近期亲自发送的文字（不包含健康空间、其他对话和工具输出）。整理出的记忆随时可在此编辑或删除。",
+  "memory_dreaming_footer": "默认关闭。Persona 使用「信息处理」模型，每天最多检查一次你近期在主对话中亲自发送的消息。它也会根据你在 Persona 代发回复前所做的编辑来学习你的写作风格。你可以在这里查看更改。",
   "memory_dreaming_unconfirmed": "服务端未能确认偏好记忆整理设置，请重新加载后再试。",
   "supervision_triage": "在早晚报里查看例行跟进",
   "supervision_triage_hint": "信息筛选模型只在例行动态需要尽快处理时唤醒督办者。其余动态会列入早晚报。",

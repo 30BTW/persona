@@ -25249,6 +25249,28 @@
         }
       }
     },
+    "After Memory Organization": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After Memory Organization"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理後"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理后"
+          }
+        }
+      }
+    },
     "After Triage": {
       "localizations": {
         "en": {
@@ -37987,6 +38009,50 @@
         }
       }
     },
+    "Automatic Memory Organization": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic Memory Organization"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの自動整理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动整理记忆"
+          }
+        }
+      }
+    },
+    "Automatic Memory Organization Off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic Memory Organization Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの自動整理はオフです"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动整理记忆已关闭"
+          }
+        }
+      }
+    },
     "Automatic listens for the language you write in the chat, else the one it last listened for, else Persona's language. Choose a language if it often guesses wrong.": {
       "extractionState": "manual",
       "localizations": {
@@ -40075,6 +40141,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "之前"
+          }
+        }
+      }
+    },
+    "Before Memory Organization": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before Memory Organization"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理前"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理前"
           }
         }
       }
@@ -57688,6 +57776,28 @@
         }
       }
     },
+    "Communication Style": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Communication Style"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コミュニケーションのスタイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沟通风格"
+          }
+        }
+      }
+    },
     "Compact Context /compact": {
       "localizations": {
         "en": {
@@ -65450,6 +65560,28 @@
         }
       }
     },
+    "Couldn't Organize Memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Organize Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリを整理できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能整理记忆"
+          }
+        }
+      }
+    },
     "Couldn't Reach Hub": {
       "extractionState": "manual",
       "localizations": {
@@ -65514,6 +65646,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "读不到开发服务器"
+          }
+        }
+      }
+    },
+    "Couldn't Refresh Memory Organization": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Refresh Memory Organization"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリ整理の状態を更新できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法刷新记忆整理状态"
           }
         }
       }
@@ -118017,6 +118171,28 @@
         }
       }
     },
+    "Last Organization": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last Organization"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前回の整理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一次整理"
+          }
+        }
+      }
+    },
     "Last Received": {
       "localizations": {
         "en": {
@@ -128162,6 +128338,182 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Memory Change Undone": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Change Undone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの変更を元に戻しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤销记忆变更"
+          }
+        }
+      }
+    },
+    "Memory Organization Details": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Organization Details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリ整理の詳細"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记忆整理详情"
+          }
+        }
+      }
+    },
+    "Memory Organization Hasn't Run Yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Organization Hasn't Run Yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリはまだ整理されていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有整理过记忆"
+          }
+        }
+      }
+    },
+    "Memory Organization Status Unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Organization Status Unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリ整理の状態を確認できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记忆整理状态暂不可用"
+          }
+        }
+      }
+    },
+    "Memory Source Unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Source Unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの参照元を開けません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记忆来源无法打开"
+          }
+        }
+      }
+    },
+    "Memory Sources": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Sources"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの参照元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记忆来源"
+          }
+        }
+      }
+    },
+    "Memory Updated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Updated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリを更新しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记忆已更新"
+          }
+        }
+      }
+    },
+    "Memory Was Edited Later. Undo Kept Your Newer Changes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Was Edited Later. Undo Kept Your Newer Changes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリが後から編集されたため、新しい内容を保持しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条记忆后来被编辑过，已保留较新的内容。"
+          }
+        }
+      }
     },
     "Memory [Assistant Profile View 7a6335]": {
       "localizations": {
@@ -140111,6 +140463,28 @@
       },
       "extractionState": "manual"
     },
+    "No Memory Changes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Memory Changes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリに変更はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记忆没有变化"
+          }
+        }
+      }
+    },
     "No Messages": {
       "localizations": {
         "en": {
@@ -150711,6 +151085,28 @@
       },
       "extractionState": "manual"
     },
+    "Nothing Saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing Saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存された内容はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有保存内容"
+          }
+        }
+      }
+    },
     "Nothing Used Today Yet": {
       "comment": "Token usage by project: today has no usage",
       "localizations": {
@@ -153627,6 +154023,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "既定はオフです。定例の進捗だけを1件にまとめます。完了、受け入れ待ち、Agent 返信の完了、待機期限、決定、失敗、緊急度不明の通知はすぐに監督役を起こします。時間は0〜1440の整数分です。"
+          }
+        }
+      }
+    },
+    "Off by default. Persona reviews what you wrote in your main chat and how you edited messages before sending them. You can review and undo recent changes here.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default. Persona reviews what you wrote in your main chat and how you edited messages before sending them. You can review and undo recent changes here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初期設定ではオフです。Persona はメインの会話で書いた内容と、送信前に編集したメッセージを確認します。ここで最近の変更を確認したり、元に戻したりできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。Persona 会查看你在主对话中写过的内容，以及你发送消息前做过的修改。你可以在这里查看和撤销近期变更。"
           }
         }
       }
@@ -160308,6 +160726,50 @@
       },
       "extractionState": "manual"
     },
+    "Open Source Conversation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Source Conversation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参照元の会話を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开来源对话"
+          }
+        }
+      }
+    },
+    "Open Source Message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Source Message"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参照元のメッセージを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开来源消息"
+          }
+        }
+      }
+    },
     "Open Source [Todo Wait]": {
       "extractionState": "manual",
       "localizations": {
@@ -162969,6 +163431,28 @@
         }
       }
     },
+    "Organization History": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organization History"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理履歴"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理历史"
+          }
+        }
+      }
+    },
     "Organize Knowledge Points by Topic": {
       "extractionState": "manual",
       "localizations": {
@@ -162988,6 +163472,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "ナレッジポイントをトピックごとに整理"
+          }
+        }
+      }
+    },
+    "Organizing Memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizing Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリを整理しています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在整理记忆"
           }
         }
       }
@@ -163038,6 +163544,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Original Conversation Deleted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original Conversation Deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の会話は削除されました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原对话已删除"
+          }
+        }
+      }
     },
     "Original Meeting Notes [Imported Meeting]": {
       "localizations": {
@@ -168607,6 +169135,50 @@
         }
       }
     },
+    "Persona checks for new information at most once a day.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona checks for new information at most once a day."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona は新しい情報を 1 日に 1 回まで整理します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 每天最多整理一次新信息。"
+          }
+        }
+      }
+    },
+    "Persona checks for new information in the background.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona checks for new information in the background."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona はバックグラウンドで新しい情報を確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 会在后台查看新信息。"
+          }
+        }
+      }
+    },
     "Persona checks these itself each time. If it can't, it asks you as usual.": {
       "extractionState": "manual",
       "localizations": {
@@ -168626,6 +169198,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona 每次都会自己检查这些条件；检查不了时，照常先问你。"
+          }
+        }
+      }
+    },
+    "Persona couldn't access this memory. It will check again later.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona couldn't access this memory. It will check again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメモリにアクセスできませんでした。Persona が後でもう一度確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 暂时无法访问这条记忆，稍后会再次检查。"
           }
         }
       }
@@ -168671,6 +169265,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona 在这台电脑的常用位置找不到它的程序。"
+          }
+        }
+      }
+    },
+    "Persona couldn't finish the review. It will check again later.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona couldn't finish the review. It will check again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理を完了できませんでした。Persona が後でもう一度確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次整理没有完成，Persona 稍后会再次检查。"
           }
         }
       }
@@ -169675,6 +170291,28 @@
       },
       "extractionState": "manual"
     },
+    "Persona kept the newer changes you made to this memory.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona kept the newer changes you made to this memory."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona はその後に編集されたメモリの内容を保持しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 保留了你后来编辑的记忆内容。"
+          }
+        }
+      }
+    },
     "Persona left the meeting": {
       "extractionState": "manual",
       "localizations": {
@@ -170569,6 +171207,28 @@
       },
       "extractionState": "manual"
     },
+    "Persona waits until your main conversation is idle.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona waits until your main conversation is idle."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona はメインの会話が落ち着くまで待ちます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 会等主对话空闲后再整理。"
+          }
+        }
+      }
+    },
     "Persona wasn't allowed to read as you. You can try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -170633,6 +171293,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "以后在 %2$@ 上的 %1$@ 里%3$@之前，Persona 会重新先问你。已经做完的工作不受影响。想再次授权，在主对话里告诉 Persona。"
+          }
+        }
+      }
+    },
+    "Persona will check again when your computer is online.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona will check again when your computer is online."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータがオンラインになると、Persona が再確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑上线后，Persona 会再次检查。"
+          }
+        }
+      }
+    },
+    "Persona will restore the earlier memory if it hasn't been edited since.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona will restore the earlier memory if it hasn't been edited since."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その後に編集されていなければ、Persona が以前のメモリを復元します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果这条记忆之后没有被编辑，Persona 会恢复之前的内容。"
           }
         }
       }
@@ -174259,6 +174963,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "環境設定"
+          }
+        }
+      }
+    },
+    "Preferences from Your Main Chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preferences from Your Main Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインの会話から設定を整理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从主对话中整理偏好"
           }
         }
       }
@@ -190650,6 +191376,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试加载旧卡片"
+          }
+        }
+      }
+    },
+    "Retry Memory Organization Status": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry Memory Organization Status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理の状態を再読み込み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新加载整理状态"
           }
         }
       }
@@ -239497,6 +240245,28 @@
         }
       }
     },
+    "There's nothing new to review yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There's nothing new to review yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認する新しい内容はまだありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前没有新内容需要整理。"
+          }
+        }
+      }
+    },
     "These are Agent requests": {
       "localizations": {
         "en": {
@@ -249181,6 +249951,28 @@
         }
       }
     },
+    "This review stopped before it could finish.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This review stopped before it could finish."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この整理は完了する前に停止しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次整理在完成前停止了。"
+          }
+        }
+      }
+    },
     "This runs the command from the project's .claude/launch.json on %@, in a new terminal tab. Ctrl-C there stops it.": {
       "localizations": {
         "en": {
@@ -257805,6 +258597,28 @@
       },
       "extractionState": "manual"
     },
+    "Turn on automatic organization to let Persona review new information.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on automatic organization to let Persona review new information."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動整理をオンにすると、Persona が新しい情報を確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启自动整理后，Persona 会查看新信息。"
+          }
+        }
+      }
+    },
     "Turn on notifications so Persona can tell you when something needs you, even while the app is closed.": {
       "comment": "Persona's own one-sentence ask before the system's notification prompt (HIG-069)",
       "extractionState": "manual",
@@ -259681,6 +260495,72 @@
         }
       }
     },
+    "Undo Is No Longer Available for This Change": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo Is No Longer Available for This Change"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この変更は元に戻せません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次变更已无法撤销"
+          }
+        }
+      }
+    },
+    "Undo Memory Change": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo Memory Change"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの変更を元に戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销记忆变更"
+          }
+        }
+      }
+    },
+    "Undo Requested": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo Requested"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元に戻す処理をリクエストしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已请求撤销"
+          }
+        }
+      }
+    },
     "Undo Revision": {
       "extractionState": "manual",
       "localizations": {
@@ -259700,6 +260580,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "撤销改判"
+          }
+        }
+      }
+    },
+    "Undo This Memory Change?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo This Memory Change?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメモリの変更を元に戻しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销这次记忆变更？"
           }
         }
       }
@@ -262555,6 +263457,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新这台电脑上的 Persona Link 后才能共享剪贴板。"
+          }
+        }
+      }
+    },
+    "Update Persona Link on your computer to organize memory.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Persona Link on your computer to organize memory."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリを整理するには、コンピュータの Persona Link を更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更新电脑上的 Persona Link，再整理记忆。"
           }
         }
       }
@@ -270331,6 +271255,28 @@
         }
       }
     },
+    "Waiting for your first conversation with Persona.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for your first conversation with Persona."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona との最初の会話を待っています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你与 Persona 开始对话。"
+          }
+        }
+      }
+    },
     "Waiting for {who} [Inbox Now]": {
       "extractionState": "manual",
       "localizations": {
@@ -270855,6 +271801,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "自 %@ 开始等待"
+          }
+        }
+      }
+    },
+    "Waiting to Organize Memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to Organize Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモリの整理を待っています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待整理记忆"
           }
         }
       }

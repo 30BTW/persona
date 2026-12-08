@@ -36,6 +36,7 @@ import { tr, trError } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { MemoryDreamingCard } from './MemoryDreamingCard';
+import { MemoryDreamHistoryPanel } from './MemoryDreamHistoryPanel';
 import { ModelLaunchersDirectory } from './ModelLaunchersDirectory';
 import { BlockedCodexDirsSheet } from './BlockedCodexDirsSheet';
 
@@ -58,6 +59,7 @@ export struct AdminWorkspacePage {
   @Event onOpenResource: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onOpenMachine: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onOpenPage: (page: string) => void = (_page: string) => {};
+  @Event onMemorySource: (href: string) => void = (_href: string) => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local workspace: AdminWorkspace = new AdminWorkspace();
   @Local newManagerName: string = '';
@@ -955,6 +957,15 @@ export struct AdminWorkspacePage {
           }
         })
       }
+
+      MemoryDreamHistoryPanel({
+        model: this.model,
+        active: this.activePage,
+        saving: this.workspace.memoryDreamingSaving,
+        canWrite: this.writeAllowed(),
+        onMemoryChanged: () => { if (this.activePage) void this.workspace.refresh(); },
+        onSource: (href: string) => { if (this.activePage) this.onMemorySource(href); }
+      })
 
       Column({ space: Tokens.gap }) {
         this.title('memory_cards_title')

@@ -263,7 +263,7 @@
   "standing_memory_unconfirmed": "The hub did not confirm the new size. Reload before trying again.",
   "memory_dreaming": "Consolidate preferences into memory",
   "memory_dreaming_hint": "While your main chat on a personal computer is idle, summarize durable preferences and corrections into an editable memory note.",
-  "memory_dreaming_footer": "Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime.",
+  "memory_dreaming_footer": "Off by default. With your Information processing model, Persona checks recent messages you wrote in your main chat at most once a day. It also learns your writing style from edits you make before Persona sends replies for you. You can review changes here.",
   "memory_dreaming_unconfirmed": "The hub did not confirm the memory consolidation setting. Reload before trying again.",
   "supervision_triage": "Review routine follow-ups in briefings",
   "supervision_triage_hint": "The Sorting model wakes the supervisor only when a routine update needs attention soon. Other updates appear in the morning and evening briefings.",

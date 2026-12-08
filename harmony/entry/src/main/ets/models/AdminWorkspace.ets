@@ -494,18 +494,20 @@ export class AdminWorkspace {
     if (!result) {
       result = await this.read(snapshot, '/api/v1/assistant/memory');
     }
-    if (!result || !this.admits(snapshot)) return;
-    const rows = Wire.rows(result, 'files').map((item: Record<string, Object>) => new AdminMemory(item));
-    this.memoryRows = rows;
-    this.memoryCards = parseMemoryCardsResponse(result);
-    if (!rows.some((row: AdminMemory) => row.name === this.selectedMemory)) {
-      const previous = this.selectedMemory;
-      this.selectedMemory = rows[0]?.name || '';
-      if (this.selectedMemory !== previous) {
-        this.revision++; this.memoryDraft = rows[0]?.content || ''; this.memoryDirty = false; this.memoryDraftRevision++;
+    if (!this.admits(snapshot)) return;
+    if (result) {
+      const rows = Wire.rows(result, 'files').map((item: Record<string, Object>) => new AdminMemory(item));
+      this.memoryRows = rows;
+      this.memoryCards = parseMemoryCardsResponse(result);
+      if (!rows.some((row: AdminMemory) => row.name === this.selectedMemory)) {
+        const previous = this.selectedMemory;
+        this.selectedMemory = rows[0]?.name || '';
+        if (this.selectedMemory !== previous) {
+          this.revision++; this.memoryDraft = rows[0]?.content || ''; this.memoryDirty = false; this.memoryDraftRevision++;
+        }
       }
+      if (!this.memoryDirty) { this.memoryDraft = rows.find((row: AdminMemory) => row.name === this.selectedMemory)?.content || ''; this.memoryDraftRevision++; }
     }
-    if (!this.memoryDirty) { this.memoryDraft = rows.find((row: AdminMemory) => row.name === this.selectedMemory)?.content || ''; this.memoryDraftRevision++; }
 
     const currentSnapshot = this.capture(snapshot.routeTarget);
     if (model && this.admitsRead(currentSnapshot, epoch)) {

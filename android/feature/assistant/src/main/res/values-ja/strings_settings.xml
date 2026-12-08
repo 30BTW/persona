@@ -216,9 +216,9 @@
     <string name="assistant_settings_memory_uncategorized">未分類</string>
     <string name="assistant_settings_memory_other_category">その他</string>
     <string name="assistant_settings_memory_read_only">このメモリは編集できません。</string>
-    <string name="assistant_settings_memory_dreaming">好みをメモリに自動整理</string>
-    <string name="assistant_settings_memory_dreaming_hint">個人用コンピューターのメインチャットが待機中のときに、継続的な好みや訂正内容を編集可能なメモリノートにまとめます。</string>
-    <string name="assistant_settings_memory_dreaming_footer">既定ではオフです。「情報処理」モデルを使って1日最大1回実行し、メインチャットであなたが最近入力した文章のみを対象にします（ヘルスケア、ほかのチャット、ツール出力は対象外です）。作成されたメモリはいつでもここで編集・削除できます。</string>
+    <string name="assistant_settings_memory_dreaming">メモリを自動で整理</string>
+    <string name="assistant_settings_memory_dreaming_hint">長く使う好みや訂正内容を最新の状態に保ちます。</string>
+    <string name="assistant_settings_memory_dreaming_footer">既定ではオフです。Persona は「情報処理」モデルを使い、待機中のメインチャットで最近あなたが書いたメッセージと、下書きの承認時に加えた修正を確認します。ヘルスケアとツール出力は対象外です。変更はここで確認できます。</string>
     <string name="assistant_settings_memory_dreaming_unconfirmed">ハブがメモリ整理の設定を確認できませんでした。再読み込みしてからもう一度お試しください。</string>
     <string name="assistant_settings_orchestration_policy">タスク編成スタイル</string>
     <string name="assistant_settings_orchestration_policy_caption">アシスタントの自律レベルを選択します：保守（既定）、バランス、または全自動。</string>

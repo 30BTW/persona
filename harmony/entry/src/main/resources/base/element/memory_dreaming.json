@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "memory_dreaming_title", "value": "Consolidate Preferences Into Memory" },
-    { "name": "memory_dreaming_hint", "value": "While your main chat on a personal computer is idle, summarize durable preferences and corrections into an editable memory note." },
-    { "name": "memory_dreaming_footer", "value": "Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime." },
+    { "name": "memory_dreaming_title", "value": "Organize memory automatically" },
+    { "name": "memory_dreaming_hint", "value": "Persona can organize lasting preferences from your main chat and learn how you write from edits to messages you approve." },
+    { "name": "memory_dreaming_footer", "value": "Off by default. See what changed and undo it from the history below." },
     { "name": "memory_dreaming_status_on", "value": "On" },
     { "name": "memory_dreaming_status_off", "value": "Off" },
     { "name": "memory_dreaming_status_saving", "value": "Saving…" },

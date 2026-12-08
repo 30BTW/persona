@@ -102,6 +102,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ComposeListItemV2, ContentItemV2, KeyboardAvoidMode, TextModifier, SymbolGlyphModifier, CapsuleSegmentButtonV2, SegmentButtonV2Items, ColorMetrics, LengthMetrics, uiMaterial, window, IconTypeV2 } from '@kit.ArkUI';
 import { ClientModel, client, SideLandingTarget } from '../models/ClientModel';
 import { pickerAvailable } from '../core/AssistantModelSwitchLogic';
+import { parseMemoryDreamSource } from '../core/MemoryDreaming';
 import { ResourceRow, HubProfile, Wire, Decision } from '../models/Wire';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { Pairing, PairingTarget } from '../platform/Pairing';
@@ -3241,7 +3242,7 @@ struct Index {
       stack.pushPath({ name: 'session', param: next }); this.savePath();
     } catch (error) { if (current()) root.reportError(error as Error); }
   }
-  private async openLinkedResource(row: ResourceRow, beforePush?: (destination:string) => boolean): Promise<void> {
+  private async openLinkedResource(row: ResourceRow, beforePush?: (destination:string) => boolean, hit: string = ''): Promise<void> {
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), source = this.activeChild;
     try {
       if (!['inbox', 'todo', 'knowledge', 'file', 'todo_source', 'todo_thread'].includes(row.kind)) await this.model.viewFor(row, row.kind === 'session');
@@ -3253,8 +3254,27 @@ struct Index {
       if (Wire.has(data, 'open_handoff')) data['open_handoff'] = false; target.raw = JSON.stringify(data);
       const param = JSON.stringify(target);
       if (handoff) this.pendingInboxHandoff = this.childKey(name, param);
+      if (hit) {
+        this.pendingSearchHit = hit;
+        this.pendingSearchTarget = this.hitIdentity(target);
+      }
       this.stack.pushPath({ name: name, param: param }); this.savePath();
     } catch (error) { if (this.model.owns(generation, scope) && this.activeChild === source) this.model.reportError(error as Error); }
+  }
+
+  private openMemoryDreamSource(name: string, param: Object, href: string): void {
+    if (this.activeChild !== this.childKey(name, param)) return;
+    const source = parseMemoryDreamSource(href);
+    if (!source) return;
+    const owner = this.settingsModel(param);
+    if (source.manager && owner.profile.manager && source.manager !== owner.profile.manager) return;
+    const manager = source.manager || owner.profile.manager;
+    const existing = owner.conversations.concat(owner.sessions).find((row: ResourceRow) =>
+      row.machine === source.machine && (row.session || row.id) === source.session && (!row.manager || row.manager === manager));
+    const row = existing || ResourceRow.from(Wire.payload(['id', 'session_id', 'machine_id', 'manager', 'title'],
+      [source.session, source.session, source.machine, manager, tr('conversation')]), 'conversation');
+    if (!existing) row.group = owner.profile.id;
+    void this.openLinkedResource(row, undefined, source.item);
   }
   private relatedAnchors = new Map<string,RelatedReadingPosition>();
   private takeRelatedAnchor(name: string, param: Object): RelatedReadingPosition | undefined {
@@ -6764,7 +6784,7 @@ struct Index {
         PhoneAgentSettingsPage({model:this.settingsModel(param), page:this.settingsKind(param)})
       } else if (name === 'settings' && this.isAdminPage(this.settingsKind(param))) {
         if (!NavigationContext.from(name, param as string).scoped || this.targetReady(name, param)) AdminWorkspacePage({ model: this.settingsModel(param), page: this.settingsKind(param) === 'phone_new_assistant' ? 'managers' : this.settingsKind(param), createManagerOnly:this.settingsKind(param) === 'phone_new_assistant', installingManager:NavigationContext.installingManagerFor(param as string,this.model.scope()), row: NavigationContext.from(name, param as string).scoped ? NavigationContext.from(name, param as string).row : undefined, active: this.activeChild === this.childKey(name, param), refreshRevision: this.adminRefreshRevision,
-          onOpenResource: (row: ResourceRow) => this.openFrom(name, param, row), onOpenMachine: (row: ResourceRow) => { if (this.activeChild === this.childKey(name, param)) this.openSettingsDetail('machines', row); }, onOpenPage: (nextPage: string) => { if (this.activeChild === this.childKey(name, param)) this.openSettings(nextPage, NavigationContext.from(name, param as string).scoped); } })
+          onOpenResource: (row: ResourceRow) => this.openFrom(name, param, row), onOpenMachine: (row: ResourceRow) => { if (this.activeChild === this.childKey(name, param)) this.openSettingsDetail('machines', row); }, onOpenPage: (nextPage: string) => { if (this.activeChild === this.childKey(name, param)) this.openSettings(nextPage, NavigationContext.from(name, param as string).scoped); }, onMemorySource: (href: string) => this.openMemoryDreamSource(name, param, href) })
         else this.targetLoading(name, param)
       } else if (name === 'settings' && this.settingsKind(param) === 'devices') {
         SignedInDevicesPage({ model: this.model, active: this.activeChild === this.childKey(name, param) })

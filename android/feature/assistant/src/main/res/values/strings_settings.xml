@@ -222,9 +222,9 @@
     <string name="assistant_settings_memory_uncategorized">Uncategorized</string>
     <string name="assistant_settings_memory_other_category">Other</string>
     <string name="assistant_settings_memory_read_only">Editing isn\'t available for this memory.</string>
-    <string name="assistant_settings_memory_dreaming">Consolidate preferences into memory</string>
-    <string name="assistant_settings_memory_dreaming_hint">While your main chat on a personal computer is idle, summarize durable preferences and corrections into an editable memory note.</string>
-    <string name="assistant_settings_memory_dreaming_footer">Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime.</string>
+    <string name="assistant_settings_memory_dreaming">Organize memory automatically</string>
+    <string name="assistant_settings_memory_dreaming_hint">Keep long-term preferences and corrections up to date.</string>
+    <string name="assistant_settings_memory_dreaming_footer">Off by default. Persona uses your Information processing model to review recent messages you wrote in the idle main chat and the changes you make when approving drafts. It skips Health and tool output. You can review its changes here.</string>
     <string name="assistant_settings_memory_dreaming_unconfirmed">The hub did not confirm the memory consolidation setting. Reload before trying again.</string>
     <string name="assistant_settings_orchestration_policy">Task orchestration</string>
     <string name="assistant_settings_orchestration_policy_caption">Choose how much autonomy Persona has: Conservative (default), Balanced, or Autonomous.</string>

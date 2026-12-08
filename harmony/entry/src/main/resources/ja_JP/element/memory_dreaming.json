@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "memory_dreaming_title", "value": "好みをメモリに整理" },
-    { "name": "memory_dreaming_hint", "value": "個人用コンピュータのメインチャットが待機状態のとき、継続的な好みや修正内容を編集可能なメモリノートにまとめます。" },
-    { "name": "memory_dreaming_footer", "value": "デフォルトではオフです。情報処理モデルを使用して 1 日最大 1 回実行され、メインチャットであなたが送った最近のメッセージのみを参照します（ヘルスケア、他のチャット、ツール出力は対象外）。生成されたノートはいつでも編集・削除できます。" },
+    { "name": "memory_dreaming_title", "value": "メモリを自動で整理" },
+    { "name": "memory_dreaming_hint", "value": "Persona はメインチャットから長期的な好みを整理し、承認して送信する前に編集したメッセージから文体を学びます。" },
+    { "name": "memory_dreaming_footer", "value": "デフォルトではオフです。下の履歴で変更を確認し、元に戻せます。" },
     { "name": "memory_dreaming_status_on", "value": "オン" },
     { "name": "memory_dreaming_status_off", "value": "オフ" },
     { "name": "memory_dreaming_status_saving", "value": "保存中…" },

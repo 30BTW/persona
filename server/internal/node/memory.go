@@ -19,12 +19,15 @@ import (
 // any profile is told to (autoMemoryDirectory, memory_merge.go), so it is one memory either way.
 
 type memoryOp struct {
-	Op            string                   `json:"op"` // list | write | edit | delete | dream-read | dream-write | merges
+	Op            string                   `json:"op"` // list | write | edit | delete | dream-read | dream-write | dream-apply | dream-undo | merges
 	Cwd           string                   `json:"cwd"`
 	Name          string                   `json:"name"`
 	Content       string                   `json:"content"`
 	Previous      *string                  `json:"previous"`
 	PreviousIndex string                   `json:"previous_index"`
+	OperationID   string                   `json:"operation_id"`
+	Revision      string                   `json:"revision"`
+	ResumeOnly    bool                     `json:"resume_only"`
 	After         string                   `json:"after"` // merges: only the runs after this id
 	Cards         bool                     `json:"cards"`
 	Edit          assistantwire.MemoryEdit `json:"edit"`
@@ -107,9 +110,12 @@ func (n *Node) assistantMemory(a memoryOp) (any, error) {
 			files = memoryCards(files)
 		}
 		return map[string]any{"files": files, "dir": dir}, nil
-	case "dream-read", "dream-write":
+	case "dream-read", "dream-write", "dream-apply", "dream-undo":
 		if err := checkDreamMemoryDir(a.Cwd); err != nil {
 			return nil, err
+		}
+		if a.Op == "dream-apply" || a.Op == "dream-undo" {
+			return runMemoryDreamChange(dir, n.memoryDreamReceiptsDir(a.Cwd), a, time.Now())
 		}
 		return dreamMemory(dir, a)
 	case "write":

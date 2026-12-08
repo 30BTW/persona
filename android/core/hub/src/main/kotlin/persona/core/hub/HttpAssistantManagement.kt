@@ -5,6 +5,7 @@ import persona.core.contracts.decodeStandingAuthorizations
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.MemoryDreamStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -408,6 +409,17 @@ class HttpAssistantManagement private constructor(
     override suspend fun memory(): List<MemoryFile> = assistant("GET", "memory").list("files")
     override suspend fun memoryCards(): List<MemoryFile> =
         request("GET", listOf("api", "v1", "assistant", "memory"), query = mapOf("view" to "cards")).list("files")
+    override suspend fun memoryDreams(): MemoryDreamStatus? = try {
+        JsonCodec.decodeFromJsonElement(assistant("GET", "memory", "dreams"))
+    } catch (failure: HubFailure) {
+        if (failure.status == 404 || failure.status == 403 || failure.status == 405) null else throw failure
+    }
+    override suspend fun undoMemoryDream(id: String): MemoryDreamStatus = try {
+        JsonCodec.decodeFromJsonElement(assistant("POST", "memory", "dreams", memoryName(id), "undo", body = buildJsonObject { }))
+    } catch (failure: HubFailure) {
+        // A refusal could carry more history than the bounded error body. Read the authoritative result.
+        if (failure.status == 409) memoryDreams() ?: throw failure else throw failure
+    }
     private fun memoryName(name: String): String {
         require(name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name)
         return name

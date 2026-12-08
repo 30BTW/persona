@@ -216,9 +216,9 @@
     <string name="assistant_settings_memory_uncategorized">未分类</string>
     <string name="assistant_settings_memory_other_category">其他</string>
     <string name="assistant_settings_memory_read_only">这条记忆暂时无法编辑。</string>
-    <string name="assistant_settings_memory_dreaming">自动整理偏好记忆</string>
-    <string name="assistant_settings_memory_dreaming_hint">主对话在个人电脑上空闲时，将你明确表达的长期偏好和纠正整理成一条可编辑的记忆。</string>
-    <string name="assistant_settings_memory_dreaming_footer">默认关闭。每天最多使用「信息处理」模型整理一次，只查看主对话中你近期亲自发送的文字（不包含健康空间、其他对话和工具输出）。整理出的记忆随时可在此编辑或删除。</string>
+    <string name="assistant_settings_memory_dreaming">自动整理记忆</string>
+    <string name="assistant_settings_memory_dreaming_hint">及时更新长期偏好和纠正内容。</string>
+    <string name="assistant_settings_memory_dreaming_footer">默认关闭。Persona 使用「信息处理」模型，查看空闲主对话中你近期亲自发送的文字，以及你在批准草稿时做的修改。整理不读取健康空间和工具输出。你可以在这里审阅变更。</string>
     <string name="assistant_settings_memory_dreaming_unconfirmed">hub 未能确认偏好记忆整理设置，请重新加载后再试。</string>
     <string name="assistant_settings_orchestration_policy">任务编排方式</string>
     <string name="assistant_settings_orchestration_policy_caption">选择助手的自治档位：保守（默认）、均衡或全托管。</string>

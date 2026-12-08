@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"html"
 	"slices"
 	"sort"
 	"strings"
@@ -13,11 +11,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/memorydream"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -36,27 +36,15 @@ const (
 	memoryDreamStyleMaxDiffs       = 12
 	memoryDreamStyleDiffMaxRunes   = 400
 	memoryDreamStyleDiffMaxBytes   = 1200
-	memoryDreamStyleMaxPages       = 10
-	memoryDreamStyleMaxWatermarks  = 1024
+	memoryDreamStyleMaxPages       = memorydream.StyleMaxPages
+	memoryDreamStyleMaxWatermarks  = memorydream.StyleMaxWatermarks
 	memoryDreamStyleModelMaxTokens = 400
 	memoryDreamStyleLookbackDays   = 90
 )
 
-type memoryDreamSentStore interface {
-	SentAsUsers(ctx context.Context, before int64, limit int, connector string) ([]db.SentAsUser, int64, error)
-}
-
-var _ memoryDreamSentStore = (*db.DB)(nil)
-
-type memoryDreamStyleEntityState struct {
-	LastProcessedID int64     `json:"last_processed_id"`
-	UpdatedAt       time.Time `json:"updated_at"`
-}
-
-type memoryDreamStyleProgress struct {
-	CheckedAt time.Time                              `json:"checked_at,omitzero"`
-	Entities  map[string]memoryDreamStyleEntityState `json:"entities,omitempty"`
-}
+type memoryDreamSentStore = memorydream.StyleSentStore
+type memoryDreamStyleProgress = memorydream.StyleProgress
+type memoryDreamStyleEntityState = memorydream.StyleEntityProgress
 
 type dreamStyleEditRow struct {
 	ID                  int64
@@ -73,7 +61,7 @@ type dreamStyleEditRow struct {
 }
 
 type dreamStyleEntityRef struct {
-	Kind         string // kb.KindChat or kb.KindPerson
+	Kind         assistantwire.MemoryDreamStyleEntityKind
 	ID           string
 	Key          string // "<kind>:<id>"
 	CurrentStyle string
@@ -139,7 +127,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 	visCfg := inboxCfg.Visibility
 
 	cutoff := time.Now().UTC().AddDate(0, 0, -memoryDreamStyleLookbackDays)
-	rows, okScan := scanDreamStyleSentRows(ctx, ledger, cutoff)
+	rows, okScan := memorydream.ScanStyleSentRows(ctx, ledger, cutoff)
 	if !okScan || len(rows) == 0 {
 		return
 	}
@@ -177,7 +165,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		if parsed.ID <= dreamStyleMaxWatermark(progress, ref.PeerKeys) {
+		if parsed.ID <= memorydream.MaxStyleWatermark(progress, ref.PeerKeys) {
 			continue
 		}
 		cand := grouped[ref.Key]
@@ -287,6 +275,10 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
 			return
 		}
+		revision, err := e.CommunicationStyleDreamRevision(string(verified.Kind), verified.ID, verified.CurrentStyle)
+		if err != nil {
+			continue
+		}
 		if !checkedAtSaved {
 			// Throttle failed model attempts once per interval, matching memoryDream.
 			progress.CheckedAt = time.Now().UTC()
@@ -296,11 +288,25 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			}
 			checkedAtSaved = true
 		}
+		run, err := s.beginMemoryDreamRun(ctx, dreamStyle)
+		if err != nil {
+			s.logf("memory dreaming (style): record attempt: %v", err)
+			return
+		}
+		finish := func(state memoryDreamState, reason memoryDreamReason) bool {
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if err := s.finishMemoryDreamRun(fctx, run, state, reason); err != nil {
+				s.logf("memory dreaming (style): record outcome: %v", err)
+				return false
+			}
+			return true
+		}
 
 		distilledAttempts++
 		currentTag, diffsTag, beforeTag, afterTag := newDreamStyleNonceTags(verified.CurrentStyle, promptDiffs)
 		entityKindLabel := "chat"
-		if verified.Kind == kb.KindPerson {
+		if verified.Kind == assistantwire.MemoryDreamStylePerson {
 			entityKindLabel = "person"
 		}
 		sysPrompt := prompts.RenderMemoryDreamStyle(prompts.MemoryDreamStyle{
@@ -328,7 +334,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			if ctx.Err() == nil && !ai.IsPaused(err) {
 				s.logf("memory dreaming (style): model request failed for %s", verified.Key)
 			}
-			if ai.IsPaused(err) || ctx.Err() != nil {
+			if !finish(dreamFailed, dreamModel) || ai.IsPaused(err) || ctx.Err() != nil {
 				return
 			}
 			continue
@@ -337,11 +343,17 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		rawStyle := strings.TrimSpace(result.CommunicationStyle)
 		if result.NoChange || rawStyle == "" {
 			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
+				finish(dreamFailed, dreamInterrupted)
 				return
 			}
 			setDreamStyleWatermark(&progress, verified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
 			if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
 				s.logf("memory dreaming (style): checkpoint progress: %v", err)
+				finish(dreamFailed, dreamMemory)
+				return
+			}
+			if !finish(dreamNoChange, "") {
+				return
 			}
 			continue
 		}
@@ -349,98 +361,159 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		nonceTags := []string{currentTag, diffsTag, beforeTag, afterTag}
 		cleanStyle, valid := s.validateDreamStyleOutput(ctx, rawStyle, verified.CurrentStyle, promptDiffs, nonceTags)
 		if !valid {
+			if !finish(dreamFailed, dreamModel) {
+				return
+			}
 			continue
 		}
 
 		// Double fail-closed verification right before writing back to KB.
 		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
+			finish(dreamFailed, dreamInterrupted)
 			return
 		}
 		freshInboxCfg, freshErr := s.inboxConfigFresh(ctx)
 		if freshErr != nil {
+			finish(dreamFailed, dreamInterrupted)
 			return
 		}
 		reverified, stillAllowed := s.verifyDreamStyleEntity(ctx, e, cand, freshInboxCfg.Visibility)
 		if !stillAllowed || reverified.Key != verified.Key {
+			if !finish(dreamFailed, dreamInterrupted) {
+				return
+			}
 			continue
 		}
 		if reverified.Locked {
 			setDreamStyleWatermark(&progress, reverified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
 			if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
 				s.logf("memory dreaming (style): checkpoint locked entity %s: %v", reverified.Key, err)
+				finish(dreamFailed, dreamMemory)
+				return
+			}
+			if !finish(dreamNoChange, "") {
+				return
 			}
 			continue
 		}
 		if reverified.CurrentStyle != verified.CurrentStyle {
 			// Concurrent update to communication_style happened during the model call;
 			// skip writing and leave watermark untouched so a later run sees the fresh value.
+			if !finish(dreamFailed, dreamInterrupted) {
+				return
+			}
 			continue
 		}
 
 		if cleanStyle != reverified.CurrentStyle {
-			if _, writeErr := e.ApplyCommunicationStyle(reverified.Kind, reverified.ID, verified.CurrentStyle, cleanStyle); writeErr != nil {
-				if errors.Is(writeErr, kb.ErrStyleConflict) {
-					// Atomic CAS detected a concurrent update after reverification;
-					// do not clobber it and leave watermark untouched for a later run.
-					continue
+			sources, allowed := s.memoryDreamStyleSources(ctx, cfg, cleanRows, freshInboxCfg.Visibility, getDevices())
+			if !allowed {
+				if !finish(dreamFailed, dreamInterrupted) {
+					return
 				}
-				if !errors.Is(writeErr, kb.ErrFieldLocked) {
-					s.logf("memory dreaming (style): write %s: %v", reverified.Key, writeErr)
-					continue
-				}
+				continue
 			}
+			change := memoryDreamChange{
+				Before: verified.CurrentStyle, After: cleanStyle, Sources: sources,
+				Summary:   memorydream.Summary(verified.CurrentStyle, cleanStyle),
+				StyleKind: verified.Kind, StyleID: assistantwire.MemoryDreamStyleEntityID(verified.ID), StyleRevision: revision,
+				StyleWatermark: cand.MaxRowID, StyleOldestID: oldestScannedID, StyleCutoff: cutoff,
+			}
+			if err := s.prepareMemoryDreamChange(ctx, run, change); err != nil {
+				s.logf("memory dreaming (style): record change: %v", err)
+				return
+			}
+			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
+				finish(dreamFailed, dreamInterrupted)
+				return
+			}
+			state, err := e.ApplyCommunicationStyleDream(string(verified.Kind), verified.ID, string(run.ID), revision, change.Before, change.After)
+			if err != nil {
+				// The file write may have succeeded before the error. Reconcile the receipt before a new attempt.
+				s.logf("memory dreaming (style): write %s: %v", reverified.Key, err)
+				return
+			}
+			if state != kb.CommunicationStyleDreamApplied {
+				if !finish(dreamFailed, dreamInterrupted) {
+					return
+				}
+				continue
+			}
+			if !finish(dreamChanged, "") {
+				return
+			}
+			// Completing the journal entry also commits the durable style checkpoint.
+			setDreamStyleWatermark(&progress, reverified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
+			continue
 		}
 
 		setDreamStyleWatermark(&progress, reverified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
 		if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
 			s.logf("memory dreaming (style): checkpoint progress: %v", err)
+			finish(dreamFailed, dreamMemory)
+			return
+		}
+		if !finish(dreamNoChange, "") {
+			return
 		}
 	}
 }
 
-func scanDreamStyleSentRows(ctx context.Context, ledger memoryDreamSentStore, cutoff time.Time) ([]db.SentAsUser, bool) {
-	var (
-		before int64
-		out    []db.SentAsUser
-	)
-	for range memoryDreamStyleMaxPages {
-		if ctx.Err() != nil {
+func (s *Service) memoryDreamStyleSources(ctx context.Context, cfg Settings, rows []dreamStyleEditRow, vis *assistantwire.InboxVisibilityConfig, devices []Device) ([]memoryDreamSource, bool) {
+	origins := make(map[string]bool)
+	seen := make(map[string]bool)
+	var sources []memoryDreamSource
+	for _, row := range rows {
+		if s.memoryDreamStyleOriginBlocked(ctx, cfg, row.OriginMachine, row.OriginSession, row.OriginExtension, vis, devices, origins) {
 			return nil, false
 		}
-		page, next, err := ledger.SentAsUsers(ctx, before, db.SentAsUserMost, "")
-		if err != nil {
-			return nil, false
+		href := deeplink.ConversationOf(row.OriginSession, row.OriginMachine, s.id)
+		if !seen[href] {
+			seen[href] = true
+			sources = append(sources, memoryDreamSource{Href: href, Kind: "conversation"})
 		}
-		reachedCutoff := false
-		for _, row := range page {
-			if !row.At.IsZero() && row.At.Before(cutoff) {
-				reachedCutoff = true
-				break
-			}
-			out = append(out, row)
-		}
-		if reachedCutoff || next <= 0 || next == before {
-			break
-		}
-		before = next
 	}
-	return out, true
+	return sources, len(sources) > 0
 }
 
-func parseNodeSentConversationMessagePath(p string) (string, bool) {
-	segs := strings.Split(strings.Trim(strings.TrimSpace(p), "/"), "/")
-	if len(segs) == 3 &&
-		segs[0] == "conversations" && segs[1] != "" && segs[1] != "*" &&
-		segs[2] == "messages" {
-		return segs[1], true
+func (s *Service) recoverMemoryDreamStyle(ctx context.Context, run memoryDreamRun, change memoryDreamChange) (memoryDreamState, memoryDreamReason, error) {
+	e, err := s.knowledge.Get(ctx)
+	if err != nil {
+		return "", "", err
 	}
-	if len(segs) == 5 &&
-		segs[0] == "conversations" && segs[1] != "" && segs[1] != "*" &&
-		segs[2] == "messages" && segs[3] != "" && segs[3] != "*" &&
-		segs[4] == "replies" {
-		return segs[1], true
+	if e == nil {
+		return "", "", kb.ErrReadOnly
 	}
-	return "", false
+	state, err := e.CommunicationStyleDreamReceipt(string(change.StyleKind), string(change.StyleID), string(run.ID))
+	if err != nil {
+		return "", "", err
+	}
+	if state == kb.CommunicationStyleDreamApplied {
+		return dreamChanged, "", nil
+	}
+	return dreamFailed, dreamInterrupted, nil
+}
+
+func (s *Service) undoMemoryDreamStyle(ctx context.Context, run memoryDreamRun, change memoryDreamChange) (memoryDreamWriteState, error) {
+	if !s.knowledge.Writable(ctx) {
+		return "", kb.ErrReadOnly
+	}
+	e, err := s.knowledge.Get(ctx)
+	if err != nil {
+		return "", err
+	}
+	state, err := e.UndoCommunicationStyleDream(string(change.StyleKind), string(change.StyleID), string(run.ID), change.Before, change.After)
+	if err != nil {
+		return "", err
+	}
+	switch state {
+	case kb.CommunicationStyleDreamUndone:
+		return dreamWriteUndone, nil
+	case kb.CommunicationStyleDreamMissing:
+		return dreamWriteMissing, nil
+	default:
+		return dreamWriteConflict, nil
+	}
 }
 
 // parseDreamStyleEditRow strictly validates one sent_as_user ledger row against the
@@ -503,7 +576,7 @@ func parseDreamStyleEditRow(row db.SentAsUser) (dreamStyleEditRow, bool) {
 	} else {
 		// extmgr/sent_ledger.go RecordNodeSent (lark.sent): recorded strictly after 2xx
 		// delivery on the owner's gated API, without an outcome field and without bot identity.
-		pathConv, okPath := parseNodeSentConversationMessagePath(target.Path)
+		pathConv, okPath := memorydream.NodeSentConversationMessagePath(target.Path)
 		targetConv := strings.TrimSpace(target.Conversation)
 		if source != connector.Lark ||
 			strings.ToUpper(strings.TrimSpace(target.Method)) != "POST" ||
@@ -687,15 +760,6 @@ func extractDreamStyleTarget(
 	return norm.conversation, contactID, aliases, allowPerson, true
 }
 
-func normalizeDreamStylePrivacyText(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= '！' && r <= '～' { // i18n-ignore: ASCII fullwidth normalization for PII screening
-			return r - '！' + '!' // i18n-ignore: ASCII fullwidth normalization for PII screening
-		}
-		return r
-	}, html.UnescapeString(s))
-}
-
 func isDreamStyleNoisePayload(s string) bool {
 	if s == "" {
 		return true
@@ -733,68 +797,6 @@ func isDreamStyleNoisePayload(s string) bool {
 	return false
 }
 
-func stripDreamStyleExplicitTruncationMarker(s string) (trimmed string, hadMarker bool) {
-	trimmed = strings.TrimSpace(s)
-	for _, suffix := range []string{"[Message truncated]", "[message truncated]", "[truncated]"} {
-		if before, ok := strings.CutSuffix(trimmed, suffix); ok {
-			return strings.TrimSpace(before), true
-		}
-	}
-	return trimmed, false
-}
-
-func stripDreamStyleEllipsis(s string) (trimmed string, hadEllipsis bool) {
-	trimmed = strings.TrimSpace(s)
-	for _, suffix := range []string{"...", "…"} {
-		if before, ok := strings.CutSuffix(trimmed, suffix); ok {
-			return strings.TrimSpace(before), true
-		}
-	}
-	return trimmed, false
-}
-
-func isDreamStyleTruncationPseudoDiff(rawBefore, rawAfter, normBefore, normAfter string) bool {
-	bTrim, bExplicit := stripDreamStyleExplicitTruncationMarker(normBefore)
-	aTrim, aExplicit := stripDreamStyleExplicitTruncationMarker(normAfter)
-	if bExplicit || aExplicit {
-		if bTrim == "" || aTrim == "" || bTrim == aTrim {
-			return true
-		}
-		if bExplicit && strings.HasPrefix(aTrim, bTrim) {
-			return true
-		}
-		if aExplicit && strings.HasPrefix(bTrim, aTrim) {
-			return true
-		}
-	}
-
-	rawBeforeRunes := utf8.RuneCountInString(rawBefore)
-	rawAfterRunes := utf8.RuneCountInString(rawAfter)
-	bEllipTrim, bHasEllip := stripDreamStyleEllipsis(normBefore)
-	aEllipTrim, aHasEllip := stripDreamStyleEllipsis(normAfter)
-	bClippedEllip := bHasEllip && rawBeforeRunes >= ownerStyleClippedMinRune
-	aClippedEllip := aHasEllip && rawAfterRunes >= ownerStyleClippedMinRune
-	if bClippedEllip && (bEllipTrim == "" || bEllipTrim == aEllipTrim || strings.HasPrefix(aEllipTrim, bEllipTrim)) {
-		return true
-	}
-	if aClippedEllip && (aEllipTrim == "" || aEllipTrim == bEllipTrim || strings.HasPrefix(bEllipTrim, aEllipTrim)) {
-		return true
-	}
-
-	if rawBeforeRunes >= connector.SentTextMost || rawAfterRunes >= connector.SentTextMost {
-		if strings.HasPrefix(normBefore, normAfter) || strings.HasPrefix(normAfter, normBefore) {
-			return true
-		}
-		if bHasEllip && bEllipTrim != "" && strings.HasPrefix(normAfter, bEllipTrim) {
-			return true
-		}
-		if aHasEllip && aEllipTrim != "" && strings.HasPrefix(normBefore, aEllipTrim) {
-			return true
-		}
-	}
-	return false
-}
-
 func cleanDreamStyleDiffSide(raw string) string {
 	s := stripUnsafeToneControls(normalizeToneNewlines(raw))
 	rawLines := strings.Split(s, "\n")
@@ -823,7 +825,7 @@ func cleanDreamStyleDiffPair(rawBefore, rawAfter string) (before, after string, 
 	if normBefore == "" || normAfter == "" || normBefore == normAfter {
 		return "", "", false
 	}
-	if isDreamStyleTruncationPseudoDiff(rawBefore, rawAfter, normBefore, normAfter) {
+	if memorydream.IsStyleTruncationPseudoDiff(rawBefore, rawAfter, normBefore, normAfter, ownerStyleClippedMinRune) {
 		return "", "", false
 	}
 
@@ -842,79 +844,11 @@ func cleanDreamStyleDiffPair(rawBefore, rawAfter string) (before, after string, 
 	if kb.PrivateProfileLine(before) || kb.PrivateProfileLine(after) {
 		return "", "", false
 	}
-	if hasOutboundPrivacySignal(normalizeDreamStylePrivacyText(before)) ||
-		hasOutboundPrivacySignal(normalizeDreamStylePrivacyText(after)) {
+	if hasOutboundPrivacySignal(memorydream.NormalizeStylePrivacyText(before)) ||
+		hasOutboundPrivacySignal(memorydream.NormalizeStylePrivacyText(after)) {
 		return "", "", false
 	}
 	return before, after, true
-}
-
-func clipDreamStyleDiffPair(before, after string, maxRunes, maxBytes int) (string, string) {
-	if utf8.RuneCountInString(before) <= maxRunes && len(before) <= maxBytes &&
-		utf8.RuneCountInString(after) <= maxRunes && len(after) <= maxBytes {
-		return before, after
-	}
-	br := []rune(before)
-	ar := []rune(after)
-	pre := 0
-	for pre < len(br) && pre < len(ar) && br[pre] == ar[pre] {
-		pre++
-	}
-	suf := 0
-	for suf < len(br)-pre && suf < len(ar)-pre && br[len(br)-1-suf] == ar[len(ar)-1-suf] {
-		suf++
-	}
-	bClip := clipDreamStyleRunesAround(br, pre, len(br)-suf, maxRunes, maxBytes)
-	aClip := clipDreamStyleRunesAround(ar, pre, len(ar)-suf, maxRunes, maxBytes)
-	return bClip, aClip
-}
-
-func clipDreamStyleRunesAround(runes []rune, diffStart, diffEnd, maxRunes, maxBytes int) string {
-	s := string(runes)
-	if len(runes) <= maxRunes && len(s) <= maxBytes {
-		return s
-	}
-	if diffStart < 0 {
-		diffStart = 0
-	}
-	if diffEnd < diffStart {
-		diffEnd = diffStart
-	}
-	if diffEnd > len(runes) {
-		diffEnd = len(runes)
-	}
-	// Reserve room for up to two ellipsis markers ("…").
-	budgetRunes := max(maxRunes-2, 16)
-	start := 0
-	end := len(runes)
-	if len(runes) > budgetRunes {
-		diffLen := diffEnd - diffStart
-		if diffLen >= budgetRunes {
-			start = diffStart
-			end = min(diffStart+budgetRunes, len(runes))
-		} else {
-			pad := (budgetRunes - diffLen) / 2
-			start = max(diffStart-pad, 0)
-			end = start + budgetRunes
-			if end > len(runes) {
-				end = len(runes)
-				start = max(end-budgetRunes, 0)
-			}
-		}
-	}
-	var b strings.Builder
-	if start > 0 {
-		b.WriteString("…")
-	}
-	b.WriteString(strings.TrimSpace(string(runes[start:end])))
-	if end < len(runes) {
-		b.WriteString("…")
-	}
-	res := b.String()
-	if utf8.RuneCountInString(res) > maxRunes || len(res) > maxBytes {
-		return clipOwnerStyleBudget(res, maxRunes, maxBytes)
-	}
-	return res
 }
 
 // memoryDreamStyleOriginBlocked enforces fail-closed origin session isolation:
@@ -1198,7 +1132,7 @@ func resolveDreamStyleEntity(e *kb.Engine, source, conv, contactID string, allow
 			canonical = chats[0]
 		}
 		return dreamStyleEntityRef{
-			Kind:         kb.KindChat,
+			Kind:         assistantwire.MemoryDreamStyleChat,
 			ID:           canonical.ID,
 			Key:          kb.KindChat + ":" + canonical.ID,
 			CurrentStyle: kb.SanitizeCommunicationStyle(canonical.CommunicationStyle),
@@ -1237,7 +1171,7 @@ func resolveDreamStyleEntity(e *kb.Engine, source, conv, contactID string, allow
 		canonical = allPeople[0]
 	}
 	return dreamStyleEntityRef{
-		Kind:         kb.KindPerson,
+		Kind:         assistantwire.MemoryDreamStylePerson,
 		ID:           canonical.ID,
 		Key:          kb.KindPerson + ":" + canonical.ID,
 		CurrentStyle: kb.SanitizeCommunicationStyle(canonical.CommunicationStyle),
@@ -1288,7 +1222,7 @@ func (s *Service) verifyDreamStyleEntity(
 		return dreamStyleEntityRef{}, false
 	}
 	target := ownerStyleTarget{source: cand.SeedSource, conversation: cand.SeedConv}
-	if ref.Kind == kb.KindChat {
+	if ref.Kind == assistantwire.MemoryDreamStyleChat {
 		chats, okChats := resolveOwnerStyleChats(e, target)
 		if !okChats || len(chats) == 0 {
 			return dreamStyleEntityRef{}, false
@@ -1398,86 +1332,12 @@ func (s *Service) verifyDreamStyleEntity(
 	return ref, true
 }
 
-func dreamStyleMaxWatermark(progress memoryDreamStyleProgress, keys []string) int64 {
-	var best int64
-	for _, k := range keys {
-		if st, ok := progress.Entities[k]; ok && st.LastProcessedID > best {
-			best = st.LastProcessedID
-		}
-	}
-	return best
-}
-
 func setDreamStyleWatermark(progress *memoryDreamStyleProgress, key string, id int64, now time.Time, oldestScannedID int64, cutoff time.Time) {
-	if progress == nil || key == "" || id <= 0 {
-		return
-	}
-	if progress.Entities == nil {
-		progress.Entities = map[string]memoryDreamStyleEntityState{}
-	}
-	cur := progress.Entities[key]
-	if id < cur.LastProcessedID {
-		id = cur.LastProcessedID
-	}
-	progress.Entities[key] = memoryDreamStyleEntityState{
-		LastProcessedID: id,
-		UpdatedAt:       now,
-	}
-	pruneDreamStyleWatermarks(progress, oldestScannedID, cutoff)
+	memorydream.SetStyleWatermark(progress, key, id, now, oldestScannedID, cutoff)
 }
 
-func dreamStyleWatermarkExpired(st memoryDreamStyleEntityState, oldestScannedID int64, cutoff time.Time) bool {
-	if oldestScannedID > 0 && st.LastProcessedID < oldestScannedID {
-		return true
-	}
-	if !cutoff.IsZero() && !st.UpdatedAt.IsZero() && st.UpdatedAt.Before(cutoff) {
-		return true
-	}
-	return false
-}
-
-func pruneDreamStyleWatermarks(progress *memoryDreamStyleProgress, oldestScannedID int64, cutoff time.Time) {
-	if progress == nil || len(progress.Entities) <= memoryDreamStyleMaxWatermarks {
-		return
-	}
-	type entry struct {
-		key     string
-		st      memoryDreamStyleEntityState
-		expired bool
-	}
-	entries := make([]entry, 0, len(progress.Entities))
-	for k, v := range progress.Entities {
-		entries = append(entries, entry{
-			key:     k,
-			st:      v,
-			expired: dreamStyleWatermarkExpired(v, oldestScannedID, cutoff),
-		})
-	}
-	// Evict out-of-window expired watermarks first so active entities within the current
-	// scan window (at most floor(MaxPages*SentAsUserMost/MinEdits) = 666 < 1024) are never
-	// prematurely dropped and re-distilled in a daily loop.
-	slices.SortFunc(entries, func(a, b entry) int {
-		if a.expired != b.expired {
-			if a.expired {
-				return -1
-			}
-			return 1
-		}
-		if !a.st.UpdatedAt.Equal(b.st.UpdatedAt) {
-			if a.st.UpdatedAt.Before(b.st.UpdatedAt) {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(a.st.LastProcessedID, b.st.LastProcessedID); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.key, b.key)
-	})
-	drop := len(entries) - memoryDreamStyleMaxWatermarks
-	for i := range drop {
-		delete(progress.Entities, entries[i].key)
-	}
+func clipDreamStyleDiffPair(before, after string, maxRunes, maxBytes int) (string, string) {
+	return memorydream.ClipStyleDiffPair(before, after, maxRunes, maxBytes, clipOwnerStyleBudget)
 }
 
 func newDreamStyleNonceTags(currentStyle string, diffs []prompts.MemoryDreamStyleDiff) (currentTag, diffsTag, beforeTag, afterTag string) {

@@ -15,7 +15,8 @@ import { aboutMeSaves } from "../settings/about-me-saves";
 import { MemoryDialog, MemoryRow } from "../settings/AssistantMemory";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DirectionNotes, directionNotesDeps } from "../settings/DirectionNotes";
-import { Group, Row, RowFailed, settingsFieldClass, Switch } from "../settings/SettingsParts";
+import { MemoryDreams } from "../settings/MemoryDreams";
+import { Group, Row, RowFailed, settingsFieldClass, SettingsHint, Switch } from "../settings/SettingsParts";
 
 const STANDING_MEMORY_BYTES = [4096, 8192, 16384] as const;
 
@@ -243,19 +244,24 @@ function MemoryPageInner({
       {hasMemoryOptions && info && (
         <Group anchor="memory-dreaming" title={t("settings-v2.section_memory_curation")}>
           {typeof info.memory_dreaming === "boolean" && (
-            <Row
-              anchor="memory-dreaming-switch"
-              label={t("settings-assistantsettings.memory_dreaming")}
-              hint={t("settings-assistantsettings.memory_dreaming_hint")}
-              wrapHint
-            >
-              <Switch
-                on={info.memory_dreaming}
-                disabled={dreamingBusy || readOnly}
-                onChange={(on) => void setMemoryDreaming(on)}
+            <>
+              <Row
+                anchor="memory-dreaming-switch"
                 label={t("settings-assistantsettings.memory_dreaming")}
-              />
-            </Row>
+                hint={t("settings-assistantsettings.memory_dreaming_hint")}
+                wrapHint
+              >
+                <Switch
+                  on={info.memory_dreaming}
+                  disabled={dreamingBusy || readOnly}
+                  onChange={(on) => void setMemoryDreaming(on)}
+                  label={t("settings-assistantsettings.memory_dreaming")}
+                />
+              </Row>
+              <MemoryDreams manager={manager} owner={owner} saving={dreamingBusy} readOnly={readOnly}
+                onMemoryChanged={() => void loadMemory()} />
+              <SettingsHint>{t("settings-assistantsettings.memory_dreaming_footer")}</SettingsHint>
+            </>
           )}
           {typeof info.memory_extension_standing_bytes === "number" && (
             <Row

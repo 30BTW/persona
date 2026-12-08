@@ -2,6 +2,7 @@ package persona.core.contracts.api
 
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.generated.MemoryDreamStatus
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -161,6 +162,9 @@ interface AssistantManagement {
     suspend fun memory(): List<MemoryFile>
     suspend fun saveMemory(name: String, content: String)
     suspend fun memoryCards(): List<MemoryFile> = memory()
+    /** The owner's memory organization history. Older hubs and restricted pairings return null. */
+    suspend fun memoryDreams(): MemoryDreamStatus? = null
+    suspend fun undoMemoryDream(id: String): MemoryDreamStatus = throw UnsupportedOperationException("Memory organization history unavailable")
     suspend fun editMemory(name: String, edit: MemoryEdit): MemoryFile = throw UnsupportedOperationException("Memory editing unavailable")
     suspend fun deleteMemory(name: String)
     /**

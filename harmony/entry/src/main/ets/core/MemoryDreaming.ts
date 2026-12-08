@@ -312,3 +312,33 @@ export function filterMemoryCards(
     return haystack.includes(q);
   });
 }
+export interface MemoryDreamSourceTarget {
+  session: string;
+  machine: string;
+  manager: string;
+  item: string;
+}
+
+/** Decode a manager-provided Persona conversation link, preserving its exact message anchor. */
+export function parseMemoryDreamSource(href: string): MemoryDreamSourceTarget | undefined {
+  if (!href || href.length > 4096 || /[\\\u0000-\u001f\u007f]/.test(href)) return undefined;
+  const path = /^\/persona\/([^/?#]+)(?:\?([^#]+))?$/.exec(href);
+  if (!path) return undefined;
+  try {
+    const session = decodeURIComponent(path[1]);
+    const params = new Map<string, string>();
+    for (const pair of (path[2] || '').split('&')) {
+      if (!pair) continue;
+      const separator = pair.indexOf('=');
+      const key = pair.slice(0, separator);
+      if (separator < 0 || !['machine', 'manager', 'at'].includes(key) || params.has(key)) return undefined;
+      params.set(key, decodeURIComponent(pair.slice(separator + 1).replace(/\+/g, ' ')));
+    }
+    const machine = params.get('machine') || '';
+    const manager = params.get('manager') || '';
+    const item = params.get('at') || '';
+    if (!session || !machine || [session, machine, manager, item].some((value: string) =>
+      value.length > 512 || /[\\/\u0000-\u001f\u007f]/.test(value) || value === '.' || value === '..')) return undefined;
+    return { session: session, machine: machine, manager: manager, item: item };
+  } catch (_) { return undefined; }
+}

@@ -43,32 +43,6 @@ func memoryDreamFiveTextBlocks(t *testing.T) ([]string, []proto.Item) {
 	return want, items
 }
 
-func TestMemoryDreamKeepsSameSequenceGroupTogether(t *testing.T) {
-	want, items := memoryDreamFiveTextBlocks(t)
-	next := []byte(`{"type":"user","uuid":"next-user-line","message":{"role":"user","content":[{"type":"text","text":"later"}]}}`)
-	items = append(items, transcript.ParseLine(8, next, &transcript.Meta{})...)
-
-	batch, seq := memoryDreamMessages(items, 0)
-	if !reflect.DeepEqual(batch, want) || seq != 7 {
-		t.Fatalf("first pass: %d messages, checkpoint %d; want all five sequence-7 messages, checkpoint 7", len(batch), seq)
-	}
-	var bytes int
-	for _, message := range batch {
-		bytes += len(message)
-	}
-	if bytes != 14000 {
-		t.Fatalf("first pass contains %d bytes, want 14000", bytes)
-	}
-	batch, seq = memoryDreamMessages(items, seq)
-	if !reflect.DeepEqual(batch, []string{"later"}) || seq != 8 {
-		t.Fatalf("second pass: messages = %q, checkpoint %d; want later, 8", batch, seq)
-	}
-	batch, seq = memoryDreamMessages(items, seq)
-	if len(batch) != 0 || seq != 8 {
-		t.Fatalf("third pass: messages = %q, checkpoint %d; want empty, 8", batch, seq)
-	}
-}
-
 func TestMemoryDreamServiceProcessesWholeSameSequenceGroup(t *testing.T) {
 	ctx := context.Background()
 	want, items := memoryDreamFiveTextBlocks(t)

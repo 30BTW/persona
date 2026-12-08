@@ -17,6 +17,7 @@ import persona.core.contracts.api.MemoryEdit
 import persona.core.contracts.api.NewMainResult
 import persona.core.contracts.api.RepositoryInput
 import persona.core.contracts.api.ScheduledTask
+import persona.core.contracts.generated.MemoryDreamUndo
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -28,6 +29,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantManagementTest {
+    @Test fun memoryOrganizationReconcilesConflictThroughTheOriginalManager() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
+            server.enqueue(MockResponse().setResponseCode(404))
+            assertNull(api.memoryDreams())
+            assertEquals("/api/v1/assistant/memory/dreams", server.takeRequest().requestUrl?.encodedPath)
+            server.enqueue(MockResponse().setResponseCode(409))
+            server.enqueue(MockResponse().setBody("""{"current":{"state":"off"},"history":[{"id":"sample","state":"changed","change":{"undo":"conflict"}}]}"""))
+            val status = api.undoMemoryDream("sample")
+            assertEquals(MemoryDreamUndo.Conflict, status.history.single().change?.undo)
+            val undo = server.takeRequest()
+            assertEquals("POST", undo.method)
+            assertEquals("/api/v1/assistant/memory/dreams/sample/undo", undo.requestUrl?.encodedPath)
+            assertEquals("work", undo.requestUrl?.queryParameter("manager"))
+            val reload = server.takeRequest()
+            assertEquals("GET", reload.method)
+            assertEquals("/api/v1/assistant/memory/dreams", reload.requestUrl?.encodedPath)
+            assertEquals("work", reload.requestUrl?.queryParameter("manager"))
+        }
+    }
+
     @Test fun mainAssistantCatalogReadsOwnPurposeWithoutReplacingEligibility() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient())

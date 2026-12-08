@@ -1,5 +1,41 @@
 schema_version: 1
 items:
+  - id: automatic-memory-organization
+    title: Automatic memory organization status, history, and undo
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show the hub's current status, last outcome, and recent changes in Memory settings.
+      - Open available source messages and show when the original conversation was deleted.
+      - Confirm undo and show whether it succeeded, is pending, or would overwrite a newer edit.
+    impact: People can see what Persona changed in their memory and undo changes safely.
+    rollout: Automatic organization defaults to off and honors saved choices. History and undo stay available when it is off. Older hubs keep their existing Memory settings.
+    clients:
+      server:
+        status: gap
+        note: The manager records attempts and coordinates idempotent writes and undo with the node and knowledge base. History checks source visibility when read. Pending release.
+      web:
+        status: gap
+        note: The standard and Settings v2 Memory entries show current and last status, history, source links, and undo. Pending release.
+      ios:
+        status: gap
+        note: Apple Memory settings use the shared contract. Native visual acceptance and release are pending.
+      android:
+        status: gap
+        note: The Assistant profile's Memory settings show the shared status and history. Pending release.
+      harmony:
+        status: gap
+        note: Memory settings show the shared status and history. Native visual acceptance and release are pending.
+    exit_bar: Ship the shared status and undo contract with compatible clients, and verify the Memory entry, source visibility, and safe undo on each supported client.
+    evidence:
+      issues: [26247]
+      paths:
+        - docs/assistant/assistant.md
+        - schema/wire/memory-dream.schema.json
+        - web/src/views/settings/MemoryDreams.tsx
+        - apple/Persona/Views/Settings/MemoryDreamHistory.swift
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/MemoryDreamFeedback.kt
+        - harmony/entry/src/main/ets/components/MemoryDreamHistoryPanel.ets
   - id: agent-communication-grants
     title: Owner-confirmed scoped Agent communication
     priority: P1

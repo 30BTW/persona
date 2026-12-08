@@ -83,6 +83,8 @@ private class SelectedGroupAssistantSettings(
     override suspend fun notes() = api().notes()
     override suspend fun setNotes(text: String) = api().setNotes(text)
     override suspend fun memory() = api().memory()
+    override suspend fun memoryDreams() = api().memoryDreams()
+    override suspend fun undoMemoryDream(id: String) = api().undoMemoryDream(id)
     override suspend fun saveMemory(name: String, content: String) = api().saveMemory(name, content)
     override suspend fun deleteMemory(name: String) = api().deleteMemory(name)
 }

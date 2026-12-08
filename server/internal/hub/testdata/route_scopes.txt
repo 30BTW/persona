@@ -266,6 +266,7 @@ leaders.read         GET /api/v1/assistant/leaders
 -                    GET /api/v1/assistant/live-calls
 machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/memory
+-                    GET /api/v1/assistant/memory/dreams
 -                    GET /api/v1/assistant/modules
 -                    GET /api/v1/assistant/north-star
 -                    GET /api/v1/assistant/notifications
@@ -781,6 +782,7 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/machine-handoffs
 -                    POST /api/v1/assistant/main/clear
 -                    POST /api/v1/assistant/main/new
+-                    POST /api/v1/assistant/memory/dreams/{id}/undo
 -                    POST /api/v1/assistant/notifications/{id}/ack
 -                    POST /api/v1/assistant/origins/backfill
 -                    POST /api/v1/assistant/outbound-messages

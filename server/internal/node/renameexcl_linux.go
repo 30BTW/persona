@@ -20,7 +20,20 @@ func renameExcl(from, to string) error {
 // renameNoReplace is renameExcl without its fallback: errNoReplaceRename where the rename that refuses to replace is
 // missing.
 func renameNoReplace(from, to string) error {
-	err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_NOREPLACE)
+	return renameNoReplaceAt(unix.AT_FDCWD, from, to)
+}
+
+func rootRenameNoReplace(root *os.Root, from, to string) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return renameNoReplaceAt(int(dir.Fd()), from, to)
+}
+
+func renameNoReplaceAt(dir int, from, to string) error {
+	err := unix.Renameat2(dir, from, dir, to, unix.RENAME_NOREPLACE)
 	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) { // an old kernel or a file system without it
 		return errNoReplaceRename
 	}
