@@ -27,6 +27,43 @@ const IDLE_EVERY = 5000 // ms: how often to look whether the process is idle eno
 const INTERRUPT_SETTLE = 10_000 // ms: how long an interrupt waits for the turn to end before it reports failure
 const BROWSERS_EVERY = 10_000 // ms: how often pi-web is asked which sessions a browser has open
 const SHELL_TOOLS = new Set(['bash', 'shell', 'exec_command', 'execute_command', 'run_command', 'run_terminal_command'])
+const PERSONA_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
+function effortsOf(model) {
+  if (model?.reasoning !== true) return []
+  const map = model.thinkingLevelMap
+  return PERSONA_EFFORTS.filter((level) => {
+    if (level === 'xhigh' || level === 'max') return Object.hasOwn(map ?? {}, level) && map[level] != null
+    return map?.[level] !== null
+  })
+}
+
+function availableModels(ctx) {
+  if (Array.isArray(ctx?.scopedModels) && ctx.scopedModels.length) {
+    return ctx.scopedModels.filter((entry) => entry?.model).map((entry) => ({ model: entry.model, thinkingLevel: entry.thinkingLevel }))
+  }
+  let models
+  try { models = ctx?.modelRegistry?.getAvailable?.() } catch { return [] }
+  return Array.isArray(models) ? models.map((model) => ({ model })) : []
+}
+
+function sameModel(a, b) {
+  return Boolean(a && b && a.provider === b.provider && a.id === b.id)
+}
+
+function catalogRow(ctx, model, thinkingLevel) {
+  if (typeof model?.provider !== 'string' || !model.provider || typeof model.id !== 'string' || !model.id) return undefined
+  const efforts = effortsOf(model)
+  const current = sameModel(model, ctx.model)
+  const defaultEffort = thinkingLevel ?? (current ? ctx.thinkingLevel : undefined)
+  return {
+    id: `${model.provider}/${model.id}`,
+    name: model.name || model.id,
+    default: current,
+    ...(efforts.length ? { efforts } : {}),
+    ...(efforts.includes(defaultEffort) ? { default_effort: defaultEffort } : {}),
+  }
+}
 
 function isShellToolName(name) {
   if (typeof name !== 'string') return false
@@ -95,6 +132,7 @@ export function createPiHost(deps, options = {}) {
     ...(web ? { start } : {}),
     rename,
     hasLocalClient,
+    ...(agent === 'pi' && !listDisk ? { models, modes } : {}),
   }, {
     runtime: options.runtime ?? (listDisk ? 'pi-files' : web ? 'pi-web' : `${instancePrefix}-${pid}`),
     name: options.name ?? (web ? 'Pi Web' : 'pi'),
@@ -107,6 +145,7 @@ export function createPiHost(deps, options = {}) {
       // pi keeps its own model: the display label is not a model argument, so no model/effort is sent.
       launchers: [{ name: 'pi-web', agent, model: agent, models: [{ id: 'default', name: agent, default: true }], permission_modes: ['default', 'bypassPermissions'] }],
     } : {}),
+    modelSwitch: agent === 'pi' && !listDisk,
     socketPath: options.socketPath,
     answerFirst: options.answerFirst ?? 'auto',
     log,
@@ -159,6 +198,7 @@ export function createPiHost(deps, options = {}) {
     const asst = assistantState(sm)
     const row = {
       ...(asst ? { assistant: true, permission_mode: asst.mode } : {}),
+      ...(agent === 'pi' ? { launcher: 'pi' } : {}),
       session_id: s.id,
       title: name || firstText(branch) || basename(cwd),
       cwd,
@@ -171,9 +211,99 @@ export function createPiHost(deps, options = {}) {
     const lt = lastText(branch)
     if (lt) row.last_text = lt
     const model = s.ctx.model?.id
+    const efforts = effortsOf(s.ctx.model)
     if (model) row.model = model
+    if (efforts.length) row.efforts = efforts
+    if (efforts.includes(s.ctx.thinkingLevel)) row.effort = s.ctx.thinkingLevel
     if (deps.paneId && s.ctx.mode === 'tui') row.pane_id = deps.paneId // the node joins it with herdr's pane
     return row
+  }
+
+  async function models(params = {}) {
+    if (params.launcher === 'pi-web') return { agent, models: [{ id: 'default', name: agent, default: true }] }
+    const ctx = [...live.values()].find((s) => s.ctx)?.ctx
+    if (!ctx) return { agent, models: [] }
+    const models = availableModels(ctx).map(({ model, thinkingLevel }) => catalogRow(ctx, model, thinkingLevel)).filter(Boolean).slice(0, 200)
+    return { agent, models }
+  }
+
+  async function modes(params = {}) {
+    const id = params.session_id
+    const s = live.get(id)
+    if (!s?.ctx) throw new RpcError('This pi session is not running here. Nothing was changed.', 'not_running')
+    const ctx = s.ctx
+    const assistant = assistantState(ctx.sessionManager)
+    const permissionMode = params.permission_mode
+    const hasPermissionChange = permissionMode !== undefined && permissionMode !== ''
+    if (hasPermissionChange && permissionMode !== 'default' && !(permissionMode === 'bypassPermissions' && assistant)) {
+      throw new RpcError(`pi does not support permission mode ${String(permissionMode)} here. Nothing was changed.`, 'unsupported')
+    }
+    if (s.running || s.asking) throw new RpcError('This pi session is busy. Nothing was changed.', 'busy', { delivered: 'none' })
+    if (hasPermissionChange && assistant && typeof ctx.sessionManager.appendCustomEntry !== 'function') {
+      throw new RpcError('This pi version cannot update Assistant permissions. Nothing was changed.', 'unsupported')
+    }
+
+    let selectedModel
+    if (params.model !== undefined && params.model !== '') {
+      if (typeof params.model !== 'string') throw new RpcError('Invalid model. Nothing was changed.', 'bad_request')
+      const separator = params.model.indexOf('/')
+      const provider = separator > 0 ? params.model.slice(0, separator) : ''
+      const bareID = separator > 0 ? params.model.slice(separator + 1) : params.model
+      if (provider && bareID) {
+        try { selectedModel = ctx.modelRegistry?.find?.(provider, bareID) } catch {}
+      }
+      if (!selectedModel) {
+        const candidates = availableModels(ctx)
+        selectedModel = provider
+          ? candidates.find(({ model }) => model.provider === provider && model.id === bareID)?.model
+          : candidates.find(({ model }) => model.id === bareID)?.model
+      }
+      if (!selectedModel) throw new RpcError(`pi does not offer model ${params.model}. Nothing was changed.`, 'bad_request')
+    }
+
+    let effort
+    if (params.effort !== undefined && params.effort !== '') {
+      if (typeof params.effort !== 'string') throw new RpcError('Invalid thinking effort. Nothing was changed.', 'bad_request')
+      effort = params.effort
+      const target = selectedModel || ctx.model
+      if (!effortsOf(target).includes(effort)) {
+        throw new RpcError(`pi does not offer thinking effort ${effort} for this model. Nothing was changed.`, 'bad_request')
+      }
+    }
+
+    const previousModel = ctx.model
+    const previousEffort = s.pi.getThinkingLevel?.() ?? ctx.thinkingLevel
+    let modelChanged = false
+    let effortAttempted = false
+    try {
+      if (selectedModel) {
+        if (!(await s.pi.setModel(selectedModel))) {
+          throw new RpcError('pi is not authenticated for this model. Nothing was changed.', 'bad_request')
+        }
+        modelChanged = true
+      }
+      if (effort) {
+        if (typeof s.pi.setThinkingLevel !== 'function' || typeof s.pi.getThinkingLevel !== 'function') {
+          throw new RpcError('This pi version cannot change thinking effort. Nothing was changed.', 'bad_request')
+        }
+        effortAttempted = true
+        await s.pi.setThinkingLevel(effort)
+        if (s.pi.getThinkingLevel() !== effort) throw new RpcError('pi did not apply the thinking effort. Nothing was changed.', 'bad_request')
+      }
+      if (hasPermissionChange && assistant) {
+        recordAssistant(ctx.sessionManager, { assistant: true, permission_mode: permissionMode }, assistant)
+      }
+    } catch (error) {
+      if (modelChanged) {
+        try { await s.pi.setModel(previousModel) } catch {}
+      }
+      if (effortAttempted && typeof previousEffort === 'string') {
+        try { await s.pi.setThinkingLevel(previousEffort) } catch {}
+      }
+      if (error instanceof RpcError) throw error
+      throw new RpcError(`pi could not apply the requested session settings: ${error?.message ?? error}. Nothing was changed.`, 'bad_request')
+    }
+    rt.sessionsChanged()
   }
 
   /** Where the session in file last ran (its last host entry), read once per change of the file. */
@@ -585,6 +715,10 @@ export function createPiHost(deps, options = {}) {
       })
     }
     pi.on('session_info_changed', (_e, ctx) => {
+      track(ctx)
+      rt.sessionsChanged()
+    })
+    for (const event of ['model_select', 'thinking_level_select']) pi.on(event, (_e, ctx) => {
       track(ctx)
       rt.sessionsChanged()
     })

@@ -148,10 +148,25 @@ func (h *runtimeConn) setLaunchers(list []runtimeLauncher) {
 	h.mu.Unlock()
 }
 
-// runtimeLauncherModels is launchers.models for a runtime's launcher: the models it said (none: an empty list, the
-// form offers no choice); false for a launcher no runtime runs (runtimeOf).
+// runtimeLauncherModels is launchers.models for a runtime's launcher: the models it said (none: an empty list); false
+// for a launcher no runtime runs it for.
 func (n *Node) runtimeLauncherModels(name string) (proto.LauncherModels, bool) {
-	return launcherModelsOf(n.runtimeOf(name), name)
+	return launcherModelsOf(n.modelCatalogRuntime(name), name)
+}
+
+// modelCatalogRuntime is the runtime that can answer for a live pi model catalog. It is deliberately separate from
+// runtimeOf: a terminal pi runtime supplies models but never owns the shell's session.start route.
+func (n *Node) modelCatalogRuntime(name string) *runtimeConn {
+	if h := n.runtimeOf(name); h != nil {
+		return h
+	}
+	if name != piAgent {
+		return nil
+	}
+	if _, managed := n.managedLauncher(name); managed {
+		return nil
+	}
+	return n.runtimes.piModelCatalog()
 }
 
 // agyRuntimeModels is the Antigravity companion's advertised catalog for settings.

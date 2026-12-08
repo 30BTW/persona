@@ -2558,6 +2558,31 @@ func (b *runtimeRegistry) launcherOwners() map[string]*runtimeConn {
 	return owners
 }
 
+// piModelCatalog is the live Pi runtime that can answer for the `pi` launcher models query. Its agent/caps are enough
+// to supply the directory; only launcherOwners (which requires caps.start) can claim session.start.
+func (b *runtimeRegistry) piModelCatalog() *runtimeConn {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	conns := make([]*runtimeConn, 0, len(b.conns))
+	for _, h := range b.conns {
+		conns = append(conns, h)
+	}
+	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
+	for _, h := range conns {
+		h.mu.Lock()
+		agent, available := h.hello.Agent, h.ready && h.hello.Caps.Models
+		runtime := h.hello.Runtime
+		h.mu.Unlock()
+		if available && agent == piAgent && (b.hostOff == nil || !b.hostOff(runtime)) {
+			return h
+		}
+	}
+	return nil
+}
+
 // launchers are the runtimes' entries for the new-session form.
 func (b *runtimeRegistry) launchers() []proto.Launcher {
 	if b == nil {
