@@ -108,6 +108,9 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 	if proto.InternalMaintenanceApproval(ix) {
 		return s.waitOneShotPreparedCard(ctx, ix, op)
 	}
+	if out, ok, err := s.tryAutonomousPreparedCard(ctx, ix, op); ok {
+		return out, err
+	}
 	live := ix.MachineID != "" && ix.SessionID != ""
 	if live {
 		// Clarification needs an exact live conversation for the owner's question

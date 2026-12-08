@@ -71,6 +71,7 @@ func (v Settings) supervisionPolicyFor(role supervisionrole.Role) string {
 		Background:       role.IsBackground(),
 		StartRemedies:    !role.IsBackground(),
 		ModelLed:         v.modelLedOn(),
+		Autonomous:       v.autonomousOn(),
 		TasksKernel:      v.tasksKernelOn(),
 		LeaderAcceptance: v.LeaderAcceptancePrompt,
 	})

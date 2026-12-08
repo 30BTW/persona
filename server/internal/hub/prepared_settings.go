@@ -20,9 +20,10 @@ type preparedSettings struct {
 }
 
 type preparedSetting struct {
-	manager string
-	apply   func(context.Context, proto.Resolution) (string, error)
-	timer   *time.Timer
+	manager            string
+	apply              func(context.Context, proto.Resolution) (string, error)
+	timer              *time.Timer
+	autonomousEligible bool
 }
 
 // preparedSettingPauseBudget matches the coordinator's cumulative clarification
@@ -48,7 +49,11 @@ func (h *Hub) retainPreparedSetting(manager string, ix proto.Interaction, apply 
 	if _, exists := p.byID[ix.ID]; exists {
 		return errors.New("the prepared setting handle already exists")
 	}
-	entry := &preparedSetting{manager: manager, apply: apply}
+	entry := &preparedSetting{
+		manager:            manager,
+		apply:              apply,
+		autonomousEligible: !ix.Secret && len(ix.Fields) == 0 && ix.ToolName == "persona_settings",
+	}
 	p.byID[ix.ID] = entry
 	if !ix.ExpiresAt.IsZero() {
 		h.armPreparedSettingLocked(manager, ix.ID, entry, ix.ExpiresAt.Add(preparedSettingPauseBudget+cardAnswerGrace))
@@ -84,12 +89,20 @@ func (h *Hub) dropPreparedSetting(manager, id string) {
 // applyPreparedSetting takes the handle before executing, so a duplicate bus
 // call can never apply twice even if the assistant's own claim is retried.
 func (h *Hub) applyPreparedSetting(ctx context.Context, manager, id string, r proto.Resolution) (string, error) {
+	return h.applyPreparedSettingWithMode(ctx, manager, id, r, false)
+}
+
+func (h *Hub) applyPreparedSettingWithMode(ctx context.Context, manager, id string, r proto.Resolution, autonomous bool) (string, error) {
 	p := &h.prepared
 	p.mu.Lock()
 	old, ok := p.byID[id]
 	if ok && old.manager != manager {
 		p.mu.Unlock()
 		return "", errors.New("the prepared setting is no longer pending")
+	}
+	if ok && autonomous && !old.autonomousEligible {
+		p.mu.Unlock()
+		return "", errors.New("a prepared setting apply requires a fresh owner Allow")
 	}
 	if ok {
 		delete(p.byID, id)
@@ -191,10 +204,14 @@ func (h *Hub) busPreparedSettingApply(ctx context.Context, c *busConn, p assista
 		// The original check formatted a nil decode error for a missing ID.
 		return assistantwire.FleetApprovalApplyResult{}, errors.New("invalid prepared setting apply: %!w(<nil>)")
 	}
-	if p.Resolution.Remembered || !p.Resolution.UserAllowed() {
+	autonomousApply := p.Autonomous && !p.Resolution.Remembered &&
+		p.Resolution.Allow != nil && *p.Resolution.Allow &&
+		!p.Resolution.Dismiss && !p.Resolution.Cancel && !p.Resolution.Late &&
+		p.Resolution.AnsweredBy == proto.AnsweredByAssistant && p.Resolution.Reason == "autonomous"
+	if !autonomousApply && (p.Resolution.Remembered || !p.Resolution.UserAllowed()) {
 		return assistantwire.FleetApprovalApplyResult{}, errors.New("a prepared setting apply requires a fresh owner Allow")
 	}
-	text, err := h.applyPreparedSetting(ctx, c.ident.ID, string(p.InteractionID), p.Resolution)
+	text, err := h.applyPreparedSettingWithMode(ctx, c.ident.ID, string(p.InteractionID), p.Resolution, autonomousApply)
 	if errors.Is(err, approval.ErrStale) {
 		return assistantwire.FleetApprovalApplyResult{Stale: true}, nil
 	}

@@ -139,3 +139,14 @@ func TestBuildModelLedBundlePreviewPreservesAutonomousCurrentPolicy(t *testing.T
 		t.Fatalf("expected autonomous safety guidance in tool preview, got: %s", formatted)
 	}
 }
+
+func TestAutopullAppliedSummariesAlignWithAutonomous(t *testing.T) {
+	idle := AutopullIdleAppliedSummary("assistant.autopull_idle_directions", true)
+	if !strings.Contains(idle, "model_led or autonomous") {
+		t.Fatalf("AutopullIdleAppliedSummary = %q, want model_led or autonomous", idle)
+	}
+	rep := AutopullReplenishAppliedSummary("assistant.autopull_replenish_idle_directions", true, "all", "assistant.autopull_idle_directions")
+	if !strings.Contains(rep, "model_led or autonomous") {
+		t.Fatalf("AutopullReplenishAppliedSummary = %q, want model_led or autonomous", rep)
+	}
+}

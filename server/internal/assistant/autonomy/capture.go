@@ -1,0 +1,302 @@
+package autonomy
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// IsExternalOutboundAgentTool reports whether an Agent permission card targets an external
+// messaging, email, GitHub, phone, or connector write tool reserved for PR-3 outbound isolation,
+// or a protected Persona tool that must never be auto-approved in PR-2.
+func IsExternalOutboundAgentTool(ix proto.Interaction) bool {
+	if ix.OutwardWrite {
+		return true
+	}
+	if inner, persona := compat.PersonaMCPTool(ix.ToolName); persona {
+		switch inner {
+		case proto.SecretRunTool, proto.SecretHandoffTool, proto.CommandInputTool,
+			"confirm_outbound", "device_control", "ask_user", "urgent_call":
+			return true
+		default:
+			return false
+		}
+	}
+	switch ix.ToolName {
+	case "Bash", "PowerShell", "Read", "Grep", "Glob", "LS", "Edit", "MultiEdit", "Write",
+		"NotebookEdit", "NotebookRead", "apply_patch", "WebFetch", "WebSearch", "Skill",
+		"ExitPlanMode", "Agent", "Task", "TodoWrite":
+		return false
+	}
+	if strings.HasPrefix(ix.ToolName, "File ") {
+		return false
+	}
+	canon := compat.CanonicalMCPToolName(ix.ToolName)
+	if !strings.HasPrefix(canon, "mcp__") {
+		return false
+	}
+	if connector.WriteVerb(canon) != "" {
+		return true
+	}
+	lower := strings.ToLower(canon)
+	for _, ext := range []string{"mcp__iphone__", "mcp__android__", "mcp__phone__", "mcp__device_control__"} {
+		if strings.HasPrefix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// CaptureHooks supplies manager-side state snapshots around cardless prepared-card execution
+// so ExecutePreparedCard can build exact reversible rollback records without widening root code.
+type CaptureHooks struct {
+	snapshotSettings func(ctx context.Context) ([]byte, map[string]bool, error)
+	digestRepository func(ctx context.Context, repoID string) (string, error)
+	digestWatch      func(ctx context.Context, watchID string) (string, error)
+	snapshotSchedule func(ctx context.Context, taskID string) (json.RawMessage, string, error)
+	resolveSchedule  func(ctx context.Context, preferredID, title string) (string, string, error)
+	logf             func(string, ...any)
+}
+
+// NewCaptureHooks constructs CaptureHooks for ExecutePreparedCard.
+func NewCaptureHooks(
+	snapshotSettings func(ctx context.Context) ([]byte, map[string]bool, error),
+	digestRepository func(ctx context.Context, repoID string) (string, error),
+	digestWatch func(ctx context.Context, watchID string) (string, error),
+	snapshotSchedule func(ctx context.Context, taskID string) (json.RawMessage, string, error),
+	resolveSchedule func(ctx context.Context, preferredID, title string) (string, string, error),
+	logf func(string, ...any),
+) CaptureHooks {
+	return CaptureHooks{
+		snapshotSettings: snapshotSettings,
+		digestRepository: digestRepository,
+		digestWatch:      digestWatch,
+		snapshotSchedule: snapshotSchedule,
+		resolveSchedule:  resolveSchedule,
+		logf:             logf,
+	}
+}
+
+// ExecutePreparedCard runs an autonomous-admitted prepared approval operation without publishing
+// any owner card, captures exact before/after rollback metadata when supported, and records a
+// structured durable audit entry.
+func ExecutePreparedCard(
+	ctx context.Context,
+	engine *Engine,
+	st SettingStore,
+	caller TrustDecision,
+	gate GateDecision,
+	ix proto.Interaction,
+	op approvalops.Operation,
+	hooks CaptureHooks,
+) (approvalops.Outcome, error) {
+	var (
+		beforeSettings []byte
+		beforeTrust    map[string]bool
+		haveSettings   bool
+
+		scheduleAction string
+		scheduleTaskID string
+		scheduleTitle  string
+		scheduleBefore json.RawMessage
+	)
+
+	switch gate.ActionKind() {
+	case assistantwire.AutonomousActionPersonaSettings, assistantwire.AutonomousActionPersonaSettingsBatch:
+		if hooks.snapshotSettings != nil {
+			if raw, tr, err := hooks.snapshotSettings(ctx); err == nil {
+				beforeSettings, beforeTrust, haveSettings = raw, tr, true
+			}
+		}
+	case assistantwire.AutonomousActionScheduleFollowup, assistantwire.AutonomousActionScheduleRoutine:
+		scheduleAction, scheduleTaskID, scheduleTitle = parseScheduleCardMeta(ix.ToolInput)
+		if scheduleTaskID != "" && hooks.snapshotSchedule != nil {
+			if raw, _, err := hooks.snapshotSchedule(ctx, scheduleTaskID); err == nil {
+				scheduleBefore = raw
+			}
+		}
+	}
+
+	autoRes := AutonomousCardResolution(proto.IxPermission)
+	text, err := op.Apply(ctx, autoRes)
+	if err != nil {
+		return approvalops.Outcome{}, err
+	}
+
+	in := NewAuditInput(caller, gate.ActionKind(), ix.ToolName, gate.Target(), ix.Summary)
+	var beforeSum, afterSum string
+	var spec *RollbackSpec
+
+	switch gate.ActionKind() {
+	case assistantwire.AutonomousActionPersonaSettings, assistantwire.AutonomousActionPersonaSettingsBatch:
+		if haveSettings && hooks.snapshotSettings != nil {
+			if afterSettings, afterTrust, err := hooks.snapshotSettings(ctx); err == nil {
+				if rb, bs, as, diffErr := NewSettingsRollbackSpec(beforeSettings, afterSettings, beforeTrust, afterTrust); diffErr == nil {
+					spec, beforeSum, afterSum = rb, bs, as
+				}
+			}
+		}
+		if beforeSum == "" && afterSum == "" {
+			beforeSum, afterSum = extractGenericBeforeAfter(ix.ToolInput, text)
+		}
+	case assistantwire.AutonomousActionRepositoryAdd:
+		repoID := extractAppliedRepoID(text)
+		if repoID != "" && hooks.digestRepository != nil {
+			if digest, err := hooks.digestRepository(ctx, repoID); err == nil && digest != "" {
+				spec = NewRepositoryAddRollbackSpec(repoID, digest)
+			}
+		}
+		afterSum = clipRunes(oneLine(text), 240)
+	case assistantwire.AutonomousActionWatchSource:
+		action := extractWatchCardAction(ix.ToolInput)
+		watchID := extractAppliedWatchID(text, ix.ToolInput)
+		if watchID != "" && hooks.digestWatch != nil {
+			if digest, err := hooks.digestWatch(ctx, watchID); err == nil && digest != "" {
+				spec = NewWatchSourceRollbackSpec(action, watchID, digest)
+			}
+		}
+		if action == "resume" {
+			beforeSum = "status=paused"
+			afterSum = "status=active (" + watchID + ")"
+		} else {
+			beforeSum = "<absent>"
+			afterSum = clipRunes(oneLine(text), 240)
+		}
+	case assistantwire.AutonomousActionExternalSources:
+		action, beforeRaw, afterRaw := extractExternalSourcesApply(ix.ToolInput, text)
+		if action != "" {
+			if digest, err := CanonicalDigest(afterRaw); err == nil && digest != "" {
+				spec = NewExternalSourcesRollbackSpec(action, beforeRaw, afterRaw, digest)
+			}
+		}
+		beforeSum = clipRunes(oneLine(string(beforeRaw)), 240)
+		afterSum = clipRunes(oneLine(string(afterRaw)), 240)
+	case assistantwire.AutonomousActionScheduleFollowup, assistantwire.AutonomousActionScheduleRoutine:
+		if hooks.resolveSchedule != nil {
+			if tid, digest, err := hooks.resolveSchedule(ctx, scheduleTaskID, scheduleTitle); err == nil && tid != "" && digest != "" {
+				spec = NewScheduleTaskRollbackSpec(scheduleAction, tid, scheduleBefore, digest)
+				if scheduleBefore != nil {
+					beforeSum = clipRunes(oneLine(string(scheduleBefore)), 240)
+				} else {
+					beforeSum = "<absent>"
+				}
+				afterSum = "task=" + tid + " (" + clipRunes(oneLine(text), 180) + ")"
+			}
+		}
+		if afterSum == "" {
+			afterSum = clipRunes(oneLine(text), 240)
+		}
+	default:
+		beforeSum, afterSum = extractGenericBeforeAfter(ix.ToolInput, text)
+	}
+
+	in = in.WithBeforeAfter(beforeSum, afterSum).WithRollback(spec)
+	if engine != nil && st != nil {
+		if _, recErr := engine.Record(ctx, st, in); recErr != nil && hooks.logf != nil {
+			hooks.logf("autonomy audit %s (%s): %v", gate.ActionKind(), ix.ToolName, recErr)
+		}
+	}
+	return approvalops.Outcome{Text: text}, nil
+}
+
+func parseScheduleCardMeta(raw json.RawMessage) (action, id, title string) {
+	var in struct {
+		Action string `json:"action"`
+		Task   struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"task"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return "", "", ""
+	}
+	return strings.TrimSpace(in.Action), strings.TrimSpace(in.Task.ID), strings.TrimSpace(in.Task.Title)
+}
+
+func extractAppliedRepoID(text string) string {
+	var out struct {
+		RepoID string `json:"repo_id"`
+		ID     string `json:"id"`
+	}
+	if json.Unmarshal([]byte(text), &out) != nil {
+		return ""
+	}
+	if strings.TrimSpace(out.RepoID) != "" {
+		return strings.TrimSpace(out.RepoID)
+	}
+	return strings.TrimSpace(out.ID)
+}
+
+func extractWatchCardAction(raw json.RawMessage) string {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return ""
+	}
+	return strings.TrimSpace(in.Action)
+}
+
+func extractAppliedWatchID(text string, toolInput json.RawMessage) string {
+	var out struct {
+		Watch struct {
+			ID string `json:"id"`
+		} `json:"watch"`
+	}
+	if json.Unmarshal([]byte(text), &out) == nil && strings.TrimSpace(out.Watch.ID) != "" {
+		return strings.TrimSpace(out.Watch.ID)
+	}
+	var in struct {
+		WatchID string `json:"watch_id"`
+	}
+	if json.Unmarshal(toolInput, &in) == nil {
+		return strings.TrimSpace(in.WatchID)
+	}
+	return ""
+}
+
+func extractExternalSourcesApply(toolInput json.RawMessage, text string) (action string, beforeRaw, afterRaw json.RawMessage) {
+	var in struct {
+		Change struct {
+			Action string `json:"action"`
+		} `json:"change"`
+		Previous json.RawMessage `json:"previous"`
+	}
+	_ = json.Unmarshal(toolInput, &in)
+	action = strings.TrimSpace(in.Change.Action)
+	var out struct {
+		Saved    json.RawMessage `json:"saved"`
+		Previous json.RawMessage `json:"previous"`
+	}
+	_ = json.Unmarshal([]byte(text), &out)
+	beforeRaw = out.Previous
+	if len(beforeRaw) == 0 {
+		beforeRaw = in.Previous
+	}
+	afterRaw = out.Saved
+	if len(afterRaw) == 0 {
+		afterRaw = json.RawMessage("null")
+	}
+	return action, beforeRaw, afterRaw
+}
+
+func extractGenericBeforeAfter(toolInput json.RawMessage, appliedText string) (before, after string) {
+	var in struct {
+		Before string `json:"before"`
+		After  string `json:"after"`
+	}
+	if json.Unmarshal(toolInput, &in) == nil {
+		before = strings.TrimSpace(in.Before)
+		after = strings.TrimSpace(in.After)
+	}
+	if after == "" {
+		after = clipRunes(oneLine(appliedText), 240)
+	}
+	return before, after
+}

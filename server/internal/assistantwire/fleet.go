@@ -155,6 +155,9 @@ func (s FleetApprovalDiscardStatus) Valid() bool {
 type FleetApprovalApply struct {
 	InteractionID wireids.InteractionID `json:"interaction_id"`
 	Resolution    proto.Resolution      `json:"resolution"`
+	// Autonomous is set only by a manager whose orchestration_policy is "autonomous"
+	// for a trusted internal session chain applying a non-sensitive hub setting without a card.
+	Autonomous bool `json:"autonomous,omitempty"`
 }
 
 type FleetApprovalApplyResult struct {

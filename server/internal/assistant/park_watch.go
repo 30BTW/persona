@@ -141,6 +141,9 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 	if err != nil || approved {
 		return err
 	}
+	if s.tryAutonomousParkWatch(ctx, ask, w) {
+		return nil
+	}
 	if ask.Session == "" {
 		return errors.New("watch approval has no requester; not parked")
 	}

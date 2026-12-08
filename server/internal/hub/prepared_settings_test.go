@@ -407,3 +407,45 @@ func TestHubSelfSettingRechecksCurrentProposalAfterClarification(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedSettingBusAutonomousGuard(t *testing.T) {
+	h := &Hub{}
+	var applies atomic.Int32
+	if err := h.retainPreparedSetting("manager-a", proto.Interaction{
+		ID: "ix_hub_auto_ok", ToolName: "persona_settings",
+	}, func(context.Context, proto.Resolution) (string, error) {
+		applies.Add(1)
+		return "applied", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.retainPreparedSetting("manager-a", proto.Interaction{
+		ID: "ix_hub_auto_secret", ToolName: "persona_settings", Secret: true,
+	}, func(context.Context, proto.Resolution) (string, error) {
+		applies.Add(1)
+		return "applied", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	allow := true
+	autoRes := proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant, Reason: "autonomous"}
+	// Secret setting MUST be rejected even with Autonomous: true.
+	badParams, _ := json.Marshal(assistantwire.FleetApprovalApply{
+		InteractionID: wireids.InteractionID("ix_hub_auto_secret"),
+		Resolution:    autoRes,
+		Autonomous:    true,
+	})
+	if _, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, badParams); err == nil {
+		t.Fatal("secret hub setting must not accept autonomous apply")
+	}
+	// Non-secret, field-free persona_settings accepts Autonomous: true.
+	okParams, _ := json.Marshal(assistantwire.FleetApprovalApply{
+		InteractionID: wireids.InteractionID("ix_hub_auto_ok"),
+		Resolution:    autoRes,
+		Autonomous:    true,
+	})
+	raw, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, okParams)
+	if err != nil || raw.(assistantwire.FleetApprovalApplyResult).Text != "applied" || applies.Load() != 1 {
+		t.Fatalf("autonomous hub setting apply = %#v, %v, applies=%d", raw, err, applies.Load())
+	}
+}

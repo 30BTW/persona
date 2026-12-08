@@ -748,7 +748,7 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	}
 	shown := settingCardToolInput(toolName, o.Key, title, action, value, change.preview, sensitive)
 	now := time.Now().UTC()
-	if action == "set" && s.hello(ctx).Assistant.AutoApproveReversibleSettings && reversibleSettingAutoApproved(o.Key) && change.reversible != nil {
+	if action == "set" && !s.autonomousOrchestration(ctx) && s.hello(ctx).Assistant.AutoApproveReversibleSettings && reversibleSettingAutoApproved(o.Key) && change.reversible != nil {
 		return s.applyAutomaticReversibleSetting(ctx, call, o.Key, cardSummary, change.reversible)
 	}
 	class := change.decisionClass

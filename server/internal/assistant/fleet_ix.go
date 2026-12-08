@@ -626,6 +626,9 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 			return r, nil
 		}
 	}
+	if r, ok := s.tryAutonomousAgentCard(ctx, ix, confirms); ok {
+		return r, nil
+	}
 	if !confirms {
 		if r, ok := s.alwaysAllowed(ctx, ix); ok {
 			if ix.Resumable { // its hook's earlier attempt left the card pending: only that same occurrence is answered too

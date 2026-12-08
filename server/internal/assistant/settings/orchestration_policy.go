@@ -100,3 +100,20 @@ func OrchestrationPolicyCardText(l i18n.Lang, before, after string) string {
 func OrchestrationPolicyAppliedSummary(policy string) string {
 	return OrchestrationPolicyKey + " is " + policy + " for new supervision turns and task checks"
 }
+
+// AutopullIdleAppliedSummary describes the applied autopull_idle_directions change returned to persona_settings callers.
+func AutopullIdleAppliedSummary(key string, next bool) string {
+	return key + " is " + boolWord(next) + " (active only when " + OrchestrationPolicyKey + " is " + OrchestrationModelLed + " or " + OrchestrationAutonomous + ")"
+}
+
+// AutopullReplenishAppliedSummary describes the applied autopull_replenish_idle_directions change returned to persona_settings callers.
+func AutopullReplenishAppliedSummary(key string, next bool, supervisionModeAll, idleKey string) string {
+	return key + " is " + boolWord(next) + " (active only when " + OrchestrationPolicyKey + " is " + OrchestrationModelLed + " or " + OrchestrationAutonomous + ", auto_supervision_mode is " + supervisionModeAll + ", and " + idleKey + " is true)"
+}
+
+func boolWord(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
+}

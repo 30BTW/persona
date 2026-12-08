@@ -57,6 +57,7 @@ type AssistantClaudeMD struct {
 
 	WorkGuide    bool
 	ModelLed     bool
+	Autonomous   bool
 	Owner        string // "" is "user"
 	Machines     []AssistantMachine
 	Notes        string // Settings › Assistant › About me, trimmed
@@ -517,6 +518,7 @@ func RenderSnapshotWorkflow(w SnapshotWorkflow) string {
 type AssistantContext struct {
 	ScheduledWorkPlan bool // Inline instructions for a granted scheduled round when the manager uses persona-work.
 	ModelLed          bool
+	Autonomous        bool
 	Main              bool
 	Leader            bool // a direction lead supervises its planned tasks and explicitly assigned Agents
 	Owner             string

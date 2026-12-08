@@ -77,6 +77,9 @@ func (h scheduleHost) ArmReceiptRecheck(w schedule.DelayedWait, persisted bool) 
 }
 
 func (h scheduleHost) Ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
+	if r, ok := h.s.tryAutonomousRoutineCheck(ctx, ix); ok {
+		return r, nil
+	}
 	return h.s.ask(ctx, ix)
 }
 

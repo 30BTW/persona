@@ -34,7 +34,7 @@ import (
 // progress/failure summary — never raw transcripts) when objective thresholds hold.
 //
 // Key invariants:
-//   - Active ONLY when assistant.orchestration_policy == "model_led".
+//   - Active ONLY when assistant.orchestration_policy is "model_led" or "autonomous".
 //   - Complete privacy & policy isolation: blocks sensitive/Health/isolated tasks, recipients,
 //     workers (Cwd, live session, noted space), and payload exitPolicy before any model call.
 //   - Strictly read-only: direct API single-shot Chat completion only (MaxTokens=512,

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -67,7 +68,7 @@ func (c *Component) ApproveRoutineCheck(ctx context.Context, machine, self strin
 			Summary:       i18n.T(c.host.Lang(ctx), "assistant-schedule.run_if_approval"),
 			CreatedAt:     now, ExpiresAt: now.Add(c.host.SettingCardWait()),
 		})
-		return reply.UserAllowed(), err
+		return reply.UserAllowed() || autonomy.IsAutonomousRoutineCheckAllowed(reply), err
 	})
 }
 

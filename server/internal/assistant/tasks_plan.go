@@ -633,6 +633,13 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		autoStartReasons = s.planAutoStartReasons(ctx, p.Tasks, granted)
 	}
 	automatic := scope == nil && !needsOwner && (orchestrates || autoStartReasons != nil)
+	var autonomousPlanCaller *autonomyPlanAudit
+	if scope == nil {
+		var autoPlanOK bool
+		if autonomousPlanCaller, autoPlanOK = s.tryAutonomousTaskPlan(ctx, machine, sessionID, policy.ConfirmOutbound, step, p.Tasks); autoPlanOK {
+			automatic = true
+		}
+	}
 	var replacement *TaskPlan
 	if automatic {
 		if pending := s.pendingPlanForRelease(ctx, p); pending != nil {
@@ -752,6 +759,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		startOpts.shareDelegation = &req
 	}
 	started, err := s.startPlanWithReleaseOptions(ctx, p.ID, nil, false, &automaticPlanRelease{replacement: replacement}, startOpts)
+	if err == nil && autonomousPlanCaller != nil {
+		s.recordAutonomousTaskPlan(ctx, autonomousPlanCaller, started)
+	}
 	if replacement == nil {
 		if err == nil {
 			showPlan(ctx, started)
@@ -775,8 +785,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		reason := "delegated by the direction lead"
 		if orchestrates && !s.isLeader(ctx, sessionID) {
 			reason = "released by you as their supervisor"
-		} else if !orchestrates {
+		} else if !orchestrates && i < len(autoStartReasons) {
 			reason = autoStartReasons[i]
+		} else if !orchestrates {
+			reason = "autonomous policy"
 		}
 		if t.Error != "" {
 			fmt.Fprintf(&b, "- %s: automatic dispatch failed (%s) on %s: %s\n", t.Title, reason, t.Machine, t.Error)

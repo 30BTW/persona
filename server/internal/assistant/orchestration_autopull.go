@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -107,8 +108,7 @@ func (s *Service) setAutopullReplenishIdleDirections(ctx context.Context, raw js
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return fmt.Sprintf("%s is %v (active only when %s is %s, auto_supervision_mode is %s, and %s is true)",
-				autopullReplenishIdleDirectionsKey, next, orchestrationPolicyKey, orchestrationModelLed, supervisionModeAll, autopullIdleDirectionsKey), nil
+			return settings.AutopullReplenishAppliedSummary(autopullReplenishIdleDirectionsKey, next, supervisionModeAll, autopullIdleDirectionsKey), nil
 		},
 	}, nil
 }
@@ -142,7 +142,7 @@ func (s *Service) setAutopullIdleDirections(ctx context.Context, raw json.RawMes
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return fmt.Sprintf("%s is %v (active only when %s is %s)", autopullIdleDirectionsKey, next, orchestrationPolicyKey, orchestrationModelLed), nil
+			return settings.AutopullIdleAppliedSummary(autopullIdleDirectionsKey, next), nil
 		},
 	}, nil
 }

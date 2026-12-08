@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -176,7 +177,11 @@ func (s *Service) AskPreparedCard(ctx context.Context, ix proto.Interaction, op 
 
 func (b *BusHub) applyPreparedHub(ctx context.Context, interactionID string, r proto.Resolution) (string, error) {
 	out, err := buswire.Call(ctx, b.client, assistantwire.FleetApprovalApplyMethod,
-		assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(interactionID), Resolution: r})
+		assistantwire.FleetApprovalApply{
+			InteractionID: wireids.InteractionID(interactionID),
+			Resolution:    r,
+			Autonomous:    r.AnsweredBy == proto.AnsweredByAssistant && r.Reason == autonomy.AutonomousReason,
+		})
 	if err != nil {
 		return "", busError(err)
 	}
