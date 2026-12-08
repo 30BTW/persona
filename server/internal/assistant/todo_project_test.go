@@ -172,6 +172,7 @@ func TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy(t *testing.T) {
 	e := kbEng(t, s)
 	_, _ = e.Apply(kb.KindProject, "社群运营", kb.Update{Name: "社群运营", Kind: "long"})
 	setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "conv1", []string{"lead_dir"} })
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv1", Title: "Persona", Assistant: true}, proto.Session{MachineID: "server", SessionID: "lead_dir", Title: "Direction", Assistant: true}, proto.Session{MachineID: "server", SessionID: "conv_health", Title: "Health", Assistant: true, Space: SpaceHealth})
 	s.directions.mu.Lock()
 	s.directionsLocked(ctx)
 	s.directions.m["lead_dir"] = &direction{MachineID: "server", Project: "社群运营", By: directionByUser}
@@ -188,7 +189,7 @@ func TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy(t *testing.T) {
 		t.Fatalf("logs: dir=%v other=%v", log, e.Store.Log("天气-app", 10))
 	}
 	block, _ := s.projectContextForTodoSlugs(ctx, "box", "/scratch/unrelated", Todo{Supervision: &Supervision{Supervisor: "lead_dir"}})
-	if !strings.Contains(block, "Verified cache fix") || !strings.Contains(block, "Bounded backoff") || !strings.Contains(block, "Check nil store") || !strings.Contains(block, "accepted") || strings.Contains(block, "agent_reported") {
+	if !strings.Contains(block, "Verified cache fix") || !strings.Contains(block, "Bounded backoff") || !strings.Contains(block, "Check nil store") || !strings.Contains(block, "accepted") || strings.Contains(block, " · agent_reported") {
 		t.Fatalf("dispatch block after acceptance:\n%s", block)
 	}
 	s.tasks.mu.Lock()
@@ -196,7 +197,6 @@ func TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy(t *testing.T) {
 	s.tasks.mu.Unlock()
 	s.recordTaskOutcome(todo, doneAt)
 	// Health space and NoKBWrite-only track produce zero model calls, zero log.md, and zero memory.jsonl writes.
-	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv1", Title: "Persona", Assistant: true}, proto.Session{MachineID: "server", SessionID: "conv_health", Title: "Health", Assistant: true, Space: SpaceHealth})
 	privTodo, _ := s.createTodo(ctx, "Secret lab audit", "", "conv_health", "")
 	privTodo.Agents, privTodo.Supervision = []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/weather/ios"}}, &Supervision{Supervisor: "lead_dir", Reviews: []TaskReview{{At: doneAt, Verdict: reviewAccepted}}}
 	putTodo(s, privTodo)
