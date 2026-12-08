@@ -1351,9 +1351,12 @@ For every Assistant conversation (the main conversation and direction leads sinc
 task Agents keep their own thresholds), the proactive sweep can also send a silent
 `/compact` at `assistant.main_compact_window` (400,000 tokens by default), after one minute of continuous observed
 safe idle and within three minutes of the last session activity (#18825). This usually runs one to two minutes
-after a turn settles, when the provider's prompt cache may still be warm. Both switches in the assistant row above
-apply. A window of `0` turns off this early trigger. The table's idle thresholds still govern the regular sweep and
-pre-input backstop. All automatic attempts share the same safety checks and two concurrent slots per node.
+after a turn settles, when the provider's prompt cache may still be warm. If a new message arrives while a safe-idle
+Assistant conversation is already at or above `assistant.main_compact_window` (for example during back-to-back turns
+shorter than the one-minute grace), pre-input compaction also sends that silent `/compact` before delivering the
+message. Both switches in the assistant row above apply. A window of `0` turns off this early trigger. The table's
+idle thresholds still govern the regular sweep and pre-input backstop. All automatic attempts share the same safety
+checks and two concurrent slots per node.
 
 The manager sends `agy_idle_compaction` in `node.configure` on connect and when policy changes. The `enabled` switch
 applies to both groups. `idle_minutes` and `context_tokens` carry the task agent thresholds. The optional
