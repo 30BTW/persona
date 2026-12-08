@@ -574,9 +574,9 @@ type InboxConfig struct {
 	Translate []string `json:"translate,omitempty"`
 	// Extensions are the connectors a plugin provides (installed, or hub.json's), whether or not a round read them:
 	// their items have no fallback tier (a model sorts them, or they wait), from the manager's start on.
-	Extensions []string `json:"extensions,omitempty"`
-	AgentPrefixes           []string            `json:"agent_prefixes,omitempty"`
-	AgentPrefixesUnreadable bool                `json:"agent_prefixes_unreadable,omitempty"`
+	Extensions              []string `json:"extensions,omitempty"`
+	AgentPrefixes           []string `json:"agent_prefixes,omitempty"`
+	AgentPrefixesUnreadable bool     `json:"agent_prefixes_unreadable,omitempty"`
 	// SourceOptions are registered connectors that can feed the Inbox.
 	SourceOptions []InboxSourceChoice `json:"source_options,omitempty"`
 }
