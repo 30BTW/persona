@@ -1,7 +1,9 @@
 package autonomy
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
@@ -58,7 +60,7 @@ func isPhysicalSecretOrForm(ix proto.Interaction) bool {
 	if cardpolicy.QuestionOwnerSource(ix) == "secret_form" {
 		return true
 	}
-	switch canonicalInnerTool(ix.ToolName) {
+	switch strings.ToLower(canonicalInnerTool(ix.ToolName)) {
 	case proto.SecretRunTool, proto.SecretHandoffTool, proto.CommandInputTool,
 		"secret_store", "personal_unlock", "auth_relay", "ask_user", "ui_confirm", "urgent_call":
 		return true
@@ -140,7 +142,7 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if privacySpaceOutbound {
 		return denyGate("privacy_space_outbound_protected")
 	}
-	switch canonicalInnerTool(ix.ToolName) {
+	switch strings.ToLower(canonicalInnerTool(ix.ToolName)) {
 	case "":
 		return denyGate("missing_tool_name")
 	case settings.ToolName:
@@ -148,10 +150,7 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	case "schedule_followup":
 		return allowGate(assistantwire.AutonomousActionScheduleFollowup, extractScheduleTarget(ix.ToolInput), "autonomous_schedule_followup")
 	case "schedule_routine":
-		if cmd := extractRoutineRunIfCommand(ix.ToolInput); cmd != "" && routineCommandRisk != nil && routineCommandRisk(cmd) == "forbidden" {
-			return denyGate("forbidden_routine_check_command")
-		}
-		return allowGate(assistantwire.AutonomousActionScheduleRoutine, extractScheduleTarget(ix.ToolInput), "autonomous_schedule_routine")
+		return evaluateScheduleRoutineCard(ix, routineCommandRisk)
 	case "watch_source":
 		return allowGate(assistantwire.AutonomousActionWatchSource, extractWatchTarget(ix.ToolInput), "autonomous_watch_source")
 	case "repository_add":
@@ -161,6 +160,10 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	case "subscription_save":
 		return allowGate(assistantwire.AutonomousActionSubscriptionSave, extractSubscriptionTarget(ix.ToolInput), "autonomous_subscription_save")
 	default:
+		inner := canonicalInnerTool(ix.ToolName)
+		if IsPhoneWriteTool(inner) {
+			return EvaluatePhoneWrite(caller, inner, ix.ToolInput, privacySpaceOutbound)
+		}
 		kind := ClassifyCardAction(ix, assistantwire.AutonomousActionExtensionWrite)
 		target := ExtractRedactedTarget(kind, ix, "")
 		return allowGate(kind, target, "autonomous_"+string(kind))
@@ -189,12 +192,18 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	if privacySpaceOutbound {
 		return denyGate("privacy_space_outbound_protected")
 	}
-	inner := canonicalInnerTool(ix.ToolName)
+	inner := strings.ToLower(canonicalInnerTool(ix.ToolName))
 	if inner == "" {
 		return denyGate("missing_tool_name")
 	}
 	if inner == settings.ToolName {
 		return evaluatePersonaSettingsCard(ix)
+	}
+	if inner == "schedule_routine" {
+		return evaluateScheduleRoutineCard(ix, defaultRoutineCommandRisk)
+	}
+	if IsPhoneWriteTool(inner) {
+		return EvaluatePhoneWrite(caller, inner, ix.ToolInput, privacySpaceOutbound)
 	}
 	kind := ClassifyCardAction(ix, assistantwire.AutonomousActionExtensionWrite)
 	target := ExtractRedactedTarget(kind, ix, "")
@@ -210,48 +219,132 @@ type settingsCardPayload struct {
 	Changes  []settingsCardPayload `json:"changes"`
 }
 
-func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
-	var payload settingsCardPayload
-	if len(ix.ToolInput) > 0 {
-		if err := json.Unmarshal(ix.ToolInput, &payload); err != nil {
-			return denyGate("unparseable_settings_payload")
-		}
+func defaultRoutineCommandRisk(cmd string) string {
+	r, _ := ClassifyParkWatchCommand(cmd)
+	return r
+}
+
+func evaluateScheduleRoutineCard(ix proto.Interaction, routineCommandRisk func(string) string) GateDecision {
+	cmds, err := extractRoutineRunIfCommands(ix.ToolInput)
+	if err != nil {
+		return denyGate("unparseable_routine_payload")
 	}
-	checkItem := func(it settingsCardPayload) string {
-		if it.Redacted || settings.SensitiveKey(it.Key) {
-			return "sensitive_setting_protected"
+	if len(cmds) > 0 {
+		if routineCommandRisk == nil {
+			return denyGate("missing_routine_command_risk_checker")
 		}
-		if it.Key == settings.OrchestrationPolicyKey {
-			var next string
-			if len(it.Value) > 0 && json.Unmarshal(it.Value, &next) == nil && settings.NormalizeOrchestrationPolicy(next) == settings.OrchestrationAutonomous {
-				return "orchestration_policy_escalation_forbidden"
-			}
-			if strings.TrimSpace(it.After) == settings.OrchestrationAutonomous {
-				return "orchestration_policy_escalation_forbidden"
-			}
-		}
-		return ""
-	}
-	if payload.Action == settings.BatchAction && len(payload.Changes) > 0 {
-		keys := make([]string, 0, len(payload.Changes))
-		for _, ch := range payload.Changes {
-			if reason := checkItem(ch); reason != "" {
+		for _, cmd := range cmds {
+			if reason := denyRoutineCommandRisk(routineCommandRisk(cmd)); reason != "" {
 				return denyGate(reason)
 			}
-			if ch.Key != "" {
-				keys = append(keys, ch.Key)
+		}
+	}
+	return allowGate(assistantwire.AutonomousActionScheduleRoutine, extractScheduleTarget(ix.ToolInput), "autonomous_schedule_routine")
+}
+
+func denyRoutineCommandRisk(risk string) string {
+	switch strings.ToLower(strings.TrimSpace(risk)) {
+	case "low", "high":
+		return ""
+	case "forbidden":
+		return "forbidden_routine_check_command"
+	default:
+		return "unknown_routine_check_risk"
+	}
+}
+
+func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
+	trimmed := bytes.TrimSpace(ix.ToolInput)
+	if len(trimmed) == 0 {
+		return denyGate("missing_settings_payload")
+	}
+	if trimmed[0] != '{' {
+		return denyGate("unparseable_settings_payload")
+	}
+	var payload settingsCardPayload
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return denyGate("unparseable_settings_payload")
+	}
+	checkItem := func(it settingsCardPayload) (string, string) {
+		key := strings.TrimSpace(it.Key)
+		if it.Redacted {
+			return "", "sensitive_setting_protected"
+		}
+		if key == "" {
+			return "", "missing_setting_key"
+		}
+		if settings.SensitiveKey(key) || settings.SensitiveKey(strings.ToLower(key)) {
+			return "", "sensitive_setting_protected"
+		}
+		if strings.EqualFold(key, settings.OrchestrationPolicyKey) {
+			val := bytes.TrimSpace(it.Value)
+			after := strings.TrimSpace(it.After)
+			if len(val) > 0 && !bytes.Equal(val, []byte("null")) {
+				var next string
+				if err := json.Unmarshal(val, &next); err != nil {
+					return "", "unparseable_settings_payload"
+				}
+				normNext := strings.ToLower(strings.TrimSpace(next))
+				if settings.NormalizeOrchestrationPolicy(normNext) == settings.OrchestrationAutonomous {
+					return "", "orchestration_policy_escalation_forbidden"
+				}
 			}
+			if after != "" {
+				normAfter := strings.ToLower(after)
+				if settings.NormalizeOrchestrationPolicy(normAfter) == settings.OrchestrationAutonomous {
+					return "", "orchestration_policy_escalation_forbidden"
+				}
+			}
+			act := strings.ToLower(strings.TrimSpace(it.Action))
+			if act != "get" && act != "reset" && (len(val) == 0 || bytes.Equal(val, []byte("null"))) && after == "" {
+				return "", "orchestration_policy_target_missing"
+			}
+		}
+		return key, ""
+	}
+	hasValue := func(raw json.RawMessage) bool {
+		v := bytes.TrimSpace(raw)
+		return len(v) > 0 && !bytes.Equal(v, []byte("null"))
+	}
+	action := strings.ToLower(strings.TrimSpace(payload.Action))
+	isBatch := action == settings.BatchAction || len(payload.Changes) > 0
+	if isBatch {
+		if payload.Redacted {
+			return denyGate("sensitive_setting_protected")
+		}
+		if (action != "" && action != settings.BatchAction) ||
+			strings.TrimSpace(payload.Key) != "" ||
+			hasValue(payload.Value) ||
+			strings.TrimSpace(payload.After) != "" {
+			return denyGate("mixed_settings_batch_payload")
+		}
+		if len(payload.Changes) == 0 {
+			return denyGate("empty_settings_batch")
+		}
+		keys := make([]string, 0, len(payload.Changes))
+		for _, ch := range payload.Changes {
+			if len(ch.Changes) > 0 || strings.EqualFold(strings.TrimSpace(ch.Action), settings.BatchAction) {
+				return denyGate("nested_settings_batch_unsupported")
+			}
+			key, reason := checkItem(ch)
+			if reason != "" {
+				return denyGate(reason)
+			}
+			keys = append(keys, key)
 		}
 		return allowGate(assistantwire.AutonomousActionPersonaSettingsBatch, strings.Join(keys, ","), "autonomous_persona_settings_batch")
 	}
-	if reason := checkItem(payload); reason != "" {
+	if action == "list" && !payload.Redacted &&
+		strings.TrimSpace(payload.Key) == "" &&
+		!hasValue(payload.Value) &&
+		strings.TrimSpace(payload.After) == "" {
+		return allowGate(assistantwire.AutonomousActionPersonaSettings, settings.ToolName, "autonomous_persona_settings")
+	}
+	key, reason := checkItem(payload)
+	if reason != "" {
 		return denyGate(reason)
 	}
-	target := payload.Key
-	if target == "" {
-		target = settings.ToolName
-	}
-	return allowGate(assistantwire.AutonomousActionPersonaSettings, target, "autonomous_persona_settings")
+	return allowGate(assistantwire.AutonomousActionPersonaSettings, key, "autonomous_persona_settings")
 }
 
 // EvaluateAgentCard decides whether an Agent tool permission card (IxPermission) or plan approval
@@ -276,6 +369,9 @@ func EvaluateAgentCard(
 	if ix.Kind != proto.IxPermission && ix.Kind != proto.IxPlan {
 		return denyGate("not_agent_permission_or_plan")
 	}
+	if proto.InternalMaintenanceApproval(ix) {
+		return denyGate("internal_maintenance_approval")
+	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
@@ -288,8 +384,15 @@ func EvaluateAgentCard(
 	if ix.Kind == proto.IxPlan {
 		return allowGate(assistantwire.AutonomousActionAgentPlan, "plan:"+ix.SessionID, "autonomous_agent_plan")
 	}
-	if canonicalInnerTool(ix.ToolName) == settings.ToolName {
+	inner := canonicalInnerTool(ix.ToolName)
+	switch inner {
+	case settings.ToolName:
 		return evaluatePersonaSettingsCard(ix)
+	case "schedule_routine":
+		return evaluateScheduleRoutineCard(ix, defaultRoutineCommandRisk)
+	}
+	if IsPhoneWriteTool(inner) {
+		return EvaluatePhoneWrite(caller, inner, ix.ToolInput, privacyConfirmOutbound)
 	}
 	kind := ClassifyCardAction(ix, assistantwire.AutonomousActionAgentPermission)
 	var target string
@@ -347,8 +450,12 @@ func EvaluateParkWatch(caller TrustDecision, risk, machine, command string) Gate
 	if !caller.Allowed() {
 		return denyGate(caller.Reason())
 	}
-	if strings.TrimSpace(risk) == "forbidden" {
+	switch strings.ToLower(strings.TrimSpace(risk)) {
+	case "low", "high":
+	case "forbidden":
 		return denyGate("forbidden_park_watch_command")
+	default:
+		return denyGate("unknown_park_watch_risk")
 	}
 	target := strings.TrimSpace(machine)
 	if cmd := strings.TrimSpace(command); cmd != "" {
@@ -370,8 +477,11 @@ func EvaluateRoutineCheck(caller TrustDecision, command string, riskFn func(stri
 	if cmd == "" {
 		return denyGate("empty_routine_check_command")
 	}
-	if riskFn != nil && riskFn(cmd) == "forbidden" {
-		return denyGate("forbidden_routine_check_command")
+	if riskFn == nil {
+		return denyGate("missing_routine_command_risk_checker")
+	}
+	if reason := denyRoutineCommandRisk(riskFn(cmd)); reason != "" {
+		return denyGate(reason)
 	}
 	return allowGate(assistantwire.AutonomousActionRoutineCheck, clipRunes(oneLine(cmd), 80), "autonomous_routine_check")
 }
@@ -413,22 +523,43 @@ func extractScheduleTarget(raw json.RawMessage) string {
 	return strings.Join(parts, ":")
 }
 
-func extractRoutineRunIfCommand(raw json.RawMessage) string {
+func extractRoutineRunIfCommands(raw json.RawMessage) ([]string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, errors.New("empty routine payload")
+	}
+	if trimmed[0] != '{' {
+		return nil, errors.New("routine payload must be a JSON object")
+	}
 	var in struct {
 		Task struct {
 			RunIf *struct {
 				Command string `json:"command"`
 			} `json:"run_if"`
 		} `json:"task"`
+		RunIf *struct {
+			Command string `json:"command"`
+		} `json:"run_if"`
 		Command string `json:"command"`
 	}
-	if json.Unmarshal(raw, &in) != nil {
-		return ""
+	if err := json.Unmarshal(trimmed, &in); err != nil {
+		return nil, err
 	}
-	if in.Task.RunIf != nil && strings.TrimSpace(in.Task.RunIf.Command) != "" {
-		return strings.TrimSpace(in.Task.RunIf.Command)
+	var cmds []string
+	if in.Task.RunIf != nil {
+		if c := strings.TrimSpace(in.Task.RunIf.Command); c != "" {
+			cmds = append(cmds, c)
+		}
 	}
-	return strings.TrimSpace(in.Command)
+	if in.RunIf != nil {
+		if c := strings.TrimSpace(in.RunIf.Command); c != "" {
+			cmds = append(cmds, c)
+		}
+	}
+	if c := strings.TrimSpace(in.Command); c != "" {
+		cmds = append(cmds, c)
+	}
+	return cmds, nil
 }
 
 func extractWatchTarget(raw json.RawMessage) string {

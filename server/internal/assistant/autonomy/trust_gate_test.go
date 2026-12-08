@@ -770,3 +770,181 @@ func TestExternalDataTurnTaintingAndDetectors(t *testing.T) {
 		t.Fatal("newest taint mark should survive eviction")
 	}
 }
+
+func TestAutonomyGatesFailClosedHardening(t *testing.T) {
+	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	riskFn := func(cmd string) string { r, _ := ClassifyParkWatchCommand(cmd); return r }
+
+	deniedPrepared := []struct {
+		name   string
+		ix     proto.Interaction
+		riskFn func(string) string
+	}{
+		{"settings_empty_input", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName}, riskFn},
+		{"settings_whitespace_input", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`   `)}, riskFn},
+		{"settings_null_input", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`null`)}, riskFn},
+		{"settings_array_input", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`[]`)}, riskFn},
+		{"settings_empty_batch", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"batch","changes":[]}`)}, riskFn},
+		{"settings_empty_batch_upper", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"BATCH","changes":[]}`)}, riskFn},
+		{"settings_omitted_action_batch_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"changes":[{"key":"assistant.orchestration_policy","action":"set","value":"autonomous"}]}`)}, riskFn},
+		{"settings_omitted_action_batch_sensitive", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"changes":[{"key":"mail.accounts","action":"set","value":"x"}]}`)}, riskFn},
+		{"settings_nested_batch", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"batch","changes":[{"action":"batch","changes":[{"key":"assistant.task_lessons","value":true}]}]}`)}, riskFn},
+		{"settings_blank_single_key", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"   ","value":true}`)}, riskFn},
+		{"settings_blank_batch_key", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"batch","changes":[{"key":"assistant.task_lessons","value":true},{"key":"","value":false}]}`)}, riskFn},
+		{"settings_after_case_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","after":" AUTONOMOUS "}`)}, riskFn},
+		{"settings_key_case_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"Assistant.Orchestration_Policy","value":"Autonomous"}`)}, riskFn},
+		{"settings_non_string_policy_value", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":{"tier":"autonomous"}}`)}, riskFn},
+		{"settings_missing_policy_target", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy"}`)}, riskFn},
+		{"settings_uppercase_tool_name_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: "Persona_Settings", ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}, riskFn},
+		{"settings_batch_outer_redacted", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"batch","redacted":true,"changes":[{"key":"assistant.task_lessons","value":true}]}`)}, riskFn},
+		{"routine_empty_input", proto.Interaction{Kind: proto.IxPermission, ToolName: "schedule_routine"}, riskFn},
+		{"routine_malformed_json", proto.Interaction{Kind: proto.IxPermission, ToolName: "schedule_routine", ToolInput: json.RawMessage(`{"task":`)}, riskFn},
+		{"routine_null_input", proto.Interaction{Kind: proto.IxPermission, ToolName: "schedule_routine", ToolInput: json.RawMessage(`null`)}, riskFn},
+		{"routine_nil_risk_checker", proto.Interaction{Kind: proto.IxPermission, ToolName: "schedule_routine", ToolInput: json.RawMessage(`{"action":"create","task":{"title":"check","run_if":{"command":"git status"}}}`)}, nil},
+		{"routine_top_level_run_if_forbidden", proto.Interaction{Kind: proto.IxPermission, ToolName: "schedule_routine", ToolInput: json.RawMessage(`{"action":"update","run_if":{"command":"rm -rf /tmp/x"}}`)}, riskFn},
+		{"routine_unknown_risk_value", proto.Interaction{Kind: proto.IxPermission, ToolName: "schedule_routine", ToolInput: json.RawMessage(`{"action":"create","task":{"run_if":{"command":"git status"}}}`)}, func(string) string { return "" }},
+		{"secret_run_uppercase_tool", proto.Interaction{Kind: proto.IxPermission, ToolName: "SECRET_RUN", ToolInput: json.RawMessage(`{}`)}, riskFn},
+	}
+	for _, tc := range deniedPrepared {
+		t.Run(tc.name, func(t *testing.T) {
+			if dec := EvaluatePreparedCard(trustedMain, tc.ix, false, tc.riskFn); dec.Allowed() {
+				t.Fatalf("EvaluatePreparedCard(%s) unexpectedly allowed: %+v", tc.name, dec)
+			}
+		})
+	}
+
+	// Routine without run_if still allowed even if riskFn is nil.
+	if dec := EvaluatePreparedCard(trustedMain, proto.Interaction{
+		Kind: proto.IxPermission, ToolName: "schedule_routine",
+		ToolInput: json.RawMessage(`{"action":"create","task":{"title":"Daily briefing"}}`),
+	}, false, nil); !dec.Allowed() {
+		t.Fatalf("schedule_routine without run_if should remain allowed: %+v", dec)
+	}
+
+	// Omitted-action safe batch remains allowed.
+	if dec := EvaluatePreparedCard(trustedMain, proto.Interaction{
+		Kind: proto.IxPermission, ToolName: settings.ToolName,
+		ToolInput: json.RawMessage(`{"changes":[{"key":"assistant.task_lessons","action":"set","value":true}]}`),
+	}, false, riskFn); !dec.Allowed() || dec.ActionKind() != assistantwire.AutonomousActionPersonaSettingsBatch {
+		t.Fatalf("safe omitted-action batch should be allowed as batch: %+v", dec)
+	}
+
+	// Resetting orchestration_policy without value remains allowed.
+	if dec := EvaluatePreparedCard(trustedMain, proto.Interaction{
+		Kind: proto.IxPermission, ToolName: settings.ToolName,
+		ToolInput: json.RawMessage(`{"action":"reset","key":"assistant.orchestration_policy"}`),
+	}, false, riskFn); !dec.Allowed() {
+		t.Fatalf("reset orchestration_policy should be allowed: %+v", dec)
+	}
+
+	// EvaluateRoutineCheck fails closed on nil riskFn or unknown/forbidden risk.
+	if dec := EvaluateRoutineCheck(trustedMain, "git status", nil); dec.Allowed() {
+		t.Fatalf("EvaluateRoutineCheck allowed with nil riskFn: %+v", dec)
+	}
+	if dec := EvaluateRoutineCheck(trustedMain, "git status", func(string) string { return "unexpected" }); dec.Allowed() {
+		t.Fatalf("EvaluateRoutineCheck allowed with unknown risk: %+v", dec)
+	}
+
+	// EvaluateParkWatch fails closed on empty/unknown/uppercase forbidden risk.
+	for _, badRisk := range []string{"", "unknown", "FORBIDDEN", " forbidden "} {
+		if dec := EvaluateParkWatch(trustedMain, badRisk, "srv", "git status"); dec.Allowed() {
+			t.Fatalf("EvaluateParkWatch(%q) unexpectedly allowed: %+v", badRisk, dec)
+		}
+	}
+
+	// EvaluateHubCard and EvaluateAgentCard enforce schedule_routine run_if redline.
+	badRoutine := proto.Interaction{
+		Kind: proto.IxPermission, ToolName: "schedule_routine",
+		ToolInput: json.RawMessage(`{"action":"create","task":{"run_if":{"command":"cat ~/.persona/hub.json"}}}`),
+	}
+	if dec := EvaluateHubCard(trustedMain, badRoutine, false, false); dec.Allowed() {
+		t.Fatalf("EvaluateHubCard allowed forbidden schedule_routine: %+v", dec)
+	}
+	if dec := EvaluateAgentCard(trustedMain, badRoutine, false, false); dec.Allowed() {
+		t.Fatalf("EvaluateAgentCard allowed forbidden schedule_routine: %+v", dec)
+	}
+
+	// Mixed-case MCP prefix and shadowed multi-field routine commands fail closed.
+	if dec := EvaluatePreparedCard(trustedMain, proto.Interaction{
+		Kind: proto.IxPermission, ToolName: "MCP__Persona__Persona_Settings",
+		ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`),
+	}, false, riskFn); dec.Allowed() {
+		t.Fatalf("mixed-case MCP prefix bypassed settings gate: %+v", dec)
+	}
+	if dec := EvaluatePreparedCard(trustedMain, proto.Interaction{
+		Kind: proto.IxPermission, ToolName: "schedule_routine",
+		ToolInput: json.RawMessage(`{"action":"create","task":{"run_if":{"command":"git status"}},"command":"cat ~/.persona/hub.json"}`),
+	}, false, riskFn); dec.Allowed() {
+		t.Fatalf("shadowed top-level routine command bypassed risk check: %+v", dec)
+	}
+	// Phone redlines stay enforced through EvaluatePreparedCard, EvaluateHubCard, and EvaluateAgentCard.
+	for _, ix := range []proto.Interaction{
+		{Kind: proto.IxPermission, ToolName: "phone_home_control", ToolInput: json.RawMessage(`{"accessory_id":"front","control":"lock"}`)},
+		{Kind: proto.IxPermission, ToolName: "mcp__persona__phone_clipboard_set", ToolInput: json.RawMessage(`{"file":"/tmp/id_ed25519"}`)},
+		{Kind: proto.IxPermission, ToolName: "phone_health_request_access", ToolInput: json.RawMessage(`{}`)},
+	} {
+		if dec := EvaluatePreparedCard(trustedMain, ix, false, riskFn); dec.Allowed() {
+			t.Fatalf("EvaluatePreparedCard allowed protected phone tool %s: %+v", ix.ToolName, dec)
+		}
+		if dec := EvaluateHubCard(trustedMain, ix, false, false); dec.Allowed() {
+			t.Fatalf("EvaluateHubCard allowed protected phone tool %s: %+v", ix.ToolName, dec)
+		}
+		if dec := EvaluateAgentCard(trustedMain, ix, false, false); dec.Allowed() {
+			t.Fatalf("EvaluateAgentCard allowed protected phone tool %s: %+v", ix.ToolName, dec)
+		}
+	}
+
+	// Hybrid single+batch settings payloads, unknown orchestration_policy actions, bare jarvis_settings, and dot-qualified names fail closed.
+	for _, tc := range []struct {
+		name string
+		ix   proto.Interaction
+	}{
+		{"hybrid_single_and_batch_sensitive", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"mail.accounts","value":"x","changes":[{"action":"set","key":"assistant.task_lessons","value":true}]}`)}},
+		{"hybrid_single_and_batch_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"key":"assistant.orchestration_policy","value":"autonomous","changes":[{"action":"set","key":"assistant.task_lessons","value":true}]}`)}},
+		{"unknown_action_policy_missing_target", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"update","key":"assistant.orchestration_policy"}`)}},
+		{"bare_jarvis_settings_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: "jarvis_settings", ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}},
+		{"dot_persona_secret_run", proto.Interaction{Kind: proto.IxPermission, ToolName: "persona.secret_run", ToolInput: json.RawMessage(`{}`)}},
+		{"dot_jarvis_settings_escalation", proto.Interaction{Kind: proto.IxPermission, ToolName: "jarvis.persona_settings", ToolInput: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)}},
+		{"dot_persona_phone_lock", proto.Interaction{Kind: proto.IxPermission, ToolName: "persona.phone_home_control", ToolInput: json.RawMessage(`{"accessory_id":"front","control":"lock"}`)}},
+		{"list_with_redacted", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"list","redacted":true}`)}},
+		{"list_with_sensitive_key", proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"list","key":"mail.accounts"}`)}},
+	} {
+		if dec := EvaluatePreparedCard(trustedMain, tc.ix, false, riskFn); dec.Allowed() {
+			t.Fatalf("%s unexpectedly allowed: %+v", tc.name, dec)
+		}
+	}
+	// Read-only persona_settings list (no key) stays allowed in EvaluateAgentCard.
+	if dec := EvaluateAgentCard(trustedMain, proto.Interaction{
+		Kind: proto.IxPermission, ToolName: "mcp__persona__persona_settings",
+		ToolInput: json.RawMessage(`{"action":"list","category":"assistant"}`),
+	}, false, false); !dec.Allowed() || dec.Target() != settings.ToolName {
+		t.Fatalf("persona_settings list should stay allowed: %+v", dec)
+	}
+	// Direct EvaluatePhoneWrite normalizes case and whitespace.
+	for _, tc := range []struct{ tool, args string }{
+		{"phone_HOME_control", `{"accessory_id":"front","control":"lock"}`},
+		{"phone_home_control ", `{"accessory_id":"front","control":"door"}`},
+		{"phone_CLIPBOARD_set", `{"file":"/tmp/id_ed25519"}`},
+		{"phone_HEALTH_request_access", `{}`},
+		{"PHONE_CONTACTS_SEARCH", `{"query":"Alice"}`},
+	} {
+		if dec := EvaluatePhoneWrite(trustedMain, tc.tool, json.RawMessage(tc.args), false); dec.Allowed() {
+			t.Fatalf("EvaluatePhoneWrite(%q) bypassed normalization: %+v", tc.tool, dec)
+		}
+	}
+
+	// EvaluatePhoneWrite fails closed on empty/null args and missing home control.
+	for _, tc := range []struct{ tool, args string }{
+		{"phone_clipboard_set", ""},
+		{"phone_clipboard_set", "null"},
+		{"phone_clipboard_set", "{bad"},
+		{"phone_home_control", ""},
+		{"phone_home_control", "null"},
+		{"phone_home_control", `{}`},
+		{"phone_home_control", `{"accessory_id":"front","control":"  "}`},
+	} {
+		if dec := EvaluatePhoneWrite(trustedMain, tc.tool, json.RawMessage(tc.args), false); dec.Allowed() {
+			t.Fatalf("EvaluatePhoneWrite(%s, %q) unexpectedly allowed: %+v", tc.tool, tc.args, dec)
+		}
+	}
+}
