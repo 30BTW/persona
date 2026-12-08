@@ -193,6 +193,8 @@ func aggregateEndpoints(rec *LauncherHealth, fallbackLauncher string) {
 	}
 	if rec.State == HealthOK {
 		rec.Kind, rec.Error, rec.Fails, rec.MissingFails, rec.Repairs, rec.BlockedReason = "", "", 0, 0, 0, ""
+	} else if rec.State != HealthBlocked {
+		rec.BlockedReason = ""
 	}
 }
 
@@ -331,7 +333,15 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		}
 	}
 	before, old := rec.State, *rec
-	if r.Source != HealthSourceStart && rec.Kind == ErrKindNotInTerminal && rec.Failing() {
+	notInTerminal := false
+	if multiProtoEndpoints {
+		if epRec, ok := projectEndpointHealth(*rec, target); ok {
+			notInTerminal = epRec.Kind == ErrKindNotInTerminal && epRec.Failing()
+		}
+	} else {
+		notInTerminal = rec.Kind == ErrKindNotInTerminal && rec.Failing()
+	}
+	if r.Source != HealthSourceStart && notInTerminal {
 		// The check runs in the login shell, where the launcher works; the terminal is what cannot run it. Only a
 		// start says otherwise (#1642): a session already running says nothing of a new terminal tab.
 		return keep(false)
@@ -393,6 +403,12 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		rec.LimitModels, rec.LimitResets, rec.ResetsAt = merged.LimitModels, merged.LimitResets, merged.ResetsAt
 	}
 	if target.multiProto && target.protocol != "" {
+		var prevState assistantwire.LauncherHealthState
+		if idx := findEndpointIndex(old.Endpoints, target.protocol); idx >= 0 {
+			prevState = old.Endpoints[idx].State
+		} else if len(old.Endpoints) == 0 && (old.Launcher == "" || old.Launcher == launcher) {
+			prevState = assistantwire.LauncherHealthState(old.State)
+		}
 		ep := assistantwire.EndpointHealth{
 			Protocol:  target.protocol,
 			Runtime:   cmp.Or(r.Agent, target.runtime),
@@ -406,21 +422,23 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		} else {
 			ep.Kind = assistantwire.LauncherErrorKind(kind)
 			ep.Error = assistantwire.LauncherErrorText(textfmt.Clip(textfmt.OneLine(cleanErr), 400))
-			if kind == ErrKindNotInTerminal {
+			switch {
+			case kind == ErrKindNotInTerminal:
 				ep.State = assistantwire.LauncherHealthBlocked
 				rec.BlockedReason = terminalBlockedReason
-			} else {
+			case kind == ErrKindUsageLimit:
 				ep.State = assistantwire.LauncherHealthFailing
+				foldUsageLimit()
+			case prevState == "" || prevState == assistantwire.LauncherHealthOK || prevState == assistantwire.LauncherHealthNotLoggedIn:
+				ep.State = assistantwire.LauncherHealthFailing
+			default:
+				ep.State = prevState
 			}
 			rec.Fails++
 			if c.host.MissingCode(cleanErr) == proto.CodeClaudeMissing {
 				rec.MissingFails++
 			} else {
 				rec.MissingFails = 0
-			}
-			if kind == ErrKindUsageLimit {
-				rec.BlockedReason = ""
-				foldUsageLimit()
 			}
 		}
 		if (r.Ok || kind != ErrKindUsageLimit) && otherUsageLimited {
@@ -504,18 +522,35 @@ func (c *Component) SetHealthState(ctx context.Context, machine, launcher, state
 	b.Mu.Lock()
 	c.HealthLoadLocked(ctx)
 	rec, _ := b.RecordFor(machine, launcher, target)
-	if rec == nil || rec.State == HealthOK || rec.State == HealthNotLoggedIn || rec.Kind == ErrKindUsageLimit {
+	if rec == nil {
+		b.Mu.Unlock()
+		return
+	}
+	multiProtoEndpoints := target.multiProto && target.protocol != "" && len(rec.Endpoints) > 0
+	epIdx := -1
+	if multiProtoEndpoints {
+		epIdx = findEndpointIndex(rec.Endpoints, target.protocol)
+		if epIdx < 0 {
+			b.Mu.Unlock()
+			return
+		}
+		ep := rec.Endpoints[epIdx]
+		if ep.State == assistantwire.LauncherHealthOK || ep.State == assistantwire.LauncherHealthNotLoggedIn || ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) {
+			b.Mu.Unlock()
+			return
+		}
+	} else if rec.State == HealthOK || rec.State == HealthNotLoggedIn || rec.Kind == ErrKindUsageLimit {
 		b.Mu.Unlock()
 		return
 	}
 	before := rec.State
 	if state != "" {
-		rec.State = state
-		if target.multiProto && target.protocol != "" && len(rec.Endpoints) > 0 {
-			if idx := findEndpointIndex(rec.Endpoints, target.protocol); idx >= 0 {
-				rec.Endpoints[idx].State = assistantwire.LauncherHealthState(state)
-				aggregateEndpoints(rec, launcher)
-			}
+		if multiProtoEndpoints {
+			rec.Endpoints = slices.Clone(rec.Endpoints)
+			rec.Endpoints[epIdx].State = assistantwire.LauncherHealthState(state)
+			aggregateEndpoints(rec, launcher)
+		} else {
+			rec.State = state
 		}
 	}
 	if state == HealthBlocked {
@@ -541,10 +576,12 @@ func (c *Component) repairWorked(ctx context.Context, machine, launcher string, 
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
 	c.HealthLoadLocked(ctx)
-	if rec, _ := b.RecordFor(machine, launcher, target); rec != nil && rec.State == HealthOK {
-		fixed.OK = true
-		rec.Repair = &fixed
-		c.healthSaveLocked(ctx)
+	if rec, _ := b.RecordFor(machine, launcher, target); rec != nil {
+		if proj, ok := projectEndpointHealth(*rec, target); ok && proj.State == HealthOK {
+			fixed.OK = true
+			rec.Repair = &fixed
+			c.healthSaveLocked(ctx)
+		}
 	}
 }
 
