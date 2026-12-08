@@ -4,6 +4,18 @@ User, 2026-11-02: "Can the phone manage the hub's version? Does the hub check fo
 Issue #284 introduced automatic installation of manually published public releases. Private Hub installations can also publish validated canonical-branch builds automatically, as described below. Both paths use the same updater and rollback mechanism.
 Implemented in 4 steps; after each step, the corresponding "Plan" is rewritten as the current state, keeping the trade-offs.
 
+## What's New API
+
+The `hub_changelog` feature advertises these routes to signed-in apps with a full credential.
+
+- `GET /api/v1/hub/changelog?since=<sha>&lang=<locale>` compares the supplied commit with the running Hub. `head_sha` identifies the running build and `since_sha` is the resolved, exclusive boundary. An omitted or unknown boundary uses the most recent 50 commits and returns an empty `since_sha` with `truncated: true`. A missing or stale deployment manifest returns the running build identity when known, an empty list and `truncated: true`. The Hub only uses a `deployed-commits.txt` whose first entry matches the build.
+- `changes` is the denoised list, grouped by `kind` (`feature`, `fix`, `performance`, `improvement`) and newest first within each group. Entries include `title` and optional `pr_number` and `pr_url`. `has_user_facing_changes` tells the client whether the list contains anything to show. Both `changes` and `highlights` are arrays, including when empty.
+- `locale` is the resolved interface locale. `summary_status` is `empty` for no visible changes, `fallback` when the grouped list is available on its own, or `cached` when the Hub has saved a summary. A cold request responds immediately with the grouped list. While the Hub is generating a summary, `summary_pending` is true and clients can check again. A missing model, invalid response or timeout leaves the grouped list available with HTTP 200. Valid summaries are cached under `cache/changelog/` in the Hub's data directory by the resolved boundary, running commit and locale.
+- Each highlight includes `title` and `description`, with `pr_number` and `pr_url` when the referenced PR matches a listed change. A `try_it` contains `setting_key` and `settings_path` from the server's Settings v2 allowlist. `action: "toggle"` is limited to local experience preferences and includes the current `enabled` boolean. For `sessions.read_settings`, use `PUT /api/v1/read-settings` with `{"manual":true}` or `{"manual":false}`. For `hub.changelog_auto_popup`, use the preference route below. `action: "open_settings"` links to the existing control so permission, communication and autonomy changes use the settings page's normal confirmation flow.
+- `GET` and `PUT /api/v1/hub/changelog/settings` read and save `{"auto_popup_enabled":true|false}`. The default is true. Settings › Hub and the What's New dialog share this Hub preference in Postgres. `auto_popup_enabled` in the changelog response reflects the same value.
+
+The [deployment script](../../scripts/deploy/deploy.sh) writes the local deployment manifest. Installations that do not ship a matching manifest return the empty, truncated response.
+
 
 ### Runner nodes and Hub self-update
 

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // parkDeployment binds a wait to one commit of the repository that builds the local hub.
@@ -19,7 +21,7 @@ func (d parkDeployment) valid() bool {
 	return d.Environment == "local_hub" && d.Repository == "nwverse/persona" && fullDeployCommit(d.Commit)
 }
 
-func fullDeployCommit(sha string) bool { return len(sha) == 40 && isHex(sha) }
+func fullDeployCommit(sha string) bool { return update.IsFullCommitSHA(sha) }
 
 type parkDeploymentObservation struct {
 	Commit       string    `json:"running_commit,omitempty"`
@@ -66,7 +68,7 @@ func (s *Service) sweepParkDeployments(now time.Time, hub string) {
 				continue
 			}
 			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			contains = hub == d.Commit || manifest != nil && strings.EqualFold(manifest.repo, d.Repository) && manifest.commits[d.Commit]
+			contains = hub == d.Commit || manifest != nil && strings.EqualFold(manifest.Repository(), d.Repository) && manifest.Contains(d.Commit)
 			if !contains {
 				in, found, err := s.forge().Contains(cctx, d.Repository, d.Commit, hub)
 				contains = in && found && err == nil

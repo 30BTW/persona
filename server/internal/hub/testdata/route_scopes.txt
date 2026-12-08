@@ -385,6 +385,8 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/fleet
 -                    GET /api/v1/health
 -                    GET /api/v1/health/deep
+-                    GET /api/v1/hub/changelog
+-                    GET /api/v1/hub/changelog/settings
 -                    GET /api/v1/hub/errors/summary
 -                    GET /api/v1/hub/recovery
 -                    GET /api/v1/hub/update
@@ -1259,6 +1261,7 @@ agents.control       PUT /api/v1/entities/resources/{id}
 -                    PUT /api/v1/extensions/{id}/-/enabled
 -                    PUT /api/v1/extensions/{id}/-/sandbox
 -                    PUT /api/v1/extensions/{id}/-/secrets/{name}
+-                    PUT /api/v1/hub/changelog/settings
 -                    PUT /api/v1/hub/update/settings
 -                    PUT /api/v1/imessage/settings
 inbox.write          PUT /api/v1/inbox/folders

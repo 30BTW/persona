@@ -30,12 +30,12 @@ func (s *Service) observeCriterionDeployment(ctx context.Context, build, hub str
 			if !ok {
 				state = "unknown"
 				if artifact.HeadOid != "" && list != nil {
-					if list.commits[artifact.HeadOid] {
+					if list.Contains(artifact.HeadOid) {
 						state = "included"
 					} else if reads < 8 {
 						reads++
 						call, cancel := context.WithTimeout(ctx, 5*time.Second)
-						contains, found, err := s.forge().Contains(call, list.repo, artifact.HeadOid, hub)
+						contains, found, err := s.forge().Contains(call, list.Repository(), artifact.HeadOid, hub)
 						cancel()
 						if err == nil && found {
 							if contains {

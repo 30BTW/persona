@@ -60,6 +60,7 @@ type Hub struct {
 	upd        *updater         // updating itself to the publisher's release (selfupdate.go)
 	shareSite  sharingSiteState // the sharing site set in the app (sharing_site.go)
 	recovery   recoveryService  // read-only whole-install Recovery inventory (recovery_routes.go)
+	changelog  hubChangelog     // deployment history and derived highlights (changelog.go)
 	// quiesce and assistantProc pause the hub's own writers for a Web
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer

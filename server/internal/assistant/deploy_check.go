@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/githubdiag"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // Deployed needs evidence (#3205, docs/assistant/todo-status-sop.md "Deployed needs evidence"): a task whose work is a
@@ -90,7 +91,7 @@ type deployProbe struct {
 	// listPaths are where the deployed-commits file is looked for (nil: deployedFiles; tests set their own), files
 	// the ones read (deployed_commits.go).
 	listPaths []string
-	files     deployedFileCache
+	files     update.DeploymentFiles
 }
 
 // prSeen is sweepPRs' last look at a to-do's PR: against which hub commit, what it said, when.
@@ -111,36 +112,6 @@ type deployCached struct {
 // deployCacheFor is how long a result other than deployIn is reused (deployIn holds for good for that hub commit).
 const deployCacheFor = 2 * time.Minute
 
-// describeHash is the commit in a version as deploy.sh and publish.sh write it, "$(git describe --tags --match 'v[0-9]*'
-// --always --dirty)-$BUILD":
-// <tag>-<n>-g<hash>[-dirty]-<build>, or with no tag <hash>[-dirty]-<build>.
-var describeHash = lazyre.New(`(?:-g|^)([0-9a-f]{7,40})(?:-dirty)?-[0-9]{12}$`)
-
-// hubCommitOf is the commit a hub runs: the build's commit ("-dirty" taken off), else the hash of its git describe
-// version; "" when neither says (a version that is only a tag names no commit).
-func hubCommitOf(version, commit string) string {
-	commit = strings.TrimSuffix(strings.TrimSpace(commit), "-dirty")
-	if isHex(commit) && len(commit) >= 7 {
-		return strings.ToLower(commit)
-	}
-	if m := describeHash.FindStringSubmatch(version); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-func isHex(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
-			return false
-		}
-	}
-	return true
-}
-
 // runningHubCommit is the commit of the hub the assistant talks to ("" with a nil error: it does not say).
 func (s *Service) runningHubCommit(ctx context.Context) (string, error) {
 	read := s.deploy.hubBuild
@@ -155,7 +126,7 @@ func (s *Service) runningHubCommit(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hubCommitOf(version, commit), nil
+	return update.DeployedHead(version, commit), nil
 }
 
 // checkDeployed says whether the running hub contains the PR's change.
@@ -182,10 +153,10 @@ func (s *Service) checkPRDeployment(ctx context.Context, pr string, checkMerge b
 	}
 	// A repaired receipt changes what we know about the running build, including during a GitHub pause.
 	l := s.deployedListFor(hub)
-	hasList := l != nil && strings.EqualFold(l.repo, repo)
+	hasList := l != nil && strings.EqualFold(l.Repository(), repo)
 	var receipt deployReceipt
 	if hasList {
-		receipt = l.prs[number]
+		receipt.sha, receipt.byHead = l.PullRequest(number)
 	}
 	if receipt.sha != "" && !checkMerge {
 		return deployResult{State: deployIn, Hub: hub, Receipt: receipt}

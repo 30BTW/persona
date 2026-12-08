@@ -8,6 +8,7 @@ internal/aiwire
 internal/assistant/askround/askroundwire
 internal/assistantwire
 internal/buswire
+internal/changelogwire
 internal/cliwire
 internal/collabwire
 internal/connectorwire

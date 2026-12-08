@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // The hub's commit: the build's (without -dirty), else the -g<hash> of its version; nothing when neither says.
@@ -28,8 +29,8 @@ func TestHubCommitOf(t *testing.T) {
 		{"dev", "", ""},
 		{"1.2.3", "not-a-commit", ""},
 	} {
-		if got := hubCommitOf(tc.version, tc.commit); got != tc.want {
-			t.Errorf("hubCommitOf(%q, %q) = %q, want %q", tc.version, tc.commit, got, tc.want)
+		if got := update.DeployedHead(tc.version, tc.commit); got != tc.want {
+			t.Errorf("DeployedHead(%q, %q) = %q, want %q", tc.version, tc.commit, got, tc.want)
 		}
 	}
 }

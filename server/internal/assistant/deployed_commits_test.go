@@ -12,29 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestParseDeployedCommits(t *testing.T) {
-	l := parseDeployedCommits(deployedCommitsHeader + "\n# repo: Owner/Repo.git\n" +
-		newHub + " feat: the newest (#12)\n" +
-		mergeSHA + " Merge pull request #9 from someone/branch\n" +
-		oldHub + " fix: an older one (#12)\n" +
-		"not a line\n")
-	if l == nil || l.repo != "owner/repo" || l.head != newHub || l.count != 3 {
-		t.Fatalf("%+v", l)
-	}
-	if l.prs[12] != (deployReceipt{sha: newHub}) || l.prs[9] != (deployReceipt{sha: mergeSHA}) || len(l.prs) != 2 {
-		t.Fatalf("prs %+v", l.prs)
-	}
-	if !l.runs(newHub[:9]) || !l.runs(strings.ToUpper(newHub)) || l.runs(oldHub) || l.runs("cccc") {
-		t.Fatal("runs")
-	}
-	for _, bad := range []string{"", "# repo: o/r\n" + newHub + " x (#1)\n", deployedCommitsHeader + "\n" + newHub + " x (#1)\n",
-		deployedCommitsHeader + "\n# repo: o/r\n"} {
-		if parseDeployedCommits(bad) != nil {
-			t.Errorf("read %q as a file", bad)
-		}
-	}
-}
-
 // GitHub unreachable (the hub's machine has no way out): the deployed-commits file decides. The PR named in the running
 // hub's file: deployed. Not named: held, and GitHub is not asked again for a while; once a deploy
 // brings a file that names it, deployed.
@@ -112,26 +89,6 @@ func TestSweepPRsWithDeployedCommits(t *testing.T) {
 	}
 	if got := todoNow(s, "todo_open"); got.Delivery != nil || got.Stage != "review" {
 		t.Fatalf("not named: %q %+v", got.Stage, got.Delivery)
-	}
-}
-
-// A local build runs a PR before it is merged upstream (#4867): the deploy names it by its head commit, "# pr: <N> <sha>",
-// and that counts only when the file lists the commit (the deployed one's history). A merge the file names by its
-// subject wins over a head line.
-func TestDeployedCommitsPRHeads(t *testing.T) {
-	head, unlisted := strings.Repeat("d", 40), strings.Repeat("e", 40)
-	l := parseDeployedCommits(deployedCommitsHeader + "\n# repo: o/r\n# pr: 31 " + strings.ToUpper(head) + "\n# pr: #32 " + unlisted +
-		"\n# pr: 9 " + oldHub + "\n# pr: x " + head + "\n" +
-		newHub + " Merge branch 'fix/31-thing' into local\n" +
-		head + " feat: the open PR's head\n" +
-		mergeSHA + " Merge pull request #9 from someone/branch\n" +
-		oldHub + " fix: an older one (#12)\n")
-	if l == nil || l.head != newHub || l.count != 4 {
-		t.Fatalf("%+v", l)
-	}
-	if l.prs[31] != (deployReceipt{sha: head, byHead: true}) ||
-		l.prs[9] != (deployReceipt{sha: mergeSHA}) || l.prs[12] != (deployReceipt{sha: oldHub}) || len(l.prs) != 3 {
-		t.Fatalf("prs %+v", l.prs)
 	}
 }
 
