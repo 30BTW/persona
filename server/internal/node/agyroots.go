@@ -31,10 +31,11 @@ const agyRootsScanTimeout = 5 * time.Second
 
 // agyRootsState is what the node knows of the other data directories.
 type agyRootsState struct {
-	mu          sync.Mutex
-	extra       []string
-	scanned     time.Time
-	paneScanned map[string]time.Time
+	mu           sync.Mutex
+	extra        []string
+	scanned      time.Time
+	paneScanned  map[string]time.Time
+	paneScanning map[string]chan struct{}
 }
 
 // agyRootOfPID is the agy data directory pid's environment names ("" when it names none); tests stand in for it.
@@ -189,43 +190,66 @@ func (n *Node) agyScanRoots() bool {
 }
 
 // agyScanPaneRoots reads the data directories of the processes under pane, at most once per agyRootsRescan per pane,
-// and records any newly discovered valid directories (holding a brain subdirectory) in n.agyRoots.extra.
-// The caller must not hold n.mu.
+// coalescing overlapping scans for the same pane so concurrent callers wait for any newly discovered roots to be
+// published in n.agyRoots.extra. The caller must not hold n.mu.
 func (n *Node) agyScanPaneRoots(pane string) bool {
 	if pane == "" {
 		return false
 	}
 	now := agyRootsNow()
 	n.agyRoots.mu.Lock()
+	if inFlight, ok := n.agyRoots.paneScanning[pane]; ok {
+		n.agyRoots.mu.Unlock()
+		<-inFlight
+		return true
+	}
 	if last, ok := n.agyRoots.paneScanned[pane]; ok && now.Sub(last) < agyRootsRescan {
 		n.agyRoots.mu.Unlock()
 		return false
 	}
-	if n.agyRoots.paneScanned == nil {
-		n.agyRoots.paneScanned = map[string]time.Time{}
-	} else if len(n.agyRoots.paneScanned) >= 64 {
-		maps.DeleteFunc(n.agyRoots.paneScanned, func(_ string, at time.Time) bool {
-			return now.Sub(at) >= agyRootsRescan
-		})
-		if len(n.agyRoots.paneScanned) >= 64 {
-			var oldestKey string
-			var oldestAt time.Time
-			for k, at := range n.agyRoots.paneScanned {
-				if oldestKey == "" || at.Before(oldestAt) {
-					oldestKey, oldestAt = k, at
-				}
-			}
-			delete(n.agyRoots.paneScanned, oldestKey)
-		}
+	if n.agyRoots.paneScanning == nil {
+		n.agyRoots.paneScanning = map[string]chan struct{}{}
 	}
-	n.agyRoots.paneScanned[pane] = now
+	done := make(chan struct{})
+	n.agyRoots.paneScanning[pane] = done
 	known := slices.Clone(n.agyRoots.extra)
 	n.agyRoots.mu.Unlock()
+
+	var found []string
+	defer func() {
+		end := agyRootsNow()
+		n.agyRoots.mu.Lock()
+		for _, root := range found {
+			if !slices.Contains(n.agyRoots.extra, root) {
+				n.agyRoots.extra = append(n.agyRoots.extra, root)
+			}
+		}
+		if n.agyRoots.paneScanned == nil {
+			n.agyRoots.paneScanned = map[string]time.Time{}
+		} else if len(n.agyRoots.paneScanned) >= 64 {
+			maps.DeleteFunc(n.agyRoots.paneScanned, func(_ string, at time.Time) bool {
+				return end.Sub(at) >= agyRootsRescan
+			})
+			if len(n.agyRoots.paneScanned) >= 64 {
+				var oldestKey string
+				var oldestAt time.Time
+				for k, at := range n.agyRoots.paneScanned {
+					if oldestKey == "" || at.Before(oldestAt) {
+						oldestKey, oldestAt = k, at
+					}
+				}
+				delete(n.agyRoots.paneScanned, oldestKey)
+			}
+		}
+		n.agyRoots.paneScanned[pane] = end
+		delete(n.agyRoots.paneScanning, pane)
+		n.agyRoots.mu.Unlock()
+		close(done)
+	}()
 
 	def := filepath.Clean(n.agyDataRoot())
 	ctx, cancel := context.WithTimeout(context.Background(), agyRootsScanTimeout)
 	defer cancel()
-	var found []string
 	for _, root := range agyPaneRoots(n, ctx, pane) {
 		root = filepath.Clean(root)
 		if !filepath.IsAbs(root) || root == def || slices.Contains(known, root) || slices.Contains(found, root) {
@@ -236,17 +260,7 @@ func (n *Node) agyScanPaneRoots(pane string) bool {
 		}
 		found = append(found, root)
 	}
-	if len(found) == 0 {
-		return false
-	}
-	n.agyRoots.mu.Lock()
-	for _, root := range found {
-		if !slices.Contains(n.agyRoots.extra, root) {
-			n.agyRoots.extra = append(n.agyRoots.extra, root)
-		}
-	}
-	n.agyRoots.mu.Unlock()
-	return true
+	return len(found) > 0
 }
 
 // agyValidTranscriptPath reports whether path is empty or lies inside agy's default data directory or a verified
@@ -266,13 +280,15 @@ func (n *Node) agyValidTranscriptPath(pane, path string) bool {
 			return true
 		}
 	}
-	if !n.agyScanPaneRoots(pane) {
-		return false
-	}
+	n.agyScanPaneRoots(pane)
+	// Recheck any roots appended while we checked known or while a concurrent scan completed.
 	n.agyRoots.mu.Lock()
-	known = slices.Clone(n.agyRoots.extra)
+	var added []string
+	if len(n.agyRoots.extra) > len(known) {
+		added = slices.Clone(n.agyRoots.extra[len(known):])
+	}
 	n.agyRoots.mu.Unlock()
-	for _, root := range known {
+	for _, root := range added {
 		if pathUnder(root, path) {
 			return true
 		}

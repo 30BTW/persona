@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -208,6 +210,65 @@ func TestAgyHookReportAcceptsMultiAccountDataRoot(t *testing.T) {
 		if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: b}); r["ok"] != false {
 			t.Errorf("%s (%q): unexpectedly accepted", name, badPath)
 		}
+	}
+}
+
+func TestAgyHookReportCoalescesConcurrentPaneScan(t *testing.T) {
+	row := agyRow("w1:p1", "")
+	n := agyNode(t, map[string][]host.Agent{host.Herdr: {row}})
+	altRoot := filepath.Join(t.TempDir(), "account-concurrent", ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(filepath.Join(altRoot, "brain", hookConvA), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
+	var scans atomic.Int32
+	origPaneRoots := agyPaneRoots
+	agyPaneRoots = func(_ *Node, _ context.Context, pane string) []string {
+		if pane != "w1:p1" {
+			return nil
+		}
+		if scans.Add(1) == 1 {
+			close(scanStarted)
+			<-releaseScan
+		}
+		return []string{altRoot}
+	}
+	t.Cleanup(func() { agyPaneRoots = origPaneRoots })
+
+	altTranscript := filepath.Join(altRoot, "brain", hookConvA, ".system_generated", "logs", "transcript.jsonl")
+	first, _ := json.Marshal(nodeclient.AgyReport{Event: "PreInvocation", Conversation: hookConvA, TranscriptPath: altTranscript})
+	second, _ := json.Marshal(nodeclient.AgyReport{Event: "Stop", Conversation: hookConvA, TranscriptPath: altTranscript})
+
+	firstDone := make(chan map[string]any, 1)
+	go func() { firstDone <- n.agyHookKind(sockRequest{Pane: "w1:p1", Input: first}) }()
+	<-scanStarted
+
+	secondDone := make(chan map[string]any, 1)
+	go func() { secondDone <- n.agyHookKind(sockRequest{Pane: "w1:p1", Input: second}) }()
+
+	timer := time.NewTimer(30 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case res := <-secondDone:
+		close(releaseScan)
+		<-firstDone
+		t.Fatalf("overlapping hook report returned while initial pane scan was still running: %+v", res)
+	case <-timer.C:
+	}
+
+	close(releaseScan)
+	res1 := <-firstDone
+	res2 := <-secondDone
+	if res1["ok"] != true {
+		t.Fatalf("first concurrent hook report refused: %+v", res1)
+	}
+	if res2["ok"] != true {
+		t.Fatalf("second concurrent hook report refused: %+v", res2)
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("agyPaneRoots scans = %d, want 1 (coalesced)", got)
 	}
 }
 
