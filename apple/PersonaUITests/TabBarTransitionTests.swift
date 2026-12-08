@@ -153,7 +153,13 @@ final class TabBarTransitionTests: XCTestCase {
     }
 
     /// The frames of a push: the page gives the bar its room at a place's root and takes it back for a pushed page,
-    /// and on a real phone the foot went blank for a moment as it did (beta 343).
+    /// and on a real phone the foot went blank for a moment as it did (beta 343, beta 345).
+    ///
+    /// Nothing is **queried** through the push. The fault lasts about one frame, and four element lookups before the
+    /// first screenshot were enough to miss it entirely: a run that queried the composer each frame photographed only
+    /// settled screens and passed, while a run that only photographed caught the composer's card below the foot
+    /// (#25538). The burst takes frames; the app writes where its footer landed into the shell's trace
+    /// (`ChatFooter.body`, DEBUG), and that whole history is read afterwards.
     @MainActor func testAPushIsShotThroughout() throws {
         launch(["-tab", "dev", "-openAgentsFresh", "YES"])
         XCTAssertTrue(element("shell-tab-bar").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
@@ -161,21 +167,38 @@ final class TabBarTransitionTests: XCTestCase {
         guard let row = agentsRow() else { return XCTFail("no chat to open on the Agents page:\n\(app.debugDescription)") }
         let foot = app.frame.maxY
         row.tap()
-        // The composer is watched through the push, not after it. The page gave the bar its room out of its own
-        // height, and while that height changed the page's content laid out for the height it was heading to: the
-        // composer hung below the screen's foot behind a bare band, which came right again a moment later and so left
-        // nothing for a resting shot to find (beta 343).
-        var lowest = foot
-        for i in 0..<12 {
-            let f = element("shell-composer-field").frame
-            if f.height > 0 { lowest = max(lowest, f.maxY) }
-            shot("push-a-chat", i)
-        }
+        burst("push-a-chat", frames: 12)
         XCTAssertTrue(element("shell-composer-field").waitForExistence(timeout: 10)
                       || app.textViews.firstMatch.waitForExistence(timeout: 5),
                       "the chat never came up:\n\(app.shellTrace)")
-        XCTAssertLessThanOrEqual(lowest, foot + 1,
-                                 "the composer hung \(Int(lowest - foot)) pt below the screen's foot while the chat "
-                                 + "was pushed, which is the bare band at the foot:\n\(app.shellTrace)")
+        // Every place the footer was laid out while the chat came up. The page gave the bar its room out of its own
+        // height, and while that height changed the page's content laid out for the height it was heading to: the
+        // composer hung below the screen's foot behind a bare band, which came right again a moment later and so left
+        // nothing for a resting shot to find (beta 343).
+        let trace = app.shellShown?.trace ?? []
+        if let dir = ProcessInfo.processInfo.environment["PERSONA_SHOTS"] {
+            try? trace.joined(separator: "\n")
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("push-a-chat.trace.txt"),
+                       atomically: true, encoding: .utf8)
+        }
+        let feet = Self.footerFeet(trace)
+        XCTAssertFalse(feet.isEmpty, "the chat's footer never reported where it landed:\n\(app.shellTrace)")
+        // Against where it comes to rest, not against the screen's foot: the fault put it at exactly the window's
+        // bottom edge — through the home indicator's room — which `maxY` itself allows (#25538).
+        guard let rest = feet.last else { return }
+        XCTAssertLessThanOrEqual(rest, foot + 1, "the chat's footer came to rest below the screen's foot: \(rest)")
+        XCTAssertLessThanOrEqual(feet.max() ?? 0, rest + 1,
+                                 "the chat's footer hung \(Int((feet.max() ?? 0) - rest)) pt lower while it was "
+                                 + "pushed than where it came to rest (\(Int(rest))):\n\(app.shellTrace)")
     }
+
+    /// The `footer <y>` notes the chat writes into the shell's trace: where the foot of the conversation landed on the
+    /// window, in order.
+    private static func footerFeet(_ trace: [String]) -> [CGFloat] {
+        trace.compactMap { line in
+            guard let r = line.range(of: "footer ") else { return nil }
+            return Double(line[r.upperBound...].prefix { $0.isNumber || $0 == "-" }).map { CGFloat($0) }
+        }
+    }
+
 }

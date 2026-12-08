@@ -4,6 +4,12 @@ import XCTest
 struct ShellShown: Decodable {
     var strip, selected, tab: String
     var position: Double
+    /// The room the page gives the bar, and the height the pages are laid out in (`ShellView.room`). Optional for
+    /// the reason `more` is: one test file reads an app built before these keys existed (a before/after pair).
+    private var room: Double?
+    private var pageHeight: Double?
+    var barRoom: Double { room ?? 0 }
+    var pagesHeight: Double { pageHeight ?? 0 }
     /// More is the place in front (the Tab Bar layout's last slot, #25697). Optional, so this mirror still reads an
     /// app built before that key existed — a before/after run takes its frames from one test file against both
     /// (a non-optional field with a default is still required by the synthesized decoder, and the whole read fails

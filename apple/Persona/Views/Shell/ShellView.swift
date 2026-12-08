@@ -133,9 +133,12 @@ struct ShellView: View {
                 var t = Transaction()
                 t.disablesAnimations = true
                 withTransaction(t) { room = wants ? Theme.Shell.tabBarHeight : 0 }
+                #if DEBUG
+                ShellTrace.shared.note("room \(Int(room)) of \(Int(g.size.height))")
+                #endif
             }
             #if DEBUG
-            .overlay(alignment: .bottomTrailing) { ShellPagerProbe(shell: shell) }
+            .overlay(alignment: .bottomTrailing) { ShellPagerProbe(shell: shell, room: room, height: g.size.height - room) }
             #endif
             .onAppear { shell.pager.width = g.size.width }
             .onChange(of: g.size.width) { _, w in shell.pager.width = w }
@@ -165,17 +168,21 @@ struct ShellView: View {
         }
     }
 
-    /// The places along the foot in the Tab Bar layout (#24480): on each place's own root only — More keeps the bar
-    /// through its own stack, whose pages are lists with a Back — and away while the keyboard is up, so the composer
-    /// keeps its room. A page pushed over a place (an Agent's chat, an Inbox item) has its own way back and no bar.
-    /// This is the room the page gives up for it (`room`, out of the page's own height), which the drawer must not
-    /// change: taking the room back as the drawer slides would lay the page out again under it, and the composer
-    /// would move while the owner looked at the chats.
-    private var barRoom: Bool { shell.tabBar && (shell.moreShown || shell.atRoot) && !KeyboardState.shared.isUp }
+    /// The room the pages give the bar in the Tab Bar layout (#24480), out of their own height (`room`). Kept for as
+    /// long as the layout is on, whatever is in front: a page pushed over a place has no bar, but it keeps the room
+    /// (the owner's pick, 2026-12-08, #25538). Taking it back at the push laid the pushed page out for a height it
+    /// was heading to — the composer hung below the screen's foot behind a bare band for the length of every push,
+    /// and the same is true of the drawer, which must not change the room as it slides.
+    ///
+    /// The keyboard is the one thing that still takes it back, since the bar goes away then and the composer needs
+    /// the room; that change happens with the keyboard, not under a page being pushed.
+    private var barRoom: Bool { shell.tabBar && !KeyboardState.shared.isUp }
 
-    /// Whether the bar is drawn. Not while the drawer is out: the drawer is the navigation then, and the bar stood
-    /// over its New Chat and its Settings (12-07). The page keeps the bar's room throughout (`barRoom`).
-    private var barShows: Bool { barRoom && !shell.drawer.isOut }
+    /// Whether the bar is drawn: on each place's own root only — More keeps the bar through its own stack, whose
+    /// pages are lists with a Back — and never while the drawer is out, since the drawer is the navigation then and
+    /// the bar stood over its New Chat and its Settings (12-07). A page pushed over a place has its own way back and
+    /// no bar, and keeps the room all the same (`barRoom`).
+    private var barShows: Bool { barRoom && (shell.moreShown || shell.atRoot) && !shell.drawer.isOut }
 
     @ViewBuilder private var footBar: some View {
         if barShows {
@@ -276,12 +283,17 @@ struct ShellView: View {
 private struct ShellPagerProbe: View {
     @Environment(AppModel.self) private var model
     let shell: ShellState
+    /// The room the strip keeps for the bar and the height the pages are laid out in, so a test can watch the frame
+    /// that gives the bar its room change through a push (#25538) rather than guessing from a screenshot.
+    let room: CGFloat
+    let height: CGFloat
 
     var body: some View {
         Color.clear
             .frame(width: Theme.Size.line, height: Theme.Size.line)
             .allowsHitTesting(false)
-            .screenProbe("shell", ScreenProbe.enabled ? ShellShown(shell, tab: model.selectedTab) : ShellShown())
+            .screenProbe("shell", ScreenProbe.enabled
+                         ? ShellShown(shell, tab: model.selectedTab, room: room, height: height) : ShellShown())
     }
 }
 
@@ -289,6 +301,8 @@ private struct ShellPagerProbe: View {
 nonisolated struct ShellShown: Encodable, Equatable {
     var strip = "", selected = "", tab = ""
     var position = 0.0
+    /// The room the page gives the bar, and the height the pages are laid out in (`ShellView.room`, `pages`).
+    var room = 0.0, pageHeight = 0.0
     /// More is the place in front (the Tab Bar layout's last slot, #25697).
     var more = false
     var moving = false, lingering = false, drawerOpen = false, chatRoot = true, workRoot = true
@@ -299,8 +313,10 @@ nonisolated struct ShellShown: Encodable, Equatable {
 
     init() {}
 
-    @MainActor init(_ shell: ShellState, tab t: AppTab) {
+    @MainActor init(_ shell: ShellState, tab t: AppTab, room: CGFloat = 0, height: CGFloat = 0) {
         let pager = shell.pager, n = shell.notices
+        self.room = (room * 100).rounded() / 100
+        pageHeight = (height * 100).rounded() / 100
         // The strip is measured in slots, which the Tab Bar layout orders as its bar reads (`ShellState.slot(for:)`);
         // its page is named here, so what a test reads is the same in either layout. `position` stays the slot, which
         // is what decides the direction of a slide.

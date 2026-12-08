@@ -2943,6 +2943,16 @@ struct ChatView: View {
                 // Exact, like the cards' own height inside it (`PendingCards.shown`): the cards take one from the other for
                 // what the footer holds besides them, which must not move with their own height (#1580).
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerRoom.footer = $0 }
+                #if DEBUG
+                // Where the foot of the conversation actually landed on the window, noted with the shell's events so
+                // a test can read the whole history after a push instead of racing it (#25538): the footer went below
+                // the screen for about a frame as a chat was pushed, which no query made in time could catch.
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.frame(in: .global).maxY // perf-ok: DEBUG only, one scalar, no release cost
+                } action: { y in
+                    ShellTrace.shared.note("footer \(Int(y.rounded()))")
+                }
+                #endif
         }
         // The height the page offers, even when what is in it is taller: the pending cards size themselves by it. A
         // frame with both bounds takes the offered size whatever the content (not a design value: no token for it).
