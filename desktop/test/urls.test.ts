@@ -4,20 +4,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { externalBrowserURL, allowHubPermission, hubRoute, inHub, LINK_TEXT_CARRY_MAX, parseDeepLink, parseHubAddress } from "../src/urls.js";
 
-test("hub session permissions scope media and local-fonts to the configured hub main document", () => {
+test("hub session permissions scope media, local fonts and clipboard writes to the configured hub main document", () => {
   const rootHub = parseHubAddress("https://hub.example/");
   const subpathHub = parseHubAddress("https://hub.example/persona");
 
   assert.equal(allowHubPermission(undefined, "notifications", false, undefined), true);
   assert.equal(allowHubPermission(subpathHub, "notifications", true, "https://other.example/"), true);
 
-  for (const permission of ["media", "local-fonts"]) {
+  for (const permission of ["media", "local-fonts", "clipboard-sanitized-write"]) {
     assert.equal(allowHubPermission(rootHub, permission, true, "https://hub.example/settings"), true, permission);
     assert.equal(allowHubPermission(subpathHub, permission, true, "https://hub.example/persona/"), true, permission);
     assert.equal(allowHubPermission(subpathHub, permission, true, "https://hub.example/persona/settings"), true, permission);
     assert.equal(allowHubPermission(subpathHub, permission, false, "https://hub.example/persona/settings"), false, permission);
     assert.equal(allowHubPermission(subpathHub, permission, true, "https://other.example/persona/settings"), false, permission);
-    assert.equal(allowHubPermission(subpathHub, permission, true, "https://hub.example/other/"), false, permission);
+    assert.equal(allowHubPermission(subpathHub, permission, true, "https://hub.example/persona-other/"), false, permission);
+    assert.equal(allowHubPermission(subpathHub, permission, true, "https://user:pw@hub.example/persona/settings"), false, permission);
+    assert.equal(allowHubPermission(subpathHub, permission, true, "not a URL"), false, permission);
     assert.equal(allowHubPermission(subpathHub, permission, true, undefined), false, permission);
     assert.equal(allowHubPermission(undefined, permission, true, "https://hub.example/persona/settings"), false, permission);
   }

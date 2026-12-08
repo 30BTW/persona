@@ -29,10 +29,10 @@ export function inHub(hub: HubAddress, candidate: string | URL): boolean {
 }
 
 // display-capture: the page's screen share (display-capture.ts, #21411), the hub's top document only
-const HUB_MAIN_FRAME_PERMISSIONS = new Set(["media", "local-fonts", "display-capture"]);
+const HUB_MAIN_FRAME_PERMISSIONS = new Set(["media", "local-fonts", "display-capture", "clipboard-sanitized-write"]);
 
 /** Hub session permissions: notifications resolve for the web preference (OS notifications come from Electron),
- *  while device and local font access belong strictly to the configured hub's main document. */
+ *  while device access, local fonts and async clipboard writes are limited to the configured hub's main document. */
 export function allowHubPermission(
   hub: HubAddress | undefined,
   permission: string,
