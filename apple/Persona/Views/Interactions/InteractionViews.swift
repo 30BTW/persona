@@ -1491,7 +1491,8 @@ struct QuestionBodyPreview: View {
                         HStack(spacing: Theme.Space.xs) {
                             DisclosureChevron(open: disclosure.isExpanded)
                                 .transaction { if reduceMotion { $0.disablesAnimations = true } }
-                            Text(disclosure.isExpanded ? String(localized: "Show less") : String(localized: "Show full"))
+                            // The shared fold's Full Text words (3.10.1 `.full`, #23900).
+                            Text(DisclosureKind.full.words(open: disclosure.isExpanded))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }

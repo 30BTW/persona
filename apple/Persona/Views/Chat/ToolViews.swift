@@ -792,23 +792,20 @@ struct ToolDetail: View {
     }
 }
 
-/// The Raw Input switch under a tool's detail in words, showing or hiding the JSON the tool was called with. In the chat
-/// it stays under the finger, what it opens under it (`toggleInPlace`, #3757); elsewhere it animates as before.
+/// The JSON a tool was called with, under its detail in words: the shared fold's Original (3.10.1 `.raw`, #23900). In
+/// the chat it stays under the finger, what it opens under it (`toggleInPlace`, #3757); elsewhere it animates as before.
 struct RawInputToggle: View {
     @Binding var raw: Bool
     /// Its place for the chat's pin, unique in the chat (from the call's id).
     var pinKey: String
+    /// The button's identifier for UI tests.
+    var identifier: String
     @Environment(\.chatPin) private var pin
 
     var body: some View {
-        Button {
+        DisclosureButton(kind: .raw, open: raw, identifier: identifier) {
             toggleInPlace(pin, pinKey, animation: Theme.Motion.state, closing: raw) { raw.toggle() }
-        } label: {
-            Label(raw ? String(localized: "Hide Raw Input") : String(localized: "Raw Input"), systemImage: raw ? Theme.Icon.collapse : Theme.Icon.expand)
-                .font(Theme.Font.label).lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
         .chatPinned(pinKey)
     }
 }
@@ -842,7 +839,7 @@ struct ToolArgumentsDetail: View {
                     }
                 }
                 .accessibilityIdentifier("tool-arguments")
-                RawInputToggle(raw: $raw, pinKey: "raw-" + item.id).accessibilityIdentifier("tool-raw")
+                RawInputToggle(raw: $raw, pinKey: "raw-" + item.id, identifier: "tool-raw")
                 if raw { CodeBlock(text: ToolTextMemo.input(item, scope: scope), maxLines: 14) }
             }
         }
@@ -1677,7 +1674,7 @@ struct ComputerToolDetail: View {
             }
             ForEach(Array(call.images.enumerated()), id: \.offset) { i, img in Base64Image(payload: img, gallery: call.images, index: i) }
             ModuleViews(place: .toolCall, context: .init(call: call))
-            RawInputToggle(raw: $raw, pinKey: "raw-" + call.id).accessibilityIdentifier("computer-raw")
+            RawInputToggle(raw: $raw, pinKey: "raw-" + call.id, identifier: "computer-raw")
             if raw {
                 CodeBlock(text: input, maxLines: 14)
                 if let result = call.result {
