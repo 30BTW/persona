@@ -894,8 +894,8 @@ func (s *Service) overlapAuthorizedAgentSendTarget(ctx context.Context, caller s
 	return "its Agent", true
 }
 
-func (s *Service) overlapErrorForMatch(ctx context.Context, caller string, taskIndex int, todo Todo, certainty assistantwire.PlanOverlapCertainty, hardIdentity bool) error {
-	if s.todoStages(ctx)[todo.ID].Readonly {
+func (s *Service) overlapErrorForMatch(ctx context.Context, caller string, taskIndex int, todo Todo, certainty assistantwire.PlanOverlapCertainty, hardIdentity, readonlyTask bool) error {
+	if s.todoStages(ctx)[todo.ID].Readonly && !readonlyTask {
 		return dispatchOverlap{error: i18n.Err("assistant-tasks.readonly_overlap", i18n.Args{"todo": todo.ID}),
 			todoID: todo.ID, todoTitle: todo.Title, taskIndex: taskIndex, certainty: certainty,
 			todoState: s.todoOverlapState(ctx, todo), hardIdentity: hardIdentity}
@@ -994,7 +994,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 				todoURL:      m.overlap.TodoURL,
 				todoState:    m.overlap.TodoState,
 				hardIdentity: m.hardIdentity,
-				err:          s.overlapErrorForMatch(ctx, p.Conversation, i, m.todo, m.overlap.Certainty, m.hardIdentity),
+				err:          s.overlapErrorForMatch(ctx, p.Conversation, i, m.todo, m.overlap.Certainty, m.hardIdentity, p.Tasks[i].Readonly),
 			})
 		}
 	}
