@@ -46,7 +46,7 @@ func (s *Service) toolFoldingScene(ctx context.Context, machine, session string,
 			role = string(r)
 		}
 	}
-	return toolfold.ResolveScene(guest, assistant, s.asideListing(ctx, machine, session), toolSetOf(ctx), role, s.agentCallerSpace(ctx, machine, session), foldadapt.Names(tools))
+	return toolfold.ResolveScene(guest, assistant, s.isAsideModelCall(ctx, machine, session, ""), toolSetOf(ctx), role, s.agentCallerSpace(ctx, machine, session), foldadapt.Names(tools))
 }
 
 // ToolFoldingOn applies the ST4 default-on resolution: an unset switch folds; an explicit false is the rollback.

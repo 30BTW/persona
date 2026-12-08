@@ -100,8 +100,7 @@ func (s *Service) managerOriginDecision(ctx context.Context, machine, session, s
 	origin, originMachine := o.Origin, o.MachineID
 	b.mu.Unlock()
 	if origin == OriginInbox || origin == OriginAside {
-		// A side chat is re-attested on every send like a handling chat, so a node reload keeps its read-only tools
-		// (aside_policy.go) instead of resuming it as an ordinary conversation.
+		// Keep the side's source identity across node reloads; Inbox policy remains independently enforced.
 		if originMachine == "" || s.sameMachine(machine, originMachine) {
 			return origin, true
 		}

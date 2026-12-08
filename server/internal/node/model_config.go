@@ -232,7 +232,7 @@ func (m modelExecution) checkModel() error {
 // assistantOriginToolPolicy is the only origin distinction that changes a process's built-in tools. Other origin values
 // remain useful audit metadata, but user, channel, spawned and an explicitly ordinary empty origin all run the same tools.
 func assistantOriginToolPolicy(origin string) string {
-	if origin == originInbox || origin == originAside {
+	if origin == originInbox {
 		return origin // each has its own tools: a process started for another must start again
 	}
 	return ""

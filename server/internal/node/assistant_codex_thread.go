@@ -66,13 +66,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			params["approvalsReviewer"] = "user"
 		}
 	}
-	if c.p.origin == originAside || n.assistantOrigin(id) == originAside {
-		// A side chat (assistant_aside.go) runs commands through the unified read-only capability mapping:
-		// file writes are kernel-denied, loopback reporting and read-only network access work, and no
-		// command asks the owner (an approval would be a card from a read-only chat).
-		spec := codexCapabilitySpecFor(codexCapReadOnly)
-		params["approvalPolicy"], params["sandbox"] = spec.approval, spec.threadSandbox
-	} else if mode != "" {
+	if mode != "" {
 		approval, sandbox := codexPolicy(mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	}
@@ -232,16 +226,6 @@ func codexPolicy(mode string) (approval, sandbox string) {
 	return spec.approval, spec.threadSandbox
 }
 
-// codexAsideApproval is a side chat's approval policy: never ask, so a command the read-only sandbox refuses fails
-// back to the model instead of raising a card.
-const codexAsideApproval = "never"
-
-// codexAsideSandboxPolicy is a side chat's turn sandbox: the unified read-only mapping (files read-only including the
-// memory directory, networkAccess enabled for loopback reporting and read-only web reads).
-func codexAsideSandboxPolicy() map[string]any {
-	return codexCapabilitySpecFor(codexCapReadOnly).sandboxPolicy("")
-}
-
 // codexSandboxPolicy is the turn's sandbox. Read-only uses readOnly with networkAccess enabled (for loopback reporting
 // and HTTPS reads while kernel-denying disk writes); workspace-write keeps network open under untrusted approvals and
 // closed under on-request/auto so network egress escalates; full access uses dangerFullAccess.
@@ -299,9 +283,7 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 		}
 		params["capabilities"] = map[string]any{"mcpServers": c.traexMCPNames(), "skills": nil}
 	}
-	if c.p.origin == originAside || n.assistantOrigin(c.p.id) == originAside {
-		params["approvalPolicy"], params["sandboxPolicy"] = codexAsideApproval, codexAsideSandboxPolicy()
-	} else if mode != "" {
+	if mode != "" {
 		approval, _ := codexPolicy(mode)
 		params["approvalPolicy"], params["sandboxPolicy"] = approval, codexSandboxPolicy(mode, c.memDir)
 	}

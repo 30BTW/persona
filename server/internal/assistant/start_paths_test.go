@@ -72,7 +72,7 @@ var supervisedStarts = map[string]string{
 // startOptOuts are the start paths that stay unsupervised on purpose, with why. Each is the user's own conversation or
 // Agent, the supervisor itself, or work some other part of the hub already follows.
 var startOptOuts = map[string]string{
-	"openAside":                 "the owner's read-only side chat of an assistant chat: it may start, send or supervise nothing (aside_policy.go), so there is no work to follow",
+	"openAside":                 "the owner's side chat has independent history; explicitly dispatched work uses the source conversation's supervision (aside_policy.go)",
 	"startBotRun":               "a Lark message (or the owner's /read in a group) opening a conversation: the user's own conversation",
 	"dispatchChannelTurn":       "a plugin channel's message opens the user's own conversation",
 	"request":                   "the hub bus's assistant.start: an app opening a conversation for the user",

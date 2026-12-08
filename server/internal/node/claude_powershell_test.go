@@ -76,7 +76,7 @@ func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 			t.Fatal("generated Bash deny")
 		}
 	}
-	for _, tools := range []string{assistantBuiltinTools, assistantInboxBuiltinTools, assistantAsideBuiltinTools, roundBuiltinTools} {
+	for _, tools := range []string{assistantBuiltinTools, assistantInboxBuiltinTools, roundBuiltinTools} {
 		got := strings.Split(claudeShellBuiltins("windows", tools), ",")
 		if !slices.Contains(got, "PowerShell") || !slices.Contains(got, "Bash") {
 			t.Fatal(got)

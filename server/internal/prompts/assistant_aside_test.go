@@ -15,7 +15,7 @@ func TestAssistantAsideGolden(t *testing.T) {
 		name string
 		a    AssistantAside
 	}{
-		{"en_forked", AssistantAside{Language: "en", Parent: "Main chat", Forked: true, Message: "What did the release Agent say?"}},
+		{"en_forked", AssistantAside{SourceID: "source-main", Language: "en", Parent: "Main chat", Forked: true, Message: "What did the release Agent say?"}},
 		{"en_mid_turn", AssistantAside{Language: "en", Parent: "Main chat", Forked: true, MidTurn: true, Message: "What did the release Agent say?"}},
 		{"en_record", AssistantAside{Language: "en", Parent: "Main chat", Record: record, Message: "What did the release Agent say?"}},
 		{"en_unread", AssistantAside{Language: "en", Message: "What did the release Agent say?"}},

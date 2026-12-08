@@ -890,42 +890,34 @@ Rules for the hub-made one:
 
 ## Side chats
 
+Assistant side questions may explicitly relay a concise handover to their recorded source with `conversation_send` and `wake: true`, on user request or when the source clearly needs to take over. The relay preserves the side sender and wakes the source through the ordinary conversation relay flow. Other side messages stay private to the side; the existing Send to main chat button remains available.
+
 The owner can ask a question beside an assistant chat (the main chat, a direction's lead, an ordinary chat) without
 interrupting it: **Ask on the side…** in the chat's menu opens a side chat that knows the chat and answers in the chat's
 Side sessions panel. The chat itself is untouched: nothing is written to its transcript, a turn it is running goes on,
 and its compaction, follow-ups, unread marks and counts do not change. The wire and the node's part are in
 [protocol.md](../protocol/protocol.md) "Assistant side chats"; this is the assistant's part.
 
-- **Read-only, always.** The chat a side is opened from may supervise tasks; a copy of it that could act would be a
-  second conductor (it would supervise what it starts, send to the same Agents and leads, and raise cards of its own),
-  while the hub saw an ordinary chat. So a side chat calls only Persona's read tools (`aside_policy.go`: the knowledge
-  base, machines, Agents, conversations, views, to-dos, repositories, follow-ups, places, model profiles, the phone's
-  reads, extension tools registered read-only). Everything else is refused at the manager's entry points, including any
-  tool added later; the list is closed. One list serves the main chat's, a lead's and an ordinary chat's sides.
-- **Where the rule lives.** The manager decides from the conversation's origin, `aside`: the node's attestation on each
-  call, the side's tool set on `mcp.tools`, or the origin book, in that order. The book is written before the node makes
-  the copy, so there is never an unmarked copy with every tool; a recorded side is never treated as ordinary for a
-  missing hint, and an unreadable book refuses the call. The note at the head of the side's first message
-  (`prompts/assistant/aside.md`) explains the limits to the model; it enforces none of them.
-- **The shell stays.** The owner keeps Bash in side chats for read-only commands (`git log`, a script that prints). The
-  Persona command line run from it acts as the side (the node binds a caller by its process ancestry), so its writes are
-  refused like the model's, and `personad ask`, `notify`, `decision raise` / `withdraw` and the direction writes are
-  refused to a caller inside a side's process. Claude sides have no Write, Edit, subagents or `SendMessage`; Codex sides
-  run their commands in a read-only sandbox with no network and never ask for approval.
-- **Never a supervisor or a receiver.** `liveSideSupervisor` is false for a side, so nothing it could start would be its
-  own, and deleting or archiving one never hands work over. `conversation_send` refuses a side as its target and
-  `conversations_list` leaves sides out; a side's finished turns are not pushed.
-- **No roles.** A side gets no supervision instructions, is never main, and does not follow the main chat's model
-  setting; it runs on what its chat ran on when it was opened (launcher, model, profile). A side chat cannot have a side
-  chat, and Inbox handling chats, the background supervisor, scheduled tasks' own chats, guests, meeting rooms and chats in
-  a space (health) have none.
-- **Bringing an answer back.** The only write path is the owner's: **Send to main chat** on a reply puts it into the
-  parent chat's composer as context, and the owner sends it there. The model has no tool for it.
-- **Engines.** Claude Code chats are copied (idle: the whole conversation; answering: up to the last finished turn). Codex
-  chats get a new chat on the same launcher told a read-only record. Chats run by a runtime (Antigravity and the
-  others) have no side chat yet: their built-in tools cannot be narrowed by the node.
-- **Cost.** A side's tool set differs from its chat's, so its first message does not reuse the chat's prompt cache; the
-  first answer reads the chat's context at the uncached price (bounded by the main chat's compaction window).
+- **Same permissions, read-only by default.** A side inherits its source's launcher, model, effort, configuration
+  directory and permission mode. Claude uses the same built-ins and configured MCP servers; Codex uses the same
+  approval and sandbox settings. The prompt in `prompts/assistant/aside.md` asks the model to read, search and answer
+  unless the user explicitly requests an action in the side chat. Copied instructions remain context.
+- **One supervisor.** Persona tool discovery and execution use the source conversation's authority recorded in
+  `origin_ref` (`aside_policy.go`), including its tool visibility restrictions. Task origins, Agent answers and
+  Persona approval cards therefore belong to the source. The side never becomes a second supervisor. An unreadable
+  origin book or invalid source refuses the call until recovery. A live permission proof remains bound to the exact
+  call when attributed to the source.
+- **Separate history.** Questions, tool calls and replies stay in the side. **Send to main chat** puts a selected reply
+  in the source's composer for the owner to send. Explicitly dispatched tasks may produce their ordinary supervision
+  notices in the source, without copying the side's transcript there. A task brief retains the actual request and
+  message link from the side while the source remains its owner and supervisor.
+- **Roles and availability.** A side is never main and does not follow future changes to the main model setting.
+  It cannot open another side, and Inbox chats, background supervisors, scheduled-task conversations, guests and
+  meeting rooms cannot open one. Space conversations may open sides. `conversation_send` cannot target a side;
+  `conversations_list` leaves sides out, and a side's finished turns are not pushed.
+- **Engines.** Claude chats copy completed turns; Codex starts a new conversation with a source record and inherited
+  execution settings. Runtime-engine assistant conversations retain their existing unsupported response.
+- **Cost.** Side questions are separate model turns. Context size and provider caching determine their cost.
 
 ## Main chat, knowledge base, and context flow
 

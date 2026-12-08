@@ -2614,7 +2614,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	if err != nil {
 		return "", err
 	}
-	if c.SessionID == self {
+	side, fromSide := ctx.Value(asideCallerKey{}).(asideCallerRef)
+	toSource := fromSide && side.source == self && side.source == c.SessionID && side.session != self
+	if c.SessionID == self && !toSource {
 		return "", errors.New("that is this conversation: you can't send a message to yourself")
 	}
 	if s.isAside(ctx, c.SessionID) {
@@ -2629,6 +2631,10 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	}
 	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_send", a.Text, conversationName(c, s.settings(ctx).Main)+"\n\n"+a.Text, args, "nothing was sent"); err != nil {
 		return "", err
+	}
+	// Authority checks above use the source; relay identity must retain the actual side sender.
+	if toSource {
+		self = side.session
 	}
 	from, err := s.relayFrom(ctx, self)
 	if err != nil {

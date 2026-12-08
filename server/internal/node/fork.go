@@ -105,7 +105,7 @@ func (n *Node) fork(ctx context.Context, id, at string) (string, error) {
 type forkOptions struct {
 	newID string // the copy's id, chosen by the manager (it notes the side's origin before the copy exists)
 	title string // the copy's name instead of the Branch's
-	// asideOf: the copy is a read-only side chat of this conversation. Its state carries the side's origin and link, and
+	// asideOf: the copy is a side chat of this conversation. Its state carries the side's origin and link, and
 	// none of the conversation's roles; a turn still running is left out (the copy ends at the last finished one)
 	// instead of refusing the fork.
 	asideOf string
@@ -202,11 +202,12 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 	}
 	midTurn = asideRunning && !whole
 	if o.asideOf != "" {
-		// A side chat runs on what its conversation runs on (launcher, model, profile) but is none of its roles: no
-		// supervision policy, no main chat's settings, and its own read-only origin (assistant_aside.go).
+		// Keep the source's execution settings without making another supervisor or following future main-chat picks.
 		if n.state != nil {
+			mode, effort := n.currentModes(id, m)
 			n.state.put(newID, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelFingerprint: st.ModelFingerprint,
 				ModelEffort: st.ModelEffort, ConfigDir: st.ConfigDir, Origin: originAside, OriginKnown: true, SideOf: o.asideOf,
+				AppMode: mode, AppModeExplicit: mode != "", AppEffort: effort,
 				StartedAt: time.Now().UTC()})
 		}
 		n.forkMade(newID, dst)

@@ -110,6 +110,14 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 	if err := s.conversationAvailable(ctx, call.MachineID, call.SessionID); err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
+
+	if parent, aside, err := s.asideAuthority(ctx, call.MachineID, call.SessionID, ""); err != nil {
+		return proto.TextResult(err.Error(), true)
+	} else if aside {
+		ctx = asideSourceContext(ctx, call.SessionID, parent, call.Name, call.Arguments)
+		call.SessionID = parent
+		return s.Tool(ctx, call)
+	}
 	call.Name = compat.MCPToolIdentity(call.Name)
 	if err := s.toolVisibilityRefusal(ctx, call.MachineID, call.SessionID, call.Name, true); err != nil {
 		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
@@ -119,9 +127,6 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 	}
 	if res, refused := s.inboxModelRefusal(ctx, call.MachineID, call.SessionID, "", call.Name); refused {
 		return res
-	}
-	if res, refused := s.asideModelRefusal(ctx, call.MachineID, call.SessionID, "", call.Name, true); refused {
-		return res // a side chat reads only (aside_policy.go)
 	}
 	args := call.Arguments
 	if len(args) == 0 {

@@ -269,13 +269,7 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	var allow, deny []string
 	builtins := assistantBuiltinTools
 	inbox := toolSet == "" && n.assistantOrigin(id) == originInbox
-	// A side chat (assistant_aside.go) mounts only Persona's server, which the manager narrows to the side's read
-	// tools, and gets only the read-only built-ins and the shell.
-	aside := toolSet == "" && n.assistantOrigin(id) == originAside
-	if aside {
-		env["PERSONA_TOOL_SET"] = asideToolSet
-		builtins = assistantAsideBuiltinTools
-	} else if toolSet == "" {
+	if toolSet == "" {
 		if inbox {
 			builtins = assistantInboxBuiltinTools
 		}
@@ -297,7 +291,7 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	}
 	allow = append(allow, healthReportRules(cwd)...) // healthdeny.go
 	toolFlags := []string{"--mcp-config", string(mcp), "--allowedTools", strings.Join(append([]string{n.assistantTools(legacyMCP)}, allow...), ","), "--tools", builtins}
-	if toolSet != "" || aside {
+	if toolSet != "" {
 		toolFlags = append(toolFlags, "--strict-mcp-config")
 	}
 	// One --disallowedTools with a word per rule (it takes several, up to the next flag): a path may hold a comma.

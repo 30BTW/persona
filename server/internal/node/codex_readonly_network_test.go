@@ -210,33 +210,42 @@ func TestCodexReadOnlyThreadPayloadAndReporting(t *testing.T) {
 		})
 	}
 
-	t.Run("aside uses unified readonly networked sandbox", func(t *testing.T) {
-		n := codexTestNode(t)
-		withFakeHub(t, n)
-		cwd := t.TempDir()
-		p, c, f := newFakeCodex(t, n, cwd)
-		p.origin = originAside
-		f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
-		if err := c.start(context.Background(), "", cwd, false); err != nil {
-			t.Fatal(err)
-		}
-		var start struct{ ApprovalPolicy, Sandbox string }
-		if err := json.Unmarshal(f.sent("thread/start")[0].Params, &start); err != nil {
-			t.Fatal(err)
-		}
-		if start.ApprovalPolicy != "never" || start.Sandbox != "read-only" {
-			t.Fatalf("aside thread/start = %+v, want never/read-only", start)
-		}
-		if err := c.deliver(context.Background(), "", "side question", nil); err != nil {
-			t.Fatal(err)
-		}
-		var turn map[string]any
-		if err := json.Unmarshal(f.sent("turn/start")[0].Params, &turn); err != nil {
-			t.Fatal(err)
-		}
-		sb, _ := turn["sandboxPolicy"].(map[string]any)
-		if turn["approvalPolicy"] != "never" || sb["type"] != "readOnly" || sb["networkAccess"] != true {
-			t.Fatalf("aside turn/start = %v", turn)
+	t.Run("aside inherits permission modes", func(t *testing.T) {
+		for _, mode := range []string{proto.ModeBypass, proto.ModeDefault, proto.ModePlan} {
+			t.Run(mode, func(t *testing.T) {
+				n := codexTestNode(t)
+				withFakeHub(t, n)
+				cwd := t.TempDir()
+				p, c, f := newFakeCodex(t, n, cwd)
+				p.origin = originAside
+				n.state.put(p.id, sessionState{Origin: originAside, OriginKnown: true, AppMode: mode, AppModeExplicit: true})
+				f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
+				if err := c.start(context.Background(), p.id, cwd, false); err != nil {
+					t.Fatal(err)
+				}
+				var start struct{ ApprovalPolicy, Sandbox string }
+				if err := json.Unmarshal(f.sent("thread/start")[0].Params, &start); err != nil {
+					t.Fatal(err)
+				}
+				approval, sandbox := codexPolicy(mode)
+				if start.ApprovalPolicy != approval || start.Sandbox != sandbox {
+					t.Fatalf("thread start %+v want %s/%s", start, approval, sandbox)
+				}
+				// The normal startup path persists these settings under the new thread id before its first turn.
+				n.state.put(c.p.id, sessionState{Origin: originAside, OriginKnown: true, AppMode: mode, AppModeExplicit: true})
+				if err := c.deliver(context.Background(), "", "side question", nil); err != nil {
+					t.Fatal(err)
+				}
+				var turn map[string]any
+				if err := json.Unmarshal(f.sent("turn/start")[0].Params, &turn); err != nil {
+					t.Fatal(err)
+				}
+				got, _ := json.Marshal(turn["sandboxPolicy"])
+				want, _ := json.Marshal(codexSandboxPolicy(mode, c.memDir))
+				if turn["approvalPolicy"] != approval || string(got) != string(want) {
+					t.Fatalf("turn=%v want %s %s", turn, approval, want)
+				}
+			})
 		}
 	})
 }

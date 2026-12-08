@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +18,7 @@ func TestAssistantAsideForksIdle(t *testing.T) {
 	n, dir, id := forkFixture(t)
 	parentPath := filepath.Join(dir, id+".jsonl")
 	before, _ := os.ReadFile(parentPath)
-	n.state.put(id, sessionState{Cwd: "/work", Launcher: "claude", Model: "opus", IsMain: true, FollowsSetting: true,
+	n.state.put(id, sessionState{Cwd: "/work", Launcher: "claude", Model: "opus", AppMode: proto.ModeDefault, AppModeExplicit: true, AppEffort: "high", IsMain: true, FollowsSetting: true,
 		SupervisionInstructions: "supervise everything", Origin: "", OriginKnown: true})
 	sideID := "22222222-3333-4444-8555-666666666666"
 	newID, midTurn, err := n.forkWith(context.Background(), id, "", forkOptions{newID: sideID, title: "Who is blocked?", asideOf: id})
@@ -36,7 +35,7 @@ func TestAssistantAsideForksIdle(t *testing.T) {
 		t.Fatalf("the side's copy %v: want the whole conversation", got)
 	}
 	st, _ := n.state.get(sideID)
-	if st.Origin != originAside || !st.OriginKnown || st.SideOf != id || st.Cwd != "/work" || st.Model != "opus" {
+	if st.Origin != originAside || !st.OriginKnown || st.SideOf != id || st.Cwd != "/work" || st.Model != "opus" || st.AppMode != proto.ModeDefault || !st.AppModeExplicit || st.AppEffort != "high" {
 		t.Fatalf("the side's record %+v", st)
 	}
 	if st.IsMain || st.FollowsSetting || st.SupervisionInstructions != "" {
@@ -114,55 +113,34 @@ func TestAssistantAsideRefusal(t *testing.T) {
 	}
 }
 
-// A Claude side chat mounts only Persona's server (told the side's tool set) and gets the read-only built-ins and the
-// shell; an ordinary conversation keeps its own. Its process key differs from an ordinary one's, so a process started
-// for one is never reused for the other.
+// Side chats have the same built-ins and configured MCP servers as ordinary assistant conversations.
 func TestAssistantAsideClaudeTools(t *testing.T) {
 	n, _ := testNode(t)
 	n.state.put("side", sessionState{Origin: originAside, OriginKnown: true})
 	side := n.claudeAssistantMCPAndToolsFor("side", t.TempDir(), false, "")
 	ordinary := n.claudeAssistantMCPAndToolsFor("ordinary", t.TempDir(), false, "")
-	if argAfter(side, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantAsideBuiltinTools) || !slices.Contains(side, "--strict-mcp-config") {
-		t.Fatalf("side flags %q", side)
+	if argAfter(side, "--tools") != argAfter(ordinary, "--tools") || slices.Contains(side, "--strict-mcp-config") {
+		t.Fatalf("side flags %q ordinary flags %q", side, ordinary)
 	}
-	for _, tool := range []string{"Write", "Edit", "Agent", "SendMessage", "Monitor"} {
-		if slices.Contains(strings.Split(argAfter(side, "--tools"), ","), tool) {
-			t.Errorf("a side chat has %s", tool)
+	for _, tool := range []string{"Write", "Edit", "Agent", "SendMessage"} {
+		if !slices.Contains(strings.Split(argAfter(side, "--tools"), ","), tool) {
+			t.Errorf("missing %s", tool)
 		}
-	}
-	shell := "Bash"
-	if runtime.GOOS == "windows" {
-		shell = "PowerShell"
-	}
-	if !slices.Contains(strings.Split(argAfter(side, "--tools"), ","), shell) {
-		t.Error("a side chat lost the shell the owner keeps for read-only commands")
-	}
-	if argAfter(ordinary, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) || slices.Contains(ordinary, "--strict-mcp-config") {
-		t.Fatalf("ordinary flags %q", ordinary)
 	}
 	var mcp struct {
 		Servers map[string]struct {
 			Env map[string]string `json:"env"`
 		} `json:"mcpServers"`
 	}
-	if err := json.Unmarshal([]byte(argAfter(side, "--mcp-config")), &mcp); err != nil || len(mcp.Servers) == 0 {
-		t.Fatalf("side MCP servers: %v", err)
+	if err := json.Unmarshal([]byte(argAfter(side, "--mcp-config")), &mcp); err != nil {
+		t.Fatal(err)
 	}
-	for name, s := range mcp.Servers {
-		if s.Env["PERSONA_TOOL_SET"] != asideToolSet {
-			t.Errorf("server %s: tool set %q", name, s.Env["PERSONA_TOOL_SET"])
+	for _, server := range mcp.Servers {
+		if server.Env["PERSONA_TOOL_SET"] != "" {
+			t.Fatal("side still narrows tools")
 		}
 	}
-	if assistantOriginToolPolicy(originAside) == assistantOriginToolPolicy("") {
-		t.Fatal("a side chat's process key is an ordinary conversation's")
-	}
-}
-
-// A Codex side chat's turn runs commands in a read-only sandbox with network access enabled (loopback reporting and
-// read-only web reads while disk writes remain kernel-denied) and never asks for approval.
-func TestAssistantAsideCodexSandbox(t *testing.T) {
-	p := codexAsideSandboxPolicy()
-	if p["type"] != "readOnly" || p["networkAccess"] != true || codexAsideApproval != "never" {
-		t.Fatalf("side sandbox %v approval %q", p, codexAsideApproval)
+	if assistantOriginToolPolicy(originAside) != assistantOriginToolPolicy("") {
+		t.Fatal("side uses another execution policy")
 	}
 }

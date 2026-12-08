@@ -1223,46 +1223,38 @@ and Branch to new chat forks one.
 
 ## Assistant side chats (`assistant_aside`)
 
-An assistant chat (the main chat, a direction's lead, an ordinary chat) can have a **side chat** too: a question asked
-beside it without interrupting it. Unlike an Agent's side chat (above), an assistant side chat is **read-only**: the
-chat it is opened from may supervise tasks, and a second copy of it with every tool would be a second conductor (it
-would supervise what it starts, send to Agents and leads, and raise its own cards). Its one write path is the owner's:
-the clients bring one of its replies into the parent chat's composer, where the owner reads it and sends it.
+Assistant side questions may explicitly relay a concise handover to their recorded source with `conversation_send` and `wake: true`, on user request or when the source clearly needs to take over. The relay preserves the side sender and wakes the source through the ordinary conversation relay flow. Other side messages stay private to the side; the existing Send to main chat button remains available.
 
-- **Request.** `POST /api/v1/assistant/conversations/{id}/aside` with `{"text": "<question>", "lang"?, "client_msg_id"?,
-  "machine_id"?}` → `{"session_id": "<the side>", "send_error"?}`. `{id}` is the chat's public id. `text` is required
-  (`400 aside_text_required`), at most 32000 characters (`400 aside_text_too_long`). Refused with `409 aside_unsupported`:
-  a chat this manager does not list as an assistant chat, archived, in a space (health), a guest's or a meeting's room,
-  an Inbox handling chat, a scheduled task's own chat, the background supervisor, a side chat itself, a chat run by a
-  runtime (Antigravity and the others; a later change), and any chat on a computer whose node did not announce
-  `assistant_aside_v1` (never a plain branch instead). A full device's credential only.
-- **How it is made** (`server/internal/assistant/aside.go`, `server/internal/node/assistant_aside.go`). The manager notes
-  the side's origin first (`aside`, `origin_ref` the chat's public id) under an id it chooses, then asks the node
-  (`assistant.aside`). A Claude Code chat is copied as Branch copies it (`/fork`), under that id: the whole conversation
-  when it is idle, and up to its last finished turn when it is answering (the copy is bounded by the transcript's size when
-  it starts and ends at the last turn's close; the parent's file is only read). The question then goes in as the copy's
-  first message. A Codex chat, which has no fork, is told as a read-only record (the engine-switch handoff's builder) in the
-  first message of a new chat on the same launcher, which the node then links (`assistant.aside_link`). The question goes
-  behind one `<persona-context kind="context" title="Side chat">` block (`prompts/assistant/aside.md`) telling the model it
-  is a read-only side chat, not the conversation, and how the owner brings a reply back.
-- **Read-only, enforced by the manager.** Every model entry point (`mcp.call`, the assistant's tool calls) refuses a side
-  chat every Persona tool outside a closed read list (`server/internal/assistant/aside_policy.go`: the knowledge base's,
-  Agents', conversations', to-dos' and repositories' reads, the phone's reads, and extension tools registered read-only).
-  A tool added later is refused until it is put on the list. The origin comes from the node's attestation on each call
-  (`origin: "aside"`), the side's tool set (`tool_set: "aside"` on `mcp.tools`), or the manager's book; a recorded side
-  is never taken for an ordinary chat, and an unreadable book refuses the call. `mcp.tools` lists only what may be called.
-  A side chat never supervises (`liveSideSupervisor`), takes no `conversation_send`, is not in `conversations_list`, and
-  its finished turns are not pushed.
-- **On the node.** A Claude side gets `--tools Bash,Read,Glob,Grep,WebFetch,WebSearch,ToolSearch` and
-  `--strict-mcp-config` with only Persona's server: no Write, Edit, subagents or `SendMessage`. The shell stays, for
-  read-only commands; the Persona command line from it is the side's own MCP identity, so its writes are refused as
-  above, and `personad ask`, `notify`, `decision raise` / `withdraw` and the direction writes are refused to a caller the
-  node finds inside a side's process. A Codex side's turns run in a read-only sandbox with no network and approval
-  `never`. The side gets none of its chat's roles: no supervision instructions, not main, not following the main chat's
-  model setting.
-- **Where it shows.** The node records `side_of` and names the chat as the side's `parent_agent_id`, so the managers fold
-  it under its chat as a side (`folded_as: "side"`; an assistant side folds only under an assistant chat, an Agent side only
-  under an Agent). The clients show it in the chat's Side sessions panel, marked read-only, never in Recent or the sidebar.
+An assistant chat (main, a direction lead or an ordinary chat) can have a **side chat** without interrupting its turn
+or adding side messages to its history. The side inherits the source's model, permission mode and tools. Its prompt
+requests reading, searching and answering by default; an explicit user request in the side may authorize an action
+within the existing permissions. Dispatched tasks and Agent answers use the source conversation's authority.
+
+- **Request.** `POST /api/v1/assistant/conversations/{id}/aside` accepts `text`, optional `lang`, `client_msg_id` and
+  `machine_id`, and returns `session_id` plus an optional `send_error`. The source id is public. Text is required
+  (`400 aside_text_required`) and limited to 32000 characters (`400 aside_text_too_long`). A full device is required.
+  Unsupported or archived chats, guests, meeting rooms, Inbox handling chats, scheduled-task chats, background
+  supervisors, nested sides and unsupported runtime engines return `409 aside_unsupported`. The node must announce
+  `assistant_aside_v1`. Space conversations may open sides.
+- **Creation.** The manager records `origin: aside` and `origin_ref` before requesting `assistant.aside`. Claude copies
+  the completed transcript under the manager's chosen id; a running source contributes only completed turns. Codex
+  uses a new conversation with a source record. The node's response includes optional `cwd`, `permission_mode`,
+  `effort` and `config_dir` alongside `launcher` and `model`, preserving the source's execution settings. The manager
+  links a new Codex id through `assistant.aside_link`. See `server/internal/assistant/aside.go` and
+  `server/internal/node/assistant_aside.go`.
+- **Authority.** `server/internal/assistant/aside_policy.go` resolves the manager-recorded source for tool discovery
+  and execution, including the source's tool visibility restrictions. Its origin is re-attested on sends. Discovery's
+  `tool_set: aside` identifies a side whose new id may not yet be registered; it no longer selects a read-only tool
+  catalog. Missing source registration or an unreadable origin book refuses the call until recovery. Exact live
+  permission proofs remain bound to their tool name and arguments when attributed to the source.
+- **Node execution.** Claude sides use ordinary assistant built-ins and configured MCP servers. Codex sides inherit
+  ordinary approval and sandbox settings for the selected permission mode. Scripts use the same permission flow as
+  the source. A side is never main, gets no independent supervision policy and does not follow future main-model picks.
+- **History and presentation.** The node saves `side_of` and the source's `parent_agent_id`; the side folds under its
+  assistant source as `folded_as: side`. It appears in the source's side panel with a read-only-by-default label.
+  Its questions, tool calls and answers stay separate. Dispatched work produces ordinary task cards and supervision
+  notices in the source. `conversation_send` cannot target a side, lists omit sides, and side replies are not pushed.
+  **Send to main chat** inserts a selected reply into the source's composer for the owner to send.
 
 ## Model providers and per-purpose configuration
 

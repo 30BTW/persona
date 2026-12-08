@@ -253,19 +253,19 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			resp = map[string]any{}
 		}
 	case "ask": // personad ask (scriptcli.go)
-		if err := n.awaitStateLoaded(ctx); err != nil || n.asideCaller(c) || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) { // a side chat, guest, or closed worker asks nobody (assistant_aside.go, assistant_guest.go)
+		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) { // a guest or closed worker asks nobody (assistant_aside.go, assistant_guest.go)
 			resp = nodeclient.AskReply{Status: nodeclient.AskUnavailable, Error: asideScriptRefusal}
 			break
 		}
 		resp = n.handleAsk(ctx, req)
 	case "notify": // personad notify (scriptcli.go)
-		if err := n.awaitStateLoaded(ctx); err != nil || n.asideCaller(c) || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
+		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
 			resp = nodeclient.NotifyReply{Error: asideScriptRefusal}
 			break
 		}
 		resp = n.handleNotify(ctx, req)
 	case "direction.create", "direction.progress", "conversation.quiet_send": // personad create-direction / write-progress / quiet-send
-		if err := n.awaitStateLoaded(ctx); err != nil || n.asideCaller(c) || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
+		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
 			resp = map[string]any{"status": "unavailable", "error": asideScriptRefusal}
 			break
 		}
@@ -278,19 +278,19 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			resp = out
 		}
 	case nodeclient.DirectionFileKind: // personad file-session
-		if err := n.awaitStateLoaded(ctx); err != nil || n.asideCaller(c) || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
+		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
 			resp = map[string]any{"status": "unavailable", "error": asideScriptRefusal}
 			break
 		}
 		resp = n.handleDirectionFile(ctx, req)
 	case assistantwire.MethodDecisionRaise, assistantwire.MethodDecisionGet, assistantwire.MethodDecisionWithdraw:
-		if err := n.awaitStateLoaded(ctx); err != nil || (req.Kind != assistantwire.MethodDecisionGet && n.asideCaller(c)) || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
+		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
 			resp = assistantwire.OutsideDecisionReply{Code: "unavailable", Error: asideScriptRefusal}
 			break
 		}
 		resp = n.handleDecision(ctx, req) // personad decision: non-blocking, never spooled
 	case nodeclient.KBPutDocKind: // personad kb put-doc (kb_cli.go): owner write forwarded to the manager's knowledge module
-		if err := n.awaitStateLoaded(ctx); err != nil || n.asideCaller(c) || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
+		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
 			resp = kbPutDocSockReply{OK: false, Code: "unavailable", Error: asideScriptRefusal}
 			break
 		}
@@ -549,7 +549,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		n.toolViews.stripResult(viewSession, req.Name, &res)
 		resp = res
 	default:
-		if strings.HasPrefix(req.Kind, "bundle_update.") && (n.guestOrUnloadedAssistantSockCaller(ctx, c) || n.asideCaller(c)) {
+		if strings.HasPrefix(req.Kind, "bundle_update.") && (n.guestOrUnloadedAssistantSockCaller(ctx, c)) {
 			resp = map[string]any{"ok": false, "error": asideScriptRefusal}
 			break
 		}

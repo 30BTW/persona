@@ -189,6 +189,51 @@ func TestAgentStartIsATaskFromAnyConversation(t *testing.T) {
 
 // agent_start names the to-do it made before the start in the node's model_source: the Agent's gateway requests
 // carry it from their first one, whether main or a task leader started it (the link comes only after the start).
+func TestAsideDispatchBelongsToSource(t *testing.T) {
+	for _, entry := range []string{"Tool", "MCP"} {
+		t.Run(entry, func(t *testing.T) {
+			s, f := newQuietService(t)
+			agentTasksOn(t, s)
+			f.mu.Lock()
+			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "aside-test", Assistant: true, Status: proto.StatusIdle})
+			f.mu.Unlock()
+			s.originSet(t.Context(), "server", "aside-test", OriginAside, "conv1", "")
+			f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+				var p struct {
+					Session string `json:"session_id"`
+				}
+				_ = json.Unmarshal(raw, &p)
+				text, id := "Source conversation baseline", "source-request"
+				if p.Session == "aside-test" {
+					text, id = "Please run the check requested in the side", "side-request"
+				}
+				return map[string]any{"items": []proto.Item{{ID: id, Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()}}}, nil
+			})
+			args := json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Read and report the current version"}`)
+			var res proto.ToolResult
+			if entry == "Tool" {
+				res = s.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: "aside-test", Name: "agent_start", Arguments: args})
+			} else {
+				res = s.mcpCallWithOrigin(t.Context(), "server", "aside-test", "agent_start", args, true, OriginAside)
+			}
+			if res.IsError {
+				t.Fatalf("side dispatch: %+v", res)
+			}
+			todo := onlyTodo(s)
+			if todo.Origin != "conv1" || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
+				t.Fatalf("side created independent supervision: %+v", todo)
+			}
+			if feedKinds(s, "aside-test") != "" || feedKinds(s, "conv1") != "task" {
+				t.Fatalf("task feed: side=%q source=%q", feedKinds(s, "aside-test"), feedKinds(s, "conv1"))
+			}
+			brief, ok := s.briefOfTodo(todo.ID)
+			if !ok || brief.Conversation != "conv1" || brief.Request == nil || brief.Request.Conversation != "aside-test" || brief.Request.MessageID != "side-request" || brief.Request.Text != "Please run the check requested in the side" {
+				t.Fatalf("side dispatch lost its actual owner request: %+v", brief)
+			}
+		})
+	}
+}
+
 func TestAgentStartCarriesTodoModelSource(t *testing.T) {
 	args := json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"看看 CI 为什么挂了"}`)
 	for _, conv := range []string{"conv1", "lead1"} {

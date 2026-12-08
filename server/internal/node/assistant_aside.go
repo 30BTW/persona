@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"net"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -10,29 +9,20 @@ import (
 
 // Side chats of assistant conversations (docs/assistant/assistant.md "Side chats"; the manager's aside.go). The owner
 // asks a question beside an assistant conversation (the main chat, a direction's lead, an ordinary chat) without
-// interrupting it. The side knows the conversation, never writes to it, and is read-only for every Persona tool: the
-// manager refuses its writes from its origin (originAside), which the node attests on each of its calls, and its
-// process gets a narrowed set of built-in tools (claudeAssistantMCPAndToolsFor, the Codex thread's read-only sandbox).
+// interrupting it. Its history stays separate while its model, permission mode and tools match the source. The manager
+// attributes its Persona tool calls to the source; the prompt requests read-only behavior unless the user asks to act.
 //
 // The node makes the side's starting point; the manager starts and names it:
 //   - a Claude Code conversation is copied as a Branch is (fork.go), up to its last finished turn when one is running,
 //     under the id the manager chose and noted first, with the side's origin and its link (sessionState.SideOf);
 //   - any other (Codex) gets a read-only record of the conversation, which the manager puts in the first message of a
 //     new conversation of the same launcher, then links (assistant.aside_link).
-// A runtime's conversation (Antigravity and the others) has no side chat yet: its built-in tools cannot be narrowed
-// here.
+// Runtime-engine assistant conversations still use their existing unsupported response.
 
 // originAside is the manager's OriginAside: a side chat of another assistant conversation.
 const originAside = "aside"
 
-// assistantAsideBuiltinTools are a side chat's Claude Code built-ins: reading and searching files, the web, and the
-// shell, which the owner keeps for read-only commands (git log, a script that prints). No Write or Edit, no subagents
-// and no SendMessage, which reaches other Claude sessions past the manager's policy. The Persona command line from the
-// shell is the side's own MCP identity (clicall.go), so the manager refuses its writes there too.
-const assistantAsideBuiltinTools = "Bash,Read,Glob,Grep,WebFetch,WebSearch,ToolSearch"
-
-// asideToolSet names a side chat's tool set to the manager (PERSONA_TOOL_SET, mcp.tools tool_set): the list is
-// narrowed before the manager's origin book may know the conversation.
+// asideToolSet marks discovery before a new Codex id has reached the manager's origin book. It no longer narrows tools.
 const asideToolSet = "aside"
 
 func init() {
@@ -49,13 +39,17 @@ type assistantAsideParams struct {
 // assistantAsideResult: a copy (SessionID, MidTurn when it ends before a turn still running) or, when the conversation
 // cannot be copied, its record and what it runs on, for the manager to start the side with.
 type assistantAsideResult struct {
-	SessionID string `json:"session_id,omitempty"`
-	MidTurn   bool   `json:"mid_turn,omitempty"`
-	Record    string `json:"record,omitempty"`
-	Agent     string `json:"agent,omitempty"`
-	Launcher  string `json:"launcher,omitempty"`
-	Model     string `json:"model,omitempty"`
-	Parent    string `json:"parent,omitempty"` // the conversation's segment the side was made from, which its link names
+	SessionID      string `json:"session_id,omitempty"`
+	MidTurn        bool   `json:"mid_turn,omitempty"`
+	Record         string `json:"record,omitempty"`
+	Agent          string `json:"agent,omitempty"`
+	Launcher       string `json:"launcher,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Parent         string `json:"parent,omitempty"` // the conversation's segment the side was made from, which its link names
+	Cwd            string `json:"cwd,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	ConfigDir      string `json:"config_dir,omitempty"`
 }
 
 func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (assistantAsideResult, error) {
@@ -81,7 +75,13 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 		}
 		// Its only turn still running, or a transcript the copy cannot read: a record instead, below.
 	}
-	return assistantAsideResult{Record: n.sideRecord(ctx, parent), Agent: agent, Launcher: parent.Launcher, Model: parent.Model, Parent: parent.SessionID}, nil
+	st, _ := n.state.get(parent.SessionID)
+	mode := parent.PermissionMode
+	if agent == "codex" {
+		mode = n.codexPermissionMode(parent.SessionID)
+	}
+	return assistantAsideResult{Record: n.sideRecord(ctx, parent), Agent: agent, Launcher: parent.Launcher, Model: firstNonEmpty(st.Model, parent.Model),
+		Parent: parent.SessionID, Cwd: parent.Cwd, PermissionMode: mode, Effort: parent.Effort, ConfigDir: st.ConfigDir}, nil
 }
 
 // asideRefusal is the agent of assistant conversation s, or why it cannot have a side chat.
@@ -135,13 +135,5 @@ func (n *Node) assistantAsideLinkRPC(_ context.Context, p assistantAsideLinkPara
 	return map[string]bool{"ok": true}, nil
 }
 
-// asideScriptRefusal answers a script command (personad ask, notify, decision raise or withdraw, a direction's write)
-// run from a side chat's shell: the side reads only, and these reach the owner or change Persona's state.
-const asideScriptRefusal = "a side chat is read-only: it cannot ask, notify, raise decisions or write directions"
-
-// asideCaller: the socket's caller runs inside a side chat's process (its shell, a script it started), as the node
-// tells from the process's ancestry, whatever it says about itself.
-func (n *Node) asideCaller(c net.Conn) bool {
-	id, ok := n.assistantCaller(c)
-	return ok && n.assistantOrigin(id) == originAside
-}
+// Shared refusal for guest and closed-worker socket commands.
+const asideScriptRefusal = "this conversation cannot use this command"

@@ -133,6 +133,11 @@ var (
 
 // Visibility is an additional restriction on the caller's existing tool authorization. Session-less discovery is a registration catalog and confers no call authority.
 func (s *Service) toolVisibilityDecision(ctx context.Context, machine, session string, discovery bool) (decision assistantwire.ToolVisibilityDecision) {
+	if parent, aside, err := s.asideAuthority(ctx, machine, session, ""); err != nil {
+		return visibilityFailClosed
+	} else if aside {
+		session = parent
+	}
 	if session != "" && assistantwire.IsConnectingDiscovery(ctx) {
 		defer func() {
 			if decision.Mode == assistantwire.ToolVisibilityOpen {
