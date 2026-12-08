@@ -43,10 +43,12 @@ final class TabBarDrawerTests: XCTestCase {
     @MainActor func testTheDrawerHoldsTheBarsPlacesOverTheChats() {
         launch(["-tab", "assistant"])
         openDrawer()
-        for id in ["sidebar-place-agents", "sidebar-place-assistant", "sidebar-place-more"] {
+        // The bar's order since #26012: Assistant · Agents · More.
+        let places = ["sidebar-place-assistant", "sidebar-place-agents", "sidebar-place-more"]
+        for id in places {
             XCTAssertTrue(element(id).exists, "\(id) is not in the drawer:\n\(app.debugDescription)")
         }
-        let order = ["sidebar-place-agents", "sidebar-place-assistant", "sidebar-place-more"].map { element($0).frame.minY }
+        let order = places.map { element($0).frame.minY }
         XCTAssertEqual(order, order.sorted(), "the places are out of order: \(order)")
         // The pages live under More now, so the drawer no longer lists them, and its Main Chat row is gone: Assistant
         // is the way back to that conversation.
