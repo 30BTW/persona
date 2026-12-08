@@ -312,7 +312,11 @@ func TestDistBudget(t *testing.T) {
 	// `persona_tool_call` calls for exact `ServerName === "persona"` with fail-closed Inbox/Guest auto-allow gates,
 	// prototype/own-property guards, envelope-smuggling checks, and dual-name/dual-container conflict handling
 	// (`antigravity/lib/{map,inbox-policy}.js`, #26003) adds 1,209 B (453,415 B -> 454,624 B, measured with Go 1.27.1).
-	const budget = 454_624
+	// Auto-allowing attested Antigravity Inbox reads/greps of a session's own `.system_generated/steps/<N>/` outputs
+	// and media via `allow_once` only (`isInboxOwnStepsReadAllowed` with fail-closed structured-name, prototype/own-prop,
+	// non-read-key, expanded path-key, absolute/trimmed path, and strict field/location checks in
+	// `antigravity/lib/{inbox-policy,runtime}.js`) adds 1,007 B (454,624 B -> 455,631 B, measured with Go 1.27.1).
+	const budget = 455_631
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

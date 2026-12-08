@@ -12,6 +12,7 @@ import {
   INBOX_PERMISSION_MODES,
   INBOX_POLICY_DIR_NAME,
   INBOX_POLICY_ERROR_CODE,
+  isInboxOwnStepsReadAllowed,
   isInboxPersonaMcpAllowed,
   isInboxSecretPathDenied,
   isInboxToolPermissionDenied,
@@ -2351,4 +2352,999 @@ test('Grep/grep_search content regex pattern is not falsely denied as a filesyst
       `${label} must remain denied`,
     )
   }
+})
+
+test('isInboxOwnStepsReadAllowed: allows only own-session step reads/greps and fails closed on every escape or malformed input', (t) => {
+  const f = ownStepsFixture(t)
+  const cfg = f.own.agyConfigDir
+  const out = f.written(cfg, f.conversation, 'steps', '2', 'output.txt')
+  const resolvedOut = f.real(f.conversation, 'steps', '2', 'output.txt')
+  const media = f.written(cfg, f.conversation, 'steps', '2', 'media_0.jpg')
+  const resolvedMedia = f.real(f.conversation, 'steps', '2', 'media_0.jpg')
+  writeFileSync(resolvedMedia, 'synthetic-jpeg-bytes')
+
+  const allowedWithScope = (call, scope) => isInboxOwnStepsReadAllowed({
+    baseCwd: f.assistantDir,
+    home: f.home,
+    ownSteps: scope,
+    ...call,
+  })
+  const allowed = (call) => allowedWithScope(call, f.ownSteps)
+
+  // Positive cases: media_*.jpg, output.txt, file:// URIs, unflushed steps, resolved paths, Grep/grep_search with regex + pure filename include.
+  for (const [label, call] of [
+    ['written + resolved output.txt', f.readCall(out, resolvedOut)],
+    ['written + resolved media_0.jpg', f.readCall(media, resolvedMedia)],
+    ['file:// URI for media_0.jpg', f.readCall(`file://${media}`, resolvedMedia)],
+    ['file://localhost URI for output.txt', f.readCall(`file://localhost${out}`, resolvedOut)],
+    ['unflushed steps/7/media_1.jpg', f.readCall(
+      f.written(cfg, f.conversation, 'steps', '7', 'media_1.jpg'),
+      f.real(f.conversation, 'steps', '7', 'media_1.jpg'),
+    )],
+    ['already-resolved real media_0.jpg', f.readCall(resolvedMedia)],
+    ['already-resolved real output.txt', f.readCall(resolvedOut)],
+    ['view_file with AbsolutePath and line bounds', {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'view_file',
+        kind: 'read',
+        locations: [{ path: resolvedOut, line: 12 }],
+        rawInput: { AbsolutePath: out, StartLine: 1, EndLine: 100 },
+      },
+    }],
+    ['read_file with empty locations array', {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', locations: [], rawInput: { Path: media, ByteOffset: 0 } },
+    }],
+    ['Grep/grep_search on output.txt with content regex and pure filename include', {
+      toolName: 'Grep',
+      toolInput: { pattern: 'https://[a-z0-9.-]+/api|../utils', path: out, include: '*.txt' },
+      rawToolCall: {
+        name: 'grep_search',
+        kind: 'search',
+        rawInput: { Query: 'https://[a-z0-9.-]+/api|../utils', SearchPath: out, include: '*.txt', Includes: ['*.txt'] },
+      },
+    }],
+    ['Grep/grep_search with empty Includes array and pure filename glob', {
+      toolName: 'grep_search',
+      toolInput: { pattern: '[^/]+', path: out, glob: 'output.txt' },
+      rawToolCall: {
+        _meta: { toolName: 'grep_search' },
+        kind: 'search',
+        rawInput: { Query: '[^/]+', SearchPath: out, glob: 'output.txt', Includes: [] },
+      },
+    }],
+    ['minimal unit call without rawToolCall', {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+    }],
+    ['kind=read with File title and no structured name (standard ACP ToolCall)', {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: {
+        kind: 'read',
+        title: `File ${resolvedMedia}`,
+        locations: [{ path: resolvedMedia }],
+        rawInput: { Path: media },
+      },
+    }],
+    ['null-prototype plain objects across opts, ownSteps, rawToolCall, and rawInput', {
+      toolName: 'Read',
+      toolInput: Object.assign(Object.create(null), { file_path: out }),
+      rawToolCall: Object.assign(Object.create(null), {
+        name: 'read_file',
+        kind: 'read',
+        rawInput: Object.assign(Object.create(null), { Path: out }),
+      }),
+    }],
+  ]) {
+    assert.equal(allowed(call), true, `positive case "${label}" must be allowed`)
+  }
+
+  // Prepare symlinks and rogue brain fixtures for negative matrix.
+  mkdirSync(f.real(f.conversation, 'steps', '3'), { recursive: true })
+  symlinkSync(f.outside, f.real(f.conversation, 'steps', '3', 'output.txt'))
+  mkdirSync(f.real(f.conversation, 'steps', '4'), { recursive: true })
+  symlinkSync(f.oauthFile, f.real(f.conversation, 'steps', '4', 'media_0.jpg'))
+  symlinkSync(f.real(f.otherConversation, 'steps'), f.real(f.conversation, 'steps', '5'))
+  mkdirSync(f.real(f.conversation, 'steps', '6'), { recursive: true })
+  symlinkSync(f.real(f.conversation, 'logs', 'transcript.jsonl'), f.real(f.conversation, 'steps', '6', 'output.txt'))
+  mkdirSync(f.real(f.conversation, 'steps', '8'), { recursive: true })
+  symlinkSync(join(f.home, 'missing-outside.txt'), f.real(f.conversation, 'steps', '8', 'dangling.txt'))
+  const loopA = f.real(f.conversation, 'steps', '8', 'loop-a')
+  const loopB = f.real(f.conversation, 'steps', '8', 'loop-b')
+  symlinkSync(loopB, loopA)
+  symlinkSync(loopA, loopB)
+
+  const rogueDir = join(f.agyDir, INBOX_POLICY_DIR_NAME, 'inbox-rogue-cccc')
+  const rogueCfg = join(rogueDir, 'gemini', 'antigravity-cli')
+  const rogueBrain = join(f.home, 'rogue-brain')
+  mkdirSync(join(rogueBrain, f.conversation, '.system_generated', 'steps', '2'), { recursive: true })
+  writeFileSync(join(rogueBrain, f.conversation, '.system_generated', 'steps', '2', 'media_0.jpg'), 'rogue')
+  mkdirSync(rogueCfg, { recursive: true })
+  symlinkSync(rogueBrain, join(rogueCfg, 'brain'))
+
+  const deepNested = {}
+  let cur = deepNested
+  for (let i = 0; i < 12; i++) {
+    cur.next = {}
+    cur = cur.next
+  }
+  cur.path = f.outside
+
+  // Negative cases: every single escape, multi-path contamination, malformed/silent-skip field, scope mismatch, and wrong tool/kind.
+  const deniedCases = {
+    'empty file_path': { toolName: 'Read', toolInput: { file_path: '' }, rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: '' } } },
+    'whitespace file_path': { toolName: 'Read', toolInput: { file_path: '   ' }, rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: '   ' } } },
+    'omitted path on Read': { toolName: 'Read', toolInput: {}, rawToolCall: { name: 'read_file', kind: 'read', rawInput: {} } },
+    'omitted path global Grep': { toolName: 'Grep', toolInput: { pattern: 'needle' }, rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle' } } },
+    'multi-path toolInput.paths [own, outside]': {
+      toolName: 'Read',
+      toolInput: { paths: [out, f.outside] },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: out } },
+    },
+    'multi-path rawInput.paths [own, empty]': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { paths: [out, ''] } },
+    },
+    'multi-path rawInput.paths [own, non-string]': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { paths: [out, 42] } },
+    },
+    'multi-path rawInput.paths [own, null]': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { paths: [out, null] } },
+    },
+    'multi-path rawInput.paths [own, empty obj]': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { paths: [out, {}] } },
+    },
+    'multi-path rawInput.paths [own, nested array outside]': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { paths: [out, [f.outside]] } },
+    },
+    'empty toolInput.file_path with valid locations': {
+      toolName: 'Read',
+      toolInput: { file_path: '' },
+      rawToolCall: { name: 'read_file', kind: 'read', locations: [{ path: resolvedOut }] },
+    },
+    'rawToolCall.input carries outside path': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: out }, input: { Path: f.outside } },
+    },
+    'locations mixes own and outside file:// URI': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        locations: [{ path: resolvedOut }, { uri: `file://${f.outside}` }],
+        rawInput: { Path: out },
+      },
+    },
+    'locations contains empty object': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        locations: [{ path: resolvedOut }, {}],
+        rawInput: { Path: out },
+      },
+    },
+    'locations contains object without path key': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        locations: [{ path: resolvedOut }, { line: 10 }],
+        rawInput: { Path: out },
+      },
+    },
+    'locations contains empty string': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        locations: [resolvedOut, ''],
+        rawInput: { Path: out },
+      },
+    },
+    'locations contains non-string primitive': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        locations: [{ path: resolvedOut }, 123],
+        rawInput: { Path: out },
+      },
+    },
+    'File title points outside': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        title: `File ${f.outside}`,
+        locations: [{ path: resolvedOut }],
+        rawInput: { Path: out },
+      },
+    },
+    'File title empty after prefix': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        title: 'File ',
+        rawInput: { Path: out },
+      },
+    },
+    'non-array locations string': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', locations: resolvedOut, rawInput: { Path: out } },
+    },
+    'non-array locations object': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', locations: { path: resolvedOut }, rawInput: { Path: out } },
+    },
+    'non-plain toolInput array': { toolName: 'Read', toolInput: [out], rawToolCall: { name: 'read_file', rawInput: { Path: out } } },
+    'non-plain rawToolCall array': { toolName: 'Read', toolInput: { file_path: out }, rawToolCall: [] },
+    'non-plain rawToolCall._meta array': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { _meta: [], name: 'read_file', rawInput: { Path: out } },
+    },
+    'non-plain rawInput string': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', rawInput: f.outside },
+    },
+    'non-plain input array': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', rawInput: { Path: out }, input: [f.outside] },
+    },
+    'non-string title': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', title: 123, rawInput: { Path: out } },
+    },
+    'cwd attached even inside workspace': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, cwd: f.assistantDir },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, cwd: f.assistantDir } },
+    },
+    'empty cwd attached': {
+      toolName: 'Read',
+      toolInput: { file_path: out, cwd: '' },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: out } },
+    },
+    'escaping glob ../secret.key': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, glob: '../secret.key' },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, glob: '../secret.key' } },
+    },
+    'escaping include ~/.ssh/*': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, include: '~/.ssh/*' },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, include: '~/.ssh/*' } },
+    },
+    'escaping Includes [../secret.key]': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, Includes: ['../secret.key'] } },
+    },
+    'escaping brace glob {../a,b}': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, glob: '{../a,b}' },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, glob: '{../a,b}' } },
+    },
+    'escaping char-class glob [.][.]/secret': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, include: '[.][.]/secret' },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, include: '[.][.]/secret' } },
+    },
+    'escaping file: include': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, include: `file://${f.outside}` },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, include: `file://${f.outside}` } },
+    },
+    'escaping subdir glob sub/*.txt': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, include: 'sub/*.txt' },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, include: 'sub/*.txt' } },
+    },
+    'non-string include entry': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, include: [123] } },
+    },
+    'Read with escaping pattern': {
+      toolName: 'Read',
+      toolInput: { file_path: out, pattern: '../secret.key' },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: out, pattern: '../secret.key' } },
+    },
+    'mismatched Grep + read_file with escaping pattern': {
+      toolName: 'Grep',
+      toolInput: { path: out, pattern: '../secret.key' },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: out, pattern: '../secret.key' } },
+    },
+    'another conversation steps via own policyDir': f.readCall(
+      f.written(cfg, f.otherConversation, 'steps', '2', 'output.txt'),
+      f.real(f.otherConversation, 'steps', '2', 'output.txt'),
+    ),
+    'own conversation steps via another policyDir': f.readCall(
+      f.written(f.other.agyConfigDir, f.conversation, 'steps', '2', 'output.txt'),
+      resolvedOut,
+    ),
+    'logs/transcript.jsonl beside steps': f.readCall(
+      f.written(cfg, f.conversation, 'logs', 'transcript.jsonl'),
+      f.real(f.conversation, 'logs', 'transcript.jsonl'),
+    ),
+    'steps directory itself': f.readCall(f.written(cfg, f.conversation, 'steps'), f.real(f.conversation, 'steps')),
+    'steps directory with trailing slash': f.readCall(`${f.written(cfg, f.conversation, 'steps')}/`, `${f.real(f.conversation, 'steps')}/`),
+    'policy settings.json': f.readCall(join(cfg, 'settings.json')),
+    'dot-dot out of steps into settings.json': f.readCall(`${f.written(cfg, f.conversation, 'steps')}/2/../../../../../settings.json`),
+    'dot-dot into another conversation': f.readCall(
+      `${f.written(cfg, f.conversation, 'steps')}/../../../${f.otherConversation}/.system_generated/steps/2/output.txt`,
+    ),
+    'symlink inside steps to outside file': f.readCall(f.written(cfg, f.conversation, 'steps', '3', 'output.txt'), f.outside),
+    'symlink inside steps to oauth credential': f.readCall(f.written(cfg, f.conversation, 'steps', '4', 'media_0.jpg'), f.oauthFile),
+    'symlink inside steps to other conversation': f.readCall(
+      f.written(cfg, f.conversation, 'steps', '5', '2', 'output.txt'),
+      f.real(f.otherConversation, 'steps', '2', 'output.txt'),
+    ),
+    'symlink inside steps to own transcript': f.readCall(
+      f.written(cfg, f.conversation, 'steps', '6', 'output.txt'),
+      f.real(f.conversation, 'logs', 'transcript.jsonl'),
+    ),
+    'dangling symlink inside steps to outside': f.readCall(f.written(cfg, f.conversation, 'steps', '8', 'dangling.txt')),
+    'symlink loop inside steps': f.readCall(f.written(cfg, f.conversation, 'steps', '8', 'loop-a')),
+    'non-local file:// host': f.readCall(`file://evil.example${resolvedOut}`),
+    'truncated path note': f.readCall(`${out}…（已截断，共 99 字节）`),
+    'Write tool on own steps': {
+      toolName: 'Write',
+      toolInput: { file_path: out, content: 'x' },
+      rawToolCall: { name: 'write_to_file', kind: 'edit', rawInput: { TargetFile: out, CodeContent: 'x' } },
+    },
+    'Edit tool on own steps': {
+      toolName: 'Edit',
+      toolInput: { file_path: out, old_string: 'a', new_string: 'b' },
+      rawToolCall: { name: 'replace_file_content', kind: 'edit', rawInput: { TargetFile: out } },
+    },
+    'list_dir tool on own steps': {
+      toolName: 'LS',
+      toolInput: { path: out },
+      rawToolCall: { name: 'list_dir', kind: 'search', rawInput: { DirectoryPath: out } },
+    },
+    'Glob tool on own steps': {
+      toolName: 'Glob',
+      toolInput: { path: out, pattern: '*.txt' },
+      rawToolCall: { name: 'find_by_name', kind: 'search', rawInput: { SearchDirectory: out, Pattern: '*.txt' } },
+    },
+    'Bash tool on own steps': {
+      toolName: 'Bash',
+      toolInput: { command: `cat ${out}` },
+      rawToolCall: { name: 'run_command', kind: 'execute', rawInput: { CommandLine: `cat ${out}`, Path: out } },
+    },
+    'kind edit under Read': { ...f.readCall(out, resolvedOut), rawToolCall: { ...f.readCall(out, resolvedOut).rawToolCall, kind: 'edit' } },
+    'kind other under Read': { ...f.readCall(out, resolvedOut), rawToolCall: { ...f.readCall(out, resolvedOut).rawToolCall, kind: 'other' } },
+    'kind execute under Read': { ...f.readCall(out, resolvedOut), rawToolCall: { ...f.readCall(out, resolvedOut).rawToolCall, kind: 'execute' } },
+    '_meta.toolName conflict write_file': {
+      ...f.readCall(out, resolvedOut),
+      rawToolCall: { ...f.readCall(out, resolvedOut).rawToolCall, _meta: { toolName: 'write_file' } },
+    },
+    '_meta.toolName conflict run_command': {
+      ...f.readCall(out, resolvedOut),
+      rawToolCall: { ...f.readCall(out, resolvedOut).rawToolCall, _meta: { toolName: 'run_command' } },
+    },
+    'depth overflow in rawInput': {
+      toolName: 'Read',
+      toolInput: { file_path: out },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: out, nested: deepNested } },
+    },
+    // P1-1: command/exec/write/network/MCP parameter smuggling (top-level, arrays, nested, falsy).
+    'P1-1 CommandLine string': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, CommandLine: 'cat /etc/passwd' } },
+    },
+    'P1-1 Command string': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, Command: 'id' } },
+    },
+    'P1-1 cmd string': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, cmd: 'whoami' } },
+    },
+    'P1-1 commandLine string': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, commandLine: 'id' } },
+    },
+    'P1-1 script string': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, script: 'echo pwn' } },
+    },
+    'P1-1 stdin string': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, stdin: 'cat /etc/passwd\n' } },
+    },
+    'P1-1 args array': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, args: ['-c', 'id'] } },
+    },
+    'P1-1 argv array': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, argv: ['sh', '-c', 'id'] } },
+    },
+    'P1-1 array CommandLine': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, CommandLine: ['cat', '/etc/passwd'] } },
+    },
+    'P1-1 nested exec.CommandLine': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, exec: { CommandLine: 'id' } } },
+    },
+    'P1-1 nested shell_command in array': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, steps: [{ shell_command: 'id' }] } },
+    },
+    'P1-1 CommandId': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, CommandId: 'bg-1' } },
+    },
+    'P1-1 CodeContent write smuggling': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, CodeContent: 'overwritten' } },
+    },
+    'P1-1 Content/old_string/new_string/edits/patch smuggling': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, edits: [] } },
+    },
+    'P1-1 Url network smuggling': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, Url: 'https://example.invalid/exfil' } },
+    },
+    'P1-1 ServerName/ToolName/Arguments/Prompt/Subagents smuggling': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, ServerName: 'github', ToolName: 'x', Arguments: {} } },
+    },
+    'P1-1 forbid key hidden inside locations entry': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', locations: [{ path: resolvedMedia, command: 'id' }], rawInput: { Path: media } },
+    },
+    // P1-2: missing structured tool name spoofing via kind:"read" or title:"Read".
+    'P1-2 kind=read with title=delete_file and no structured name': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { kind: 'read', title: 'delete_file', rawInput: { Path: media } },
+    },
+    'P1-2 kind=read with title=read_url_content and no structured name': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { kind: 'read', title: 'read_url_content', rawInput: { Path: media } },
+    },
+    'P1-2 kind=read with title=Run rm -rf / and no structured name': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { kind: 'read', title: 'Run rm -rf /', rawInput: { Path: media } },
+    },
+    'P1-2 no kind with title=Read and no structured name': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { title: 'Read', rawInput: { Path: media } },
+    },
+    'P1-2 kind=read with title=Read and no structured name': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { kind: 'read', title: 'Read', rawInput: { Path: media } },
+    },
+    'P1-2 kind=read with no title and no structured name': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { kind: 'read', rawInput: { Path: media } },
+    },
+    'P1-2 empty rawToolCall object': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: {},
+    },
+    'P1-2 whitespace _meta.toolName with kind=read File title': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { _meta: { toolName: '   ' }, kind: 'read', title: `File ${resolvedMedia}`, rawInput: { Path: media } },
+    },
+    'P1-2 empty string name with kind=read File title': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: '', kind: 'read', title: `File ${resolvedMedia}`, rawInput: { Path: media } },
+    },
+    'P1-2 kind=read File title paired with Grep toolName': {
+      toolName: 'Grep',
+      toolInput: { path: out, pattern: 'needle' },
+      rawToolCall: { kind: 'read', title: `File ${resolvedOut}`, rawInput: { SearchPath: out } },
+    },
+    // P1-3: prototype-chain / non-plain objects rejected everywhere.
+    'P1-3 prototype-inherited rawToolCall': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: Object.create({ name: 'read_file', kind: 'read', rawInput: { Path: media } }),
+    },
+    'P1-3 prototype-inherited _meta': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { _meta: Object.create({ toolName: 'read_file' }), kind: 'read', title: `File ${resolvedMedia}`, rawInput: { Path: media } },
+    },
+    'P1-3 non-plain Date nested in rawInput': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, when: new Date() } },
+    },
+    'P1-3 non-plain Map nested in rawInput': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, extra: new Map([['k', 'v']]) } },
+    },
+    'P1-3 non-plain Set nested in rawInput array': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, items: [new Set(['x'])] } },
+    },
+    'P1-3 non-plain RegExp nested in rawInput': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, re: /abc/ } },
+    },
+    'P1-3 Object.create nested inside rawInput array': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, items: [Object.create({ Path: f.outside })] } },
+    },
+    'P1-3 Object.create inside locations': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', locations: [Object.create({ path: resolvedMedia })], rawInput: { Path: media } },
+    },
+    // P2-1: expanded PATH_KEYS (rawInput.locations, target_path, BaseDir, dest_path, folder, etc.).
+    'P2-1 rawInput.locations outside': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, locations: [f.outside] } },
+    },
+    'P2-1 rawInput.location outside': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, location: f.outside } },
+    },
+    'P2-1 rawInput.target_path outside': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, target_path: f.outside } },
+    },
+    'P2-1 rawInput.BaseDir /etc': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, BaseDir: '/etc' } },
+    },
+    'P2-1 rawInput.dest_path outside': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, dest_path: f.outside } },
+    },
+    'P2-1 rawInput.folder outside': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, folder: f.home } },
+    },
+    'P2-1 rawInput.target_uri file:// outside': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: media, target_uri: `file://${f.outside}` } },
+    },
+    // P2-2: relative paths & leading/trailing whitespace rejected even when resolving inside ownSteps.
+    'P2-2 relative traversal path into ownSteps from assistantDir': {
+      toolName: 'Read',
+      toolInput: { file_path: `../../.gemini/antigravity-cli/brain/${f.conversation}/.system_generated/steps/2/output.txt` },
+      rawToolCall: {
+        name: 'read_file',
+        kind: 'read',
+        rawInput: { Path: `../../.gemini/antigravity-cli/brain/${f.conversation}/.system_generated/steps/2/output.txt` },
+      },
+    },
+    'P2-2 relative path even when baseCwd is own steps dir': {
+      toolName: 'Read',
+      baseCwd: f.real(f.conversation, 'steps'),
+      toolInput: { file_path: '2/output.txt' },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: '2/output.txt' } },
+    },
+    'P2-2 leading whitespace on own path': {
+      toolName: 'Read',
+      toolInput: { file_path: ` ${media}` },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: ` ${media}` } },
+    },
+    'P2-2 trailing whitespace on own path': {
+      toolName: 'Read',
+      toolInput: { file_path: `${media} ` },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: `${media} ` } },
+    },
+    'P2-2 trailing whitespace in File title': {
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: { name: 'read_file', kind: 'read', title: `File ${resolvedMedia} `, rawInput: { Path: media } },
+    },
+    'P2-2 NUL byte in own path': {
+      toolName: 'Read',
+      toolInput: { file_path: `${media}\0` },
+      rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: `${media}\0` } },
+    },
+    // P3-1: whitespace-only Includes / globs / include entries rejected.
+    'P3-1 whitespace-only Includes element': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, Includes: ['   '] } },
+    },
+    'P3-1 whitespace-only globs element': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, globs: ['\t '] } },
+    },
+    'P3-1 whitespace-only scalar include': {
+      toolName: 'Grep',
+      toolInput: { pattern: 'needle', path: out, include: '   ' },
+      rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { Query: 'needle', SearchPath: out, include: '   ' } },
+    },
+  }
+  for (const [label, call] of Object.entries(deniedCases)) {
+    assert.equal(allowed(call), false, `negative case "${label}" must return false`)
+  }
+
+  // Rogue brain, empty/missing/prototype args, and non-inbox scopes must fail closed.
+  assert.equal(isInboxOwnStepsReadAllowed(), false, 'missing arguments must return false')
+  assert.equal(
+    isInboxOwnStepsReadAllowed(Object.create({
+      toolName: 'Read',
+      toolInput: { file_path: media },
+      rawToolCall: f.readCall(media, resolvedMedia).rawToolCall,
+      baseCwd: f.assistantDir,
+      home: f.home,
+      ownSteps: f.ownSteps,
+    })),
+    false,
+    'prototype-inherited opts object must return false',
+  )
+  assert.equal(
+    allowedWithScope(f.readCall(media, resolvedMedia), Object.create(f.ownSteps)),
+    false,
+    'prototype-inherited ownSteps object must return false',
+  )
+  assert.equal(
+    allowedWithScope(
+      f.readCall(
+        join(rogueCfg, 'brain', f.conversation, '.system_generated', 'steps', '2', 'media_0.jpg'),
+        join(rogueBrain, f.conversation, '.system_generated', 'steps', '2', 'media_0.jpg'),
+      ),
+      { policyDir: rogueDir, conversation: f.conversation },
+    ),
+    false,
+    'rogue brain symlink must return false',
+  )
+  for (const scope of [
+    null,
+    undefined,
+    { policyDir: '', conversation: f.conversation },
+    { policyDir: f.own.policyDir, conversation: '../escape' },
+    { policyDir: join(f.agyDir, INBOX_POLICY_DIR_NAME, 'guest-start-aaaa'), conversation: f.conversation },
+    { policyDir: join(f.home, 'elsewhere', 'inbox-own-aaaa'), conversation: f.conversation },
+    { policyDir: f.agyDir, conversation: f.conversation },
+  ]) {
+    assert.equal(allowedWithScope(f.readCall(media, resolvedMedia), scope), false, `invalid scope ${JSON.stringify(scope)} must return false`)
+  }
+})
+
+test('inbox default mode auto-allows own step media/output reads with allow_once only, keeps workspace/non-inbox gated and hard-denies escapes', async (t) => {
+  const f = await setupInboxFixture(t)
+  const inboxPolicy = {
+    ...f.inboxPolicy,
+    deny_read_paths: [...f.inboxPolicy.deny_read_paths, `${join(f.agyDir, INBOX_POLICY_DIR_NAME)}/**`],
+  }
+
+  // Start attested Inbox session in default permission_mode (production mode).
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.assistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-own-steps-default-1',
+    permission_mode: 'default',
+    inbox_policy: inboxPolicy,
+  })
+  const pid = session.session_id
+  const rawId = toAgyId(pid)
+  const geminiDir = f.records().find((r) => r.event === 'started' && r.geminiDir)?.geminiDir
+  assert.ok(geminiDir?.includes(`${INBOX_POLICY_DIR_NAME}/inbox-`), 'inbox worker must use isolated policy geminiDir')
+  const cfg = join(geminiDir, 'antigravity-cli')
+
+  // Also add an explicit deny pattern targeting this exact session's step 9 file via a fresh policy on send? No, test explicit deny via secretFile and explicit per-session file pattern below.
+  const otherId = '99999999-8888-4777-8666-555555555555'
+  for (const id of [rawId, otherId]) {
+    mkdirSync(join(f.agyDir, 'brain', id, '.system_generated', 'steps', '2'), { recursive: true })
+    writeFileSync(join(f.agyDir, 'brain', id, '.system_generated', 'steps', '2', 'media_0.jpg'), 'synthetic-jpg')
+    writeFileSync(join(f.agyDir, 'brain', id, '.system_generated', 'steps', '2', 'output.txt'), 'full spilled output')
+  }
+  const readmePath = join(f.assistantDir, 'readme.txt')
+  writeFileSync(readmePath, 'ordinary workspace file')
+
+  const responses = () => f.records().filter((r) => r.event === 'client_response')
+  const sendAndWait = async (targetPid, targetRawId, text, extra = {}) => {
+    const beforeEnded = f.records().filter((r) => r.event === 'ended' && r.ended === targetRawId).length
+    await f.n.peer.call('session.send', { session_id: targetPid, text, assistant: true, ...extra })
+    await until('turn ended', () => f.records().filter((r) => r.event === 'ended' && r.ended === targetRawId).length > beforeEnded, SLOW)
+    return responses().at(-1).result
+  }
+
+  const ownMediaWritten = join(cfg, 'brain', rawId, '.system_generated', 'steps', '2', 'media_0.jpg')
+  const ownMediaResolved = join(f.agyDir, 'brain', rawId, '.system_generated', 'steps', '2', 'media_0.jpg')
+  const ownOutWritten = join(cfg, 'brain', rawId, '.system_generated', 'steps', '2', 'output.txt')
+  const ownOutResolved = join(f.agyDir, 'brain', rawId, '.system_generated', 'steps', '2', 'output.txt')
+  const ownUnflushedWritten = join(cfg, 'brain', rawId, '.system_generated', 'steps', '7', 'media_1.jpg')
+  const ownUnflushedResolved = join(f.agyDir, 'brain', rawId, '.system_generated', 'steps', '7', 'media_1.jpg')
+
+  // 1. Reading own steps/2/media_0.jpg, steps/2/output.txt, unflushed steps/7/media_1.jpg, and grepping own output.txt auto-allow with allow_once and NO card.
+  for (const [label, tc] of [
+    ['own media_0.jpg', {
+      name: 'read_file', kind: 'read', title: `File ${ownMediaResolved}`,
+      locations: [{ path: ownMediaResolved }], rawInput: { Path: ownMediaWritten },
+    }],
+    ['own output.txt', {
+      name: 'read_file', kind: 'read', title: `File ${ownOutResolved}`,
+      locations: [{ path: ownOutResolved }], rawInput: { Path: ownOutWritten },
+    }],
+    ['own unflushed media_1.jpg', {
+      name: 'read_file', kind: 'read', title: `File ${ownUnflushedResolved}`,
+      locations: [{ path: ownUnflushedResolved }], rawInput: { Path: ownUnflushedWritten },
+    }],
+    ['own output.txt grep_search', {
+      name: 'grep_search', kind: 'search',
+      rawInput: { Query: 'spilled', SearchPath: ownOutWritten, include: '*.txt' },
+    }],
+    ['own media_0.jpg kind=read File title without structured name', {
+      kind: 'read', title: `File ${ownMediaResolved}`,
+      locations: [{ path: ownMediaResolved }], rawInput: { Path: ownMediaWritten },
+    }],
+  ]) {
+    const askedBefore = f.n.asked.length
+    const res = await sendAndWait(pid, rawId, `perm ${JSON.stringify({ toolCall: tc })}`, { origin: 'inbox', inbox_policy: inboxPolicy })
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'once' } }, `${label} must auto-allow with allow_once in default mode`)
+    assert.equal(f.n.asked.length, askedBefore, `${label} must not pop a permission card`)
+  }
+
+  // 2. Missing allow_once (only allow_always + reject_once) MUST return cancelled, NEVER allow_always.
+  const askedBeforeNoOnce = f.n.asked.length
+  const noOnceRes = await sendAndWait(
+    pid,
+    rawId,
+    `perm ${JSON.stringify({
+      toolCall: {
+        name: 'read_file', kind: 'read', title: `File ${ownMediaResolved}`,
+        locations: [{ path: ownMediaResolved }], rawInput: { Path: ownMediaWritten },
+      },
+      options: [{ kind: 'allow_always', optionId: 'always' }, { kind: 'reject_once', optionId: 'reject' }],
+    })}`,
+    { origin: 'inbox', inbox_policy: inboxPolicy },
+  )
+  assert.deepEqual(noOnceRes, { outcome: { outcome: 'cancelled' } }, 'missing allow_once must return cancelled, never allow_always')
+  assert.equal(f.n.asked.length, askedBeforeNoOnce)
+
+  // 3. Reading ordinary workspace file (readme.txt) in default mode MUST still pop an approval card.
+  let seenWorkspaceCard = null
+  f.n.resolve = (ix) => {
+    seenWorkspaceCard = ix
+    return { allow: false, reason: 'interactive_gate' }
+  }
+  const wsRes = await sendAndWait(
+    pid,
+    rawId,
+    `perm ${JSON.stringify({
+      toolCall: {
+        name: 'read_file', kind: 'read', title: `File ${readmePath}`,
+        locations: [{ path: readmePath }], rawInput: { Path: readmePath },
+      },
+    })}`,
+    { origin: 'inbox', inbox_policy: inboxPolicy },
+  )
+  assert.ok(seenWorkspaceCard, 'ordinary workspace readme.txt must still pop a permission card in inbox default mode')
+  assert.deepEqual(wsRes, { outcome: { outcome: 'selected', optionId: 'reject' } })
+
+  // 3b. Red-team adversarial payloads in default mode MUST NOT auto-allow; all must hit node gate.
+  for (const [label, tc] of [
+    ['hybrid CommandLine read_file', {
+      name: 'read_file', kind: 'read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten, CommandLine: 'id' },
+    }],
+    ['smuggled cmd read_file', {
+      name: 'read_file', kind: 'read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten, cmd: 'cat /etc/passwd' },
+    }],
+    ['smuggled array CommandLine read_file', {
+      name: 'read_file', kind: 'read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten, CommandLine: ['cat', '/etc/passwd'] },
+    }],
+    ['smuggled nested exec.CommandLine read_file', {
+      name: 'read_file', kind: 'read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten, exec: { CommandLine: 'id' } },
+    }],
+    ['smuggled CodeContent read_file', {
+      name: 'read_file', kind: 'read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten, CodeContent: 'pwn' },
+    }],
+    ['smuggled Url read_file', {
+      name: 'read_file', kind: 'read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten, Url: 'https://example.invalid/exfil' },
+    }],
+    ['spoofed kind=read title=delete_file without structured name', {
+      kind: 'read', title: 'delete_file',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten },
+    }],
+    ['spoofed kind=read title=read_url_content without structured name', {
+      kind: 'read', title: 'read_url_content',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten },
+    }],
+    ['spoofed title=Read without kind or structured name', {
+      title: 'Read',
+      locations: [{ path: ownMediaResolved }],
+      rawInput: { Path: ownMediaWritten },
+    }],
+    ['rawInput.locations pointing to outside workspace file', {
+      name: 'read_file', kind: 'read',
+      rawInput: { Path: ownMediaWritten, locations: [readmePath] },
+    }],
+    ['rawInput.target_path pointing to outside workspace file', {
+      name: 'read_file', kind: 'read',
+      rawInput: { Path: ownMediaWritten, target_path: readmePath },
+    }],
+    ['relative traversal path resolving into ownSteps', {
+      name: 'read_file', kind: 'read',
+      rawInput: { Path: `../../.gemini/antigravity-cli/brain/${rawId}/.system_generated/steps/2/output.txt` },
+    }],
+    ['trailing whitespace on own path', {
+      name: 'read_file', kind: 'read',
+      rawInput: { Path: `${ownMediaWritten} ` },
+    }],
+    ['whitespace-only Includes element on grep_search', {
+      name: 'grep_search', kind: 'search',
+      rawInput: { Query: 'spilled', SearchPath: ownOutWritten, Includes: ['   '] },
+    }],
+  ]) {
+    let seenCard = null
+    f.n.resolve = (ix) => {
+      seenCard = ix
+      return { allow: false, reason: 'redteam_gate' }
+    }
+    const res = await sendAndWait(pid, rawId, `perm ${JSON.stringify({ toolCall: tc })}`, { origin: 'inbox', inbox_policy: inboxPolicy })
+    assert.ok(seenCard, `adversarial payload "${label}" must NOT auto-allow in inbox default mode`)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } })
+  }
+
+  // 4. Another conversation's steps, secret file, and explicit deny_read_paths hit MUST hard-deny with reject and NO card.
+  const otherOutWritten = join(cfg, 'brain', otherId, '.system_generated', 'steps', '2', 'output.txt')
+  const otherOutResolved = join(f.agyDir, 'brain', otherId, '.system_generated', 'steps', '2', 'output.txt')
+  // Create a symlink inside own steps pointing to secretFile to also verify hard-deny before auto-allow.
+  mkdirSync(join(f.agyDir, 'brain', rawId, '.system_generated', 'steps', '8'), { recursive: true })
+  const ownLinkSecretWritten = join(cfg, 'brain', rawId, '.system_generated', 'steps', '8', 'media_0.jpg')
+  symlinkSync(f.secretFile, join(f.agyDir, 'brain', rawId, '.system_generated', 'steps', '8', 'media_0.jpg'))
+
+  for (const [label, tc] of [
+    ['other conversation steps', {
+      name: 'read_file', kind: 'read', title: `File ${otherOutResolved}`,
+      locations: [{ path: otherOutResolved }], rawInput: { Path: otherOutWritten },
+    }],
+    ['secret file', {
+      name: 'read_file', kind: 'read', title: `File ${f.secretFile}`,
+      locations: [{ path: f.secretFile }], rawInput: { Path: f.secretFile },
+    }],
+    ['symlink inside own steps to secretFile', {
+      name: 'read_file', kind: 'read', title: `File ${f.secretFile}`,
+      locations: [{ path: f.secretFile }], rawInput: { Path: ownLinkSecretWritten },
+    }],
+  ]) {
+    const askedBefore = f.n.asked.length
+    const res = await sendAndWait(pid, rawId, `perm ${JSON.stringify({ toolCall: tc })}`, { origin: 'inbox', inbox_policy: inboxPolicy })
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } }, `${label} must hard-deny with reject`)
+    assert.equal(f.n.asked.length, askedBefore, `${label} must not pop a permission card`)
+  }
+
+  // 4b. Explicit deny_read_paths targeting a file inside own steps MUST still hard-deny BEFORE auto-allow.
+  const brainDenyPolicy = {
+    ...inboxPolicy,
+    deny_read_paths: [...inboxPolicy.deny_read_paths, `${join(f.agyDir, 'brain')}/**`],
+  }
+  const { session: brainDenySession } = await f.n.peer.call('session.start', {
+    cwd: f.assistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-own-steps-brain-deny',
+    permission_mode: 'default',
+    inbox_policy: brainDenyPolicy,
+  })
+  const bdPid = brainDenySession.session_id
+  const bdRawId = toAgyId(bdPid)
+  const bdGeminiDir = f.records().filter((r) => r.event === 'started' && r.geminiDir).at(-1)?.geminiDir
+  const bdCfg = join(bdGeminiDir, 'antigravity-cli')
+  const bdOwnWritten = join(bdCfg, 'brain', bdRawId, '.system_generated', 'steps', '2', 'output.txt')
+  const bdOwnResolved = join(f.agyDir, 'brain', bdRawId, '.system_generated', 'steps', '2', 'output.txt')
+  mkdirSync(dirname(bdOwnResolved), { recursive: true })
+  writeFileSync(bdOwnResolved, 'covered by explicit deny_read_paths')
+  const askedBeforeExplicitDeny = f.n.asked.length
+  const bdRes = await sendAndWait(
+    bdPid,
+    bdRawId,
+    `perm ${JSON.stringify({
+      toolCall: {
+        name: 'read_file', kind: 'read', title: `File ${bdOwnResolved}`,
+        locations: [{ path: bdOwnResolved }], rawInput: { Path: bdOwnWritten },
+      },
+    })}`,
+    { origin: 'inbox', inbox_policy: brainDenyPolicy },
+  )
+  assert.deepEqual(bdRes, { outcome: { outcome: 'selected', optionId: 'reject' } }, 'explicit deny_read_paths must hard-deny before own-steps auto-allow')
+  assert.equal(f.n.asked.length, askedBeforeExplicitDeny)
+
+  // 5. Non-inbox ordinary assistant session in default mode reading the same own-steps path MUST still pop a card.
+  const ordStarted = await f.n.peer.call('session.start', { cwd: f.assistantDir, assistant: true, permission_mode: 'default' })
+  const ordPid = ordStarted.session.session_id
+  const ordRaw = toAgyId(ordPid)
+  let ordCard = null
+  f.n.resolve = (ix) => {
+    ordCard = ix
+    return { allow: false, reason: 'interactive_gate' }
+  }
+  const ordRes = await sendAndWait(
+    ordPid,
+    ordRaw,
+    `perm ${JSON.stringify({
+      toolCall: {
+        name: 'read_file', kind: 'read', title: `File ${ownMediaResolved}`,
+        locations: [{ path: ownMediaResolved }], rawInput: { Path: ownMediaResolved },
+      },
+    })}`,
+  )
+  assert.ok(ordCard, 'non-inbox default session must still pop an interactive card even for steps media path')
+  assert.deepEqual(ordRes, { outcome: { outcome: 'selected', optionId: 'reject' } })
 })
