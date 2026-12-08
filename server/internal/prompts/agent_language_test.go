@@ -120,3 +120,42 @@ func TestAgentLanguageTaskFileInstructions(t *testing.T) {
 		}
 	}
 }
+
+// A message as a terminal's held-message dialog shows it (#25941): Persona's head, owner's or relay, in each language,
+// older ones too, wrapped onto rows, is left out; a screen that ends inside the head shows nothing; a message with no
+// head is as it was. The sender a relay head names is never returned.
+func TestPeerShownBody(t *testing.T) {
+	const words = "Pause the migration 暂停迁移 now."
+	wrap := func(s string, width int) string { // a terminal's rows: cut every width runes, each row indented
+		r := []rune(s)
+		var rows []string
+		for len(r) > width {
+			rows, r = append(rows, " "+string(r[:width])), r[width:]
+		}
+		return strings.Join(append(rows, " "+string(r)), "\n")
+	}
+	var texts []string
+	for _, language := range []string{"", "English", "日本語"} {
+		texts = append(texts, RenderPeerMessage(PeerMessage{Language: language, Text: words}),
+			RenderPeerRelay(PeerRelay{Language: language, Text: words}),
+			RenderPeerRelay(PeerRelay{Language: language, Sender: "Ops lead", Text: words}))
+	}
+	for _, head := range olderPeerMessageHeads {
+		texts = append(texts, head+words)
+	}
+	for _, text := range texts {
+		for _, width := range []int{37, 118} {
+			got, ok := PeerShownBody(wrap(strings.TrimSpace(text), width))
+			if !ok || strings.Join(strings.Fields(got), "") != strings.Join(strings.Fields(words), "") || strings.Contains(got, "Ops lead") {
+				t.Errorf("width %d: %q %v from %q", width, got, ok, text[:40])
+			}
+		}
+		head := []rune(strings.TrimSpace(text))[:30]
+		if got, ok := PeerShownBody(string(head)); !ok || got != "" {
+			t.Errorf("a screen ending inside the head: %q %v", got, ok)
+		}
+	}
+	if got, ok := PeerShownBody("Deploy the fix (it is small)."); ok || got != "Deploy the fix (it is small)." {
+		t.Errorf("a message without a head: %q %v", got, ok)
+	}
+}

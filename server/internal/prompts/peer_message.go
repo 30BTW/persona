@@ -141,3 +141,55 @@ func PeerRelayBody(s string) (sender, body string, ok bool) {
 	}
 	return "", s, false
 }
+
+// PeerShownBody is the words of a message the node sent through a peer inbox as a terminal shows them, without
+// Persona's head (#25941): the owner's head of PeerMessage, a current or an older one, or the relay head of PeerRelay,
+// in any language, with or without a sender. A terminal wraps the head onto rows of its own width, so heads are matched
+// with white space left out. ok false when s starts with no head; a head whose end is not on the screen (the dialog
+// shows only its first rows) gives "" with ok true, so a head is never shown for the message. The sender a relay head
+// names is the message's own text and is not returned: a card names a sender only from what the node kept.
+func PeerShownBody(s string) (string, bool) {
+	runes := []rune(s)
+	var squashed []rune
+	var at []int // at[i] is where squashed[i] is in runes
+	for i, r := range runes {
+		if !unicode.IsSpace(r) {
+			squashed, at = append(squashed, r), append(at, i)
+		}
+	}
+	text := string(squashed)
+	rest := func(n int) string { // what follows the first n squashed runes, as the screen has it
+		if n >= len(at) {
+			return ""
+		}
+		return strings.TrimSpace(string(runes[at[n]:]))
+	}
+	squash := func(h string) string { return strings.Join(strings.Fields(h), "") }
+	var heads []peerRelayHead
+	for _, h := range peerMessageHeads() {
+		heads = append(heads, peerRelayHead{before: h})
+	}
+	heads = append(heads, peerRelayHeads()...)
+	for _, h := range heads {
+		before, after := squash(h.before), squash(h.after)
+		if before == "" {
+			continue
+		}
+		if strings.HasPrefix(before, text) {
+			return "", true // the screen ends inside the head
+		}
+		if !strings.HasPrefix(text, before) {
+			continue
+		}
+		n := len([]rune(before))
+		if h.after == "" {
+			return rest(n), true
+		}
+		name, _, found := strings.Cut(string(squashed[n:]), after)
+		if !found {
+			return "", true // the head's end is not on the screen: what shows is all head
+		}
+		return rest(n + len([]rune(name)) + len([]rune(after))), true
+	}
+	return s, false
+}

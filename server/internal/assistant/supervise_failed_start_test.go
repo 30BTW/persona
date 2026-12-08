@@ -294,9 +294,7 @@ func TestPendingReviewAndNeedsUserRemainActionable(t *testing.T) {
 func TestLeaderCancelsAFailedWorkerStart(t *testing.T) {
 	s, f := newQuietService(t)
 	startTaskLeader(t, s, f)
-	f.mu.Lock()
-	f.failStart = errors.New("synthetic worker start failure")
-	f.mu.Unlock()
+	f.setFailStart(errors.New("synthetic worker start failure"))
 	res := s.mcpCall(context.Background(), "box", "s1", "task_plan", workerArgs(nil), false)
 	if res.IsError {
 		t.Fatalf("plan the failed worker: %+v", res)

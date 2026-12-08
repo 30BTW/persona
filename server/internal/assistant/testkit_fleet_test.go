@@ -2769,7 +2769,8 @@ type cardNode struct {
 	err       error
 	screen    string
 	dialogRev *string
-	keysErr   error // what session.keys answers
+	keysErr   error          // what session.keys answers
+	held      map[string]any // what session.screen says of a message the session holds (#25941)
 }
 
 func (c *cardNode) setScreen(s string) {
@@ -2798,7 +2799,7 @@ func newCardFleet(t *testing.T, store bool) (*fleetTest, *cardNode) {
 			if c.screen == "node-error" {
 				return nil, errNode
 			}
-			res := map[string]any{"text": c.screen}
+			res := map[string]any{"text": c.screen, "held": c.held}
 			if c.dialogRev != nil {
 				if *c.dialogRev != "" {
 					res["dialog_rev"] = *c.dialogRev

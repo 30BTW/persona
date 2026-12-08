@@ -28,5 +28,7 @@
   "elicitation_cancelled": "已取消",
   "elicitation_yes": "是",
   "elicitation_no": "否",
-  "elicitation_hidden": "（已填写）"
+  "elicitation_hidden": "（已填写）",
+  "held_delivered": "已送达",
+  "held_declined": "没有送达"
 }

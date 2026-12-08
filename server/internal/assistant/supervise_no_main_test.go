@@ -46,9 +46,7 @@ func TestFailedStartWithoutAMainConversationGoesToTheDispatchingConversation(t *
 	setSettings(t, s, func(v *Settings) { v.Main = "" })
 	f.known["side1"] = true
 	f.setSessions("server", proto.Session{SessionID: "side1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	f.mu.Lock()
-	f.failStart = errors.New("the new task's workspace was not created; no Agent was started")
-	f.mu.Unlock()
+	f.setFailStart(errors.New("the new task's workspace was not created; no Agent was started"))
 	raw, err := json.Marshal(briefTask(nil))
 	if err != nil {
 		t.Fatal(err)

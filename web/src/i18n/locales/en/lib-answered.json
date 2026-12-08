@@ -28,5 +28,7 @@
   "elicitation_cancelled": "Cancelled",
   "elicitation_yes": "Yes",
   "elicitation_no": "No",
-  "elicitation_hidden": "(Entered)"
+  "elicitation_hidden": "(Entered)",
+  "held_delivered": "Delivered",
+  "held_declined": "Not delivered"
 }

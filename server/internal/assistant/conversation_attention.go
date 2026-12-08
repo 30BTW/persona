@@ -320,15 +320,12 @@ func (s *Service) mainConversationAttention(ctx context.Context, machine, sessio
 	return s.failConversationAttention(machine, session, rev)
 }
 
-// refreshMainConversationAttention computes one newly seen revision once, not
-// once per inventory decoration, so the inventory only reads the resulting
-// classification. setSessions calls it after a list arrives, on the read loop
-// of the node connection the list came in on, and the scan reads the
-// conversation from that same node: only that loop reads the answer. Waited for
-// there, the read ran into its 15 s deadline after every finished main-chat
-// turn and held every reply and event of the node meanwhile (#16214). So the
-// scan runs on a goroutine of its own, and the machine's list is published
-// again once its verdict is in.
+// refreshMainConversationAttention computes one newly seen revision once, not once per inventory decoration, so the
+// inventory only reads the resulting classification. setSessions calls it after a list arrives, on the read loop of the
+// node connection the list came in on, and the scan reads the conversation from that same node: only that loop reads
+// the answer. Waited for there, the read ran into its 15 s deadline after every finished main-chat turn and held every
+// reply and event of the node meanwhile (#16214). So the scan runs on a goroutine of its own, and the machine's list is
+// published again once its verdict is in.
 func compactionRunning(c *proto.Compaction) bool {
 	return c != nil && c.State == proto.CompactionRunning
 }

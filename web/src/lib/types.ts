@@ -1131,6 +1131,20 @@ export interface ScreenDialog {
   deadline?: string;
   deadline_action?: string;
   deadline_at?: string;
+  /** Claude Code's "Held message from another session" (#25941): why it held it, the keys of its Deliver and Deny
+   *  options (both absent when Persona cannot press them), and, when the node that sent it kept it, who wrote it and
+   *  all of it. The card offers only those two choices, never "always deliver". */
+  held?: HeldMessage;
+}
+
+export interface HeldMessage {
+  cause?: "no_mode" | "mismatch" | "setting" | (string & {});
+  deliver?: string;
+  deny?: string;
+  from?: string;
+  from_runtime?: string;
+  from_session?: string;
+  text?: string;
 }
 
 /** What an MCP server asks for: a form (`requested_schema`, a JSON Schema subset) or a link to open (`url`). */

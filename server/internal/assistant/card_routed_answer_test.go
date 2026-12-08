@@ -433,18 +433,14 @@ func TestRoutedSupervisorPermissionReportsUserResolution(t *testing.T) {
 	}
 }
 
-// TestScheduleBoundSupervisorOwnerPermissionStillRefused pins the #18719 boundary
-// against the route-backed admission. A schedule created from a supervising
-// conversation keeps that conversation as Task.SessionID unless the run asks
-// for a fresh conversation (schedule.go: the one-shot follow-up binding), so
-// unattendedAssistantConversation matches a supervisor source too. A permission
-// raised in that supervisor's background round is durably routed to main (an
-// internal reviewer never sends a supervisor's own card downwards); when the
-// owner messages the supervisor conversation before main answers, the latest
-// turn is owner-started and the card is the owner's under #18719. Main's
-// Allow must then fall through to the assistant-conversation refusal, never be
-// admitted by the schedule-binding disjunct with the supervisor unattended
-// proof skipped.
+// TestScheduleBoundSupervisorOwnerPermissionStillRefused pins the #18719 boundary against the route-backed admission. A
+// schedule created from a supervising conversation keeps that conversation as Task.SessionID unless the run asks for a
+// fresh conversation (schedule.go: the one-shot follow-up binding), so unattendedAssistantConversation matches a
+// supervisor source too. A permission raised in that supervisor's background round is durably routed to main (an
+// internal reviewer never sends a supervisor's own card downwards); when the owner messages the supervisor conversation
+// before main answers, the latest turn is owner-started and the card is the owner's under #18719. Main's Allow must
+// then fall through to the assistant-conversation refusal, never be admitted by the schedule-binding disjunct with the
+// supervisor unattended proof skipped.
 func TestScheduleBoundSupervisorOwnerPermissionStillRefused(t *testing.T) {
 	e := newRouteEnv(t, nil, true) // conv1 = main; the default env also has the short-id lead1
 	// Use a real-shape leader conversation id (the answer path resolves session ids

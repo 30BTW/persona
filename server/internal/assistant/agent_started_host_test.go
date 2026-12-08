@@ -170,9 +170,7 @@ func TestA2ALaunchSaysWhyItDidNotStart(t *testing.T) {
 	})
 	t.Run("the launcher stopped", func(t *testing.T) {
 		s, h, st, parent := startedHostFixture(t, companionLaunchers())
-		h.mu.Lock()
-		h.failStart = rpc.ErrClosed // the answer is lost: the start is in doubt
-		h.mu.Unlock()
+		h.setFailStart(rpc.ErrClosed) // the answer is lost: the start is in doubt
 		raw := `{"machine_id":"box","cwd":"/code/app","launcher":"agy","permission_mode":"bypassPermissions","message_id":"m-stopped","text":"Review the change."}`
 		ctx := devicewire.WithSourcePermission(t.Context(), testSourcePermission(parent.Ref.Session, "a2a_send", json.RawMessage(raw), "bypass"))
 		task := startedLaunch(t, ctx, s, st, parent, raw)
@@ -190,9 +188,7 @@ func TestA2ALaunchSaysWhyItDidNotStart(t *testing.T) {
 	})
 	t.Run("unknown", func(t *testing.T) {
 		s, h, st, parent := startedHostFixture(t, companionLaunchers())
-		h.mu.Lock()
-		h.failStart = rpc.ErrClosed
-		h.mu.Unlock()
+		h.setFailStart(rpc.ErrClosed)
 		raw := `{"machine_id":"box","cwd":"/code/app","launcher":"agy","permission_mode":"bypassPermissions","message_id":"m-unknown","text":"Review the change."}`
 		ctx := devicewire.WithSourcePermission(t.Context(), testSourcePermission(parent.Ref.Session, "a2a_send", json.RawMessage(raw), "bypass"))
 		task := startedLaunch(t, ctx, s, st, parent, raw)

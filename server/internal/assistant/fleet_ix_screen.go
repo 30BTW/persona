@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -174,6 +176,9 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		s.settleScreenAnswer(ix, re != nil && re.Code == "codex_read_only")
 		if err == nil {
 			go s.recheckScreen(machine, sess.SessionID, ix.ID)
+			if d != nil && d.Held != nil && d.Held.FromSession != "" && r.Option == d.Held.Deny { // declined: the sender is told (#25941)
+				go s.relayOrQueue(context.Background(), d.Held.FromSession, heldDeclined(s.hello(context.Background()).Locale, sess, d.Held.HeldSend))
+			}
 		}
 		return err
 	}}
@@ -477,13 +482,14 @@ func (s *Service) recheckScreen(machine, session, answered string) {
 // dialog on it (screencard.Dialog: its revision is the node's own, the one it will check the answer against).
 func (s *Service) screenDialog(ctx context.Context, machine, session string) (string, *screen.Dialog, error) {
 	var scr struct {
-		Text      string `json:"text"`
-		DialogRev string `json:"dialog_rev"`
+		Text      string               `json:"text"`
+		DialogRev string               `json:"dialog_rev"`
+		Held      *dialogwire.HeldSend `json:"held"` // the message an outside Claude holds there, as its sender's node kept it
 	}
 	if err := s.nodeCall(ctx, machine, "session.screen", map[string]any{"session_id": session, "lines": screen.DialogLines, "dialog": true}, &scr); err != nil {
 		return "", nil, err
 	}
-	return scr.Text, screencard.Dialog(scr.Text, scr.DialogRev, s.lang(ctx)), nil
+	return scr.Text, screencard.WithHeld(screencard.Dialog(scr.Text, scr.DialogRev, s.lang(ctx)), scr.Held, s.lang(ctx)), nil
 }
 
 // screenCardCodexWait and screenCardHookWait are screenCardWait's head starts (TestMain shortens them).
@@ -517,6 +523,9 @@ func screenAnswer(session string, d *screen.Dialog, r proto.Resolution) (map[str
 		return params, nil
 	}
 	params["rev"] = d.Rev
+	if err := screencard.HeldAnswer(d, r.Option, r.Text, r.Keys); err != nil {
+		return nil, err
+	}
 	if picked := d.Option(r.Option); d.Multi && !(len(r.Options) == 0 && picked != nil && picked.Kind == screen.KindChat) {
 		// Checked and sent by the node one key at a time (node/dialogmulti.go); "Chat about this" is pressed as it is.
 		// An app from before multi-select cards names one option: that one alone (the free-text field: the text alone).
@@ -550,6 +559,13 @@ func screenAnswer(session string, d *screen.Dialog, r proto.Resolution) (map[str
 		params["keys"], params["text"], params["pre_keys"] = o.Keys, "", nil
 	}
 	return params, nil
+}
+
+// heldDeclined is the notice for the conversation whose message to Agent sess the owner declined on its card (#25941).
+func heldDeclined(locale string, sess proto.Session, h dialogwire.HeldSend) relayMsg {
+	text := prompts.RenderRelayRefused(prompts.RelayRefused{Language: answerLanguage(locale), Tool: "agent_send", ID: sess.SessionID,
+		Title: agentLabel(sess), Code: "owner_declined", Excerpt: clip(oneLine(h.Text), 120)})
+	return relayMsg{From: sess.SessionID, FromTitle: agentLabel(sess), Tool: relayRefusedTool, Text: text, At: time.Now().UTC()}
 }
 
 func trimScreen(text string) string {

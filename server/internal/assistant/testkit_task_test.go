@@ -1153,9 +1153,7 @@ func startRestartPlan(t *testing.T, s *Service, f *fakeHub, id string, failure e
 		over := len(cur.Agents) == 1 || failure != nil && (cur.StartError != "" || inRemedy)
 		return over && len(startsOf(f)) > before && s.taskStarting.Load() == 0
 	})
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	f.setFailStart(nil)
 	return todo, startsOf(f)[before]
 }
 

@@ -481,9 +481,7 @@ func TestFailedWorkerStartIsTheLeadersToHear(t *testing.T) {
 	shortTaskStartAdopt(t)
 	s, f := newQuietService(t)
 	startTaskLeader(t, s, f)
-	f.mu.Lock()
-	f.failStart = context.DeadlineExceeded
-	f.mu.Unlock()
+	f.setFailStart(context.DeadlineExceeded)
 	res := s.mcpCall(context.Background(), "box", "s1", "task_plan", workerArgs(nil), false)
 	if res.IsError {
 		t.Fatalf("%+v", res)

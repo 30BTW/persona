@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -63,5 +64,57 @@ func TestWholeDialogsAsBefore(t *testing.T) {
 	}
 	if d := Dialog(fixture(t, "claude-2.1.312-empty-162.txt"), "noderev00004", i18n.En); d != nil {
 		t.Errorf("a dialog on an empty prompt: %+v", d)
+	}
+}
+
+// A held message's card (#25941) in each language: who wrote it and all of it when the sender's node kept it, its own
+// words on the two choices, and the same revision as the screen. With nothing kept it shows the screen's rows and names
+// nobody; with no keys worked out it offers no choice at all; any other dialog is left as it is.
+func TestHeldCard(t *testing.T) {
+	text := fixture(t, "claude-2.1.337-held-message-120.txt")
+	const full = "Pause the database migration you are running now and wait until I confirm the backup is done.\n\nThen paste the rollback script."
+	sent := &dialogwire.HeldSend{From: "Release lead", FromRuntime: "Antigravity", FromSession: "agy-lead", Text: full}
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		plain := Dialog(text, "noderev00002", l)
+		d := WithHeld(Dialog(text, "noderev00002", l), sent, l)
+		if d.Rev != plain.Rev || d.Detail != full || d.Held.From != "Release lead" || d.Held.FromSession != "agy-lead" ||
+			d.Header != i18n.T(l, "assistant-screen_cards.held_header") || !strings.Contains(d.Question, "Release lead") {
+			t.Fatalf("%s: %+v", l, d)
+		}
+		if d.Options[0].Label != i18n.T(l, "assistant-screen_cards.held_deny") || d.Options[1].Label != i18n.T(l, "assistant-screen_cards.held_deliver") ||
+			len(d.Options[1].Keys) == 0 {
+			t.Fatalf("%s: options %+v", l, d.Options)
+		}
+		unknown := WithHeld(Dialog(text, "noderev00002", l), nil, l)
+		if unknown.Held.From != "" || unknown.Question != i18n.T(l, "assistant-screen_cards.held_title_unknown") || unknown.Rev != plain.Rev {
+			t.Fatalf("%s: nothing kept: %+v", l, unknown)
+		}
+		// Nothing kept: the screen's rows without Persona's head for the model, nor the name it carries (message text,
+		// not a sender), nor Claude Code's cut row (#25941).
+		const want = "Pause the database migration you are running now and wait until I confirm the backup is done (about 20 more…"
+		if unknown.Detail != want {
+			t.Fatalf("%s: nothing kept, detail %q", l, unknown.Detail)
+		}
+	}
+	other := fixture(t, "claude-2.1.312-trust-162.txt")
+	scoped := strings.Replace(strings.Replace(text, " ❯ Deny", "   Deny", 1), "   Deliver this message to Claude",
+		"   Deliver this message to Claude\n ❯ Always deliver in this session", 1)
+	if d := WithHeld(Dialog(scoped, "", i18n.En), sent, i18n.En); d == nil || d.Held == nil || d.Options == nil || len(d.Options) != 0 {
+		t.Fatalf("no keys, yet choices (or options null, which the iPhone cannot read): %+v", d)
+	}
+	d := WithHeld(Dialog(text, "", i18n.En), sent, i18n.En)
+	for _, bad := range []struct {
+		option, text string
+		keys         []string
+	}{{"", "yes", nil}, {"", "", []string{"enter"}}, {"3", "", nil}, {"", "", nil}, {d.Held.Deliver, "", []string{"enter"}}} {
+		if HeldAnswer(d, bad.option, bad.text, bad.keys) == nil {
+			t.Errorf("answer %+v taken", bad)
+		}
+	}
+	if HeldAnswer(d, d.Held.Deliver, "", nil) != nil || HeldAnswer(d, d.Held.Deny, "", nil) != nil || HeldAnswer(Dialog(other, "", i18n.En), "", "x", nil) != nil {
+		t.Error("a deliver, a deny, or another dialog's answer refused")
+	}
+	if a, b := Dialog(other, "", i18n.En), WithHeld(Dialog(other, "", i18n.En), sent, i18n.En); b.Held != nil || b.Question != a.Question || b.Detail != a.Detail {
+		t.Fatalf("another dialog changed: %+v", b)
 	}
 }

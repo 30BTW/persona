@@ -721,7 +721,8 @@ func RenderPRFollowupNotice(n PRFollowupNotice) string { return render("assistan
 
 // RelayRefused tells a conversation that the message it sent another with conversation_send or conversation_new (Tool)
 // was refused for good by that conversation (Title, ID) with a refusal Code, and is not tried again (#11393). Excerpt
-// is how the message began. Language is the owner's (answerLanguage: "" Chinese, "English", "日本語").
+// is how the message began. Language is the owner's (answerLanguage: "" Chinese, "English", "日本語"). Code
+// owner_declined is an agent_send to an outside Claude that held it for approval, declined on its card (#25941).
 type RelayRefused struct {
 	Language                       string
 	Tool, ID, Title, Code, Excerpt string

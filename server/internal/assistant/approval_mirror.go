@@ -16,13 +16,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// defaultApprovalMirrorTools limits the two new routes to operations that can
-// change something. Read-only runtime tools are deliberately absent. A node
-// command gate contributes only its explicit WriteOperation classification;
-// extension writes are admitted through ToolAccess below, so installing a
-// connector does not require editing this list. After the read-only exclusion,
-// an explicit approval_mirror_tools replaces the complete write list and both
-// fallbacks.
+// defaultApprovalMirrorTools limits the two new routes to operations that can change something. Read-only runtime tools
+// are deliberately absent. A node command gate contributes only its explicit WriteOperation classification; extension
+// writes are admitted through ToolAccess below, so installing a connector does not require editing this list. After the
+// read-only exclusion, an explicit approval_mirror_tools replaces the complete write list and both fallbacks.
 var defaultApprovalMirrorTools = []string{
 	"Write", "Edit", "MultiEdit", "NotebookEdit",
 	"agent_archive", "agent_autoname", "agent_interrupt", "agent_modes", "agent_send", "agent_start", "agent_supervise",

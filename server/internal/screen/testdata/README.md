@@ -4,6 +4,7 @@
 `.txt` 是同一屏的纯文本。Claude Code 改界面时加一份新版本的，老版本的留着。
 
 - `claude-2.1.312-*`：本仓库在一个临时目录里起的 claude 上录的（路径换成了 `/private/tmp/project`）；`-suggestion-171` 是一轮结束后输入框里的灰色建议（`-suggestion-typed-171` 是在它上面打了字）。
+- `claude-2.1.337-held-message-120.txt`, `claude-2.1.337-held-message-cursor-deliver-120.txt`: Claude Code's "Held message from another session" (#25941), assembled from the 2.1.337 bundle's strings and its dialog layout (no live dialog was left to capture); the message is made up. Replace them with a real capture.
 - `claude-2.1.309-auto-mode-notice-120.txt`：auto mode 计费变更的提示框（「Enter to continue · Esc to cancel」，#2553）。当时的窗格已经被按掉，没能录下；照 2.1.309 二进制里的原文和 Claude 对话框的版式拼的，网关链接换成了 example.com。录到真屏后替换。
 - `claude-2.1.318-help-*-120`：本仓库在一个临时目录（`/tmp/project`）里起的 claude 2.1.318 上录的：一条会折行的消息（或带输出的 `/effort medium`）之后打开 `/help`（#4159）。
 - `claude-2.1.318-theme-picker-120.txt`, `claude-2.1.318-security-notes-120.txt`: the first-run screens of a fresh Claude Code 2.1.318 (an empty `CLAUDE_CONFIG_DIR`), captured 2026-11-07 in a 120×40 pty rather than herdr and rendered from its escape stream: the style picker (choices without numbers, the cursor on the default) and, after Enter, the security notes (assembled from the same stream; it redraws in place). No paths or names on them.

@@ -1338,9 +1338,7 @@ func TestRetryKeepsWhatTheOtherTasksRecorded(t *testing.T) {
 		}
 		return s.tasks.planEdits.len() == 0
 	})
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	f.setFailStart(nil)
 	st.mu.Lock()
 	st.then = func(id string) {
 		st.setTask(id, 1, func(task *PlanTask) { task.Error = "open elsewhere again" })

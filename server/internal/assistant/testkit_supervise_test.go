@@ -1154,9 +1154,7 @@ func reviewTestTask(t *testing.T, s *Service, f *fakeHub, over map[string]any, s
 	for _, todo := range s.todosOf(context.Background(), "conv1") {
 		known[todo.ID] = true
 	}
-	f.mu.Lock()
-	f.failStart = startErr
-	f.mu.Unlock()
+	f.setFailStart(startErr)
 	raw, err := json.Marshal(briefTask(over))
 	if err != nil {
 		t.Fatal(err)
@@ -1185,9 +1183,7 @@ func reviewTestTask(t *testing.T, s *Service, f *fakeHub, over map[string]any, s
 		}
 		return false
 	})
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	f.setFailStart(nil)
 	return found
 }
 

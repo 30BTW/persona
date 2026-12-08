@@ -721,6 +721,26 @@ func TestScreenCardTakesTheNodesRevision(t *testing.T) {
 	}
 }
 
+// A message an outside Claude holds (#25941) is a card naming its sender with all of it, and only its two choices;
+// declining it presses Deny and tells the conversation that sent it, once, as Persona's notice.
+func TestHeldMessageCardDeclineTellsTheSender(t *testing.T) {
+	ft, n := newCardFleet(t, true)
+	raw, _ := os.ReadFile("../screen/testdata/claude-2.1.337-held-message-120.txt")
+	n.setScreen(string(raw))
+	n.held = map[string]any{"from": "Release lead", "from_runtime": "Antigravity", "from_session": "agy-lead", "text": "Pause the migration"}
+	blockSession(ft, proto.Session{SessionID: "s1", Title: "Order service"})
+	waitCards(ft.s, 1, 5*time.Second)
+	ixs := ft.s.pendingInteractions()
+	if len(ixs) != 1 || ixs[0].Dialog == nil || ixs[0].Dialog.Held == nil || ixs[0].Dialog.Held.From != "Release lead" ||
+		ixs[0].Dialog.Detail != "Pause the migration" || len(ixs[0].Dialog.Options) != 2 {
+		t.Fatalf("card %+v", ixs)
+	}
+	if err := ft.s.resolve(ixs[0].ID, proto.Resolution{Option: ixs[0].Dialog.Held.Deny}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the sender told", func() bool { q, _ := ft.s.queuedRelays(); return len(q["agy-lead"]) == 1 })
+}
+
 // #5538: the node refuses an answer because it reads another dialog than the card's (prompt_changed). The card made
 // next is named by what the node reads, so it is a new card. Named by the hub's own reading, it came back under the
 // old id while the hub still read the old dialog, and every answer to it was refused again.

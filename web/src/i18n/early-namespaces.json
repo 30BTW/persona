@@ -361,6 +361,8 @@
   "lib-answered.ended_generic",
   "lib-answered.entered",
   "lib-answered.handled",
+  "lib-answered.held_declined",
+  "lib-answered.held_delivered",
   "lib-answered.mode_accept_edits",
   "lib-answered.mode_bypass",
   "lib-answered.mode_default",

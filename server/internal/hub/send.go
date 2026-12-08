@@ -322,6 +322,8 @@ var reservedSendFields = []string{
 	"share_mode",
 	"share_delegation",
 	"relay_from", // who wrote a relayed message, which only a manager names (node/claudepeer.go peerVoice, #25790)
+	"relay_from_runtime",
+	"relay_from_session", // the conversation a held message's card tells when the owner declines it (#25941)
 }
 
 // stripReservedSendFields removes internal hub/manager/share metadata fields case-insensitively so

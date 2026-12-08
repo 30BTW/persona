@@ -24,24 +24,20 @@ var (
 // session via activeTodoOf, which a supervisor conversation never is; this is the reverse
 // lookup: the open needs_user to-dos supervised by the conversation the owner wrote in.
 //
-// An exact option label settles the single to-do it uniquely matches, but only once the hub
-// says the message was delivered (#13041): the hub tells session.user_spoke before it sends, so
-// the choice waits by the send's client_msg_id (deferSupervisorSettle) and settles on a
-// session.assistant_sent reporting delivered (supervisorSettleOutcome). A failed or unknown send
-// the hub keeps for its manager to send later (undelivered.go) settles when that kept message goes
-// in or is found in the conversation; one that is never kept, fails or is deleted leaves the card
-// waiting. A spoke without an id (an older hub, or a client that names no
-// message) cannot be matched to its outcome, so it is handed back like free text instead of
-// settling. A lone option letter
-// ("A", "b") never settles here: unlike an Agent session, a supervisor / direction conversation
-// is usually the owner's main chat and carries unrelated replies (its own lettered or yes/no
-// questions), so a one-letter message cannot be tied to the card and is treated as free text
-// instead. Free text never guesses an option: each affected to-do pauses its default and hands
-// back to this conversation's supervisor through the existing decision_reply mechanism
-// (#11852), with the reply sourced from the supervisor conversation. Provenance-marked relay /
-// side-conversation input is not the owner answering and changes nothing. When one message
-// could settle several to-dos at once, none is settled silently: every candidate is handed back
-// for an explicit choice.
+// An exact option label settles the single to-do it uniquely matches, but only once the hub says the message was
+// delivered (#13041): the hub tells session.user_spoke before it sends, so the choice waits by the send's client_msg_id
+// (deferSupervisorSettle) and settles on a session.assistant_sent reporting delivered (supervisorSettleOutcome). A
+// failed or unknown send the hub keeps for its manager to send later (undelivered.go) settles when that kept message
+// goes in or is found in the conversation; one that is never kept, fails or is deleted leaves the card waiting. A spoke
+// without an id (an older hub, or a client that names no message) cannot be matched to its outcome, so it is handed
+// back like free text instead of settling. A lone option letter ("A", "b") never settles here: unlike an Agent session,
+// a supervisor / direction conversation is usually the owner's main chat and carries unrelated replies (its own
+// lettered or yes/no questions), so a one-letter message cannot be tied to the card and is treated as free text
+// instead. Free text never guesses an option: each affected to-do pauses its default and hands back to this
+// conversation's supervisor through the existing decision_reply mechanism (#11852), with the reply sourced from the
+// supervisor conversation. Provenance-marked relay / side-conversation input is not the owner answering and changes
+// nothing. When one message could settle several to-dos at once, none is settled silently: every candidate is handed
+// back for an explicit choice.
 func (s *Service) supervisorDecisionSpoke(ctx context.Context, r SessionRef, at time.Time, text, clientMsgID string) {
 	if !supervisorOwnerText(text) {
 		return

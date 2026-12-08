@@ -124,6 +124,9 @@ func dialogLines(plain string) []string {
 // ParseDialog reads the dialog at the bottom of a plain screen, or nil when there is none.
 func ParseDialog(plain string) *Dialog {
 	lines := dialogLines(plain)
+	if d := heldMessage(lines); d != nil { // before the generic readers: only its two choices, never "always deliver"
+		return d
+	}
 	if d := numbered(lines); d != nil {
 		return d
 	}

@@ -64,6 +64,11 @@ export function answerLines(ix: Interaction, r: Resolution): AnswerLine[] {
     case "elicitation":
       return elicitationLines(ix, r);
     default: {
+      // a held message's card (#25941): whether it went in, not the option's words
+      const held = ix.dialog?.held;
+      if (held && str(r.option) && (r.option === held.deliver || r.option === held.deny)) {
+        return [{ label: "", answer: t(r.option === held.deliver ? "lib-answered.held_delivered" : "lib-answered.held_declined") }];
+      }
       const options = ix.dialog?.options ?? [];
       const labelOf = (key: string) => {
         const label = options.find((o) => o.key === key)?.label;

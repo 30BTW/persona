@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -117,20 +118,26 @@ func peerVoiceOf(ctx context.Context) peerVoice {
 	if ownerDeliveryOf(ctx) != nil {
 		return peerVoice{owner: true}
 	}
-	from, _ := ctx.Value(relayFromKey{}).(string)
-	return peerVoice{from: from}
+	return peerVoice{from: relayFromOf(ctx).From}
 }
 
 type relayFromKey struct{}
 
-// withRelayFrom keeps, for a send through the inbox, who the manager says wrote the text (session.send's relay_from:
-// the Agent that called agent_send). It only names the sender in the relay head (peerVoice), never the owner's head,
-// and decides nothing else; the hub drops it from the apps' and extensions' sends.
-func withRelayFrom(ctx context.Context, from string) context.Context {
-	if strings.TrimSpace(from) == "" {
+// withRelayFrom keeps, for a send through the inbox, who the manager says wrote the text (session.send's relay_from,
+// relay_from_runtime and relay_from_session: the conversation that called agent_send). It only names the sender in the
+// relay head (peerVoice) and on the card of a message the session holds (heldsend.go), never the owner's head, and
+// decides nothing else; the hub drops these fields from the apps' and extensions' sends.
+func withRelayFrom(ctx context.Context, from dialogwire.HeldSend) context.Context {
+	if strings.TrimSpace(from.From) == "" && from.FromSession == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, relayFromKey{}, from)
+}
+
+// relayFromOf is who the manager says wrote the text ctx sends (withRelayFrom), zero when it said nothing.
+func relayFromOf(ctx context.Context) dialogwire.HeldSend {
+	from, _ := ctx.Value(relayFromKey{}).(dialogwire.HeldSend)
+	return from
 }
 
 // peerOf is c's inbox, ok false when its file names none.

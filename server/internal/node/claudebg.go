@@ -513,6 +513,9 @@ func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images 
 		log.Printf("send %s: claude %d's inbox: %v", id, c.pid, err)
 		return true, uncertain(err)
 	}
+	if !p.voice.owner {
+		n.heldSends.add(id, text, relayFromOf(ctx), time.Now()) // its card names the sender and shows all of it (#25941)
+	}
 	if peerHeldSeen(n.transcriptPath(id), offset) {
 		log.Printf("send %s: written to claude %d's inbox, not taken within %s: it holds it for approval at the computer", id, c.pid, peerConfirmWait)
 		return true, heldOnComputer()

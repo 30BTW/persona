@@ -842,7 +842,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		params := sendParams(c.SessionID, text, a.DismissNotice)
 		params["steer"] = true // agent_send interjections steer a running turn mid-turn instead of waiting in a local queue
 		if me, ok := s.session(ctx, machine, self); ok {
-			params["relay_from"] = agentLabel(me) // who wrote it: an outside Claude's inbox names them, not the user (#25790)
+			// who wrote it: an outside Claude's inbox and the card of a message it holds name them (#25790, #25941)
+			params["relay_from"], params["relay_from_session"], params["relay_from_runtime"] = agentLabel(me), self, models.KindName(me.Agent)
 		}
 		inputID := ""
 		if handoff != nil {

@@ -54,7 +54,44 @@ type Dialog struct {
 	LegacyRev string `json:"-"`
 	// Cursor is where the dialog's ❯ is: an option's key, CursorSubmit on the Submit / Next row, "" when unseen.
 	Cursor string `json:"-"`
+	// Held: the dialog is Claude Code's "Held message from another session" (a cross-session message it holds for
+	// approval at the computer, #25941); nil for any other dialog.
+	Held *Held `json:"held,omitempty"`
 }
+
+// Held is what a held-message dialog asks about. The screen gives why it was held and which options deliver or deny
+// it; the node that sent the message adds who wrote it and its whole text (HeldSend) when the dialog shows that
+// message. The apps show it as its own card, with only those two choices: never Claude Code's "always deliver".
+type Held struct {
+	Cause HeldCause `json:"cause,omitempty"`
+	// Deliver and Deny are the keys of those two options in Options; "" when the screen did not show where its cursor
+	// is, so no key can be worked out (the card then offers neither).
+	Deliver string `json:"deliver,omitempty"`
+	Deny    string `json:"deny,omitempty"`
+	HeldSend
+}
+
+// HeldSend is a message the node sent through a session's peer inbox that the session held: who wrote it, as the
+// manager named them, and the text as it was sent (without Persona's head). Empty when the node did not send it or
+// cannot tell it is the one on the screen.
+type HeldSend struct {
+	From        string `json:"from,omitempty"`         // the conversation that wrote it, as the manager named it
+	FromRuntime string `json:"from_runtime,omitempty"` // its runtime's display name ("Antigravity")
+	FromSession string `json:"from_session,omitempty"` // its session, which is told when the owner declines
+	Text        string `json:"text,omitempty"`
+}
+
+// HeldCause is why Claude Code held the message, as its dialog says.
+type HeldCause string
+
+const (
+	// HeldNoMode: the sender stated no permission mode and the session runs without permission prompts.
+	HeldNoMode HeldCause = "no_mode"
+	// HeldMismatch: the sender's permission-mode class is not the session's.
+	HeldMismatch HeldCause = "mismatch"
+	// HeldSetting: a crossSessionInbound setting of "hold" (the user's, the repository's or managed).
+	HeldSetting HeldCause = "setting"
+)
 
 // Step is a question of a multi-question dialog: its header, and whether it has an answer.
 type Step struct {

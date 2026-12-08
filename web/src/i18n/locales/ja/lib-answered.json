@@ -28,5 +28,7 @@
   "elicitation_cancelled": "キャンセル済み",
   "elicitation_yes": "はい",
   "elicitation_no": "いいえ",
-  "elicitation_hidden": "（入力済み）"
+  "elicitation_hidden": "（入力済み）",
+  "held_delivered": "届けました",
+  "held_declined": "届けませんでした"
 }
