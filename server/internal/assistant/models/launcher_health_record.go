@@ -213,7 +213,8 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		delete(b.Recs, oldKey)
 		b.Recs[key] = rec
 	}
-	limited := rec != nil && rec.Kind == ErrKindUsageLimit && rec.Failing() && rec.QuotaScope == r.Scope
+	limited := rec != nil && rec.Kind == ErrKindUsageLimit && rec.Failing() &&
+		(rec.QuotaScope == r.Scope || (rec.AgyQuota() && (rec.QuotaScope == "" || r.Scope == "")))
 	// The raw error is what the terminal or the CLI printed, colour, prompt marks and shell startup noise included:
 	// clean it once, before anything reads its words (the classification among them).
 	cleanErr := r.Err
@@ -316,6 +317,9 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		}
 	}
 	rec.CheckedAt, rec.Source, rec.Millis, rec.QuotaScope = at, r.Source, r.Millis, r.Scope
+	if limited && old.AgyQuota() && r.Scope == "" {
+		rec.QuotaScope = old.QuotaScope
+	}
 	if limited && old.CheckedAt.After(at) {
 		rec.CheckedAt = old.CheckedAt // folded into a limit with newer evidence: its evidence is still that new
 	}
@@ -674,10 +678,12 @@ func (c *Component) LauncherLimitTurnSettled(ctx context.Context, machine, sid s
 	if !ok || sess.Launcher == "" {
 		return
 	}
-	if (sess.Agent == "agy" || sess.Launcher == "agy") && sess.Status == proto.StatusIdle && sess.LastText != "" && sess.Model != "" {
+	if (sess.Agent == "agy" || sess.Launcher == "agy") && (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) && sess.LastText != "" && sess.Model != "" {
 		if text, _ := c.host.LatestTurnError(sess); text == "" {
 			if h, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && h.Kind == ErrKindUsageLimit && sess.UpdatedAt.After(h.CheckedAt) {
-				c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: sess.QuotaScope(), Source: HealthSourceSession, At: sess.UpdatedAt})
+				if _, blocked := h.AgyModelQuota(sess.Model); blocked {
+					c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: cmp.Or(sess.QuotaScope(), h.QuotaScope), Source: HealthSourceSession, At: sess.UpdatedAt})
+				}
 			}
 			return
 		}
