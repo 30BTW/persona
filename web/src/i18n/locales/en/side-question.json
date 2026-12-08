@@ -10,6 +10,5 @@
   "insert": "Insert into main chat",
   "promote": "Turn into a regular conversation",
   "promote_failed": "Could not turn this into a regular conversation: {error}",
-  "promote_confirm": "Continue this side question as a regular conversation? It will appear in the chat list and use regular conversation permissions.",
-  "btw": "Ask a side question"
+  "promote_confirm": "Continue this side question as a regular conversation? It will appear in the chat list and use regular conversation permissions."
 }
