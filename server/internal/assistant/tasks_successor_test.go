@@ -303,7 +303,7 @@ func TestStoppedTaskSecondMessageGoesToTheStartingAgent(t *testing.T) {
 		f.mu.Unlock()
 		delivered := false
 		for _, a := range sent {
-			delivered = delivered || (a["session_id"] == agent && a["text"] == "顺便把同比也算上")
+			delivered = delivered || (a["session_id"] == agent && agentWords(a) == "顺便把同比也算上")
 		}
 		if !delivered {
 			t.Fatalf("the second message was not sent to the new agent %s: %v", agent, sent)

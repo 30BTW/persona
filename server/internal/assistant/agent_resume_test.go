@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -105,6 +106,9 @@ func TestAssistantResumesAStoppedAgentOnATask(t *testing.T) {
 	starts := startCalls(f)
 	if len(starts) != 1 || !maps.Equal(starts[0], map[string]any{"resume_session_id": "stop0001", "prompt": "根因清楚了，接着修", "resume_automatic": true}) {
 		t.Fatalf("session.start: %v", starts)
+	}
+	if raw := startCalls(f, true)[0]; !strings.HasPrefix(fmt.Sprint(raw["client_msg_id"]), "agent-resume:") || fmt.Sprint(raw["message_source"]) != "map[conversation_id:conv1 kind:conversation]" {
+		t.Fatalf("the resume's text goes through Persona's route with its source (#26538): %v", raw)
 	}
 	if sent := sentToAgent(f); len(sent) != 0 {
 		t.Fatalf("session.send: %q", sent)

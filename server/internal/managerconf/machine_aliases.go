@@ -1,10 +1,8 @@
-package assistant
+package managerconf
 
 import (
 	"encoding/json"
 	"os"
-
-	"github.com/nwverse/persona/server/internal/managerconf"
 )
 
 // machineAliasesKey is the optional top-level manager.json section: a map of a legacy logical machine id to the id
@@ -12,9 +10,9 @@ import (
 // name while this manager's machine list only knows the new one; the devices layer resolves calls through the map.
 const machineAliasesKey = "machine_aliases"
 
-// loadMachineAliases reads that map from the manager's manager.json. A missing file/section or a malformed value
+// MachineAliases reads that map from the manager's manager.json. A missing file/section or a malformed value
 // yields nil (the default: no aliases); read/parse errors are logged through logf when given.
-func loadMachineAliases(file string, logf func(string, ...any)) map[string]string {
+func MachineAliases(file string, logf func(string, ...any)) map[string]string {
 	if file == "" {
 		return nil
 	}
@@ -25,7 +23,7 @@ func loadMachineAliases(file string, logf func(string, ...any)) map[string]strin
 		}
 		return nil
 	}
-	o, err := managerconf.ParseObject(raw)
+	o, err := ParseObject(raw)
 	if err != nil {
 		if logf != nil {
 			logf("manager.json %s: %v", machineAliasesKey, err)

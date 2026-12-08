@@ -2111,15 +2111,44 @@ func newSupervisedServiceOnHub(t *testing.T, f *fakeHub, st Store, opts Options)
 	return s, todo
 }
 
+// sentToAgent: the words each send gave an Agent (agentWords); sentSources: the source each carried.
 func sentToAgent(f *fakeHub) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []string
 	for _, a := range f.agentSent {
-		text, _ := a["text"].(string)
-		out = append(out, text)
+		out = append(out, agentWords(a))
 	}
 	return out
+}
+
+func sentSources(f *fakeHub) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, a := range f.agentSent {
+		out = append(out, agentSource(a))
+	}
+	return out
+}
+
+// agentSource is the source block one of Persona's conversations puts on what it sends an Agent itself (#26538), as
+// "kind conversation"; agentWords is the text after it.
+func agentSource(a map[string]any) string {
+	text, _ := a["text"].(string)
+	if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: text}); src != nil && src.Title == "" &&
+		(src.Kind == proto.SourceConversation || src.Kind == proto.SourceSideConversation) {
+		return src.Kind + " " + src.ConversationID
+	}
+	return ""
+}
+
+func agentWords(a map[string]any) string {
+	text, _ := a["text"].(string)
+	if agentSource(a) != "" {
+		_, text, _ = strings.Cut(text, "</persona-context>\n")
+	}
+	return text
 }
 
 type blockingRelayStore struct {

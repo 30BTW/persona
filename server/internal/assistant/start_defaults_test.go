@@ -100,7 +100,8 @@ func TestStartDefaultsNoneLeaveTheStartAsItWas(t *testing.T) {
 			t.Fatal(err)
 		}
 		st := maps.Clone(startsOf(f)[0])
-		delete(st, "session_id") // a new id each start
+		delete(st, "session_id") // new ids each start
+		delete(st, "client_msg_id")
 		return st
 	}
 	before, after := run(false), run(true)
@@ -553,6 +554,7 @@ func TestStartDefaultsPresetStartsAsIfTheTaskNamedIt(t *testing.T) {
 		}
 		st := maps.Clone(startsOf(f)[0])
 		delete(st, "session_id")
+		delete(st, "client_msg_id")
 		return st
 	}
 	picked, named := start(true), start(false)

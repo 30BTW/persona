@@ -879,6 +879,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// pictures in the <attached_images> block a picture sent straight to the agent ends with (#2437).
 		params := sendParams(c.SessionID, text, a.DismissNotice)
 		params["steer"] = true // agent_send interjections steer a running turn mid-turn instead of waiting in a local queue
+		params["message_source"] = prompts.SentSource(self, text)
 		if me, ok := s.session(ctx, machine, self); ok {
 			// who wrote it: an outside Claude's inbox and the card of a message it holds name them (#25790, #25941)
 			params["relay_from"], params["relay_from_session"], params["relay_from_runtime"] = agentLabel(me), self, models.KindName(me.Agent)

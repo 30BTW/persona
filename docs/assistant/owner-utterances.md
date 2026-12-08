@@ -25,7 +25,13 @@ Lines left out:
   send`), which cannot prove who wrote them (#22055);
 - the health space: the search index never reads it, and an app send to a health-space session is skipped;
 - Agent sessions' lines that are not the owner's typing: an Agent's, a relay, the system's, the send route's, and one
-  whose sender the node could not look for everywhere (`unverified`);
+  whose sender the node could not look for everywhere (`unverified`). What Persona's conversations send Agents
+  themselves carries its source, so the node marks it (#26538): `agent_send` and `agent_interrupt`'s next instruction
+  a message-source block (`prompts.SentSource`: another conversation's, or a side conversation's), as do the words a
+  task card routes to its Agent (the owner said them in the app, where they are kept once); a task's first prompt and
+  an `agent_send` resume go with a client message id and a `message_source`, as an A2A start does, their text
+  unchanged. A slash command goes bare. A script outside Persona that types into Agents can put the same block in
+  front of its words, naming itself (kind `scheduled_task`);
 - a conversation line without a time, and one older than the retention (the index reads a new conversation's whole
   history).
 

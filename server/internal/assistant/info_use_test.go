@@ -272,7 +272,7 @@ func TestAgentSendPrivacyClassification(t *testing.T) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if isErr || private && (!strings.Contains(out, "declined") || len(f.agentSent) != 0) ||
-				!private && (len(f.agentSent) != 1 || f.agentSent[0]["text"] != tc.text) {
+				!private && (len(f.agentSent) != 1 || agentWords(f.agentSent[0]) != tc.text) {
 				t.Fatalf("agent_send = %q (error %v), sends = %v", out, isErr, f.agentSent)
 			}
 			if len(f.infoTagAsked) != 1 || f.infoTagAsked[0].User != tc.text {

@@ -295,7 +295,9 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 	}
 	note, err := s.noteAgentSend(sctx, self, am.ID, c.SessionID, "", then) // more from its task's conversation reopens an accepted task (#6726, #7539)
 	if err == nil {
-		err = s.call(sctx, am.ID, DeviceSessionSend, sendParams(c.SessionID, then, false), &sent)
+		p := sendParams(c.SessionID, then, false)
+		p["message_source"] = prompts.SentSource(self, then)
+		err = s.call(sctx, am.ID, DeviceSessionSend, p, &sent)
 	}
 	note.sent(sctx, err) // an unknown answer counts for the agent's next turn: it may still arrive
 	if err != nil {

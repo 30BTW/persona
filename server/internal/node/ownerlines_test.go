@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -370,6 +371,11 @@ func TestOwnerMarksSayWhatTheLineCarries(t *testing.T) {
 		{proto.Item{Text: "go on", SupervisionUser: true}, []assistantwire.OwnerLineMark{assistantwire.OwnerLineMarkSupervision}},
 		{proto.Item{Text: "from the app", ClientMsgID: "c1", Queued: true},
 			[]assistantwire.OwnerLineMark{assistantwire.OwnerLineMarkSendRoute, assistantwire.OwnerLineMarkQueued}},
+		// What one of Persona's conversations sends an Agent itself, with no id (#22393): its source block.
+		{proto.Item{Text: prompts.MessageSourceText("go on", prompts.SentSource("conv-1", "go on"))},
+			[]assistantwire.OwnerLineMark{assistantwire.OwnerLineMarkEnvelope}},
+		{proto.Item{Text: prompts.MessageSourceText(prompts.RenderSideConversation("check this"), prompts.SentSource("conv-1", prompts.RenderSideConversation("check this")))},
+			[]assistantwire.OwnerLineMark{assistantwire.OwnerLineMarkEnvelope}},
 	} {
 		tc.item.Role, tc.item.Kind = "user", proto.KindText
 		if got := ownerMarks(tc.item); !slices.Equal(got, tc.want) {

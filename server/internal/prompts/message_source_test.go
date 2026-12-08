@@ -258,3 +258,18 @@ func TestRelaySentByAnyToolKeepsItsProvenance(t *testing.T) {
 		}
 	}
 }
+
+// What one of Persona's conversations sends an Agent itself carries its source (#22393): read back off the text by
+// ItemSource, a side conversation's when the text is wrapped as one, and so never the owner typing at the computer.
+func TestSentSourceIsReadBackOffTheText(t *testing.T) {
+	side := RenderSideConversation("also check the parser")
+	for _, c := range []struct{ text, kind string }{{"go on", proto.SourceConversation}, {side, proto.SourceSideConversation}} {
+		got := ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: MessageSourceText(c.text, SentSource("conv-1", c.text))})
+		if got == nil || got.Kind != c.kind || got.ConversationID != "conv-1" {
+			t.Errorf("ItemSource of %q sent by a conversation = %+v, want kind %s from conv-1", c.text, got, c.kind)
+		}
+	}
+	if got := MessageSourceText("/exit", SentSource("conv-1", "/exit")); got != "/exit" {
+		t.Errorf("a command sent by a conversation = %q, want it as it is", got)
+	}
+}

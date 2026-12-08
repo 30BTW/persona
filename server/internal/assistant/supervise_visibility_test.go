@@ -35,7 +35,7 @@ This message does not replace or complete your assigned task. Answer it separate
 </persona-context>
 <persona-side-conversation />
 Can you explain a different change?`
-	if len(messages) != 1 || messages[0] != want {
+	if len(messages) != 1 || messages[0] != want || sentSources(f)[0] != "side_conversation conv-other" {
 		t.Fatalf("side instruction = %q, want %q", messages, want)
 	}
 	if _, err := s.runTool(ctx, "server", "conv1", "agent_send", args); err != nil {

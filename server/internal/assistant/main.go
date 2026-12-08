@@ -397,7 +397,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	var bh *BusHub
 	var svc *Service
 	var ext *extmgr.Manager
-	machineAliases := loadMachineAliases(o.ConfigFile, logf)
+	machineAliases := managerconf.MachineAliases(o.ConfigFile, logf)
 	// ConfigFile: its usage section (the account-pool gateways and their keys) is the devices', read and written there.
 	devs := devices.New(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, SecretKey: o.SecretKey, TailcatKey: o.TailcatKey, ManagerID: o.ID,
 		MachineAliases: machineAliases,

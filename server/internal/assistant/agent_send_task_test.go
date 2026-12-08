@@ -31,8 +31,8 @@ func TestAgentSendTaskMakesATask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent := sentToAgent(f); len(sent) != 1 || sent[0] != "把周报数据拉一下" {
-		t.Fatalf("sent %q", sent)
+	if sent, src := sentToAgent(f), sentSources(f); len(sent) != 1 || sent[0] != "把周报数据拉一下" || src[0] != "conversation conv1" {
+		t.Fatalf("sent %q from %v", sent, src) // Persona's own send carries its source (#26538)
 	}
 	todo := onlyTodo(s)
 	if !strings.Contains(res, todo.ID) || todo.Title != "拉周报数据" || todo.Origin != "conv1" || todo.Notes != "把周报数据拉一下" ||
@@ -617,7 +617,7 @@ func TestAgentSendExitToAnotherConversationsAgentIsRefused(t *testing.T) {
 				res != "Sent to peer0001 on box." {
 				t.Fatalf("/exit from the supervisor: %q %v", res, err)
 			}
-			if sent := sentToAgent(f); !slices.Equal(sent, []string{"/exit", "/exit", "/exit", "/exit", "/exit"}) {
+			if sent := sentToAgent(f); !slices.Equal(sent, []string{"/exit", "/exit", "/exit", "/exit", "/exit"}) || sentSources(f)[0] != "" {
 				t.Fatalf("sent %q", sent)
 			}
 			// With an attachment the text is no command (the node closes nothing): it goes as any reply does.

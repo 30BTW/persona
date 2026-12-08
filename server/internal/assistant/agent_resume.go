@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -314,8 +315,10 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		// Resumed without a first message, then the text sent with compact_if_full: the node compacts it with its own
 		// /compact first and sends once that is done (#11137).
 		delete(startParams, "prompt")
-	} else if id, ok := params["client_msg_id"]; ok {
-		startParams["client_msg_id"] = id
+	} else {
+		// The text goes through Persona's route with its source, as an A2A start's: never the owner typing (#26538).
+		id, _ := params["client_msg_id"].(string)
+		startParams["client_msg_id"], startParams["message_source"] = cmp.Or(id, "agent-resume:"+randomHex(16)), params["message_source"]
 	}
 	if task != nil {
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.todo.ID)

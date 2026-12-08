@@ -629,7 +629,7 @@ func TestOptionChosenGoesToTheAgent(t *testing.T) {
 		t.Fatalf("recommended option: %d %s", rec.Code, rec.Body.String())
 	}
 	want := i18n.T(s2.botLang(context.Background()), "assistant-reports.verdict_take_to_agent", i18n.Args{"option": "先灰度 10%"})
-	if got := sentToAgent(f2)[sent:]; len(got) != 1 || got[0] != want {
+	if got := sentToAgent(f2)[sent:]; len(got) != 1 || got[0] != want || sentSources(f2)[sent] == "" {
 		t.Fatalf("to the agent: %q", got)
 	}
 }
