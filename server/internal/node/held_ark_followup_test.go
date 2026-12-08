@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,7 +114,10 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 	l.add(id, "expired seed", from, "", false, now.Add(-heldSendKeep-time.Hour), 0)
 
 	var wg sync.WaitGroup
+	var adds, reconciles, scans atomic.Int64
 	stop := make(chan struct{})
+	stopWorkers := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer stopWorkers() // also when the wait below fails
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -124,6 +128,7 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 				return
 			default:
 			}
+			adds.Add(1)
 			l.add(id, fmt.Sprintf("fresh concurrent message %d-%d", i, time.Now().UnixNano()),
 				from, dialogwire.HeldNoMode, true, time.Now(), 0)
 			i++
@@ -137,6 +142,7 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 				return
 			default:
 			}
+			reconciles.Add(1)
 			l.reconcile(id, time.Now(), nil, heldEpisode{})
 		}
 	}()
@@ -150,13 +156,17 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 				return
 			default:
 			}
+			scans.Add(1)
 			_ = l.hasConfirmed(id, time.Now())
 			_ = l.hasRecords(id)
 		}
 	}()
-	time.Sleep(400 * time.Millisecond)
-	close(stop)
-	wg.Wait()
+	// Soak until every worker has run 30,000 times rather than for a fixed 400 ms: the same work on any machine
+	// (on a development Mac about 0.1 s, and 0.6 s under -race, where 400 ms gave ~19,000 reconciles).
+	waitFor(t, "30,000 runs of each concurrent worker", func() bool {
+		return adds.Load() >= 30_000 && reconciles.Load() >= 30_000 && scans.Load() >= 30_000
+	})
+	stopWorkers()
 
 	l.mu.Lock()
 	remaining := append([]heldSend(nil), l.sent[id]...)
