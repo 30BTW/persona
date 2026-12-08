@@ -207,17 +207,17 @@ type HealthStore struct {
 }
 
 type healthBook struct {
-	Mu          sync.Mutex                            `json:"-"`
-	Loaded      bool                                  `json:"-"`
-	QuotaLimits       map[AccountQuotaKey]AccountQuotaLimit       `json:"-"`
+	Mu                sync.Mutex                                    `json:"-"`
+	Loaded            bool                                          `json:"-"`
+	QuotaLimits       map[AccountQuotaKey]AccountQuotaLimit         `json:"-"`
 	CapacityCooldowns map[capacityCooldownKey]modelCapacityCooldown `json:"-"`
-	ManualQuota       map[string]*manualQuotaRead                 `json:"-"`
-	Recs        map[string]*LauncherHealth            `json:"-"` // by healthKey
-	rev         uint64                                // the latest LauncherHealth.rev given
-	Repairs     map[string]*machineRepair             `json:"-"` // by broken machine
-	online      map[string]bool                       // reachable at the last look
-	checking    map[string]bool                       // machines being checked now
-	wake        chan struct{}                         // new recovery deadlines to consider before the next round
+	ManualQuota       map[string]*manualQuotaRead                   `json:"-"`
+	Recs              map[string]*LauncherHealth                    `json:"-"` // by healthKey
+	rev               uint64                                        // the latest LauncherHealth.rev given
+	Repairs           map[string]*machineRepair                     `json:"-"` // by broken machine
+	online            map[string]bool                               // reachable at the last look
+	checking          map[string]bool                               // machines being checked now
+	wake              chan struct{}                                 // new recovery deadlines to consider before the next round
 	// The app's starts answered at once (launcher_health_starts.go): those seen starting, by machine and session, and
 	// the failed ones already counted, when (kept with the records: healthStore.Counted).
 	Starting  map[[2]string]startWatch  `json:"-"`
