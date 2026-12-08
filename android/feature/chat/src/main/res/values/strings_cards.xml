@@ -47,4 +47,26 @@
     <string name="chat_card_reply_hide">Hide</string>
     <string name="chat_card_reply_receipt">Answered on a card</string>
     <string name="chat_card_reply_go_to_card">Go to the card</string>
+    <!-- Read-only audit cards inside Assistant background records. -->
+    <string name="chat_audit_kind_plan">Task plan</string>
+    <string name="chat_audit_kind_task">Task dispatched</string>
+    <string name="chat_audit_kind_notice">System notice</string>
+    <string name="chat_audit_kind_message">Message record</string>
+    <string name="chat_audit_kind_routed">Routed to task</string>
+    <string name="chat_audit_kind_event">Background event</string>
+    <string name="chat_audit_plan_started">Started</string>
+    <string name="chat_audit_plan_open">Pending</string>
+    <string name="chat_audit_plan_dismissed">Cancelled</string>
+    <plurals name="chat_audit_plan_task_count">
+        <item quantity="one">%1$d task</item>
+        <item quantity="other">%1$d tasks</item>
+    </plurals>
+    <string name="chat_audit_read_only">Read-only</string>
+    <string name="chat_audit_untitled_task">Untitled task</string>
+    <string name="chat_audit_task_new">New</string>
+    <string name="chat_audit_task_handover">Handed over</string>
+    <string name="chat_audit_message_sent">Sent</string>
+    <string name="chat_audit_message_filed">Archived</string>
+    <string name="chat_audit_message_dismissed">Dismissed</string>
+    <string name="chat_audit_message_draft">Draft</string>
 </resources>

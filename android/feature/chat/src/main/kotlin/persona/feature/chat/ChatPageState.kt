@@ -357,7 +357,7 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
         if (renderStyle.compactToolSummary) {
             val presentation = persona.core.domain.tasks.AssistantConversation.project(projection.lines, snapshot.items, backgroundFolding,
                 inline = inlineRecords, supervisingConversation = supervisingConversation)
-            presentation.copy(background = persona.core.domain.tasks.AssistantLines.lines(presentation.background,
+            presentation.copy(background = persona.core.domain.tasks.AssistantLines.backgroundLines(presentation.background,
                 persona.core.domain.tasks.AssistantTaskCards.backgroundFeed(feed, inlineRecords)))
         } else persona.core.domain.tasks.AssistantConversation(projection.lines, emptyList())
     }

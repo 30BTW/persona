@@ -44,4 +44,25 @@
     <string name="chat_card_reply_hide">閉じる</string>
     <string name="chat_card_reply_receipt">カードで回答</string>
     <string name="chat_card_reply_go_to_card">元のカードへ</string>
+    <!-- Read-only audit cards inside Assistant background records. -->
+    <string name="chat_audit_kind_plan">タスク計画</string>
+    <string name="chat_audit_kind_task">タスクの割り当て</string>
+    <string name="chat_audit_kind_notice">システム通知</string>
+    <string name="chat_audit_kind_message">メッセージ記録</string>
+    <string name="chat_audit_kind_routed">タスクへ転送</string>
+    <string name="chat_audit_kind_event">バックグラウンドイベント</string>
+    <string name="chat_audit_plan_started">開始済み</string>
+    <string name="chat_audit_plan_open">開始待ち</string>
+    <string name="chat_audit_plan_dismissed">キャンセル済み</string>
+    <plurals name="chat_audit_plan_task_count">
+        <item quantity="other">%1$d件のタスク</item>
+    </plurals>
+    <string name="chat_audit_read_only">読み取り専用</string>
+    <string name="chat_audit_untitled_task">無題のタスク</string>
+    <string name="chat_audit_task_new">新規</string>
+    <string name="chat_audit_task_handover">引き継ぎ済み</string>
+    <string name="chat_audit_message_sent">送信済み</string>
+    <string name="chat_audit_message_filed">アーカイブ済み</string>
+    <string name="chat_audit_message_dismissed">却下済み</string>
+    <string name="chat_audit_message_draft">下書き</string>
 </resources>

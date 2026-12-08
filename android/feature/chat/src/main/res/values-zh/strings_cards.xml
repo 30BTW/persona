@@ -44,4 +44,25 @@
     <string name="chat_card_reply_hide">收起</string>
     <string name="chat_card_reply_receipt">卡片已选</string>
     <string name="chat_card_reply_go_to_card">回到原卡片</string>
+    <!-- Read-only audit cards inside Assistant background records. -->
+    <string name="chat_audit_kind_plan">任务计划</string>
+    <string name="chat_audit_kind_task">任务派发</string>
+    <string name="chat_audit_kind_notice">系统通知</string>
+    <string name="chat_audit_kind_message">消息记录</string>
+    <string name="chat_audit_kind_routed">已转交</string>
+    <string name="chat_audit_kind_event">后台事件</string>
+    <string name="chat_audit_plan_started">已启动</string>
+    <string name="chat_audit_plan_open">待启动</string>
+    <string name="chat_audit_plan_dismissed">已取消</string>
+    <plurals name="chat_audit_plan_task_count">
+        <item quantity="other">%1$d 个任务</item>
+    </plurals>
+    <string name="chat_audit_read_only">只读</string>
+    <string name="chat_audit_untitled_task">未命名任务</string>
+    <string name="chat_audit_task_new">新派发</string>
+    <string name="chat_audit_task_handover">已交接</string>
+    <string name="chat_audit_message_sent">已发送</string>
+    <string name="chat_audit_message_filed">已归档</string>
+    <string name="chat_audit_message_dismissed">已忽略</string>
+    <string name="chat_audit_message_draft">草稿</string>
 </resources>
