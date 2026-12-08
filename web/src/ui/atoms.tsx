@@ -238,7 +238,8 @@ export function Button({
     );
   }
   const tones: Record<BtnTone, string> = {
-    primary: "bg-ink text-surface enabled:hover:opacity-90",
+    // dark: bg-ink (#f5f5f7) at 45% opacity over a dark surface reads as a bright gray block, so disabled primary drops to a muted dark fill
+    primary: "bg-ink text-surface enabled:hover:opacity-90 dark:disabled:bg-hover-2 dark:disabled:text-ink-3 dark:disabled:shadow-hairline dark:disabled:opacity-70",
     accent: "bg-accent-ink text-surface enabled:hover:brightness-105",
     // dark: at 45% the ring and the light label still read as a button you can press, so a disabled one drops both
     secondary: "bg-surface text-ink shadow-btn enabled:hover:bg-hover dark:disabled:bg-transparent dark:disabled:text-ink-3 dark:disabled:shadow-hairline",

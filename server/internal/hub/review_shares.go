@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/publicpage"
 	"github.com/nwverse/persona/server/internal/shareproof"
 )
 
@@ -54,8 +55,9 @@ const (
 	reviewDigestQuietWindow = 15 * time.Second
 	reviewDigestSafetyTick  = 2 * time.Minute
 	reviewDigestBatchLimit  = 32
-	reviewCSP               = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
 )
+
+var reviewCSP = "default-src 'none'; script-src 'self'; style-src 'self' " + publicpage.UnavailableStyleHash() + "; connect-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
 
 var (
 	reviewTokenPattern      = lazyre.New(`^[A-Za-z0-9_-]{22,128}$`)
@@ -355,6 +357,20 @@ func (h *Hub) reviewPageRoutes(mux *http.ServeMux) {
 	})
 }
 
+func (h *Hub) reviewNotFoundPage(w http.ResponseWriter, r *http.Request) {
+	if publicpage.WantsJSON(r, false) {
+		reviewNotFound(w)
+		return
+	}
+	if so := h.sharingOrigin(); so != "" {
+		if u, err := url.Parse(so); err == nil && u != nil && canonicalShareOrigin(u.Scheme+"://"+r.Host) == so {
+			publicpage.WriteUnavailableHTML(w, r, http.StatusNotFound)
+			return
+		}
+	}
+	publicpage.WriteAppOriginUnavailableHTML(w, r, http.StatusNotFound)
+}
+
 func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 	reviewHeaders(w)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -368,7 +384,7 @@ func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 		name = strings.TrimPrefix(r.URL.Path, "/")
 	}
 	if name == "" || strings.Contains(name, "..") {
-		reviewNotFound(w)
+		h.reviewNotFoundPage(w, r)
 		return
 	}
 	var site fs.FS
@@ -387,23 +403,23 @@ func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if site == nil {
-		reviewNotFound(w)
+		h.reviewNotFoundPage(w, r)
 		return
 	}
 	f, err := site.Open(name)
 	if err != nil {
-		reviewNotFound(w)
+		h.reviewNotFoundPage(w, r)
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 2<<20 {
-		reviewNotFound(w)
+		h.reviewNotFoundPage(w, r)
 		return
 	}
 	b, err := io.ReadAll(io.LimitReader(f, (2<<20)+1))
 	if err != nil || len(b) > 2<<20 {
-		reviewNotFound(w)
+		h.reviewNotFoundPage(w, r)
 		return
 	}
 	if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {

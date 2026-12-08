@@ -3,6 +3,7 @@
 import type { PublicLang, Translator } from "./i18n";
 import { arrowToBottomIcon, arrowToTopIcon, brandMarkIcon, checkIcon, chevronIcon, linkIcon, toolsIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
+import { formatToolSummary } from "./tool-format";
 import type { Execution, PublicShareMessage, PublicSharePage } from "./types";
 
 const AGENT_LABELS: Record<string, string> = {
@@ -60,9 +61,9 @@ export function headerView(page: PublicSharePage | null, lang: PublicLang, t: Tr
     const items: HTMLElement[] = [];
 
     const agentModel = formatAgentDisplay(page);
-    if (agentModel) {
-      items.push(element("span", agentModel, "share-meta-badge"));
-    }
+    const sourceBadge = element("span", undefined, "share-meta-badge");
+    sourceBadge.append(brandMarkIcon("share-brand-mark share-meta-brand-mark"), element("span", agentModel || t("public-share.brand")));
+    items.push(sourceBadge);
     if (page.created_at) {
       const timeEl = element("time", formatDate(page.created_at, lang), "share-meta-item");
       timeEl.dateTime = page.created_at;
@@ -146,15 +147,17 @@ export function jumpControlsView(
 }
 
 export function footerView(page: PublicSharePage | null, lang: PublicLang, t: Translator): HTMLElement {
-  const footer = element("footer", undefined, "share-footer");
+  const footer = element("footer", undefined, page ? "share-footer" : "share-footer share-footer-minimal");
 
   const brand = element("span", undefined, "share-footer-brand");
   brand.append(brandMarkIcon(), element("span", t("public-share.brand")));
 
-  const items: HTMLElement[] = [brand, element("span", t("public-share.readonly_snapshot"), "share-footer-note")];
-
-  if (page?.expires_at) {
-    items.push(element("span", t("public-share.expires", { date: formatDate(page.expires_at, lang) }), "share-footer-expiry"));
+  const items: HTMLElement[] = [brand];
+  if (page) {
+    items.push(element("span", t("public-share.readonly_snapshot"), "share-footer-note"));
+    if (page.expires_at) {
+      items.push(element("span", t("public-share.expires", { date: formatDate(page.expires_at, lang) }), "share-footer-expiry"));
+    }
   }
 
   items.forEach((item, index) => {
@@ -167,19 +170,6 @@ export function footerView(page: PublicSharePage | null, lang: PublicLang, t: Tr
   });
 
   return footer;
-}
-
-function formatToolPayload(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-    try {
-      return JSON.stringify(JSON.parse(trimmed), null, 2);
-    } catch {
-      return raw;
-    }
-  }
-  return raw;
 }
 
 function truncateText(raw: string): { preview: string; truncated: boolean } {
@@ -239,38 +229,78 @@ function executionDisclosure(
 ): HTMLDetailsElement {
   const details = element("details", undefined, "share-work");
   details.open = open;
-  if (onToggle) {
-    details.addEventListener("toggle", () => onToggle(details.open));
-  }
 
   const summary = element("summary", undefined, "share-work-summary");
+  summary.setAttribute("role", "button");
+  summary.setAttribute("aria-expanded", String(open));
   summary.append(chevronIcon(), toolsIcon("share-icon share-work-icon"), element("span", workSummaryLabel(execution, t), "share-work-label"));
   details.append(summary);
+
+  details.addEventListener("toggle", () => {
+    summary.setAttribute("aria-expanded", String(details.open));
+    onToggle?.(details.open);
+  });
 
   const list = element("div", undefined, "share-work-list");
   for (const item of execution) {
     if (item.kind === "tool") {
-      const entry = element("section", undefined, "share-work-entry share-work-tool");
-      const head = element("div", undefined, "share-work-entry-head");
-      head.append(element("code", item.name, "share-tool-name"));
+      const summaryInfo = formatToolSummary(item, t);
+      const entry = element("section", undefined, summaryInfo.failed ? "share-work-entry share-work-tool is-error" : "share-work-entry share-work-tool");
+
+      const head = element("div", undefined, "share-tool-row-head");
+      const dot = element("span", undefined, summaryInfo.failed ? "share-tool-dot is-error" : "share-tool-dot");
+      dot.setAttribute("aria-hidden", "true");
+      head.append(dot);
+
+      head.append(element("span", summaryInfo.verb, "share-tool-verb"));
+      if (summaryInfo.toolLabel) {
+        head.append(element("span", summaryInfo.toolLabel, "share-tool-label"));
+      }
+      if (summaryInfo.target) {
+        head.append(element("code", summaryInfo.target, "share-tool-target"));
+      }
+      if (summaryInfo.failed) {
+        head.append(element("span", t("public-share.tool_failed"), "share-tool-error-badge"));
+      }
       entry.append(head);
 
-      const formattedArgs = formatToolPayload(item.arguments);
-      if (formattedArgs) {
-        const argBlock = element("div", undefined, "share-work-field");
-        argBlock.append(element("div", t("public-share.arguments"), "share-work-field-label"), truncatedCodeBlock(formattedArgs, t));
-        entry.append(argBlock);
+      if (summaryInfo.note) {
+        entry.append(element("p", summaryInfo.note, "share-tool-note"));
+      }
+      if (summaryInfo.failed && summaryInfo.failureSummary) {
+        entry.append(element("p", summaryInfo.failureSummary, "share-tool-error-line"));
       }
 
-      if (item.results.length > 0) {
-        const resBlock = element("div", undefined, "share-work-field");
-        resBlock.append(element("div", t("public-share.results"), "share-work-field-label"));
-        for (const result of item.results) {
-          if (result.text.trim()) {
-            resBlock.append(truncatedCodeBlock(formatToolPayload(result.text), t));
-          }
+      const hasExtraArgs = Boolean(summaryInfo.extraArgs);
+      const hasOutputs = summaryInfo.outputs.length > 0;
+      if (hasExtraArgs || hasOutputs) {
+        const toolDetails = element("details", undefined, "share-tool-details");
+        const toolSummary = element("summary", undefined, "share-tool-details-summary");
+        toolSummary.setAttribute("role", "button");
+        toolSummary.setAttribute("aria-expanded", "false");
+        const disclosureLabel = hasOutputs ? t("public-share.show_output") : t("ui-disclosure.details");
+        toolSummary.append(chevronIcon("share-icon share-tool-details-chevron"), element("span", disclosureLabel));
+        toolDetails.append(toolSummary);
+        toolDetails.addEventListener("toggle", () => {
+          toolSummary.setAttribute("aria-expanded", String(toolDetails.open));
+        });
+
+        const detailBody = element("div", undefined, "share-tool-details-body");
+        if (summaryInfo.extraArgs) {
+          const argBlock = element("div", undefined, "share-work-field");
+          argBlock.append(element("div", t("public-share.arguments"), "share-work-field-label"), truncatedCodeBlock(summaryInfo.extraArgs, t));
+          detailBody.append(argBlock);
         }
-        entry.append(resBlock);
+        if (hasOutputs) {
+          const resBlock = element("div", undefined, "share-work-field");
+          resBlock.append(element("div", t("public-share.tool_output"), "share-work-field-label"));
+          for (const out of summaryInfo.outputs) {
+            resBlock.append(truncatedCodeBlock(out, t));
+          }
+          detailBody.append(resBlock);
+        }
+        toolDetails.append(detailBody);
+        entry.append(toolDetails);
       }
       list.append(entry);
     } else if (item.kind === "agent") {

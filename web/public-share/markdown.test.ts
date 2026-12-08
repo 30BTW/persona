@@ -202,4 +202,27 @@ describe("public-share Markdown renderer", () => {
     expect(host.textContent).toContain("Inline payload");
     expect(host.textContent).toContain("Script image");
   });
+
+  it("marks long text table columns with md-col-text while keeping short columns compact", () => {
+    const md = [
+      "| Date | Item | Qty | Amount | Notes |",
+      "| --- | --- | ---: | ---: | --- |",
+      "| 2026-11-12 | Layout | 1 | $4,200 | On mobile screens, long note text needs a minimum column width so the table scrolls horizontally instead of squeezing vertically. |",
+    ].join("\n");
+    const host = renderHtmlHost(md);
+    const headers = [...host.querySelectorAll("thead th")];
+    const cells = [...host.querySelectorAll("tbody td")];
+    expect(headers[0].classList.contains("md-col-text")).toBe(false);
+    expect(headers[4].classList.contains("md-col-text")).toBe(true);
+    expect(cells[4].classList.contains("md-col-text")).toBe(true);
+    expect(host.querySelector("[style]")).toBeNull();
+  });
+
+  it("adds md-ol-wide when ordered lists reach three-digit markers", () => {
+    const shortList = renderHtmlHost("1. One\n2. Two\n3. Three");
+    expect(shortList.querySelector("ol")?.classList.contains("md-ol-wide")).toBe(false);
+
+    const wideList = renderHtmlHost("99. Ninety-nine\n100. One hundred");
+    expect(wideList.querySelector("ol")?.classList.contains("md-ol-wide")).toBe(true);
+  });
 });

@@ -226,3 +226,88 @@ func TestInjectSharePageMeta(t *testing.T) {
 		t.Fatalf("unexpected fallback metadata: %s", fallback)
 	}
 }
+
+func TestShareUnavailablePagesAndFavicons(t *testing.T) {
+	cfg := &Config{
+		PublicURL: "https://app.example.com",
+		dir:       t.TempDir(),
+		Sharing:   &SharingConfig{PublicOrigin: "https://share.example.com"},
+	}
+	h := &Hub{cfg: cfg}
+	handler := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// Browser requests on invalid share-origin paths and app-origin /share paths return branded localized 404 HTML.
+	for _, tc := range []struct {
+		url      string
+		lang     string
+		wantText string
+		wantIcon string
+	}{
+		{"https://share.example.com/", "en-US,en;q=0.9", "Link unavailable — Persona", `href="/favicon-light.png"`},
+		{"https://share.example.com/share/truncated", "zh-CN,zh;q=0.9", "链接不存在或已失效", `href="/favicon.ico"`},
+		{"https://share.example.com/share/", "ja-JP,ja;q=0.9", "リンクは無効です — Persona", `href="/favicon-dark.png"`},
+		{"https://app.example.com/share", "en-US", "Link unavailable — Persona", `href="/app-icon-64.png"`},
+		{"https://app.example.com/share/truncated", "zh-CN", "链接已失效 — Persona", `href="/app-icon-dark-64.png"`},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+		req.Header.Set("Accept-Language", tc.lang)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want 404", tc.url, w.Code)
+		}
+		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("%s Content-Type = %q, want text/html", tc.url, ct)
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, tc.wantText) || !strings.Contains(body, tc.wantIcon) {
+			t.Fatalf("%s body missing %q or %q: %s", tc.url, tc.wantText, tc.wantIcon, body)
+		}
+		if strings.Contains(body, "Read-only snapshot") || strings.Contains(body, "只读快照") {
+			t.Fatalf("%s unavailable footer must not mention Read-only snapshot", tc.url)
+		}
+	}
+
+	// JSON requests and API paths keep returning JSON 404.
+	for _, tc := range []struct {
+		method string
+		url    string
+		accept string
+	}{
+		{http.MethodGet, "https://share.example.com/", "application/json"},
+		{http.MethodGet, "https://share.example.com/share/truncated", "application/json, */*;q=0.8"},
+		{http.MethodGet, "https://share.example.com/api/v1/health", "text/html"},
+		{http.MethodGet, "https://app.example.com/api/public/agent-shares/invalid", "text/html"},
+		{http.MethodPost, "https://share.example.com/share/truncated", "text/html"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.url, nil)
+		req.Header.Set("Accept", tc.accept)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("%s %s (Accept: %s) = %d %q, want 404 JSON", tc.method, tc.url, tc.accept, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+
+	// Share origin serves light, dark, and ICO Persona favicons with HTTP 200 and same-origin CSP.
+	for _, tc := range []struct {
+		path string
+		ct   string
+	}{
+		{"/favicon.ico", "image/x-icon"},
+		{"/favicon-light.png", "image/png"},
+		{"/favicon-dark.png", "image/png"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://share.example.com"+tc.path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.ct || w.Body.Len() == 0 {
+			t.Fatalf("favicon %s: status=%d ct=%q len=%d", tc.path, w.Code, w.Header().Get("Content-Type"), w.Body.Len())
+		}
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "img-src 'self'") {
+			t.Fatalf("share CSP must allow same-origin favicons: %s", w.Header().Get("Content-Security-Policy"))
+		}
+	}
+}

@@ -351,6 +351,59 @@ func TestPortIndependenceMultiValueHeadersAndCLIUsage(t *testing.T) {
 	}
 }
 
+func TestProxyFaviconsAndBrandedUnavailableNegotiation(t *testing.T) {
+	h := testProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/favicon.ico":
+			w.Header().Set("Content-Type", "image/x-icon")
+			_, _ = w.Write([]byte{0, 0, 1, 0, 1, 0})
+		case "/favicon-light.png", "/favicon-dark.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte{0x89, 'P', 'N', 'G'})
+		default:
+			t.Errorf("unexpected upstream path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	for _, tc := range []struct {
+		path string
+		ct   string
+	}{
+		{"/favicon.ico", "image/x-icon"},
+		{"/favicon-light.png", "image/png"},
+		{"/favicon-dark.png", "image/png"},
+	} {
+		w := request(h, http.MethodGet, tc.path, "share.example.test:18081")
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.ct {
+			t.Fatalf("%s = %d %q", tc.path, w.Code, w.Header().Get("Content-Type"))
+		}
+		assertHeaders(t, w.Header())
+	}
+
+	// Browser navigation to root or truncated share link returns branded localized 404 HTML without hitting hub.
+	rHTML := httptest.NewRequest(http.MethodGet, "/share/truncated", nil)
+	rHTML.Host = "share.example.test:18081"
+	rHTML.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+	rHTML.Header.Set("Accept-Language", "zh-CN")
+	wHTML := httptest.NewRecorder()
+	h.ServeHTTP(wHTML, rHTML)
+	if wHTML.Code != http.StatusNotFound || !strings.HasPrefix(wHTML.Header().Get("Content-Type"), "text/html") || !strings.Contains(wHTML.Body.String(), "链接不存在或已失效") {
+		t.Fatalf("browser 404 = %d %q %s", wHTML.Code, wHTML.Header().Get("Content-Type"), wHTML.Body.String())
+	}
+	assertHeaders(t, wHTML.Header())
+
+	// Explicit JSON accept or API path still returns JSON 404.
+	rJSON := httptest.NewRequest(http.MethodGet, "/", nil)
+	rJSON.Host = "share.example.test:18081"
+	rJSON.Header.Set("Accept", "application/json")
+	wJSON := httptest.NewRecorder()
+	h.ServeHTTP(wJSON, rJSON)
+	if wJSON.Code != http.StatusNotFound || wJSON.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("json 404 = %d %q", wJSON.Code, wJSON.Header().Get("Content-Type"))
+	}
+	assertHeaders(t, wJSON.Header())
+}
+
 func requireNoError(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

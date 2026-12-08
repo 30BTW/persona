@@ -190,6 +190,40 @@ function alignClass(align: string | null | undefined): string | null {
   return null;
 }
 
+function collectNodeText(nodes: readonly Nodes[]): string {
+  let out = "";
+  for (const node of nodes) {
+    if ("value" in node && typeof node.value === "string") {
+      out += node.value;
+    } else if ("children" in node && Array.isArray(node.children)) {
+      out += collectNodeText(node.children as Nodes[]);
+    }
+  }
+  return out;
+}
+
+function displayWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    width += cp >= 0x1100 ? 2 : 1;
+  }
+  return width;
+}
+
+function detectTextColumns(rows: readonly TableRow[]): boolean[] {
+  const colCount = rows.reduce((max, row) => Math.max(max, row.children.length), 0);
+  const maxWidths = Array.from({ length: colCount }, () => 0);
+  for (let r = 1; r < rows.length; r++) {
+    const cells = rows[r].children as TableCell[];
+    for (let i = 0; i < cells.length; i++) {
+      const w = displayWidth(collectNodeText(cells[i].children).trim());
+      if (w > maxWidths[i]) maxWidths[i] = w;
+    }
+  }
+  return maxWidths.map((w) => w >= 30);
+}
+
 function renderTable(node: Table, ctx: RenderContext, depth: number): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "md-table-wrap";
@@ -198,6 +232,7 @@ function renderTable(node: Table, ctx: RenderContext, depth: number): HTMLElemen
   const aligns = node.align ?? [];
 
   const rows = node.children as TableRow[];
+  const textCols = detectTextColumns(rows);
   if (rows.length > 0) {
     const thead = document.createElement("thead");
     const tr = document.createElement("tr");
@@ -206,7 +241,8 @@ function renderTable(node: Table, ctx: RenderContext, depth: number): HTMLElemen
       const th = document.createElement("th");
       th.scope = "col";
       const cls = alignClass(aligns[i]);
-      if (cls) th.className = cls;
+      if (cls) th.classList.add(cls);
+      if (textCols[i]) th.classList.add("md-col-text");
       renderChildren(th, cell.children, ctx, depth + 1);
       tr.append(th);
     }
@@ -222,7 +258,8 @@ function renderTable(node: Table, ctx: RenderContext, depth: number): HTMLElemen
       for (let i = 0; i < cells.length; i++) {
         const td = document.createElement("td");
         const cls = alignClass(aligns[i]);
-        if (cls) td.className = cls;
+        if (cls) td.classList.add(cls);
+        if (textCols[i]) td.classList.add("md-col-text");
         renderChildren(td, cells[i].children, ctx, depth + 1);
         tr.append(td);
       }
@@ -239,8 +276,12 @@ function renderList(node: List, ctx: RenderContext, depth: number): HTMLElement 
   let listEl: HTMLOListElement | HTMLUListElement;
   if (node.ordered) {
     const ol = document.createElement("ol");
-    if (typeof node.start === "number" && node.start !== 1) {
-      ol.start = node.start;
+    const start = typeof node.start === "number" ? node.start : 1;
+    if (start !== 1) {
+      ol.start = start;
+    }
+    if (start + Math.max(0, node.children.length - 1) >= 100) {
+      ol.classList.add("md-ol-wide");
     }
     listEl = ol;
   } else {

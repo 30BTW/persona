@@ -2455,6 +2455,86 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	}
 }
 
+func TestArtifactsUnavailablePagesFaviconsAndNegotiation(t *testing.T) {
+	h := newTestHub(t)
+	h.cfg.PublicURL = "https://app.example.com"
+	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	handler := h.artifactsDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// Browser requests on publish root, malformed links, and unknown/revoked tokens return the branded localized 404 HTML.
+	unknownTok, _, err := newArtifactToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		lang string
+		want string
+	}{
+		{"/", "en-US", "Link unavailable — Persona"},
+		{"/s/truncated", "zh-CN", "链接不存在或已失效"},
+		{"/s/" + unknownTok + "/", "ja-JP", "リンクは無効です — Persona"},
+		{"/p/" + unknownTok + "/", "en-US", "This link doesn&#39;t exist or is no longer available"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "https://pages.example.com"+tc.path, nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+		req.Header.Set("Accept-Language", tc.lang)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want 404", tc.path, w.Code)
+		}
+		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("%s Content-Type = %q, want text/html", tc.path, ct)
+		}
+		if !strings.Contains(w.Body.String(), tc.want) || !strings.Contains(w.Body.String(), `href="/favicon.ico"`) {
+			t.Fatalf("%s body missing %q or favicon: %s", tc.path, tc.want, w.Body.String())
+		}
+		if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'none'") || strings.Contains(csp, "unsafe-inline") {
+			t.Fatalf("%s unexpected unavailable CSP: %s", tc.path, csp)
+		}
+	}
+
+	// JSON requests, API paths on publish origin, and direct internal artifact paths on non-artifact hosts return JSON 404.
+	for _, tc := range []struct {
+		method string
+		url    string
+		accept string
+	}{
+		{http.MethodGet, "https://pages.example.com/", "application/json"},
+		{http.MethodGet, "https://pages.example.com/s/" + unknownTok + "/", "application/json"},
+		{http.MethodGet, "https://pages.example.com/api/v1/health", "text/html"},
+		{http.MethodPost, "https://pages.example.com/s/" + unknownTok + "/", "text/html"},
+		{http.MethodGet, "https://app.example.com/api/public/artifacts/site/" + unknownTok + "/", "text/html"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.url, nil)
+		req.Header.Set("Accept", tc.accept)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("%s %s = %d %q, want 404 JSON", tc.method, tc.url, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+
+	// Publish origin serves Persona favicons.
+	for _, tc := range []struct {
+		path string
+		ct   string
+	}{
+		{"/favicon.ico", "image/x-icon"},
+		{"/favicon-light.png", "image/png"},
+		{"/favicon-dark.png", "image/png"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://pages.example.com"+tc.path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.ct || w.Body.Len() == 0 {
+			t.Fatalf("publish favicon %s: status=%d ct=%q len=%d", tc.path, w.Code, w.Header().Get("Content-Type"), w.Body.Len())
+		}
+	}
+}
+
 // artifactTestDevice stores a device token for this test under a fresh id, fails the test if it cannot, and revokes it
 // when the test ends; it returns the bearer token. The tests share one database across runs (go test -count=N), so a
 // fixed id would collide with the token an earlier run left and, with the error dropped, the new bearer would get a 401.

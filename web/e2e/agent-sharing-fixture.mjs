@@ -21,7 +21,7 @@ const messages = [
   ...Array.from({ length: 99 }, (_, i) => ({ message_id: `message-${i + 3}`, role: i % 2 ? "assistant" : "user", text: `Synthetic historical message ${i + 3}.` })),
 ];
 let shares = []; let selections = new Map(); let activePublicShare = null; let prepared = new Map(); let previewCounter = 0; let creation = 0; let mode = "ok";
-const publicHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, noarchive", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'" };
+const publicHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, noarchive", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'" };
 const json = (res, data, status = 200) => { res.writeHead(status, { ...publicHeaders, "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
 const project = (rows, tools = false) => rows.map(({ execution, ...m }) => ({ ...m, ...(tools && execution ? { execution } : {}) }));
 const choose = (selection) => selection.mode === "all" ? messages : selection.mode === "from" ? messages.slice(messages.findIndex((m) => m.message_id === selection.from_message_id)) : messages.filter((m) => selection.message_ids.includes(m.message_id));

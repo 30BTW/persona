@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/netproxy"
 	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/publicpage"
 	"github.com/nwverse/persona/server/internal/shareproof"
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/netutil"
@@ -38,8 +39,9 @@ const (
 	maxResponse    = 1 << 20
 	maxRelays      = 16
 	maxConnections = 64
-	csp            = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
 )
+
+var csp = publicpage.ShareViewerCSP()
 
 // Config pins both the external authority and a literal-loopback upstream. Listen must be unprivileged.
 type Config struct {
@@ -111,7 +113,24 @@ func localError(w http.ResponseWriter, status int, code string) {
 	_, _ = fmt.Fprintf(w, "{\"code\":%q}\n", code)
 }
 
+func localNotFound(w http.ResponseWriter, r *http.Request) {
+	setSafetyHeaders(w.Header())
+	apiPath := r != nil && strings.HasPrefix(r.URL.Path, "/api/")
+	if publicpage.WantsJSON(r, apiPath) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		if r == nil || r.Method != http.MethodHead {
+			_, _ = io.WriteString(w, "{\"code\":\"not_found\"}\n")
+		}
+		return
+	}
+	publicpage.WriteUnavailableHTML(w, r, http.StatusNotFound)
+}
+
 func publicPath(p string) bool {
+	if publicpage.IsFaviconPath(p) {
+		return true
+	}
 	for _, prefix := range []string{"/share/", shareproof.APIPrefix} {
 		if token, ok := strings.CutPrefix(p, prefix); ok {
 			return len(token) == 64 && validName(token, false)
@@ -146,7 +165,7 @@ func hasUpgradeRequest(h http.Header) bool {
 	return false
 }
 
-var publicMedia = map[string]bool{"application/json": true, "text/html": true, "text/css": true, "text/javascript": true, "application/javascript": true, "text/plain": true}
+var publicMedia = map[string]bool{"application/json": true, "text/html": true, "text/css": true, "text/javascript": true, "application/javascript": true, "text/plain": true, "image/png": true, "image/x-icon": true}
 
 func boundedResponse(r *http.Response) (*bytes.Buffer, error) {
 	defer r.Body.Close()
@@ -280,7 +299,7 @@ func sharingHandler(c Config, upstream, origin *url.URL) (http.Handler, *http.Tr
 	slots := make(chan struct{}, maxRelays)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.EqualFold(r.Host, origin.Host) || r.URL.IsAbs() || r.URL.RawPath != "" || r.URL.Opaque != "" || !publicPath(r.URL.Path) || len(r.RequestURI) > 4096 || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || hasUpgradeRequest(r.Header) {
-			localError(w, 404, "not_found")
+			localNotFound(w, r)
 			return
 		}
 		scoped := strings.HasPrefix(r.URL.Path, shareproof.APIPrefix) // publicPath already validated the token
@@ -288,7 +307,7 @@ func sharingHandler(c Config, upstream, origin *url.URL) (http.Handler, *http.Tr
 		if scoped {
 			var ok bool
 			if peer, ok = shareproof.Peer(r.RemoteAddr); !ok {
-				localError(w, 404, "not_found")
+				localNotFound(w, r)
 				return
 			}
 			if lostAuthentication.Load() {

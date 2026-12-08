@@ -85,12 +85,23 @@ describe("public message rendering", () => {
     const collapsed = messageView(message, en, { open: false, onToggleWork, highlight: false });
     const details = collapsed.querySelector("details")!;
     expect(details.open).toBe(false);
-    expect(details.querySelector("summary")?.textContent).toContain("Used 3 tools");
+    const summary = details.querySelector("summary")!;
+    expect(summary.textContent).toContain("Used 3 tools");
+    expect(summary.getAttribute("role")).toBe("button");
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
 
     const expanded = messageView(message, en, { open: true, highlight: false });
     expect(expanded.querySelector("details")?.open).toBe(true);
-    // Pretty-printed JSON arguments
-    expect(expanded.querySelector(".share-tool-pre")?.textContent).toContain('  "path": "main.go"');
+    expect(expanded.querySelector("summary.share-work-summary")?.getAttribute("aria-expanded")).toBe("true");
+    // Readable action summary instead of raw JSON arguments
+    const firstTool = expanded.querySelector(".share-work-tool")!;
+    expect(firstTool.querySelector(".share-tool-verb")?.textContent).toBe("Read");
+    expect(firstTool.querySelector(".share-tool-target")?.textContent).toBe("main.go");
+    // Tool output stays collapsed by default behind a nested disclosure
+    const outputDetails = firstTool.querySelector<HTMLDetailsElement>("details.share-tool-details")!;
+    expect(outputDetails.open).toBe(false);
+    expect(outputDetails.querySelector("summary")?.getAttribute("role")).toBe("button");
+    expect(outputDetails.querySelector("summary")?.textContent).toContain("Show output");
 
     // Truncated output with the shared fold's Show full text / Show less toggle
     const toggle = expanded.querySelector<HTMLButtonElement>(".share-tool-toggle")!;
@@ -105,6 +116,32 @@ describe("public message rendering", () => {
     toggle.click();
     expect(toggle.textContent).toBe("Show full text");
     expect(codeEl.textContent).not.toContain("line-15");
+  });
+
+  it("highlights failed tool calls and preserves secret redaction markers", () => {
+    const view = messageView(
+      {
+        message_id: "m-fail",
+        role: "assistant",
+        text: "Command failed.",
+        execution: [
+          {
+            kind: "tool",
+            tool_id: "t-err",
+            name: "Bash",
+            arguments: JSON.stringify({ command: "curl -H 'Authorization: Bearer [REDACTED]' https://example.com" }),
+            results: [{ text: "Error: permission denied\nexit status 1" }],
+          },
+        ],
+      },
+      en,
+      { open: true, highlight: false },
+    );
+    const tool = view.querySelector(".share-work-tool")!;
+    expect(tool.classList.contains("is-error")).toBe(true);
+    expect(tool.querySelector(".share-tool-target")?.textContent).toContain("[REDACTED]");
+    expect(tool.querySelector(".share-tool-error-badge")?.textContent).toBe("Failed");
+    expect(tool.querySelector(".share-tool-error-line")?.textContent).toContain("permission denied");
   });
 });
 
@@ -138,12 +175,13 @@ describe("public header and footer content", () => {
     expect(header.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-07T09:30:00Z");
     expect(header.textContent).not.toMatch(/sensitive|New messages included|Expires/i);
 
-    const fallbackHeader = headerView({ ...samplePage, title: undefined, total_messages: 1 }, "en", en);
+    const fallbackHeader = headerView({ ...samplePage, title: undefined, agent: undefined, agent_label: undefined, model: undefined, total_messages: 1 }, "en", en);
     expect(fallbackHeader.querySelector("h1")?.textContent).toBe("Shared conversation");
+    expect(fallbackHeader.querySelector(".share-meta-badge")?.textContent).toBe("Persona");
     expect(fallbackHeader.textContent).toContain("1 message");
   });
 
-  it("renders a slim footer with branding, read-only snapshot note, and expiry only when present", () => {
+  it("renders a slim footer with branding, read-only snapshot note only when a page is loaded, and expiry when present", () => {
     const withExpiry = footerView(samplePage, "en", en);
     expect(withExpiry.textContent).toContain("Persona");
     expect(withExpiry.textContent).toContain("Read-only snapshot");
@@ -153,6 +191,11 @@ describe("public header and footer content", () => {
     expect(withoutExpiry.textContent).toContain("Persona");
     expect(withoutExpiry.textContent).toContain("Read-only snapshot");
     expect(withoutExpiry.textContent).not.toContain("Expires");
+
+    const unavailableFooter = footerView(null, "en", en);
+    expect(unavailableFooter.textContent).toContain("Persona");
+    expect(unavailableFooter.textContent).not.toContain("Read-only snapshot");
+    expect(unavailableFooter.classList.contains("share-footer-minimal")).toBe(true);
   });
 });
 

@@ -312,3 +312,12 @@ describe("copyText", () => {
     expect(ta.remove).toHaveBeenCalled();
   });
 });
+
+describe("Button dark-mode disabled tones", () => {
+  it("subdues disabled primary buttons in dark mode using design-system tokens", () => {
+    const html = renderToStaticMarkup(<Button tone="primary" disabled>Sign in</Button>);
+    expect(html).toContain("dark:disabled:bg-hover-2");
+    expect(html).toContain("dark:disabled:text-ink-3");
+    expect(html).toContain("dark:disabled:shadow-hairline");
+  });
+});

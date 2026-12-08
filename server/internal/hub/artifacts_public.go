@@ -14,6 +14,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/publicpage"
 )
 
 const (
@@ -123,17 +125,35 @@ func (a *artifactIngress) enter(remoteAddr, tokenHash string, isHTML bool, limit
 	}, true
 }
 
-func artifactNotFound(w http.ResponseWriter, r *http.Request) {
+func artifactUnavailableHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Robots-Tag", "noindex, noarchive, nofollow")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", publicpage.UnavailableCSP())
+}
+
+func artifactNotFoundJSON(w http.ResponseWriter, r *http.Request) {
+	artifactUnavailableHeaders(w)
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotFound)
 	if r == nil || r.Method != http.MethodHead {
-		_, _ = w.Write([]byte("Not Found\n"))
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "not_found", "error": i18n.T(i18n.En, "sharing.unavailable_heading")})
 	}
+}
+
+func artifactNotFound(w http.ResponseWriter, r *http.Request) {
+	apiPath := r != nil && strings.HasPrefix(r.URL.Path, "/api/") &&
+		!strings.HasPrefix(r.URL.Path, publicArtifactSitePrefix) &&
+		!strings.HasPrefix(r.URL.Path, publicArtifactPreviewPrefix)
+	if publicpage.WantsJSON(r, apiPath) {
+		artifactNotFoundJSON(w, r)
+		return
+	}
+	artifactUnavailableHeaders(w)
+	publicpage.WriteUnavailableHTML(w, r, http.StatusNotFound)
 }
 
 func isArtifactHTMLRequestPath(rel string) bool {
@@ -153,6 +173,9 @@ func (h *Hub) artifactsDispatcher(next http.Handler) http.Handler {
 		if canonOrigin, matched := h.artifactsHostMatch(r.Host); matched {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				artifactNotFound(w, r)
+				return
+			}
+			if publicpage.ServeFavicon(w, r) {
 				return
 			}
 			if r.URL.Path == "/robots.txt" && r.URL.RawPath == "" {
@@ -220,7 +243,7 @@ func (h *Hub) artifactsDispatcher(next http.Handler) http.Handler {
 
 		// Non-artifact hosts must NEVER serve published sites or pre-publish previews.
 		if strings.HasPrefix(r.URL.Path, publicArtifactSitePrefix) || strings.HasPrefix(r.URL.Path, publicArtifactPreviewPrefix) {
-			artifactNotFound(w, r)
+			artifactNotFoundJSON(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)

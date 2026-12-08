@@ -442,6 +442,7 @@ go server/internal/promptcontent core
 go server/internal/prompts core
 go server/internal/proto core
 go server/internal/proxyproto core
+go server/internal/publicpage core
 go server/internal/pushcrypto core
 go server/internal/quota core
 go server/internal/recordingcli core

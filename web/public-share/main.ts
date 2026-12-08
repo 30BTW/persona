@@ -317,9 +317,15 @@ function render(state: ViewerState): void {
     return;
   }
 
-  document.title = `${t("public-share.title")} — ${t("public-share.brand")}`;
   const phase = state.phase === "unavailable" ? "unavailable" : state.phase === "error" ? "error" : "loading";
-  const main = element("main", undefined, "share-main");
+  const stateTitle =
+    phase === "unavailable"
+      ? t("public-share.unavailable_title")
+      : phase === "error"
+        ? t("public-share.error_title")
+        : t("public-share.title");
+  document.title = `${stateTitle} — ${t("public-share.brand")}`;
+  const main = element("main", undefined, "share-main share-main-state");
   const box = stateView(phase, t, state.busy, phase === "error" ? () => viewer.retry() : undefined);
   const footer = footerView(null, lang, t);
   main.append(box, footer);

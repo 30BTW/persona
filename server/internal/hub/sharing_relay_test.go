@@ -216,8 +216,11 @@ func TestShareTrustedRelayAndAnonymousCenterDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = request("GET", "http://share.example.test:18661/share/"+token, "", false)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "Synthetic Share Title") || !strings.Contains(w.Body.String(), `<meta property="og:title" content="Shared conversation" />`) {
-		t.Fatalf("retired share leaked title into OG meta: %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "Synthetic Share Title") ||
+		!strings.Contains(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(w.Body.String(), "<title>Link unavailable — Persona</title>") ||
+		strings.Contains(w.Body.String(), "Read-only snapshot") {
+		t.Fatalf("retired share should return branded 404 HTML without leaked title: %d %s", w.Code, w.Body.String())
 	}
 	w = request("GET", "http://share.example.test:18661/api/public/agent-shares/"+token, "", false)
 	if w.Code != 404 {
