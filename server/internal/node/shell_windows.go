@@ -1,10 +1,8 @@
 package node
 
 import (
-	"os"
 	"os/exec"
 
-	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -22,11 +20,10 @@ func codexStartShellProgram() string { return loginShellProgram() }
 // shellFlag is the command mode for a PowerShell script. Profiles remain enabled.
 func shellFlag(string) string { return "-Command" }
 
-// PERSONA_PWSH is an explicit executable override. Herdr's configured PowerShell
-// comes next so service and interactive launches use the same installation.
+// windowsPowerShell is osproc.PersonaPowerShell: PERSONA_PWSH, then Herdr's configured PowerShell, so service and
+// interactive launches (and modules' commands) use the same installation.
 func windowsPowerShell() (string, error) {
-	home, _ := os.UserHomeDir()
-	return osproc.PowerShell(herdr.TerminalDefaultShell(home))
+	return osproc.PersonaPowerShell()
 }
 
 func checkedPowerShell(path string) (string, error) {

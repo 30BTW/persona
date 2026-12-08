@@ -22,7 +22,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -50,8 +49,7 @@ func (p *Provider) credential(ctx context.Context) (string, error) {
 		var stderr bytes.Buffer
 		cmd := exec.CommandContext(ctx, "sh", "-c", p.KeyCommand)
 		if runtime.GOOS == "windows" {
-			home, _ := os.UserHomeDir()
-			ps, err := osproc.PowerShell(herdr.TerminalDefaultShell(home))
+			ps, err := osproc.PersonaPowerShell()
 			if err != nil {
 				return "", err
 			}

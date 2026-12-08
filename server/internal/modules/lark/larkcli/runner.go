@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/cliwire"
-	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -1963,8 +1962,7 @@ func (r *Runner) binary(ctx context.Context) (string, error) {
 		defer cancel()
 		cmd := exec.CommandContext(lookupCtx, loginShell(), "-lc", "command -v -- "+shellQuote(bin))
 		if runtime.GOOS == "windows" {
-			home, _ := os.UserHomeDir()
-			ps, psErr := osproc.PowerShell(herdr.TerminalDefaultShell(home))
+			ps, psErr := osproc.PersonaPowerShell()
 			if psErr != nil {
 				return "", cliError(KindNotInstalled, psErr)
 			}
