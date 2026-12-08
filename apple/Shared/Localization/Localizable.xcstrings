@@ -266333,6 +266333,30 @@
       },
       "extractionState": "manual"
     },
+    "View All Chats [Assistant Sidebar 25970]": {
+      "comment": "The row under the chats in the iPhone drawer that opens All Chats (as the web sidebar's View all chats)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View All Chats"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのチャットを表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看全部对话"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "VNC": {
       "shouldTranslate": true,
       "localizations": {

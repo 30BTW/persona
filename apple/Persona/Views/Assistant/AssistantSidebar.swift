@@ -909,7 +909,8 @@ struct AssistantSidebar: View {
     @ViewBuilder private var whole: some View {
         let out = drawer?.isOut ?? true
         let all = shownConversations
-        let archived = shownArchived
+        // The Tab Bar layout's drawer has no Archived row (#25970): it does not read every session for a count it never shows.
+        let archived = tabDrawer ? 0 : shownArchived
         VStack(spacing: 0) {
             topBar
                 .padding(.horizontal, Theme.Space.xl)
@@ -1975,34 +1976,38 @@ extension AssistantSidebar {
         if !recent.isEmpty {
             recentHeading(recent)
         }
-        // The Tab Bar layout's drawer says All beside the heading instead (the owner, variant B): the drawer is the
-        // chats now, so the full list belongs on their heading and not in a row under them.
-        if !tabDrawer { allChatsRow }
-        archivedRow(archived)
+        // The Tab Bar layout's drawer ends the chats with View All Chats, as the web's sidebar does (#25970), and the
+        // archived ones are All Chats' Archived filter there, as on the web; the other layouts keep their All Chats row
+        // and their Archived row.
+        if tabDrawer {
+            viewAllChatsRow
+        } else {
+            allChatsRow
+            archivedRow(archived)
+        }
     }
 
-    /// All beside the chats' heading, in the Tab Bar layout's drawer (#24480, variant B): the same full list as
-    /// `allChatsRow`, where the owner asked for it — the drawer is the chats there, so their heading carries the way
-    /// to all of them and no row stands under them for it.
-    private var allChatsOnHeading: some View {
+    /// View All Chats under the chats, in the Tab Bar layout's drawer (#25970, the owner: as the web's sidebar ends
+    /// its Persona chats, `SidebarFooterLink`): the words and a chevron after them, in the Recent heading's size and
+    /// color. It stays while Recent is folded or empty, so every chat is always one tap away (on the heading, as
+    /// #24480 had it, All went with an empty Recent). No count beside it: the web counts the chats it holds, but the hub
+    /// sends no total, and a count is the hub's to give (docs/architecture/server-first-logic.md).
+    private var viewAllChatsRow: some View {
         Button { ui.autoList = AutoConversationsRoute(source: nil) } label: {
             HStack(spacing: Theme.Space.xxs) {
-                // The catalog's own "All", already translated, as the sidebar's directions row and Knowledge use it:
-                // a key of my own would have read as its English text in every other language until someone noticed
-                // (the l10n check passes a SwiftUI literal key the catalog lacks).
-                Text("All")
+                Text("View All Chats [Assistant Sidebar 25970]")
                     .font(Theme.Font.caption)
                     .foregroundStyle(Color.secondary)
                     .lineLimit(1)
                 ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.captionStrong).foregroundStyle(Color.secondary)
+                Spacer(minLength: 0)
             }
-            .padding(.trailing, Theme.Space.m)
-            .padding(.top, Theme.Space.l)
-            .padding(.bottom, Theme.Space.xs)
+            .padding(.horizontal, Theme.Space.m)
+            .padding(.vertical, Theme.Sidebar.rowPadding)
+            .scaledFrame(minHeight: Theme.Sidebar.row)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "All Chats"))
         .accessibilityIdentifier("sidebar-all-chats")
     }
 
@@ -2127,16 +2132,14 @@ extension AssistantSidebar {
     @ViewBuilder private func recentHeading(_ recent: [Session]) -> some View {
         let holdsCurrent = current.map { key in recent.contains { $0.key == key } } ?? false
         let open = !recentFolded || holdsCurrent
-        // Only the heading goes beside All; the rows below are the list's own (wrapping the whole thing laid the
-        // chats out sideways in one row, 12-07).
-        let fold = Button {
+        Button {
             withAnimation(Theme.Motion.state) { recentFolded.toggle() }
             Haptics.tap()
         } label: {
             HStack {
                 Text("Recent").font(Theme.Font.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                // All stands at the trailing end in the Tab Bar layout's drawer, so the fold's own chevron keeps to
-                // the name instead of crossing the row to meet it.
+                // The Tab Bar layout's drawer keeps the fold's chevron by the name, as the web's Recent does (#24480);
+                // the heading still folds from anywhere across the row.
                 if !tabDrawer { Spacer(minLength: 0) }
                 ThemedIcon(Theme.Icon.disclosure)
                     .font(Theme.Font.captionStrong)
@@ -2144,6 +2147,7 @@ extension AssistantSidebar {
                     .rotationEffect(.degrees(open ? 90 : 0))
                     .animation(Theme.Motion.state, value: open)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, Theme.Space.m)
             .padding(.top, Theme.Space.l)
             .padding(.bottom, Theme.Space.xs)
@@ -2157,16 +2161,6 @@ extension AssistantSidebar {
             withAnimation(Theme.Motion.state) { recentFolded.toggle() }
         }
         .accessibilityIdentifier("sidebar-recent-fold")
-        if tabDrawer {
-            // Siblings, not one inside the other: a Button in a Button's label leaves both untappable (#24865).
-            HStack(spacing: Theme.Space.flush) {
-                fold
-                Spacer(minLength: Theme.Space.s)
-                allChatsOnHeading
-            }
-        } else {
-            fold
-        }
         if open {
             let shown = recent.map(\.sessionID)
             ForEach(recent) { row($0, among: shown) }

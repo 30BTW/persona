@@ -3654,3 +3654,17 @@ else.** Chrome over a shell whose bars are overlays takes its own room instead �
 at the root (`RootView.DemoStripAbove`) — which shortens the container every page is laid out in. Keep the stack in
 place whether or not the strip shows, so turning the mode on does not rebuild the app under it, and draw the strip over
 its neighbour (`zIndex`), because the page below is free to spread its background into the safe area.
+
+## A UI test's row below the screen does not exist yet (2026-12-08, #26184)
+
+The drawer is a `List`, and a `List` makes only the rows on screen. When the Separate layout's drawer gained more places,
+the All Chats row slid below the screen, and three UI tests that waited for `sidebar-all-chats` to exist failed with
+"no All Chats row". Nothing in the app had broken: a person scrolls to the row. The tests had passed only while the row
+happened to fit. Wait for something that is always on screen (the Recent heading), then
+`for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }`, and swipe back down before
+looking for anything above. Look a heading up with `app.descendants(matching: .any)[id]`, not `app.buttons[id]`: the
+fold's identifier is on its cell, so it is not a button.
+
+The same day, #26012 reordered the tab bar and left `TabBarDrawerTests` asserting the old order of the drawer's places,
+which read the bar's list (#26229). **When you change an order the app reads from one list, grep the UI tests for the
+identifiers it orders** (`sidebar-place-…` as well as `shell-tab-…`), not only for the words.

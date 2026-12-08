@@ -2479,6 +2479,12 @@ if os.environ.get("MOCK_ASSISTANT_WORKING") == "1":
         if _s["session_id"] == ASK1:
             _s.update(status="working", state="working", state_since=ago(minutes=1), seen_at=None)
 
+# MOCK_ASSISTANT_ARCHIVED=<n> (#25970): n archived Persona chats, so the drawer's and All Chats' Archived show a count.
+for _n in range(int(os.environ.get("MOCK_ASSISTANT_ARCHIVED") or 0)):
+    _s = assistant_sess("b2e4d6f8-0000-4000-8000-%012d" % (500 + _n), "旧话题 %d" % (_n + 1), 60 * 24 * (10 + _n), "已经处理好了。")
+    _s.update(archived=True)
+    ASSISTANT.append(_s)
+
 
 def mock_png(w=96, h=64):
     """A made-up picture (a two-tone gradient) as base64 PNG, for photos the mock hands back."""
