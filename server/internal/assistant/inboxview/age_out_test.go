@@ -130,7 +130,8 @@ func TestInboxNoiseAgeOutKeepsIneligibleItems(t *testing.T) {
 		id   string
 		edit func(*assistant.InboxItem)
 	}{
-		{"recent", func(it *assistant.InboxItem) { it.UpdatedAt = now.Add(-6 * 24 * time.Hour) }},
+		// #25965: the noise review window is 24h, so a recent row is hours old, not days.
+		{"recent", func(it *assistant.InboxItem) { it.UpdatedAt = now.Add(-6 * time.Hour) }},
 		{"action", func(it *assistant.InboxItem) { it.Tier = assistant.TierAction }},
 		{"fyi", func(it *assistant.InboxItem) { it.Tier = assistant.TierFYI }},
 		{"untriaged", func(it *assistant.InboxItem) { it.Tier = "" }},

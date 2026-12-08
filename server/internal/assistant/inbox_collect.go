@@ -253,7 +253,10 @@ func (it *InboxItem) noiseCanAgeOut(cutoff time.Time) bool {
 
 func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 	b := &s.inbox
-	cutoff := inboxage.Cutoff(now, inboxWindow)
+	// Folded noise gets the short 24-hour owner review window (#25965), not the
+	// 7-day activity window used for older chats/mail history. Auto-filed rows
+	// stay in the 90-day done history and remain undoable.
+	cutoff := inboxage.NoiseCutoff(now)
 	var candidates []string
 	b.mu.Lock()
 	for id, it := range b.items {
