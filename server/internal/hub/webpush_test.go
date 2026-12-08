@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1090,4 +1091,189 @@ func TestWebPushUntaggedNoticesHaveNoTopic(t *testing.T) {
 			t.Fatalf("a notice that replaces nothing went out with Topic %q: a later untagged notice would replace it at the push service", topic)
 		}
 	}
+}
+
+type webPushRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn webPushRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestWebPushCancelDuringRetryBackoffSkipsPostOnceAndPreservesStatus(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWebPusher(nil, func(string, ...any) {})
+		w.retryWaits = []time.Duration{5 * time.Second}
+
+		var checkCalls, rtCalls atomic.Int32
+		w.check = func(endpoint string) (string, error) {
+			checkCalls.Add(1)
+			return "push.example.test", nil
+		}
+		w.client = &http.Client{
+			Transport: webPushRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if err := r.Context().Err(); err != nil {
+					return nil, err
+				}
+				rtCalls.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Body:       io.NopCloser(strings.NewReader("refused for the test")),
+					Header:     http.Header{},
+					Request:    r,
+				}, nil
+			}),
+		}
+
+		keys, err := w.key(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := webpushtest.NewBrowser("https://push.example.test/cancel-backoff")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.subscribe(webSub{
+			Device: "web-cancel", Endpoint: b.Sub.Endpoint, P256DH: b.Sub.P256DH, Auth: b.Sub.Auth, Key: keys.Public,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sub, ok := w.get("web-cancel")
+		if !ok {
+			t.Fatal("subscription missing")
+		}
+		checkCalls.Store(0)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		type res struct {
+			status int
+			err    error
+		}
+		done := make(chan res, 1)
+		go func() {
+			st, err := w.push(ctx, sub, []byte(`{"v":1,"kind":"test"}`), webpush.Message{TTL: webPushTTL})
+			done <- res{st, err}
+		}()
+
+		// Wait until attempt 1 has returned 503 and deliver is durably blocked in the 5s retry backoff select.
+		synctest.Wait()
+		if calls := rtCalls.Load(); calls != 1 {
+			t.Fatalf("attempt count before cancel = %d, want 1", calls)
+		}
+		cancel()
+		synctest.Wait()
+
+		select {
+		case got := <-done:
+			if got.status != http.StatusServiceUnavailable || got.err == nil || !strings.Contains(got.err.Error(), "503") {
+				t.Fatalf("push after backoff cancel = (%d, %v), want (503, 503 error)", got.status, got.err)
+			}
+		default:
+			t.Fatal("push did not return promptly after context cancellation during retry backoff")
+		}
+		if calls := checkCalls.Load(); calls != 1 {
+			t.Fatalf("postOnce check calls = %d, want 1 (must not retry with canceled ctx)", calls)
+		}
+		if calls := rtCalls.Load(); calls != 1 {
+			t.Fatalf("HTTP round trips = %d, want 1", calls)
+		}
+		if del := w.delivery("web-cancel"); del.Status != http.StatusServiceUnavailable {
+			t.Fatalf("recorded delivery status = %d (err=%q), want 503", del.Status, del.Error)
+		}
+	})
+}
+
+func TestWebPushPostOnceShortCircuitsCanceledContext(t *testing.T) {
+	f := newFakePushService(t)
+	h := webPushHub(t, f)
+	w := h.push.web
+
+	origCheck := w.check
+	var checkCalls atomic.Int32
+	w.check = func(endpoint string) (string, error) {
+		checkCalls.Add(1)
+		return origCheck(endpoint)
+	}
+
+	b := f.browser(t, "/push/precanceled")
+	mux := h.routes()
+	subscribe(t, h, mux, "web-precanceled", b, "")
+	checkCalls.Store(0)
+	sub, ok := w.get("web-precanceled")
+	if !ok {
+		t.Fatal("subscription missing")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	status, err := w.push(ctx, sub, []byte(`{"v":1,"kind":"test"}`), webpush.Message{TTL: webPushTTL})
+	if status != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("push(canceled) = (%d, %v), want (0, context.Canceled)", status, err)
+	}
+	if calls := checkCalls.Load(); calls != 0 {
+		t.Fatalf("check calls on pre-canceled ctx = %d, want 0", calls)
+	}
+}
+
+func TestWebPushNotifyChecksAllRequiredFeatures(t *testing.T) {
+	f := newFakePushService(t)
+	h := webPushHub(t, f)
+	w := h.push.web
+	b1 := f.browser(t, "/push/feat-one")
+	b2 := f.browser(t, "/push/feat-both")
+	key, err := w.key(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.subscribe(webSub{
+		Device: "web-one-feat", Endpoint: b1.Sub.Endpoint, P256DH: b1.Sub.P256DH, Auth: b1.Sub.Auth,
+		Key: key.Public, Features: []string{"elicitation"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.subscribe(webSub{
+		Device: "web-both-feat", Endpoint: b2.Sub.Endpoint, P256DH: b2.Sub.P256DH, Auth: b2.Sub.Auth,
+		Key: key.Public, Features: []string{"elicitation", urgentCallRingFeature},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.mu.Lock()
+	sent, capable := h.webPushNotify(
+		"alert",
+		[]string{"elicitation", urgentCallRingFeature},
+		func(string) (bool, bool) { return true, false },
+		func(i18n.Lang) map[string]any { return map[string]any{"title": "Multi", "body": "Check"} },
+	)
+	h.mu.Unlock()
+
+	if sent != 1 || capable != 1 {
+		t.Fatalf("webPushNotify = (sent=%d, capable=%d), want (1, 1)", sent, capable)
+	}
+	r := f.next(t)
+	if r.path != "/push/feat-both" {
+		t.Fatalf("pushed to %q, want /push/feat-both", r.path)
+	}
+	f.none(t)
+
+	// notifyWSFrom must apply the same all-features check (and ignore empty entries).
+	reach := h.notifyWSFrom(
+		"manager",
+		kindAlert,
+		func(i18n.Lang) map[string]any {
+			return map[string]any{"aps": map[string]any{"alert": map[string]any{"title": "Multi", "body": "Check"}}}
+		},
+		nil,
+		quietNone,
+		"elicitation",
+		"",
+		urgentCallRingFeature,
+	)
+	if reach.selected != 1 || reach.reachable != 1 {
+		t.Fatalf("notifyWSFrom reach = %+v, want selected=1 reachable=1", reach)
+	}
+	r = f.next(t)
+	if r.path != "/push/feat-both" {
+		t.Fatalf("notifyWSFrom pushed to %q, want /push/feat-both", r.path)
+	}
+	f.none(t)
 }

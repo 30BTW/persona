@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -322,7 +321,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 	}
 	reach.liveDelivered = len(live) != 0
 	for _, s := range browsers {
-		if open[s.Device] || s.Credential != "" && open[credentialKey(s.Credential)] || len(required) > 0 && !slices.Contains(s.Features, required[0]) {
+		if open[s.Device] || s.Credential != "" && open[credentialKey(s.Credential)] || !webSubHasFeatures(s.Features, required) {
 			continue
 		}
 		reach.reachable++

@@ -494,13 +494,17 @@ func (w *webPusher) deliver(ctx context.Context, s webSub, plaintext []byte, m w
 		return 0, false, err
 	}
 	status, err := w.postOnce(ctx, s, keys, plaintext, m)
+retry:
 	for _, wait := range w.retryWaits {
 		if err == nil || !webpush.Retryable(status) || ctx.Err() != nil {
 			break
 		}
+		timer := time.NewTimer(wait)
 		select {
-		case <-time.After(wait):
+		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
+			break retry
 		}
 		status, err = w.postOnce(ctx, s, keys, plaintext, m)
 	}
@@ -519,6 +523,9 @@ func (w *webPusher) deliver(ctx context.Context, s webSub, plaintext []byte, m w
 var errWebPushRetired = errors.New("web push subscription is no longer current")
 
 func (w *webPusher) postOnce(ctx context.Context, s webSub, keys webpush.Keys, plaintext []byte, m webpush.Message) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if _, err := w.check(s.Endpoint); err != nil {
 		return -1, err // not a status: an endpoint refused is not tried again
 	}
@@ -587,6 +594,12 @@ func (w *webPusher) runQueued(key webPushSubscription, previous, queued *webPush
 	})
 }
 
+func webSubHasFeatures(features, required []string) bool {
+	return !slices.ContainsFunc(required, func(f string) bool {
+		return f != "" && !slices.Contains(features, f)
+	})
+}
+
 // webPushNotify sends a notify event (notifyWSFrom's msgIn) to every subscribed browser with no Persona page open
 // now that has the capability it requires and whose settings take it (wantsOn, the decision a socket gets: manager
 // mutes, the "Needs you" and "Done" choices, quiet hours, posted without a sound inside them). Called under h.mu by
@@ -603,7 +616,7 @@ func (h *Hub) webPushNotify(kind string, required []string, wantsOn func(device 
 		if open[s.Device] || s.Credential != "" && open[credentialKey(s.Credential)] {
 			continue
 		}
-		if len(required) > 0 && !slices.Contains(s.Features, required[0]) {
+		if !webSubHasFeatures(s.Features, required) {
 			continue
 		}
 		capable++
