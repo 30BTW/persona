@@ -122,6 +122,7 @@ it("paints the paired surfaces and typography only in ordinary content in both s
 const inlineCode = '<code id="inline-code" data-copy-code role="button" tabindex="0">draft</code>';
 const pathLink = '<a id="file-link" class="path-link" href="/file"><code><span class="path-link-start"><svg class="path-link-glyph" aria-hidden="true"><path/></svg>n</span>otes.md</code></a>';
 const toolIcon = '<svg aria-hidden="true"><g><rect/><path/></g></svg>';
+const entityLink = '<a id="todo-link" class="entity-link" href="/todos/todo_review"><span class="path-link-start"><svg class="path-link-glyph" aria-hidden="true"><path/></svg>R</span>eview</a>';
 const blocks = `<blockquote id="quote-block" data-reply-quote>
     <div><p id="quote-text">Keep a copy.</p></div>
     <button type="button" data-quote-copy>${toolIcon}</button><svg class="quote-mark" aria-hidden="true"><path/></svg>
@@ -147,7 +148,7 @@ const pictureRun = `<div data-reply-images><div><div>
 it.each([["inline code and a file link", ""], ["Markdown blocks and toolbars", blocks]])(
   "uses one content surface with %s", (_, extra) => {
     document.body.innerHTML = `<div data-answer><div class="prose-j" id="reply">
-      <h2 id="heading">Print review</h2><p id="intro">Check ${inlineCode} in ${pathLink}.</p>
+      <h2 id="heading">Print review</h2><p id="intro">Check ${inlineCode} in ${pathLink} and ${entityLink}.</p>
       <ul id="list"><li>Save the notes.</li></ul>${extra}
     </div></div>`;
     const cleanup = applyContentTheme(tokens);
@@ -162,6 +163,7 @@ it.each([["inline code and a file link", ""], ["Markdown blocks and toolbars", b
       expect(css("list")).toBe("");
       expect(css("inline-code")).toContain(`color: ${rgb(pair.muted_text)}`);
       expect(css("file-link")).toContain(`color: ${rgb(pair.text)}`);
+      expect(css("todo-link")).toContain(`color: ${rgb(pair.text)}`);
       if (extra) {
         expect(css("quote-block")).toContain(`color: ${rgb(pair.muted_text)}`);
         expect(css("quote-text")).toBe("");

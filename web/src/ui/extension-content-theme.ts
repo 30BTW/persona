@@ -77,7 +77,7 @@ const PROSE_BUTTON = `:is(
   ${REPLY_IMAGES} button:is([data-reply-picture], [data-local-image-retry]), ${IMAGE_GATE}
 )[type="button"]`;
 const PROSE_ICON = `:is(
-  svg[aria-hidden="true"]:is(a.path-link .path-link-glyph, ${QUOTE} > .quote-mark, ${PROSE_BUTTON} svg),
+  svg[aria-hidden="true"]:is(a:is(.path-link, .entity-link) .path-link-glyph, ${QUOTE} > .quote-mark, ${PROSE_BUTTON} svg),
   .katex > .katex-html[aria-hidden="true"] svg
 )`;
 const PROSE_ELEMENTS = `:is(

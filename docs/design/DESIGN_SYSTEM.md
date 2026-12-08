@@ -840,6 +840,10 @@ on-demand model panel, not the everyday Assistant home (#6887).
   can distinguish them. Prefix a local link with a text-sized, decorative 24-unit file-type or folder glyph (#25265).
   Keep it with the first letter and let the link wrap as inline text in prose, tables and user bubbles. Use the link
   color with a stronger ink mix on tinted bubbles, and reveal the underline on hover or keyboard focus.
+- Web reply links (#25774) reuse that inline glyph and hover or keyboard underline for to-dos, Agent chats, Assistant
+  conversations and documents recognized by the existing link router. A bare to-do ID or URL shows the title from the
+  existing cache when available and keeps the ID in the tooltip. Authored and code labels keep their wording. Linked
+  code uses a subtle accent tint and the chip radius without an underline. Ordinary web links keep a fine underline.
 - Web Markdown tables in replies: a column is as narrow as its words. Headers never wrap and have no minimum width; a
   cell whose words fit one line in about 5.5em stays on one line with no minimum; only longer cells keep 7em, so a
   squeezed table never stacks a sentence a word per line. The copy button (hover or keyboard focus; always on a screen

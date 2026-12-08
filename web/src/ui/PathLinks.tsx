@@ -16,7 +16,7 @@ type FilePanel = Extract<Panel, { kind: "file" }>;
 const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
 
 /** Keep the glyph with the first letter across line breaks, including in formatted Markdown labels. */
-function prefixGlyph(children: ReactNode, glyph: ReactNode): ReactNode {
+export function prefixGlyph(children: ReactNode, glyph: ReactNode): ReactNode {
   let placed = false;
   function prefix(nodes: ReactNode): ReactNode {
     return Children.map(nodes, (node) => {
