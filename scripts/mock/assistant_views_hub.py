@@ -40,6 +40,53 @@ def pinned_view(view, entry_count=3, needs_look=None):
     return pinned
 
 
+# The sort the progress card offers (#25733, #25910; server/internal/assistant/ownerwords/progress/card.go `confirm` and
+# `record`): what waits to be sorted, and what the last sort settled, with Undo in each record row's menu.
+SORT_WAITING = [("把周报模板改成新格式", "新任务"), ("下周三之前把发票寄出去", "可能归到「报销」"), ("看看那个开源库能不能用", "可能归到「技术调研」")]
+SORT_RECORD = [  # id, title, what became of it, why, do
+    ("e1", "整理会议纪要", "已建成任务", "是一件要做完的事", "create"),
+    ("e2", "问一下报销进度", "归到「报销」", "说的是同一件事", "attach"),
+    ("e3", "今天好累", "不是任务", "只是感慨", "not_task"),
+]
+
+
+def sort_section(state, record):
+    """The card's "New tasks and unsure sorting" section: the sort button (state "idle"), or while Persona sorts a
+    loading line (state "sorting"); a row for each item waiting; and the record's row, which opens its page."""
+    items = []
+    if state == "sorting":
+        items.append({"type": "loading", "title": f"Persona 正在整理这 {len(SORT_WAITING)} 条，进展在对话里"})
+    else:
+        items.append({"type": "button", "title": f"让 Persona 整理这 {len(SORT_WAITING)} 条",
+                      "action": {"id": "sort", "reply": f"帮我整理待归类的 {len(SORT_WAITING)} 条"}})
+    items += [{"type": "row", "title": title, "subtitle": sub} for title, sub in SORT_WAITING]
+    if record:
+        items.append({"type": "row", "title": f"Persona 整理了 {len(record)} 条", "subtitle": "建了 1 件任务 · 归到已有任务 1 条 · 不是任务 1 条",
+                      "action": {"id": "record", "push": {"page": "sort_record", "title": "Persona 的整理记录"}}})
+    return {"key": "confirm", "title": "新任务和不确定的归类", "icon": "tag", "icon_color": "purple", "items": items}
+
+
+def sort_record_page(record):
+    """The record page (`sort_record`): each entry with Undo in its menu, asked first for a task Persona created."""
+    page = [{"type": "text", "text": "Persona 按下面这样处理了。哪条不对，在它的「…」里选「撤销」，它会回到待归类；"
+                                     "Persona 建的任务还没人动过的话会一起关掉。", "style": "caption"}]
+    for eid, title, did, why, do in record:
+        undo = {"id": "undo:" + eid, "reply": f"撤销「{title}」"}
+        if do == "create":
+            undo["confirm"] = "这件任务会关掉，它的话回到待归类。"
+        page.append({"type": "row", "title": title, "subtitle": f"{did} · {why}", "actions": [{"title": "撤销", "action": undo}]})
+    return {"title": "Persona 的整理记录", "sections": [{"items": page}]}
+
+
+def sorting_view(view, state, record):
+    """The pinned progress card with its sort section and record page."""
+    pinned = pinned_view(view)
+    pinned["sections"].append(sort_section(state, record))
+    pinned["counts"] = pinned["counts"] + [{"label": "待归类", "count": len(SORT_WAITING), "color": "purple"}]
+    pinned.setdefault("pages", {})["sort_record"] = sort_record_page(record)
+    return pinned
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0)
@@ -81,6 +128,14 @@ def main():
                 pass
 
     opened = {"n": 0}
+    # the sort: its state, what is left in the record, the actions the app sent, and the next answers it gets
+    sort = {"state": "idle", "record": list(SORT_RECORD), "sent": [], "fail": False, "started": False}
+
+    def sort_publish():
+        nonlocal latest
+        latest = dict(original, version=latest["version"] + 1, pin="top",
+                      view=sorting_view(initial, sort["state"], sort["record"]), updated_at=base.ago())
+        publish(latest)
 
     class Handler(base.H):
         def do_GET(self):
@@ -89,6 +144,9 @@ def main():
                 with base.FAULT_LOCK:
                     connected = len(base.CLIENTS)
                 return self.send_json({"connected": connected})
+            if route == "/mock/views/sorted":
+                # the sort and undo actions the app sent, in order (#25910)
+                return self.send_json({"sent": sort["sent"], "state": sort["state"], "record": [e[0] for e in sort["record"]]})
             if route == "/mock/views/opened":
                 # how many `opened` actions the app sent (#24076)
                 return self.send_json({"opened": opened["n"]})
@@ -118,8 +176,40 @@ def main():
                 latest = dict(original, version=2, pin="top", view=pinned_view(initial, entry_count=None), updated_at=base.ago())
                 publish(latest)
                 return self.send_json({"ok": True, "version": 2})
+            if route == "/mock/views/pin-sort":
+                # the progress card with things to sort and a record of the last sort (#25910)
+                sort.update(state="idle", record=list(SORT_RECORD), sent=[], fail=False, started=False)
+                sort_publish()
+                return self.send_json({"ok": True, "version": latest["version"]})
+            if route == "/mock/views/sort-fail":
+                # the next sort is not handed to the main chat (503 hand_off_failed, with the hub's words)
+                sort["fail"] = True
+                return self.send_json({"ok": True})
+            if route == "/mock/views/undo-started":
+                # the next Undo of a created task finds it started (409 task_started, with the hub's words)
+                sort["started"] = True
+                return self.send_json({"ok": True})
             if route == f"/api/v1/assistant/conversations/{conversation}/views/{latest['id']}/actions":
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                action = body.get("action", "")
+                if action == "sort" or action.startswith("undo:"):
+                    # taken with no answer record (`{"ok": true}`): the card stays answerable, the hub draws it again
+                    sort["sent"].append({"action": action, "page": body.get("page"), "confirmed": body.get("confirmed")})
+                    if action == "sort":
+                        if sort["fail"]:
+                            sort["fail"] = False
+                            return self.send_json({"error": "没能交给主对话：主对话现在不可用，稍后再试。",
+                                                   "code": "hand_off_failed"}, 503)
+                        sort["state"] = "sorting"
+                    else:
+                        entry = action.split(":", 1)[1]
+                        if sort["started"] and any(e[0] == entry and e[4] == "create" for e in sort["record"]):
+                            sort["started"] = False
+                            return self.send_json({"error": "这件任务已经有人在做了，没有关掉；请到任务里处理。",
+                                                   "code": "task_started"}, 409)
+                        sort["record"] = [e for e in sort["record"] if e[0] != entry]
+                    sort_publish()
+                    return self.send_json({"ok": True})
                 if body.get("action") != "opened":
                     return self.send_json({"error": "this fixture answers only opened", "code": "unknown_action"}, 400)
                 opened["n"] += 1
@@ -150,6 +240,7 @@ def main():
             if route == "/mock/views/reset":
                 latest = copy.deepcopy(original)
                 opened["n"] = 0
+                sort.update(state="idle", record=list(SORT_RECORD), sent=[], fail=False, started=False)
                 return self.send_json({"ok": True})
             return super().do_POST()
 
