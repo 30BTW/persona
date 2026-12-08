@@ -169,11 +169,11 @@ export function HandoverDialog({
   // The words typed above the rows: every word (any case) in the row's name, workspace, computer or folder, as the meeting's
   // hand-off dialog finds its Agents. Local, so a few hundred live sessions narrow as they are typed.
   const [query, setQuery] = useState("");
+  const machineNames = useMemo(() => new Map(onlineMachines.map((m) => [m.id, m.name])), [onlineMachines]);
   const visibleSessions = useMemo(() => {
     if (!query.trim()) return eligibleSessions;
-    const names = new Map(machines.map((m) => [m.id, m.name]));
-    return eligibleSessions.filter((s) => matches([agentTitle(s), spaceLabel(s), names.get(s.machine_id), s.machine_id, s.cwd], query));
-  }, [eligibleSessions, machines, query]);
+    return eligibleSessions.filter((s) => matches([agentTitle(s), spaceLabel(s), machineNames.get(s.machine_id), s.machine_id, s.cwd, s.workspace_cwd], query));
+  }, [eligibleSessions, machineNames, query]);
   // what Send hands it to: only a row in sight
   const chosenSession = visibleSessions.find((s) => agentKey(s) === selectedKey);
 
@@ -517,6 +517,7 @@ export function HandoverDialog({
                   const key = agentKey(s);
                   const isSel = key === selectedKey;
                   const st = activityOf(s);
+                  const location = [spaceLabel(s), machineNames.get(s.machine_id) || s.machine_id].filter(Boolean).join(" · ");
                   return (
                     <button
                       type="button"
@@ -538,8 +539,8 @@ export function HandoverDialog({
                         <span className="flex min-w-0 items-center gap-2">
                           <StatusMark state={st} size="sm" />
                           <span className="truncate font-medium">{agentTitle(s)}</span>
-                          <span className={cx("text-[11px]", isSel ? "text-surface" : "text-ink-3")}>
-                            {spaceLabel(s) || s.machine_id}
+                          <span className={cx("truncate text-submeta", isSel ? "text-surface" : "text-ink-3")} title={location}>
+                            {location}
                           </span>
                         </span>
                         {st === "offline" && (

@@ -6,17 +6,20 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { useCloseOnBack } from "../../lib/back-close";
 import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter } from "../../lib/conversation-origins";
+import { pinOrder, usePinnedConversations } from "../../lib/conversation-pins";
 import { conversationTitle, groupByDay } from "../../lib/conversations";
 import { activityOf, shortTime } from "../../lib/format";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
 import { href, navigate, type Route } from "../../lib/router";
+import { composing } from "../../lib/send-history";
 import { useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
-import { cx, useExit } from "../../ui/atoms";
+import { cx, IconButton, useExit } from "../../ui/atoms";
 import { OriginMark } from "../../ui/ChannelMark";
 import { Icon } from "../../ui/icons";
 import { Chip } from "../inbox/InboxParts";
 import { useEscapeClose } from "../../ui/overlay";
+import { SEARCH_FOCUS } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 
 const WIDTH = 340;
@@ -43,6 +46,8 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
   const input = useRef<HTMLInputElement>(null);
   const machines = useStore((st) => st.machines);
   const assistantMachine = useStore((st) => st.assistant?.machine_id);
+  const leaders = useStore((st) => st.assistant?.leaders);
+  const pins = usePinnedConversations();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<OriginFilter>("all");
   const [at, setAt] = useState(0);
@@ -58,13 +63,21 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     opener.current?.focus({ preventScroll: true });
   });
 
-  // what the words match (the title or the latest message), newest first, by day as All chats lists them
+  // Filter first, then keep pins in sidebar order and place the remaining chats under their dates.
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const shown = chats.filter((s) => (!originFilters || matchesOrigin(s, filter, background))
       && (!q || `${conversationTitle(s)}\n${s.last_text ?? ""}`.toLowerCase().includes(q)));
-    return groupByDay(shown, new Date());
-  }, [chats, query, originFilters, filter, background]);
+    const byId = new Map(shown.map((s) => [s.session_id, s]));
+    const pinned = pinOrder(leaders, pins).flatMap((id) => {
+      const chat = byId.get(id);
+      if (!chat) return [];
+      byId.delete(id);
+      return [chat];
+    });
+    const days = groupByDay([...byId.values()], new Date());
+    return pinned.length ? [{ title: t("sidebar.pinned"), items: pinned }, ...days] : days;
+  }, [chats, query, originFilters, filter, background, leaders, pins]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   useLayoutEffect(() => {
@@ -100,11 +113,11 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     onClose();
   };
   const onKey = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest("button")) return;
+    if (composing(e.nativeEvent) || (e.target as HTMLElement).closest("button")) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setAt((i) => Math.max(0, Math.min(flat.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
-    } else if (e.key === "Enter" && flat[at] && !e.nativeEvent.isComposing) {
+    } else if (e.key === "Enter" && flat[at]) {
       e.preventDefault();
       go(flat[at]);
     }
@@ -128,7 +141,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     >
       {/* the field's 6 px corner: the card's 14 px less the 8 px padding (concentric) */}
       <div className="p-2 pb-1">
-        <label className="flex h-8 items-center gap-2 rounded-chip bg-field px-2.5 text-ink-3">
+        <label className={cx("flex h-8 items-center gap-2 rounded-chip bg-field px-2.5 text-ink-3 pointer-coarse:h-11", SEARCH_FOCUS)}>
           <Icon name="search" size={13} stroke={2} />
           <input
             ref={input}
@@ -141,6 +154,20 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
             placeholder={t("assistant-history.search_placeholder")}
             className="min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"
           />
+          {query && (
+            <IconButton
+              icon="x"
+              label={t("assistant-history.clear_search")}
+              size={20}
+              iconSize={11}
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              onClick={() => {
+                setQuery("");
+                setAt(0);
+                input.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
         </label>
       </div>
       {originFilters && (
@@ -197,7 +224,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
             })}
           </div>
         ))}
-        {flat.length === 0 && <p className="px-2 py-6 text-center text-meta text-ink-3">{t("sidebar.no_match")}</p>}
+        {flat.length === 0 && <p role="status" className="px-2 py-6 text-center text-meta text-ink-3">{t("sidebar.no_match")}</p>}
       </div>
       <a
         href={href(history)}

@@ -16,6 +16,7 @@
   "pick_session": "セッションを選択…",
   "close_picker": "セッション選択を閉じる",
   "search_sessions": "タイトル・プロジェクト・マシンで絞り込み…",
+  "coding_agents": "コーディングエージェント",
   "no_matching_sessions": "一致するセッションがありません",
   "empty_pane_title": "左からセッションをドラッグするか、下から選択してください",
   "split_horizontal": "左右に分割",

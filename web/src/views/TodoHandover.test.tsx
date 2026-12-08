@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n, t } from "../i18n";
 import type { Todo } from "../lib/todos";
 import type { Session } from "../lib/types";
 import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
@@ -73,8 +74,9 @@ const click = async (el: Element | undefined | null) => {
 };
 const dialog = () => document.querySelector<HTMLElement>("[role=dialog]")!;
 const box = () => dialog().querySelector<HTMLTextAreaElement>("textarea")!;
-const typeInto = async (el: HTMLTextAreaElement, value: string) => {
-  const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+const search = () => dialog().querySelector<HTMLInputElement>(`input[aria-label="${t("todos.search_agents")}"]`)!;
+const typeInto = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!;
   await act(async () => {
     set.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -119,17 +121,69 @@ afterEach(async () => {
   host.remove();
   document.body.innerHTML = "";
   seed(before);
+  await initI18n("zh-Hans");
   vi.restoreAllMocks();
 });
 
 const openHandover = async () => {
   await act(async () => root.render(<TodosView selectedId="t1" />));
   await flush();
-  await click(button("交给 Agent"));
-  await click(button("已有 Agent"));
+  await click(button(t("todos.hand_over")));
+  await click(button(t("todos.tab_existing")));
 };
 
 describe("交给 Agent 对话框开着时", () => {
+  it("filters by title, workspace, folder and computer, with linked Agents first and arrow navigation over matches", async () => {
+    seed({
+      todos: [{ ...todo, agents: [{ machine_id: "m1", session_id: "linked", linked_at: iso(1000) }] }],
+      machines: [{ id: "m1", name: "Studio Laptop", online: true }, { id: "m2", name: "Desk", online: true }],
+      sessions: {
+        m1: [
+          session("newer", "Review layout", { updated_at: iso(0) }),
+          session("linked", "Review tests", { space_name: "Release Workspace", cwd: "/demo/client", workspace_cwd: "/worktrees/check", updated_at: iso(1000) }),
+        ],
+        m2: [session("other", "Write notes", { machine_id: "m2" })],
+      },
+    });
+    await openHandover();
+    expect(agentRow("Review tests")?.textContent).toContain("Studio Laptop");
+    for (const word of ["TESTS", "WORKSPACE", "/demo/CLIENT", "/worktrees/CHECK"]) {
+      await typeInto(search(), word);
+      expect(dialog().querySelectorAll("[role=radio]")).toHaveLength(1);
+      expect(picked()).toContain("Review tests");
+    }
+    await typeInto(search(), "STUDIO LAP");
+    expect([...dialog().querySelectorAll("[role=radio]")].map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Review tests"), expect.stringContaining("Review layout"),
+    ]);
+    const linked = agentRow("Review tests")!;
+    const next = agentRow("Review layout")!;
+    linked.focus();
+    act(() => linked.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    expect(next.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(next);
+    act(() => next.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    expect(document.activeElement).toBe(linked);
+    expect(linked.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it.each([
+    ["en", "Search agents", "No matching agents", "Clear"],
+    ["zh-Hans", "搜索 Agent", "没有匹配的 Agent", "清除"],
+    ["ja", "エージェントを検索", "一致するエージェントがありません", "クリア"],
+  ])("shows the %s search and empty state, and restores the list on clear", async (lang, placeholder, empty, clear) => {
+    await initI18n(lang);
+    await openHandover();
+    expect(search().placeholder).toBe(placeholder);
+    await typeInto(search(), "no such agent");
+    expect(dialog().querySelector("[role=status]")?.textContent).toBe(empty);
+    expect(dialog().querySelector("[role=radiogroup]")).toBeNull();
+    expect(button(t("todos.send_and_hand"))).toHaveProperty("disabled", true);
+    await click(dialog().querySelector(`button[aria-label="${clear}"]`));
+    expect(search().value).toBe("");
+    expect(dialog().querySelectorAll("[role=radio]")).toHaveLength(2);
+  });
+
   it("loads complete metadata on paging hubs instead of relying on the bounded summary list", async () => {
     const closed = session("closed", "Paged closed agent", { status: "offline", state: "offline", source_kind: "claude_cli", capabilities: { send: true } });
     seed({
