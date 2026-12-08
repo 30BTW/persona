@@ -354,8 +354,18 @@ func TestDistBudget(t *testing.T) {
 	// (465,660 B -> 465,686 B).
 	// Versioning supervision policy metadata (`.policy-meta.json`), refreshing stale templates on `!hasPolicy`
 	// resume while preserving direction notes, and startup/periodic orphan policy directory GC in
-	// `integrations/antigravity/lib/{policy,runtime}.js` (#26423) adds 2,204 B (465,686 B -> 467,890 B).
-	const budget = 467_890
+	// `integrations/antigravity/lib/{policy,runtime}.js` (#26423) was first accounted as +2,204 B
+	// (465,686 B -> 467,890 B). That accounting omitted the already-merged #26520 growth below, and its
+	// increment against the actual #26520-inclusive tree measures 2,206 B.
+	// Scoped Persona tools (`web_publish`) for Antigravity Desktop conversations (#26520, merge 9ffa38e8)
+	// extends `integrations/antigravity/lib/desktop.js` (+243 lines) and
+	// `integrations/runtime-sdk/lib/runtime.js` (+39 lines; the added test files are not packed) by a measured
+	// 3,036 B (465,686 B -> 468,722 B, clean detached worktree, Go 1.27.1); the releasecheck-only gate did not
+	// run in ordinary PR CI so the ceiling was not moved in that PR.
+	// Correcting the chain to the measured generated size at the 2026-12-09 beta.10 preflight source
+	// (622cc99fa7, reproduced at main e263c54547): 468,722 B + 2,206 B = 470,928 B. Raise by the measured
+	// amount rather than weakening the gate (issue #26590).
+	const budget = 470_928
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
