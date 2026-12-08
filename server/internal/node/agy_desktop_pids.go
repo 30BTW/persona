@@ -62,8 +62,8 @@ func readAgyDesktopHubPIDs(home string) []int {
 			if !agyDesktopFileOwnedByCurrentUser(info) {
 				continue
 			}
-			raw, err := os.ReadFile(path)
-			if err != nil {
+			raw, ok := readAgyDesktopHubFile(path, info)
+			if !ok {
 				continue
 			}
 			var hub struct {
@@ -74,10 +74,13 @@ func readAgyDesktopHubPIDs(home string) []int {
 			if json.Unmarshal(raw, &hub) != nil {
 				continue
 			}
-			if hub.PID <= 1 || hub.HTTPPort < 1 || hub.HTTPPort > 65535 || hub.CSRFToken == "" {
+			if hub.PID <= 1 || hub.HTTPPort < 1 || hub.HTTPPort > 65535 || strings.TrimSpace(hub.CSRFToken) == "" {
 				continue
 			}
 			if name != fmt.Sprintf("hub_%d.json", hub.HTTPPort) {
+				continue
+			}
+			if !agyDesktopHubAlive(hub.PID, hub.HTTPPort) {
 				continue
 			}
 			pids = append(pids, hub.PID)

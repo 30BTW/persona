@@ -27,6 +27,8 @@ const (
 	NodeMCPVisibilityInvalidate = "mcp.visibility.invalidate"
 	ToolVisibilityRoute         = "/api/v1/assistant/tool-visibility"
 	MCPWorkSearchTool           = "work_tools_search"
+	// ToolSetDesktop narrows MCP tool discovery to the Antigravity Desktop allowlist.
+	ToolSetDesktop = "desktop"
 )
 
 func init() {

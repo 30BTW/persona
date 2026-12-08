@@ -2210,3 +2210,60 @@ test('runtime.sessions skips byte-identical socket writes and resets dedup on hu
   rt.sessionsChanged(0)
   await until('hub reconnect pushed snapshot', () => n.all('runtime.sessions').length === 4)
 })
+
+test('hostPids, caps.verify_session, and caps.resolve_call flow across hello, updates, and reconnects', async (t) => {
+  const n = await startFakeNode(t)
+  const verifyCalls = []
+  const resolveCalls = []
+  const rt = createRuntime(minimal({
+    verifySession: async (params) => {
+      verifyCalls.push(params)
+      return { active: true, session_id: params.session_id }
+    },
+    resolveCall: async (params) => {
+      resolveCalls.push(params)
+      return { session_id: 'desktop-agy-11111111-2222-3333-4444-555555555555', matches: 1 }
+    },
+  }), {
+    runtime: 'antigravity-desktop',
+    socketPath: n.path,
+    hostPids: [4100, 4100, 1, -5, process.pid],
+    retryMs: 20,
+    pushDelayMs: 5,
+    refreshMs: 0,
+  })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  await until('runtime ready', () => rt.ready)
+
+  assert.deepEqual(n.hello.host_pids, [4100])
+  assert.equal(n.hello.caps.verify_session, true)
+  assert.equal(n.hello.caps.resolve_call, true)
+
+  // Calling hostPids with the same effective list is a deduped no-op; changing it emits runtime.host_pids.
+  assert.equal(rt.hostPids([4100]), false)
+  assert.equal(n.all('runtime.host_pids').length, 0)
+  assert.equal(rt.hostPids([4200]), true)
+  await until('updated host_pids received', () => n.last('runtime.host_pids')?.pids?.[0] === 4200)
+
+  // RPC dispatch for session.verify and session.resolve_call.
+  const vres = await n.peer.call('session.verify', { session_id: 'desktop-agy-11111111-2222-3333-4444-555555555555' })
+  assert.deepEqual(vres, { active: true, session_id: 'desktop-agy-11111111-2222-3333-4444-555555555555' })
+  assert.equal(verifyCalls.length, 1)
+
+  const rres = await n.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: 'abc' })
+  assert.deepEqual(rres, { session_id: 'desktop-agy-11111111-2222-3333-4444-555555555555', matches: 1 })
+  assert.equal(resolveCalls.length, 1)
+
+  // Clearing hostPids emits an empty list, and reconnecting carries the latest non-empty list in hello.
+  assert.equal(rt.hostPids([]), true)
+  await until('cleared host_pids received', () => Array.isArray(n.last('runtime.host_pids')?.pids) && n.last('runtime.host_pids').pids.length === 0)
+  assert.equal(rt.hostPids([4300]), true)
+  await until('restored host_pids received', () => n.last('runtime.host_pids')?.pids?.[0] === 4300)
+
+  const prevHellos = n.hellos
+  n.peer.close(new Error('drop for reconnect'))
+  await until('reconnected with updated host_pids in hello', () => n.hellos > prevHellos)
+  assert.deepEqual(n.hello.host_pids, [4300])
+})

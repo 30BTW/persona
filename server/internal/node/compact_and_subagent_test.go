@@ -454,6 +454,9 @@ func TestAgyDesktopA2ACallerVerification(t *testing.T) {
 
 func TestReadAgyDesktopHubPIDsValidation(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	origAlive := agyDesktopHubAlive
+	t.Cleanup(func() { agyDesktopHubAlive = origAlive })
+	agyDesktopHubAlive = func(pid, port int) bool { return pid == 7777 && port == 51234 }
 	home := t.TempDir()
 	daemonDir := filepath.Join(home, ".gemini", "antigravity", "daemon")
 	if err := os.MkdirAll(daemonDir, 0o700); err != nil {
@@ -461,6 +464,11 @@ func TestReadAgyDesktopHubPIDsValidation(t *testing.T) {
 	}
 	valid := filepath.Join(daemonDir, "hub_51234.json")
 	if err := os.WriteFile(valid, []byte(`{"pid":7777,"httpPort":51234,"csrfToken":"tok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Stale/dead hub descriptor is ignored even when file invariants pass.
+	dead := filepath.Join(daemonDir, "hub_51237.json")
+	if err := os.WriteFile(dead, []byte(`{"pid":7778,"httpPort":51237,"csrfToken":"tok"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Mismatched port is ignored.
@@ -485,6 +493,9 @@ func TestReadAgyDesktopHubPIDsValidation(t *testing.T) {
 }
 
 func TestReadAgyDesktopHubPIDsIDEAndEnvDir(t *testing.T) {
+	origAlive := agyDesktopHubAlive
+	t.Cleanup(func() { agyDesktopHubAlive = origAlive })
+	agyDesktopHubAlive = func(int, int) bool { return true }
 	writeHub := func(t *testing.T, root string, port, pid int) {
 		t.Helper()
 		daemonDir := filepath.Join(root, "daemon")

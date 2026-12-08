@@ -709,6 +709,20 @@ with `includeArchived: true`, keeps archived rows with `archived: true`, preserv
 times, merges Persona-created sessions not yet on disk, and pages through `rt.history`. A failure reading
 the brain catalog answers `complete: false`.
 
+For Persona tools inside Desktop-opened conversations (`server/internal/node/agy_desktop_tools.go`,
+`server/internal/node/agy_desktop_mcp.go`), the node idempotently reconciles a scoped `"persona-desktop"`
+MCP server entry (`PERSONA_MCP_SCOPE=desktop`) in `~/.gemini/config/mcp_config.json` whenever Antigravity
+Desktop is present (preserving all user entries and top-level keys, leaving malformed files untouched,
+preserving symlinks, and honoring the `~/.persona/agy-desktop-mcp.off` opt-out manageable via
+`personad node agy-desktop-mcp [status|install|uninstall]`). Desktop conversations are restricted server-side
+in the node to a narrow allowlist (`web_publish` only in phase 1, creating pending owner confirmation drafts;
+`persona-node tool web_publish` also works as a secondary CLI path). Only a connected local
+`antigravity-desktop` companion may vouch for Desktop callers via `runtime.host_pids` (guarded against PID
+reuse with `osproc.ProcIdentity`), strict live ownership (`ownsLive`, never falling back to historical
+sessions), on-demand `session.verify` (`caps.verify_session`), and fail-closed live-step correlation
+`session.resolve_call` (`caps.resolve_call`) when MCP `_meta` or shell environment is unavailable. Non-Desktop
+clients spawning the `"persona-desktop"` entry receive an empty tool list.
+
 ### Antigravity CLI
 
 Panes (agy in a terminal) are not read by the companion: the node learns a pane's conversation from Persona's own hooks

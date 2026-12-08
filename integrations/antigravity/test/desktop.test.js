@@ -1774,3 +1774,144 @@ test('desktop excludes trajectories archived directly in Antigravity Desktop whe
     return ids.includes('desktop-agy-' + activeId) && ids.includes('desktop-agy-' + archivedId)
   })
 })
+
+test('desktop reports and clears host_pids, verifies Turn-1/archived sessions, and resolves unique live tool calls fail-closed', async t => {
+  const { createHash } = await import('node:crypto')
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-vouch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const node = await startFakeNode(t)
+  const convA = '11111111-2222-4333-8444-555555555551'
+  const convB = '22222222-3333-4444-8555-666666666662'
+  const convTurn1 = '33333333-4444-4555-8666-777777777773'
+  const nowIso = new Date().toISOString()
+
+  let currentHub = { pid: 5100, httpPort: 51234, csrfToken: 'tok' }
+  let archivedA = false
+  let listHasTurn1 = false
+  let trajs = {
+    [convA]: { summary: 'Conv A', status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: nowIso, stepCount: 3 },
+    [convB]: { summary: 'Conv B', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: nowIso, stepCount: 2 },
+  }
+  let stepsById = {
+    [convA]: [],
+    [convB]: [],
+  }
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    hubCacheMs: 0,
+    discover: async () => currentHub,
+    conversationCall: async (_, method, params) => {
+      if (method === 'ListConversations') {
+        const list = []
+        if (!archivedA) {
+          list.push({ id: convA, annotations: { title: 'Conv A', archived: false }, metadata: { createTime: nowIso }, state: { runState: trajs[convA]?.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso } })
+        }
+        list.push({ id: convB, annotations: { title: 'Conv B', archived: false }, metadata: { createTime: nowIso }, state: { runState: trajs[convB]?.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso } })
+        if (listHasTurn1) {
+          list.push({ id: convTurn1, annotations: { title: 'Turn 1', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_RUNNING', updateTime: nowIso } })
+        }
+        return { conversations: list }
+      }
+      if (method === 'GetConversation') {
+        if (params?.conversationId === convA) {
+          return { conversation: { id: convA, annotations: { title: 'Conv A', archived: archivedA }, state: { runState: 'RUN_STATE_RUNNING', updateTime: nowIso } } }
+        }
+        if (params?.conversationId === convTurn1) {
+          return { conversation: { id: convTurn1, annotations: { title: 'Turn 1', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_RUNNING', updateTime: nowIso } } }
+        }
+        throw new Error('HTTP 404: not found')
+      }
+      return {}
+    },
+    call: async (_, method, params) => {
+      if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: trajs }
+      if (method === 'GetCascadeTrajectorySteps') return { steps: stepsById[params?.cascadeId] || [] }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  assert.equal(node.hello.caps.verify_session, true)
+  assert.equal(node.hello.caps.resolve_call, true)
+
+  // 1. Companion publishes hub.pid via runtime.host_pids on discovery.
+  await waitUntil('host_pids published', () => node.last('runtime.host_pids')?.pids?.[0] === 5100)
+
+  // 2. session.verify discovers Turn-1 conversation not yet in ListConversations and pushes runtime.sessions immediately.
+  const verifyTurn1 = await node.peer.call('session.verify', { session_id: 'desktop-agy-' + convTurn1 })
+  assert.deepEqual(verifyTurn1, { active: true, session_id: 'desktop-agy-' + convTurn1 })
+  assert.ok(node.last('runtime.sessions')?.sessions?.some(s => s.session_id === 'desktop-agy-' + convTurn1))
+
+  // 3. session.verify rejects archived conversation immediately and evicts it from runtime.sessions.
+  archivedA = true
+  const verifyArchived = await node.peer.call('session.verify', { session_id: 'desktop-agy-' + convA })
+  assert.deepEqual(verifyArchived, { active: false })
+  assert.ok(!node.last('runtime.sessions')?.sessions?.some(s => s.session_id === 'desktop-agy-' + convA))
+  archivedA = false
+  // Unarchive via fresh runtime check by testing convB for resolve_call below.
+
+  // 4. session.resolve_call matches strictly 1 running MCP_TOOL step (including HTML <>& canonical hash).
+  const htmlArgs = { html: '<h1>Hello & Welcome</h1>', title: 'Demo' }
+  const wantHash = createHash('sha256').update('{"html":"<h1>Hello & Welcome</h1>","title":"Demo"}').digest('hex')
+  trajs[convB].status = 'CASCADE_RUN_STATUS_RUNNING'
+  stepsById[convB] = [{
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    mcpTool: {
+      serverName: 'persona-desktop',
+      toolCall: {
+        name: 'mcp_persona-desktop_web_publish',
+        // Reversed key order verifies canonical JSON hashing.
+        argumentsJson: JSON.stringify({ title: 'Demo', html: '<h1>Hello & Welcome</h1>' }),
+      },
+    },
+  }]
+  const resolvedUnique = await node.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: wantHash })
+  assert.deepEqual(resolvedUnique, { session_id: 'desktop-agy-' + convB, matches: 1 })
+
+  // 5. Wrong args hash -> 0 matches (fail closed).
+  const wrongHash = createHash('sha256').update('{"title":"Other"}').digest('hex')
+  const resolvedMismatch = await node.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: wrongHash })
+  assert.deepEqual(resolvedMismatch, { session_id: '', matches: 0 })
+
+  // 6. Ambiguous: two concurrent running cascades with identical call -> fail closed (matches: 2, session_id: "").
+  listHasTurn1 = true
+  trajs[convTurn1] = { summary: 'Turn 1', status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: nowIso, stepCount: 1 }
+  stepsById[convTurn1] = [{
+    status: 'RUNNING',
+    metadata: {
+      toolCall: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'persona-desktop', ToolName: 'web_publish', Arguments: htmlArgs },
+      },
+    },
+  }]
+  const resolvedAmbiguous = await node.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: wantHash })
+  assert.deepEqual(resolvedAmbiguous, { session_id: '', matches: 2 })
+
+  // 7. CLI run_command resolution matches strictly 1 active persona-node tool web_publish step.
+  stepsById[convTurn1] = []
+  stepsById[convB] = [{
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    runCommand: { commandLine: '~/.persona/bin/persona-node tool web_publish \'{"title":"Demo"}\'' },
+  }]
+  const resolvedCLI = await node.peer.call('session.resolve_call', { kind: 'cli', tool_name: 'web_publish' })
+  assert.deepEqual(resolvedCLI, { session_id: 'desktop-agy-' + convB, matches: 1 })
+
+  // 8. When Desktop restarts with a new PID, host_pids updates; when Desktop goes offline, host_pids clears to [].
+  currentHub = { pid: 5200, httpPort: 51235, csrfToken: 'tok2' }
+  await runtime.pushNow()
+  await waitUntil('host_pids updated on restart', () => node.last('runtime.host_pids')?.pids?.[0] === 5200)
+
+  currentHub = undefined
+  await runtime.pushNow()
+  await waitUntil('host_pids cleared when offline', () => Array.isArray(node.last('runtime.host_pids')?.pids) && node.last('runtime.host_pids').pids.length === 0)
+  const verifyOffline = await node.peer.call('session.verify', { session_id: 'desktop-agy-' + convB })
+  assert.deepEqual(verifyOffline, { active: false })
+})

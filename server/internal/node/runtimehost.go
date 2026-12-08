@@ -854,7 +854,9 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 	h.updatePackage = ""
 	h.updateRuntime = ""
 	if h.daemon == "" {
-		h.hostPIDs = cleanHostPIDs(hello.HostPIDs)
+		cleaned := cleanHostPIDs(hello.HostPIDs)
+		h.hostPIDs = cleaned
+		h.hostProcIDs = identifyHostPIDs(cleaned, nil)
 	}
 	h.mu.Unlock()
 	for _, old := range stale {
@@ -875,6 +877,9 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 			rh.noteAgyDesktopHello(hello)
 		}
 		rh.wakeAgyDesktopBridge()
+		if n := rh.current(); n != nil {
+			go n.ensureAgyDesktopMCPForRuntime()
+		}
 	}
 	if !h.isDaemon() && isOpencodeRuntimeHello(hello) {
 		rh.noteOpencodeHello(hello)
@@ -1024,7 +1029,11 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if p.SessionID != "" && !rh.reg.owns(h, p.SessionID) || h.isDaemon() && p.SessionID == "" {
 			return map[string]any{"tools": []proto.Tool{}}, nil
 		}
-		assistant := p.Assistant && h.assistant()
+		isDesktop := h.isAgyDesktopRuntime()
+		if isDesktop && p.SessionID != "" && !rh.reg.ownsLive(h, p.SessionID) {
+			return map[string]any{"tools": []proto.Tool{}}, nil
+		}
+		assistant := p.Assistant && h.assistant() && !isDesktop
 		var isGuest bool
 		var guestTools []string
 		if p.SessionID != "" {
@@ -1044,12 +1053,19 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			SessionID: wireids.SessionID(mcpSID), Assistant: assistant,
 			Guest: isGuest, LeaderOnly: p.LeaderOnly, WithVisibility: true,
 		}
+		if isDesktop {
+			query.ToolSet = assistantwire.ToolSetDesktop
+			query.LeaderOnly = false
+		}
 		res, err := n.discoverMCP(ctx, query)
 		if err != nil {
 			return nil, err
 		}
 		if res.Error != "" {
 			return nil, errors.New(string(res.Error))
+		}
+		if isDesktop {
+			filterDesktopMCPTools(&res)
 		}
 		if assistant && !p.LeaderOnly && !isGuest {
 			visibility := discoveryVisibility(res)
@@ -1097,6 +1113,17 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		}
 		p.OpID = mcpOpID(p.OpID)
 		p.Name = compat.MCPToolIdentity(p.Name)
+		if h.isAgyDesktopRuntime() {
+			if !isDesktopAllowedTool(p.Name) {
+				n.logDesktopToolDecision(p.SessionID, p.Name, "runtime_rpc", "", "tool_not_allowed")
+				return proto.TextResult(desktopDisallowedToolMsg(p.Name), true), nil
+			}
+			if p.SessionID == "" || !rh.reg.ownsLive(h, p.SessionID) {
+				n.logDesktopToolDecision(p.SessionID, p.Name, "runtime_rpc", "", "session_inactive_or_ambiguous")
+				return proto.TextResult(desktopSessionUnavailableMsg(p.Name), true), nil
+			}
+			p.Assistant = false
+		}
 		if h.isDaemon() && !assistantwire.IsA2ATool(p.Name) && p.Name != assistantwire.ExpandEventTool {
 			return nil, errUnsupportedForDaemons("non-A2A tools")
 		}

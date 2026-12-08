@@ -112,6 +112,25 @@ func AgentDiscoveryAllowed(ctx context.Context, port modapi.WebPublishPort, assi
 	return true
 }
 
+// AgentDiscoveryTools returns web_publish when available and allowed for an Agent or Desktop caller.
+func AgentDiscoveryTools(ctx context.Context, port modapi.WebPublishPort, lookup func(context.Context, string) (proto.Tool, bool), assistantID, canonMachine string, trust func(context.Context, string) error, session string) []proto.Tool {
+	if lookup == nil {
+		return nil
+	}
+	t, ok := lookup(ctx, modapi.WebPublishToolName)
+	if !ok {
+		return nil
+	}
+	var trustErr error
+	if trust != nil {
+		trustErr = trust(ctx, canonMachine)
+	}
+	if !AgentDiscoveryAllowed(ctx, port, assistantID, canonMachine, trustErr, session) {
+		return nil
+	}
+	return []proto.Tool{t}
+}
+
 func (p *Port) lookupSession(ctx context.Context, canonMachine, rawMachine, session string) (proto.Session, bool) {
 	if sess, ok := p.host.Session(ctx, canonMachine, session); ok {
 		return sess, true

@@ -347,6 +347,40 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			resp = map[string]any{"tools": []proto.Tool{}}
 			break
 		}
+		var peerLine []int
+		if pid, err := peerPID(c); err == nil {
+			peerLine = lineage(pid, parentPID)
+		}
+		deskConn, _, isDesktop := n.detectAgyDesktopLineage(peerLine)
+		if req.MCPScope == nodeclient.MCPScopeDesktop && !isDesktop {
+			resp = assistantwire.MCPLocalToolsReply{MCPToolsReply: assistantwire.MCPToolsReply{Tools: []proto.Tool{}}, HideWorkSearch: true}
+			break
+		}
+		if isDesktop {
+			if deskConn == nil {
+				resp = assistantwire.MCPLocalToolsReply{MCPToolsReply: assistantwire.MCPToolsReply{Tools: []proto.Tool{}}, HideWorkSearch: true}
+				break
+			}
+			session := ""
+			if len(peerLine) > 0 {
+				session = n.a2aAgentCallerCtx(ctx, peerLine[0], parentPID, req, "")
+			}
+			callerCwd := n.mcpCallerCwd(c, session)
+			params := mcpToolsParams(req.Input, session, false, false)
+			params.CallerCwd = callerCwd
+			params.ToolSet = assistantwire.ToolSetDesktop
+			res, err := n.discoverMCP(ctx, params)
+			if err != nil {
+				resp = map[string]any{"tools": []proto.Tool{}, "error": err.Error()}
+			} else {
+				filterDesktopMCPTools(&res)
+				res.ToolVisibility = nil
+				resp = assistantwire.MCPLocalToolsReply{
+					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: true,
+				}
+			}
+			break
+		}
 		// The assistant's only when the node says so too (clicall.go mcpSession).
 		session, assistant, rt := n.mcpSession(c, req)
 		if assistant {
@@ -440,49 +474,77 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			break
 		}
 		var res proto.ToolResult
-		session, assistant, rt := n.mcpSession(c, req)
-		if assistant {
-			session = n.canonicalAssistantSession(session)
+		var desktopAuth desktopCallAuth
+		if pid, err := peerPID(c); err == nil {
+			desktopAuth = n.authorizeDesktopCaller(ctx, lineage(pid, parentPID), req, req.SessionID, "mcp")
 		}
-		sid := n.mcpCaller(req.Name, session, req.Pane, assistant)
-		if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
-			sid = n.taskCodexCaller(req.CodexThreadID)
-		}
-		verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
-		// A runtime's assistant conversation names its own session: a process of another conversation's worker does
-		// not get to act as this one (todo_create filed under the wrong chat). Check req.SessionID as well because
-		// mcpAssistantOf locks known runtime workers to their own attested session_id.
-		if rt != nil && assistant && !verifiedScope && (n.runtimeCallerImpersonates(c, rt, sid) || (req.SessionID != "" && n.runtimeCallerImpersonates(c, rt, req.SessionID))) {
-			impersonated := sid
-			if req.SessionID != "" && n.runtimeCallerImpersonates(c, rt, req.SessionID) {
-				impersonated = req.SessionID
+		if desktopAuth.isDesktop {
+			if desktopAuth.sessionID == "" {
+				resp = proto.TextResult(desktopAuth.refusalMsg, true)
+				break
 			}
-			n.logf("mcp.call %s: the caller is another assistant conversation's process than %s: refused", req.Name, short(impersonated))
-			resp = proto.TextResult("this process belongs to another assistant conversation", true)
+		} else if req.MCPScope == nodeclient.MCPScopeDesktop {
+			if req.Name == assistantwire.ArtifactToolName {
+				resp = proto.TextResult(webPublishVerifiedSessionRequiredMsg(), true)
+			} else {
+				resp = proto.TextResult(desktopDisallowedToolMsg(req.Name), true)
+			}
 			break
 		}
-		if verifiedScope {
-			// Pass the caller's explicit session claim (not the pane guess from mcpCaller)
-			// so a live Claude process's sessions/<pid>.json wins over a stale pane binding.
-			claimed := session
-			if claimed == "" && !assistant && req.CodexThreadID != "" {
-				claimed = sid
+		var (
+			session   string
+			assistant bool
+			rt        *runtimeConn
+			sid       string
+		)
+		if desktopAuth.isDesktop {
+			session = desktopAuth.sessionID
+			sid = desktopAuth.sessionID
+		} else {
+			session, assistant, rt = n.mcpSession(c, req)
+			if assistant {
+				session = n.canonicalAssistantSession(session)
 			}
-			verifiedSID, verifiedAsst := n.a2aCaller(ctx, c, req, claimed)
-			if req.Name == assistantwire.ArtifactToolName {
-				// Never escalate an assistant=false call (such as an origin:inbox worker) to assistant=true;
-				// keep assistant=false and lock sid to the verified canonical session.
-				if verifiedAsst {
-					sid = n.canonicalAssistantSession(verifiedSID)
-				} else {
-					sid = verifiedSID
+			sid = n.mcpCaller(req.Name, session, req.Pane, assistant)
+			if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
+				sid = n.taskCodexCaller(req.CodexThreadID)
+			}
+			verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
+			// A runtime's assistant conversation names its own session: a process of another conversation's worker does
+			// not get to act as this one (todo_create filed under the wrong chat). Check req.SessionID as well because
+			// mcpAssistantOf locks known runtime workers to their own attested session_id.
+			if rt != nil && assistant && !verifiedScope && (n.runtimeCallerImpersonates(c, rt, sid) || (req.SessionID != "" && n.runtimeCallerImpersonates(c, rt, req.SessionID))) {
+				impersonated := sid
+				if req.SessionID != "" && n.runtimeCallerImpersonates(c, rt, req.SessionID) {
+					impersonated = req.SessionID
 				}
-			} else {
-				sid, assistant = verifiedSID, verifiedAsst
-			}
-			if sid == "" {
-				resp = proto.TextResult(verifiedSessionRequiredMsg(req.Name), true)
+				n.logf("mcp.call %s: the caller is another assistant conversation's process than %s: refused", req.Name, short(impersonated))
+				resp = proto.TextResult("this process belongs to another assistant conversation", true)
 				break
+			}
+			if verifiedScope {
+				// Pass the caller's explicit session claim (not the pane guess from mcpCaller)
+				// so a live Claude process's sessions/<pid>.json wins over a stale pane binding.
+				claimed := session
+				if claimed == "" && !assistant && req.CodexThreadID != "" {
+					claimed = sid
+				}
+				verifiedSID, verifiedAsst := n.a2aCaller(ctx, c, req, claimed)
+				if req.Name == assistantwire.ArtifactToolName {
+					// Never escalate an assistant=false call (such as an origin:inbox worker) to assistant=true;
+					// keep assistant=false and lock sid to the verified canonical session.
+					if verifiedAsst {
+						sid = n.canonicalAssistantSession(verifiedSID)
+					} else {
+						sid = verifiedSID
+					}
+				} else {
+					sid, assistant = verifiedSID, verifiedAsst
+				}
+				if sid == "" {
+					resp = proto.TextResult(verifiedSessionRequiredMsg(req.Name), true)
+					break
+				}
 			}
 		}
 		viewSession := sid

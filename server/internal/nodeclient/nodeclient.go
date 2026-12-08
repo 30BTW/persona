@@ -64,6 +64,10 @@ var ResumeRetry = time.Second
 // ErrNoNode: nothing listens on the node socket (no hub connected to this machine).
 var ErrNoNode = errors.New("no persona node")
 
+// MCPScopeDesktop marks the scoped MCP server entry registered in Antigravity's mcp_config.json.
+// Non-Desktop processes spawning it receive an empty tool list; authorization always relies on kernel lineage.
+const MCPScopeDesktop = "desktop"
+
 // Request is one line a client sends on the node socket; the node answers with one line.
 type Request struct {
 	Kind string `json:"kind"`
@@ -86,6 +90,9 @@ type Request struct {
 	// ToolSet: mcp.tools of a process started with a narrower tool set (PERSONA_TOOL_SET: "supervise", a background
 	// supervisor's round, node/assistant_round.go); "" the whole list.
 	ToolSet string `json:"tool_set,omitempty"`
+	// MCPScope marks a scoped MCP server registration (PERSONA_MCP_SCOPE: "desktop" for Antigravity Desktop's
+	// persona-desktop entry). Non-Desktop callers running a "desktop"-scoped server receive no tools.
+	MCPScope string `json:"mcp_scope,omitempty"`
 	// WaitUpdates explicitly opts this MCP call into interim {"wait_kind":...} lines before its final response.
 	// Older clients omit it and keep the single-response protocol.
 	WaitUpdates bool `json:"wait_updates,omitempty"`

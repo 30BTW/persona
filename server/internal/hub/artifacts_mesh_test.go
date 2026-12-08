@@ -2,6 +2,7 @@ package hub
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -13,6 +14,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -26,8 +31,11 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/node"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type artifactMeshNode struct {
@@ -937,4 +945,522 @@ func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
 		t.Fatalf("bus artifacts.config while center offline = %v, want unavailable", unavailErr)
 	}
 	assertNoHubTopologyLeak(t, "unreachable bus artifacts.config", re.Message)
+}
+
+func TestArtifactsTwoHubAgyDesktopHelper(t *testing.T) {
+	role := os.Getenv("PERSONA_AGY_MESH_ROLE")
+	if role == "" {
+		return
+	}
+	nodeSock := os.Getenv("PERSONA_AGY_MESH_NODE_SOCK")
+	cmdSock := os.Getenv("PERSONA_AGY_MESH_CMD_SOCK")
+	switch role {
+	case "host":
+		conn, err := net.Dial("unix", cmdSock)
+		if err != nil {
+			t.Fatalf("host dial cmdSock: %v", err)
+		}
+		defer conn.Close()
+		if err := json.NewEncoder(conn).Encode(map[string]any{"pid": os.Getpid()}); err != nil {
+			t.Fatalf("host send pid: %v", err)
+		}
+		sc := bufio.NewScanner(conn)
+		if !sc.Scan() {
+			return
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatalf("os.Executable: %v", err)
+		}
+		child := exec.Command(exe, "-test.run=^TestArtifactsTwoHubAgyDesktopHelper$")
+		child.Env = append(os.Environ(),
+			"PERSONA_AGY_MESH_ROLE=mcp",
+			"PERSONA_AGY_MESH_NODE_SOCK="+nodeSock,
+			"PERSONA_AGY_MESH_CMD_SOCK="+cmdSock,
+		)
+		if err := child.Start(); err != nil {
+			t.Fatalf("start mcp child: %v", err)
+		}
+		_ = child.Wait()
+	case "mcp":
+		conn, err := net.Dial("unix", cmdSock)
+		if err != nil {
+			t.Fatalf("mcp dial cmdSock: %v", err)
+		}
+		defer conn.Close()
+		enc := json.NewEncoder(conn)
+		sc := bufio.NewScanner(conn)
+		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			var req nodeclient.Request
+			if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+				_ = enc.Encode(map[string]any{"err": err.Error()})
+				continue
+			}
+			callCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			raw, callErr := nodeclient.DialAt(callCtx, nodeSock, req)
+			cancel()
+			out := map[string]any{"raw": string(raw)}
+			if callErr != nil {
+				out["err"] = callErr.Error()
+			}
+			if err := enc.Encode(out); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix peercred lineage test")
+	}
+	store := setupTestDB(t)
+	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{
+		PublicOrigin: "https://pages.example.com",
+	})
+	ctx := t.Context()
+	issuer := center.h.hubID()
+
+	// Single-owner registered center hub with NO manual BindManagerOwner call.
+	sub, err := store.CreateOwnerSubject(ctx, issuer, "Sole Owner", "admin-1", "test")
+	if err != nil {
+		t.Fatalf("CreateOwnerSubject: %v", err)
+	}
+	devID := "dev_" + randomHex(6)
+	ownerTok := "jd_" + randomToken()
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: devID, Name: "web", Kind: "web", Role: roleFull}, hashToken(ownerTok)); err != nil {
+		t.Fatalf("CreateDeviceToken: %v", err)
+	}
+	if _, err := store.EnrollOwner(ctx, issuer, devID, sub.Subject, "admin-1", "enroll", 0); err != nil {
+		t.Fatalf("EnrollOwner: %v", err)
+	}
+	t.Cleanup(func() { _, _ = store.RevokeDeviceToken(context.Background(), devID) })
+	if err := store.SaveBusIdentity(ctx, db.BusIdentity{ID: assistantwire.AssistantID, Role: bus.RoleManager, Name: "Assistant"}, hashToken("center-asst-"+randomHex(4))); err != nil {
+		t.Fatalf("center SaveBusIdentity assistant: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.DeleteBusIdentity(context.Background(), assistantwire.AssistantID)
+	})
+
+	member.h.bus.idents = newMemManagerStore()
+	memberAsstTok := busToken(t, member.h, assistantwire.AssistantID, "Entry Assistant")
+
+	const desktopRawID = "11111111-2222-4333-8444-555555555555"
+	const desktopSID = "desktop-agy-" + desktopRawID
+
+	var port *webpublishadapt.Port
+	var portMu sync.RWMutex
+	asstBus := &bus.Client{
+		Hub:         member.srv.URL,
+		Token:       memberAsstTok,
+		HTTPClient:  member.srv.Client(),
+		HelloMethod: assistantwire.MethodHello,
+		HelloParams: func() any { return map[string]any{"id": assistantwire.AssistantID} },
+		OnEvent: func(event string, params json.RawMessage) {
+			if event != assistantwire.EventArtifactDraftSettled {
+				return
+			}
+			var ev assistantwire.ArtifactDraftSettledEvent
+			if json.Unmarshal(params, &ev) != nil {
+				return
+			}
+			portMu.RLock()
+			p := port
+			portMu.RUnlock()
+			if p != nil {
+				p.OnDraftSettled(ev)
+			}
+		},
+	}
+	busCtx, busCancel := context.WithCancel(ctx)
+	t.Cleanup(busCancel)
+	go func() { _ = asstBus.Run(busCtx) }()
+	eventually(t, 10*time.Second, "member assistant connected on bus", func() bool {
+		return member.h.busConnOf(assistantwire.AssistantID) != nil && asstBus.Peer() != nil
+	})
+
+	host := &memberBusWebPublishHost{
+		busClient: asstBus,
+		hubClient: webpublishadapt.BusHubClientFrom(busClientProvider{c: asstBus}),
+		machineID: "machine-entry",
+		sessions: map[string]proto.Session{
+			desktopSID: {
+				MachineID: "machine-entry",
+				SessionID: desktopSID,
+				Title:     "Desktop Landing Page",
+				Cwd:       "/workspace/desktop-site",
+				Assistant: false,
+			},
+		},
+	}
+	p := webpublishadapt.NewPort(host)
+	portMu.Lock()
+	port = p
+	portMu.Unlock()
+
+	// Start a real persona-node in a short isolated temp HOME (never touching the real user HOME),
+	// bridged to the member hub's assistant webpublishadapt Port.
+	shortHome, err := os.MkdirTemp("/tmp", "agym-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortHome) })
+	t.Setenv("HOME", shortHome)
+
+	n, err := node.New("test")
+	if err != nil {
+		t.Fatalf("node.New: %v", err)
+	}
+	hubIn, nodeOut := io.Pipe()
+	nodeIn, hubOut := io.Pipe()
+	hubPeer := rpc.New("member-hub-bridge", hubOut)
+	hubPeer.OnRequest = func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
+		switch method {
+		case "state.load":
+			return map[string]any{}, nil
+		case assistantwire.NodeMCPTools:
+			var q assistantwire.MCPToolsQuery
+			if err := json.Unmarshal(params, &q); err != nil {
+				return nil, err
+			}
+			if q.ToolSet != assistantwire.ToolSetDesktop {
+				return nil, &rpc.Error{Code: "invalid_request", Message: "expected desktop tool_set"}
+			}
+			lookup := func(lookupCtx context.Context, name string) (proto.Tool, bool) {
+				if name != assistantwire.ArtifactToolName || !p.Available(lookupCtx) {
+					return proto.Tool{}, false
+				}
+				return proto.Tool{Name: assistantwire.ArtifactToolName, Description: "Publish web pages"}, true
+			}
+			return assistantwire.MCPToolsReply{
+				Tools: webpublishadapt.AgentDiscoveryTools(reqCtx, p, lookup, assistantwire.AssistantID, "machine-entry", nil, string(q.SessionID)),
+			}, nil
+		case "mcp.call":
+			var req struct {
+				SessionID string          `json:"session_id"`
+				Name      string          `json:"name"`
+				Args      json.RawMessage `json:"args"`
+			}
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, err
+			}
+			if req.Name != assistantwire.ArtifactToolName {
+				return proto.ToolResult{IsError: true, Content: []proto.Content{{Type: "text", Text: "unexpected tool: " + req.Name}}}, nil
+			}
+			var pubReq modapi.WebPublishRequest
+			if err := json.Unmarshal(req.Args, &pubReq); err != nil {
+				return proto.ToolResult{IsError: true, Content: []proto.Content{{Type: "text", Text: err.Error()}}}, nil
+			}
+			res, err := p.Execute(reqCtx, modapi.WebPublishCaller{
+				MachineID: "machine-entry",
+				SessionID: wireids.SessionID(req.SessionID),
+			}, pubReq)
+			if err != nil {
+				return proto.ToolResult{IsError: true, Content: []proto.Content{{Type: "text", Text: err.Error()}}}, nil
+			}
+			b, _ := json.Marshal(res)
+			return proto.ToolResult{Content: []proto.Content{{Type: "text", Text: string(b)}}}, nil
+		}
+		return map[string]any{}, nil
+	}
+
+	nodeCtx, nodeCancel := context.WithCancel(ctx)
+	nodeDone := make(chan struct{})
+	go func() {
+		defer close(nodeDone)
+		_ = n.Serve(nodeCtx, nodeIn, nodeOut)
+	}()
+	hubPeerDone := make(chan struct{})
+	go func() {
+		defer close(hubPeerDone)
+		_ = hubPeer.Serve(nodeCtx, hubIn)
+	}()
+	t.Cleanup(func() {
+		nodeCancel()
+		_ = hubOut.Close()
+		_ = nodeOut.Close()
+		<-nodeDone
+		<-hubPeerDone
+	})
+
+	nodeSock := filepath.Join(shortHome, ".persona", "node.sock")
+	rtSock := filepath.Join(shortHome, ".persona", "runtime.sock")
+	eventually(t, 10*time.Second, "node and runtime sockets ready", func() bool {
+		_, err1 := os.Stat(nodeSock)
+		_, err2 := os.Stat(rtSock)
+		return err1 == nil && err2 == nil
+	})
+
+	// Launch fake Antigravity Desktop host process (separate OS PID != node PID).
+	cmdSock := filepath.Join(shortHome, "cmd.sock")
+	cmdLn, err := net.Listen("unix", cmdSock)
+	if err != nil {
+		t.Fatalf("listen cmdSock: %v", err)
+	}
+	t.Cleanup(func() { _ = cmdLn.Close() })
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	hostCmd := exec.Command(exe, "-test.run=^TestArtifactsTwoHubAgyDesktopHelper$")
+	hostCmd.Env = append(os.Environ(),
+		"PERSONA_AGY_MESH_ROLE=host",
+		"PERSONA_AGY_MESH_NODE_SOCK="+nodeSock,
+		"PERSONA_AGY_MESH_CMD_SOCK="+cmdSock,
+	)
+	if err := hostCmd.Start(); err != nil {
+		t.Fatalf("start desktop host helper: %v", err)
+	}
+	t.Cleanup(func() {
+		if hostCmd.Process != nil {
+			_ = hostCmd.Process.Kill()
+		}
+		_ = hostCmd.Wait()
+	})
+
+	hostConn, err := cmdLn.Accept()
+	if err != nil {
+		t.Fatalf("accept host helper: %v", err)
+	}
+	t.Cleanup(func() { _ = hostConn.Close() })
+	var hostHello struct {
+		PID int `json:"pid"`
+	}
+	if err := json.NewDecoder(hostConn).Decode(&hostHello); err != nil || hostHello.PID <= 1 {
+		t.Fatalf("decode host pid = %+v err=%v", hostHello, err)
+	}
+
+	// Connect fake local antigravity-desktop companion to runtime.sock vouching for hostHello.PID and desktopSID.
+	rtConn, err := net.Dial("unix", rtSock)
+	if err != nil {
+		t.Fatalf("dial runtime.sock: %v", err)
+	}
+	t.Cleanup(func() { _ = rtConn.Close() })
+	rtPeer := rpc.New("fake-agy-desktop", rtConn)
+	rtPeer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		switch method {
+		case "session.resolve_call":
+			return map[string]any{"session_id": desktopSID, "matches": 1}, nil
+		case "session.verify":
+			return map[string]any{"active": true, "session_id": desktopSID}, nil
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	rtCtx, rtCancel := context.WithCancel(ctx)
+	t.Cleanup(rtCancel)
+	go func() { _ = rtPeer.Serve(rtCtx, rtConn) }()
+
+	var helloAck map[string]any
+	if err := rtPeer.Call(ctx, "runtime.hello", map[string]any{
+		"runtime":   "antigravity-desktop",
+		"name":      "Antigravity Desktop",
+		"instance":  "desktop-mesh-test",
+		"host_pids": []int{hostHello.PID},
+		"caps": map[string]bool{
+			"verify_session": true,
+			"resolve_call":   true,
+		},
+	}, &helloAck); err != nil {
+		t.Fatalf("runtime.hello: %v", err)
+	}
+	if err := rtPeer.Notify("runtime.sessions", map[string]any{
+		"sessions": []map[string]any{{
+			"session_id": desktopSID,
+			"title":      "Desktop Landing Page",
+			"cwd":        "/workspace/desktop-site",
+			"status":     "working",
+		}},
+	}); err != nil {
+		t.Fatalf("runtime.sessions: %v", err)
+	}
+
+	// Have the fake Desktop host spawn its direct MCP child (runtimeIdx == 1).
+	if _, err := hostConn.Write([]byte("{\"go\":true}\n")); err != nil {
+		t.Fatalf("signal host to start mcp child: %v", err)
+	}
+	mcpConn, err := cmdLn.Accept()
+	if err != nil {
+		t.Fatalf("accept mcp child: %v", err)
+	}
+	t.Cleanup(func() { _ = mcpConn.Close() })
+	mcpEnc := json.NewEncoder(mcpConn)
+	mcpSc := bufio.NewScanner(mcpConn)
+	mcpSc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	callFromDesktop := func(req nodeclient.Request) (string, string) {
+		t.Helper()
+		if err := mcpEnc.Encode(req); err != nil {
+			t.Fatalf("send req to mcp child: %v", err)
+		}
+		if !mcpSc.Scan() {
+			t.Fatalf("mcp child closed unexpectedly: %v", mcpSc.Err())
+		}
+		var out struct {
+			Raw string `json:"raw"`
+			Err string `json:"err"`
+		}
+		if err := json.Unmarshal(mcpSc.Bytes(), &out); err != nil {
+			t.Fatalf("decode mcp child reply: %v", err)
+		}
+		return out.Raw, out.Err
+	}
+
+	// 1. Scoped Desktop discovery via member hub (without local artifacts.public_origin) returns [web_publish].
+	var toolsResp struct {
+		Tools   []proto.Tool `json:"tools"`
+		Folding bool         `json:"folding"`
+	}
+	eventually(t, 10*time.Second, "desktop mcp.tools discovers web_publish through member hub", func() bool {
+		raw, errStr := callFromDesktop(nodeclient.Request{
+			Kind:     "mcp.tools",
+			MCPScope: nodeclient.MCPScopeDesktop,
+		})
+		if errStr != "" {
+			return false
+		}
+		if json.Unmarshal([]byte(raw), &toolsResp) != nil {
+			return false
+		}
+		return len(toolsResp.Tools) == 1 && toolsResp.Tools[0].Name == assistantwire.ArtifactToolName && !toolsResp.Folding
+	})
+
+	toolText := func(res proto.ToolResult) string {
+		var sb strings.Builder
+		for _, c := range res.Content {
+			sb.WriteString(c.Text)
+		}
+		return sb.String()
+	}
+
+	// 2. Disallowed tools remain refused at the node boundary.
+	disallowedRaw, disallowedErr := callFromDesktop(nodeclient.Request{
+		Kind:     "mcp.call",
+		MCPScope: nodeclient.MCPScopeDesktop,
+		Name:     "persona_settings",
+		Args:     json.RawMessage(`{}`),
+	})
+	if disallowedErr != "" {
+		t.Fatalf("disallowed mcp.call transport error: %s", disallowedErr)
+	}
+	var disallowedRes proto.ToolResult
+	if err := json.Unmarshal([]byte(disallowedRaw), &disallowedRes); err != nil || !disallowedRes.IsError || !strings.Contains(toolText(disallowedRes), "web_publish") {
+		t.Fatalf("disallowed tool reply = %s, want error mentioning web_publish", disallowedRaw)
+	}
+
+	// 3. Desktop conversation publishes via member hub -> center hub with zero manual binding.
+	publishDone := make(chan struct {
+		raw string
+		err string
+	}, 1)
+	go func() {
+		raw, errStr := callFromDesktop(nodeclient.Request{
+			Kind:     "mcp.call",
+			MCPScope: nodeclient.MCPScopeDesktop,
+			Name:     assistantwire.ArtifactToolName,
+			Args:     json.RawMessage(`{"action":"publish","title":"Desktop Mesh Page","html":"<!doctype html><html><body>Published From Member Desktop</body></html>"}`),
+		})
+		publishDone <- struct {
+			raw string
+			err string
+		}{raw, errStr}
+	}()
+
+	var confirmCard proto.Interaction
+	eventually(t, 15*time.Second, "desktop web_publish confirmation card visible via member hub", func() bool {
+		select {
+		case out := <-publishDone:
+			t.Fatalf("desktop web_publish returned before confirmation card arrived: raw=%s err=%s", out.raw, out.err)
+		default:
+		}
+		resp, raw := doArtifactNodeReq(t, member, "entry.example.com", http.MethodGet, "/api/v1/interactions", ownerTok, "", nil, nil)
+		if resp.StatusCode != http.StatusOK {
+			return false
+		}
+		var body struct {
+			Interactions []proto.Interaction `json:"interactions"`
+		}
+		if json.Unmarshal(raw, &body) != nil {
+			return false
+		}
+		for _, ix := range body.Interactions {
+			if ix.ToolName == assistantwire.ArtifactToolName && ix.Kind == proto.IxQuestion {
+				confirmCard = ix
+				return true
+			}
+		}
+		return false
+	})
+
+	var cardPayload assistantwire.ArtifactConfirmCardPayload
+	if err := json.Unmarshal(confirmCard.ToolInput, &cardPayload); err != nil {
+		t.Fatalf("unmarshal card payload: %v", err)
+	}
+	if cardPayload.SourceKind != assistantwire.ArtifactSourceAgentSession ||
+		cardPayload.SourceMachineID != "machine-entry" ||
+		cardPayload.SourceMachineName != "Entry Workstation" ||
+		cardPayload.SourceSessionID != desktopSID ||
+		cardPayload.SourceSessionTitle != "Desktop Landing Page" ||
+		!strings.HasPrefix(cardPayload.PreviewURL, "https://pages.example.com/p/") {
+		t.Fatalf("desktop confirmation card lost provenance or publishing origin: %+v", cardPayload)
+	}
+
+	// Single-owner auto-bind happened automatically on center.
+	binding, err := store.ManagerOwnerBindingByID(ctx, issuer, assistantwire.AssistantID)
+	if err != nil || binding == nil || binding.Subject != sub.Subject || binding.BoundBy != db.ManagerBindingActorAuto {
+		t.Fatalf("expected automatic single-owner binding on center, got (%+v, %v)", binding, err)
+	}
+
+	// Owner approves the confirmation card through the member hub.
+	q := confirmCard.Questions[0]
+	resolveBody, _ := json.Marshal(proto.Resolution{Answers: map[string]string{q.Question: q.Options[0].Label}})
+	resp, raw := doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/interactions/"+confirmCard.ID+"/resolve", ownerTok, "application/json", resolveBody, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resolve desktop confirmation card via member = %d %s", resp.StatusCode, raw)
+	}
+
+	select {
+	case out := <-publishDone:
+		if out.err != "" {
+			t.Fatalf("desktop web_publish transport error: %s", out.err)
+		}
+		var toolRes proto.ToolResult
+		if err := json.Unmarshal([]byte(out.raw), &toolRes); err != nil || toolRes.IsError {
+			t.Fatalf("desktop web_publish tool result = %s", out.raw)
+		}
+		var pubOut modapi.WebPublishResult
+		if err := json.Unmarshal([]byte(toolText(toolRes)), &pubOut); err != nil {
+			t.Fatalf("unmarshal publish outcome %q: %v", toolText(toolRes), err)
+		}
+		if pubOut.Status != modapi.WebPublishOutcomePublished || !strings.HasPrefix(pubOut.URL, "https://pages.example.com/s/") {
+			t.Fatalf("unexpected desktop publish outcome: %+v", pubOut)
+		}
+		sitePath := strings.TrimPrefix(pubOut.URL, "https://pages.example.com")
+		sResp, sRaw := doArtifactNodeReq(t, center, "pages.example.com", http.MethodGet, sitePath, "", "", nil, nil)
+		if sResp.StatusCode != http.StatusOK || !strings.Contains(string(sRaw), "Published From Member Desktop") {
+			t.Fatalf("center served desktop page = %d %q", sResp.StatusCode, sRaw)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for desktop web_publish settlement across mesh")
+	}
+
+	// 4. Once the Desktop companion disconnects, calls fail again immediately.
+	_ = rtConn.Close()
+	eventually(t, 10*time.Second, "desktop web_publish refused after companion disconnect", func() bool {
+		raw, errStr := callFromDesktop(nodeclient.Request{
+			Kind:     "mcp.call",
+			MCPScope: nodeclient.MCPScopeDesktop,
+			Name:     assistantwire.ArtifactToolName,
+			Args:     json.RawMessage(`{"action":"list"}`),
+		})
+		if errStr != "" {
+			return false
+		}
+		var res proto.ToolResult
+		if json.Unmarshal([]byte(raw), &res) != nil || !res.IsError {
+			return false
+		}
+		txt := toolText(res)
+		return strings.Contains(txt, "not connected") || strings.Contains(txt, "requires a verified local Persona session")
+	})
 }

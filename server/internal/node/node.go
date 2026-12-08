@@ -723,7 +723,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	if err := n.writeClaudeConfig(); err != nil {
 		n.logger.Printf("write claude config: %v", err)
 	}
-	n.ensureAgyHooks() // agyhooks.go
+	n.ensureAgyHooks()      // agyhooks.go
+	n.ensureAgyDesktopMCP() // agy_desktop_mcp.go
 	n.sessionConfigReady = make(chan struct{})
 	n.assistantConfigReady = make(chan struct{})
 	n.sessionListingPending.Store(true)

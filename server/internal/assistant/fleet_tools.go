@@ -211,6 +211,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if guestHint {
 			return []proto.Tool{}, nil
 		}
+		if !assistant && toolSetOf(ctx) == assistantwire.ToolSetDesktop {
+			return webpublishadapt.AgentDiscoveryTools(ctx, s.modules.WebPublish(), s.moduleToolIfAvailable, s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust, session), nil
+		}
 		if !assistant && session != "" {
 			if err := s.ensureTodosLoaded(ctx); err != nil {
 				return nil, err
@@ -245,10 +248,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 				}
 			}
 			tools = append(tools, s.spawnTools(ctx, machine, session)...)
-			if t, ok := s.moduleToolIfAvailable(ctx, modapi.WebPublishToolName); ok &&
-				webpublishadapt.AgentDiscoveryAllowed(ctx, s.modules.WebPublish(), s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust(ctx, firstNonEmpty(s.canonical(machine), machine)), session) {
-				tools = append(tools, t)
-			}
+			tools = append(tools, webpublishadapt.AgentDiscoveryTools(ctx, s.modules.WebPublish(), s.moduleToolIfAvailable, s.id, firstNonEmpty(s.canonical(machine), machine), s.machineTrust, session)...)
 		}
 		cfg := s.a2aConfig(ctx)
 		_, hasA2A := s.a2aStore()
