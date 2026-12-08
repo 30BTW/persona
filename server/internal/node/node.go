@@ -3471,8 +3471,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return map[string]any{"settings": list}, err
 	case "claude.dirs.list": // every config directory the node knows, blocked ones too (claudedirs.go)
 		return map[string]any{"dirs": n.listClaudeDirs()}, nil
-	case "codex.dirs.list": // every Codex home directory the node knows, blocked ones marked (codexdirs.go, #24650)
-		return map[string]any{"dirs": n.listCodexDirs()}, nil
 	case "claude.settings", "claude.settings.set":
 		var a struct {
 			Key    string `json:"key"`
