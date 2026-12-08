@@ -56,11 +56,28 @@ struct ModelConfigurationModelTests {
         #expect(ModelConfigurationModel.followsConversationDefaults(purpose))
         #expect(!ModelConfigurationModel.followsAgents(purpose))
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: #"{"purpose":\#(purpose),"providers":\#(Self.providers)}"#)
+        hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: #"{"purpose":\#(raw),"providers":\#(Self.providers)}"#)
         let page = make(hub)
         await page.load(purposeID: "lark.agent")
+        #expect(page.purpose?.parent == "assistant")
         #expect(page.inheritanceStatus(purpose) == String(localized: "Follow Conversation defaults"))
         #expect(page.followLabel == String(localized: "Follow Conversation defaults"))
+    }
+
+    /// A hub from before #25947 still lists Lark /agent under Agents (`Self.lark`): there it follows Agents, as before.
+    @Test func olderLarkCatalogStillFollowsAgents() async throws {
+        let purpose = try JSON.decoder.decode(ModelPurpose.self, from: Data(Self.lark.utf8))
+        #expect(ModelConfigurationModel.followsAgents(purpose))
+        #expect(!ModelConfigurationModel.followsConversationDefaults(purpose))
+        #expect(ModelConfigurationModel.followsCategory(purpose))
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: Self.larkDetail)
+        let page = make(hub)
+        await page.load(purposeID: "lark.agent")
+        let loaded = try #require(page.purpose)
+        #expect(page.isLarkAgent && page.isAgentsOverride)
+        #expect(page.followLabel == String(localized: "Follow Agents"))
+        #expect(page.inheritanceStatus(loaded) == String(localized: "Follow Agents"))
     }
 
     @Test func returningFromTheModelPickerKeepsTheCompleteIndependentDraft() async {

@@ -193,11 +193,11 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         return SessionModes.assistantModes.first { $0.id == mode }?.detail
     }
 
-    /// A use of Agents the hub lets the user set apart (the Inbox's AI twin): fields of its own, following Agents while
-    /// empty. Lark /agent follows Conversation defaults on a current hub; an older catalog still says agent.new and is
-    /// treated as the legacy Agents override.
+    /// A use of Agents the hub lets the user set apart: fields of its own, following Agents while empty. That is the
+    /// Inbox's AI twin, and Lark /agent on a hub from before #25947, whose catalog still lists it under agent.new; a
+    /// current hub lists Lark /agent under Conversation defaults (`followsConversationDefaults`).
     static func followsAgents(_ p: ModelPurpose) -> Bool {
-        p.parent == "agent.new" && p.hasWritableFields && p.id != "lark.agent"
+        p.parent == "agent.new" && p.hasWritableFields
     }
 
     static func followsConversationDefaults(_ p: ModelPurpose) -> Bool {
