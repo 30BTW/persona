@@ -77,7 +77,7 @@ func (n *Node) resolveAgyCompanionStop(id string, retire bool) (stopID string, e
 	// Probe the presence lock state directly rather than agyPresenceHeldWith's send-path fallback: for an
 	// authoritative "gone" answer an unreadable/unknown lock table cannot be read as free, so Held and
 	// Unknown both veto not_found (Unknown's transcript-window fallback belongs to the send guard).
-	switch agyPresenceLockProbe(filepath.Join(n.agyDataRoot(), "presence", conversation+".lock")) {
+	switch agyPresenceLockProbe(filepath.Join(n.agyRootFor(conversation), "presence", conversation+".lock")) {
 	case agyLockHeld, agyLockUnknown:
 		// An agy outside any pane the node knows may hold the conversation open: "not found" would be
 		// unsafe (agyOpenIn, #13603).
@@ -137,7 +137,7 @@ func (n *Node) agyStopAbsentVerdict(origID, resolvedID string) error {
 // agyCompanionPresenceVeto refuses not_found/success when the conversation's presence lock is held or its
 // state cannot be read: an untracked terminal may still run it. Missing/free are the only clear states.
 func (n *Node) agyCompanionPresenceVeto(conversation string) error {
-	switch agyPresenceLockProbe(filepath.Join(n.agyDataRoot(), "presence", conversation+".lock")) {
+	switch agyPresenceLockProbe(filepath.Join(n.agyRootFor(conversation), "presence", conversation+".lock")) {
 	case agyLockHeld, agyLockUnknown:
 		return refusal(codeAgyInTerminal, i18n.T(i18n.Default, "rpc-errors.agy_in_terminal"), nil)
 	}
@@ -259,7 +259,6 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 	}
 	n.mu.Unlock()
 
-	dir := n.agyDataRoot()
 	attributed = map[string]string{} // pane -> its n.agents row id ("" when unplaced)
 	for pane, c := range panes {
 		yes := c.bound == conversation
@@ -276,6 +275,7 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 				if r == "" || r == conversation {
 					continue
 				}
+				dir := n.agyRootFor(r)
 				switch probeAgyConversation(dir, r) {
 				case agyTranscriptSubagent:
 					if resolveAgySubagentParent(dir, r) == conversation {
