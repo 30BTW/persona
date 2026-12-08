@@ -32,18 +32,19 @@ type machineHealth struct {
 	mu         sync.Mutex
 	at         time.Time
 	problems   []proto.MachineProblem
-	workspaces []string // the directories of the latest Agent starts, newest first
-	// read and readDisk read the system (sysmon.Health, sysmon.DiskProblem when nil); tests fake them.
-	read     func([]sysmon.HealthPath) []proto.MachineProblem
+	disks      []proto.DiskSpace // the writable disks of the same read, for the hub's free-disk line
+	workspaces []string          // the directories of the latest Agent starts, newest first
+	// read and readDisk read the system (sysmon.HealthDisks, sysmon.DiskProblem when nil); tests fake them.
+	read     func([]sysmon.HealthPath) ([]proto.MachineProblem, []proto.DiskSpace)
 	readDisk func(dir, holds string) (proto.MachineProblem, bool)
 }
 
-func (h *machineHealth) readers() (func([]sysmon.HealthPath) []proto.MachineProblem, func(string, string) (proto.MachineProblem, bool)) {
+func (h *machineHealth) readers() (func([]sysmon.HealthPath) ([]proto.MachineProblem, []proto.DiskSpace), func(string, string) (proto.MachineProblem, bool)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	read, readDisk := h.read, h.readDisk
 	if read == nil {
-		read = sysmon.Health
+		read = sysmon.HealthDisks
 	}
 	if readDisk == nil {
 		readDisk = sysmon.DiskProblem
@@ -96,13 +97,21 @@ func (n *Node) machineProblems(now time.Time) []proto.MachineProblem {
 	return n.refreshHealth(now)
 }
 
+// machineDisks are the writable disks the latest health read saw, with their free space: they go out with the sample
+// for the hub's free-disk line, and cost no read of their own.
+func (n *Node) machineDisks() []proto.DiskSpace {
+	n.health.mu.Lock()
+	defer n.health.mu.Unlock()
+	return n.health.disks
+}
+
 // refreshHealth reads the health now, keeps it for the samples, and logs what appeared, changed or went away.
 func (n *Node) refreshHealth(now time.Time) []proto.MachineProblem {
 	read, _ := n.health.readers()
-	got := read(n.healthPaths())
+	got, disks := read(n.healthPaths())
 	n.health.mu.Lock()
 	before := n.health.problems
-	n.health.problems, n.health.at = got, now
+	n.health.problems, n.health.disks, n.health.at = got, disks, now
 	n.health.mu.Unlock()
 	for _, line := range healthChanges(before, got) {
 		n.logf("%s", line)

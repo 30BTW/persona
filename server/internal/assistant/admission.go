@@ -85,6 +85,10 @@ type AdmissionSettings struct {
 	// HubMachine* override the generic lines for the hub's own computer.
 	HubMinMemoryBytes *int64 `json:"hub_min_memory_bytes,omitempty"`
 	HubMaxClaudeProcs *int   `json:"hub_max_claude_procs,omitempty"`
+	// MinFreeDiskBytes refuses a start while any writable disk the computer's latest sample reports has less free
+	// space than this; nil means no line, and an older node that sends no disks skips the line rather than reading
+	// it as "no space". Machines.<id>.MinFreeDiskBytes overrides it for one computer.
+	MinFreeDiskBytes *int64 `json:"min_free_disk_bytes,omitempty"`
 	// Machines overrides any machine's lines by its id.
 	Machines map[string]MachineAdmission `json:"machines,omitempty"`
 	// LauncherGroups caps tasks across launchers that draw on one shared resource (one subscription account pool behind
@@ -109,10 +113,11 @@ func (s *Service) admissionLauncherGroups(ctx context.Context) ([]models.Launche
 
 // MachineAdmission is one machine's line overrides.
 type MachineAdmission struct {
-	MinMemoryBytes *int64   `json:"min_memory_bytes,omitempty"`
-	MaxClaudeProcs *int     `json:"max_claude_procs,omitempty"`
-	LoadPerCore    *float64 `json:"load_per_core,omitempty"`
-	MaxSwapPercent *float64 `json:"max_swap_percent,omitempty"`
+	MinMemoryBytes   *int64   `json:"min_memory_bytes,omitempty"`
+	MaxClaudeProcs   *int     `json:"max_claude_procs,omitempty"`
+	LoadPerCore      *float64 `json:"load_per_core,omitempty"`
+	MaxSwapPercent   *float64 `json:"max_swap_percent,omitempty"`
+	MinFreeDiskBytes *int64   `json:"min_free_disk_bytes,omitempty"`
 }
 
 // admissionLimits is the resolved line for one start decision.
@@ -122,6 +127,7 @@ type admissionLimits struct {
 	loadPerCore  float64
 	maxSwap      float64 // percent
 	directionCap int
+	minFreeDisk  int64 // 0 when the setting carries no free-disk line
 	// group is the launcher group of the start's launcher; grouped is false when none names it (no launcher line).
 	group   models.LauncherGroup
 	grouped bool
@@ -229,13 +235,15 @@ func (s *Service) limitsFor(ctx context.Context, machineID, direction, project s
 	directionCap := s.directionCap(ctx, direction, project, cfg)
 	loadPerCore := admissionline.PositiveOrFloat(cfg.LoadPerCore, admissionLoadPerCore)
 	maxSwap := admissionline.PercentOr(cfg.MaxSwapPercent, admissionMaxSwapPercent)
+	minFreeDisk := admissionline.PositiveOr64(cfg.MinFreeDiskBytes, 0)
 	if hasOver {
 		maxProcs = admissionline.PositiveOrInt(over.MaxClaudeProcs, maxProcs)
 		loadPerCore = admissionline.PositiveOrFloat(over.LoadPerCore, loadPerCore)
 		maxSwap = admissionline.PercentOr(over.MaxSwapPercent, maxSwap)
+		minFreeDisk = admissionline.PositiveOr64(over.MinFreeDiskBytes, minFreeDisk)
 	}
 	return admissionLimits{minMemory: minMemory, maxProcs: maxProcs, loadPerCore: loadPerCore, maxSwap: maxSwap,
-		directionCap: directionCap}
+		directionCap: directionCap, minFreeDisk: minFreeDisk}
 }
 
 // directionCap resolves one start's direction line. The count is taken per supervising conversation, so the first and
@@ -289,6 +297,7 @@ type admissionMachineFacts struct {
 	// pools are the worker pools the computer's runtimes reported (#23413); an older node or runtime reports none,
 	// which skips the runtime-pool line
 	pools []proto.RuntimePool
+	disks []proto.DiskSpace // writable disks from the latest sample; empty skips min_free_disk_bytes
 }
 
 // machineFacts is what the gate reads for one machine. managed=false means the resource layer does not retain this
@@ -325,6 +334,7 @@ func (s *Service) machineFacts(machineID string) (facts admissionMachineFacts, m
 		claudeProcs: sample.ClaudeProcs,
 		problems:    sample.Problems,
 		pools:       sample.RuntimePools,
+		disks:       sample.Disks,
 	}
 	// Unlike memory, swap is optional: a computer without swap, or a reading that makes no sense, skips the swap line
 	// rather than failing admission.
@@ -415,6 +425,9 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 		if key := admissionProblemKeys[pr.Kind]; key != "" && pr.RefusesStarts() { // a newer node's kind: its own refusal
 			hit(admissionMessage(key, apierr.MachineProblemArgs(pr)))
 		}
+	}
+	if key, args := admissionline.FreeDisk(facts.disks, lim.minFreeDisk); key != "" {
+		hit(admissionMessage(key, args))
 	}
 	if msg := runtimePoolViolation(facts.pools, lim.launcher); msg != nil {
 		hit(msg)
@@ -980,6 +993,9 @@ func (cfg AdmissionSettings) validate() error {
 	if cfg.MaxClaudeProcs != nil && *cfg.MaxClaudeProcs <= 0 {
 		return bad("max_claude_procs")
 	}
+	if cfg.MinFreeDiskBytes != nil && *cfg.MinFreeDiskBytes <= 0 {
+		return bad("min_free_disk_bytes")
+	}
 	if cfg.HubMinMemoryBytes != nil && *cfg.HubMinMemoryBytes <= 0 {
 		return bad("hub_min_memory_bytes")
 	}
@@ -1035,6 +1051,9 @@ func (cfg AdmissionSettings) validate() error {
 		}
 		if m.LoadPerCore != nil && *m.LoadPerCore <= 0 {
 			return bad("machines.load_per_core")
+		}
+		if m.MinFreeDiskBytes != nil && *m.MinFreeDiskBytes <= 0 {
+			return bad("machines.min_free_disk_bytes")
 		}
 	}
 	return nil

@@ -1344,11 +1344,15 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
 // machine_unhealthy); used / limit are bytes for a disk (used like df, free = limit - used) and counts otherwise; mount and holds (persona, workspace,
 // home, temp, system: what of the computer's the disk holds, most important first) for a disk; culprit and culprit_count for processes, when one
 // program holds 50 or more ended processes it never reaped. Not stored: only the latest sample has them
+// Optional disks: the writable disks that health read looked at (the ones behind persona, workspace, home, temp, system), each with its mount, what it
+// holds and free / total bytes; read-only disks are left out. Current-only, absent from older nodes: the admission gate's free-disk line reads them
+// (min_free_disk_bytes) and skips a computer that sends none
 // Optional gpus is current-only. Index is local to the driver. Each entry reports utilization in percent and video memory in bytes. Unavailable readings are absent.
 {"t":1790003600,"cpu":42.5,"cores":[40,45],"load":3.1,"mem_used":34359738368,"mem_total":68719476736,
  "swap_used":0,"swap_total":0,"net_rx":1024.5,"net_tx":512,"disk_used":10737418240,"disk_total":107374182400,
  "problems":[{"kind":"disk","severity":"critical","used":107000000000,"limit":107374182400,"mount":"/","holds":["persona","home","system"]},
              {"kind":"processes","severity":"warning","used":2410,"limit":2666,"culprit":"Helper","culprit_count":312}],
+ "disks":[{"mount":"/","holds":["persona","home","system"],"free":374182400,"total":107374182400}],
  "gpus":[{"index":0,"name":"NVIDIA GeForce RTX 4090","utilization_percent":61,"memory_used_bytes":10737418240,"memory_total_bytes":25769803776}]}
 
 // MetricPoint: one step in history (average within the step); gap means a break here, don't draw a line across it. mem / swap / disk are bytes used

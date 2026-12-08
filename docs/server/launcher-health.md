@@ -351,6 +351,16 @@ kind this manager does not know and an older node's sample (no problems) never r
 start's own directory and refuses `session.start` with `machine_unhealthy`. The line has no setting: switching the gate
 off removes it with the others.
 
+The free-disk line is optional: `min_free_disk_bytes`, for every computer and in `machines.<id>`, with no default. The
+health line above only acts when a disk is all but full (512 MiB), which is too late for work that writes tens of
+gigabytes. With the line set, a computer is refused while any writable disk in its latest sample (`disks`: the ones
+holding Persona's data, the latest starts' directories, the home and temporary directories and Linux's root) has less
+free space than the line; the reason names the disk with the least ("Only 12.0 GiB free on the disk at /data, below its
+limit of 50.0 GiB"). It is a resource refusal like memory, swap and load: a flexible task moves to another computer, a
+pinned one waits in the queue and is retried. It is the measured free space, not a reservation, so starts in flight do
+not lower it. Without the line nothing changes; an older node's sample (no `disks`) skips the line rather than reading
+as no space, and a read-only disk is never listed.
+
 `persona_settings` changes `assistant.admission` behind an approval card. The card lists each line that changes, one per
 row, with the old value and the new one in words: what the number bounds, on which computer, direction, project or
 launcher group, and memory in binary units. A value the setting does not carry is shown as the line it falls back to,

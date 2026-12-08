@@ -61,6 +61,13 @@ type healthReader struct {
 // paths it holds), the user's processes and this process's open files near their limits. Empty when nothing does.
 func Health(paths []HealthPath) []proto.MachineProblem { return osHealth.read(paths) }
 
+// HealthDisks is Health and, from the same read, the free space of each writable disk of paths (once, with everything
+// of paths it holds): what the hub's free-disk line reads. A read-only disk, or one whose size cannot be read, is not
+// listed, as it is never a problem.
+func HealthDisks(paths []HealthPath) ([]proto.MachineProblem, []proto.DiskSpace) {
+	return osHealth.readDisks(paths)
+}
+
 // DiskProblem is the problem of the disk that holds dir, false when it has room (or cannot be read).
 func DiskProblem(dir string, holds string) (proto.MachineProblem, bool) {
 	if osHealth.disk == nil || dir == "" {
@@ -74,7 +81,13 @@ func DiskProblem(dir string, holds string) (proto.MachineProblem, bool) {
 }
 
 func (r healthReader) read(paths []HealthPath) []proto.MachineProblem {
+	out, _ := r.readDisks(paths)
+	return out
+}
+
+func (r healthReader) readDisks(paths []HealthPath) ([]proto.MachineProblem, []proto.DiskSpace) {
 	var out []proto.MachineProblem
+	var space []proto.DiskSpace
 	if r.disk != nil {
 		var disks []diskReading
 		var holds [][]string
@@ -99,6 +112,10 @@ func (r healthReader) read(paths []HealthPath) []proto.MachineProblem {
 			if p, ok := diskProblem(d, holds[i]); ok {
 				out = append(out, p)
 			}
+			if !d.readOnly && d.total > 0 {
+				space = append(space, proto.DiskSpace{Mount: d.mount, Holds: slices.Clone(holds[i]),
+					Free: max(d.total-d.used, 0), Total: d.total})
+			}
 		}
 	}
 	if r.procs != nil {
@@ -115,7 +132,7 @@ func (r healthReader) read(paths []HealthPath) []proto.MachineProblem {
 			}
 		}
 	}
-	return out
+	return out, space
 }
 
 // diskProblem: under 2 GiB free (a tenth of a disk smaller than 20 GiB) a disk is low, under 512 MiB (1/40) full.

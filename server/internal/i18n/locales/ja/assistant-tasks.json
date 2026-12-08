@@ -184,6 +184,7 @@
   "inbox_candidates": "関連する可能性のある受信トレイの項目：{items}。自動リンクは行っていません。リンクする前に送信元を確認してください。",
   "placement_hit_scratch_unsupported": "管理対象の scratch ワークスペース非対応（Persona Node の更新が必要）",
   "admission_disk_full": "{mount} のディスクは空きが {free} しかありません。",
+  "admission_disk": "{mount} のディスクは空きが {free} しかなく、上限 {limit} を下回っています。",
   "admission_out_of_processes": "コンピューターのプロセス数が上限に達しています（上限 {limit} のうち {used} 個）。",
   "admission_out_of_files": "コンピューターの Persona が {used} 個のファイルを開いていて、上限 {limit} に達しています。",
   "answer_takeover_note": "元の Agent を再開できなかったため、既存の監督役／新しい Agent への引き継ぎを続けます：{reason}",

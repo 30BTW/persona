@@ -259,6 +259,10 @@ reports **machine problems**: what keeps the computer from running Agents now.
   problem would break it: processes or open files at their limit, or a full disk holding Persona's data, the home directory or the start's
   own directory. A full disk holding only another Agent's directory or the temporary directory does not refuse. The admission gate has
   the same line ([launcher-health.md](launcher-health.md) "Execution-agent admission gate"), so a plan task waits or moves instead.
+- **Free space**: the same read also lists each writable disk it looked at with its free and total bytes (`disks` in the sample,
+  `proto.DiskSpace`; read-only filesystems are left out, as above). It costs no read of its own, is not stored (the latest sample only)
+  and is what the admission gate's optional free-disk line compares (`min_free_disk_bytes`,
+  [launcher-health.md](launcher-health.md) "Execution-agent admission gate"). Older nodes send none.
 - **Code**: thresholds and readers `server/internal/sysmon/health*.go`; the node's reading, refusal and log `server/internal/node/machine_health.go`;
   the words `server/internal/apierr/machine_problem.go`.
 

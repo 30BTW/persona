@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func ptr64(v int64) *int64 { return &v }
@@ -133,5 +134,74 @@ func TestNormalizePlatformConstraints(t *testing.T) {
 	}
 	if _, _, _, err := NormalizePlatformConstraints("linux", "", []string{"toolong"}, 16, 3); err == nil {
 		t.Fatal("expected error for overly long capability tag")
+	}
+}
+
+func TestFreeDisk(t *testing.T) {
+	const gib = int64(1) << 30
+	disk := func(mount, holds string, freeGiB, totalGiB int64) proto.DiskSpace {
+		return proto.DiskSpace{Mount: mount, Holds: []string{holds}, Free: freeGiB * gib, Total: totalGiB * gib}
+	}
+
+	// Unset limit or older node reporting no disks skips the line.
+	if key, args := FreeDisk([]proto.DiskSpace{disk("/", proto.DiskHoldsSystem, 1, 100)}, 0); key != "" || args != nil {
+		t.Fatalf("limit=0 must skip, got key=%q args=%v", key, args)
+	}
+	if key, args := FreeDisk(nil, 50*gib); key != "" || args != nil {
+		t.Fatalf("nil disks must skip, got key=%q args=%v", key, args)
+	}
+
+	// Exactly at the line passes; total <= 0 is ignored.
+	if key, _ := FreeDisk([]proto.DiskSpace{
+		disk("/", proto.DiskHoldsSystem, 50, 500),
+		{Mount: "/proc", Free: 0, Total: 0},
+	}, 50*gib); key != "" {
+		t.Fatalf("disk at exact limit must pass, got key=%q", key)
+	}
+
+	// Refuses every disk hold kind and names the disk with the least free space.
+	for _, holds := range []string{proto.DiskHoldsPersona, proto.DiskHoldsWorkspace, proto.DiskHoldsHome, proto.DiskHoldsTemp, proto.DiskHoldsSystem} {
+		key, args := FreeDisk([]proto.DiskSpace{
+			disk("/", proto.DiskHoldsSystem, 30, 500),
+			disk("/data", holds, 4, 500),
+			disk("/tmp", proto.DiskHoldsTemp, 9, 500),
+		}, 50*gib)
+		if key != FreeDiskKey || args["mount"] != "/data" || args["free"] != "4.0 GiB" || args["limit"] != "50.0 GiB" {
+			t.Fatalf("holds=%s: got key=%q args=%v", holds, key, args)
+		}
+	}
+
+	// Localized refusal text expands cleanly in all shipped locales.
+	key, args := FreeDisk([]proto.DiskSpace{disk("/data", proto.DiskHoldsWorkspace, 12, 500)}, 50*gib)
+	for _, lang := range []i18n.Lang{"en", "zh-Hans", "ja"} {
+		got := i18n.T(lang, key, args)
+		if got == "" || strings.ContainsAny(got, "{}") {
+			t.Fatalf("locale %s rendered unexpanded or empty string: %q", lang, got)
+		}
+		for _, tok := range []string{"/data", "12.0 GiB", "50.0 GiB"} {
+			if !strings.Contains(got, tok) {
+				t.Fatalf("locale %s missing %q in %q", lang, tok, got)
+			}
+		}
+	}
+}
+
+func TestCardSideFreeDisk(t *testing.T) {
+	none := CardAbsent(i18n.T(i18n.En, "assistant-settings_tool.admission_disk_none"))
+	fifty := int64(50) << 30
+	ten := int64(10) << 30
+	setGeneral := CardBytesSide(&fifty, none)
+	if !none.Changed(setGeneral) {
+		t.Fatal("expected change from absent to 50 GiB")
+	}
+	before, after := CardSidesShown(i18n.En, none, setGeneral)
+	if before != "no line" || after != "50.0 GiB" {
+		t.Fatalf("got %q -> %q", before, after)
+	}
+	fromGeneral := setGeneral.AsGeneral(i18n.En)
+	own := CardBytesSide(&ten, fromGeneral)
+	b2, a2 := CardSidesShown(i18n.En, fromGeneral, own)
+	if b2 != "50.0 GiB (the line for every computer)" || a2 != "10.0 GiB" {
+		t.Fatalf("got %q -> %q", b2, a2)
 	}
 }

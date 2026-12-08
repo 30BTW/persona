@@ -37,6 +37,7 @@ func (n *Node) sampleMetrics(ctx context.Context) {
 			s.ClaudeProcs = &procs
 		}
 		s.Problems = n.machineProblems(start)      // read again at most every healthEvery (machine_health.go)
+		s.Disks = n.machineDisks()                 // the writable disks that read saw, for the hub's free-disk line
 		s.RuntimePools = n.runtimes.runtimePools() // the runtimes' worker pools, for the hub's admission gate (#23413)
 		took += time.Since(start)
 		if i == 30 { // the cost, once per node start (docs/server/machines.md "Overhead")

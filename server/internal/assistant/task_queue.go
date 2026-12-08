@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -139,7 +140,8 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 
 func admissionResourceRefusal(key string) bool {
 	switch key {
-	case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory", "assistant-tasks.admission_load":
+	case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory", "assistant-tasks.admission_load",
+		admissionline.FreeDiskKey:
 		return true
 	}
 	return false
@@ -431,6 +433,7 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 		"assistant-tasks.admission_memory",
 		"assistant-tasks.admission_swap",
 		"assistant-tasks.admission_swap_memory",
+		admissionline.FreeDiskKey,
 		"assistant-tasks.admission_stale",
 		"assistant-tasks.admission_no_metrics",
 		"assistant-tasks.admission_no_cores",

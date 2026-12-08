@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -146,6 +147,32 @@ func Swap(os string, available, memTotal, swapUsed, swapTotal int64, maxSwap flo
 		"used":      HumanBytes(swapUsed),
 		"total":     HumanBytes(swapTotal),
 		"available": HumanBytes(available),
+	}
+}
+
+// FreeDiskKey is the i18n refusal key when a computer has a writable disk below min_free_disk_bytes.
+const FreeDiskKey = "assistant-tasks.admission_disk"
+
+// FreeDisk evaluates the optional free-disk admission line (min_free_disk_bytes): a start is refused while any
+// writable disk the computer reported, whatever it holds, has less free space than limit; the disk with the least is
+// the one named. Without a line (limit <= 0), or from an older node that reports no disks, it returns "", nil.
+func FreeDisk(disks []proto.DiskSpace, limit int64) (string, i18n.Args) {
+	if limit <= 0 {
+		return "", nil
+	}
+	var low *proto.DiskSpace
+	for i := range disks {
+		if d := &disks[i]; d.Total > 0 && d.Free < limit && (low == nil || d.Free < low.Free) {
+			low = d
+		}
+	}
+	if low == nil {
+		return "", nil
+	}
+	return FreeDiskKey, i18n.Args{
+		"mount": low.Mount,
+		"free":  HumanBytes(max(low.Free, 0)),
+		"limit": HumanBytes(limit),
 	}
 }
 

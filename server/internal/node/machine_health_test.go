@@ -30,7 +30,7 @@ var (
 // system, and counts the reads.
 func fakeHealth(n *Node, problems []proto.MachineProblem, disk map[string]proto.MachineProblem) *int {
 	reads := 0
-	n.health.read = func([]sysmon.HealthPath) []proto.MachineProblem { reads++; return problems }
+	n.health.read = func([]sysmon.HealthPath) ([]proto.MachineProblem, []proto.DiskSpace) { reads++; return problems, nil }
 	n.health.readDisk = func(dir, _ string) (proto.MachineProblem, bool) { p, ok := disk[dir]; return p, ok }
 	return &reads
 }
