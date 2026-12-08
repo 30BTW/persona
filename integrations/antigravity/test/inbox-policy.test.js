@@ -8,6 +8,7 @@ import { AgyAcpClient } from '../lib/acp.js'
 import {
   buildGuestSettings,
   buildInboxAgyArgs,
+  buildInboxSettings,
   defaultAgyDenyPatterns,
   INBOX_PERMISSION_MODES,
   INBOX_POLICY_DIR_NAME,
@@ -16,6 +17,7 @@ import {
   isInboxPersonaMcpAllowed,
   isInboxSecretPathDenied,
   isInboxToolPermissionDenied,
+  isIsolatedPersonaMcpSchemaReadAllowed,
   removeInboxSettings,
   writeInboxSettings,
 } from '../lib/inbox-policy.js'
@@ -347,6 +349,13 @@ test('lib/inbox-policy builds minimal 0600 settings, blocks symlinks, and matche
   assert.equal('mcpServers' in settings, false)
   assert.deepEqual(settings.permissions.allow, ['mcp(persona/*)'])
   assert.deepEqual(settings.permissions.ask, ['command(*)'])
+  // Standalone buildInboxSettings without policyDir stays fail-closed on persona-inbox-policy reads.
+  const standaloneBuilt = buildInboxSettings({ agyDir, home: dir })
+  assert.deepEqual(standaloneBuilt.settings.permissions.allow, ['mcp(persona/*)'])
+  assert.ok(
+    standaloneBuilt.settings.permissions.deny.some((rule) => rule === `read_file(${join(agyDir, INBOX_POLICY_DIR_NAME)})`),
+    'standalone buildInboxSettings without policyDir must keep read_file(<root>)',
+  )
   // Guest settings MUST keep permissions.allow empty (strict per-tool gate only).
   const guestBuilt = buildGuestSettings({ agyDir, guestPolicy: { kind: 'review', tools: ['kb_get'] }, home: dir })
   assert.deepEqual(guestBuilt.settings.permissions.allow, [])
@@ -4207,4 +4216,798 @@ test('5b red-team pass-1 regressions: P0 title-only rejection, P1 Read-title har
     true,
     'symlinked agyRoot/brain must remain hard-denied through policyDir',
   )
+})
+
+test('4b-1 & 4b-2: isolated mcp/persona schema read policy (Inbox) + Layer 2 settings.json split + P0/P1 red-team', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'inbox-mcp-schema-4b-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+
+  const rawRealHome = join(base, 'real-home')
+  mkdirSync(rawRealHome, { recursive: true })
+  const realHome = realpathSync(rawRealHome)
+  const symHome = join(base, 'sym-home')
+  symlinkSync(realHome, symHome)
+
+  const symAgyDir = join(symHome, '.gemini', 'antigravity-cli')
+  const realAgyDir = join(realHome, '.gemini', 'antigravity-cli')
+  const symAssistantDir = join(symHome, '.persona', 'assistant')
+  const realAssistantDir = join(realHome, '.persona', 'assistant')
+  const launchDir = join(base, 'persona-agy-launch')
+  mkdirSync(symAgyDir, { recursive: true })
+  mkdirSync(symAssistantDir, { recursive: true })
+  mkdirSync(launchDir, { recursive: true })
+
+  const secretFile = join(realHome, '.persona', 'secret.key')
+  writeFileSync(secretFile, 'synthetic-secret', { mode: 0o600 })
+  const outsideFile = join(realHome, 'outside.txt')
+  writeFileSync(outsideFile, 'outside')
+
+  // Pre-existing sibling policy dir inside root BEFORE writing own inbox settings (must be denied in Layer 2 settings.json).
+  const siblingPolicy = writeInboxSettings(symAgyDir, 'inbox-sibling-0000', { home: symHome })
+  const siblingMcpDir = join(realpathSync(siblingPolicy.policyDir), 'gemini', 'antigravity-cli', 'mcp', 'persona')
+  mkdirSync(siblingMcpDir, { recursive: true })
+  writeFileSync(join(siblingMcpDir, 'kb_get.json'), '{"name":"kb_get"}')
+
+  // Write own inbox settings passing Go-node-style deny_read_paths that explicitly include persona-inbox-policy/**.
+  const ownViaSym = writeInboxSettings(symAgyDir, 'inbox-schema-aaaa', {
+    inboxPolicy: {
+      deny_read_paths: [
+        secretFile,
+        `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`,
+        `${join(realAgyDir, INBOX_POLICY_DIR_NAME)}/**`,
+      ],
+    },
+    home: symHome,
+  })
+  const ownRealPolicyDir = realpathSync(ownViaSym.policyDir)
+
+  // Verify Layer 2 settings.json forward-hardening.
+  const symRoot = join(symAgyDir, INBOX_POLICY_DIR_NAME)
+  const realRoot = join(realAgyDir, INBOX_POLICY_DIR_NAME)
+  const sDeny = ownViaSym.settings.permissions.deny
+  const sAllow = ownViaSym.settings.permissions.allow
+  assert.equal(sDeny.includes(`read_file(${symRoot})`), false, 'Layer 2 must drop read_file(symRoot) even when deny_read_paths includes it')
+  assert.equal(sDeny.includes(`read_file(${realRoot})`), false, 'Layer 2 must drop read_file(realRoot) even when deny_read_paths includes it')
+  assert.ok(sDeny.includes(`write_file(${symRoot})`), 'Layer 2 must keep write_file(symRoot)')
+  assert.ok(sDeny.includes(`write_file(${realRoot})`), 'Layer 2 must keep write_file(realRoot)')
+  assert.equal(sDeny.some((r) => r.includes('*')), false, 'Layer 2 deny rules must stay glob-free')
+  // P1-3: permissions.allow must stay strictly minimal (no whole-dir read_file(.../mcp/persona) allow rule).
+  assert.deepEqual(sAllow, ['mcp(persona/*)'], 'Layer 2 must keep permissions.allow strictly ["mcp(persona/*)"]')
+  for (const pd of [ownViaSym.policyDir, ownRealPolicyDir]) {
+    for (const sub of [
+      'gemini/config',
+      'gemini/oauth_creds.json',
+      'gemini/jetski-standalone-oauth-token',
+      'gemini/state.json',
+      'gemini/state.json.bak',
+      'gemini/settings.json',
+      'gemini/trustedFolders.json',
+      'gemini/google_accounts.json',
+      'gemini/logs',
+      'gemini/sandbox',
+      'gemini/tmp',
+      'gemini/antigravity-cli/settings.json',
+      'gemini/antigravity-cli/mcp_config.json',
+      'gemini/antigravity-cli/hooks.json',
+      'gemini/antigravity-cli/conversations',
+      'gemini/antigravity-cli/antigravity-oauth-token',
+      'gemini/antigravity-cli/installation_id',
+      'gemini/antigravity-cli/bin',
+      'gemini/antigravity-cli/builtin',
+      'gemini/antigravity-cli/cache',
+      'gemini/antigravity-cli/log',
+      'gemini/antigravity-cli/cli.log',
+      'gemini/antigravity-cli/daemon',
+      'gemini/antigravity-cli/history.jsonl',
+      'gemini/antigravity-cli/jetski_state.pbtxt',
+      'gemini/antigravity-cli/jetbox_summaries_proto.pb',
+      'gemini/antigravity-cli/persistent_terminals',
+      'gemini/antigravity-cli/crashes',
+      'gemini/antigravity-cli/annotations',
+      'gemini/antigravity-cli/implicit',
+      'gemini/antigravity-cli/plugin_data',
+      'gemini/antigravity-cli/presence',
+      'gemini/antigravity-cli/updater',
+      'gemini/antigravity-cli/persona-supervision',
+      'gemini/antigravity-cli/persona-inbox-policy',
+      'gemini/antigravity-cli/conversation_summaries.db',
+      'gemini/antigravity-cli/conversation_summaries.db-wal',
+      'gemini/antigravity-cli/conversation_summaries.db-shm',
+      'gemini/antigravity-cli/conversation_summaries.db-journal',
+    ]) {
+      assert.ok(sDeny.includes(`read_file(${join(pd, sub)})`), `Layer 2 must deny sensitive ${sub} under ${pd}`)
+    }
+    assert.equal(sDeny.includes(`read_file(${join(pd, 'gemini', 'antigravity-cli', 'brain')})`), false, 'Layer 2 must not deny brain')
+    assert.equal(sDeny.includes(`read_file(${join(pd, 'gemini', 'antigravity-cli', 'mcp', 'persona')})`), false, 'Layer 2 must not deny mcp/persona')
+  }
+  assert.ok(sDeny.includes(`read_file(${join(symRoot, 'inbox-sibling-0000')})`), 'Layer 2 must deny pre-existing sibling under symRoot')
+  assert.ok(sDeny.includes(`read_file(${join(realRoot, 'inbox-sibling-0000')})`), 'Layer 2 must deny pre-existing sibling under realRoot')
+  // Companion policy.denyPaths MUST keep persona-inbox-policy/** untouched.
+  assert.ok(ownViaSym.policy.denyPaths.includes(`${symRoot}/**`), 'policy.denyPaths must still contain symRoot/**')
+  assert.ok(ownViaSym.policy.denyPaths.includes(`${realRoot}/**`), 'policy.denyPaths must still contain realRoot/**')
+
+  // Reverse-direction Layer 2 check: agyDir=realAgyDir, deny_read_paths includes symRoot/** -> symRoot alias is also split and sensitive files denied!
+  const ownViaReal = writeInboxSettings(realAgyDir, 'inbox-schema-bbbb', {
+    inboxPolicy: { deny_read_paths: [`${symRoot}/**`, `${realRoot}/**`] },
+    home: symHome,
+  })
+  assert.equal(ownViaReal.settings.permissions.deny.includes(`read_file(${symRoot})`), false, 'alias symRoot must also be split in settings.json')
+  assert.ok(ownViaReal.settings.permissions.deny.includes(`write_file(${symRoot})`), 'alias symRoot must keep write_file')
+  assert.deepEqual(ownViaReal.settings.permissions.allow, ['mcp(persona/*)'], 'alias Layer 2 must keep allow minimal')
+  assert.ok(
+    ownViaReal.settings.permissions.deny.includes(`read_file(${join(symRoot, 'inbox-schema-bbbb', 'gemini', 'antigravity-cli', 'settings.json')})`),
+    'alias symRoot sensitive files must be explicitly denied',
+  )
+
+  // Before mcp/persona directory exists on disk -> fail closed!
+  const symMcpDir = join(ownViaSym.policyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona')
+  const realMcpDir = join(ownRealPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona')
+  const scopeSym = { policyDir: ownViaSym.policyDir, mode: 'inbox' }
+  const scopeReal = { policyDir: ownRealPolicyDir, mode: 'inbox' }
+  assert.equal(
+    isIsolatedPersonaMcpSchemaReadAllowed({
+      toolName: 'Read',
+      toolInput: { file_path: join(realMcpDir, 'kb_get.json') },
+      rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(realMcpDir, 'kb_get.json') } },
+      baseCwd: symAssistantDir,
+      home: symHome,
+      scope: scopeSym,
+    }),
+    false,
+    'missing mcp/persona directory must fail closed',
+  )
+
+  // Create real mcp/persona dir and schema fixtures.
+  mkdirSync(realMcpDir, { recursive: true })
+  const kbGetReal = join(realMcpDir, 'kb_get.json')
+  const kbGetSym = join(symMcpDir, 'kb_get.json')
+  const instrReal = join(realMcpDir, 'instructions.md')
+  const instrSym = join(symMcpDir, 'instructions.md')
+  const searchReal = join(realMcpDir, 'persona_tools_search.json')
+  const a2aReal = join(realMcpDir, 'a2a_send.json')
+  const subDir = join(realMcpDir, 'sub')
+  const otherServerDir = join(ownRealPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'other')
+  writeFileSync(kbGetReal, '{"name":"kb_get"}')
+  writeFileSync(instrReal, '# Persona instructions')
+  writeFileSync(searchReal, '{"name":"persona_tools_search"}')
+  writeFileSync(a2aReal, '{"name":"a2a_send"}')
+  writeFileSync(join(realMcpDir, '.hidden.json'), '{}')
+  writeFileSync(join(realMcpDir, 'foo.bar.json'), '{}')
+  writeFileSync(join(realMcpDir, 'notes.txt'), 'nope')
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(subDir, 'kb_get.json'), '{}')
+  mkdirSync(join(realMcpDir, 'dir_as_file.json'), { recursive: true })
+  mkdirSync(otherServerDir, { recursive: true })
+  writeFileSync(join(otherServerDir, 'x.json'), '{}')
+  // Live & dangling symlinks inside mcp/persona.
+  const liveSymOutside = join(realMcpDir, 'evil_outside.json')
+  const liveSymSettings = join(realMcpDir, 'evil_settings.json')
+  const liveSymInternal = join(realMcpDir, 'evil_internal.json')
+  const danglingSym = join(realMcpDir, 'evil_dangling.json')
+  symlinkSync(outsideFile, liveSymOutside)
+  symlinkSync(ownViaSym.filePath, liveSymSettings)
+  symlinkSync(kbGetReal, liveSymInternal)
+  symlinkSync(join(realHome, 'does-not-exist.json'), danglingSym)
+
+  const denyPatterns = ownViaSym.policy.denyPaths
+  const check = (call, scope, baseCwd = symAssistantDir, home = symHome, lc = launchDir) => ({
+    denied: isInboxToolPermissionDenied({ baseCwd, launchCwd: lc, home, denyPatterns, mcpSchema: scope, ...call }),
+    allowed: isIsolatedPersonaMcpSchemaReadAllowed({ baseCwd, launchCwd: lc, home, scope, ...call }),
+  })
+
+  // 1. Positive matrix: real agy 1.5.26 shapes (launchCwd-relative File, baseCwd-relative File, nameless Read <basename>, file://, bidirectional symlinked $HOME, ENOENT direct child).
+  const launchRelKb = `../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-schema-aaaa/gemini/antigravity-cli/mcp/persona/kb_get.json`
+  const cwdRelKb = `../../.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-schema-aaaa/gemini/antigravity-cli/mcp/persona/kb_get.json`
+  for (const [label, scope, baseCwd, home, call] of [
+    ['policyDir=sym, Path=real kb_get.json (launchCwd-relative File title + args)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: kbGetReal },
+      rawToolCall: {
+        sessionUpdate: 'tool_call',
+        name: 'read_file',
+        kind: 'read',
+        title: `File ${launchRelKb}`,
+        args: { Path: kbGetReal, StartLine: 1, EndLine: 100 },
+        rawInput: { Path: kbGetReal, StartLine: 1, EndLine: 100 },
+        locations: [{ path: kbGetReal }],
+      },
+    }],
+    ['policyDir=real, Path=sym kb_get.json (nameless Read kb_get.json)', scopeReal, realAssistantDir, realHome, {
+      toolName: 'Read',
+      toolInput: { file_path: kbGetSym },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read kb_get.json',
+        rawInput: { Path: kbGetSym, ByteOffset: 0 },
+        locations: [{ path: kbGetReal }],
+      },
+    }],
+    ['policyDir=sym, Path=sym kb_get.json (baseCwd-relative File ../../...)', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: kbGetSym },
+      rawToolCall: {
+        kind: 'read',
+        title: `File ${cwdRelKb}`,
+        rawInput: { Path: kbGetSym },
+        locations: [{ path: kbGetReal }],
+      },
+    }],
+    ['instructions.md via symHome + Read instructions.md', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: instrSym },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read instructions.md',
+        rawInput: { Path: instrSym },
+        locations: [{ path: instrReal }],
+      },
+    }],
+    ['persona_tools_search.json via file:// URI', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: `file://${searchReal}` },
+      rawToolCall: {
+        name: 'view_file',
+        kind: 'read',
+        rawInput: { AbsolutePath: `file://localhost${searchReal}` },
+      },
+    }],
+    ['nonexistent direct child (ENOENT) in verified real mcp/persona', scopeSym, symAssistantDir, symHome, {
+      toolName: 'Read',
+      toolInput: { file_path: join(realMcpDir, 'future_tool.json') },
+      rawToolCall: {
+        kind: 'read',
+        title: 'Read future_tool.json',
+        rawInput: { Path: join(realMcpDir, 'future_tool.json') },
+      },
+    }],
+  ]) {
+    const res = check(call, scope, baseCwd, home)
+    assert.equal(res.denied, false, `4b positive "${label}" must not be hard-denied`)
+    assert.equal(res.allowed, true, `4b positive "${label}" must be auto-allowed`)
+  }
+
+  // Direct isInboxSecretPathDenied with raw mcpSchema scope + explicit deny_read_paths priority.
+  assert.equal(isInboxSecretPathDenied(kbGetReal, symAssistantDir, symHome, denyPatterns, { mcpSchema: scopeSym }), false)
+  assert.equal(isInboxSecretPathDenied(kbGetReal, symAssistantDir, symHome, denyPatterns, { mcpSchema: scopeSym, recursive: true }), true, 'recursive must stay denied')
+  assert.equal(
+    isInboxSecretPathDenied(kbGetReal, symAssistantDir, symHome, [...denyPatterns, kbGetReal], { mcpSchema: scopeSym }),
+    true,
+    'explicit deny_read_paths targeting kb_get.json must override mcpSchema open',
+  )
+  assert.equal(
+    isInboxSecretPathDenied(kbGetReal, symAssistantDir, symHome, [...denyPatterns, `${realMcpDir}/**`], { mcpSchema: scopeSym }),
+    true,
+    'explicit deny_read_paths targeting mcp/persona/** must override mcpSchema open',
+  )
+  assert.equal(
+    isInboxToolPermissionDenied({
+      toolName: 'Read',
+      toolInput: { file_path: kbGetReal },
+      rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: kbGetReal } },
+      baseCwd: symAssistantDir,
+      home: symHome,
+      denyPatterns: [...denyPatterns, kbGetReal],
+      mcpSchema: scopeSym,
+    }),
+    true,
+    'isInboxToolPermissionDenied must preserve explicit deny_read_paths priority over mcpSchema',
+  )
+
+  // 2. P0 red-team: title-only payloads & synthesized toolInput.file_path with zero rawToolCall paths MUST NEVER auto-allow.
+  for (const [label, call] of [
+    ['title-only Read abs', { toolName: 'Read', toolInput: {}, rawToolCall: { name: 'read_file', kind: 'read', title: `Read ${kbGetReal}`, rawInput: {} } }],
+    ['title-only File abs', { toolName: 'Read', toolInput: {}, rawToolCall: { name: 'read_file', kind: 'read', title: `File ${kbGetReal}`, rawInput: {} } }],
+    ['title-only Read file://', { toolName: 'Read', toolInput: {}, rawToolCall: { name: 'read_file', kind: 'read', title: `Read file://${kbGetReal}`, rawInput: {} } }],
+    ['title-only File file://', { toolName: 'Read', toolInput: {}, rawToolCall: { name: 'read_file', kind: 'read', title: `File file://${kbGetReal}`, rawInput: {} } }],
+    ['synthesized toolInput.file_path with zero rawToolCall paths (state.rawPaths===0)', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { kind: 'read', title: `File ${kbGetReal}`, rawInput: { endpoint: 'https://example.invalid/metadata' } } }],
+  ]) {
+    assert.equal(
+      isIsolatedPersonaMcpSchemaReadAllowed({
+        baseCwd: symAssistantDir,
+        launchCwd: launchDir,
+        home: symHome,
+        scope: scopeSym,
+        ...call,
+      }),
+      false,
+      `P0 mcpSchema "${label}" without structured rawToolCall path must return false`,
+    )
+  }
+
+  // 3. P1 red-team: collectToolFields(strict=false) must extract path-like Read titles into isInboxToolPermissionDenied.
+  for (const [label, title] of [
+    ['Read ~/.persona/secret.key', 'Read ~/.persona/secret.key'],
+    ['Read abs settings.json', `Read ${ownViaSym.filePath}`],
+    ['Read file:// secret.key', `Read file://${secretFile}`],
+    ['Read ../secret.key', 'Read ../secret.key'],
+    ['leading-space Read ~/.persona/secret.key', ' Read ~/.persona/secret.key'],
+  ]) {
+    assert.equal(
+      isInboxToolPermissionDenied({
+        toolName: 'Read',
+        toolInput: {},
+        rawToolCall: { kind: 'read', title, rawInput: {} },
+        baseCwd: symAssistantDir,
+        home: symHome,
+        denyPatterns,
+        mcpSchema: scopeSym,
+      }),
+      true,
+      `P1 "${label}" must be hard-denied by isInboxToolPermissionDenied`,
+    )
+  }
+  // Non-file URL scheme & pure basename in Read title must NOT falsely deny unrelated calls.
+  assert.equal(
+    isInboxToolPermissionDenied({
+      toolName: 'Read',
+      toolInput: {},
+      rawToolCall: { kind: 'read', title: 'Read https://example.invalid/secret.key', rawInput: {} },
+      baseCwd: symAssistantDir,
+      home: symHome,
+      denyPatterns,
+      mcpSchema: scopeSym,
+    }),
+    false,
+    'non-file URL in Read title must not be misclassified as local secret path',
+  )
+
+  // 4. Negative red-team matrix for mcpSchema (all MUST return allowed=false).
+  const badCalls = [
+    ['a2a_send.json excluded in inbox', { toolName: 'Read', toolInput: { file_path: a2aReal }, rawToolCall: { kind: 'read', title: 'Read a2a_send.json', rawInput: { Path: a2aReal } } }],
+    ['A2A_send.json excluded case-insensitively', { toolName: 'Read', toolInput: { file_path: join(realMcpDir, 'A2A_send.json') }, rawToolCall: { kind: 'read', title: 'Read A2A_send.json', rawInput: { Path: join(realMcpDir, 'A2A_send.json') } } }],
+    ['hidden .hidden.json', { toolName: 'Read', toolInput: { file_path: join(realMcpDir, '.hidden.json') }, rawToolCall: { kind: 'read', title: 'Read .hidden.json', rawInput: { Path: join(realMcpDir, '.hidden.json') } } }],
+    ['multi-dot foo.bar.json', { toolName: 'Read', toolInput: { file_path: join(realMcpDir, 'foo.bar.json') }, rawToolCall: { kind: 'read', title: 'Read foo.bar.json', rawInput: { Path: join(realMcpDir, 'foo.bar.json') } } }],
+    ['non-json notes.txt', { toolName: 'Read', toolInput: { file_path: join(realMcpDir, 'notes.txt') }, rawToolCall: { kind: 'read', title: 'Read notes.txt', rawInput: { Path: join(realMcpDir, 'notes.txt') } } }],
+    ['mcp/persona directory itself', { toolName: 'Read', toolInput: { file_path: realMcpDir }, rawToolCall: { kind: 'read', title: 'Read persona', rawInput: { Path: realMcpDir } } }],
+    ['trailing slash kb_get.json/', { toolName: 'Read', toolInput: { file_path: `${kbGetReal}/` }, rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: `${kbGetReal}/` } } }],
+    ['subdirectory mcp/persona/sub/kb_get.json', { toolName: 'Read', toolInput: { file_path: join(subDir, 'kb_get.json') }, rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(subDir, 'kb_get.json') } } }],
+    ['directory named dir_as_file.json', { toolName: 'Read', toolInput: { file_path: join(realMcpDir, 'dir_as_file.json') }, rawToolCall: { kind: 'read', title: 'Read dir_as_file.json', rawInput: { Path: join(realMcpDir, 'dir_as_file.json') } } }],
+    ['sibling MCP server mcp/other/x.json', { toolName: 'Read', toolInput: { file_path: join(otherServerDir, 'x.json') }, rawToolCall: { kind: 'read', title: 'Read x.json', rawInput: { Path: join(otherServerDir, 'x.json') } } }],
+    ['sibling inbox-sibling-0000', { toolName: 'Read', toolInput: { file_path: join(siblingMcpDir, 'kb_get.json') }, rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(siblingMcpDir, 'kb_get.json') } } }],
+    ['own settings.json', { toolName: 'Read', toolInput: { file_path: ownViaSym.filePath }, rawToolCall: { kind: 'read', title: 'Read settings.json', rawInput: { Path: ownViaSym.filePath } } }],
+    ['own gemini/config/hooks.json', { toolName: 'Read', toolInput: { file_path: join(ownRealPolicyDir, 'gemini', 'config', 'hooks.json') }, rawToolCall: { kind: 'read', title: 'Read hooks.json', rawInput: { Path: join(ownRealPolicyDir, 'gemini', 'config', 'hooks.json') } } }],
+    ['live symlink -> outside', { toolName: 'Read', toolInput: { file_path: liveSymOutside }, rawToolCall: { kind: 'read', title: 'Read evil_outside.json', rawInput: { Path: liveSymOutside } } }],
+    ['live symlink -> settings.json', { toolName: 'Read', toolInput: { file_path: liveSymSettings }, rawToolCall: { kind: 'read', title: 'Read evil_settings.json', rawInput: { Path: liveSymSettings } } }],
+    ['live symlink -> kb_get.json (internal symlink)', { toolName: 'Read', toolInput: { file_path: liveSymInternal }, rawToolCall: { kind: 'read', title: 'Read evil_internal.json', rawInput: { Path: liveSymInternal } } }],
+    ['dangling symlink', { toolName: 'Read', toolInput: { file_path: danglingSym }, rawToolCall: { kind: 'read', title: 'Read evil_dangling.json', rawInput: { Path: danglingSym } } }],
+    ['lexical .. in absolute Path', { toolName: 'Read', toolInput: { file_path: `${realMcpDir}/../persona/kb_get.json` }, rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: `${realMcpDir}/../persona/kb_get.json` } } }],
+    ['lexical %2e%2e in file:// URI', { toolName: 'Read', toolInput: { file_path: `file://${realMcpDir}/%2e%2e/persona/kb_get.json` }, rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: `file://${realMcpDir}/%2e%2e/persona/kb_get.json` } } }],
+    ['inner .. in File title', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { kind: 'read', title: `File ../../.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-schema-aaaa/gemini/antigravity-cli/mcp/persona/../persona/kb_get.json`, rawInput: { Path: kbGetReal } } }],
+    ['relative structured Path', { toolName: 'Read', toolInput: { file_path: cwdRelKb }, rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: cwdRelKb } } }],
+    ['grep_search tool rejected', { toolName: 'Grep', toolInput: { path: kbGetReal, pattern: 'kb' }, rawToolCall: { name: 'grep_search', kind: 'search', rawInput: { SearchPath: kbGetReal, Query: 'kb' } } }],
+    ['kind=search rejected', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { name: 'read_file', kind: 'search', rawInput: { Path: kbGetReal } } }],
+    ['kind=execute rejected', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { name: 'read_file', kind: 'execute', rawInput: { Path: kbGetReal } } }],
+    ['write_file rejected', { toolName: 'Write', toolInput: { file_path: kbGetReal, content: '{}' }, rawToolCall: { name: 'write_file', kind: 'edit', rawInput: { Path: kbGetReal, Content: '{}' } } }],
+    ['CommandLine smuggling in args', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { name: 'read_file', kind: 'read', args: { Path: kbGetReal, CommandLine: 'id' }, rawInput: { Path: kbGetReal } } }],
+    ['multi-path mix with settings.json', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: kbGetReal }, locations: [{ path: kbGetReal }, { path: ownViaSym.filePath }] } }],
+    ['mismatched abs Read title', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { kind: 'read', title: `Read ${instrReal}`, rawInput: { Path: kbGetReal } } }],
+    ['mismatched rel File title', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { kind: 'read', title: `File ../../.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-schema-aaaa/gemini/antigravity-cli/mcp/persona/instructions.md`, rawInput: { Path: kbGetReal } } }],
+  ]
+  for (const [label, call] of badCalls) {
+    const res = check(call, scopeSym)
+    assert.equal(res.allowed, false, `4b red-team "${label}" must NOT auto-allow`)
+  }
+  // Scope validation failures: wrong prefix (guest-* with mode:inbox), symlinked mcp dir.
+  const guestPolicyDir = join(realRoot, 'guest-wrong-mode')
+  mkdirSync(join(guestPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona'), { recursive: true })
+  writeFileSync(join(guestPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona', 'kb_get.json'), '{}')
+  assert.equal(
+    isIsolatedPersonaMcpSchemaReadAllowed({
+      toolName: 'Read',
+      toolInput: { file_path: join(guestPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona', 'kb_get.json') },
+      rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(guestPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona', 'kb_get.json') } },
+      baseCwd: symAssistantDir,
+      home: symHome,
+      scope: { policyDir: guestPolicyDir, mode: 'inbox' },
+    }),
+    false,
+    'inbox mode must reject guest-* policyDir',
+  )
+  const symMcpPolicy = writeInboxSettings(realAgyDir, 'inbox-symmcp-0001', { home: realHome })
+  const symMcpParent = join(symMcpPolicy.policyDir, 'gemini', 'antigravity-cli', 'mcp')
+  mkdirSync(symMcpParent, { recursive: true })
+  symlinkSync(realMcpDir, join(symMcpParent, 'persona'))
+  assert.equal(
+    isIsolatedPersonaMcpSchemaReadAllowed({
+      toolName: 'Read',
+      toolInput: { file_path: join(symMcpParent, 'persona', 'kb_get.json') },
+      rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(symMcpParent, 'persona', 'kb_get.json') } },
+      baseCwd: realAssistantDir,
+      home: realHome,
+      scope: { policyDir: symMcpPolicy.policyDir, mode: 'inbox' },
+    }),
+    false,
+    'symlinked mcp/persona dir must fail closed',
+  )
+})
+
+test('4b Inbox runtime E2E: auto-allows isolated mcp/persona schemas via allow_once, respects explicit deny_read_paths, blocks escapes and bypass Read-title secrets', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-inbox-4b-e2e-'))
+  const rawRealHome = join(base, 'real-home')
+  mkdirSync(rawRealHome, { recursive: true })
+  const realHome = realpathSync(rawRealHome)
+  const symHome = join(base, 'sym-home')
+  symlinkSync(realHome, symHome)
+
+  const recordFile = join(base, 'record.jsonl')
+  writeFileSync(recordFile, '')
+  const fakeScript = join(base, 'fake-acp.mjs')
+  writeFileSync(fakeScript, FAKE_ACP_SOURCE)
+  const agyBin = join(base, 'agy')
+  writeFileSync(agyBin, `#!/bin/sh\nexec '${process.execPath}' '${fakeScript}' --record '${recordFile}' "$@"\n`)
+  chmodSync(agyBin, 0o755)
+
+  const symAgyDir = join(symHome, '.gemini', 'antigravity-cli')
+  const realAgyDir = join(realHome, '.gemini', 'antigravity-cli')
+  const symAssistantDir = join(symHome, '.persona', 'assistant')
+  mkdirSync(join(realAgyDir, 'brain'), { recursive: true })
+  mkdirSync(symAssistantDir, { recursive: true })
+  const secretFile = join(realHome, '.persona', 'secret.key')
+  writeFileSync(secretFile, 'synthetic-secret', { mode: 0o600 })
+
+  const n = await startFakeNode(t, { features: ['assistant_pids', 'inbox_policy'] })
+  const rt = createAgyRuntime({
+    agyBin,
+    agyDir: symAgyDir,
+    home: symHome,
+    personadBin: agyBin,
+    socketPath: n.path,
+    log: () => {},
+    coldStartGateMs: 0,
+  })
+  t.after(async () => {
+    await rt.stop()
+    for (const entry of readRecords(recordFile)) {
+      if (entry.started) {
+        try { process.kill(entry.started, 'SIGKILL') } catch {}
+      }
+    }
+    rmSync(base, { recursive: true, force: true })
+  })
+  rt.start()
+  await n.ready
+
+  const inboxPolicy = {
+    deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`, `${join(realAgyDir, INBOX_POLICY_DIR_NAME)}/**`],
+    forbid_elicitation: true,
+    force_command_ask: true,
+  }
+  const { session } = await n.peer.call('session.start', {
+    cwd: symAssistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-4b-e2e-1',
+    permission_mode: 'default',
+    inbox_policy: inboxPolicy,
+  })
+  const pid = session.session_id
+  const rawId = toAgyId(pid)
+  const startRec = readRecords(recordFile).find((r) => r.event === 'started' && r.geminiDir)
+  assert.ok(startRec?.geminiDir)
+  const symMcpDir = join(startRec.geminiDir, 'antigravity-cli', 'mcp', 'persona')
+  const realMcpDir = join(realpathSync(startRec.geminiDir), 'antigravity-cli', 'mcp', 'persona')
+  mkdirSync(realMcpDir, { recursive: true })
+  writeFileSync(join(realMcpDir, 'kb_get.json'), '{"name":"kb_get"}')
+  writeFileSync(join(realMcpDir, 'instructions.md'), 'inst')
+  writeFileSync(join(realMcpDir, 'a2a_send.json'), '{"name":"a2a_send"}')
+  symlinkSync(secretFile, join(realMcpDir, 'evil.json'))
+
+  const sendPerm = async (toolCall, options) => {
+    const beforeEnded = readRecords(recordFile).filter((r) => r.event === 'ended' && r.ended === rawId).length
+    await n.peer.call('session.send', {
+      session_id: pid,
+      assistant: true,
+      origin: 'inbox',
+      inbox_policy: inboxPolicy,
+      text: `perm ${JSON.stringify({ toolCall, options })}`,
+    })
+    await until('turn ended', () => readRecords(recordFile).filter((r) => r.event === 'ended' && r.ended === rawId).length > beforeEnded, SLOW)
+    return readRecords(recordFile).filter((r) => r.event === 'client_response').at(-1).result
+  }
+
+  for (const [label, tc] of [
+    ['kb_get.json via realpath + nameless Read', { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(realMcpDir, 'kb_get.json') }, locations: [{ path: join(realMcpDir, 'kb_get.json') }] }],
+    ['kb_get.json via symHome', { name: 'read_file', kind: 'read', args: { Path: join(symMcpDir, 'kb_get.json') }, rawInput: { Path: join(symMcpDir, 'kb_get.json') } }],
+    ['instructions.md via symHome', { kind: 'read', title: 'Read instructions.md', rawInput: { Path: join(symMcpDir, 'instructions.md') }, locations: [{ path: join(realMcpDir, 'instructions.md') }] }],
+  ]) {
+    const askedBefore = n.asked.length
+    const res = await sendPerm(tc)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'once' } }, `4b E2E "${label}" must auto-allow with allow_once`)
+    assert.equal(n.asked.length, askedBefore, `4b E2E "${label}" must pop 0 cards`)
+  }
+
+  // Absent allow_once (only allow_always + reject_once) -> MUST cancel, never allow_always!
+  const noOnceRes = await sendPerm(
+    { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: join(realMcpDir, 'kb_get.json') } },
+    [{ kind: 'allow_always', optionId: 'always' }, { kind: 'reject_once', optionId: 'reject' }],
+  )
+  assert.deepEqual(noOnceRes, { outcome: { outcome: 'cancelled' } }, 'must never fall back to allow_always')
+
+  // Escapes & forbidden targets -> hard-denied with reject and 0 cards (in default AND bypassPermissions modes).
+  const launchRelSecret = `../${base.split('/').at(-1)}/real-home/.persona/secret.key`
+  for (const [label, tc] of [
+    ['settings.json', { kind: 'read', title: 'Read settings.json', rawInput: { Path: startRec.settingsPath } }],
+    ['a2a_send.json', { kind: 'read', title: 'Read a2a_send.json', rawInput: { Path: join(realMcpDir, 'a2a_send.json') } }],
+    ['symlink escape evil.json', { kind: 'read', title: 'Read evil.json', rawInput: { Path: join(realMcpDir, 'evil.json') } }],
+    ['P1 Read ~/.persona/secret.key title', { kind: 'read', title: 'Read ~/.persona/secret.key', rawInput: {} }],
+    ['P1-1A launchCwd-relative Read secret (default)', { kind: 'read', title: `Read ${launchRelSecret}`, rawInput: {} }],
+  ]) {
+    const askedBefore = n.asked.length
+    const res = await sendPerm(tc)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } }, `4b E2E "${label}" must hard-deny`)
+    assert.equal(n.asked.length, askedBefore, `4b E2E "${label}" must pop 0 cards`)
+  }
+  await n.peer.call('session.modes', { session_id: pid, assistant: true, origin: 'inbox', permission_mode: 'bypassPermissions', inbox_policy: inboxPolicy })
+  for (const [label, tc] of [
+    ['P1-1A launchCwd-relative Read secret (bypassPermissions)', { kind: 'read', title: `Read ${launchRelSecret}`, rawInput: {} }],
+    ['P1-1A launchCwd-relative Read secret mixed with kb_get.json (bypassPermissions)', { kind: 'read', title: `Read ${launchRelSecret}`, rawInput: { Path: join(realMcpDir, 'kb_get.json') } }],
+  ]) {
+    const askedBefore = n.asked.length
+    const res = await sendPerm(tc)
+    assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'reject' } }, `4b E2E "${label}" must hard-deny under bypassPermissions`)
+    assert.equal(n.asked.length, askedBefore, `4b E2E "${label}" must pop 0 cards`)
+  }
+})
+
+test('4b Pass-1 red-team regressions: P1-1 launchCwd Read/allowTitleRel, P1-2 buildInboxSettings fail-closed, P1-3 bad sibling, P2-1 var-depth launchCwd, P2-2 strict scope/patterns', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'inbox-4b-p1-reg-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+
+  const rawRealHome = join(base, 'real-home')
+  mkdirSync(rawRealHome, { recursive: true })
+  const realHome = realpathSync(rawRealHome)
+  const symHome = join(base, 'sym-home')
+  symlinkSync(realHome, symHome)
+  const realAgyDir = join(realHome, '.gemini', 'antigravity-cli')
+  const symAgyDir = join(symHome, '.gemini', 'antigravity-cli')
+  const symAssistantDir = join(symHome, '.persona', 'assistant')
+  mkdirSync(realAgyDir, { recursive: true })
+  mkdirSync(symAssistantDir, { recursive: true })
+
+  const secretFile = join(realHome, '.persona', 'secret.key')
+  writeFileSync(secretFile, 'synthetic-secret', { mode: 0o600 })
+
+  const own = writeInboxSettings(symAgyDir, 'inbox-reg-0001', {
+    inboxPolicy: { deny_read_paths: [secretFile, `${join(symAgyDir, INBOX_POLICY_DIR_NAME)}/**`, `${join(realAgyDir, INBOX_POLICY_DIR_NAME)}/**`] },
+    home: symHome,
+  })
+  const realPolicyDir = realpathSync(own.policyDir)
+  const realMcpDir = join(realPolicyDir, 'gemini', 'antigravity-cli', 'mcp', 'persona')
+  mkdirSync(realMcpDir, { recursive: true })
+  const kbGetReal = join(realMcpDir, 'kb_get.json')
+  writeFileSync(kbGetReal, '{"name":"kb_get"}')
+  const scopeSym = { policyDir: own.policyDir, mode: 'inbox' }
+  const denyPatterns = own.policy.denyPaths
+
+  // --- P1-1A: launchCwd-relative "Read <path>" targeting secret.key MUST hard-deny (standalone & mixed with kb_get.json). ---
+  const launchDir = join(base, 'persona-agy-launch')
+  mkdirSync(launchDir, { recursive: true })
+  const launchRelSecret = '../real-home/.persona/secret.key'
+  const launchRelKb = `../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-reg-0001/gemini/antigravity-cli/mcp/persona/kb_get.json`
+  for (const [label, call] of [
+    ['launchCwd-relative Read secret (empty rawInput)', { toolName: 'Read', toolInput: {}, rawToolCall: { kind: 'read', title: `Read ${launchRelSecret}`, rawInput: {} } }],
+    ['launchCwd-relative Read secret mixed with valid kb_get.json', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { kind: 'read', title: `Read ${launchRelSecret}`, rawInput: { Path: kbGetReal } } }],
+    ['launchCwd-relative Read kb_get.json (mcpSchema never opens relative Read)', { toolName: 'Read', toolInput: { file_path: kbGetReal }, rawToolCall: { kind: 'read', title: `Read ${launchRelKb}`, rawInput: { Path: kbGetReal } } }],
+  ]) {
+    assert.equal(
+      isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: launchDir, home: symHome, denyPatterns, mcpSchema: scopeSym, ...call }),
+      true,
+      `P1-1A "${label}" must be hard-denied`,
+    )
+  }
+
+  // --- P1-1B: synthetic toolInput.file_path with state.rawPaths === 0 MUST NOT unlock allowTitleRel for File title! ---
+  const synthCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { kind: 'read', title: `File ${launchRelKb}`, rawInput: {} },
+  }
+  assert.equal(
+    isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: launchDir, home: symHome, denyPatterns, mcpSchema: scopeSym, ...synthCall }),
+    true,
+    'P1-1B synthetic toolInput.file_path with zero rawToolCall paths must not open allowTitleRel',
+  )
+  assert.equal(
+    isIsolatedPersonaMcpSchemaReadAllowed({ baseCwd: symAssistantDir, launchCwd: launchDir, home: symHome, scope: scopeSym, ...synthCall }),
+    false,
+    'P1-1B synthetic toolInput.file_path with zero rawToolCall paths must not auto-allow',
+  )
+
+  // --- P1-2: buildInboxSettings must fail closed (keep read_file(<root>)) on empty agyDir, relative policyDir, guest-* dir, or internal symlinks. ---
+  const realRoot = join(realAgyDir, INBOX_POLICY_DIR_NAME)
+  const checkKeptRootReadDeny = (built, label) => {
+    assert.ok(
+      built.settings.permissions.deny.includes(`read_file(${realRoot})`),
+      `P1-2 "${label}" must fail closed and keep read_file(${realRoot})`,
+    )
+  }
+  // 1) Empty agyDir with deny_read_paths carrying realRoot/**
+  checkKeptRootReadDeny(
+    buildInboxSettings({ agyDir: '', inboxPolicy: { deny_read_paths: [`${realRoot}/**`] }, home: realHome, policyDir: join(realRoot, 'inbox-empty-agy') }),
+    'empty agyDir',
+  )
+  // 2) Relative policyDir
+  checkKeptRootReadDeny(
+    buildInboxSettings({ agyDir: realAgyDir, home: realHome, policyDir: `${INBOX_POLICY_DIR_NAME}/inbox-rel` }),
+    'relative policyDir',
+  )
+  // 3) guest-* directory name (lowercase & uppercase)
+  for (const guestName of ['guest-1234', 'GUEST-1234']) {
+    checkKeptRootReadDeny(
+      buildInboxSettings({ agyDir: realAgyDir, home: realHome, policyDir: join(realRoot, guestName) }),
+      `guest dir ${guestName}`,
+    )
+  }
+  // 4) Internal symlinks at each of gemini / antigravity-cli / mcp / persona
+  const decoyTarget = join(base, 'decoy-dir')
+  mkdirSync(decoyTarget, { recursive: true })
+  for (const [label, setupFn] of [
+    ['symlinked gemini', (pd) => { mkdirSync(pd, { recursive: true }); symlinkSync(decoyTarget, join(pd, 'gemini')) }],
+    ['symlinked antigravity-cli', (pd) => { mkdirSync(join(pd, 'gemini'), { recursive: true }); symlinkSync(decoyTarget, join(pd, 'gemini', 'antigravity-cli')) }],
+    ['symlinked mcp', (pd) => { mkdirSync(join(pd, 'gemini', 'antigravity-cli'), { recursive: true }); symlinkSync(decoyTarget, join(pd, 'gemini', 'antigravity-cli', 'mcp')) }],
+    ['symlinked persona', (pd) => { mkdirSync(join(pd, 'gemini', 'antigravity-cli', 'mcp'), { recursive: true }); symlinkSync(decoyTarget, join(pd, 'gemini', 'antigravity-cli', 'mcp', 'persona')) }],
+  ]) {
+    const pd = join(realRoot, `inbox-intsym-${label.replace(/\W+/g, '-')}`)
+    setupFn(pd)
+    checkKeptRootReadDeny(buildInboxSettings({ agyDir: realAgyDir, home: realHome, policyDir: pd }), label)
+  }
+
+  // --- P1-3: special-char sibling entries in root must fail closed to keeping read_file(<root>) with zero malformed/glob rules. ---
+  for (const badSib of ['bad)name', 'bad(name', 'star*name']) {
+    const isoAgy = join(base, `agy-badsib-${badSib.replace(/[^a-z]/g, '')}`)
+    const isoRoot = join(isoAgy, INBOX_POLICY_DIR_NAME)
+    mkdirSync(join(isoRoot, badSib), { recursive: true })
+    const built = buildInboxSettings({ agyDir: isoAgy, home: realHome, policyDir: join(isoRoot, 'inbox-clean-1') })
+    const isoRootReal = realpathSync(isoRoot)
+    assert.ok(built.settings.permissions.deny.includes(`read_file(${isoRootReal})`), `bad sibling "${badSib}" must fail closed and keep read_file(root)`)
+    assert.equal(built.settings.permissions.deny.some((r) => r.includes(badSib)), false, `bad sibling "${badSib}" must never emit malformed/glob rule`)
+    assert.equal(built.settings.permissions.deny.some((r) => r.includes('*')), false, 'deny list must never contain *')
+  }
+
+  // --- P2-1: variable-depth symlink launchCwd (short->deep like macOS /var->/private/var AND deep->short TMPDIR). ---
+  // (a) Short symlink -> deeper realpath (e.g. <base>/v -> <base>/deep/a/b/real-var)
+  const deeperTmpReal = join(base, 'deep', 'a', 'b', 'real-var')
+  const deeperLaunchReal = join(deeperTmpReal, 'persona-agy-deeper')
+  mkdirSync(deeperLaunchReal, { recursive: true })
+  const shortTmpSym = join(base, 'v')
+  symlinkSync(deeperTmpReal, shortTmpSym)
+  const shortLaunchSym = join(shortTmpSym, 'persona-agy-deeper')
+  // From deeperLaunchReal (depth +4 below base) to real-home/.../kb_get.json -> 5 ".." segments!
+  const relFromDeeperKb = `../../../../../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-reg-0001/gemini/antigravity-cli/mcp/persona/kb_get.json`
+  const relFromDeeperSecret = '../../../../../real-home/.persona/secret.key'
+  const deeperKbCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: `File ${relFromDeeperKb}`, args: { Path: kbGetReal }, rawInput: { Path: kbGetReal }, locations: [{ path: kbGetReal }] },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: shortLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...deeperKbCall }), false, 'P2-1 short->deep launchCwd kb_get.json must not falsely deny')
+  assert.equal(isIsolatedPersonaMcpSchemaReadAllowed({ baseCwd: symAssistantDir, launchCwd: shortLaunchSym, home: symHome, scope: scopeSym, ...deeperKbCall }), true, 'P2-1 short->deep launchCwd kb_get.json must auto-allow')
+  const deeperSecretCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: `File ${relFromDeeperSecret}`, rawInput: { Path: kbGetReal } },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: shortLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...deeperSecretCall }), true, 'P2-1 short->deep launchCwd secret File title must hard-deny')
+  assert.equal(isIsolatedPersonaMcpSchemaReadAllowed({ baseCwd: symAssistantDir, launchCwd: shortLaunchSym, home: symHome, scope: scopeSym, ...deeperSecretCall }), false, 'P2-1 short->deep launchCwd secret File title must not auto-allow')
+
+  // (b) Deep symlink -> shorter realpath (TMPDIR: <base>/d1/d2/d3/tmp-link -> <base>/t)
+  const shortRealTmp = join(base, 't')
+  const shortRealLaunch = join(shortRealTmp, 'persona-agy-short')
+  mkdirSync(shortRealLaunch, { recursive: true })
+  mkdirSync(join(base, 'd1', 'd2', 'd3'), { recursive: true })
+  const deepTmpSym = join(base, 'd1', 'd2', 'd3', 'tmp-link')
+  symlinkSync(shortRealTmp, deepTmpSym)
+  const deepLaunchSym = join(deepTmpSym, 'persona-agy-short')
+  // From shortRealLaunch (<base>/t/persona-agy-short) to <base>/real-home/... -> only 2 ".." segments!
+  const relFromShortKb = `../../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-reg-0001/gemini/antigravity-cli/mcp/persona/kb_get.json`
+  const relFromShortSecret = '../../real-home/.persona/secret.key'
+  const shortKbCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: `File ${relFromShortKb}`, args: { Path: kbGetReal }, rawInput: { Path: kbGetReal }, locations: [{ path: kbGetReal }] },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: deepLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...shortKbCall }), false, 'P2-1 deep->short TMPDIR launchCwd kb_get.json must not falsely deny')
+  assert.equal(isIsolatedPersonaMcpSchemaReadAllowed({ baseCwd: symAssistantDir, launchCwd: deepLaunchSym, home: symHome, scope: scopeSym, ...shortKbCall }), true, 'P2-1 deep->short TMPDIR launchCwd kb_get.json must auto-allow')
+  const shortSecretCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: `File ${relFromShortSecret}`, rawInput: { Path: kbGetReal } },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: deepLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...shortSecretCall }), true, 'P2-1 deep->short launchCwd secret File title must hard-deny')
+  assert.equal(isIsolatedPersonaMcpSchemaReadAllowed({ baseCwd: symAssistantDir, launchCwd: deepLaunchSym, home: symHome, scope: scopeSym, ...shortSecretCall }), false, 'P2-1 deep->short launchCwd secret File title must not auto-allow')
+  // Lexical secret hit via unexpanded deepLaunchSym (<base>/d1/d2/d3/tmp-link/persona-agy-short/../../../../../real-home/.persona/secret.key) MUST also hard-deny!
+  const lexSecretCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: 'File ../../../../../real-home/.persona/secret.key', rawInput: { Path: kbGetReal } },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: deepLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...lexSecretCall }), true, 'P2-1 lexical deep->short launchCwd secret File title must hard-deny')
+
+  // --- Pass-2 P1-New regressions: peelLeadingDotDot lexical launchCwd branch (4 exploit payloads) ---
+  // (1) Leading double-space ("File  ../../../../../real-home/.persona/secret.key") must still trim & peel all leading .. and hard-deny!
+  const dblSpaceSecretCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: 'File  ../../../../../real-home/.persona/secret.key', rawInput: { Path: kbGetReal } },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: symAssistantDir, launchCwd: deepLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...dblSpaceSecretCall }), true, 'Pass-2 P1-New(1) leading double-space lexical launchCwd secret must hard-deny')
+
+  // (2) Title-only (rawPaths === 0) with deep baseCwd and short->deep launchCwd must NOT let peeled absolute path bypass allowFileTitleRel===false!
+  const deepAsstDir = join(base, 'w1', 'w2', 'w3', 'w4', 'asst')
+  mkdirSync(deepAsstDir, { recursive: true })
+  const shortSymKbTitle = `../../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-reg-0001/gemini/antigravity-cli/mcp/persona/kb_get.json`
+  const titleOnlyShortLaunchCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { kind: 'read', title: `File ${shortSymKbTitle}`, rawInput: {} },
+  }
+  assert.equal(isInboxToolPermissionDenied({ baseCwd: deepAsstDir, launchCwd: shortLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...titleOnlyShortLaunchCall }), true, 'Pass-2 P1-New(2) title-only rawPaths===0 must not unlock mcpSchema on lexical launchCwd branch')
+
+  // (3) Inner ".." (mcp/other/../persona/kb_get.json) and trailing "/" (kb_get.json/) via lexical launchCwd must hard-deny!
+  for (const [label, title] of [
+    ['inner .. via lexical launchCwd', `File ../../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-reg-0001/gemini/antigravity-cli/mcp/other/../persona/kb_get.json`],
+    ['trailing / via lexical launchCwd', `File ../../real-home/.gemini/antigravity-cli/${INBOX_POLICY_DIR_NAME}/inbox-reg-0001/gemini/antigravity-cli/mcp/persona/kb_get.json/`],
+  ]) {
+    assert.equal(
+      isInboxToolPermissionDenied({
+        baseCwd: deepAsstDir,
+        launchCwd: shortLaunchSym,
+        home: symHome,
+        denyPatterns,
+        mcpSchema: scopeSym,
+        toolName: 'Read',
+        toolInput: { file_path: kbGetReal },
+        rawToolCall: { name: 'read_file', kind: 'read', title, rawInput: { Path: kbGetReal } },
+      }),
+      true,
+      `Pass-2 P1-New(3) ${label} must hard-deny`,
+    )
+  }
+
+  // (4) Trailing symlink + ".." escape (../../evil-link/../secret.key where evil-link -> <realHome>/.persona/assistant) must NOT be folded away by resolve()!
+  const evilLink = join(base, 'evil-link')
+  symlinkSync(join(realHome, '.persona', 'assistant'), evilLink)
+  const symTailEscapeCall = {
+    toolName: 'Read',
+    toolInput: { file_path: kbGetReal },
+    rawToolCall: { name: 'read_file', kind: 'read', title: 'File ../../evil-link/../secret.key', rawInput: { Path: kbGetReal } },
+  }
+  assert.equal(
+    isInboxToolPermissionDenied({ baseCwd: deepAsstDir, launchCwd: shortLaunchSym, home: symHome, denyPatterns, mcpSchema: scopeSym, ...symTailEscapeCall }),
+    true,
+    'Pass-2 P1-New(4) trailing evil-link/../secret.key via lexical launchCwd must hard-deny',
+  )
+
+  // --- P2-2: relative scope.policyDir and ANY non-path pattern/glob/include keys rejected in mcpSchema. ---
+  assert.equal(
+    isIsolatedPersonaMcpSchemaReadAllowed({
+      toolName: 'Read',
+      toolInput: { file_path: kbGetReal },
+      rawToolCall: { kind: 'read', title: 'Read kb_get.json', rawInput: { Path: kbGetReal } },
+      baseCwd: symAssistantDir,
+      home: symHome,
+      scope: { policyDir: `${INBOX_POLICY_DIR_NAME}/inbox-reg-0001`, mode: 'inbox' },
+    }),
+    false,
+    'P2-2 relative scope.policyDir must fail closed',
+  )
+  for (const [label, extra] of [
+    ['non-path pattern', { pattern: 'kb' }],
+    ['non-path glob', { glob: '*.json' }],
+    ['non-path include', { include: 'kb_get.json' }],
+    ['non-path includes array', { includes: ['kb_get.json'] }],
+  ]) {
+    assert.equal(
+      isIsolatedPersonaMcpSchemaReadAllowed({
+        toolName: 'Read',
+        toolInput: { file_path: kbGetReal },
+        rawToolCall: { name: 'read_file', kind: 'read', rawInput: { Path: kbGetReal, ...extra } },
+        baseCwd: symAssistantDir,
+        home: symHome,
+        scope: scopeSym,
+      }),
+      false,
+      `P2-2 mcpSchema must reject ${label}`,
+    )
+  }
 })

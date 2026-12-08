@@ -322,7 +322,11 @@ func TestDistBudget(t *testing.T) {
 	// strict `rawToolCall.args` & non-empty raw-path checks, path-like `"Read <path>"` hard-deny extraction,
 	// and bidirectional symlinked `$HOME` / `policyDir` / `brain` resolution in `antigravity/lib/inbox-policy.js`
 	// adds 1,053 B (455,758 B -> 456,811 B, measured with Go 1.27.1).
-	const budget = 456_811
+	// Auto-allowing strictly scoped `mcp/persona/*.json` and `instructions.md` schema reads for attested Inbox and
+	// Guest sessions (with `launchCwd`-relative title resolution across variable-depth symlinks, non-symlink
+	// direct-child/allowlist checks, shared strict scoped-read validation, and Inbox `settings.json` forward-hardening
+	// in `antigravity/lib/{inbox-policy,runtime}.js`) adds 3,048 B (456,811 B -> 459,859 B, measured with Go 1.27.1).
+	const budget = 459_859
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
