@@ -8,7 +8,6 @@
   "link_placeholder": "Paste a sign-in or pairing link",
   "sign_in": "Sign in",
   "connect": "Connect with master key",
-  "sign_into": "Sign in to {hub}",
   "get_link": "How do I get a sign-in link?",
   "help_intro": "On a device already signed in to this hub — the service that runs on an always-on computer — create a one-time sign-in link for this browser.",
   "help_step1": "Open the Devices screen on that device and follow its path:",

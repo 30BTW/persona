@@ -230,9 +230,9 @@ describe("Login", () => {
 
     const title = host.querySelector("#login-title")!;
     const identity = title.nextElementSibling!;
-    expect(identity.textContent).toContain(longName);
+    const [hubLine, addressEl] = [...identity.querySelectorAll("p")];
+    expect(hubLine.textContent?.trim()).toBe(longName);
     // the authoritative address is rendered whole, in its own element, without truncation classes
-    const addressEl = [...identity.querySelectorAll("p")].find((p) => p.textContent?.includes("hub.example.com.attacker.test"))!;
     expect(addressEl).toBeTruthy();
     expect(addressEl.textContent).toBe(longAddress);
     expect(addressEl.className).not.toContain("truncate");
@@ -359,9 +359,17 @@ describe("personalized signed-out identity", () => {
     try {
       // First synchronous paint already shows Nova and the look avatar — zero Persona flash.
       act(() => root.render(<Login onDone={() => {}} />));
-      expect(host.querySelector("#login-title")?.textContent).toBe(t("login.title_named", { name: "Nova" }));
+      const title = host.querySelector("#login-title")!;
+      expect(title.textContent).toBe(t("login.title_named", { name: "Nova" }));
       expect(host.querySelector("header img")?.getAttribute("src")).toBe("/api/v1/auth/identity/avatar/light?rev=rev7");
       expect(host.querySelector("[data-signin-placeholder]")).toBeNull();
+      await vi.waitFor(() => expect(title.nextElementSibling?.querySelector("p")?.textContent?.trim()).toBe("Studio Hub"), {
+        timeout: 5000,
+      });
+      // Identity line shows only the hub name (icon + name), never repeating "Sign in to" under "Sign in to Nova".
+      const hubLineText = title.nextElementSibling!.querySelector("p")!.textContent!.trim();
+      expect(hubLineText).toBe("Studio Hub");
+      expect(hubLineText).not.toContain("Sign in to");
       expect(document.title).toBe("Nova");
       const icons = [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')];
       expect(icons.map((el) => el.getAttribute("href"))).toEqual([
@@ -422,13 +430,19 @@ describe("personalized signed-out identity", () => {
     }
   });
 
-  it("keeps default Persona branding when the hub uses built-in look with no custom name", () => {
+  it("keeps default Persona branding when the hub uses built-in look with no custom name", async () => {
     setHeadFavicons();
     injectBoot({ assistant_name: "Persona", look_id: "persona" });
+    stubState({ enabled: false, hub_id: "hub-1", hub_name: "Studio Hub", suite: "v1" });
     act(() => root.render(<Login onDone={() => {}} />));
-    expect(host.querySelector("#login-title")?.textContent).toBe(t("login.title"));
+    const title = host.querySelector("#login-title")!;
+    expect(title.textContent).toBe(t("login.title"));
     expect(host.querySelector("header img")?.getAttribute("src")).toBe("/app-icon.png");
     expect(document.title).toBe("Persona");
+    await vi.waitFor(() => expect(title.nextElementSibling?.querySelector("p")?.textContent?.trim()).toBe("Studio Hub"), {
+      timeout: 5000,
+    });
+    expect(title.nextElementSibling?.querySelectorAll("p")[1]?.textContent).toBe("http://localhost/");
   });
 
   it("shows the same personalized header, hub name, and host in password-login mode", async () => {
@@ -473,8 +487,8 @@ describe("personalized signed-out identity", () => {
       expect(title.textContent).toBe(t("login.title_named", { name: "Nova" }));
       expect(host.querySelector("header img")?.getAttribute("src")).toBe("/api/v1/auth/identity/avatar/light?rev=rev9");
       const identity = title.nextElementSibling!;
-      expect(identity.textContent).toContain("Studio Hub");
-      expect(identity.textContent).toContain("localhost");
+      expect(identity.querySelector("p")?.textContent?.trim()).toBe("Studio Hub");
+      expect(identity.querySelectorAll("p")[1]?.textContent).toBe("http://localhost/");
       expect(host.textContent).toContain(t("login.password_pairing"));
     } finally {
       vi.unstubAllGlobals();

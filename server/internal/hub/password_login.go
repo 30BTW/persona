@@ -141,6 +141,10 @@ type passwordStateResponse struct {
 }
 
 func (h *Hub) passwordLoginRoutes(mux *http.ServeMux) {
+	h.registerPasswordLoginRoutes(mux, h.passwordLoginHandler())
+}
+
+func (h *Hub) passwordLoginHandler() http.Handler {
 	open := http.NewServeMux()
 	open.HandleFunc("GET /api/v1/auth/password/state", func(w http.ResponseWriter, r *http.Request) {
 		s, ok := h.passwordDB(w)
@@ -283,19 +287,21 @@ func (h *Hub) passwordLoginRoutes(mux *http.ServeMux) {
 		}
 		h.issuePasswordDevice(w, r, f)
 	})
-	mux.Handle("/api/v1/auth/password/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if h.memberRefuses(w) {
-			return
-		}
-		// Use the same proxy HTTPS policy as Persona Link; public forwarding headers are not trusted.
-		if r.TLS == nil && !h.plainLinkAllowed(r) {
+		_, forwarded := forwardedOf(r)
+		if !forwarded && r.TLS == nil && !h.plainLinkAllowed(r) {
 			writeErrCode(w, 403, "tls_required", i18n.Err("hub-password_login.tls_required"))
 			return
 		}
 		if r.Method != http.MethodGet {
-			if code, err := adminWriteCheck(r); err != nil {
+			if forwarded {
+				if code, err := adminForwardedWriteCheck(r); err != nil {
+					writeErrCode(w, 403, code, err)
+					return
+				}
+			} else if code, err := adminWriteCheck(r); err != nil {
 				writeErrCode(w, 403, code, err)
 				return
 			}
@@ -308,6 +314,38 @@ func (h *Hub) passwordLoginRoutes(mux *http.ServeMux) {
 			defer h.quiesce.end()
 		}
 		open.ServeHTTP(w, r)
+	})
+}
+
+func (h *Hub) centerPasswordLogin(handler, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/password/") {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Hub) registerPasswordLoginRoutes(mux *http.ServeMux, handler http.Handler) {
+	forward := h.memberForward(handler)
+	mux.Handle("/api/v1/auth/password/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Use the same proxy HTTPS policy as Persona Link; public forwarding headers are not trusted.
+		if r.TLS == nil && !h.plainLinkAllowed(r) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			writeErrCode(w, 403, "tls_required", i18n.Err("hub-password_login.tls_required"))
+			return
+		}
+		if r.Method != http.MethodGet {
+			if code, err := adminWriteCheck(r); err != nil {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Referrer-Policy", "no-referrer")
+				writeErrCode(w, 403, code, err)
+				return
+			}
+		}
+		forward.ServeHTTP(w, r)
 	}))
 }
 

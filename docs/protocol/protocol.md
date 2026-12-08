@@ -14,7 +14,7 @@ All JSON fields are snake_case. Times are RFC3339 (UTC). HTTP `listen` defaults 
 服务端与浏览器 WebAssembly 共用 `github.com/bytemare/opaque` 的固定配置，协议标识
 `opaque-ristretto255-sha512-argon2id-v1`，上下文 `persona/client-password-login/v1`，客户端身份 `persona-client`，
 服务端身份 `persona-hub:<hub_id>`。浏览器在一次性 Worker 内计算，结束后销毁 Worker；密码不进入 URL、存储或网络请求。
-网页登录成功后继续使用浏览器设备 token。此功能只在中心 hub 提供，成员返回 `409 member_hub`，请连接中心的 HTTPS 地址。
+After signing in, the browser uses its own device token. Member hubs enforce the TLS/proxy and same-origin checks at ingress and forward `/api/v1/auth/password/*` over the mesh link to the primary hub so entry-hub sign-in resolves the primary hub's name and credentials.
 
 公开接口前缀 `/api/v1/auth/password`，需要 TLS，回环连接允许本地开发或本机 TLS 终止代理；不信任调用方传入的 `X-Forwarded-*`。
 写接口只接受同源 JSON，响应禁止缓存。每个来源及全局都限制登录发起次数，避免错误密码只在客户端被发现时绕过限流。
@@ -112,7 +112,7 @@ The client may send `"replaces":"<this device's previous credential id>"` on `PO
 
 Features `browser_qr_login` (#6862) and `browser_qr_match` (#10291). The web sign-in page shows a code, and a signed-in device with a `full` credential allows it. The device then shows a two-digit number, which the user types in the browser: one try, and a wrong number voids the request. So someone who sends the owner a code to scan would also need the owner to read the number back to them.
 
-The routes are under `/api/v1/auth/browser-login`. Writes must be same-origin JSON (with `start`, `poll`, and `confirm` also accepting verified `chrome-extension://`, `moz-extension://`, and `safari-web-extension://` origins for the Persona browser extension, #19490), and responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Transport is the same as link sign-in (the gate): plaintext is refused only from the internet (`403 tls_required`), so a hub on plain LAN HTTP and one behind an HTTPS proxy both work. A member hub answers `409 member_hub`. States: `pending` → `scanned` (a device looked) → `confirm` (a device allowed; waiting for the number) → `approved`; `denied` and `voided` end a request.
+The routes are under `/api/v1/auth/browser-login`. Writes must be same-origin JSON (with `start`, `poll`, and `confirm` also accepting verified `chrome-extension://`, `moz-extension://`, and `safari-web-extension://` origins for the Persona browser extension, #19490), and responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Transport is the same as link sign-in (the gate): plaintext is refused only from the internet (`403 tls_required`), so a hub on plain LAN HTTP and one behind an HTTPS proxy both work. Member hubs enforce transport and same-origin checks at ingress and forward `/api/v1/auth/browser-login/*` over the mesh link to the primary hub so QR sign-in and phone approvals work through entry hubs against the same owner. States: `pending` → `scanned` (a device looked) → `confirm` (a device allowed; waiting for the number) → `approved`; `denied` and `voided` end a request.
 
 | Route | Request and response |
 | --- | --- |

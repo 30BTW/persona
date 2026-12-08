@@ -2,7 +2,6 @@
 // Imported only by those lazy chunks so FIRST_SCREEN_BUDGET stays untouched.
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { t } from "../i18n";
-import { tRich } from "../i18n/rich";
 import { useLookIcon } from "../lib/look-icon";
 import { BUILTIN_PERSONA } from "../lib/persona";
 import { isDefaultSignInBranding, type SignInIdentity } from "../lib/signin-identity";
@@ -120,14 +119,10 @@ export function SignInHeader({ identity, ready, hubName, host, address }: SignIn
           address (origin + reverse-proxy BASE) is its own wrapping line and is never truncated. */}
       <div className="flex w-full max-w-full flex-col items-center gap-0.5">
         <p className="max-w-full text-center text-meta leading-relaxed text-ink-2">
-          <Icon name="hub" size={14} className="mr-1 inline-block align-[-2px] text-ink-3" />
-          {tRich("login.sign_into", {
-            hub: (
-              <span dir="ltr" className="font-semibold text-ink [overflow-wrap:anywhere]">
-                {hubIdentity}
-              </span>
-            ),
-          })}
+          <Icon name="hub" size={14} className="mr-1.5 inline-block align-[-2px] text-ink-3" />
+          <span dir="ltr" className="font-semibold text-ink [overflow-wrap:anywhere]">
+            {hubIdentity}
+          </span>
         </p>
         <p dir="ltr" className="max-w-full break-words font-mono text-submeta leading-relaxed text-ink-3 [overflow-wrap:anywhere]">
           {address}
