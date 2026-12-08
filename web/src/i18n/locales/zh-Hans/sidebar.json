@@ -61,6 +61,8 @@
   "computers_online_other": "{online} / {total} 台电脑在线",
   "connecting": "连接中…",
   "unreachable": "无法连接 hub",
+  "enter_fullscreen": "全屏显示",
+  "exit_fullscreen": "退出全屏",
   "appearance": "外观",
   "disconnect": "断开当前浏览器…",
   "online": "在线",

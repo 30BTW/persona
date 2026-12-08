@@ -62,6 +62,8 @@
   "computers_online_other": "{online} / {total} computers online",
   "connecting": "Connecting…",
   "unreachable": "Can't reach the hub",
+  "enter_fullscreen": "Full screen",
+  "exit_fullscreen": "Exit full screen",
   "appearance": "Appearance",
   "disconnect": "Disconnect this browser…",
   "online": "Online",

@@ -61,6 +61,8 @@
   "computers_online_other": "{online}/{total}台のコンピューターがオンライン",
   "connecting": "接続中…",
   "unreachable": "ハブに接続できません",
+  "enter_fullscreen": "全画面表示",
+  "exit_fullscreen": "全画面表示を終了",
   "appearance": "外観",
   "disconnect": "このブラウザーを切断…",
   "online": "オンライン",
