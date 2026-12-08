@@ -21,9 +21,24 @@ import { useComposition } from "../../lib/ime";
 import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "./composer-grow";
 import type { FollowUpDeliveryMode } from "./follow-up-delivery";
 import { INPUT_MAX } from "./dock";
-import { imageLimitsFor, pictureRoom } from "../../lib/image-limits";
+import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "../../lib/image-limits";
 import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../lib/composer-files";
-import { fromDraftImage, getComposerImages, moveComposerImages, setComposerImages, takeComposerImages, useComposerImages, type Attachment } from "../../lib/composer-images";
+import {
+  cancelPreparingComposerImage,
+  composerImageOrder,
+  finishPreparingComposerImage,
+  fromDraftImage,
+  getComposerImages,
+  getComposerPreparingImages,
+  moveComposerImages,
+  preparingComposerImageKey,
+  setComposerImages,
+  startPreparingComposerImage,
+  takeComposerImages,
+  useComposerImages,
+  useComposerPreparingImages,
+  type Attachment,
+} from "../../lib/composer-images";
 import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../lib/composer-pasted";
 import { activateComposer, addContext, getContexts, newContext, registerComposer, removeContext, useContexts, withContexts, type ContextRef, type ComposerHandle } from "../../lib/links";
 import { addQuote, getQuotes, linkTextKeepsDraft, onDraftEvent, parseQuotes, removeQuote, replaceNeedsConfirm, restoreQuotes, sendDraft, setQuotes, splitQuotes, storeDraft, useQuotes, withQuoteBlock, type CommentImagePicker, type DraftEvent, type DraftImage } from "../../lib/drafts";
@@ -61,9 +76,22 @@ const ComposerPanel = lazyPage(() => import("./ComposerPanel").then((m) => m.Com
 const AssistantComposerPanel = lazyPage(() => import("./AssistantComposerPanel").then((m) => m.AssistantComposerPanel));
 // The quote tray and its labels only load for a draft that has a quote or comment.
 const QuoteBars = lazyPage(() => import("./ComposerQuoteBars").then((m) => m.QuoteBars));
-const loadComposerOverlays = () => import("./ComposerOverlays");
+let overlaysMod: Promise<typeof import("./ComposerOverlays")> | undefined;
+const loadComposerOverlays = () => (overlaysMod ??= import("./ComposerOverlays").catch((error) => {
+  overlaysMod = undefined;
+  throw error;
+}));
+let imageScaleMod: Promise<typeof import("../../lib/image-scale")> | undefined;
+const loadImageScale = () => (imageScaleMod ??= import("../../lib/image-scale").catch((error) => {
+  imageScaleMod = undefined;
+  throw error;
+}));
 const ComposerOverlay = lazyPage(() => loadComposerOverlays().then((m) => m.ComposerOverlay));
 const preloadComposerOverlay = () => void ComposerOverlay.preload().catch(() => {});
+const preloadImagePipeline = () => {
+  preloadComposerOverlay();
+  void loadImageScale().catch(() => {});
+};
 const SlashSkillEntry = lazyPage(() => import("./SlashSkillView").then((m) => m.SlashSkillEntry));
 // Skill-aware history labels are needed only when recall search opens, not on the first screen.
 const HistorySearch = lazyPage(() => import("./HistorySearch").then((m) => m.HistorySearch));
@@ -242,6 +270,14 @@ export const Composer = memo(function Composer({
   const hasInline = doc.some((part) => typeof part !== "string");
   const editingPrompt = Boolean(editor);
   const atts = useComposerImages(editingPrompt ? null : draftKey);
+  const preparing = useComposerPreparingImages(editingPrompt ? null : draftKey);
+  const preparingImages = preparing.length > 0;
+  const trayAttachments = useMemo(
+    () => (preparing.length
+      ? [...atts, ...preparing.map((item) => ({ ...item, preparing: true as const }))].sort((a, b) => composerImageOrder(a.id) - composerImageOrder(b.id))
+      : atts),
+    [atts, preparing],
+  );
   // The suggestion just sent with its arrow: it stays on the hub until the agent starts, and each tap would be a new message.
   const [sentPill, setSentPill] = useState<string | null>(null);
   useEffect(() => {
@@ -350,16 +386,15 @@ export const Composer = memo(function Composer({
   useEffect(() => editor ? undefined : registerComposer(handle), [handle, editingPrompt]);
 
   const quote = quotes.length > 0;
-  const hasAttachments = atts.length > 0 || files.length > 0;
-  // pictures being read for this box, counted against a message's pictures before they land (their size unknown yet)
-  const reading = useMemo(() => ({ current: 0 }), [draftKey]);
+  const hasAttachments = atts.length > 0 || preparingImages || files.length > 0;
   const commentReads = useMemo(() => new Set<object>(), [draftKey]);
   const limits = () => imageLimitsFor(agent);
   // whether a picture of `size` base64 characters fits beside those in the box and those being read (#12973)
-  const roomForImage = (size: number) => {
-    const comments = getQuotes(draftKey).list.flatMap((q) => q.images ?? []);
-    const held = [...getComposerImages(draftKey), ...comments].map((a) => a.data.length);
-    return pictureRoom([...held, ...Array<number>(reading.current + commentReads.size).fill(0)], size, limits());
+  const roomForImage = (size: number, excludePreparing = 0, key = draftKey) => {
+    const comments = getQuotes(key).list.flatMap((q) => q.images ?? []);
+    const held = [...getComposerImages(key), ...comments].map((a) => a.data.length);
+    const pending = Math.max(0, getComposerPreparingImages(key).length - excludePreparing) + (key === draftKey ? commentReads.size : 0);
+    return pictureRoom([...held, ...Array<number>(pending).fill(0)], size, limits());
   };
   const imageRoomError = (why: "count" | "bytes") =>
     void loadComposerOverlays().then((m) => m.showImageRoomError(why, limits()));
@@ -369,6 +404,15 @@ export const Composer = memo(function Composer({
     if (!mounted.current || keyNow.current !== draftKey) return;
     preloadComposerOverlay();
     setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: a.id } : cur));
+  };
+  const attachPreparing = (id: string, image: DraftImage, original: File): boolean => {
+    const targetKey = preparingComposerImageKey(id);
+    const ready = finishPreparingComposerImage(id, image, original);
+    if (!ready) return false;
+    if (!mounted.current || keyNow.current !== (targetKey ?? draftKey)) return true;
+    preloadComposerOverlay();
+    setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: ready.id } : cur));
+    return true;
   };
   const closeImagePreview = () => {
     setImagePreview((cur) => (cur && ComposerOverlay.ready() ? { ...cur, closing: true } : null));
@@ -381,6 +425,7 @@ export const Composer = memo(function Composer({
   };
   const removeAttachment = (id: string) => {
     if (!canWriteDraft()) return;
+    if (cancelPreparingComposerImage(id)) return;
     const images = getComposerImages(draftKey);
     const idx = images.findIndex((a) => a.id === id);
     if (idx < 0) return;
@@ -418,7 +463,7 @@ export const Composer = memo(function Composer({
     const from = shownKey.current;
     shownKey.current = draftKey;
     if (from !== draftKey) closeConfirmation();
-    if (carryDraft && from !== draftKey && (doc.length || getComposerImages(from).length || getComposerPasted(from).length)) {
+    if (carryDraft && from !== draftKey && (doc.length || getComposerImages(from).length || getComposerPreparingImages(from).length || getComposerPasted(from).length)) {
       // the same conversation re-addressed: what is being typed stays, saved under its new key only
       const previous = history.previousDraft(doc);
       if (previous !== "") {
@@ -727,7 +772,7 @@ export const Composer = memo(function Composer({
   const editBox = (): EditLastBox => ({
     offered: Boolean(onEditLastMessage),
     busy: Boolean(working || needsYou || disabled || blocked || loadingDraft),
-    holds: Boolean(draft || pastedBlocks.length || atts.length || files.length || reading.current || contexts.length || quotes.length),
+    holds: Boolean(draft || pastedBlocks.length || hasAttachments || contexts.length || quotes.length),
     menu: Boolean(slashOpen || mOpen || history.searching || imageExpanded || document.querySelector("[role=dialog],[role=menu]")),
   });
 
@@ -819,12 +864,40 @@ export const Composer = memo(function Composer({
   };
 
   const addFiles = async (picked: FileList | File[]) => {
-    if (disabled || editor) return;
+    if (disabled || editor || !canWriteDraft()) return;
     const files = Array.from(picked);
-    const { addPickedFiles } = await loadComposerOverlays();
-    await addPickedFiles(files, imageTarget, {
+    if (!files.length) return;
+    const entries: { file: File; preparingId?: string }[] = [];
+    let hasPreparing = false;
+    for (const file of files) {
+      if (file.type.startsWith("image/") && file.size <= MAX_PICTURE_SOURCE && roomForImage(0) !== "count") {
+        const entry = startPreparingComposerImage(draftKey, file);
+        if (entry) {
+          hasPreparing = true;
+          entries.push({ file, preparingId: entry.id });
+          continue;
+        }
+      }
+      entries.push({ file });
+    }
+    const overlaysPromise = loadComposerOverlays();
+    const scalePromise = hasPreparing ? loadImageScale() : undefined;
+    if (scalePromise) void scalePromise.catch(() => {});
+    let overlays: typeof import("./ComposerOverlays");
+    try {
+      overlays = await overlaysPromise;
+    } catch {
+      for (const entry of entries) if (entry.preparingId) cancelPreparingComposerImage(entry.preparingId);
+      return;
+    }
+    await overlays.addPickedFiles(entries, imageTarget, {
       current: canWriteDraft,
-      reading, roomForImage, attach: appendImage,
+      roomForImage,
+      startPreparing: (file) => startPreparingComposerImage(draftKey, file),
+      attachPreparing,
+      cancelPreparing: cancelPreparingComposerImage,
+      preparingKey: preparingComposerImageKey,
+      imageScale: scalePromise,
     });
   };
 
@@ -863,11 +936,11 @@ export const Composer = memo(function Composer({
   };
   useImperativeHandle(commentImagesRef, () => addCommentImages);
 
-  const canSend = !dictating && (draft.trim().length > 0 || pastedBlocks.length > 0 || atts.length > 0 || filesReady || contexts.length > 0 || quote) && !uploading && !disabled && !loadingDraft;
+  const canSend = !dictating && (draft.trim().length > 0 || pastedBlocks.length > 0 || atts.length > 0 || filesReady || contexts.length > 0 || quote) && !uploading && !preparingImages && !disabled && !loadingDraft;
   // Claude's suggested next message (iOS SuggestionPill): while the box is empty and the agent waits for a message
   // (not working, not on a card); a tap fills it
   // in, "Send now" sends it as it is (the node drops it once the agent works again)
-  const pill = suggestion && suggestion !== sentPill && !blocked && !draft && !pastedBlocks.length && !atts.length && !contexts.length && !quote && !working && !needsYou && !suggestionHidden && !disabled ? suggestion : null;
+  const pill = suggestion && suggestion !== sentPill && !blocked && !draft && !pastedBlocks.length && !atts.length && !preparingImages && !contexts.length && !quote && !working && !needsYou && !suggestionHidden && !disabled ? suggestion : null;
   const fillSuggestion = (text: string) => {
     setDraft([text]);
     setDismissed(true);
@@ -884,7 +957,7 @@ export const Composer = memo(function Composer({
   const showStop = working && onStop && !barStops && (typed ? !blocked : !editor);
   const queues = deliveryMode === "queue";
   // an empty box and an idle agent: a primary action takes the send button's place (it would be off anyway), as on iOS
-  const roundAction = Boolean(action?.primary) && !canSend && !(working && onStop) && !blocked && !disabled;
+  const roundAction = Boolean(action?.primary) && !canSend && !preparingImages && !(working && onStop) && !blocked && !disabled;
 
   // `/model` alone opens the model panel (where the agent switches models), `/permissions` alone the permission menu
   // (#6476), from Enter and the send buttons alike. Where the chat has no such picker, the words are sent as typed.
@@ -913,7 +986,7 @@ export const Composer = memo(function Composer({
     if (pendingEdits && (!(await pendingEdits) || !mounted.current || keyNow.current !== draftKey || !canWriteDraft())) return;
     const refs = getContexts(draftKey);
     const q = getQuotes(draftKey).list;
-    if (commentReads.size) {
+    if (commentReads.size || getComposerPreparingImages(draftKey).length) {
       toast(t("chat-comments.preparing_images"));
       return;
     }
@@ -1018,7 +1091,7 @@ export const Composer = memo(function Composer({
 
     // The send path includes draft materials. Leave them in the box for a separate Send.
     if (getComposerPasted(draftKey).length || getComposerFiles(draftKey).length || getComposerImages(draftKey).length ||
-        getContexts(draftKey).length || getQuotes(draftKey).list.length || reading.current || commentReads.size || stageHandle.current) {
+        getComposerPreparingImages(draftKey).length || getContexts(draftKey).length || getQuotes(draftKey).list.length || commentReads.size || stageHandle.current) {
       changeText(text);
       input.current?.focus({ preventScroll: true });
       return;
@@ -1061,6 +1134,8 @@ export const Composer = memo(function Composer({
     onDragOver: (e: React.DragEvent) => {
       if (!editor && (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(ENTRY_DRAG_TYPE))) {
         e.preventDefault();
+        if (e.dataTransfer.types.includes("Files")) preloadImagePipeline();
+        else preloadComposerOverlay();
         setDragging(true);
       }
     },
@@ -1168,7 +1243,7 @@ export const Composer = memo(function Composer({
               </Suspense>
             )}
             <AttachmentTiles
-              attachments={atts}
+              attachments={trayAttachments}
               activeId={imageExpanded ? imagePreview?.id : undefined}
               keepFocus
               onOpen={openImagePreview}
@@ -1203,7 +1278,10 @@ export const Composer = memo(function Composer({
           {...ime.handlers}
           readOnly={loadingDraft || dictating}
           onFocus={() => {
-            if (!editor) activateComposer(handle);
+            if (!editor) {
+              activateComposer(handle);
+              if (!disabled) preloadImagePipeline();
+            }
             setFocused(true);
             onFocusChange?.(true);
           }}
@@ -1424,6 +1502,8 @@ export const Composer = memo(function Composer({
             aria-haspopup="listbox"
             aria-expanded={plusOpen}
             disabled={disabled || Boolean(editor && !mention)}
+            onPointerDown={() => { if (!editor && !disabled) preloadImagePipeline(); }}
+            onFocus={() => { if (!editor && !disabled) preloadImagePipeline(); }}
             onMouseDown={(e) => e.preventDefault()}
             onClick={togglePlus}
             className={cx(TOOL, "text-ink-2 disabled:opacity-50")}

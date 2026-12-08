@@ -2,10 +2,9 @@ import type { PastedBlock } from "../../lib/composer-pasted";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
-import { base64File, releaseAttachments } from "../../lib/attachments";
+import { base64File } from "../../lib/attachments";
 import { useCloseOnBack } from "../../lib/back-close";
 import { addFiles, MAX_FILES } from "../../lib/composer-files";
-import type { Attachment } from "../../lib/composer-images";
 import { setCommentImages, type CommentImagePicker, type DraftImage } from "../../lib/drafts";
 import { composerEntryDrop, parseEntry } from "../../lib/entry-drag";
 import { uuid } from "../../lib/format";
@@ -24,15 +23,19 @@ import type { InlineMentionInputHandle } from "./InlineMentionInput";
 
 /** A picked picture made ready for a message (scaled down as on the iPhone, lib/image-scale.ts), or null when
  *  the page cannot read it or bring it under the limits: it goes as a file. */
-export async function fitDraftImage(file: File, limits: ImageLimits): Promise<DraftImage | null> {
+export async function fitDraftImage(
+  file: File,
+  limits: ImageLimits,
+  scale?: Promise<typeof import("../../lib/image-scale")>,
+): Promise<DraftImage | null> {
   if (file.size > MAX_PICTURE_SOURCE) return null;
-  const { fitPicture } = await import("../../lib/image-scale");
+  const { fitPicture } = await (scale ?? import("../../lib/image-scale"));
   const fit = await fitPicture(file, limits);
   return fit && { ...fit, name: file.name || "image.png" };
 }
 
-export async function readImage(file: File, limits: ImageLimits) {
-  const image = await fitDraftImage(file, limits);
+export async function readImage(file: File, limits: ImageLimits, scale?: Promise<typeof import("../../lib/image-scale")>) {
+  const image = await fitDraftImage(file, limits, scale);
   return image && { ...image, id: uuid(), url: URL.createObjectURL(file), original: file };
 }
 
@@ -81,58 +84,121 @@ export function spillDraftImage(target: ImageTarget, { name, mime, data }: Draft
   batch[why].push(base64File(name, mime, data));
 }
 
-export async function addPickedFiles(picked: File[], target: ImageTarget, {
-  current, reading, roomForImage, attach,
+export interface PickedEntry {
+  file: File;
+  preparingId?: string;
+}
+
+export async function addPickedFiles(picked: readonly (File | PickedEntry)[], target: ImageTarget, {
+  current,
+  roomForImage,
+  startPreparing,
+  attachPreparing,
+  cancelPreparing,
+  preparingKey,
+  imageScale,
 }: {
   current: () => boolean;
-  reading: { current: number };
-  roomForImage: (size: number) => "ok" | ImageOverflow;
-  attach: (image: Attachment) => void;
+  roomForImage: (size: number, excludePreparing?: number, key?: string) => "ok" | ImageOverflow;
+  startPreparing: (file: File) => { id: string } | null;
+  attachPreparing: (id: string, image: DraftImage, original: File) => boolean;
+  cancelPreparing: (id: string) => void;
+  preparingKey: (id: string) => string | undefined;
+  imageScale?: Promise<typeof import("../../lib/image-scale")>;
 }) {
   const { draftKey, machineId, uploadDest, limits } = target;
-  const spill = { count: [] as File[], bytes: [] as File[] };
-  const others: File[] = [];
-  for (const file of picked) {
-    if (!current()) return;
-    if (!file.type.startsWith("image/")) {
-      if (machineId) others.push(file);
-      else toast(t("chat-composeroverlays.images_only"), "error");
-      continue;
+  const entries = picked.map((entry) => (entry instanceof File ? { file: entry } : entry));
+  const spills = new Map<string, Record<ImageOverflow, File[]>>();
+  const others = new Map<string, File[]>();
+  const pushSpill = (key: string, why: ImageOverflow, file: File) => {
+    let bucket = spills.get(key);
+    if (!bucket) {
+      bucket = { count: [], bytes: [] };
+      spills.set(key, bucket);
     }
-    if (roomForImage(0) === "count") {
-      spill.count.push(file);
-      continue;
+    bucket[why].push(file);
+  };
+  const pushOther = (key: string, file: File) => {
+    const list = others.get(key);
+    if (list) list.push(file);
+    else others.set(key, [file]);
+  };
+  const cancelRemaining = (from: number) => {
+    for (let i = from; i < entries.length; i++) {
+      const id = entries[i].preparingId;
+      if (id) cancelPreparing(id);
     }
-    reading.current++;
-    let image: Attachment | null;
-    try {
-      image = await readImage(file, limits());
-    } finally {
-      reading.current--;
-    }
+  };
+  for (let i = 0; i < entries.length; i++) {
+    const { file } = entries[i];
+    let activePreparingId = entries[i].preparingId;
     if (!current()) {
-      if (image) releaseAttachments([image]);
+      cancelRemaining(i);
       return;
     }
+    if (!activePreparingId) {
+      if (!file.type.startsWith("image/")) {
+        if (machineId) pushOther(draftKey, file);
+        else toast(t("chat-composeroverlays.images_only"), "error");
+        continue;
+      }
+      if (file.size > MAX_PICTURE_SOURCE) {
+        if (machineId) pushOther(draftKey, file);
+        else showImageAttachmentError(file);
+        continue;
+      }
+      if (roomForImage(0) === "count") {
+        pushSpill(draftKey, "count", file);
+        continue;
+      }
+      // A slot freed mid-batch (for example after cancelling a preparing tile): track this image too so Send stays gated.
+      activePreparingId = startPreparing(file)?.id;
+      if (!activePreparingId) continue;
+    }
+    if (!preparingKey(activePreparingId)) continue;
+    let image: DraftImage | null = null;
+    try {
+      image = await fitDraftImage(file, limits(), imageScale);
+    } catch {
+      image = null;
+    }
+    const key = preparingKey(activePreparingId);
+    if (!current()) {
+      cancelPreparing(activePreparingId);
+      cancelRemaining(i + 1);
+      return;
+    }
+    if (!key) continue;
     if (!image) {
-      if (machineId) others.push(file);
+      cancelPreparing(activePreparingId);
+      if (machineId) pushOther(key, file);
       else showImageAttachmentError(file);
       continue;
     }
-    const room = roomForImage(image.data.length);
-    if (room === "ok") attach(image);
-    else {
-      releaseAttachments([image]);
-      spill[room].push(file);
+    const room = roomForImage(image.data.length, 1, key);
+    if (room === "ok") {
+      attachPreparing(activePreparingId, image, file);
+    } else {
+      cancelPreparing(activePreparingId);
+      pushSpill(key, room, file);
     }
   }
   if (!current()) return;
-  spillImageFiles(target, spill.count, "count");
-  spillImageFiles(target, spill.bytes, "bytes");
-  if (machineId && others.length) {
-    const result = addFiles(draftKey, machineId, others, uploadDest);
-    if (result.tooMany) toast(t("chat-composeroverlays.too_many_files", { max: MAX_FILES }), "error");
-    if (result.tooBig.length) toast(t("chat-composer.file_too_large"), "error");
+  for (const [key, bucket] of spills) {
+    const keyTarget = key === draftKey ? target : { ...target, draftKey: key };
+    spillImageFiles(keyTarget, bucket.count, "count");
+    spillImageFiles(keyTarget, bucket.bytes, "bytes");
+  }
+  if (machineId) {
+    let anyTooMany = false;
+    let anyTooBig = false;
+    for (const [key, list] of others) {
+      const result = addFiles(key, machineId, list, uploadDest);
+      if (result.tooMany) anyTooMany = true;
+      if (result.tooBig.length) anyTooBig = true;
+    }
+    if (anyTooMany) toast(t("chat-composeroverlays.too_many_files", { max: MAX_FILES }), "error");
+    if (anyTooBig) toast(t("chat-composer.file_too_large"), "error");
   }
 }
 
