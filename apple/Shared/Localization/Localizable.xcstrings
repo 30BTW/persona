@@ -239442,6 +239442,30 @@
         }
       }
     },
+    "The text says %@, but this opens %@.": {
+      "comment": "A pressed link's caution line (#26211): the link's words name one site (first), the link opens another (second).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The text says %1$@, but this opens %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示は %1$@ ですが、%2$@ が開きます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字写的是 %1$@，实际会打开 %2$@。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "The timer stops and won't ring.": {
       "localizations": {
         "en": {

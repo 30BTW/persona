@@ -96,6 +96,7 @@ struct AssistantTextPart: View, Equatable {
         let whole = last ? RowMemo.assistant(message) { _ in AssistantRowText(item.text ?? "") } : nil
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             AnswerPartShown(item: item, text: text, key: key, message: message, index: index)
+                .environment(\.pressesLinks, text.pressesLinks) // #26211
                 .contentShape(.rect)
                 .messageLongPress(id: item.id, card: true, part: index) {
                     AnswerPartsLift(item: item, message: message, pressed: index)

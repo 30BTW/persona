@@ -637,7 +637,7 @@ private struct LiftBlur: ViewModifier {
 
     func body(content: Content) -> some View {
         // Not opaque: the page's background is behind this view, not in it, and an opaque blur fills what is clear with black.
-        content.blur(radius: menu?.lift == nil ? 0 : Theme.Lift.blur)
+        content.blur(radius: menu?.raised == true ? Theme.Lift.blur : 0)
     }
 }
 
@@ -719,13 +719,50 @@ struct MessageLiftLayer: View {
     var menu: MessageMenu
 
     var body: some View {
-        if let lift = menu.lift {
+        if menu.raised {
             GeometryReader { geo in
-                LiftedMessage(lift: lift, menu: menu, space: geo.frame(in: .global))
+                let space = geo.frame(in: .global)
+                if let lift = menu.lift {
+                    LiftedMessage(lift: lift, menu: menu, space: space)
+                } else if let link = menu.link {
+                    #if os(iOS)
+                    LinkLiftView(link: link, menu: menu, space: space) // a pressed link (#26211)
+                    #endif
+                }
             }
             .ignoresSafeArea()
             .transition(.opacity)
         }
+    }
+}
+
+/// The dimmed chat under a lifted message or a pressed link (#26211): a tap or a pull down closes what is up.
+struct LiftBackdrop: View {
+    var tap: () -> Void
+    var close: () -> Void
+
+    var body: some View {
+        Rectangle()
+            .fill(Theme.Lift.scrim)
+            .contentShape(.rect)
+            .onTapGesture(perform: tap)
+            .gesture(DragGesture(minimumDistance: Theme.Space.l).onEnded { if $0.translation.height > Theme.Size.tapTarget { close() } })
+            .accessibilityElement()
+            .accessibilityLabel(String(localized: "Close"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { close() }
+    }
+
+    /// The screen inside its safe area, in the coordinates of a layer whose frame is `space` (global). The window's: the
+    /// chat page may be laid out past the safe area and report none.
+    static func safeBounds(in space: CGRect) -> CGRect {
+        var safe = space
+        #if os(iOS)
+        if let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first {
+            safe = w.bounds.inset(by: w.safeAreaInsets).intersection(space)
+        }
+        #endif
+        return safe.offsetBy(dx: -space.minX, dy: -space.minY)
     }
 }
 
@@ -765,17 +802,8 @@ private struct LiftedMessage: View {
         lift.card ? EdgeInsets(top: Theme.Space.m, leading: Theme.Space.s, bottom: Theme.Space.m, trailing: Theme.Space.s) : EdgeInsets()
     }
 
-    /// The screen inside its safe area, in the layer's coordinates. The window's: the chat page may be laid out past the
-    /// safe area and report none.
-    private var bounds: CGRect {
-        var safe = space
-        #if os(iOS)
-        if let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first {
-            safe = w.bounds.inset(by: w.safeAreaInsets).intersection(space)
-        }
-        #endif
-        return safe.offsetBy(dx: -space.minX, dy: -space.minY)
-    }
+    /// The screen inside its safe area, in the layer's coordinates (`LiftBackdrop.safeBounds`).
+    private var bounds: CGRect { LiftBackdrop.safeBounds(in: space) }
 
     /// Its words are being selected (`MessageMenu.inPlace`).
     private var selecting: Bool { menu.inPlace != nil }
@@ -825,15 +853,7 @@ private struct LiftedMessage: View {
     /// Dims the chat behind, which `liftBlur` blurs; a tap or a pull down puts the message back. While its words are
     /// selected, a tap ends that and brings the bar back.
     private var backdrop: some View {
-        Rectangle()
-            .fill(Theme.Lift.scrim)
-            .contentShape(.rect)
-            .onTapGesture { if selecting { menu.endSelection() } else { menu.close() } }
-            .gesture(DragGesture(minimumDistance: Theme.Space.l).onEnded { if $0.translation.height > Theme.Size.tapTarget { menu.close() } })
-            .accessibilityElement()
-            .accessibilityLabel(String(localized: "Close"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { menu.close() }
+        LiftBackdrop(tap: { if selecting { menu.endSelection() } else { menu.close() } }, close: { menu.close() })
     }
 
     @ViewBuilder private func preview(_ p: LiftLayout.Placement, whole: CGFloat, screen: CGFloat) -> some View {

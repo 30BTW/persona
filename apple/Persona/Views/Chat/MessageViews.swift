@@ -113,22 +113,22 @@ extension MarkdownUI.Theme {
     /// The reply's paragraph (also `personaBilingual`'s, with a block's translation under it).
     @MainActor static func personaParagraph(_ config: BlockConfiguration) -> some View {
         // Words a reading surface makes tappable for lookup (#10977, `textLookupSurface`); as they were elsewhere.
-        config.label.lookUpWords(config.content).runFonts().fixedSize(horizontal: false, vertical: true).relativeLineSpacing(.em(ReplyMetrics.lineSpacing))
+        config.label.lookUpWords(config.content).pressableLinks(config.content).runFonts().fixedSize(horizontal: false, vertical: true).relativeLineSpacing(.em(ReplyMetrics.lineSpacing))
             .markdownMargin(top: 0, bottom: ReplyMetrics.paragraphBottom)
     }
 
     @MainActor static func personaHeading1(_ config: BlockConfiguration) -> some View {
-        config.label.lookUpWords(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading1.top, bottom: ReplyMetrics.heading1.bottom)
+        config.label.lookUpWords(config.content).pressableLinks(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading1.top, bottom: ReplyMetrics.heading1.bottom)
             .markdownTextStyle { FontWeight(.bold); FontSize(.em(ReplyMetrics.heading1.size)) }
     }
 
     @MainActor static func personaHeading2(_ config: BlockConfiguration) -> some View {
-        config.label.lookUpWords(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading2.top, bottom: ReplyMetrics.heading2.bottom)
+        config.label.lookUpWords(config.content).pressableLinks(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading2.top, bottom: ReplyMetrics.heading2.bottom)
             .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1)) }
     }
 
     @MainActor static func personaHeading3(_ config: BlockConfiguration) -> some View {
-        config.label.lookUpWords(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading3.top, bottom: ReplyMetrics.heading3.bottom)
+        config.label.lookUpWords(config.content).pressableLinks(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading3.top, bottom: ReplyMetrics.heading3.bottom)
             .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1)) }
     }
 
@@ -136,7 +136,7 @@ extension MarkdownUI.Theme {
     /// below the third level (the secondary level's size), semibold in the quieter ink, more space above than below.
     /// Its label is built as heading1–3's are: a modifier theirs gains (the style's run fonts, say) belongs here too.
     @MainActor static func minorHeading(_ config: BlockConfiguration) -> some View {
-        config.label.lookUpWords(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading4.top, bottom: ReplyMetrics.heading4.bottom)
+        config.label.lookUpWords(config.content).pressableLinks(config.content).runFonts().markdownMargin(top: ReplyMetrics.heading4.top, bottom: ReplyMetrics.heading4.bottom)
             .markdownTextStyle {
                 FontWeight(.semibold)
                 FontSize(.em(ReplyMetrics.heading4.size))
@@ -377,6 +377,7 @@ struct UserBubble: View, Equatable {
                         UserBubbleGutterLayout {
                             let fold = BubbleFoldKey(id: item.id)
                             UserBubbleBody(quotes: quotes, text: d.words, paths: d.pathRefs, comments: d.comments, lead: d.lead, fold: fold)
+                                .environment(\.pressesLinks, d.pressesLinks) // #26211
                                 .messageLongPress(id: item.id, opens: { fold.openOnPress(scope: memoScope, pin: pin) }) {
                                     UserBubbleBody(quotes: quotes, text: d.words, paths: d.pathRefs, comments: d.comments, lead: d.lead)
                                 }
@@ -1113,6 +1114,7 @@ struct AssistantText: View, Equatable {
         let d = RowMemo.assistant(RowMemo.key(memoScope, item.id)) { _ in AssistantRowText(item.text ?? "") } // once per message
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             answer(d)
+                .environment(\.pressesLinks, d.pressesLinks) // a long press on a link shows its address (#26211)
                 .task(id: item.id) { await Self.preloadLinks(item) }
                 .contentShape(.rect)
                 // A boxed answer is lifted in its own box, a bare one on a card.
@@ -1820,6 +1822,15 @@ nonisolated enum WebLinks {
     /// The web links in a message, in order (memoized: rows ask on every appearance). Same rule as the links drawn
     /// in the message (`Links`).
     static func find(in text: String) -> [URL] { memo(text) { Links.find(in: $0) } }
+
+    /// Where they are, in UTF-16 offsets (`Links.scan`, memoized): your own bubble's links (#26211, `PathText`).
+    static func spans(in text: String) -> [Span] { spansMemo(text) { Links.scan($0).map { Span(range: $0.range, url: $0.url) } } }
+    private static let spansMemo = TextMemo<[Span]>()
+
+    struct Span: Equatable {
+        var range: NSRange
+        var url: URL
+    }
 }
 
 
@@ -1951,7 +1962,10 @@ nonisolated struct AssistantRowText {
     /// The chips under the answer: the files it names that are not linked in its words (in code blocks, past the
     /// limit) and its pictures, videos and sounds; documents aside (their cards).
     let chips: [String]
+    /// It has a web link: its blocks read where their links are, for a long press on one (#26211, `pressableLinks`).
+    let pressesLinks: Bool
     init(_ text: String) {
+        pressesLinks = !Links.scan(text).isEmpty
         // Steps that go on at "5." under a line of text are a list (`ReplyBreaks`, #2088); bold next to CJK punctuation
         // closes (`CJKEmphasis`, #3863); links end where `Links` says, not at the next space; formulas as pictures.
         let source = Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyImages.apply(ReplyBreaks.apply(text))))))
@@ -1990,6 +2004,8 @@ nonisolated struct UserRowText {
     let asked: [String]
     /// A side conversation's note for the Agent ("" with only the marker), or nil: the line under the bubble (#24294).
     let side: String?
+    /// Its words have a web link: drawn as a link, and a long press on it shows its address (#26211).
+    let pressesLinks: Bool
     init(_ raw: String) {
         let source = AssistantActionSource.parse(raw)
         cardSource = source
@@ -2006,6 +2022,7 @@ nonisolated struct UserRowText {
         let split = MessageComments.inBubble(shown)
         let words = split?.rest ?? shown
         self.words = words
+        pressesLinks = !Links.scan(words).isEmpty
         comments = split?.comments ?? []
         lead = split?.quote
         let images = UserBubble.imagePaths(parsed.rest)

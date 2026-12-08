@@ -292,6 +292,12 @@ nonisolated enum Theme {
         /// view over a lifted message's words reaches that far past them, so a knob there is in it, to be dragged (#5291),
         /// and the edit menu stays that far off them (#6005).
         static let handleReach: CGFloat = 16
+        /// A pressed link's menu under its address (#26211): about as wide as the system's context menus.
+        static let linkMenuWidth: CGFloat = 250
+        /// A pressed link's address (#26211, K3): at most this many lines, its host first and never cut.
+        static let linkAddressLines = 4
+        /// The caution line over an address whose words name another site (#26211, K4): the caution color, washed.
+        static var linkCautionWash: Color { Theme.caution.opacity(0.14) }
     }
     #endif
 

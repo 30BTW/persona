@@ -10,6 +10,10 @@ final class MessageMenu {
     var selected: String?
     /// The pressed message, drawn again over the dimmed chat (`MessageLiftLayer`).
     var lift: MessageLift?
+    /// A pressed link's real address and its actions over the dimmed chat instead (#26211, `LinkPress.swift`).
+    var link: LinkLift?
+    /// Something is up over the dimmed chat: a lifted message or a pressed link.
+    var raised: Bool { lift != nil || link != nil }
     /// Where the press landed, in the message row's coordinates (`MessageMenu.row`), where the bar is placed.
     var anchor: CGPoint = .zero
     /// Text shown in the Mac's Select Text window (iOS selects in place, `inPlace`).
@@ -98,11 +102,12 @@ final class MessageMenu {
     }
 
     func close() {
-        if selected != nil || lift != nil || inPlace != nil {
+        if selected != nil || lift != nil || inPlace != nil || link != nil {
             withAnimation(Theme.Motion.conceal) {
                 selected = nil
                 lift = nil
                 inPlace = nil
+                link = nil
             }
         }
     }
@@ -259,10 +264,12 @@ struct SwipeTo: UIGestureRecognizerRepresentable {
 struct LongPressAt: UIGestureRecognizerRepresentable {
     var changed: (UIGestureRecognizer.State) -> Void = { _ in }
     var action: (CGPoint) -> Void
+    /// How long a finger stays down before a message lifts; a link's own press (`LinkLongPress`) takes the same.
+    static let duration: TimeInterval = 0.35
 
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let g = UILongPressGestureRecognizer()
-        g.minimumPressDuration = 0.35
+        g.minimumPressDuration = Self.duration
         return g
     }
 
@@ -678,10 +685,7 @@ struct MessageActionBar: View {
             }
         }
         .dynamicTypeSize(...Self.barTypeSize)
-        .background(Theme.Lift.bar, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
-        // Its edge over the dimmed chat.
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.cardStroke, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        .liftBarSurface()
     }
 
     /// Select Messages (#9468): the chat starts selecting with this message picked. As wide as the actions above it.
@@ -727,5 +731,16 @@ struct MessageActionBar: View {
         .foregroundStyle(item.tint.map { AnyShapeStyle($0) }
                          ?? (item.dimmed ? AnyShapeStyle(HierarchicalShapeStyle.tertiary) : AnyShapeStyle(HierarchicalShapeStyle.primary)))
         .contentShape(.rect)
+    }
+}
+
+extension View {
+    /// The bar's surface over the dimmed chat: its own fill, a hairline edge and a soft shadow. The link layer's address
+    /// and menu (#26211) sit on the same.
+    func liftBarSurface() -> some View {
+        background(Theme.Lift.bar, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+            // Its edge over the dimmed chat.
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.cardStroke, lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
     }
 }

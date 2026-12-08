@@ -537,7 +537,7 @@ struct UserBubbleBody: View {
         BubbleFold(text: text, fold: fold, tint: ink.link) { shown in
             // Folded, only the start is drawn: the paths in it.
             PathText(text: shown, refs: paths.isEmpty || shown == text ? paths : paths.filter { NSMaxRange($0.range) <= (shown as NSString).length },
-                     link: ink.link)
+                     link: ink.link, webLinks: true)
                 .font(Theme.Font.body).lineHeight(.body).foregroundStyle(ink.words)
                 .selectableInLift(text, as: .plain(ink.words)) // #603
         }
@@ -578,43 +578,53 @@ struct QuoteFlashMark: Equatable {
 
 /// Plain text (a message you sent) with the paths that are there on the conversation's machine as underlined links
 /// (docs/apple/ios.md「File viewer」); a tap opens the file viewer at the path's line (`PathLinkURL`, the chat's `openURL`). Until
-/// the machine answers, and outside a chat, the text as it is: the same words in the same place.
+/// the machine answers, and outside a chat, the text as it is: the same words in the same place. In the chat's bubbles
+/// its web addresses (`http(s)://`, `www.`, where `Links` finds them) are links too, opened in the app as a reply's
+/// are, and a long press on one shows its address (#26211).
 struct PathText: View {
     @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.fileScope) private var scope
     var text: String
     var refs: [PathRef]
     var link: Color
+    /// Its web addresses as links (your bubble in a chat).
+    var webLinks = false
 
     var body: some View {
         if let linked {
-            Text(linked).tint(link)
+            Text(linked).tint(link).pressableLinks(plain: text)
         } else {
             Text(text)
         }
     }
 
     private var linked: AttributedString? {
+        let web = webLinks ? WebLinks.spans(in: text) : []
         // Only a message with paths reads the presence (and is drawn again when an answer comes).
-        guard !refs.isEmpty, let model, let scope else { return nil }
-        let picked = PathRefs.pick(refs) { model.filePresence.linkable($0, in: scope) }
-        return picked.isEmpty ? nil : Self.attributed(text, picked, link: link)
+        var picked: [PathRef] = []
+        if !refs.isEmpty, let model, let scope { picked = PathRefs.pick(refs) { model.filePresence.linkable($0, in: scope) } }
+        return picked.isEmpty && web.isEmpty ? nil : Self.attributed(text, picked, web: web, link: link)
     }
 
-    /// `text` with `refs` (in order, none overlapping) as links.
-    static func attributed(_ text: String, _ refs: [PathRef], link: Color) -> AttributedString {
+    /// `text` with `refs` (in order, none overlapping) and its web links as links; a path inside a web address is
+    /// the address's.
+    static func attributed(_ text: String, _ refs: [PathRef], web: [WebLinks.Span] = [], link: Color) -> AttributedString {
         let ns = text as NSString
+        var spans: [(range: NSRange, url: URL)] = web.map { ($0.range, $0.url) }
+        for r in refs where !web.contains(where: { NSIntersectionRange($0.range, r.range).length > 0 }) {
+            if let url = PathLinkURL.make(r.path, line: r.line) { spans.append((r.range, url)) }
+        }
+        spans.sort { $0.range.location < $1.range.location }
         var out = AttributedString()
         var at = 0
-        for r in refs where r.range.location >= at {
-            guard let url = PathLinkURL.make(r.path, line: r.line) else { continue }
-            out += AttributedString(ns.substring(with: NSRange(location: at, length: r.range.location - at)))
-            var a = AttributedString(ns.substring(with: r.range))
-            a.link = url
+        for s in spans where s.range.location >= at {
+            out += AttributedString(ns.substring(with: NSRange(location: at, length: s.range.location - at)))
+            var a = AttributedString(ns.substring(with: s.range))
+            a.link = s.url
             a.foregroundColor = link
             a.underlineStyle = .single
             out += a
-            at = NSMaxRange(r.range)
+            at = NSMaxRange(s.range)
         }
         out += AttributedString(ns.substring(from: at))
         return out
