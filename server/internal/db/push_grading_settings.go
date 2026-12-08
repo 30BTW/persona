@@ -55,7 +55,7 @@ func (d *DB) pushGradingWrite(ctx context.Context, write func(pgx.Tx) error) err
 // transaction. Omitted or null enabled preserves the existing switch, and layer
 // presence never contributes to this owner-controlled mirror.
 func (d *DB) PutPushGradingBase(ctx context.Context, baseKey, _, mirrorKey string, value any) error {
-	raw, err := json.Marshal(value)
+	raw, err := marshalSettingJSONB(baseKey, value)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (d *DB) SetPushGradingSwitch(ctx context.Context, baseKey, mirrorKey string
 // PutPushGradingLayer claims or renews only the extension layer. A different
 // owner changes no row. Neither success nor conflict touches the legacy switch.
 func (d *DB) PutPushGradingLayer(ctx context.Context, _, layerKey, _, manager, source string, value any, out any) (bool, error) {
-	raw, err := json.Marshal(value)
+	raw, err := marshalSettingJSONB(layerKey, value)
 	if err != nil {
 		return false, err
 	}

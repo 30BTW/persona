@@ -363,7 +363,7 @@ func (d *DB) FinishSettingInteraction(ctx context.Context, id, status string, an
 		if change == nil {
 			return nil
 		}
-		value, err := json.Marshal(change.Value)
+		value, err := marshalSettingJSONB(change.Key, change.Value)
 		if err != nil {
 			return err
 		}

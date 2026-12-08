@@ -29,8 +29,13 @@ func (d *DB) PutConversationDeletion(ctx context.Context, machine, session strin
 // PutConversationDeletionPages is PutConversationDeletion with the kept page IDs its transaction actually moved to
 // Recently removed. Callers invalidating Dashboard places use these committed IDs rather than a pre-transaction snapshot.
 func (d *DB) PutConversationDeletionPages(ctx context.Context, machine, session string, row json.RawMessage) ([]string, error) {
+	sanitizedRow, err := sanitizeSettingJSONB(ConversationDeletionsKey, row)
+	if err != nil {
+		return nil, err
+	}
+	row = sanitizedRow
 	var removed []string
-	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		// The pages it kept for the owner go to Recently removed, and its drafts go, in the same transaction
 		// (Dashboards, #15017). First: the pages' lock comes before any setting row's (assistant_pages.go).
 		if machine != "" && session != "" {

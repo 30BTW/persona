@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -30,7 +29,7 @@ func (d *DB) CommitTodoAnswer(ctx context.Context, id string, decisions []TodoDe
 		if isHubKey(key) {
 			return nil, nil, fmt.Errorf("answer settings: %s is a hub key", key)
 		}
-		raw, err := json.Marshal(settings[key])
+		raw, err := marshalSettingJSONB(key, settings[key])
 		if err != nil {
 			return nil, nil, err
 		}
