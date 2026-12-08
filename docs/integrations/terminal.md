@@ -922,6 +922,20 @@ target
   order against `.worktreeinclude`, and the real clone of the system the test runs on (clonefile on macOS; a reflink
   where Linux has one, skipped otherwise).
 
+### Warm build caches in a new worktree (#26264)
+
+Opt-in behind **Settings › Labs** (`worktree_build_cache`, off by default), persisted in assistant settings with `expected_worktree_build_cache` compare-and-swap (`server/internal/assistant/profile.go`, `server/internal/assistant/profile_write.go`) and pushed to connected nodes via `node.configure` (`server/internal/assistant/idle_compact_settings.go`, `server/internal/node/node.go`, `web/src/lib/labs-worktree-build-cache.ts`).
+
+- **Where**: stores per-repository caches keyed by `Cargo.lock` (`cargo-<hash>`) and package lockfile (`node-<hash>`, at repo root or 1-level subdirectories such as `web/node_modules`) under `<git-common-dir>/persona-worktree-cache` (keeping at most `maxWarmTargetCaches = 2` entries per kind and pruning abandoned staging directories older than 1 hour), with `flock` locking on Unix (`server/internal/node/worktree_target_cache_unix.go`, `server/internal/node/worktree_target_cache_other.go`). Seeds new checkouts right after `.worktreeclone` (`server/internal/node/worktree_include.go`), so an explicit `.worktreeclone` entry still takes precedence.
+- **Cargo `target/` (`server/internal/node/worktree_target_cache.go`)**:
+  - `cow-full`: on copy-on-write filesystems (APFS `clonefileat`, Btrfs/XFS reflink via `cloneEntry`), clones `target/`, strips lock files via `removeCloneLocks`, and updates mtimes on files changed between the cached base commit and `HEAD` (`git diff --name-only`).
+  - `ext4-3p-ro`: on non-CoW Unix filesystems on the same device, parses `[package]`/`[workspace.members]` in `Cargo.toml`, `*.d` dependency files (including `# env-dep:OUT_DIR` markers), and Cargo `.fingerprint/*.json` dependency graphs to exclude workspace crates plus any `OUT_DIR`-tainted crates and their transitive dependents across both classic (`deps/`, `.fingerprint/`, `build/<pkg>-<hash>/`) and fine-grained per-unit (`build/<crate>/<hash>/{out,fingerprint,run}`) layouts; keeps artifact directories `0755` writable for workspace compilation, freezes regular third-party artifacts read-only (`mode &^ 0222`), hardlinks them into the new worktree, and copies writable `*.d` depinfo and third-party `fingerprint`/`run` directories with preserved mtimes so Cargo reuses dependencies safely without read-only collisions on same-hash rebuilds.
+- **Node `node_modules/` (`server/internal/node/worktree_node_cache.go`)**:
+  - `cow-full`: clones `node_modules` via `cloneEntry`, strips mutable tool caches (`.vite`, `.vite-temp`, `.cache`, `.tmp`, `.turbo`, `.parcel-cache`, `.next`, `.eslintcache`), and strips lock files.
+  - `ext4-3p-ro`: freezes regular package files read-only (`mode &^ 0222`, preserving `+x`), copies top-level `.package-lock.json` writable, recreates safe internal relative symlinks (such as `.bin/*`) while dropping any symlink escaping `node_modules`, skips mutable tool caches, and hardlinks packages across worktrees on the same device.
+- **Harvest & lossless rollback**: when worktrees are deleted or reclaimed (`server/internal/node/agentworktree.go`, `server/internal/node/hostherdr_workspace_delete.go`, `server/internal/node/worktree_composer_delete.go`, `server/internal/node/task_workspace_reclaim.go`), warm caches are harvested before removal when `worktree_build_cache` is on. Turning the Labs switch off is lossless: existing checkouts keep working and cleanup removes seeded `.persona-worktree-cache` targets cleanly even after the setting is disabled.
+- **Tests**: `server/internal/assistant/worktree_build_cache_test.go`, `server/internal/node/worktree_target_cache_test.go`, and `server/internal/node/worktree_node_cache_test.go`.
+
 ### Local files in a new worktree (#20492)
 
 A checkout holds only tracked files, so a new worktree lacks what the repository keeps out of Git: `.env`, signing

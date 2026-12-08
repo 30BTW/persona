@@ -224,9 +224,11 @@ func (s *Service) agyNodeConfigureCall(ctx context.Context, machine string) (dev
 		return devicewire.NodeCall{}, false
 	}
 	pending := s.pendingInteractionSessionsFor(machine)
+	wbc := cfg.WorktreeBuildCache != nil && *cfg.WorktreeBuildCache
 	raw, err := json.Marshal(map[string]any{
 		"agy_idle_compaction":          json.RawMessage(encoded),
 		"pending_interaction_sessions": pending,
+		"worktree_build_cache":         wbc,
 	})
 	if err != nil {
 		return devicewire.NodeCall{}, false
@@ -257,6 +259,11 @@ func (s *Service) syncAgyIdleCompactionToNodes(ctx context.Context) {
 	cfg := s.effective(ctx, saved)
 	policy := s.agyIdleCompactionPolicy(ctx, cfg)
 	sessions := s.agyMainCompactSessions(ctx, cfg)
+	wbc := cfg.WorktreeBuildCache != nil && *cfg.WorktreeBuildCache
+	wbcTag := "0"
+	if wbc {
+		wbcTag = "1"
+	}
 	for _, m := range d.List() {
 		if !m.Online || s.machinePending(ctx, m.ID) {
 			continue
@@ -266,11 +273,14 @@ func (s *Service) syncAgyIdleCompactionToNodes(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		raw, err := json.Marshal(map[string]json.RawMessage{"agy_idle_compaction": encoded})
+		raw, err := json.Marshal(map[string]any{
+			"agy_idle_compaction":  json.RawMessage(encoded),
+			"worktree_build_cache": wbc,
+		})
 		if err != nil {
 			continue
 		}
-		key := string(encoded)
+		key := string(encoded) + "|wbc=" + wbcTag
 		if !s.agyNodePush.rememberPolicy(m.ID, key) {
 			continue
 		}

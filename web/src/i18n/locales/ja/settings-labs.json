@@ -166,5 +166,12 @@
   "visual_answers_scope": "このアシスタント（すべてのデバイスで同期）。",
   "visual_answers_activation": "開いているチャットと新しいカードにすぐ反映されます。",
   "visual_answers_saved": "保存しました。開いているチャットがすぐに更新されます。",
-  "visual_answers_unsupported": "この設定を変更するにはアシスタントを更新してください。"
+  "visual_answers_unsupported": "この設定を変更するにはアシスタントを更新してください。",
+  "worktree_build_cache_title": "Git worktree 間でビルドキャッシュを再利用",
+  "worktree_build_cache_hint": "デフォルトでオフです。新しい Git worktree で作業を始めるとき、既存のビルド・依存関係キャッシュ（Cargo target/ と Node node_modules/）を再利用し、ゼロからの再インストールと再ビルドを避けます。",
+  "worktree_build_cache_scope": "すべてのデバイスの、現在選択中のアシスタントに適用されます。オンにした後に作成される Git worktree が対象です。",
+  "worktree_build_cache_activation": "Mac（APFS）と、コピーオンライトに対応した Linux ボリューム（Btrfs、XFS）では、キャッシュをクローンするため追加のディスク容量はほとんど使いません。ext4 などその他の Linux ディスクでは、読み取り専用のサードパーティパッケージだけをハードリンクで共有し、それ以外は各 worktree でビルドします。",
+  "worktree_build_cache_rollback": "いつでもオフにできます。新しい worktree はそれぞれでキャッシュを作る動作に戻り、既存の worktree やコードは変更されません。",
+  "worktree_build_cache_saved": "保存しました。新しい Git worktree にこの設定が使われます。",
+  "worktree_build_cache_unsupported": "この設定を変更するにはアシスタントを更新してください。"
 }

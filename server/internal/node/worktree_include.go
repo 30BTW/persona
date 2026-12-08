@@ -65,6 +65,7 @@ func (n *Node) worktreeLocalFiles(ctx context.Context, root, dest string) {
 // (worktree_clone.go), then the files .worktreeinclude names, which keep whatever a clone already brought.
 func (n *Node) copyLocalFiles(ctx context.Context, src, dest string) {
 	n.cloneLocalCaches(ctx, src, dest)
+	n.seedWorktreeTargetCache(ctx, src, dest)
 	rep, err := copyWorktreeIncludes(ctx, src, dest)
 	if err != nil {
 		n.logf("worktree %s: local files from %s: %v", dest, src, err)

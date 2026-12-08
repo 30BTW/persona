@@ -166,5 +166,12 @@
   "visual_answers_scope": "此助手，同步至你的全部设备。",
   "visual_answers_activation": "立即生效，作用于当前已打开及新收到的卡片。",
   "visual_answers_saved": "已保存，当前对话立即更新。",
-  "visual_answers_unsupported": "请更新此助手后再修改该设置。"
+  "visual_answers_unsupported": "请更新此助手后再修改该设置。",
+  "worktree_build_cache_title": "在 Git worktree 之间复用构建缓存",
+  "worktree_build_cache_hint": "默认关闭。在新的 Git worktree 中开始工作时，自动复用已有的构建与依赖缓存（Cargo target/ 与 Node node_modules/），无需重新安装和从零编译。",
+  "worktree_build_cache_scope": "适用于所有设备上的当前助手，仅影响开启后新建的 Git worktree。",
+  "worktree_build_cache_activation": "在 Mac（APFS）及支持写时复制的 Linux 卷（Btrfs、XFS）上，缓存以克隆方式复制，几乎不占用额外磁盘空间；在 ext4 等其他 Linux 磁盘上，只通过硬链接共享只读的第三方依赖包，其余内容仍在各 worktree 中单独构建。",
+  "worktree_build_cache_rollback": "随时可以关闭。关闭后新建的 worktree 会恢复为各自构建缓存，已有的 worktree 和代码不受影响。",
+  "worktree_build_cache_saved": "已保存，新建的 Git worktree 将使用此设置。",
+  "worktree_build_cache_unsupported": "请更新此助手后再修改该设置。"
 }

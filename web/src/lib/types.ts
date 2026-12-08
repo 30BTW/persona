@@ -1496,6 +1496,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   intelligent_ui_v1?: boolean;
   /** Phase 3 pure-Web Lane 2B opaque-origin srcdoc sandbox Lab toggle for non-sensitive visuals; off by default. */
   visual_answers_lane2b?: boolean;
+  /** Reuse dependency build caches between Git worktrees Labs toggle; off by default and absent from older managers. */
+  worktree_build_cache?: boolean;
   /** Additive receipts for Labs experiments. Older managers omit the field. */
   labs_seen?: string[];
   conversations: Session[];

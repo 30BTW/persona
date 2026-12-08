@@ -1,0 +1,1494 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+const (
+	targetCacheDirName  = "persona-worktree-cache"
+	targetCacheMarker   = ".persona-worktree-cache"
+	targetCacheMetaFile = "meta.json"
+	targetCacheModeCow  = "cow-full"
+	targetCacheModeExt4 = "ext4-3p-ro"
+	maxWarmTargetCaches = 2
+	targetCacheStageTTL = time.Hour
+	targetCacheTimeout  = 30 * time.Second
+	cargoProfileDep     = "deps"
+	cargoProfileBuild   = "build"
+	cargoProfileFinger  = ".fingerprint"
+)
+
+type targetCacheMeta struct {
+	BaseCommit string    `json:"base_commit"`
+	Mode       string    `json:"mode"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+var cargoHashSuffixRE = regexp.MustCompile(`-([0-9a-f]{16})$`)
+
+// seedWorktreeTargetCache populates dest/target from a warm per-repository cache under <commonGitDir>
+// (or directly from src/target on a cold CoW/non-CoW miss) when worktree_build_cache is enabled.
+// It preserves .worktreeclone precedence and never fails worktree creation.
+func (n *Node) seedWorktreeTargetCache(ctx context.Context, src, dest string) {
+	if n == nil || !n.worktreeBuildCache.Load() {
+		return
+	}
+	if hasCargoManifest(dest) {
+		n.seedWorktreeCargoTarget(ctx, src, dest)
+	}
+	n.seedWorktreeNodeCaches(ctx, src, dest)
+}
+
+func (n *Node) seedWorktreeCargoTarget(ctx context.Context, src, dest string) {
+	if _, err := os.Lstat(filepath.Join(dest, "target")); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	cctx, cancel := context.WithTimeout(ctx, targetCacheTimeout)
+	defer cancel()
+
+	commonDir, headCommit, err := resolveWorktreeGitInfo(cctx, dest)
+	if err != nil {
+		n.logf("worktree %s: skip target cache seed: %v", dest, err)
+		return
+	}
+	cacheRoot := filepath.Join(commonDir, targetCacheDirName)
+	cleanStaleTargetStages(cacheRoot)
+	cleanStaleDestTargetStages(dest)
+
+	desiredKey := cargoTargetCacheKey(dest)
+	key, cacheDir, ok := findBestWarmTargetCache(cacheRoot, desiredKey)
+	if ok {
+		err := withTargetCacheLock(targetCacheLockPath(cacheRoot, key), func() error {
+			meta, merr := readTargetCacheMeta(filepath.Join(cacheDir, targetCacheMetaFile))
+			if merr != nil || !hasWarmCargoTarget(filepath.Join(cacheDir, "target")) {
+				return nil
+			}
+			return seedTargetFromCache(cctx, cacheDir, dest, headCommit, meta)
+		})
+		if err != nil {
+			n.logf("worktree %s: seed target cache %s: %v", dest, key, err)
+		}
+		return
+	}
+
+	// Cold miss in <commonDir>/persona-worktree-cache: bootstrap once from the source checkout if it has a warm target/.
+	srcTarget := filepath.Join(src, "target")
+	if src == "" || !hasWarmCargoTarget(srcTarget) {
+		return
+	}
+	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+		n.logf("worktree %s: mkdir target cache root: %v", dest, err)
+		return
+	}
+	var seededLive bool
+	err = withTargetCacheLock(targetCacheLockPath(cacheRoot, desiredKey), func() error {
+		// Another concurrent worktree creation may have populated the cache while waiting on the lock.
+		cacheDir = filepath.Join(cacheRoot, desiredKey)
+		if meta, merr := readTargetCacheMeta(filepath.Join(cacheDir, targetCacheMetaFile)); merr == nil && hasWarmCargoTarget(filepath.Join(cacheDir, "target")) {
+			return seedTargetFromCache(cctx, cacheDir, dest, headCommit, meta)
+		}
+		_, srcCommit, _ := resolveWorktreeGitInfo(cctx, src)
+		seededLive = true
+		return seedFromLiveCheckout(cctx, src, dest, cacheRoot, desiredKey, srcCommit, headCommit)
+	})
+	if err != nil {
+		n.logf("worktree %s: seed target cache from %s: %v", dest, src, err)
+		return
+	}
+	if seededLive {
+		pruneWarmTargetCaches(cacheRoot, maxWarmTargetCaches)
+	}
+}
+
+// harvestWorktreeTargetCache saves a warm target/ build cache from wtDir into <commonGitDir>/persona-worktree-cache
+// before a worktree is deleted, so subsequent worktrees reuse 3rd-party builds. It never fails deletion.
+func (n *Node) harvestWorktreeTargetCache(ctx context.Context, wtDir string) {
+	if n == nil || !n.worktreeBuildCache.Load() || wtDir == "" {
+		return
+	}
+	if hasCargoManifest(wtDir) {
+		n.harvestWorktreeCargoTarget(ctx, wtDir)
+	}
+	n.harvestWorktreeNodeCaches(ctx, wtDir)
+}
+
+func (n *Node) harvestWorktreeCargoTarget(ctx context.Context, wtDir string) {
+	wtTarget := filepath.Join(wtDir, "target")
+	if !hasWarmCargoTarget(wtTarget) {
+		return
+	}
+
+	cctx, cancel := context.WithTimeout(ctx, targetCacheTimeout)
+	defer cancel()
+
+	commonDir, headCommit, err := resolveWorktreeGitInfo(cctx, wtDir)
+	if err != nil {
+		n.logf("worktree %s: skip target cache harvest: %v", wtDir, err)
+		return
+	}
+	cacheRoot := filepath.Join(commonDir, targetCacheDirName)
+	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+		n.logf("worktree %s: mkdir target cache root: %v", wtDir, err)
+		return
+	}
+	cleanStaleTargetStages(cacheRoot)
+
+	key := cargoTargetCacheKey(wtDir)
+	if err := withTargetCacheLock(targetCacheLockPath(cacheRoot, key), func() error {
+		return harvestIntoCacheDir(cctx, wtDir, cacheRoot, key, headCommit)
+	}); err != nil {
+		n.logf("worktree %s: harvest target cache %s: %v", wtDir, key, err)
+		return
+	}
+	pruneWarmTargetCaches(cacheRoot, maxWarmTargetCaches)
+}
+
+func withTargetCacheLock(lockPath string, fn func() error) error {
+	unlock, err := acquireTargetCacheLock(lockPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+// seededWorktreeCachePaths returns all <wtPath>/target and <wtPath>/[subdir/]node_modules directories
+// that carry our .persona-worktree-cache marker file.
+func seededWorktreeCachePaths(wtPath string) []string {
+	if wtPath == "" {
+		return nil
+	}
+	var paths []string
+	if isCacheRegularFile(filepath.Join(wtPath, "target", targetCacheMarker)) {
+		paths = append(paths, filepath.Join(wtPath, "target"))
+	}
+	paths = append(paths, seededNodeModulesPaths(wtPath)...)
+	return paths
+}
+
+// prepareSeededWorktreeRemoval makes directories inside any seeded cache trees writable (0700)
+// before worktree deletion runs so read-only subdirs never block git/os removal while shared cache
+// file inodes keep their read-only permissions intact.
+func prepareSeededWorktreeRemoval(wtPath string) []string {
+	paths := seededWorktreeCachePaths(wtPath)
+	for _, p := range paths {
+		chmodDirsWritable(p)
+	}
+	return paths
+}
+
+func removeSeededPaths(paths []string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	removed := false
+	for _, p := range paths {
+		if removeTreeForced(p) == nil {
+			removed = true
+		}
+	}
+	return removed
+}
+
+func chmodDirsWritable(root string) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+}
+
+func seedFromLiveCheckout(ctx context.Context, src, dest, cacheRoot, key, srcCommit, headCommit string) error {
+	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+		return err
+	}
+	stageDest, err := os.MkdirTemp(dest, ".target-stage-")
+	if err != nil {
+		return err
+	}
+	defer removeTreeForced(stageDest)
+
+	// Prefer copy-on-write cloning first (never mutates live src/target permissions).
+	if err := cloneEntry(ctx, src, stageDest, "target"); err == nil {
+		stageTarget := filepath.Join(stageDest, "target")
+		_, _ = removeCloneLocks(ctx, stageTarget)
+		stripTargetCacheLocks(stageTarget)
+		if err := writeTargetCacheMarker(stageTarget, targetCacheModeCow); err != nil {
+			return err
+		}
+		if err := os.Rename(stageTarget, filepath.Join(dest, "target")); err != nil {
+			return err
+		}
+		touchChangedFiles(ctx, dest, srcCommit, headCommit)
+		// Populate <cacheRoot>/<key> via O(1) CoW from src as well so the cache stays warm after src changes.
+		if stageCache, err := os.MkdirTemp(cacheRoot, ".stage-seed-"); err == nil {
+			defer removeTreeForced(stageCache)
+			if cerr := cloneEntry(ctx, src, stageCache, "target"); cerr == nil {
+				_, _ = removeCloneLocks(ctx, filepath.Join(stageCache, "target"))
+				stripTargetCacheLocks(filepath.Join(stageCache, "target"))
+				_ = os.Remove(filepath.Join(stageCache, "target", targetCacheMarker))
+				meta := targetCacheMeta{BaseCommit: srcCommit, Mode: targetCacheModeCow, UpdatedAt: time.Now().UTC()}
+				if merr := writeTargetCacheMeta(filepath.Join(stageCache, targetCacheMetaFile), meta); merr == nil {
+					_ = swapStageDir(stageCache, filepath.Join(cacheRoot, key))
+				}
+			}
+		}
+		return nil
+	} else if !errors.Is(err, errCloneUnsupported) {
+		return err
+	}
+
+	// Non-CoW fallback: snapshot ONLY 3rd-party artifacts by copying from live src (never chmodding live src),
+	// then seed dest via O(1) read-only hardlinks + writable .fingerprint/.
+	if !sameFilesystemDevice(cacheRoot, dest) {
+		return fmt.Errorf("cache root %s and worktree %s are on different devices", cacheRoot, dest)
+	}
+	cacheDir := filepath.Join(cacheRoot, key)
+	if err := buildExt4ThirdPartyCache(ctx, src, cacheDir, srcCommit, false); err != nil {
+		return err
+	}
+	meta, err := readTargetCacheMeta(filepath.Join(cacheDir, targetCacheMetaFile))
+	if err != nil {
+		return err
+	}
+	return seedTargetFromCache(ctx, cacheDir, dest, headCommit, meta)
+}
+
+func seedTargetFromCache(ctx context.Context, cacheDir, dest, headCommit string, meta targetCacheMeta) error {
+	stageDest, err := os.MkdirTemp(dest, ".target-stage-")
+	if err != nil {
+		return err
+	}
+	defer removeTreeForced(stageDest)
+	stageTarget := filepath.Join(stageDest, "target")
+
+	switch meta.Mode {
+	case targetCacheModeCow:
+		if err := cloneEntry(ctx, cacheDir, stageDest, "target"); err != nil {
+			if !errors.Is(err, errCloneUnsupported) {
+				return err
+			}
+			// Fallback if cache is on non-CoW and dest supports ext4-3p-ro hardlinks cleanly.
+			if !sameFilesystemDevice(cacheDir, dest) {
+				return err
+			}
+			if err := seedExt4FromCache(ctx, filepath.Join(cacheDir, "target"), stageTarget); err != nil {
+				return err
+			}
+		} else {
+			_, _ = removeCloneLocks(ctx, stageTarget)
+			stripTargetCacheLocks(stageTarget)
+		}
+		if err := writeTargetCacheMarker(stageTarget, meta.Mode); err != nil {
+			return err
+		}
+		if err := os.Rename(stageTarget, filepath.Join(dest, "target")); err != nil {
+			return err
+		}
+		touchChangedFiles(ctx, dest, meta.BaseCommit, headCommit)
+		return nil
+
+	case targetCacheModeExt4:
+		if !sameFilesystemDevice(cacheDir, dest) {
+			return fmt.Errorf("cache %s and worktree %s are on different devices", cacheDir, dest)
+		}
+		if err := seedExt4FromCache(ctx, filepath.Join(cacheDir, "target"), stageTarget); err != nil {
+			return err
+		}
+		if err := writeTargetCacheMarker(stageTarget, targetCacheModeExt4); err != nil {
+			return err
+		}
+		return os.Rename(stageTarget, filepath.Join(dest, "target"))
+
+	default:
+		return fmt.Errorf("unknown target cache mode %q", meta.Mode)
+	}
+}
+
+func harvestIntoCacheDir(ctx context.Context, wtDir, cacheRoot, key, headCommit string) error {
+	cacheDir := filepath.Join(cacheRoot, key)
+	stageDir, err := os.MkdirTemp(cacheRoot, ".stage-harvest-")
+	if err != nil {
+		return err
+	}
+	defer removeTreeForced(stageDir)
+
+	if err := cloneEntry(ctx, wtDir, stageDir, "target"); err == nil {
+		stageTarget := filepath.Join(stageDir, "target")
+		_, _ = removeCloneLocks(ctx, stageTarget)
+		stripTargetCacheLocks(stageTarget)
+		_ = os.Remove(filepath.Join(stageTarget, targetCacheMarker))
+		meta := targetCacheMeta{BaseCommit: headCommit, Mode: targetCacheModeCow, UpdatedAt: time.Now().UTC()}
+		if err := writeTargetCacheMeta(filepath.Join(stageDir, targetCacheMetaFile), meta); err != nil {
+			return err
+		}
+		return swapStageDir(stageDir, cacheDir)
+	} else if !errors.Is(err, errCloneUnsupported) {
+		return err
+	}
+
+	if !sameFilesystemDevice(cacheRoot, wtDir) {
+		return fmt.Errorf("cache root %s and worktree %s are on different devices", cacheRoot, wtDir)
+	}
+	return buildExt4ThirdPartyCache(ctx, wtDir, cacheDir, headCommit, true)
+}
+
+func buildExt4ThirdPartyCache(ctx context.Context, wtDir, cacheDir, headCommit string, allowHardlink bool) error {
+	wtTarget := filepath.Join(wtDir, "target")
+	plan, err := classifyCargoTarget(wtDir, wtTarget)
+	if err != nil {
+		return err
+	}
+	if len(plan.profiles) == 0 {
+		return nil
+	}
+
+	stageDir, err := os.MkdirTemp(filepath.Dir(cacheDir), ".stage-ext4-")
+	if err != nil {
+		return err
+	}
+	defer removeTreeForced(stageDir)
+	stageTarget := filepath.Join(stageDir, "target")
+	if err := os.MkdirAll(stageTarget, 0o755); err != nil {
+		return err
+	}
+
+	copiedAny := false
+	for _, rootMeta := range []string{"CACHEDIR.TAG", ".rustc_info.json"} {
+		srcFile := filepath.Join(wtTarget, rootMeta)
+		if info, err := os.Lstat(srcFile); err == nil && info.Mode().IsRegular() {
+			if err := copyFilePreserveTimes(ctx, srcFile, filepath.Join(stageTarget, rootMeta), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, p := range plan.profiles {
+		if len(p.thirdPartyFiles) == 0 {
+			continue
+		}
+		copiedAny = true
+		dstProfile := filepath.Join(stageTarget, p.relProfile)
+		if err := os.MkdirAll(dstProfile, 0o755); err != nil {
+			return err
+		}
+		for _, item := range p.thirdPartyFiles {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			srcPath := filepath.Join(wtTarget, p.relProfile, item.rel)
+			dstPath := filepath.Join(dstProfile, item.rel)
+			if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+				return err
+			}
+			roMode := item.mode &^ 0o222
+			if allowHardlink && sameFilesystemDevice(srcPath, filepath.Dir(dstPath)) {
+				if err := os.Link(srcPath, dstPath); err == nil {
+					_ = os.Chmod(dstPath, roMode)
+					continue
+				}
+			}
+			if err := copyFilePreserveTimes(ctx, srcPath, dstPath, roMode); err != nil {
+				return err
+			}
+		}
+		for _, treeRel := range p.thirdPartyWritableTrees {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			srcTree := filepath.Join(wtTarget, p.relProfile, treeRel)
+			dstTree := filepath.Join(dstProfile, treeRel)
+			if err := copyTreeWritablePreserveTimes(ctx, srcTree, dstTree); err != nil {
+				return err
+			}
+		}
+	}
+
+	if !copiedAny {
+		return nil
+	}
+	_, _ = removeCloneLocks(ctx, stageTarget)
+	stripTargetCacheLocks(stageTarget)
+	meta := targetCacheMeta{BaseCommit: headCommit, Mode: targetCacheModeExt4, UpdatedAt: time.Now().UTC()}
+	if err := writeTargetCacheMeta(filepath.Join(stageDir, targetCacheMetaFile), meta); err != nil {
+		return err
+	}
+	return swapStageDir(stageDir, cacheDir)
+}
+
+func seedExt4FromCache(ctx context.Context, cacheTarget, stageTarget string) error {
+	if err := os.MkdirAll(stageTarget, 0o755); err != nil {
+		return err
+	}
+	err := filepath.WalkDir(cacheTarget, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(cacheTarget, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." || d.Name() == targetCacheMarker {
+			return nil
+		}
+		dst := filepath.Join(stageTarget, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		if !d.Type().IsRegular() || isTargetCacheLockFile(d.Name()) {
+			return nil
+		}
+		slashRel := filepath.ToSlash(rel)
+		if isWritableCachePath(slashRel) {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			return copyFilePreserveTimes(ctx, p, dst, info.Mode()|0o200)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		return os.Link(p, dst)
+	})
+	if err != nil {
+		return err
+	}
+	_, _ = removeCloneLocks(ctx, stageTarget)
+	stripTargetCacheLocks(stageTarget)
+	return nil
+}
+
+func isWritableCachePath(slashRel string) bool {
+	return filepath.Dir(slashRel) == "." ||
+		strings.HasSuffix(slashRel, ".d") ||
+		strings.Contains("/"+slashRel, "/"+cargoProfileFinger+"/") ||
+		strings.Contains("/"+slashRel, "/fingerprint/") ||
+		strings.Contains("/"+slashRel, "/run/")
+}
+
+func isTargetCacheLockFile(name string) bool {
+	return cloneLockName(name) ||
+		(strings.HasPrefix(name, ".cargo-") && strings.HasSuffix(name, "-lock")) ||
+		strings.HasSuffix(name, ".lock")
+}
+
+func stripTargetCacheLocks(root string) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Type().IsRegular() && isTargetCacheLockFile(d.Name()) {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
+}
+
+type cargoTargetFile struct {
+	rel  string
+	mode fs.FileMode
+}
+
+type cargoProfilePlan struct {
+	relProfile              string
+	thirdPartyFiles         []cargoTargetFile
+	thirdPartyWritableTrees []string
+}
+
+type cargoTargetPlan struct {
+	profiles []cargoProfilePlan
+}
+
+func classifyCargoTarget(wtDir, wtTarget string) (cargoTargetPlan, error) {
+	wsCrates := workspaceCrateNames(wtDir)
+	roots := uniqueCleanPaths(wtDir)
+	targetRoots := uniqueCleanPaths(wtTarget)
+
+	profiles := discoverCargoProfiles(wtTarget)
+	out := cargoTargetPlan{profiles: make([]cargoProfilePlan, 0, len(profiles))}
+	for _, relProfile := range profiles {
+		profDir := filepath.Join(wtTarget, relProfile)
+		plan, err := classifyCargoProfile(profDir, relProfile, roots, targetRoots, wsCrates)
+		if err != nil {
+			return cargoTargetPlan{}, err
+		}
+		if len(plan.thirdPartyFiles) > 0 {
+			out.profiles = append(out.profiles, plan)
+		}
+	}
+	return out, nil
+}
+
+func uniqueCleanPaths(p string) []string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return []string{filepath.Clean(p)}
+	}
+	clean := filepath.Clean(abs)
+	out := []string{clean}
+	if real := realPath(clean); real != "" && filepath.Clean(real) != clean {
+		out = append(out, filepath.Clean(real))
+	}
+	return out
+}
+
+func discoverCargoProfiles(wtTarget string) []string {
+	var profiles []string
+	check := func(rel string) {
+		p := filepath.Join(wtTarget, rel)
+		if (isDir(filepath.Join(p, cargoProfileDep)) && isDir(filepath.Join(p, cargoProfileFinger))) || isCargoNewLayoutProfile(p) {
+			profiles = append(profiles, rel)
+		}
+	}
+	entries, err := os.ReadDir(wtTarget)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		check(e.Name())
+		subEntries, err := os.ReadDir(filepath.Join(wtTarget, e.Name()))
+		if err != nil {
+			continue
+		}
+		for _, sub := range subEntries {
+			if sub.IsDir() && !strings.HasPrefix(sub.Name(), ".") {
+				check(filepath.Join(e.Name(), sub.Name()))
+			}
+		}
+	}
+	return profiles
+}
+
+func isCargoNewLayoutProfile(profDir string) bool {
+	buildRoot := filepath.Join(profDir, cargoProfileBuild)
+	crateEntries, err := os.ReadDir(buildRoot)
+	if err != nil {
+		return false
+	}
+	for _, ce := range crateEntries {
+		if !ce.IsDir() {
+			continue
+		}
+		unitEntries, err := os.ReadDir(filepath.Join(buildRoot, ce.Name()))
+		if err != nil {
+			continue
+		}
+		for _, ue := range unitEntries {
+			if !ue.IsDir() || !isHex16(ue.Name()) {
+				continue
+			}
+			unitDir := filepath.Join(buildRoot, ce.Name(), ue.Name())
+			if isDir(filepath.Join(unitDir, "fingerprint")) || isDir(filepath.Join(unitDir, "out")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isHex16(s string) bool {
+	return len(s) == 16 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func classifyCargoProfile(profDir, relProfile string, roots, targetRoots []string, wsCrates map[string]bool) (cargoProfilePlan, error) {
+	plan := cargoProfilePlan{relProfile: relProfile}
+	if isDir(filepath.Join(profDir, cargoProfileDep)) && isDir(filepath.Join(profDir, cargoProfileFinger)) {
+		if err := classifyClassicCargoProfile(profDir, roots, targetRoots, wsCrates, &plan); err != nil {
+			return cargoProfilePlan{}, err
+		}
+	}
+	if isCargoNewLayoutProfile(profDir) {
+		if err := classifyNewLayoutCargoProfile(profDir, roots, targetRoots, wsCrates, &plan); err != nil {
+			return cargoProfilePlan{}, err
+		}
+	}
+	return plan, nil
+}
+
+func classifyNewLayoutCargoProfile(profDir string, roots, targetRoots []string, wsCrates map[string]bool, plan *cargoProfilePlan) error {
+	buildRoot := filepath.Join(profDir, cargoProfileBuild)
+	crateEntries, err := os.ReadDir(buildRoot)
+	if err != nil {
+		return err
+	}
+	tainted := maps.Clone(wsCrates)
+	crateDeps := make(map[string]map[string]bool)
+	type crateUnits struct {
+		dirName   string
+		crateName string
+		hashes    []string
+	}
+	var candidates []crateUnits
+
+	for _, ce := range crateEntries {
+		if !ce.IsDir() {
+			continue
+		}
+		crateName := normalizeCrateName(ce.Name())
+		crateDir := filepath.Join(buildRoot, ce.Name())
+		unitEntries, err := os.ReadDir(crateDir)
+		if err != nil {
+			continue
+		}
+		var hashes []string
+		depFiles := 0
+		directTaint := tainted[crateName]
+		for _, ue := range unitEntries {
+			if !ue.IsDir() || !isHex16(ue.Name()) {
+				continue
+			}
+			h := ue.Name()
+			hashes = append(hashes, h)
+			unitDir := filepath.Join(crateDir, h)
+			outDir := filepath.Join(unitDir, "out")
+			if outEntries, err := os.ReadDir(outDir); err == nil {
+				for _, oe := range outEntries {
+					if oe.IsDir() || !strings.HasSuffix(oe.Name(), ".d") {
+						continue
+					}
+					depFiles++
+					touches, perr := depinfoTouchesWorkspace(filepath.Join(outDir, oe.Name()), roots, targetRoots)
+					if perr != nil || touches {
+						directTaint = true
+					}
+				}
+			}
+			if runStdoutContainsRoot(filepath.Join(unitDir, "run"), roots) {
+				directTaint = true
+			}
+			recordCrateDeps(crateDeps, crateName, readFingerprintDepNames(filepath.Join(unitDir, "fingerprint")))
+		}
+		if directTaint || depFiles == 0 {
+			tainted[crateName] = true
+			continue
+		}
+		candidates = append(candidates, crateUnits{dirName: ce.Name(), crateName: crateName, hashes: hashes})
+	}
+
+	propagateTaintedCrates(tainted, crateDeps)
+
+	for _, c := range candidates {
+		if tainted[c.crateName] {
+			continue
+		}
+		crateDir := filepath.Join(buildRoot, c.dirName)
+		for _, h := range c.hashes {
+			unitDir := filepath.Join(crateDir, h)
+			outDir := filepath.Join(unitDir, "out")
+			_ = filepath.WalkDir(outDir, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil || d.IsDir() || !d.Type().IsRegular() || isTargetCacheLockFile(d.Name()) {
+					return nil
+				}
+				info, err := d.Info()
+				if err != nil {
+					return nil
+				}
+				rel, err := filepath.Rel(profDir, p)
+				if err != nil {
+					return nil
+				}
+				plan.thirdPartyFiles = append(plan.thirdPartyFiles, cargoTargetFile{rel: rel, mode: info.Mode()})
+				return nil
+			})
+			if isDir(filepath.Join(unitDir, "fingerprint")) {
+				plan.thirdPartyWritableTrees = append(plan.thirdPartyWritableTrees, filepath.Join(cargoProfileBuild, c.dirName, h, "fingerprint"))
+			}
+			if isDir(filepath.Join(unitDir, "run")) {
+				plan.thirdPartyWritableTrees = append(plan.thirdPartyWritableTrees, filepath.Join(cargoProfileBuild, c.dirName, h, "run"))
+			}
+		}
+	}
+	return nil
+}
+
+func runStdoutContainsRoot(runDir string, roots []string) bool {
+	data, err := os.ReadFile(filepath.Join(runDir, "stdout"))
+	if err != nil {
+		return false
+	}
+	for _, r := range roots {
+		if bytes.Contains(data, []byte(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyClassicCargoProfile(profDir string, roots, targetRoots []string, wsCrates map[string]bool, plan *cargoProfilePlan) error {
+	depsDir := filepath.Join(profDir, cargoProfileDep)
+	depEntries, err := os.ReadDir(depsDir)
+	if err != nil {
+		return err
+	}
+
+	// Build map from depinfo stem ("crate_name-0123456789abcdef") to whether it is direct third-party,
+	// and collect direct taints + fingerprint dependency edges before propagating taint transitively.
+	stemThirdParty := make(map[string]bool)
+	crateThirdParty := make(map[string]bool)
+	tainted := maps.Clone(wsCrates)
+	crateDeps := make(map[string]map[string]bool)
+
+	for _, e := range depEntries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".d") {
+			continue
+		}
+		stem := strings.TrimSuffix(e.Name(), ".d")
+		crateName := normalizeCrateName(stripCargoHash(stem))
+		if tainted[crateName] {
+			stemThirdParty[stem] = false
+			continue
+		}
+		touches, perr := depinfoTouchesWorkspace(filepath.Join(depsDir, e.Name()), roots, targetRoots)
+		if perr != nil || touches {
+			stemThirdParty[stem] = false
+			tainted[crateName] = true
+			continue
+		}
+		stemThirdParty[stem] = true
+		crateThirdParty[crateName] = true
+	}
+
+	buildRoot := filepath.Join(profDir, cargoProfileBuild)
+	skippedBuildDir := make(map[string]bool)
+	buildEntries, buildReadErr := os.ReadDir(buildRoot)
+	if buildReadErr == nil {
+		for _, be := range buildEntries {
+			if !be.IsDir() {
+				continue
+			}
+			crateName := normalizeCrateName(stripCargoHash(be.Name()))
+			subDir := filepath.Join(buildRoot, be.Name())
+			if tainted[crateName] || !crateThirdParty[crateName] || buildDirContainsWorkspaceRoot(subDir, roots) {
+				tainted[crateName] = true
+				skippedBuildDir[be.Name()] = true
+			}
+		}
+	}
+
+	fpRoot := filepath.Join(profDir, cargoProfileFinger)
+	fpEntries, fpReadErr := os.ReadDir(fpRoot)
+	if fpReadErr == nil {
+		for _, fe := range fpEntries {
+			if !fe.IsDir() {
+				continue
+			}
+			crateName := normalizeCrateName(stripCargoHash(fe.Name()))
+			recordCrateDeps(crateDeps, crateName, readFingerprintDepNames(filepath.Join(fpRoot, fe.Name())))
+		}
+	}
+
+	propagateTaintedCrates(tainted, crateDeps)
+
+	for _, e := range depEntries {
+		if e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		stem := depArtifactStem(e.Name(), stemThirdParty)
+		if stem == "" || !stemThirdParty[stem] {
+			continue
+		}
+		crateName := normalizeCrateName(stripCargoHash(stem))
+		if tainted[crateName] {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		plan.thirdPartyFiles = append(plan.thirdPartyFiles, cargoTargetFile{
+			rel:  filepath.Join(cargoProfileDep, e.Name()),
+			mode: info.Mode(),
+		})
+	}
+
+	thirdPartyBuildKeys := make(map[string]bool)
+	if buildReadErr == nil {
+		for _, be := range buildEntries {
+			if !be.IsDir() || skippedBuildDir[be.Name()] {
+				continue
+			}
+			crateName := normalizeCrateName(stripCargoHash(be.Name()))
+			if tainted[crateName] || !crateThirdParty[crateName] {
+				continue
+			}
+			thirdPartyBuildKeys[be.Name()] = true
+			subDir := filepath.Join(buildRoot, be.Name())
+			_ = filepath.WalkDir(subDir, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil || d.IsDir() || !d.Type().IsRegular() {
+					return nil
+				}
+				info, err := d.Info()
+				if err != nil {
+					return nil
+				}
+				rel, err := filepath.Rel(profDir, p)
+				if err != nil {
+					return nil
+				}
+				plan.thirdPartyFiles = append(plan.thirdPartyFiles, cargoTargetFile{rel: rel, mode: info.Mode()})
+				return nil
+			})
+		}
+	}
+
+	if fpReadErr == nil {
+		for _, fe := range fpEntries {
+			if !fe.IsDir() {
+				continue
+			}
+			crateName := normalizeCrateName(stripCargoHash(fe.Name()))
+			if tainted[crateName] || !crateThirdParty[crateName] {
+				continue
+			}
+			if strings.Contains(fe.Name(), "-") {
+				// Skip build-script run fingerprint when we did not share build/<pkg>-<hash>/.
+				if isBuildRunFingerprint(filepath.Join(fpRoot, fe.Name())) && !thirdPartyBuildKeys[fe.Name()] {
+					continue
+				}
+			}
+			plan.thirdPartyWritableTrees = append(plan.thirdPartyWritableTrees, filepath.Join(cargoProfileFinger, fe.Name()))
+		}
+	}
+
+	return nil
+}
+
+func readFingerprintDepNames(fpDir string) []string {
+	entries, err := os.ReadDir(fpDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(fpDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Deps [][]json.RawMessage `json:"deps"`
+		}
+		if json.Unmarshal(data, &doc) != nil {
+			continue
+		}
+		for _, row := range doc.Deps {
+			if len(row) < 2 {
+				continue
+			}
+			var depName string
+			if json.Unmarshal(row[1], &depName) != nil || depName == "" || depName == "build_script_build" {
+				continue
+			}
+			out = append(out, normalizeCrateName(depName))
+		}
+	}
+	return out
+}
+
+func recordCrateDeps(crateDeps map[string]map[string]bool, crateName string, deps []string) {
+	if len(deps) == 0 {
+		return
+	}
+	set := crateDeps[crateName]
+	if set == nil {
+		set = make(map[string]bool, len(deps))
+		crateDeps[crateName] = set
+	}
+	for _, dep := range deps {
+		if dep != crateName {
+			set[dep] = true
+		}
+	}
+}
+
+func propagateTaintedCrates(tainted map[string]bool, crateDeps map[string]map[string]bool) {
+	changed := true
+	for changed {
+		changed = false
+		for crateName, deps := range crateDeps {
+			if tainted[crateName] {
+				continue
+			}
+			for dep := range deps {
+				if tainted[dep] {
+					tainted[crateName] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+}
+
+func isBuildRunFingerprint(fpDir string) bool {
+	entries, err := os.ReadDir(fpDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "run-") {
+			return true
+		}
+	}
+	return false
+}
+
+func buildDirContainsWorkspaceRoot(buildSubDir string, roots []string) bool {
+	for _, metaName := range []string{"output", "root-output"} {
+		data, err := os.ReadFile(filepath.Join(buildSubDir, metaName))
+		if err != nil {
+			continue
+		}
+		for _, r := range roots {
+			if bytes.Contains(data, []byte(r)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func depArtifactStem(filename string, knownStems map[string]bool) string {
+	ext := filepath.Ext(filename)
+	switch ext {
+	case ".d", ".rlib", ".rmeta", ".so", ".dylib", ".a", ".dll", ".pdb", ".timestamp":
+		base := strings.TrimSuffix(filename, ext)
+		if knownStems != nil {
+			if _, ok := knownStems[base]; ok {
+				return base
+			}
+		}
+		if ext != ".d" && strings.HasPrefix(base, "lib") && cargoHashSuffixRE.MatchString(base) {
+			return strings.TrimPrefix(base, "lib")
+		}
+		return base
+	default:
+		if cargoHashSuffixRE.MatchString(filename) {
+			return filename
+		}
+		return ""
+	}
+}
+
+func stripCargoHash(name string) string {
+	return cargoHashSuffixRE.ReplaceAllString(name, "")
+}
+
+func normalizeCrateName(name string) string {
+	return strings.ReplaceAll(name, "-", "_")
+}
+
+func workspaceCrateNames(wtDir string) map[string]bool {
+	out := make(map[string]bool)
+	manifestPath := filepath.Join(wtDir, "Cargo.toml")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return out
+	}
+	var root struct {
+		Package struct {
+			Name string `toml:"name"`
+		} `toml:"package"`
+		Workspace struct {
+			Members []string `toml:"members"`
+		} `toml:"workspace"`
+	}
+	if err := toml.Unmarshal(data, &root); err != nil {
+		return out
+	}
+	if root.Package.Name != "" {
+		out[normalizeCrateName(root.Package.Name)] = true
+	}
+	for _, memberPattern := range root.Workspace.Members {
+		pattern := filepath.Join(wtDir, filepath.FromSlash(memberPattern))
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			continue
+		}
+		for _, matchDir := range matches {
+			mData, err := os.ReadFile(filepath.Join(matchDir, "Cargo.toml"))
+			if err != nil {
+				continue
+			}
+			var member struct {
+				Package struct {
+					Name string `toml:"name"`
+				} `toml:"package"`
+			}
+			if toml.Unmarshal(mData, &member) == nil && member.Package.Name != "" {
+				out[normalizeCrateName(member.Package.Name)] = true
+			}
+		}
+	}
+	return out
+}
+
+// depinfoTouchesWorkspace parses a Cargo .d file and returns true when any prerequisite path is
+// relative (or resolves inside wtRoots outside targetRoots), keeping third-party sharing strictly limited
+// to external deps while ignoring generated $OUT_DIR artifacts under targetRoots.
+func depinfoTouchesWorkspace(depPath string, wtRoots, targetRoots []string) (bool, error) {
+	data, err := os.ReadFile(depPath)
+	if err != nil {
+		return true, err
+	}
+	for _, line := range splitDepinfoLogicalLines(string(data)) {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "#") {
+			for _, root := range wtRoots {
+				if strings.Contains(trimmed, root) {
+					return true, nil
+				}
+			}
+			continue
+		}
+		depsPart, ok := splitDepinfoRule(line)
+		if !ok {
+			continue
+		}
+		for _, tok := range scanDepinfoTokens(depsPart) {
+			if tok == "" {
+				continue
+			}
+			cleanTok := filepath.Clean(tok)
+			if !filepath.IsAbs(cleanTok) {
+				return true, nil
+			}
+			resolved := cleanTok
+			if r := realPath(cleanTok); r != "" {
+				resolved = filepath.Clean(r)
+			}
+			inTarget := false
+			for _, tRoot := range targetRoots {
+				if targetCachePathWithin(cleanTok, tRoot) || targetCachePathWithin(resolved, tRoot) {
+					inTarget = true
+					break
+				}
+			}
+			if inTarget {
+				continue
+			}
+			for _, root := range wtRoots {
+				if targetCachePathWithin(cleanTok, root) || targetCachePathWithin(resolved, root) {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+func splitDepinfoLogicalLines(raw string) []string {
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\\\n", " ")
+	return strings.Split(raw, "\n")
+}
+
+func splitDepinfoRule(line string) (string, bool) {
+	for i := 0; i < len(line); i++ {
+		if line[i] == '\\' {
+			i++
+			continue
+		}
+		if line[i] == ':' {
+			// Skip Windows drive colons like C:\... when preceded by single drive letter at start/space.
+			if i == 1 && len(line) > 2 && (line[2] == '\\' || line[2] == '/') {
+				continue
+			}
+			return line[i+1:], true
+		}
+	}
+	return "", false
+}
+
+func scanDepinfoTokens(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch == '\\' && i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\\' || s[i+1] == ':') {
+			cur.WriteByte(s[i+1])
+			inToken = true
+			i++
+			continue
+		}
+		if ch == ' ' || ch == '\t' {
+			if inToken {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+			continue
+		}
+		cur.WriteByte(ch)
+		inToken = true
+	}
+	if inToken {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func targetCachePathWithin(candidate, root string) bool {
+	if candidate == root {
+		return true
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(candidate, strings.TrimRight(root, sep)+sep)
+}
+
+func resolveWorktreeGitInfo(ctx context.Context, dir string) (commonDir, headCommit string, err error) {
+	raw, err := gitTimed(ctx, dir, 10*time.Second, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", "", err
+	}
+	common := strings.TrimSpace(raw)
+	if common == "" {
+		return "", "", errors.New("empty git common dir")
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	common = filepath.Clean(common)
+	head, _ := gitTimed(ctx, dir, 10*time.Second, "rev-parse", "--verify", "HEAD")
+	return common, strings.TrimSpace(head), nil
+}
+
+func cargoTargetCacheKey(dir string) string {
+	for _, name := range []string{"Cargo.lock", "Cargo.toml"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil {
+			sum := sha256.Sum256(data)
+			return "cargo-" + hex.EncodeToString(sum[:8])
+		}
+	}
+	return "cargo-default"
+}
+
+func findBestWarmTargetCache(cacheRoot, desiredKey string) (key, cacheDir string, ok bool) {
+	desiredDir := filepath.Join(cacheRoot, desiredKey)
+	if _, err := readTargetCacheMeta(filepath.Join(desiredDir, targetCacheMetaFile)); err == nil && hasWarmCargoTarget(filepath.Join(desiredDir, "target")) {
+		return desiredKey, desiredDir, true
+	}
+	entries, err := os.ReadDir(cacheRoot)
+	if err != nil {
+		return "", "", false
+	}
+	type candidate struct {
+		key       string
+		dir       string
+		updatedAt time.Time
+	}
+	var best *candidate
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "cargo-") {
+			continue
+		}
+		dir := filepath.Join(cacheRoot, e.Name())
+		meta, err := readTargetCacheMeta(filepath.Join(dir, targetCacheMetaFile))
+		if err != nil || !hasWarmCargoTarget(filepath.Join(dir, "target")) {
+			continue
+		}
+		if best == nil || meta.UpdatedAt.After(best.updatedAt) {
+			best = &candidate{key: e.Name(), dir: dir, updatedAt: meta.UpdatedAt}
+		}
+	}
+	if best == nil {
+		return "", "", false
+	}
+	return best.key, best.dir, true
+}
+
+func pruneWarmTargetCaches(cacheRoot string, maxEntries int) {
+	pruneWarmCachesByPrefix(cacheRoot, "cargo-", maxEntries)
+}
+
+func pruneWarmCachesByPrefix(cacheRoot, prefix string, maxEntries int) {
+	if maxEntries <= 0 {
+		return
+	}
+	unlock, err := acquireTargetCacheLock(filepath.Join(cacheRoot, ".prune-"+prefix+".lock"))
+	if err != nil {
+		return
+	}
+	defer unlock()
+
+	entries, err := os.ReadDir(cacheRoot)
+	if err != nil {
+		return
+	}
+	type entry struct {
+		key       string
+		dir       string
+		updatedAt time.Time
+	}
+	var items []entry
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		dir := filepath.Join(cacheRoot, e.Name())
+		ts := time.Time{}
+		if meta, err := readTargetCacheMeta(filepath.Join(dir, targetCacheMetaFile)); err == nil && !meta.UpdatedAt.IsZero() {
+			ts = meta.UpdatedAt
+		} else if info, err := e.Info(); err == nil {
+			ts = info.ModTime()
+		}
+		items = append(items, entry{key: e.Name(), dir: dir, updatedAt: ts})
+	}
+	if len(items) <= maxEntries {
+		return
+	}
+	slices.SortFunc(items, func(a, b entry) int {
+		if a.updatedAt.After(b.updatedAt) {
+			return -1
+		}
+		if b.updatedAt.After(a.updatedAt) {
+			return 1
+		}
+		return strings.Compare(b.key, a.key)
+	})
+	for _, old := range items[maxEntries:] {
+		lockPath := targetCacheLockPath(cacheRoot, old.key)
+		entryUnlock, locked, err := tryAcquireTargetCacheLock(lockPath)
+		if err != nil || !locked {
+			continue
+		}
+		_ = removeTreeForced(old.dir)
+		_ = os.Remove(lockPath)
+		entryUnlock()
+	}
+}
+
+func targetCacheLockPath(cacheRoot, key string) string {
+	return filepath.Join(cacheRoot, ".lock-"+key)
+}
+
+func cleanStaleTargetStages(cacheRoot string) {
+	cleanStaleStagesWithPrefix(cacheRoot, ".stage-")
+	cleanStaleStagesWithPrefix(cacheRoot, ".old-")
+}
+
+func cleanStaleDestTargetStages(dest string) {
+	cleanStaleStagesWithPrefix(dest, ".target-stage-")
+}
+
+func cleanStaleStagesWithPrefix(dir, prefix string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-targetCacheStageTTL)
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = removeTreeForced(filepath.Join(dir, e.Name()))
+	}
+}
+
+func swapStageDir(stageDir, dstDir string) error {
+	var oldDir string
+	if _, err := os.Lstat(dstDir); err == nil {
+		oldDir = filepath.Join(filepath.Dir(dstDir), ".old-"+filepath.Base(dstDir)+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+		if err := os.Rename(dstDir, oldDir); err != nil {
+			oldDir = ""
+			if rerr := removeTreeForced(dstDir); rerr != nil {
+				return rerr
+			}
+		}
+	}
+	if err := os.Rename(stageDir, dstDir); err != nil {
+		if oldDir != "" {
+			_ = os.Rename(oldDir, dstDir)
+		}
+		return err
+	}
+	if oldDir != "" {
+		_ = removeTreeForced(oldDir)
+	}
+	return nil
+}
+
+func touchChangedFiles(ctx context.Context, wtDir, baseCommit, headCommit string) {
+	if baseCommit == "" || headCommit == "" || baseCommit == headCommit {
+		return
+	}
+	out, err := gitTimed(ctx, wtDir, 10*time.Second, "diff", "--name-only", "-z", baseCommit, headCommit)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, rel := range strings.Split(out, "\x00") {
+		if rel == "" {
+			continue
+		}
+		p := filepath.Join(wtDir, filepath.FromSlash(rel))
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		_ = os.Chtimes(p, now, now)
+	}
+}
+
+func copyTreeWritablePreserveTimes(ctx context.Context, src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !d.Type().IsRegular() || isTargetCacheLockFile(d.Name()) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return copyFilePreserveTimes(ctx, p, target, info.Mode()|0o200)
+	})
+}
+
+func copyFilePreserveTimes(ctx context.Context, src, dst string, mode fs.FileMode) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(dst)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(dst)
+		return closeErr
+	}
+	_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+	return os.Chmod(dst, mode)
+}
+
+func removeTreeForced(root string) error {
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	chmodDirsWritable(root)
+	if err := os.RemoveAll(root); err == nil {
+		return nil
+	}
+	// Fallback for platforms (such as Windows) that require clearing read-only bits on files before unlinking.
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		} else if d.Type().IsRegular() {
+			_ = os.Chmod(p, 0o600)
+		}
+		return nil
+	})
+	return os.RemoveAll(root)
+}
+
+func hasCargoManifest(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(dir, "Cargo.toml"))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func hasWarmCargoTarget(targetDir string) bool {
+	return len(discoverCargoProfiles(targetDir)) > 0
+}
+
+func isDir(p string) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.IsDir()
+}
+
+func writeTargetCacheMarker(targetDir, mode string) error {
+	return os.WriteFile(filepath.Join(targetDir, targetCacheMarker), []byte(mode+"\n"), 0o644)
+}
+
+func readTargetCacheMeta(path string) (targetCacheMeta, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return targetCacheMeta{}, err
+	}
+	var m targetCacheMeta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return targetCacheMeta{}, err
+	}
+	return m, nil
+}
+
+func writeTargetCacheMeta(path string, m targetCacheMeta) error {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}

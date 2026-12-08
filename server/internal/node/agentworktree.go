@@ -290,12 +290,23 @@ func (n *Node) worktreeRemove(ctx context.Context, kind, path string, deleteBran
 			}
 		}
 	}
+	n.harvestWorktreeTargetCache(ctx, st.Path)
+	seeded := prepareSeededWorktreeRemoval(st.Path)
 	args := []string{"worktree", "remove"}
 	if force {
 		args = append(args, "--force")
 	}
-	if _, err := gitTimed(ctx, st.Root, time.Minute, append(args, "--", st.Path)...); err != nil {
-		return res, refusal("worktree_failed", gitFailure(err), nil)
+	runRemove := func() error {
+		_, err := gitTimed(ctx, st.Root, time.Minute, append(args, "--", st.Path)...)
+		return err
+	}
+	if err := runRemove(); err != nil {
+		if !removeSeededPaths(seeded) {
+			return res, refusal("worktree_failed", gitFailure(err), nil)
+		}
+		if retryErr := runRemove(); retryErr != nil {
+			return res, refusal("worktree_failed", gitFailure(retryErr), nil)
+		}
 	}
 	res.Removed = true
 	if forget != nil {

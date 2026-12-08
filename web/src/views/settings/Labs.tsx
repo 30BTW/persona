@@ -23,6 +23,7 @@ import { reviewReportLabsSource } from "../../lib/labs-review-report";
 import { settingsV2LabsSource } from "../../lib/labs-settings-v2";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { visualAnswersLabsSource } from "../../lib/labs-visual-answers";
+import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
 import { getTodosV2State, subscribeTodosV2State, todosV2LabsSource } from "../../lib/labs-todos-v2";
 import { sameManager, shownManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
@@ -138,6 +139,9 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
             ? null : card(id, assistantSources[id](manager)))}
           <div key={`labs:assistant-visual-answers:${manager}`} className="mb-6">
             <ConfigurationForm source={visualAnswersLabsSource(manager)} tocTitle={labTocTitle} />
+          </div>
+          <div key={`labs:assistant-worktree-build-cache:${manager}`} className="mb-6">
+            <ConfigurationForm source={worktreeBuildCacheLabsSource(manager)} tocTitle={labTocTitle} />
           </div>
         </>
       ) : <Loading />}
