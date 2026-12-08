@@ -29,14 +29,25 @@ const newTitleMost = 80
 // task, or not a task; a row left as it is stays), then draws the card again with the settled rows. Only the card the
 // owner has now takes a submit, and only for rows it still offers (another submit may have settled them: the card
 // changed), with values they offer. It also takes the action opened, which an app sends when the owner opens the card:
-// what the card showed then no longer needs their look (needs_look, #23246) on any device.
+// what the card showed then no longer needs their look (needs_look, #23246) on any device; and the sort button and
+// Undo on the sort's record (sort.go).
 func (p *Progress) Apply(conversation, key string, in wire.ViewActionInput) (http.HandlerFunc, bool) {
 	if !strings.HasPrefix(key, CardPrefix) {
 		return nil, false
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := p.apply(r.Context(), conversation, key, in)
+		l := p.host.Lang(r.Context())
 		switch {
+		case err == nil && sortsOrUndoes(in.Action):
+			// No answer record: the card takes more actions after this one, and a client keeps a card it has an
+			// answer for as answered. The card drawn again is the answer.
+			apierr.WriteJSON(w, map[string]any{"ok": true})
+		case errors.Is(err, errHandOff):
+			apierr.WriteBody(w, http.StatusServiceUnavailable, apierr.Body(http.StatusServiceUnavailable, "hand_off_failed",
+				errors.New(tr(l, "sort_failed"))))
+		case errors.Is(err, errStarted):
+			apierr.WriteBody(w, http.StatusConflict, apierr.Body(http.StatusConflict, "task_started", errors.New(tr(l, "sort_undo_started"))))
 		case err == nil:
 			now := time.Now().UTC()
 			values := in.Values
@@ -62,8 +73,19 @@ var (
 	errInvalid = errors.New("only the choices this card offers can be applied")
 )
 
+// sortsOrUndoes says action is the card's sort button or an Undo on its record.
+func sortsOrUndoes(action string) bool {
+	return action == sortAction || strings.HasPrefix(action, undoPrefix)
+}
+
 // apply applies a submit; see Apply.
 func (p *Progress) apply(ctx context.Context, conversation, key string, in wire.ViewActionInput) error {
+	switch {
+	case in.Action == sortAction:
+		return p.startSort(ctx, conversation, key)
+	case strings.HasPrefix(in.Action, undoPrefix):
+		return p.undo(ctx, conversation, key, strings.TrimPrefix(in.Action, undoPrefix))
+	}
 	st := p.store()
 	if st == nil {
 		return errNoStore
@@ -155,7 +177,7 @@ func (p *Progress) applyOne(ctx context.Context, st Store, name, value string, n
 			if err := see(ctx, st, task, now); err != nil {
 				return "", err
 			}
-			return "progress_settled_not_task", p.host.CloseTask(ctx, task)
+			return "progress_settled_not_task", p.host.SetTaskDone(ctx, task, true)
 		}
 		return "", nil
 	}

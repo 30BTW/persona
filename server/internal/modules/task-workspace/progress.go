@@ -93,8 +93,8 @@ type progressDoneArgs struct {
 	Note string `json:"note"`
 }
 
-// progressTools are the progress conversation's tools: workspace_progress for the main chat (a run now), and the run's
-// own, which answer only the run's conversation.
+// progressTools are the progress conversation's tools: workspace_progress for the main chat (a run now), the run's own,
+// which answer only the run's conversation, and a sort's, which answer only the conversation the owner handed it to.
 func progressTools(p modapi.OwnerWordsProgressPort, prompts modapi.PromptPort) []modapi.MCPTool {
 	return []modapi.MCPTool{
 		workspaceTool(prompts, "workspace_progress", func(ctx context.Context, _ modapi.ToolCall, _ string, _ struct{}) (modapi.ToolResult, error) {
@@ -117,6 +117,20 @@ func progressTools(p modapi.OwnerWordsProgressPort, prompts modapi.PromptPort) [
 		}),
 		workspaceTool(prompts, "workspace_progress_done", func(ctx context.Context, call modapi.ToolCall, _ string, in progressDoneArgs) (modapi.ToolResult, error) {
 			text, err := p.Finish(ctx, call, in.Note)
+			return modapi.ToolText(text), err
+		}),
+		// A sort the owner handed to the main chat from the card, answered only to the conversation it went to
+		// (docs/assistant/owner-utterances.md "Sorting with Persona").
+		workspaceTool(prompts, "workspace_sorting_items", func(ctx context.Context, call modapi.ToolCall, _ string, _ struct{}) (modapi.ToolResult, error) {
+			text, err := p.SortItems(ctx, call)
+			return modapi.ToolText(text), err
+		}),
+		workspaceTool(prompts, "workspace_sorting_apply", func(ctx context.Context, call modapi.ToolCall, _ string, in modapi.OwnerWordsSortApply) (modapi.ToolResult, error) {
+			text, err := p.SortApply(ctx, call, in)
+			return modapi.ToolText(text), err
+		}),
+		workspaceTool(prompts, "workspace_sorting_done", func(ctx context.Context, call modapi.ToolCall, _ string, _ struct{}) (modapi.ToolResult, error) {
+			text, err := p.SortDone(ctx, call)
 			return modapi.ToolText(text), err
 		}),
 	}

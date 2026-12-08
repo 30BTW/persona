@@ -52,8 +52,7 @@ func (h demoHost) CreateTask(ctx context.Context, id, title, notes, project stri
 	return h.d.CreateTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, Project: project, ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now})
 }
 
-func (h demoHost) CloseTask(ctx context.Context, id string) error {
-	done := true
+func (h demoHost) SetTaskDone(ctx context.Context, id string, done bool) error {
 	_, err := h.d.EditTodo(ctx, id, db.TodoEdit{Done: &done}, time.Now().UTC())
 	return err
 }

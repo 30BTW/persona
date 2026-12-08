@@ -88,6 +88,14 @@
       "title": "新任务和不确定的归类",
       "items": [
         {
+          "type": "button",
+          "title": "让 Persona 整理这 3 条",
+          "action": {
+            "id": "sort",
+            "reply": "帮我整理待归类的 3 条"
+          }
+        },
+        {
           "type": "row",
           "title": "Write the release notes for 2.3",
           "badge": {

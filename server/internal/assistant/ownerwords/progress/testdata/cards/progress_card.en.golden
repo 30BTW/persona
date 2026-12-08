@@ -88,6 +88,14 @@
       "title": "New tasks and unsure sorting",
       "items": [
         {
+          "type": "button",
+          "title": "Let Persona sort these 3",
+          "action": {
+            "id": "sort",
+            "reply": "Sort the 3 items waiting to be sorted for me"
+          }
+        },
+        {
           "type": "row",
           "title": "Write the release notes for 2.3",
           "badge": {

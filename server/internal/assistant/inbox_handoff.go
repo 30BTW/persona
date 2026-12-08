@@ -280,16 +280,13 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 }
 
 // sendHandoff sends text to the main conversation once per op (session.send_once, the client's message id), or
-// starts the main conversation with it when there is none.
+// starts the main conversation with it when there is none. The conversation it answers on an error means nothing.
 func (s *Service) sendHandoff(ctx context.Context, text, op string) (SessionRef, error) {
 	to, started, err := s.handoffMainConversation(ctx, text)
-	if err != nil || started {
-		return to, err
+	if err == nil && !started {
+		err = s.sendHandoffTo(ctx, to, text, op)
 	}
-	if err := s.sendHandoffTo(ctx, to, text, op); err != nil {
-		return SessionRef{}, err
-	}
-	return to, nil
+	return to, err
 }
 
 func mainHandoffTarget(cfg Settings) SessionRef {
@@ -315,10 +312,7 @@ func (s *Service) handoffMainConversation(ctx context.Context, firstText string)
 		params.Text = s.withWorkspaces(ctx, firstText) // as SendParams does for follow-up messages
 	}
 	sess, err := s.startUserWith(ctx, params, s.startMainLocked)
-	if err != nil {
-		return SessionRef{}, false, err
-	}
-	return SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, true, nil
+	return SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, err == nil, err
 }
 
 // sendHandoffTo sends text to an existing assistant conversation once per op (session.send_once).

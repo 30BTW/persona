@@ -160,7 +160,8 @@ interface CardAction {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Every action of the card, on any page, by id (checkCard made sure each id is there once). */
+/** Every action of the card, on any page, by id (checkCard made sure each id is there once): an item's, a button's and
+ *  those in a row's … menu (the progress card's Undo, docs/assistant/owner-utterances.md "Sorting with Persona"). */
 function cardActions(raw: Record<string, unknown>): Map<string, CardAction> {
   const out = new Map<string, CardAction>();
   const pages = [raw, ...Object.values(isObject(raw.pages) ? raw.pages : {})];
@@ -168,7 +169,8 @@ function cardActions(raw: Record<string, unknown>): Map<string, CardAction> {
     for (const s of isObject(page) && Array.isArray(page.sections) ? page.sections : []) {
       for (const it of isObject(s) && Array.isArray(s.items) ? s.items : []) {
         if (!isObject(it)) continue;
-        for (const a of [it.action, isObject(it.button) ? it.button.action : undefined]) {
+        const menu = Array.isArray(it.actions) ? it.actions.map((x) => (isObject(x) ? x.action : undefined)) : [];
+        for (const a of [it.action, isObject(it.button) ? it.button.action : undefined, ...menu]) {
           if (!isObject(a) || typeof a.id !== "string") continue;
           const push = isObject(a.push) ? a.push : undefined;
           const setTarget = isObject(a.set) && Object.keys(a.set).length > 0 ? a.set : undefined;

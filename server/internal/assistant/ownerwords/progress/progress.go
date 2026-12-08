@@ -53,7 +53,8 @@ const (
 
 // Host is what the progress needs of the manager: the triage's host (platform.Base, the purpose models, the Task
 // Kernel's create path and gate), and the few things only the assistant does: its main chat, starting and archiving a
-// run's conversation, its live card there, closing a task, the tasks' to-do views, and the module's stored setting.
+// run's conversation, its live card there, closing a task, the tasks' to-do views, the module's stored setting, and
+// handing a sort to the main chat.
 type Host interface {
 	triage.Host
 	// MainConversation is the main chat: its computer and id; "" for none.
@@ -64,17 +65,20 @@ type Host interface {
 	StartConversation(ctx context.Context, text string, source *proto.MessageSource, title string) (machine, conversation string, err error)
 	// ArchiveConversation archives a run's conversation when the run ends; it says whether that changed anything.
 	ArchiveConversation(ctx context.Context, machine, conversation string) (bool, error)
-	// ShowCard puts v into conversation's feed as the live card id, made on machine, pinned to the conversation's top:
-	// it takes the pin from the conversation's card before it. DrawCard redraws card id of conversation as v.
-	ShowCard(ctx context.Context, machine, conversation, id string, v wire.View) error
-	DrawCard(ctx context.Context, conversation, id string, v wire.View) error
-	// CloseTask closes a task through the Task Kernel's path (the owner says it is none).
-	CloseTask(ctx context.Context, id string) error
+	// DrawCard draws card id of conversation as v. With show it first puts the card into the conversation's feed as
+	// a live card made on machine, pinned to the conversation's top: it takes the pin from the card before it.
+	DrawCard(ctx context.Context, machine, conversation, id string, v wire.View, show bool) error
+	// SetTaskDone closes a task through the Task Kernel's path (the owner says it is none), or opens it again (done
+	// false: a sort's close undone).
+	SetTaskDone(ctx context.Context, id string, done bool) error
 	// TaskViews are the to-do views of the tasks ids as the To-dos list has them now, by id (none for a task that is
 	// gone): the card places its task rows by them (#23246).
 	TaskViews(ctx context.Context, ids map[string]bool) (map[string]assistantwire.TodoSummary, error)
 	// AwaySetting is the module's stored setting the away threshold is read from, JSON; nil when never set.
 	AwaySetting(ctx context.Context) []byte
+	// HandToMain sends text to the main chat as the owner's request, once per key (a second call with the same key
+	// finds it sent): a sort the owner handed over from the card. It answers the main chat's computer and id.
+	HandToMain(ctx context.Context, text, key string) (machine, conversation string, err error)
 }
 
 // Store is what a run reads and writes of the manager's database (db/owner_words_progress.go, db/task_workspace_words.go,
@@ -88,6 +92,10 @@ type Store interface {
 	CorrectOwnerUtterance(ctx context.Context, c db.OwnerUtteranceCorrection) error
 	SeeTaskWordsTask(ctx context.Context, task string, at time.Time) error
 	TaskOwnerUtterances(ctx context.Context, task string) ([]db.OwnerUtteranceRow, error)
+	SortOwnerUtteranceInto(ctx context.Context, s db.OwnerUtteranceSorting) error
+	RestoreOwnerUtterance(ctx context.Context, id int64, link *db.TaskWordsLink) error
+	UnseeTaskWordsTask(ctx context.Context, task string) error
+	Interactions(ctx context.Context, machine, session string, limit int) ([]db.InteractionRecord, error)
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, v any) error
 	AcquireManagerBackgroundLease(ctx context.Context, name, holder string, ttl time.Duration) (*db.ManagerBackgroundLease, error)
@@ -176,6 +184,7 @@ func (p *Progress) Run(ctx context.Context, away func(stored json.RawMessage) ti
 			p.begin(ctx, k)
 		case <-tk.C:
 			p.lapse(ctx)
+			p.sortLapse(ctx)
 			p.refresh(ctx)
 		}
 	}

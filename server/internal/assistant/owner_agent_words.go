@@ -92,7 +92,7 @@ func (h ownerWordsHost) OwnerSentTurn(ctx context.Context) bool {
 	return h.s.schedule().VerifiedOwnerTurn(ctx, c.machine, c.conversation)
 }
 
-// The progress conversation's host (ownerwords/progress): the main chat, a run's conversation and its card there.
+// The progress host (ownerwords/progress): the main chat, a run's conversation and its card there, a sort's hand-off.
 func (h ownerWordsHost) MainConversation(ctx context.Context) (string, string) {
 	return h.s.settings(ctx).mainRouteMachine(), h.s.settings(ctx).Main
 }
@@ -102,8 +102,15 @@ func (h ownerWordsHost) AwaySetting(ctx context.Context) []byte {
 func (h ownerWordsHost) ArchiveConversation(ctx context.Context, machine, id string) (bool, error) {
 	return h.s.setArchived(ctx, machine, id, true, titleByAssistant)
 }
-func (h ownerWordsHost) DrawCard(ctx context.Context, conversation, id string, v wire.View) error {
-	return h.s.viewsComp().RewriteView(ctx, conversation, id, func(old *wire.View) bool { *old = v; return true })
+func (h ownerWordsHost) DrawCard(ctx context.Context, machine, conversation, id string, v wire.View, show bool) error {
+	if !show {
+		return h.s.viewsComp().RewriteView(ctx, conversation, id, func(old *wire.View) bool { *old = v; return true })
+	}
+	st, err := h.s.viewsComp().ViewsStore()
+	if err == nil {
+		_, err = h.s.viewsComp().ShowView(ctx, st, machine, conversation, id, &v, db.AssistantViewPinTop) // pinned: ownerwords/progress
+	}
+	return err
 }
 
 // TaskViews are ids' to-do views as a list read works them out, with the to-dos they read (ownerwords/progress, #23246).
@@ -126,17 +133,13 @@ func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src 
 	return c.MachineID, c.SessionID, err
 }
 
-func (h ownerWordsHost) ShowCard(ctx context.Context, machine, conversation, id string, v wire.View) error {
-	st, err := h.s.viewsComp().ViewsStore()
-	if err == nil {
-		_, err = h.s.viewsComp().ShowView(ctx, st, machine, conversation, id, &v, db.AssistantViewPinTop) // pinned: ownerwords/progress
-	}
+func (h ownerWordsHost) SetTaskDone(ctx context.Context, id string, done bool) error {
+	_, err := h.s.editTodoWithCloseActivity(ctx, id, db.TodoEdit{Done: &done}, false)
 	return err
 }
-
-func (h ownerWordsHost) CloseTask(ctx context.Context, id string) error {
-	_, err := h.s.editTodoWithCloseActivity(ctx, id, db.TodoEdit{Done: new(true)}, false)
-	return err
+func (h ownerWordsHost) HandToMain(ctx context.Context, text, key string) (string, string, error) {
+	to, err := h.s.sendHandoff(ctx, text, namedClientID("owner words sort\n"+key))
+	return to.MachineID, to.SessionID, err
 }
 
 // assistantRow: c is an assistant conversation, by its flag or fm's directory (the devices' rows do not mark them).

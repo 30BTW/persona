@@ -43,6 +43,8 @@ type Store struct {
 	OnRenew       func() error
 	tw            *taskWords
 	pw            *progressWords
+	closed        map[string]db.TriageTask // tasks CloseTask closed, for ReopenTask
+	asks          []db.InteractionRecord   // ask_user cards (Ask), for Interactions
 	counts        int
 	leaseRequests int
 	renewals      int

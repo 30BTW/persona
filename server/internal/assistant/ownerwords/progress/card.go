@@ -97,7 +97,7 @@ func (p *Progress) showCard(ctx context.Context, r *run) {
 	}
 	// The new card first: it takes the pin from the one before in the same write (#23000), so the old card's last
 	// drawing, below, reaches the apps without it.
-	if err := p.host.ShowCard(ctx, machine, conversation, n.ID, v); err != nil {
+	if err := p.host.DrawCard(ctx, machine, conversation, n.ID, v, true); err != nil {
 		p.host.Logf("assistant: owner words progress: run %s: show its card: %v", r.id, err)
 		return
 	}
@@ -105,7 +105,7 @@ func (p *Progress) showCard(ctx context.Context, r *run) {
 	p.logCard(n, v)
 	p.updateState(ctx, func(s *state) { s.Card = n })
 	if prev != nil && prev.ID != n.ID {
-		if err := p.host.DrawCard(ctx, prev.Conversation, prev.ID, replaced(r.lang)); err != nil {
+		if err := p.host.DrawCard(ctx, prev.Machine, prev.Conversation, prev.ID, replaced(r.lang), false); err != nil {
 			p.host.Logf("assistant: owner words progress: retire the card %s: %v", prev.ID, err)
 		}
 	}
@@ -135,7 +135,7 @@ func (p *Progress) redraw(ctx context.Context, r *run, n *cardNote, always bool)
 	if !always && (!whole || sum == n.Digest) {
 		return
 	}
-	if err := p.host.DrawCard(ctx, n.Conversation, n.ID, v); err != nil {
+	if err := p.host.DrawCard(ctx, n.Machine, n.Conversation, n.ID, v, false); err != nil {
 		p.host.Logf("assistant: owner words progress: draw the card %s: %v", n.ID, err)
 		return
 	}
@@ -210,6 +210,8 @@ type cardFacts struct {
 	lines     []db.ProgressLine
 	confirm   confirmations
 	decisions map[string][]decisionRow
+	sort      *sortNote   // the latest sort the owner handed to the main chat (sort.go), nil for none
+	record    []sortEntry // what sorts settled, on this card, of the last sortKeep
 }
 
 // The sections a task's row may be in, by key; a task in none has no row but on the confirm page.
@@ -249,8 +251,9 @@ type decisionRow struct {
 	machine, conversation string
 }
 
-// confirmations are the tasks the triage opened that the owner has not seen, the lines it left unsure, and the new
-// tasks it suggested (each with the lines that join it) that the owner has not settled.
+// confirmations are the tasks the triage opened that the owner has not seen, the lines it left unsure (newest first),
+// and the new tasks it suggested (each with the lines that join it, oldest first) that the owner has not settled: all
+// of them, up to pendingMost of each, so the card counts them all (the confirm page offers the newest confirmMost).
 type confirmations struct {
 	tasks       []db.ProgressTask
 	lines       []db.OwnerUtteranceRow
@@ -293,21 +296,28 @@ func (p *Progress) confirmations(ctx context.Context, st Store) (confirmations, 
 		return c, err
 	}
 	for _, t := range tasks {
-		if t.Opened && !t.Seen && len(c.tasks) < confirmMost {
+		if t.Opened && !t.Seen {
 			c.tasks = append(c.tasks, t)
 		}
 	}
 	c.lines, err = withTimeout(ctx, func(ctx context.Context) ([]db.OwnerUtteranceRow, error) {
-		return st.UnsureOwnerUtterances(ctx, time.Now().Add(-unsureSince), confirmMost)
+		return st.UnsureOwnerUtterances(ctx, time.Now().Add(-unsureSince), pendingMost)
 	})
 	if err != nil {
 		return c, err
 	}
 	rows, err := withTimeout(ctx, func(ctx context.Context) ([]db.OwnerUtteranceRow, error) {
-		return st.SuggestedOwnerUtterances(ctx, time.Now().Add(-unsureSince), 500)
+		return st.SuggestedOwnerUtterances(ctx, time.Now().Add(-unsureSince), pendingMost)
 	})
-	c.suggestions = suggestionsOf(rows, confirmMost)
+	c.suggestions = suggestionsOf(rows, len(rows))
 	return c, err
+}
+
+// offered is what of c the confirm page offers: the first confirmMost tasks, the newest confirmMost unsure lines and
+// the latest confirmMost suggestions.
+func (c confirmations) offered() confirmations {
+	return confirmations{tasks: c.tasks[:min(len(c.tasks), confirmMost)], lines: c.lines[:min(len(c.lines), confirmMost)],
+		suggestions: c.suggestions[max(0, len(c.suggestions)-confirmMost):]}
 }
 
 // facts reads what card n is drawn from: the database, and the decisions its run put to the owner (kept on the card's
@@ -356,6 +366,12 @@ func (p *Progress) facts(ctx context.Context, n *cardNote) cardFacts {
 	for _, d := range n.Decisions {
 		f.decisions[d.Task] = append(f.decisions[d.Task], decisionRow{question: d.Question, options: strings.Join(d.Options, " / "),
 			machine: d.Machine, conversation: d.Conversation})
+	}
+	f.sort = p.loadState(ctx).Sort
+	for _, e := range n.Record {
+		if time.Since(e.At) <= sortKeep {
+			f.record = append(f.record, e)
+		}
 	}
 	return f
 }
@@ -624,31 +640,59 @@ func (b *builder) working(f cardFacts) {
 	b.add(sectionWorking, lookWorking, rows, len(rows))
 }
 
-// confirm is "New tasks and unsure sorting": a row each on the first page (a new task's is its title under a New task
-// badge), and the confirm page with a field each and Apply. A row the owner settled stays, saying how, with no field;
-// the count is of the rows still to sort.
+// confirm is "New tasks and unsure sorting": the sort button for the items no sort asked the owner about (or, while the
+// main chat sorts them, a line that says so), a row each on the first page (a new task's is its title under a New task
+// badge; one a sort asked the owner about says so and opens the chat), the row of what sorts settled with its record
+// and Undo, and the confirm page with a field each and Apply. A row the owner settled with the form stays, saying how,
+// with no field; the count is of every item still to sort, not only the ones the page offers.
 func (b *builder) confirm(f cardFacts) {
 	var rows, fields []wire.Component
+	asked, chat := f.asked()
+	total, free := 0, 0 // every item still to sort, and those not waiting for the owner's answer to a sort's question
+	count := func(name string) {
+		if _, ok := b.settled[name]; !ok {
+			total++
+			if !asked[name] {
+				free++
+			}
+		}
+	}
 	for _, t := range f.confirm.tasks {
+		count(fieldTask + t.ID)
+	}
+	for _, x := range f.confirm.suggestions {
+		count(fieldSuggest + strconv.FormatInt(x.line.ID, 10))
+	}
+	for _, l := range f.confirm.lines {
+		count(fieldLine + strconv.FormatInt(l.ID, 10))
+	}
+	o := f.confirm.offered()
+	for _, t := range o.tasks {
 		name := fieldTask + t.ID
 		if _, ok := b.settled[name]; ok {
 			continue
 		}
 		title, open := tr(b.l, "progress_new_task", i18n.Args{"title": t.Title}), taskLink(t.ID)
 		r := b.row(t.Title, "", open)
+		if asked[name] {
+			r = b.row(t.Title, tr(b.l, "sort_asked"), chat)
+		}
 		r.Badge = &wire.Badge{Text: tr(b.l, "progress_new_task_badge"), Color: lookConfirm.color}
 		rows = append(rows, r)
 		fields = append(fields, wire.Component{Type: "field", Kind: "choice", Name: name, Label: textfmt.Cut(oneLine(t.Title), rowText),
 			Value: valueKeep, Choices: []wire.Choice{{Value: valueKeep, Title: tr(b.l, "progress_keep")}, {Value: valueNotTask, Title: tr(b.l, "progress_not_task")}}})
 		b.offered[name] = offer{Title: title, Open: open, Values: []string{valueKeep, valueNotTask}}
 	}
-	for _, x := range f.confirm.suggestions { // a task only once the owner adds it (#25296)
+	for _, x := range o.suggestions { // a task only once the owner adds it (#25296)
 		name := fieldSuggest + strconv.FormatInt(x.line.ID, 10)
 		if _, ok := b.settled[name]; ok {
 			continue
 		}
 		link := sessionLink(x.line.MachineID, x.line.SessionID)
 		r := b.row(x.title, tr(b.l, "progress_suggested_line", i18n.Args{"count": len(x.lines)}), link)
+		if asked[name] {
+			r = b.row(x.title, tr(b.l, "sort_asked"), chat)
+		}
 		r.Badge = &wire.Badge{Text: tr(b.l, "progress_suggested_badge"), Color: lookConfirm.color}
 		rows = append(rows, r)
 		fields = append(fields, wire.Component{Type: "field", Kind: "choice", Name: name, Label: textfmt.Cut(oneLine(x.title), rowText),
@@ -657,13 +701,17 @@ func (b *builder) confirm(f cardFacts) {
 		b.offered[name] = offer{Title: x.title, Open: link, Values: []string{valueSkip, valueAdd, valueNotTask}}
 	}
 	open := f.openTasks()
-	for _, line := range f.confirm.lines {
+	for _, line := range o.lines {
 		name := fieldLine + fmt.Sprint(line.ID)
 		if _, ok := b.settled[name]; ok {
 			continue
 		}
 		words, link := "“"+line.Text+"”", sessionLink(line.MachineID, line.SessionID)
-		rows = append(rows, b.row(words, tr(b.l, "progress_unsure_line"), link))
+		r := b.row(words, tr(b.l, "progress_unsure_line"), link)
+		if asked[name] {
+			r = b.row(words, tr(b.l, "sort_asked"), chat)
+		}
+		rows = append(rows, r)
 		choices := []wire.Choice{{Value: valueSkip, Title: tr(b.l, "progress_leave")}, {Value: valueNotTask, Title: tr(b.l, "progress_not_task")},
 			{Value: valueNew, Title: tr(b.l, "progress_a_new_task")}}
 		allowed := []string{valueSkip, valueNotTask, valueNew}
@@ -679,15 +727,31 @@ func (b *builder) confirm(f cardFacts) {
 		x := b.settled[name]
 		rows = append(rows, b.row(x.Title, x.Done, x.Open))
 	}
-	if len(rows) == 0 {
+	sorting := f.sort.active(time.Now())
+	if len(rows) == 0 && !sorting && len(f.record) == 0 {
 		return
 	}
 	head := tr(b.l, lookConfirm.title)
-	s := b.section("confirm", lookConfirm, rows[:min(len(rows), rowsMost*2)])
-	b.fallback = append(b.fallback, head+": "+fmt.Sprint(len(rows)))
-	b.count(lookConfirm, len(fields))
+	var items []wire.Component
+	switch {
+	case sorting:
+		text := tr(b.l, "sort_working", i18n.Args{"count": f.sort.Count})
+		items = append(items, wire.Component{Type: "loading", Title: text})
+		b.fallback = append(b.fallback, text)
+	case free > 0:
+		n := i18n.Args{"count": min(free, sortMost)}
+		items = append(items, wire.Component{Type: "button", Title: tr(b.l, "sort_button", n),
+			Action: &wire.Action{ID: sortAction, Reply: tr(b.l, "sort_reply", n)}})
+	}
+	items = append(items, rows[:min(len(rows), rowsMost*2)]...)
+	if len(f.record) > 0 {
+		items = append(items, b.record(f.record, chat))
+	}
+	s := b.section("confirm", lookConfirm, items)
+	b.fallback = append(b.fallback, head+": "+fmt.Sprint(total))
+	b.count(lookConfirm, total)
 	b.mark("confirm", rows[:len(fields)])
-	if len(fields) > 0 {
+	if len(fields) > 0 && !sorting {
 		s.Items = append(s.Items, wire.Component{Type: "button", Title: tr(b.l, "progress_review"),
 			Action: &wire.Action{ID: b.action(), Push: &wire.Push{Page: confirmPage, Title: tr(b.l, "progress_confirm_title")}}})
 		page := []wire.Component{{Type: "text", Text: tr(b.l, "progress_confirm_help"), Style: "caption"}}
@@ -697,6 +761,67 @@ func (b *builder) confirm(f cardFacts) {
 		b.pages[confirmPage] = wire.View{Title: tr(b.l, "progress_confirm_title"), Sections: []wire.Section{{Items: page}}}
 	}
 	b.sections = append(b.sections, s)
+}
+
+// asked are the rows the latest sort asked the owner about and has not settled, by field name, and the conversation
+// it went to ("" for none).
+func (f cardFacts) asked() (map[string]bool, string) {
+	out := map[string]bool{}
+	if f.sort == nil {
+		return out, ""
+	}
+	for _, it := range f.sort.Items {
+		if it.Asked && it.Done == "" {
+			out[it.field()] = true
+		}
+	}
+	return out, sessionLink(f.sort.Machine, f.sort.Conversation)
+}
+
+// What a record entry did, in the owner's words, and what its count says on the record's row, by its do.
+var (
+	sortDid    = map[string]string{"attach": "sort_did_attach", "not_task": "sort_did_not_task", "keep": "sort_did_keep", "create": "sort_did_create", "close": "sort_did_close"}
+	sortCounts = []struct{ key, do, also string }{{"sort_count_created", "create", ""}, {"sort_count_attached", "attach", ""},
+		{"sort_count_not_task", "not_task", "close"}, {"sort_count_kept", "keep", ""}}
+)
+
+// record is the row of what sorts settled on this card (its counts under it), which opens their record: each entry,
+// newest first, saying what became of it, whether on the owner's answer, and why, with Undo in its menu (asked first for
+// a task created, which Undo closes). chat is the conversation the latest sort went to.
+func (b *builder) record(record []sortEntry, chat string) wire.Component {
+	n := map[string]int{}
+	for _, e := range record {
+		n[e.Do]++
+	}
+	var parts []string
+	for _, c := range sortCounts {
+		if k := n[c.do] + n[c.also]; k > 0 {
+			parts = append(parts, tr(b.l, c.key, i18n.Args{"count": k}))
+		}
+	}
+	title := tr(b.l, "sort_record_title")
+	page := []wire.Component{{Type: "text", Text: tr(b.l, "sort_record_help"), Style: "caption"}}
+	for i := len(record) - 1; i >= 0; i-- {
+		e := record[i]
+		said := []string{tr(b.l, sortDid[e.Do], i18n.Args{"task": textfmt.Cut(oneLine(e.TaskTitle), optionText)})}
+		if e.Owner {
+			said = append(said, tr(b.l, "sort_by_owner"))
+		}
+		open := chat
+		if e.Task != "" {
+			open = taskLink(e.Task)
+		}
+		r := b.row(e.Title, strings.Join(append(said, e.Why), " · "), open)
+		undo := wire.Action{ID: undoPrefix + e.ID, Reply: tr(b.l, "sort_undo_reply", i18n.Args{"title": textfmt.Cut(oneLine(e.Title), optionText)})}
+		if e.Do == "create" {
+			undo.Confirm = tr(b.l, "sort_undo_confirm")
+		}
+		r.Actions = []wire.RowAction{{Title: tr(b.l, "sort_undo"), Action: undo}}
+		page = append(page, r)
+	}
+	b.pages[recordPage] = wire.View{Title: title, Sections: []wire.Section{{Items: page}}}
+	return wire.Component{Type: "row", Title: tr(b.l, "sort_record_row", i18n.Args{"count": len(record)}), Subtitle: strings.Join(parts, " · "),
+		Action: &wire.Action{ID: b.action(), Push: &wire.Push{Page: recordPage, Title: title}}}
 }
 
 // openTasks are the open tasks an unsure line may go to: the most recently updated, at most choicesMost.

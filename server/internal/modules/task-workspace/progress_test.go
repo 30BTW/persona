@@ -35,7 +35,8 @@ func TestTaskWorkspaceRunsTheProgressConversation(t *testing.T) {
 			t.Errorf("tool %s is not in the manifest", tool.Name)
 		}
 	}
-	if want := []string{"workspace_progress", "workspace_progress_read", "workspace_progress_write", "workspace_progress_done"}; !slices.Equal(names, want) {
+	if want := []string{"workspace_progress", "workspace_progress_read", "workspace_progress_write", "workspace_progress_done",
+		"workspace_sorting_items", "workspace_sorting_apply", "workspace_sorting_done"}; !slices.Equal(names, want) {
 		t.Fatalf("tools %v, want %v", names, want)
 	}
 
@@ -68,8 +69,18 @@ func TestTaskWorkspaceRunsTheProgressConversation(t *testing.T) {
 	call("workspace_progress_write", `{"task":"todo_a","read":"tok","responses":[{"utterance":"7","summary":"Fixed.","kind":"answered"}],
 		"progress":{"summary":"Done.","state":"done_for_review"},"decisions":[{"question":"Merge?","options":["Yes","No"]}]}`)
 	call("workspace_progress_done", `{"note":"Told the owner."}`)
+	// a sort's tools pass the call (its conversation) and the steps on
+	if text := call("workspace_sorting_items", `{}`); text != "items" {
+		t.Errorf("workspace_sorting_items: %q", text)
+	}
+	call("workspace_sorting_apply", `{"items":[{"item":"i2","do":"create","title":"Dentist","with":["i3"],"question":"Create it?","why":"you said yes"}]}`)
+	call("workspace_sorting_done", `{}`)
+	if s := words.progress.sorted; len(s) != 1 || s[0].Item != "i2" || s[0].Do != modapi.OwnerWordsSortCreate || s[0].With[0] != "i3" ||
+		s[0].Question != "Create it?" || words.progress.sortCalls != 3 {
+		t.Errorf("what the sort's tools passed on: %+v, %d calls", s, words.progress.sortCalls)
+	}
 	p := words.progress
-	if len(p.read) != 1 || p.read[0].Task != "todo_a" || len(p.finished) != 1 || p.finished[0] != "Told the owner." || len(p.callers) != 3 ||
+	if len(p.read) != 1 || p.read[0].Task != "todo_a" || len(p.finished) != 1 || p.finished[0] != "Told the owner." || len(p.callers) != 6 ||
 		p.callers[0].Session != "progress-1" {
 		t.Fatalf("what the tools passed on: %+v", p)
 	}

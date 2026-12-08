@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // What the progress conversation keeps, in memory, as db/owner_words_progress.go keeps it: each line's response and
@@ -161,9 +163,80 @@ func (s *Store) Link(id int64, task string, opened bool, at time.Time) {
 	}
 }
 
-// CloseTask takes task off the open tasks, as closing it through the Task Kernel does.
+// CloseTask takes task off the open tasks, as closing it through the Task Kernel does; ReopenTask puts it back.
 func (s *Store) CloseTask(task string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if i := slices.IndexFunc(s.Tasks, func(t db.TriageTask) bool { return t.ID == task }); i >= 0 {
+		if s.closed == nil {
+			s.closed = map[string]db.TriageTask{}
+		}
+		s.closed[task] = s.Tasks[i]
+	}
 	s.Tasks = slices.DeleteFunc(s.Tasks, func(t db.TriageTask) bool { return t.ID == task })
+}
+
+// ReopenTask puts a task CloseTask closed back among the open tasks.
+func (s *Store) ReopenTask(task string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.closed[task]; ok {
+		delete(s.closed, task)
+		s.Tasks = append(s.Tasks, t)
+	}
+}
+
+// RestoreOwnerUtterance takes back a line's correction, so its triage stands, and puts link back as its link (nil:
+// none), as db.RestoreOwnerUtterance does.
+func (s *Store) RestoreOwnerUtterance(_ context.Context, id int64, link *db.TaskWordsLink) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.rows, func(r db.OwnerUtteranceRow) bool { return r.ID == id })
+	if i < 0 {
+		return db.ErrUtteranceMissing
+	}
+	s.rows[i].Corrected, s.rows[i].CorrectedAt = "", time.Time{}
+	w := s.words()
+	delete(w.links, id)
+	if link != nil {
+		w.links[id] = *link
+	}
+	return nil
+}
+
+// UnseeTaskWordsTask makes a task the triage opened new again.
+func (s *Store) UnseeTaskWordsTask(_ context.Context, task string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.words().seen, task)
+	return nil
+}
+
+// Ask keeps an ask_user card in session, asked at at, with the owner's answers (question → answer; nil: not answered),
+// for Interactions.
+func (s *Store) Ask(session string, at time.Time, answers map[string]string, questions ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ix := proto.Interaction{ID: "ix_" + strconv.Itoa(len(s.asks)+1), SessionID: session, Kind: proto.IxQuestion, ToolName: "ask_user", CreatedAt: at}
+	for _, q := range questions {
+		ix.Questions = append(ix.Questions, proto.Question{Question: q})
+	}
+	rec := db.InteractionRecord{Interaction: ix, Status: "pending"}
+	if answers != nil {
+		rec.Status, rec.Resolution = "resolved", &proto.Resolution{Answers: answers}
+	}
+	s.asks = append(s.asks, rec)
+}
+
+// Interactions are the cards Ask kept in session, newest first.
+func (s *Store) Interactions(_ context.Context, _, session string, limit int) ([]db.InteractionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []db.InteractionRecord
+	for i := len(s.asks) - 1; i >= 0 && len(out) < limit; i-- {
+		if s.asks[i].Interaction.SessionID == session {
+			out = append(out, s.asks[i])
+		}
+	}
+	return out, nil
 }

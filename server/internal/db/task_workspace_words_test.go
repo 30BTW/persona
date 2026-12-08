@@ -233,3 +233,76 @@ func TestSearchTurnReply(t *testing.T) {
 		t.Fatalf("an item the index lacks: %v %v %v", before, after, err)
 	}
 }
+
+// A sort's step taken on the owner's answer is taken back (docs/assistant/owner-utterances.md "Sorting with Persona"):
+// the line has no correction again, so the triage's verdict stands and the owner's corrections no longer list it, and
+// its link is the one put back (none, or the triage's); a task the triage opened is new again once unseen.
+func TestASortsCorrectionIsTakenBack(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, id := range []string{"todo_login", "todo_new"} {
+		if err := d.CreateTodo(ctx, TodoRow{ID: id, Title: id, ItemType: ItemTypeTask, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.PutOwnerUtterance(ctx, OwnerUtteranceRow{At: now, Channel: UtteranceChannelPersona, MachineID: "mac-1", SessionID: "main-1",
+		ItemID: "u1", Text: "and the logout too", Source: UtteranceSourceOwnerApp, Evidence: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.OwnerUtterances(ctx, OwnerUtteranceQuery{Since: now, Until: now.Add(time.Second), Limit: 10})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read back: %v %v", rows, err)
+	}
+	id := rows[0].ID
+	if err := d.SortOwnerUtteranceInto(ctx, OwnerUtteranceSorting{Triage: OwnerUtteranceTriage{ID: id, State: UtteranceStateSorted,
+		Triage: "new:todo_new", Reason: "opened it", Model: "m", PromptVersion: 1, At: now},
+		Link:   &TaskWordsLink{UtteranceID: id, TaskID: "todo_new", By: TaskWordsByTriage, Opened: true, At: now},
+		Opened: &TaskWordsOpened{TaskID: "todo_new", At: now}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CorrectOwnerUtterance(ctx, OwnerUtteranceCorrection{ID: id, Corrected: "task:todo_login", TaskID: "todo_login", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RestoreOwnerUtterance(ctx, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fixes, err := d.OwnerUtteranceCorrections(ctx, 10); err != nil || len(fixes) != 0 {
+		t.Fatalf("a correction taken back is still listed: %+v %v", fixes, err)
+	}
+	for _, task := range []string{"todo_login", "todo_new"} {
+		if lines, err := d.TaskOwnerUtterances(ctx, task); err != nil || len(lines) != 0 {
+			t.Fatalf("%s keeps the line: %+v %v", task, lines, err)
+		}
+	}
+	if err := d.RestoreOwnerUtterance(ctx, id, &TaskWordsLink{UtteranceID: id, TaskID: "todo_new", By: TaskWordsByTriage, Opened: true, At: now}); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := d.TaskOwnerUtterances(ctx, "todo_new")
+	if err != nil || len(lines) != 1 || lines[0].Triage != "new:todo_new" || lines[0].Corrected != "" {
+		t.Fatalf("the triage's link is not back: %+v %v", lines, err)
+	}
+	if err := d.RestoreOwnerUtterance(ctx, id+1000, nil); !errors.Is(err, ErrUtteranceMissing) {
+		t.Fatalf("a line that is not there: %v", err)
+	}
+	seen := func() bool {
+		t.Helper()
+		tasks, err := d.ProgressTasks(ctx, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range tasks {
+			if x.ID == "todo_new" {
+				return x.Seen
+			}
+		}
+		t.Fatal("the opened task is not listed")
+		return false
+	}
+	if err := d.SeeTaskWordsTask(ctx, "todo_new", now); err != nil || !seen() {
+		t.Fatalf("seen: %v", err)
+	}
+	if err := d.UnseeTaskWordsTask(ctx, "todo_new"); err != nil || seen() {
+		t.Fatalf("unseen: %v", err)
+	}
+}

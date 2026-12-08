@@ -37,9 +37,50 @@ type OwnerWordsProgressPort interface {
 
 	// Apply serves the owner's submit of the progress card's form (new tasks, unsure lines) on card key of conversation,
 	// applying it at once instead of sending it to the chat; ours is false for any other card, which the caller serves
-	// as it always does.
+	// as it always does. It also serves the card's sort action (the owner hands what waits to be sorted to the main
+	// chat) and the undo of what such a sort settled.
 	Apply(conversation, key string, in wire.ViewActionInput) (serve http.HandlerFunc, ours bool)
+
+	// SortItems, SortApply and SortDone are the tools of a sort the owner handed to the main chat, answered only to the
+	// conversation that sort went to (call names it): the batch with the open tasks it may go to, settling items of it,
+	// and the end of the sort (docs/assistant/owner-utterances.md "Sorting with Persona").
+	SortItems(ctx context.Context, call ToolCall) (string, error)
+	SortApply(ctx context.Context, call ToolCall, in OwnerWordsSortApply) (string, error)
+	SortDone(ctx context.Context, call ToolCall) (string, error)
 }
+
+// OwnerWordsSortApply is what the main chat settles of a sort's batch (workspace_sorting_apply's arguments), one step an
+// item.
+type OwnerWordsSortApply struct {
+	Items []OwnerWordsSortStep `json:"items"`
+}
+
+// OwnerWordsSortStep settles one item of the batch (Item, its id there): Do says how. Task is the open task it goes to
+// (attach: an id the batch offers, or new:<item> for a task this sort created). Title names a task it creates, With
+// the other items whose lines go into that task. Question is the exact question of an ask_user card the owner answered
+// about this item: a step taken on their answer, which create and close require. Why is the reason, in the owner's
+// language.
+type OwnerWordsSortStep struct {
+	Item     string           `json:"item"`
+	Do       OwnerWordsSortDo `json:"do"`
+	Task     string           `json:"task,omitempty"`
+	Title    string           `json:"title,omitempty"`
+	With     []string         `json:"with,omitempty"`
+	Question string           `json:"question,omitempty"`
+	Why      string           `json:"why"`
+}
+
+// OwnerWordsSortDo is how a step settles its item.
+type OwnerWordsSortDo string
+
+const (
+	OwnerWordsSortAttach  OwnerWordsSortDo = "attach"   // its lines go to an open task
+	OwnerWordsSortNotTask OwnerWordsSortDo = "not_task" // its lines are no task
+	OwnerWordsSortKeep    OwnerWordsSortDo = "keep"     // a task the triage opened stays (it is no longer new)
+	OwnerWordsSortCreate  OwnerWordsSortDo = "create"   // a new task, with its lines (and With's): on the owner's answer only
+	OwnerWordsSortClose   OwnerWordsSortDo = "close"    // a task the triage opened is none: closed, on the owner's answer only
+	OwnerWordsSortAsked   OwnerWordsSortDo = "asked"    // put to the owner on an ask_user card: the card says so
+)
 
 // OwnerWordsProgressAwayKey is the persona_settings key of the module setting that says how long away counts as away
 // (hours, a number; 0 for never), which the core keeps and the module that runs the progress reads.
@@ -62,6 +103,8 @@ var (
 	ErrOwnerWordsProgressRunning = errors.New("the progress of the owner's matters runs already")
 	// ErrOwnerWordsProgressNotRun: the call does not come from the current run's conversation.
 	ErrOwnerWordsProgressNotRun = errors.New("only the current progress run's conversation may use this tool")
+	// ErrOwnerWordsNotSorting: the call does not come from the conversation the owner handed their latest sort to.
+	ErrOwnerWordsNotSorting = errors.New("only the conversation the owner handed the items to sort to may use this tool, while they are pending")
 )
 
 // OwnerWordsProgressStart is what a request for a run got: a run started now (Started) or one already under way.
@@ -159,4 +202,16 @@ func (NoOwnerWordsProgress) Finish(context.Context, ToolCall, string) (string, e
 
 func (NoOwnerWordsProgress) Apply(string, string, wire.ViewActionInput) (http.HandlerFunc, bool) {
 	return nil, false
+}
+
+func (NoOwnerWordsProgress) SortItems(context.Context, ToolCall) (string, error) {
+	return "", ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) SortApply(context.Context, ToolCall, OwnerWordsSortApply) (string, error) {
+	return "", ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) SortDone(context.Context, ToolCall) (string, error) {
+	return "", ErrOwnerWordsProgressUnavailable
 }

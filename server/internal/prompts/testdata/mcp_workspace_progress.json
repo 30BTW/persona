@@ -436,5 +436,242 @@
         }
       }
     }
+  },
+  "workspace_sorting_apply/en": {
+    "Name": "workspace_sorting_apply",
+    "Description": "Settle items of the sort, each with a one-line reason in the owner's language. On your own: not_task, attach (task t… or new:\u003citem\u003e), keep (a task opened earlier). Only on the owner's answer to an ask_user card in this conversation, with question set to that exact question: create (title; with puts other items into it) and close. asked marks the items you put to the owner. Each item answers on its own line; the owner can undo any from the card.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "item",
+              "do"
+            ],
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "do": {
+                "type": "string",
+                "enum": [
+                  "attach",
+                  "not_task",
+                  "keep",
+                  "create",
+                  "close",
+                  "asked"
+                ]
+              },
+              "task": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "with": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "question": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_sorting_apply/ja": {
+    "Name": "workspace_sorting_apply",
+    "Description": "整理の項目を片づけます。各項目に、オーナーの言語で一行の理由を付けます。自分で判断してよいもの：not_task、attach（task は t… か new:\u003c項目\u003e）、keep（以前自動で作られたタスク）。この会話の ask_user カードにオーナーが答えたときだけ、question にその質問をそのまま入れて：create（title、with でほかの項目も同じタスクへ）と close。asked はオーナーに聞いた項目の印です。結果は項目ごとに返り、オーナーはカードから元に戻せます。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "item",
+              "do"
+            ],
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "do": {
+                "type": "string",
+                "enum": [
+                  "attach",
+                  "not_task",
+                  "keep",
+                  "create",
+                  "close",
+                  "asked"
+                ]
+              },
+              "task": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "with": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "question": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_sorting_apply/zh-Hans": {
+    "Name": "workspace_sorting_apply",
+    "Description": "处理这批里的条目，每条写一句理由（用主人的语言）。可以自己定的：not_task、attach（task 填 t… 或 new:\u003c条目\u003e）、keep（以前自动建的任务）。只有主人在这段对话的 ask_user 卡上答过才能做的（question 填你问的那句原话）：create（title；with 把别的条目并进这件任务）和 close。asked 标记你已经问了主人的条目。每条单独返回结果；主人可以在卡片上撤销。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "item",
+              "do"
+            ],
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "do": {
+                "type": "string",
+                "enum": [
+                  "attach",
+                  "not_task",
+                  "keep",
+                  "create",
+                  "close",
+                  "asked"
+                ]
+              },
+              "task": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "with": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "question": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_sorting_done/en": {
+    "Name": "workspace_sorting_done",
+    "Description": "End the sort once you have told the owner what you settled and what you asked: the card's sort button comes back. Items still waiting for the owner's answer can be settled later.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  "workspace_sorting_done/ja": {
+    "Name": "workspace_sorting_done",
+    "Description": "片づけたことと聞いたことをオーナーに伝えたら、整理を終えます。カードに整理のボタンが戻ります。オーナーの答えを待っている項目は、あとからでも片づけられます。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  "workspace_sorting_done/zh-Hans": {
+    "Name": "workspace_sorting_done",
+    "Description": "告诉主人处理了什么、问了什么之后，结束这次整理：卡片上的整理按钮会回来。还在等主人回答的条目，之后仍可以处理。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  "workspace_sorting_items/en": {
+    "Name": "workspace_sorting_items",
+    "Description": "Only in the conversation the owner handed a sort to from the progress card: read its items (i1…), each with the owner's own words, when and where they said them and why the automatic sorting left it, and the open tasks (t1…) an item may go to.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  "workspace_sorting_items/ja": {
+    "Name": "workspace_sorting_items",
+    "Description": "オーナーが進み具合のカードからメインのチャットに渡した整理の会話の中だけで使います。振り分け待ちの項目（i1…）を読みます。各項目にはオーナー自身の言葉、いつどこで言ったか、自動の振り分けが決めかねた理由があり、項目を入れられる進行中のタスク（t1…）も返します。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  "workspace_sorting_items/zh-Hans": {
+    "Name": "workspace_sorting_items",
+    "Description": "只在主人从进展卡片交给你整理的那段对话里用：读这批待归类的条目（i1…），每条带主人的原话、在哪说的、什么时候说的、自动归类为什么没定，以及条目可以归进去的进行中任务（t1…）。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
   }
 }

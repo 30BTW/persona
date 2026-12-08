@@ -1,5 +1,7 @@
 package prompts
 
+import "strings"
+
 // OwnerWordsProgressStart is a progress run's brief, the first message of the conversation the run starts
 // (assistant/owner_words_progress_start, docs/assistant/owner-utterances.md "Progress"). Its instructions are English;
 // Language is the owner's (the language's own name, "English", "日本語"; empty for Simplified Chinese), which every text
@@ -124,4 +126,20 @@ type OwnerWordsProgressReadSession struct {
 	State     string `json:"state,omitempty"`
 	Turns     string `json:"turns"`
 	NotRead   string `json:"not_read,omitempty"`
+}
+
+// OwnerWordsSort is what the progress card hands the main chat when the owner taps its sort button
+// (assistant/owner_words_sort, docs/assistant/owner-utterances.md "Sorting with Persona"): a context block with the
+// instructions, in English, then the owner's request. Title names the block and Button the button the owner tapped,
+// Request is the request, all three in the owner's language; Count is how many items wait; Language is the owner's
+// (the language's own name, empty for Simplified Chinese), which everything the main chat writes about the items is in.
+type OwnerWordsSort struct {
+	Language               string
+	Title, Button, Request string
+	Count                  int
+}
+
+// RenderOwnerWordsSort renders the hand-off.
+func RenderOwnerWordsSort(d OwnerWordsSort) string {
+	return strings.TrimSuffix(render("assistant/owner_words_sort", d), "\n")
 }

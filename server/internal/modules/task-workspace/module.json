@@ -58,6 +58,9 @@
     "workspace_progress",
     "workspace_progress_read",
     "workspace_progress_write",
-    "workspace_progress_done"
+    "workspace_progress_done",
+    "workspace_sorting_items",
+    "workspace_sorting_apply",
+    "workspace_sorting_done"
   ]
 }

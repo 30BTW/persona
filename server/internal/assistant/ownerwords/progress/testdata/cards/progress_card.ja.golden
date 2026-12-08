@@ -88,6 +88,14 @@
       "title": "新しいタスクと未確定の振り分け",
       "items": [
         {
+          "type": "button",
+          "title": "Persona に 3件を整理してもらう",
+          "action": {
+            "id": "sort",
+            "reply": "振り分け待ちの 3件を整理して"
+          }
+        },
+        {
           "type": "row",
           "title": "Write the release notes for 2.3",
           "badge": {

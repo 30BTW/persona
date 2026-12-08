@@ -234,13 +234,15 @@ func (w *testWords) OwnerWordsProgress() modapi.OwnerWordsProgressPort { return 
 // a test asks about, how often a run was asked for, and what the run's tools passed on.
 type testProgress struct {
 	modapi.OwnerWordsProgressPort
-	away     func(json.RawMessage) time.Duration
-	starts   int
-	running  bool
-	written  []modapi.OwnerWordsProgressWrite
-	read     []modapi.OwnerWordsProgressRead
-	finished []string
-	callers  []modapi.ToolCall
+	away      func(json.RawMessage) time.Duration
+	starts    int
+	running   bool
+	written   []modapi.OwnerWordsProgressWrite
+	read      []modapi.OwnerWordsProgressRead
+	finished  []string
+	callers   []modapi.ToolCall
+	sorted    []modapi.OwnerWordsSortStep
+	sortCalls int
 }
 
 func (p *testProgress) Run(_ context.Context, away func(json.RawMessage) time.Duration) error {
@@ -268,6 +270,21 @@ func (p *testProgress) Write(_ context.Context, call modapi.ToolCall, w modapi.O
 
 func (p *testProgress) Finish(_ context.Context, call modapi.ToolCall, note string) (string, error) {
 	p.callers, p.finished = append(p.callers, call), append(p.finished, note)
+	return "done", nil
+}
+
+func (p *testProgress) SortItems(_ context.Context, call modapi.ToolCall) (string, error) {
+	p.callers, p.sortCalls = append(p.callers, call), p.sortCalls+1
+	return "items", nil
+}
+
+func (p *testProgress) SortApply(_ context.Context, call modapi.ToolCall, in modapi.OwnerWordsSortApply) (string, error) {
+	p.callers, p.sortCalls, p.sorted = append(p.callers, call), p.sortCalls+1, append(p.sorted, in.Items...)
+	return "applied", nil
+}
+
+func (p *testProgress) SortDone(_ context.Context, call modapi.ToolCall) (string, error) {
+	p.callers, p.sortCalls = append(p.callers, call), p.sortCalls+1
 	return "done", nil
 }
 

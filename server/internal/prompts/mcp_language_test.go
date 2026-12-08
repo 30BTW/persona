@@ -115,6 +115,7 @@ func TestMCPWorkspaceGovernanceGoldens(t *testing.T) {
 
 var workspaceProgressTools = []string{
 	"workspace_progress", "workspace_progress_read", "workspace_progress_write", "workspace_progress_done",
+	"workspace_sorting_items", "workspace_sorting_apply", "workspace_sorting_done",
 }
 
 func TestMCPWorkspaceProgressGoldens(t *testing.T) {

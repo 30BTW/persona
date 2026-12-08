@@ -125,6 +125,35 @@ func (d *DB) CorrectOwnerUtterance(ctx context.Context, c OwnerUtteranceCorrecti
 	})
 }
 
+// RestoreOwnerUtterance takes back the correction of the line id that a sort made on the owner's answer, in one
+// transaction: the line has no correction again, so its triage stands, and its link is link again (the triage's, nil
+// for none). ErrUtteranceMissing when there is no such line (docs/assistant/owner-utterances.md "Sorting with Persona").
+func (d *DB) RestoreOwnerUtterance(ctx context.Context, id int64, link *TaskWordsLink) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE owner_utterances SET corrected = '', corrected_at = NULL WHERE id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrUtteranceMissing
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM task_workspace_utterances WHERE utterance_id = $1`, id); err != nil {
+			return err
+		}
+		if link == nil {
+			return nil
+		}
+		return putTaskWordsLink(ctx, tx, *link, false)
+	})
+}
+
+// UnseeTaskWordsTask takes back that the owner has seen the task the triage opened: it is new again (a sort's keep
+// undone).
+func (d *DB) UnseeTaskWordsTask(ctx context.Context, task string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE task_workspace_tasks SET seen_at = NULL WHERE task_id = $1`, task)
+	return err
+}
+
 // PendingOwnerUtterances are the lines still waiting for a triage that arrived at or after since and that the owner has
 // not sorted themselves, newest first, at most limit.
 func (d *DB) PendingOwnerUtterances(ctx context.Context, since time.Time, limit int) ([]OwnerUtteranceRow, error) {

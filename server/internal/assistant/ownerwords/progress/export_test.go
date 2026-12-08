@@ -31,3 +31,14 @@ func Settle(p *Progress) {
 
 // Refresh is the loop's tick keeping the card current (refresh), as its ticker would.
 func Refresh(p *Progress) { p.refresh(context.Background()) }
+
+// SortQuiet makes the sort under way look quiet for d and lets the loop's check end it, as its ticker would.
+func SortQuiet(p *Progress, d time.Duration) {
+	ctx := context.Background()
+	p.updateState(ctx, func(s *state) {
+		if s.Sort != nil {
+			s.Sort.Last = s.Sort.Last.Add(-d)
+		}
+	})
+	p.sortLapse(ctx)
+}
