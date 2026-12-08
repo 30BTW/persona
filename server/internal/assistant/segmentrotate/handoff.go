@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -282,6 +283,12 @@ func SanitizeText(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// ClipSummaryUTF8Bytes bounds a handoff summary to at most maxBytes valid UTF-8 bytes,
+// prioritizing structured checkpoint summary sections over leading "# User Requests".
+func ClipSummaryUTF8Bytes(s string, maxBytes int) string {
+	return textfmt.ClipHandoffSummaryBytes(s, maxBytes)
+}
+
 // BoundHandoff sanitizes and enforces UTF-8 byte limits on every cross-segment handoff field.
 func BoundHandoff(fromLauncher, fromModel, summary string, recent []prompts.HandoffTurn, partial bool) (launcher, model, outSummary string, outRecent []prompts.HandoffTurn, outPartial bool) {
 	outPartial = partial
@@ -294,7 +301,7 @@ func BoundHandoff(fromLauncher, fromModel, summary string, recent []prompts.Hand
 	if summary != "" {
 		clean := SanitizeText(summary)
 		if len(clean) > SummaryMaxBytes {
-			clean = ClipUTF8Bytes(clean, SummaryMaxBytes)
+			clean = ClipSummaryUTF8Bytes(clean, SummaryMaxBytes)
 			outPartial = true
 		}
 		outSummary = clean
@@ -361,10 +368,10 @@ func RenderBoundedHandoff(language, fromLauncher, fromModel, summary string, rec
 		if len(renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes && cleanSummary != "" {
 			orig := cleanSummary
 			firstTooLong := sort.Search(len(orig)+1, func(budget int) bool {
-				return len(renderBlock(ClipUTF8Bytes(orig, budget), cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes
+				return len(renderBlock(ClipSummaryUTF8Bytes(orig, budget), cleanRecent, cleanOpenTodos, isPartial, "")) > BlockMaxBytes
 			})
 			if firstTooLong > 0 {
-				cleanSummary = ClipUTF8Bytes(orig, firstTooLong-1)
+				cleanSummary = ClipSummaryUTF8Bytes(orig, firstTooLong-1)
 			} else {
 				cleanSummary = ""
 			}

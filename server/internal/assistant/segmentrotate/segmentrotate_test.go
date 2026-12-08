@@ -498,3 +498,48 @@ func TestFormatOpenTodoPointersZeroOverheadOrderingAndStrictUTF8Budget(t *testin
 		}
 	}
 }
+
+func TestBoundHandoffPreservesCheckpointSummaryOverLargeUserRequests(t *testing.T) {
+	reqs := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("raw request payload ", 480) + "\n\n"
+	core := "<summary>\n## Decisions\n" + strings.Repeat("Keep bounded handoff summary.\n", 110) + "\n## Next Steps\nVerify deployment.\n</summary>"
+	summary := reqs + core + "\n\n# Conversation Logs\n- log.jsonl"
+	if len(summary) <= SummaryMaxBytes {
+		t.Fatalf("test fixture must exceed SummaryMaxBytes, got %d", len(summary))
+	}
+
+	_, _, outSummary, _, partial := BoundHandoff("agy", "model-x", summary, nil, false)
+	if !partial {
+		t.Fatalf("expected partial=true when summary exceeds SummaryMaxBytes")
+	}
+	if len(outSummary) > SummaryMaxBytes || !utf8.ValidString(outSummary) {
+		t.Fatalf("invalid outSummary: bytes=%d valid=%v", len(outSummary), utf8.ValidString(outSummary))
+	}
+	if !strings.HasPrefix(outSummary, core) {
+		t.Fatalf("expected core <summary> intact at start of bounded handoff summary, got prefix %q", outSummary[:min(120, len(outSummary))])
+	}
+}
+
+func TestRenderBoundedHandoffShrinksUserRequestsBeforeCoreSummary(t *testing.T) {
+	// Total summary is under SummaryMaxBytes (12 KB), but combined with recent turns + open todos
+	// exceeds BlockMaxBytes (16 KB), forcing RenderBoundedHandoff to shrink the summary.
+	reqs := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 500) + "\n\n"
+	core := "<summary>\n## Decisions\nPreserve this core decision.\n\n## Next Steps\nKeep tail intact.\n</summary>"
+	summary := reqs + core
+	if len(summary) >= SummaryMaxBytes {
+		t.Fatalf("fixture should be under SummaryMaxBytes to test RenderBoundedHandoff shrink path: %d", len(summary))
+	}
+	openTodos := strings.Repeat("- todo_item [open] pending verification step\n", 45)
+	// Ensure summary + openTodos + template wrapper exceeds BlockMaxBytes even after recent turns drop.
+	longSummary := "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 650) + "\n\n" + core
+	if len(longSummary) >= SummaryMaxBytes {
+		longSummary = "# Resuming from a compaction\n\n# User Requests\n1. " + strings.Repeat("verbose request ", 580) + "\n\n" + core
+	}
+	rendered := RenderBoundedHandoff("en", "agy", "model-x", longSummary, nil, openTodos, false, "continue")
+	prefix := strings.TrimSuffix(rendered, "continue")
+	if len(prefix) > BlockMaxBytes || !utf8.ValidString(rendered) {
+		t.Fatalf("RenderBoundedHandoff violated bounds: prefix=%d valid=%v", len(prefix), utf8.ValidString(rendered))
+	}
+	if !strings.Contains(prefix, "Preserve this core decision.") || !strings.Contains(prefix, "Keep tail intact.") {
+		t.Fatalf("RenderBoundedHandoff lost core <summary> content")
+	}
+}

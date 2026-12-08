@@ -539,6 +539,125 @@ func TestAssistantRuntimeHandoffRestoresTruncatedAgyCheckpointFromFullExport(t *
 	}
 }
 
+func TestAssistantRuntimeHandoffPreservesCoreSummaryWhenUserRequestsExceedBudget(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	n, host, _ := runtimeCompactFixture(t)
+	conv := strings.TrimPrefix(runtimeCompactTestID, agyAgent+"-")
+
+	var reqs strings.Builder
+	reqs.WriteString("# Resuming from a compaction\n\n# User Requests\n")
+	reqs.WriteString("The following were user requests from the truncated conversation in chronological order:\n")
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&reqs, "%d. Request %d %s\n", i, i, strings.Repeat("verbose user context ", 45))
+	}
+	// ~9.6 KB of leading user requests + ~3.8 KB of core summary = ~13.4 KB > 12 KB.
+	coreSummary := "<summary>\n## Decisions\n" + strings.Repeat("Keep protocol backward compatible.\n", 80) +
+		"\n## Active Tasks\n- Verify handoff summary ordering.\n\n## Next Steps\n- Ship regression test.\n</summary>"
+	checkpoint := reqs.String() + "\n" + coreSummary + "\n\n# Conversation Logs\n- /tmp/example/transcript.jsonl\n"
+	if len(checkpoint) <= handoffSummaryMaxBytes {
+		t.Fatalf("test fixture too small: %d bytes", len(checkpoint))
+	}
+
+	line := fmt.Sprintf(`{"step_index":0,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"2026-11-30T10:00:00Z","content":%q}`+"\n", checkpoint)
+	agyTestFile(t, n.agyDataRoot(), conv, line)
+
+	host.mu.Lock()
+	host.answer = func(string, json.RawMessage) (any, error) {
+		return map[string]any{"items": []proto.Item{}}, nil
+	}
+	host.mu.Unlock()
+
+	raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": runtimeCompactTestID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Handoff
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Summary) == 0 || len(got.Summary) > handoffSummaryMaxBytes || !utf8.ValidString(got.Summary) {
+		t.Fatalf("handoff summary violated bounds: bytes=%d valid=%v", len(got.Summary), utf8.ValidString(got.Summary))
+	}
+	if !strings.HasPrefix(got.Summary, coreSummary) {
+		t.Fatalf("core <summary> was not placed intact at the beginning of handoff summary (got len=%d)", len(got.Summary))
+	}
+	if !strings.Contains(got.Summary, "Ship regression test.") {
+		t.Fatalf("tail of <summary> was lost during clipping")
+	}
+	if !strings.Contains(got.Summary, "# User Requests\n") || !strings.Contains(got.Summary, "10. Request 10") {
+		t.Fatalf("remaining budget did not preserve recent user requests")
+	}
+}
+
+func TestAssistantRuntimeHandoffPreservesPreviousSessionSummaryHeadingWithoutXML(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	n, host, _ := runtimeCompactFixture(t)
+	conv := strings.TrimPrefix(runtimeCompactTestID, agyAgent+"-")
+
+	reqs := "# User Requests\n1. " + strings.Repeat("background prompt ", 550) + "\n\n"
+	core := "# Previous Session Summary:\n## Decisions\n- Retain priority clipping.\n\n## Open Todos\n- Confirm CI checks pass."
+	checkpoint := reqs + core + "\n\n# Artifacts\n- plan.md\n"
+	if len(checkpoint) <= handoffSummaryMaxBytes {
+		checkpoint = "# User Requests\n1. " + strings.Repeat("background prompt ", 700) + "\n\n" + core + "\n\n# Artifacts\n- plan.md\n"
+	}
+
+	line := fmt.Sprintf(`{"step_index":0,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"2026-11-30T10:00:00Z","content":%q}`+"\n", checkpoint)
+	agyTestFile(t, n.agyDataRoot(), conv, line)
+
+	host.mu.Lock()
+	host.answer = func(string, json.RawMessage) (any, error) {
+		return map[string]any{"items": []proto.Item{}}, nil
+	}
+	host.mu.Unlock()
+
+	raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": runtimeCompactTestID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Handoff
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Summary) > handoffSummaryMaxBytes || !utf8.ValidString(got.Summary) {
+		t.Fatalf("invalid summary bounds: bytes=%d valid=%v", len(got.Summary), utf8.ValidString(got.Summary))
+	}
+	if !strings.HasPrefix(got.Summary, core) {
+		t.Fatalf("expected # Previous Session Summary section intact at start, got prefix %q", got.Summary[:min(120, len(got.Summary))])
+	}
+}
+
+func TestAssistantRuntimeHandoffClipsOversizedXMLSummaryUTF8Safely(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	n, host, _ := runtimeCompactFixture(t)
+	conv := strings.TrimPrefix(runtimeCompactTestID, agyAgent+"-")
+
+	checkpoint := "# User Requests\n1. " + strings.Repeat("old prompt ", 300) + "\n\n" +
+		"<summary>\n" + strings.Repeat("摘要✅", 2500) + "\n</summary>"
+	line := fmt.Sprintf(`{"step_index":0,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"2026-11-30T10:00:00Z","content":%q}`+"\n", checkpoint)
+	agyTestFile(t, n.agyDataRoot(), conv, line)
+
+	host.mu.Lock()
+	host.answer = func(string, json.RawMessage) (any, error) {
+		return map[string]any{"items": []proto.Item{}}, nil
+	}
+	host.mu.Unlock()
+
+	raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": runtimeCompactTestID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Handoff
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Summary) == 0 || len(got.Summary) > handoffSummaryMaxBytes || !utf8.ValidString(got.Summary) || !strings.HasSuffix(got.Summary, "…") {
+		t.Fatalf("oversized <summary> was not safely truncated: bytes=%d valid=%v", len(got.Summary), utf8.ValidString(got.Summary))
+	}
+	if !strings.HasPrefix(got.Summary, "<summary>\n摘要") || strings.Contains(got.Summary, "# User Requests") {
+		t.Fatalf("oversized <summary> should spend full budget on core summary")
+	}
+}
+
 // Only a silent (node-initiated) compaction keeps the published status at its pre-compaction idle/done value while the
 // runtime reports working (#14686). Silent gating follows main (#16628): an explicit assistant.compact, including the
 // manager's automatic main-conversation trigger, publishes the runtime's working status.
