@@ -43,6 +43,7 @@ type chatData struct {
 	// What the core answers, when a test sets it.
 	resolve        func(t assistantwire.ChatTarget) (assistantwire.ChatResolved, error)
 	answer         func(id string, r proto.Resolution) (bool, error)
+	answerStatus   assistantwire.InteractionResolveStatus
 	view           func(ix proto.Interaction) assistantwire.AskView
 	route          func(ix proto.Interaction) assistantwire.AskRoute
 	sensitive      func(ix proto.Interaction) bool
@@ -430,19 +431,23 @@ func (s *Service) AskPending(id string) (proto.Interaction, bool) {
 }
 
 func (s *Service) ResolveInteraction(ctx context.Context, id string, r proto.Resolution, action string) (bool, error) {
-	return s.ResolveInteractionAt(ctx, id, r, action, nil)
+	receipt, err := s.ResolveInteractionAt(ctx, id, r, action, nil)
+	return receipt.OK, err
 }
 
-func (s *Service) ResolveInteractionAt(_ context.Context, id string, r proto.Resolution, action string, expected *time.Time) (bool, error) {
+func (s *Service) ResolveInteractionAt(_ context.Context, id string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error) {
 	d := s.ch()
 	s.tmu.Lock()
 	d.resolved = append(d.resolved, resolvedAnswer{id: id, r: r, action: action, expected: expected})
 	answer := d.answer
+	status := d.answerStatus
 	s.tmu.Unlock()
+	ok := true
+	var err error
 	if answer != nil {
-		return answer(id, r)
+		ok, err = answer(id, r)
 	}
-	return true, nil
+	return assistantwire.InteractionResolveReceipt{OK: ok, Status: status}, err
 }
 
 func (s *Service) ValidateClarifyQuestion(string) error { return nil }

@@ -653,6 +653,11 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 	default:
 		return toast("error", i18n.T(l, "assistant-feishu_cards.unknown_action"))
 	}
+	// Keep queued questions in the ledger. Their terminal event owns the card edit,
+	// even when it races ahead of the resolve response.
+	if ix.CanQueueAnswer && ix.Kind == proto.IxQuestion && !r.Dismiss {
+		return s.submitQuestionFromCard(ctx, ix, r, action, feishuTarget{ChatID: strings.TrimSpace(a.Context.ChatID)}, a.Context.MessageID)
+	}
 	// This card is closed by the answer below, not again when the interaction ends.
 	// The occurrence check makes the optimistic removal a compare-and-swap: a
 	// replacement announced after the lookup must stay answerable.
@@ -672,8 +677,8 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		ok, err := s.h.ResolveInteractionAt(rctx, id, r, action, expected)
-		done <- outcome{ok, err}
+		receipt, err := s.h.ResolveInteractionAt(rctx, id, r, action, expected)
+		done <- outcome{receipt.OK, err}
 	}()
 	select {
 	case o := <-done:
@@ -730,6 +735,75 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 			}
 		}()
 		return toast("info", i18n.T(l, "assistant-feishu_cards.working_on_it"))
+	}
+}
+
+// A slow delivery outlives Feishu's callback. An eventual error still reaches the
+// person who tapped. Only interaction.ended edits the original question card.
+func (s core) submitQuestionFromCard(ctx context.Context, ix proto.Interaction, r proto.Resolution, action string, target feishuTarget, messageID string) *botcard.CardResponse {
+	baseCtx := context.WithoutCancel(ctx)
+	done := make(chan *botcard.CardResponse, 1)
+	s.t.workers.Add(1)
+	go func() {
+		defer s.t.workers.Done()
+		defer close(done)
+		cctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
+		defer cancel()
+		done <- s.submitQueueableQuestion(cctx, ix, r, action)
+	}()
+	timer := time.NewTimer(s.timing("card_answer_wait"))
+	defer timer.Stop()
+	handOff := func() *botcard.CardResponse {
+		s.t.workers.Add(1)
+		go func() {
+			defer s.t.workers.Done()
+			resp, ok := <-done
+			if ok && resp != nil && resp.Toast != nil && resp.Toast.Type == "error" && messageID != "" {
+				nctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+				defer cancel()
+				s.botNoteTo(nctx, target, messageID, resp.Toast.Content)
+			}
+		}()
+		return toast("info", i18n.T(s.botLang(ctx), "assistant-feishu_cards.working_on_it"))
+	}
+	select {
+	case resp, ok := <-done:
+		if ctx.Err() != nil {
+			if ok && resp != nil && resp.Toast != nil && resp.Toast.Type == "error" && messageID != "" {
+				s.t.workers.Add(1)
+				go func() {
+					defer s.t.workers.Done()
+					nctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+					defer cancel()
+					s.botNoteTo(nctx, target, messageID, resp.Toast.Content)
+				}()
+			}
+			return toast("info", i18n.T(s.botLang(ctx), "assistant-feishu_cards.working_on_it"))
+		}
+		return resp
+	case <-ctx.Done():
+		return handOff()
+	case <-timer.C:
+		return handOff()
+	}
+}
+
+func (s core) submitQueueableQuestion(ctx context.Context, ix proto.Interaction, r proto.Resolution, action string) *botcard.CardResponse {
+	l := s.botLang(ctx)
+	var occurrence *time.Time
+	if !ix.CreatedAt.IsZero() {
+		occurrence = &ix.CreatedAt
+	}
+	receipt, err := s.h.ResolveInteractionAt(ctx, ix.ID, r, action, occurrence)
+	switch {
+	case err != nil:
+		return toast("error", localizeCardResolveError(l, err, 120))
+	case !receipt.OK:
+		return toast("info", s.h.EndedText(l, string(receipt.Status), "assistant-feishu_cards.already_handled"))
+	case receipt.Status == assistantwire.InteractionResolveStatusQueued:
+		return toast("info", i18n.T(l, "assistant-codex_delivery.awaiting_receipt"))
+	default:
+		return toast("success", s.h.ResolutionText(l, ix, r))
 	}
 }
 

@@ -314,7 +314,7 @@ struct CardBlockedLine: View {
     var body: some View {
         // The interface stops at xxxLarge (RootView): there the words wrap beside the button.
         HStack(spacing: Theme.Space.s) {
-            Text(text)
+            Text(block.message)
                 .font(Theme.Font.caption).foregroundStyle(Theme.cautionText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -338,12 +338,5 @@ struct CardBlockedLine: View {
         .background { GeometryReader { Color.clear.preference(key: Height.self, value: $0.size.height) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.card.blocked")
-    }
-
-    private var text: String {
-        switch block {
-        case .attach: String(localized: "Attach live to answer it here, or answer it on the computer.")
-        case .computer: String(localized: "This session can't be answered from here. Answer it on the computer.")
-        }
     }
 }

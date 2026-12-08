@@ -52,17 +52,30 @@ export function isStoppedAgent(s: Session | undefined): boolean {
   return Boolean(c && c.read === true && c.terminal === true && !c.send);
 }
 
-/** A script request explicitly outside a session has no session-source approval
- *  policy. A nonempty session id still requires its real session metadata. */
-export function interactionCanAnswer(ix: Pick<Interaction, "session_id">, session: Session | undefined): boolean {
-  return ix.session_id === "" || sessionCan(session, "approve");
+export function needsAnswer(ix: Pick<Interaction, "answer_delivery" | "question_source_unavailable">): boolean {
+  return !ix.question_source_unavailable && ix.answer_delivery !== "queued" && ix.answer_delivery !== "unconfirmed";
+}
+
+type AnswerTarget = Pick<Interaction, "session_id"> & Partial<Pick<Interaction,
+  "machine_id" | "kind" | "agent" | "tool_name" | "questions" | "terminal_only" | "question_source_unavailable">>;
+
+/** Desktop Codex can receive an async answer through its message route even when it has no approval channel. */
+export function interactionCanAnswer(ix: AnswerTarget, session: Session | undefined): boolean {
+  if (ix.terminal_only || ix.question_source_unavailable) return false;
+  const native = ix.kind === "question" && ix.agent === "codex" && ix.tool_name === "request_user_input_async";
+  if (native && (session?.is_subagent || session?.parent_thread_id || session?.source_kind === "identity_conflict")) return false;
+  if (ix.session_id === "" || sessionCan(session, "approve")) return true;
+  return Boolean(session?.capabilities?.answer_questions && sessionCan(session, "send")
+    && ix.machine_id === session.machine_id && ix.session_id === session.session_id
+    && native && ix.questions?.length);
 }
 
 /** Why this page can't answer a card (#7497), as iOS (#6868) and Android (`approvalBlockedReason`) say it: null when it
  *  can; "attach" when linking the session live would let it (a Codex thread Persona hasn't joined yet); else "computer",
  *  an unknown session included. */
-export function answerBlock(ix: Pick<Interaction, "session_id">, session: Session | undefined): "attach" | "computer" | null {
+export function answerBlock(ix: AnswerTarget, session: Session | undefined): "attach" | "computer" | null {
   if (interactionCanAnswer(ix, session)) return null;
+  if (ix.terminal_only || ix.question_source_unavailable) return "computer";
   return sessionCan(session, "attach") ? "attach" : "computer";
 }
 

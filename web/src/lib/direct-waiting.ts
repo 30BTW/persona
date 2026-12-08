@@ -1,3 +1,4 @@
+import { needsAnswer } from "./format";
 import { decisionDismissed, reviewState } from "./supervision";
 import { decisionLaterKey, openSupervisorNeedsUser, type NeedsYouItem } from "./assistant-entries";
 import { decisionKey } from "./decision-pager";
@@ -15,7 +16,7 @@ function hasEscalationContext(ix: Interaction): boolean {
  *  `delegate` context). Unescalated Agent plan/permission approvals and terminal dialogs, and cards still held by a
  *  supervisor (`delegating`), stay out. */
 export function directUserInteraction(ix: Interaction): boolean {
-  return !ix.delegating && (
+  return needsAnswer(ix) && !ix.delegating && (
     ix.kind === "question" ||
     ix.kind === "elicitation" ||
     (ix.kind === "permission" && (

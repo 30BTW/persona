@@ -116,6 +116,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(24 * time.Hour).UTC(), Screen: trimScreen(text), Dialog: d,
 		Secret: screen.SecretPrompt(text),
 	})
+	ix.TerminalOnly = sess.Agent == "codex" && screen.CodexHooksReview(text)
 	ix.DecisionClass = screenDecisionClass(ix)
 	s.fleet.mu.Lock()
 	if s.screenHandedBackLocked(machine, sess.SessionID, id, d != nil) {
@@ -147,6 +148,9 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	back, rang, told := s.screenBackLocked(machine, sess.SessionID, id, d != nil, time.Now())
 	// Back from a detach: its predecessor's ring is carried (announced), and whether it was the user's (told).
 	p := &pending{ix: ix, announced: rang || !back && d != nil, told: told, local: func(_ context.Context, r proto.Resolution) error {
+		if ix.TerminalOnly {
+			return errCodexTerminalReview
+		}
 		if r.Dismiss {
 			return nil
 		}
@@ -176,6 +180,10 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	s.ixMapLocked()[id] = p
 	s.fleet.mu.Unlock()
 	s.record(ix)
+	if ix.TerminalOnly {
+		s.tellApps(ix)
+		return
+	}
 	if back && !told && supervisedScreen(ix) && s.restoreRoute(ctx, ix) {
 		return // Reconnecting a terminal must not lose a question held by its supervisor.
 	}

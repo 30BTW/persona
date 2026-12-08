@@ -298,7 +298,10 @@ final class AppModel {
     private(set) var interactions: [String: Interaction] = [:] {
         didSet {
             let settled = oldValue.filter { interactions[$0.key] == nil }
-            for uid in settled.keys { answerDeliveryChangedAt[uid] = nil }
+            for uid in settled.keys {
+                answerDeliveryChangedAt[uid] = nil
+                interactionSourceObservedAt[uid] = nil
+            }
             saveSnapshot(); countBadges(); withdrawSettled(settled)
             PermissionDiff.prewarm(interactions.lazy.filter { oldValue[$0.key] == nil }.map(\.value))
             lookUpCardSessions()
@@ -475,6 +478,8 @@ final class AppModel {
     @ObservationIgnored var interactionsListedAt: [String: Date] = [:]
     /// A snapshot requested earlier cannot undo a newer delivery update for the same card (#21586).
     @ObservationIgnored private var answerDeliveryChangedAt: [String: Date] = [:]
+    // Availability comes from the node's inventory. An answer acknowledgement only describes delivery.
+    @ObservationIgnored private var interactionSourceObservedAt: [String: Date] = [:]
     /// Interactions ended locally (answered, cancelled or gone), by `uid`: neither the full list nor a card frame brings
     /// them back (#1688, #1521). By `uid`, not the hub's id: another group's card with the same id is another card.
     @ObservationIgnored var endedInteractionIDs: Set<String> = []
@@ -4077,6 +4082,7 @@ final class AppModel {
     /// One group's pending interactions (the other groups' stay). `askedAt`: when the hub was asked for this list; the
     /// pushes delivered before then that it does not have are over (#3513).
     func replaceInteractions(_ group: String, _ list: [Interaction], askedAt: Date? = nil) {
+        let sourceObservedAt = askedAt ?? .now
         var all = interactions.filter { $0.value.group != group }
         for ix in list where !endedInteraction(ix) {
             // The current group was filtered out of `all`: compare with the displayed value too, or an older
@@ -4086,19 +4092,27 @@ final class AppModel {
                 // the last live card; an older snapshot never replaces a newer one.
                 if laterOccurrence(occurrence(ix), than: occurrence(current)) {
                     answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
+                    interactionSourceObservedAt[ix.uid] = sourceObservedAt
                     all[ix.uid] = ix
                 } else {
                     var updated = current
-                    if sameOccurrence(occurrence(ix), occurrence(current)),
-                       (askedAt ?? .distantFuture) >= (answerDeliveryChangedAt[ix.uid] ?? .distantPast) {
-                        updated.answerDelivery = ix.answerDelivery
-                        updated.canQueueAnswer = ix.canQueueAnswer
-                        noteAnswerDelivery(updated, replacing: current)
+                    if sameOccurrence(occurrence(ix), occurrence(current)) {
+                        if (askedAt ?? .distantFuture) >= (answerDeliveryChangedAt[ix.uid] ?? .distantPast) {
+                            updated.answerDelivery = ix.answerDelivery
+                            updated.canQueueAnswer = ix.canQueueAnswer
+                            noteAnswerDelivery(updated, replacing: current)
+                        }
+                        if sourceObservedAt >= (interactionSourceObservedAt[ix.uid] ?? .distantPast) {
+                            updated.terminalOnly = ix.terminalOnly
+                            updated.questionSourceUnavailable = ix.questionSourceUnavailable
+                            interactionSourceObservedAt[ix.uid] = sourceObservedAt
+                        }
                     }
                     all[ix.uid] = updated
                 }
             } else {
                 if ix.answerDelivery != nil { answerDeliveryChangedAt[ix.uid] = .now }
+                interactionSourceObservedAt[ix.uid] = sourceObservedAt
                 all[ix.uid] = ix
             }
         }
@@ -4893,6 +4907,7 @@ final class AppModel {
             } else {
                 answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
             }
+            interactionSourceObservedAt[ix.uid] = .now
             interactions[ix.uid] = ix
             noteScreenCard(ix, live: true)
             if announces { Haptics.attention() }
@@ -5083,8 +5098,9 @@ final class AppModel {
     func resolve(_ ix: Interaction, _ r: Resolution, handoffCard: Bool = false) async {
         // To the hub of the interaction's own group (docs/protocol/multi-hub.md「Connections and routing」).
         // A stopped Agent's work card still takes the answers that send it nothing: put off, or dismissed (#6839).
-        guard (interactions[ix.uid] ?? ix).answerDeliveryState?.blocksAnswer != true,
-              canAnswer(ix) || ix.isLocalResolution(r), let api = api(ix.group) else { return }
+        let current = interactions[ix.uid] ?? ix
+        guard !current.answerLocked, canAnswer(current) || current.isLocalResolution(r),
+              let api = api(ix.group) else { return }
         if let phrase = r.ownerApprovalPhrase {
             guard ix.ownerApprovalPhrase == phrase else { return }
         }

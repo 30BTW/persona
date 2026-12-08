@@ -3,6 +3,8 @@ package transcript
 import (
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Rollout lines as codex-cli 0.153.4 / 0.163.0 write them (shapes from recorded rollouts, content made up).
@@ -160,5 +162,57 @@ func TestCodexAsksRejectedCall(t *testing.T) {
 	item := strings.Replace(askAsyncItem, "call_a1", "call_bad", 1)
 	if open := feed(item, badOut).Open(); len(open) != 0 {
 		t.Errorf("rejected yet open: %+v", open)
+	}
+}
+
+func TestCodexNativeReceiptAcrossMessages(t *testing.T) {
+	a := feed(askAsyncItem, strings.ReplaceAll(askAsyncItem, "call_a1", "call_b2"))
+	one := CodexReply{QuestionItemID: QuestionItemID("call_a1", 0), Answer: "Green"}
+	two := CodexReply{QuestionItemID: QuestionItemID("call_b2", 0), Answer: "Blue"}
+	a.ExpectReply(CodexReplyMessage([]CodexReply{one, two}))
+	bogus := two
+	bogus.QuestionItemID = `["another_tool","call_b2",0]`
+	a.Feed([]byte(userLine(CodexReplyMessage([]CodexReply{one, bogus}))))
+	if a.ReplySeen() || len(a.Facts()) != 1 || len(a.Open()) != 1 {
+		t.Fatal("unrelated index/tool completed a batch")
+	}
+	a.Feed([]byte(userLine(CodexReplyMessage([]CodexReply{one, two}))))
+	facts := a.Facts()
+	if !a.ReplySeen() || len(a.Open()) != 0 || len(facts) != 2 || *facts[0].Answer != "Green" || *facts[1].Answer != "Blue" || facts[1].CreatedAt.IsZero() {
+		t.Fatalf("wrong native facts: %+v", facts)
+	}
+	a.ExpectReply("")
+	if len(a.Facts()) != 2 {
+		t.Fatal("unregistering an RPC erased native evidence")
+	}
+}
+
+func TestCodexInterruptedQuestionWitnesses(t *testing.T) {
+	reply := CodexReplyMessage([]CodexReply{{QuestionItemID: QuestionItemID("call_a1", 0), Answer: "Green"}})
+	for _, moved := range []bool{false, true} {
+		a := feed(askAsyncItem)
+		original := a.Open()[0]
+		a.ExpectReply(reply)
+		a.Feed([]byte(askAborted))
+		if !a.CanAnswerAfterInterrupt(original) || a.Facts()[0].WithdrawalReason != proto.CodexQuestionTurnAborted {
+			t.Fatal("the interrupt discarded the original occurrence")
+		}
+		if moved {
+			a.Feed([]byte(userLine("I changed the task")))
+			if a.CanAnswerAfterInterrupt(original) {
+				t.Fatal("the first selection could be sent into a replacement turn")
+			}
+		}
+		a.Feed([]byte(userLine(reply)))
+		f := a.Facts()[0]
+		if moved && (a.ReplySeen() || f.Answer != nil || f.WithdrawalReason != proto.CodexQuestionSuperseded) {
+			t.Fatal("a stale answer replaced a definitive withdrawal")
+		}
+		if !moved && (!a.ReplySeen() || f.Answer == nil || *f.Answer != "Green" || f.Withdrawn || f.WithdrawalReason != "") {
+			t.Fatal("the exact answer after the interrupt did not confirm")
+		}
+		if a.CanAnswerAfterInterrupt(original) {
+			t.Fatal("a second delivery was eligible")
+		}
 	}
 }

@@ -389,7 +389,7 @@ func (h larkHost) ResolveInteraction(ctx context.Context, id string, r proto.Res
 	return h.s.resolveInteraction(ctx, channel.Feishu, id, r, action)
 }
 
-func (h larkHost) ResolveInteractionAt(ctx context.Context, id string, r proto.Resolution, action string, expected *time.Time) (bool, error) {
+func (h larkHost) ResolveInteractionAt(ctx context.Context, id string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error) {
 	return h.s.resolveInteractionAt(ctx, channel.Feishu, id, r, action, expected)
 }
 

@@ -29,11 +29,34 @@ const linkedCaps = { read: true, send: true, approve: true, attach: false };
 const unjoined = row(unjoinedCaps, "codex_app_server");
 const subagent = row({ read: true, send: false, approve: false, attach: false }, "codex_app_server");
 
+const desktopQuestion: Interaction = { ...question, agent: "codex", tool_name: "request_user_input_async" };
+const desktopCaps = { read: true, send: true, approve: false, answer_questions: true };
+const desktopSession = row(desktopCaps, "codex_history");
+
 describe("answerBlock", () => {
+  it("keeps terminal-only and temporarily unreadable cards off every in-page answer route", () => {
+    for (const flag of [{ terminal_only: true }, { question_source_unavailable: true }]) {
+      expect(answerBlock({ ...desktopQuestion, ...flag }, desktopSession)).toBe("computer");
+      expect(answerBlock({ ...desktopQuestion, ...flag }, row(linkedCaps, "codex_app_server"))).toBe("computer");
+    }
+  });
+  it("uses the native answer capability only for a matching writable Codex question", () => {
+    expect(answerBlock(desktopQuestion, desktopSession)).toBeNull();
+    for (const session of [row({ ...desktopCaps, send: false }, "codex_history"),
+      row({ ...desktopCaps, answer_questions: false }, "codex_history"), { ...desktopSession, deleted: true },
+      { ...desktopSession, machine_id: "other" }, { ...desktopSession, session_id: "other" }]) {
+      expect(answerBlock(desktopQuestion, session)).toBe("computer");
+    }
+    for (const ix of [{ ...desktopQuestion, kind: "permission" as const }, { ...desktopQuestion, kind: "plan" as const },
+      { ...desktopQuestion, tool_name: "request_user_input" }, { ...desktopQuestion, agent: "claude" },
+      { ...desktopQuestion, questions: [] }]) {
+      expect(answerBlock(ix, desktopSession)).toBe("computer");
+    }
+  });
   it("is null for a card the page can answer, a sessionless one included", () => {
     expect(answerBlock(question, row())).toBeNull();
     expect(answerBlock(question, row({ read: true, approve: true }, "runtime"))).toBeNull();
-    expect(answerBlock({ session_id: "" }, undefined)).toBeNull();
+    expect(answerBlock({ ...question, session_id: "" }, undefined)).toBeNull();
   });
   it("offers attach only where the session can be linked live, else the computer", () => {
     expect(answerBlock(question, unjoined)).toBe("attach");
@@ -149,6 +172,27 @@ describe("a card the page can't answer", () => {
     expect(locked(option("A"))).toBe(true);
     expect(line()?.textContent).toBe(t("chat-cardblocked.computer"));
     expect(line()?.querySelector("button")).toBeNull();
+  });
+
+  it("enables the desktop async card and posts the selected answer through the ordinary form", async () => {
+    const writes: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && new URL(url, "http://hub").pathname === "/api/v1/interactions/q_1/resolve") {
+        writes.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true, status: "queued" });
+      }
+      return Response.json({});
+    }));
+    Object.assign(getState(), { interactions: [desktopQuestion] });
+    upsertSession(desktopSession);
+    await render(<InteractionCard ix={desktopQuestion} />);
+    expect(line()).toBeNull();
+    expect(locked(option("B"))).toBe(false);
+    await act(async () => option("B").click());
+    const submit = host.querySelector<HTMLButtonElement>("[data-card-actions] button:last-of-type");
+    expect(submit).not.toBeNull();
+    if (submit && !writes.length) await act(async () => submit.click());
+    await until(() => expect(writes).toEqual([{ answers: { "Which one?": "B" } }]));
   });
 
   it("an answerable card is as before: no line", async () => {

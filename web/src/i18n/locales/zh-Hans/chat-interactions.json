@@ -16,6 +16,8 @@
   "prompt_changed": "电脑上的对话框内容已更新，已根据当前屏幕重新生成卡片。",
   "send_failed": "未能送达：{error}",
   "answer_queued": "回答已排队，待 Agent 空闲时送达。",
+  "question_submitted": "回答已提交",
+  "question_awaiting_receipt": "正在等待 Codex 确认，收到回执后会自动更新。",
   "answer_unconfirmed": "Agent 未确认收到回答。请先检查会话或终端。",
   "answer_gone": "Agent 已结束或问题已关闭，回答未能送达。",
   "answer_draft": "终端里有草稿。请在终端发送或清空草稿，再提交回答。",

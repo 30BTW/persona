@@ -849,9 +849,19 @@ func TestTerminalCodexAnswerChecksRolloutWhileScreenLooksIdle(t *testing.T) {
 }
 
 func TestTerminalCodexNativeBusyAnswer(t *testing.T) {
-	for _, outcome := range []string{"confirmed", "custom", "wrong question", "unknown pane", "lost receipt", "draft", "custom draft", "compaction", "multiple questions", "legacy manager", "native draft choice"} {
+	for _, outcome := range []string{"confirmed", "inline code", "different code", "custom", "wrong question", "unknown pane", "lost receipt", "draft", "custom draft", "compaction", "multiple questions", "legacy manager", "native draft choice"} {
 		t.Run(outcome, func(t *testing.T) {
-			n, f, path := codexNode(t, proto.StatusWorking, cxAsyncCall, cxAsyncOut, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}`)
+			sourceQuestion := "Which color should the banner be?"
+			displayQuestion := sourceQuestion
+			if outcome == "inline code" || outcome == "different code" {
+				sourceQuestion = "Which color should `palette.go` use for `Accent`?"
+				displayQuestion = "Which color should palette.go use for Accent?"
+				if outcome == "different code" {
+					displayQuestion = strings.Replace(displayQuestion, "Accent", "Accent2", 1)
+				}
+			}
+			call := strings.ReplaceAll(cxAsyncCall, "Which color should the banner be?", sourceQuestion)
+			n, f, path := codexNode(t, proto.StatusWorking, call, cxAsyncOut, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}`)
 			collapsed := "• Working (10s • esc to interrupt)\n• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n\n› Ask Codex to do anything\n\n  GPT-6 low · /private/tmp/project\n"
 			if outcome == "multiple questions" {
 				appendLine(t, path, cxToday(strings.ReplaceAll(cxAsyncCall, "call_a1", "call_a2")))
@@ -868,7 +878,7 @@ func TestTerminalCodexNativeBusyAnswer(t *testing.T) {
 			}
 			selected := 0
 			render := func() string {
-				title := "Which color should the banner be?"
+				title := displayQuestion
 				if outcome == "wrong question" {
 					title = "An unrelated question?"
 				}
@@ -892,7 +902,7 @@ func TestTerminalCodexNativeBusyAnswer(t *testing.T) {
 			if outcome == "custom" || outcome == "custom draft" {
 				answer = "Golden kiwi"
 			}
-			resolution := proto.Resolution{Answers: map[string]string{"Which color should the banner be?": answer}}
+			resolution := proto.Resolution{Answers: map[string]string{sourceQuestion: answer}}
 			writes, texts := 0, 0
 			f.after(func(c herdrCall) {
 				switch {
@@ -908,7 +918,7 @@ func TestTerminalCodexNativeBusyAnswer(t *testing.T) {
 				case isKeys("enter")(c):
 					writes++
 					f.setScreen(cxPane, collapsed)
-					if outcome == "confirmed" || outcome == "custom" {
+					if outcome == "confirmed" || outcome == "inline code" || outcome == "custom" {
 						msg, err := codexReplyText(&card, resolution)
 						if err != nil {
 							t.Fatal(err)
@@ -921,7 +931,7 @@ func TestTerminalCodexNativeBusyAnswer(t *testing.T) {
 			defer cancel()
 			err := n.codexAnswerAtDelivery(ctx, cxID, card.ix.ID, card.ix.CreatedAt, resolution, true, outcome != "legacy manager")
 			want := ""
-			if outcome != "confirmed" && outcome != "custom" {
+			if outcome != "confirmed" && outcome != "inline code" && outcome != "custom" {
 				want = proto.CodexAnswerBusy
 			}
 			if outcome == "lost receipt" {

@@ -803,3 +803,13 @@ func codexAsyncQuestion(plain []string) *CodexQuestionDialog {
 	}
 	return &CodexQuestionDialog{Index: 1, Total: 1, Question: joinWrapped(rows), Options: opts}
 }
+
+// CodexHooksReview recognizes the native trust prompt only when its footer and
+// all three choices are visible. Historical mentions in the transcript do not qualify.
+func CodexHooksReview(text string) bool {
+	if !strings.Contains(text, "Hooks need review") || ReadCodex(text).View != CodexDialog {
+		return false
+	}
+	d := ParseDialog(text)
+	return d != nil && len(d.Options) == 3 && d.Options[0].Label == "Review hooks" && d.Options[1].Label == "Trust all and continue" && strings.HasPrefix(d.Options[2].Label, "Continue without trusting")
+}

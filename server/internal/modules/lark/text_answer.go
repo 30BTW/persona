@@ -100,6 +100,11 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 		return true
 	}
 	r := proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: answer}}
+	if got.Interaction.CanQueueAnswer {
+		resp := s.submitQueueableQuestion(ctx, got.Interaction, r, action)
+		s.botNote(ctx, messageID, resp.Toast.Content)
+		return true
+	}
 	// Close the card optimistically, as a press does; put it back when the answer could not be handed over and the card
 	// still waits (botRestoreCard). The occurrence check makes removal a compare-and-swap against a new announcement.
 	current, had, same := s.takeBotCardOccurrence(ix.ID, ix)
@@ -111,7 +116,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 	if !ix.CreatedAt.IsZero() {
 		expected = &ix.CreatedAt
 	}
-	switch ok, err := s.h.ResolveInteractionAt(ctx, ix.ID, r, action, expected); {
+	switch receipt, err := s.h.ResolveInteractionAt(ctx, ix.ID, r, action, expected); {
 	case err != nil:
 		s.logf("bots: typed answer %s: %v", ix.ID, err)
 		if had {
@@ -119,7 +124,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 		}
 		s.botNote(ctx, messageID, i18n.T(l, "assistant-channels_plugin.answer_not_sent",
 			i18n.Args{"error": clip(oneLine(err.Error()), 200)}))
-	case !ok:
+	case !receipt.OK:
 		s.botCardDone(ctx, card.MessageID, ix, i18n.T(l, "assistant-feishu_cards.handled"))
 		s.botNote(ctx, messageID, i18n.T(l, "assistant-channels_plugin.answered_elsewhere"))
 	default:

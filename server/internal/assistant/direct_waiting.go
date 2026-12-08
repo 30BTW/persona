@@ -8,7 +8,7 @@ import "github.com/nwverse/persona/server/internal/proto"
 // permission (typed DecisionClass, outward write, secret, or form fields)
 // requires the owner's own approval.
 func directUserInteraction(ix proto.Interaction) bool {
-	if ix.Delegating {
+	if ix.Delegating || !ix.NeedsAnswer() {
 		return false
 	}
 	switch ix.Kind {

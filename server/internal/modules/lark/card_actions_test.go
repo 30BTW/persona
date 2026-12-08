@@ -520,3 +520,84 @@ func TestStopActionSlowPathReturnsWorkingAndNotesError(t *testing.T) {
 		}
 	})
 }
+
+func TestQueuedCodexAnswerKeepsCardUntilTerminalReceipt(t *testing.T) {
+	ix := proto.Interaction{ID: "cxq_example", MachineID: "computer", SessionID: "session", Kind: proto.IxQuestion, CanQueueAnswer: true, CreatedAt: time.Now().UTC(), Questions: []proto.Question{{Question: "Colour?", Options: []proto.QuestionOption{{Label: "Blue"}, {Label: "Green"}}}}}
+	for _, entry := range []string{"button", "form", "topic"} {
+		t.Run(entry, func(t *testing.T) {
+			s, c := setupCardActionTest(t, i18n.En, ix)
+			s.ch().answerStatus = assistantwire.InteractionResolveStatusQueued
+			ctx := context.Background()
+			if entry == "topic" {
+				if !c.botAnswerQuestion(ctx, "reply", "Green", "owner", "om_card_1", "") {
+					t.Fatal("topic reply was lost")
+				}
+			} else {
+				values := map[string]any{"a": "ix", "id": ix.ID, "created_at": ix.CreatedAt.Format(time.RFC3339Nano), "v": "Green", "q": "0"}
+				var form map[string]any
+				if entry == "form" {
+					values = map[string]any{"a": "ix", "id": ix.ID, "form": "1", "created_at": ix.CreatedAt.Format(time.RFC3339Nano)}
+					form = map[string]any{"q0": "Green"}
+				}
+				resp, err := c.FeishuAction(ctx, FeishuAction{Event: makeCardActionEvent(t, values, form), Action: "owner"})
+				if err != nil || resp == nil || resp.Toast == nil || resp.Toast.Type != "info" || resp.Card != nil {
+					t.Fatalf("queue response closed card: %+v, %v", resp, err)
+				}
+			}
+			got := s.ch().resolved
+			if len(got) != 1 || got[0].r.Answers["Colour?"] != "Green" || got[0].expected == nil || !got[0].expected.Equal(ix.CreatedAt) {
+				t.Fatalf("wrong selection or occurrence: %+v", got)
+			}
+			c.book(ctx, func(b chatBook) {
+				if card, ok := b.Card(ix.ID); !ok || card.MessageID != "om_card_1" {
+					t.Fatal("lost the original card while queued")
+				}
+			})
+			c.feishuInteractionDone(ix, "Green")
+			c.book(ctx, func(b chatBook) {
+				if _, ok := b.Card(ix.ID); ok {
+					t.Fatal("delivered answer still pending")
+				}
+			})
+		})
+	}
+}
+
+func TestSubmitQuestionFromCardRespectsCtxCancelAndChatID(t *testing.T) {
+	ix := proto.Interaction{ID: "cxq_ctx_cancel", MachineID: "computer", SessionID: "session", Kind: proto.IxQuestion, CanQueueAnswer: true, CreatedAt: time.Now().UTC(), Questions: []proto.Question{{Question: "Colour?", Options: []proto.QuestionOption{{Label: "Blue"}}}}}
+	f, _ := feishuHub("ou_a", time.Unix(100, 0))
+	f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+	s := newTestService(t, f)
+	s.lang = string(i18n.En)
+	s.setLarkTiming("card_answer_wait", 10*time.Second)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	s.ch().answer = func(string, proto.Resolution) (bool, error) {
+		close(entered)
+		<-release
+		return false, i18n.Err("assistant-codex_delivery.unconfirmed")
+	}
+	c := s.chat()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan *botcard.CardResponse, 1)
+	go func() {
+		done <- c.submitQuestionFromCard(ctx, ix, proto.Resolution{Answers: map[string]string{"Colour?": "Blue"}}, "answer", feishuTarget{ChatID: "oc_group_123"}, "om_card_9")
+	}()
+	<-entered
+	cancel()
+	resp := <-done
+	if resp == nil || resp.Toast == nil || resp.Toast.Type != "info" {
+		t.Fatalf("expected working_on_it info toast on ctx cancel, got %+v", resp)
+	}
+	close(release)
+	if err := s.layer.Wait(context.Background()); err != nil {
+		t.Fatalf("layer wait: %v", err)
+	}
+	notes := f.appParams(AppFeishu, FeishuText)
+	if len(notes) != 1 {
+		t.Fatalf("expected 1 late error note, got %d: %+v", len(notes), notes)
+	}
+	if got, _ := notes[0]["chat_id"].(string); got != "oc_group_123" {
+		t.Fatalf("late error note chat_id = %q, want oc_group_123", got)
+	}
+}

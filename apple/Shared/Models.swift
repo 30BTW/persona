@@ -1193,6 +1193,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
     var send = false
     var interrupt = false
     var approve = false
+    var answerQuestions = false
     var terminal = false
     var attach = false
     var modes: Bool?
@@ -1217,6 +1218,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case read, send, interrupt, approve, terminal, attach, modes, takeover, close, rename, model, rewind
+        case answerQuestions = "answer_questions"
         case rewindCode = "rewind_code"
         case editInPlace = "edit_in_place"
         case permissionModes = "permission_modes"
@@ -1228,6 +1230,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         send = try c.decodeIfPresent(Bool.self, forKey: .send) ?? false
         interrupt = try c.decodeIfPresent(Bool.self, forKey: .interrupt) ?? false
         approve = try c.decodeIfPresent(Bool.self, forKey: .approve) ?? false
+        answerQuestions = (try? c.decode(Bool.self, forKey: .answerQuestions)) ?? false
         terminal = try c.decodeIfPresent(Bool.self, forKey: .terminal) ?? false
         attach = try c.decodeIfPresent(Bool.self, forKey: .attach) ?? false
         modes = try c.decodeIfPresent(Bool.self, forKey: .modes)
@@ -3803,6 +3806,8 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var canCancel: Bool?
     /// Whether the hub can accept an answer before it reaches the Agent (#18270).
     var canQueueAnswer: Bool?
+    var terminalOnly: Bool?
+    var questionSourceUnavailable: Bool?
     var answerDelivery: String?
     var plan: String?
     /// The permission mode a plan-mode start goes on in after approval (#3784). Older hubs and sessions omit it.
@@ -3999,6 +4004,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
         case mirrorOf = "mirror_of"
         case suggestion, canCancel = "can_cancel"
         case canQueueAnswer = "can_queue_answer", answerDelivery = "answer_delivery"
+        case terminalOnly = "terminal_only", questionSourceUnavailable = "question_source_unavailable"
         case planThen = "plan_then"
         case machineID = "machine_id", sessionID = "session_id", sessionTitle = "session_title", taskTitle = "task_title",
              createdAt = "created_at", expiresAt = "expires_at", toolName = "tool_name", toolUseID = "tool_use_id",
@@ -4038,6 +4044,8 @@ nonisolated extension Interaction {
         questions = try c.decodeIfPresent([Question].self, forKey: .questions)
         canCancel = try c.decodeIfPresent(Bool.self, forKey: .canCancel)
         canQueueAnswer = try c.decodeIfPresent(Bool.self, forKey: .canQueueAnswer)
+        terminalOnly = try c.decodeIfPresent(Bool.self, forKey: .terminalOnly)
+        questionSourceUnavailable = try c.decodeIfPresent(Bool.self, forKey: .questionSourceUnavailable)
         answerDelivery = try c.decodeIfPresent(String.self, forKey: .answerDelivery)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
         planThen = try c.decodeIfPresent(String.self, forKey: .planThen)
@@ -4115,6 +4123,8 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(questions, forKey: .questions)
         try c.encodeIfPresent(canCancel, forKey: .canCancel)
         try c.encodeIfPresent(canQueueAnswer, forKey: .canQueueAnswer)
+        try c.encodeIfPresent(terminalOnly, forKey: .terminalOnly)
+        try c.encodeIfPresent(questionSourceUnavailable, forKey: .questionSourceUnavailable)
         try c.encodeIfPresent(answerDelivery, forKey: .answerDelivery)
         try c.encodeIfPresent(plan, forKey: .plan)
         try c.encodeIfPresent(planThen, forKey: .planThen)

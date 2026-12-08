@@ -35,6 +35,38 @@ func PlainMarkdown(md string) string { return plain(md, plainOptions{dropDanglin
 // PlainDisplayMarkdown projects Markdown as text, treating Persona card fences as ordinary code blocks.
 func PlainDisplayMarkdown(md string) string { return plain(md, plainOptions{literalCards: true}) }
 
+// InlineCodeParagraph returns the displayed wording of a plain paragraph with
+// inline code. Other Markdown constructs, including links, retain their source
+// spelling so they cannot make different prompts compare equal.
+func InlineCodeParagraph(md string) string {
+	if !strings.Contains(md, "`") {
+		return md
+	}
+	src := []byte(md)
+	doc := plainParser.Parse(text.NewReader(src))
+	paragraph, ok := doc.FirstChild().(*ast.Paragraph)
+	if !ok || paragraph.NextSibling() != nil {
+		return md
+	}
+	var out strings.Builder
+	for n := paragraph.FirstChild(); n != nil; n = n.NextSibling() {
+		switch t := n.(type) {
+		case *ast.Text:
+			out.Write(t.Value(src))
+			if t.SoftLineBreak() || t.HardLineBreak() {
+				out.WriteByte('\n')
+			}
+		case *ast.CodeSpan:
+			for piece := t.FirstChild(); piece != nil; piece = piece.NextSibling() {
+				out.Write(piece.(*ast.Text).Value(src))
+			}
+		default:
+			return md
+		}
+	}
+	return out.String()
+}
+
 // MarkdownProse keeps the prose and inline code of a reply for navigation excerpts. It skips code blocks and images.
 func MarkdownProse(md string) string {
 	return plain(md, plainOptions{dropDangling: true, proseOnly: true})

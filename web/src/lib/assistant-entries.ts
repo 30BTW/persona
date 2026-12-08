@@ -1,3 +1,4 @@
+import { needsAnswer } from "./format";
 import { backgroundSupervisorTitle } from "./background-supervisor";
 import { backgroundWork, taskBackgroundWork, type BackgroundWork } from "./background-work";
 import { cardDismissed, cardFiled, cardSent, startFailure, startInFlight, type FeedItem, type TaskPlan } from "./feed";
@@ -306,7 +307,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const owns = (owner: string | undefined) => !input.manager || sameManager(owner, input.manager);
   const todos = input.manager ? input.todos.filter((t) => owns(t.manager)) : input.todos;
   const sessions = input.manager ? input.sessions.filter((s) => owns(s.manager)) : input.sessions;
-  const interactions = input.manager ? input.interactions.filter((ix) => owns(ix.manager)) : input.interactions;
+  const interactions = input.interactions.filter((ix) => needsAnswer(ix) && (!input.manager || owns(ix.manager)));
   const plans = input.manager
     ? Object.fromEntries(Object.entries(input.plans).filter(([, plan]) => owns(plan.manager)))
     : input.plans;

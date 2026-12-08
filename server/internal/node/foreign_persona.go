@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Another Persona on this computer (#22961): a second stack under the same OS user (a development hub, a test, another
@@ -253,4 +254,10 @@ func (n *Node) lazyOwnPersona() func() ownPersona {
 		}
 		return *built
 	}
+}
+
+// Session inventory and its pane-less native question cards share this ownership gate.
+// A rollout can be readable from disk while the session belongs to another manager.
+func (n *Node) sessionSourceVisible(s *proto.Session, own func() ownPersona) bool {
+	return !n.isRoundFork(s.SessionID) && n.sessionScopeAllows(s.Cwd) && !n.foreignAssistantRow(s.SessionID, s.PaneID, s.Cwd, own)
 }

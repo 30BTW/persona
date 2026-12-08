@@ -191764,6 +191764,29 @@
         }
       }
     },
+    "Review the hooks in the original Codex terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the hooks in the original Codex terminal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の Codex ターミナルでフックを確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在原 Codex 终端审阅这些 hooks。"
+          }
+        }
+      }
+    },
     "Review this work": {
       "extractionState": "manual",
       "localizations": {
@@ -269616,6 +269639,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Waiting for the original Codex question to become available again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the original Codex question to become available again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の Codex の質問が再び読み込めるまでお待ちください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待重新读取原 Codex 会话的问题。"
+          }
+        }
+      }
     },
     "Waiting for the phone screen's picture…": {
       "extractionState": "manual",

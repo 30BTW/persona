@@ -108,6 +108,19 @@ describe("an answer on its way", () => {
     expect(host.querySelector("fieldset[disabled]")).toBeTruthy();
   });
 
+  it.each(["queued", "unconfirmed"] as const)("shows the submitted Codex question without proposing another answer (%s)", async (delivery) => {
+    const ix: Interaction = { ...permission, kind: "question", agent: "codex", tool_name: "request_user_input_async",
+      questions: [{ question: "Which color?", multi_select: false, options: [{ label: "Green" }] }],
+      native_question_indices: [0], answer_delivery: delivery, delegating: true };
+    await act(async () => root.render(<InteractionCard ix={ix} />));
+    expect(host.textContent).toContain("Which color?");
+    expect(host.textContent).toContain(t("chat-interactions.question_submitted"));
+    expect(host.querySelector("[data-card-pending]")?.textContent).toBe(t(delivery === "queued" ? "chat-interactions.answer_queued" : "chat-interactions.question_awaiting_receipt"));
+    expect(host.textContent).not.toContain(t("chat-interactions.single_choice_hint"));
+    expect(host.textContent).not.toContain(t("chat-delegate.looking_hint"));
+    expect(host.querySelector("input, button[aria-pressed], [data-card-answer]")).toBeNull();
+  });
+
   it("shows the server wait reason and elapsed time, and interrupts the existing delivery only once", async () => {
     const at = Date.now();
     const now = vi.spyOn(Date, "now").mockReturnValue(at + 12000);

@@ -341,7 +341,7 @@ final class WatchModel {
     func resolve(_ ix: Interaction, _ r: Resolution) async {
         let current = interactions.first { $0.uid == ix.uid } ?? ix
         // To the hub of the interaction's own group.
-        guard canAnswer(ix), !current.answerLocked, !current.hasQuestionBody, let api = api(ix.group) else { return }
+        guard canAnswer(current), !current.answerLocked, !current.hasQuestionBody, let api = api(ix.group) else { return }
         do {
             let result = try await api.resolve(ix.id, r, occurrence: ix.createdAtWire, canQueue: ix.canQueueAnswer == true)
             if result.status == AnswerDelivery.queued.rawValue {
@@ -731,7 +731,8 @@ struct WatchInteractionView: View {
 
     /// Why the session can't be answered here, worded like the phone's note (Android `approvalBlockedReason`).
     private var blockedReason: String? {
-        guard !model.canAnswer(interaction) else { return nil }
+        guard !currentInteraction.answerLocked, !model.canAnswer(currentInteraction) else { return nil }
+        if let block = currentInteraction.codexSourceBlock { return block.message }
         guard let session = model.sessions.first(where: { $0.key == interaction.sessionKey }) else {
             return String(localized: "This session isn't on the watch. Handle it on your iPhone or computer.")
         }
@@ -879,7 +880,7 @@ struct WatchInteractionView: View {
         .buttonStyle(.bordered)
         .tint(Theme.primaryText)
         .navigationTitle(interaction.kind.watchTitle)
-        .disabled(!model.canAnswer(interaction) || currentInteraction.answerLocked)
+        .disabled(!model.canAnswer(currentInteraction) || currentInteraction.answerLocked)
     }
 
     /// Submit was tapped with a question left: say so under the button until every question has a pick.
@@ -909,7 +910,7 @@ struct WatchInteractionView: View {
     }
 
     private func act(_ r: Resolution) {
-        guard !requiresQuestionReviewOnPhone, model.canAnswer(interaction), !currentInteraction.answerLocked else { return }
+        guard !requiresQuestionReviewOnPhone, model.canAnswer(currentInteraction), !currentInteraction.answerLocked else { return }
         Task {
             await model.resolve(interaction, r)
             dismiss()

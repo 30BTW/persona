@@ -619,9 +619,14 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	}
 	s.fleet.mu.Lock()
 	counts := map[string]int{}
+	waiting := map[string]bool{}
 	asking := map[string]proto.Interaction{} // a session's card: its own before the manager's
 	for _, p := range s.fleet.interactions {
 		if p.ix.MachineID != machine || machine == mainMachine && p.ix.SessionID == mainSession && !directUserInteraction(p.ix) {
+			continue
+		}
+		if !p.displayInteraction().NeedsAnswer() {
+			waiting[p.ix.SessionID] = true
 			continue
 		}
 		counts[p.ix.SessionID]++
@@ -719,6 +724,9 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].StartError = startfailure.Text(lang, cmp.Or(m.Name, machine), list[i])
 		}
 		list[i].State, list[i].BackgroundWorking = stateWithBackground(agentState(list[i], list[i].SeenAt), list[i])
+		if waiting[list[i].SessionID] && list[i].PendingInteractions == 0 && list[i].State == proto.StateNeedsYou {
+			list[i].State = proto.StateWorking
+		}
 		list[i].State = logicalDeliveryState(list[i]) // never idle while its input has not gone in (logical_undelivered.go)
 		list[i].BackgroundWaiting = backgroundWaiting(list[i])
 		if !list[i].BackgroundWorking && !stalledAfterTurn(list[i]) || backgroundIsWork(list[i]) {

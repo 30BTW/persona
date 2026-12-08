@@ -45,16 +45,20 @@ type paneDialogs struct {
 // read comes once the pane has rested paneDialogEvery (a turn that just ended is not read at once), then each read
 // older than that starts a new one in the background; a change it finds pushes the list again.
 func (n *Node) dialogOn(id, pane string) string {
-	return n.pollDialog(id, pane, 0, dialogwire.OSC7501Status{}, true)
+	return n.pollDialog(id, pane, 0, dialogwire.OSC7501Status{}, true, false)
+}
+
+func (n *Node) restingDialogOn(id, pane string, codex bool) string {
+	return n.pollDialog(id, pane, 0, dialogwire.OSC7501Status{}, true, codex)
 }
 
 // claudeDialogOn reads promptly when a foreground Claude reports blocked. Resting panes without a usable report
 // keep their normal interval. Resting reporters still get an occasional read for dialogs that emit no status.
 func (n *Node) claudeDialogOn(id string, a host.Agent, resting bool) string {
 	if a.OSC7501 != nil && a.OSC7501.Authoritative {
-		return n.pollDialog(id, a.PaneID, a.ForegroundPID, *a.OSC7501, resting)
+		return n.pollDialog(id, a.PaneID, a.ForegroundPID, *a.OSC7501, resting, false)
 	}
-	return n.pollDialog(id, a.PaneID, 0, dialogwire.OSC7501Status{}, resting)
+	return n.pollDialog(id, a.PaneID, 0, dialogwire.OSC7501Status{}, resting, false)
 }
 
 // codexDialogDue uses the program's state for screen cards, with the legacy host status as fallback.
@@ -66,7 +70,7 @@ func codexDialogDue(a host.Agent) bool {
 	return a.AgentStatus == proto.StatusBlocked
 }
 
-func (n *Node) pollDialog(id, pane string, pid int, report dialogwire.OSC7501Status, resting bool) string {
+func (n *Node) pollDialog(id, pane string, pid int, report dialogwire.OSC7501Status, resting, codex bool) string {
 	d := &n.dialogs
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -97,17 +101,21 @@ func (n *Node) pollDialog(id, pane string, pid int, report dialogwire.OSC7501Sta
 	}
 	if !p.reading && now.Sub(p.at) >= every {
 		p.reading, p.at = true, now
-		go n.readDialog(pane, p)
+		go n.readDialogFor(pane, p, codex)
 	}
 	return p.head
 }
 
-func (n *Node) readDialog(pane string, p *paneDialog) {
+func (n *Node) readDialogFor(pane string, p *paneDialog, codex bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	text, err := n.dialogScreen(ctx, pane)
 	cancel()
 	head := ""
-	if err == nil {
+	if err == nil && codex {
+		if screen.CodexHooksReview(text) {
+			head = "Hooks need review"
+		}
+	} else if err == nil {
 		n.seePluginAsk(p.session, pane, text) // "Turn on the plugin …?" for this build's plugin (claudeplugin_ask.go)
 		if p.report.State == dialogwire.OSC7501Blocked &&
 			(p.report.Kind == dialogwire.OSC7501Permission || p.report.Kind == dialogwire.OSC7501Question) {
@@ -119,7 +127,7 @@ func (n *Node) readDialog(pane string, p *paneDialog) {
 			head = screen.DialogHead(text)
 		}
 	}
-	if err == nil && head == "" && p.report.State != dialogwire.OSC7501Blocked {
+	if !codex && err == nil && head == "" && p.report.State != dialogwire.OSC7501Blocked {
 		n.dialogs.mu.Lock()
 		current := n.dialogs.m[pane] == p
 		n.dialogs.mu.Unlock()

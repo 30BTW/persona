@@ -181,3 +181,16 @@ func TestClipMarkdownNegativeLimitInlineFenceAndImage(t *testing.T) {
 		})
 	}
 }
+
+func TestInlineCodeParagraphPreservesPromptIdentity(t *testing.T) {
+	for _, c := range []struct{ source, displayed string }{
+		{"Set `alpha.go:9` or `beta`?", "Set alpha.go:9 or beta?"},
+		{"Select ``a`b``?", "Select a`b?"},
+		{"Keep `unmatched?", "Keep `unmatched?"},
+		{"Open [link](https://example.test/a) then `x`?", "Open [link](https://example.test/a) then `x`?"},
+	} {
+		if got := InlineCodeParagraph(c.source); got != c.displayed {
+			t.Errorf("InlineCodeParagraph(%q) = %q, want %q", c.source, got, c.displayed)
+		}
+	}
+}

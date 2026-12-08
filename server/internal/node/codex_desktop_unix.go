@@ -42,10 +42,10 @@ func codexDesktopAvailable(home string) bool {
 	if home == "" {
 		return false
 	}
-	if codexDesktopQueueCLI(home) != "" {
+	if codexDesktopBusAvailable(home) {
 		return true
 	}
-	return codexDesktopBusAvailable(home)
+	return codexDesktopQueueCLI(home) != ""
 }
 
 func dialCodexDesktopBus(ctx context.Context, home string) (net.Conn, error) {

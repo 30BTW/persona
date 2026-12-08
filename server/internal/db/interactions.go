@@ -427,18 +427,28 @@ func (d *DB) LateAnswer(ctx context.Context, id string, answers map[string]strin
 // InteractionRecord is a past interaction with its outcome: EndedBy is who or what ended it (EndedBy*), AnsweredVia
 // who answered it when someone did through the apps or a chat channel (RecordInteractionAnswerer).
 type InteractionRecord struct {
-	Interaction proto.Interaction `json:"interaction"`
-	Status      string            `json:"status"`
-	Resolution  *proto.Resolution `json:"resolution,omitempty"`
-	ResolvedAt  *time.Time        `json:"resolved_at,omitempty"`
-	EndedBy     string            `json:"ended_by,omitzero"`
-	AnsweredVia *CardAnswerer     `json:"answered_via,omitempty"`
+	CodexIntent *CodexQuestionIntent `json:"-"`
+	Interaction proto.Interaction    `json:"interaction"`
+	Status      string               `json:"status"`
+	Resolution  *proto.Resolution    `json:"resolution,omitempty"`
+	ResolvedAt  *time.Time           `json:"resolved_at,omitempty"`
+	EndedBy     string               `json:"ended_by,omitzero"`
+	AnsweredVia *CardAnswerer        `json:"answered_via,omitempty"`
 }
 
 // decodeInteractionRecord fills rec from the payload, resolution and answered_via columns of its row.
 func decodeInteractionRecord(rec *InteractionRecord, payload, res, via []byte) error {
 	if err := json.Unmarshal(payload, &rec.Interaction); err != nil {
 		return err
+	}
+	if rec.Interaction.IsNativeCodexQuestion() {
+		var metadata struct {
+			Intent *CodexQuestionIntent `json:"codex_question_intent"`
+		}
+		if err := json.Unmarshal(payload, &metadata); err != nil {
+			return err
+		}
+		rec.CodexIntent = metadata.Intent
 	}
 	if len(res) > 0 {
 		rec.Resolution = &proto.Resolution{}
@@ -606,7 +616,8 @@ func (d *DB) InteractionRecord(ctx context.Context, id string) (*InteractionReco
 // The startup statements of ExpireStaleInteractions. Both must stay answerable from the interactions_pending
 // partial index (migration 0393); TestPendingInteractionsIndexed checks the plans of these exact constants.
 const (
-	resumableAtStartupSQL = `(payload->>'resumable')::boolean IS TRUE
+	resumableAtStartupSQL = `((payload->>'resumable')::boolean IS TRUE OR
+        (kind='question' AND payload->>'agent'='codex' AND payload->>'tool_name'='request_user_input_async' AND payload ? 'native_question_indices'))
 		AND ((payload->>'expires_at')::timestamptz > now()
 			OR ((payload->>'owner_proposal')::boolean IS TRUE AND (payload->>'no_expiry')::boolean IS TRUE))`
 	resumablePendingSQL = `SELECT payload FROM interactions WHERE status = 'pending' AND ` + resumableAtStartupSQL
