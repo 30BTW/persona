@@ -268,4 +268,91 @@ describe("FileView prop scoping without remount", () => {
     await flush();
     expect(byLabel(t("session-files-fileview.download"))?.disabled).toBe(false);
   });
+
+  // ARK P2 on #26598: an in-flight download whose generation is invalidated by
+  // a navigation target change must still release its own scope's saving state,
+  // otherwise returning to that file leaves the download control disabled forever.
+  it("releases the old scope's saving state when an obsolete download finishes after switching back", async () => {
+    await act(async () => {
+      root.render(<FileView mid="m1" path="/w/first.log" cwd="/w" onClose={() => {}} onOpenPath={() => {}} />);
+    });
+    expect(pendingRequests).toHaveLength(1);
+    await act(async () => {
+      pendingRequests[0].resolve({
+        path: "/w/first.log",
+        name: "first.log",
+        size: 100,
+        mime: "text/plain",
+        text: "part1\n",
+        next: 6,
+        truncated: true,
+        is_dir: false,
+      });
+    });
+    await flush();
+
+    const dl1 = byLabel(t("session-files-fileview.download"));
+    expect(dl1).toBeTruthy();
+    await act(async () => dl1!.click());
+    expect(pendingRequests).toHaveLength(2);
+    expect(byLabel(t("session-files-fileview.downloading"))?.disabled).toBe(true);
+
+    // Navigate away to second.log, then back to first.log while the first
+    // download's continuation page is still in flight.
+    await act(async () => {
+      root.render(<FileView mid="m1" path="/w/second.log" cwd="/w" onClose={() => {}} onOpenPath={() => {}} />);
+    });
+    expect(pendingRequests).toHaveLength(3);
+    await act(async () => {
+      pendingRequests[2].resolve({
+        path: "/w/second.log",
+        name: "second.log",
+        size: 10,
+        mime: "text/plain",
+        text: "second\n",
+        next: 0,
+        truncated: false,
+        is_dir: false,
+      });
+    });
+    await flush();
+
+    await act(async () => {
+      root.render(<FileView mid="m1" path="/w/first.log" cwd="/w" onClose={() => {}} onOpenPath={() => {}} />);
+    });
+    expect(pendingRequests).toHaveLength(4);
+    await act(async () => {
+      pendingRequests[3].resolve({
+        path: "/w/first.log",
+        name: "first.log",
+        size: 100,
+        mime: "text/plain",
+        text: "part1 again\n",
+        next: 0,
+        truncated: false,
+        is_dir: false,
+      });
+    });
+    await flush();
+
+    // The obsolete first download's continuation finally completes after the
+    // scope round-trip; its generation was invalidated by the scope changes.
+    await act(async () => {
+      pendingRequests[1].resolve({
+        path: "/w/first.log",
+        name: "first.log",
+        size: 100,
+        mime: "text/plain",
+        text: "page2\n",
+        next: 0,
+        truncated: false,
+        is_dir: false,
+      });
+    });
+    await flush();
+
+    const back = byLabel(t("session-files-fileview.download"));
+    expect(back).toBeTruthy();
+    expect(back!.disabled).toBe(false);
+  });
 });

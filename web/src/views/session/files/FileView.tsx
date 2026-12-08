@@ -389,7 +389,11 @@ export function FileView({
     } catch (e) {
       if (downloadGen.current === gen && !isAbort(e)) toast(t("session-files-fileview.download_failed", { error: errorText(e) }), "error");
     } finally {
-      if (downloadGen.current === gen) setSavingScope((cur) => (cur === scope ? null : cur));
+      // Release this download's own scope even when a navigation changed the
+      // generation: the scope guard below only clears the flag if it still
+      // belongs to this download's file, so an obsolete in-flight download can
+      // never leave the revisited file's control permanently disabled (#26598 P2).
+      setSavingScope((cur) => (cur === scope ? null : cur));
     }
   };
 
