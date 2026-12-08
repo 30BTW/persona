@@ -169,6 +169,8 @@
   "launcher": "Launcher",
   "pick_agent": "Choose an agent",
   "no_live_agents": "No available agents on online computers",
+  "search_agents": "Search agents",
+  "no_matching_agents": "No matching agents",
   "closed_resume": "Closed · resumes when you send",
   "unnamed": "Untitled",
   "prompt_label": "What should it do",

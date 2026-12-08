@@ -169,6 +169,8 @@
   "launcher": "启动器",
   "pick_agent": "选择 Agent",
   "no_live_agents": "在线电脑上暂无可用 Agent",
+  "search_agents": "搜索 Agent",
+  "no_matching_agents": "没有匹配的 Agent",
   "closed_resume": "已关闭，发送后恢复",
   "unnamed": "未命名",
   "prompt_label": "希望它做什么",

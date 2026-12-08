@@ -169,6 +169,8 @@
   "launcher": "ランチャー",
   "pick_agent": "エージェントを選択",
   "no_live_agents": "オンラインのコンピュータに利用できるエージェントはありません",
+  "search_agents": "エージェントを検索",
+  "no_matching_agents": "一致するエージェントがありません",
   "closed_resume": "終了済み・送信すると再開",
   "unnamed": "無題",
   "prompt_label": "依頼内容",

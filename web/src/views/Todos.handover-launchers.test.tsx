@@ -302,4 +302,86 @@ describe("the hand-over dialog's buttons and agent rows", () => {
     await flush();
     expect(requests.filter((r) => r.init.method === "POST").map((r) => r.path)).toContain("/sessions/mac/second/messages");
   });
+
+  describe("finding one among many live agents (#26217)", () => {
+    const studio: Machine[] = [...machines, { id: "studio", name: "Studio", online: true }];
+    const agent = (machine_id: string, sid: string, title: string, cwd: string, updated_at: string) =>
+      ({ machine_id, session_id: sid, title, cwd, status: "idle", updated_at }) as Session;
+    const search = () => document.querySelector<HTMLInputElement>(`input[aria-label="${t("todos.search_agents")}"]`)!;
+    const typeInto = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search(), value);
+      search().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const radios = () => [...document.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button[role="radio"]')];
+    const shown = () => radios().map((r) => r.querySelector(".truncate")?.textContent);
+    const picked = () => radios().find((r) => r.getAttribute("aria-checked") === "true")?.querySelector(".truncate")?.textContent;
+    beforeEach(() => {
+      launchers = [{ name: "claude" }];
+      upsertSession(agent("mac", "notes", "Release notes", "/work/web", "2026-11-09T10:00:00Z"));
+      upsertSession(agent("studio", "login", "Fix login", "/work/api", "2026-11-09T09:00:00Z"));
+      upsertSession(agent("studio", "build", "Release build", "/work/app", "2026-11-09T08:00:00Z"));
+    });
+
+    it("narrows the rows by every word typed, in the name, computer or folder, and the pick follows", async () => {
+      await open(() => {}, studio);
+      await act(async () => button(t("todos.tab_existing")).click());
+      // on a wide screen the tab opens with the field ready for words
+      expect(document.activeElement).toBe(search());
+      expect(shown()).toEqual(["Release notes", "Fix login", "Release build"]);
+      expect(picked()).toBe("Release notes");
+      // the computer's name: the pick, now hidden, moves to the first match
+      await typeInto("studio");
+      expect(shown()).toEqual(["Fix login", "Release build"]);
+      expect(picked()).toBe("Fix login");
+      // every word, any case
+      await typeInto("RELEASE studio");
+      expect(shown()).toEqual(["Release build"]);
+      expect(picked()).toBe("Release build");
+      // the folder
+      await typeInto("api");
+      expect(shown()).toEqual(["Fix login"]);
+      expect(picked()).toBe("Fix login");
+      // nothing matches: said, and Send does not act on a row out of sight
+      await typeInto("zzz");
+      expect(radios()).toHaveLength(0);
+      expect(document.querySelector('[role="status"]')?.textContent).toBe(t("todos.no_matching_agents"));
+      expect(button(t("todos.send_and_hand")).disabled).toBe(true);
+      // the words cleared, the pick from before them is still the one
+      await typeInto("");
+      expect(shown()).toEqual(["Release notes", "Fix login", "Release build"]);
+      expect(picked()).toBe("Fix login");
+    });
+
+    it("moves the pick with the arrows through the rows in sight only, sends to the one picked, and clears on Esc first", async () => {
+      const onClose = vi.fn();
+      await open(onClose, studio);
+      await act(async () => button(t("todos.tab_existing")).click());
+      await typeInto("studio");
+      act(() => radios()[0].focus());
+      await act(async () => radios()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+      expect(picked()).toBe("Release build");
+      await act(async () => radios()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+      expect(picked()).toBe("Fix login");
+      // Esc empties the field and leaves the dialog open
+      await act(async () => search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(search().value).toBe("");
+      expect(onClose).not.toHaveBeenCalled();
+      expect(shown()).toHaveLength(3);
+      await act(async () => button(t("todos.send_and_hand")).click());
+      await flush();
+      expect(requests.filter((r) => r.init.method === "POST").map((r) => r.path)).toContain("/sessions/studio/login/messages");
+    });
+
+    it("starts again with every agent when opened again", async () => {
+      await open(() => {}, studio);
+      await act(async () => button(t("todos.tab_existing")).click());
+      await typeInto("api");
+      await act(async () => root.render(<HandoverDialog open={false} todo={todo} machines={studio} onClose={() => {}} />));
+      await open(() => {}, studio);
+      await act(async () => button(t("todos.tab_existing")).click());
+      expect(search().value).toBe("");
+      expect(shown()).toEqual(["Release notes", "Fix login", "Release build"]);
+      expect(picked()).toBe("Release notes");
+    });
+  });
 });
