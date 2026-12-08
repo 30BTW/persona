@@ -912,6 +912,59 @@ func TestAgyInboxSecretPathAdversarialBypasses(t *testing.T) {
 	}
 }
 
+func TestInboxContentSearchPatternNotTreatedAsPathGlob(t *testing.T) {
+	n := &Node{home: t.TempDir()}
+	n.dir = filepath.Join(n.home, ".persona")
+	cwd := filepath.Join(n.home, "workspace", "repo")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustJSON := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	// Positive regressions: content-search regexes in Grep / grep_search / ripgrep must not be denied as secret globs.
+	for _, tool := range []string{"Grep", "grep_search", "ripgrep"} {
+		for _, regex := range []string{
+			`[^/]+`,
+			`https://[a-z0-9.-]+/api`,
+			`[0-9.]+\s*ms`,
+			`../utils`,
+			`/proc/self/status`,
+			`~/.ssh/config`,
+			`api/{v1/users,v2/users}`,
+		} {
+			if n.inboxRuntimePermissionSecretDenied(tool, mustJSON(map[string]any{"path": cwd, "pattern": regex}), cwd) {
+				t.Fatalf("%s with content regex %q inside safe repo %s was falsely denied", tool, regex, cwd)
+			}
+		}
+	}
+
+	// Adversarial controls: glob/include, path, omitted path on secret ancestor, and file-finding tool pattern stay denied.
+	for _, tc := range []struct {
+		name  string
+		tool  string
+		input map[string]any
+		base  string
+	}{
+		{"Grep hostile glob", "Grep", map[string]any{"path": cwd, "pattern": "TODO", "glob": "../secret.key"}, cwd},
+		{"Grep hostile include", "Grep", map[string]any{"path": cwd, "pattern": "TODO", "include": "~/.ssh/*"}, cwd},
+		{"Grep secret path", "Grep", map[string]any{"path": n.dir, "pattern": "[^/]+"}, cwd},
+		{"Grep omitted path on ~/.persona", "Grep", map[string]any{"pattern": "[^/]+"}, n.dir},
+		{"Glob hostile pattern", "Glob", map[string]any{"path": cwd, "pattern": "../secret.key"}, cwd},
+		{"find_by_name hostile pattern", "find_by_name", map[string]any{"SearchDirectory": cwd, "Pattern": "../secret.key"}, cwd},
+		{"unknown tool hostile pattern", "custom_matcher", map[string]any{"path": cwd, "pattern": "../secret.key"}, cwd},
+	} {
+		if !n.inboxRuntimePermissionSecretDenied(tc.tool, mustJSON(tc.input), tc.base) {
+			t.Fatalf("%s (%s) was unexpectedly allowed", tc.name, tc.tool)
+		}
+	}
+}
+
 func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("no local peer process lookup")

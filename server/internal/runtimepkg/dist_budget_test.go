@@ -289,7 +289,9 @@ func TestDistBudget(t *testing.T) {
 	// measurement reproduces at 433,177 B on a Linux host with the module-pinned Go 1.27.1 (GOTOOLCHAIN=auto) at
 	// the budget branch base 5022dee5db (current origin/main); the macOS release runner reported the identical
 	// number. Raise the budget by the measured 1,155 B rather than weakening the gate (#25683).
-	const budget = 433_177
+	// Skipping content-search tool (Grep/grep_search/ripgrep) regex `pattern` in the Inbox path-glob check
+	// (antigravity/lib/inbox-policy.js isContentSearchTool; #25728) adds 121 B (433,177 B -> 433,298 B).
+	const budget = 433_298
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
