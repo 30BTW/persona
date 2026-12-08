@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -305,8 +306,18 @@ func (p *assistantProc) reapable(now time.Time) bool {
 	if p.compacting {
 		return now.Sub(p.lastActive) > 10*time.Minute // a compaction that never reported back
 	}
-	if p.busy {
+	if p.busy || p.manual || len(p.controls) > 0 || slices.ContainsFunc(p.written, func(w assistantInput) bool {
+		return w.queued || p.lifecycle && now.Sub(w.at) <= assistantInputKeep
+	}) {
 		return false
+	}
+	if p.cx != nil {
+		p.cx.mu.Lock()
+		cxBusy := p.cx.turnID != "" || len(p.cx.asks) > 0
+		p.cx.mu.Unlock()
+		if cxBusy {
+			return false
+		}
 	}
 	if len(p.tasks) > 0 {
 		return now.Sub(p.lastActive) > assistantTaskMaxIdle
@@ -346,10 +357,10 @@ func (n *Node) compactIdle(p *assistantProc) {
 	}
 	defer unlock()
 	n.mu.Lock()
-	same := n.procs[p.id] == p
+	same := n.procs[p.id] == p && n.recoveries[p.id] == nil && !n.hookFlights.active(p.id)
 	n.mu.Unlock()
 	p.mu.Lock()
-	idle := !p.busy && !p.compacting && !p.manual
+	idle := !p.workingLocked() && len(p.controls) == 0
 	p.mu.Unlock()
 	state, _ := n.state.get(p.id)
 	if !same || !idle || state.SegmentRetired {
@@ -364,9 +375,15 @@ func (n *Node) compactIdle(p *assistantProc) {
 	if n.reload.Preparing() {
 		return
 	}
+	n.mu.Lock()
+	if n.procs[p.id] != p || n.recoveries[p.id] != nil || n.hookFlights.active(p.id) {
+		n.mu.Unlock()
+		return
+	}
 	p.mu.Lock()
-	if !p.alive() || p.busy || p.compacting || p.manual {
+	if !p.alive() || p.workingLocked() || len(p.controls) > 0 {
 		p.mu.Unlock()
+		n.mu.Unlock()
 		return
 	}
 	tokens := p.context
@@ -377,6 +394,7 @@ func (n *Node) compactIdle(p *assistantProc) {
 	p.compactLang, p.compactCanceled = "", false
 	p.lastActive = startedAt
 	p.mu.Unlock()
+	n.mu.Unlock()
 	if state.IsMain {
 		n.beginAutomaticCompact(p.id)
 		n.state.update(p.id, func(st *sessionState) bool {
@@ -452,25 +470,33 @@ func (n *Node) sweepAssistants() {
 	if n.spare != nil && time.Since(n.spare.born) > assistantSpareMaxAge {
 		stale, n.spare = n.spare, nil
 	}
-	var idle []string
+	now := time.Now()
+	type idleCandidate struct {
+		id string
+		p  *assistantProc
+	}
+	var idle []idleCandidate
 	var compact []*assistantProc
 	var timedOut []string
 	for id, p := range n.procs {
+		hookActive := n.hookFlights.active(id)
+		recovering := n.recoveries[id] != nil
 		p.mu.Lock()
 		p.release = release[id]
-		if p.manual && time.Since(p.lastActive) > assistantCompactTimeout {
+		if p.manual && now.Sub(p.lastActive) > assistantCompactTimeout {
 			p.manual, p.compacting = false, false
 			timedOut = append(timedOut, id)
 		}
-		if p.reapable(time.Now()) {
+		attributable := p.attributable()
+		if p.reapable(now) && (!attributable || (!recovering && !hookActive)) {
 			if p.releaseCompaction {
 				p.releaseCompaction = false
 				timedOut = append(timedOut, id)
 			}
-			if !reloading && p.idleCompactable() {
+			if !reloading && attributable && len(p.tasks) == 0 && p.idleCompactable() {
 				compact = append(compact, p)
 			} else {
-				idle = append(idle, id)
+				idle = append(idle, idleCandidate{id: id, p: p})
 			}
 		}
 		p.mu.Unlock()
@@ -483,12 +509,46 @@ func (n *Node) sweepAssistants() {
 	for _, p := range compact {
 		n.compactIdle(p)
 	}
-	for _, id := range idle {
-		n.cancelAssistantRecovery(id)
-		n.stopAssistantProcess(id) // idle release preserves the independent cache snapshot
-		n.rememberTasks(id, nil)   // let go on purpose: nothing to tell it after a restart
+	for _, item := range idle {
+		n.reapIdleProcess(item.id, item.p)
 	}
 	if stale != nil {
 		stale.stop()
 	}
+}
+
+// reapIdleProcess releases one reapable process if no operation holds assistantLife, p is still registered for id,
+// and p has not become active again since sweepAssistants inspected it.
+func (n *Node) reapIdleProcess(id string, p *assistantProc) {
+	unlock, ok := n.assistantLife.tryLock(id)
+	if !ok {
+		return
+	}
+	defer unlock()
+	now := time.Now()
+	n.mu.Lock()
+	if n.procs[id] != p {
+		n.mu.Unlock()
+		return
+	}
+	hookActive := n.hookFlights.active(id)
+	recovering := n.recoveries[id] != nil
+	p.mu.Lock()
+	attributable := p.attributable()
+	reap := p.reapable(now) && (!attributable || (!recovering && !hookActive))
+	p.mu.Unlock()
+	if !reap {
+		n.mu.Unlock()
+		return
+	}
+	n.takeAssistantLocked(id)
+	if p.cx != nil {
+		p.invalidateUpdateTasks()
+	}
+	n.mu.Unlock()
+	if !attributable {
+		n.cancelAssistantRecovery(id)
+	}
+	p.stop()                 // idle release preserves the independent cache snapshot
+	n.rememberTasks(id, nil) // let go on purpose: nothing to tell it after a restart
 }
