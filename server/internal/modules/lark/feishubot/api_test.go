@@ -698,3 +698,22 @@ func TestResourceTokenGoneIsRetriedOnce(t *testing.T) {
 		})
 	}
 }
+
+// ChatKind reads a chat's chat_mode and group_message_type, and passes an error answer on (#24839).
+func TestChatKindReadsTheChat(t *testing.T) {
+	c, _, _, _ := retryAPIClient(t, func(w http.ResponseWriter, r *http.Request, _ *atomic.Int32) {
+		switch r.URL.Path {
+		case "/open-apis/im/v1/chats/oc_topic":
+			okJSON(w, map[string]any{"code": 0, "data": map[string]any{"chat_mode": "topic", "group_message_type": "thread"}})
+		default:
+			okJSON(w, map[string]any{"code": 232011, "msg": "the bot is not in the chat"})
+		}
+	})
+	mode, kind, err := c.ChatKind(context.Background(), "oc_topic")
+	if err != nil || mode != "topic" || kind != "thread" {
+		t.Fatalf("topic chat = %q %q %v", mode, kind, err)
+	}
+	if _, _, err := c.ChatKind(context.Background(), "oc_gone"); err == nil {
+		t.Fatal("an error answer came back as a kind")
+	}
+}

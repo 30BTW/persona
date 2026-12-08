@@ -259,9 +259,11 @@ type Manager struct {
 	orcaBots orcaBotDiscovery
 	bots     botHub
 	// collab is multi-agent group collaboration, the Messages tab's "collab" source (collab_host.go).
-	collab   collabHost
-	channels channelsHub
-	chans    struct{ in inbound }
+	collab collabHost
+	// collabLark is the Feishu liaison of group collaboration (collab_lark.go).
+	collabLark collabLark
+	channels   channelsHub
+	chans      struct{ in inbound }
 	// clarificationProofs are one-time owner-question attestations issued after
 	// a fresh channel action, never reusable approval capabilities.
 	clarificationProofs clarificationProofBook

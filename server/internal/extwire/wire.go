@@ -46,6 +46,8 @@ var Routes = []string{
 	"PUT /api/v1/settings/inbox-twin",
 	"GET /api/v1/settings/collab",
 	"PUT /api/v1/settings/collab",
+	"GET /api/v1/settings/collab/lark",
+	"PUT /api/v1/settings/collab/lark",
 	"/api/v1/collab/",
 	"/api/v1/imessage",
 	"/api/v1/imessage/",

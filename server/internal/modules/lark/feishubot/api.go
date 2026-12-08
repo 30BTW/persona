@@ -473,6 +473,19 @@ func (c *Client) Pins(ctx context.Context, chatID string) ([]Pin, error) {
 	return all, nil
 }
 
+// ChatKind is a chat's chat_mode ("group", "topic", "p2p") and group_message_type ("chat", "thread"), read with
+// GET /open-apis/im/v1/chats/:chat_id (needs im:chat:readonly, or the bot being in the chat).
+func (c *Client) ChatKind(ctx context.Context, chatID string) (chatMode, groupMessageType string, err error) {
+	var out struct {
+		ChatMode         string `json:"chat_mode"`
+		GroupMessageType string `json:"group_message_type"`
+	}
+	if err := c.call(ctx, "chat", http.MethodGet, "/open-apis/im/v1/chats/"+url.PathEscape(chatID), nil, &out); err != nil {
+		return "", "", err
+	}
+	return out.ChatMode, out.GroupMessageType, nil
+}
+
 // Recall withdraws a message the bot sent.
 func (c *Client) Recall(ctx context.Context, messageID string) error {
 	return c.call(ctx, "recall", http.MethodDelete, "/open-apis/im/v1/messages/"+url.PathEscape(messageID), nil, nil)

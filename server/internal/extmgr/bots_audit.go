@@ -33,6 +33,9 @@ const (
 	auditBotAITaken = "bot_ai_taken"
 	// {chat_id}: the owner's "@bot /read …" was taken from a group chat (#11803). Never the words.
 	auditBotReadTaken = "bot_read_taken"
+	// {chat_id, group_id, new_group}: the owner's "@bot /roundtable …" opened a roundtable in the collab group bound to
+	// a Feishu topic (#24839). Never the words.
+	auditBotCollabRoundtable = "bot_collab_roundtable"
 
 	// {off, direct_chats, blocked_chats, launcher}: the proxy-reply policy, only when it changes. Never a message.
 	auditBotHandoffPolicy = "bot_handoff_policy"

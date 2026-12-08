@@ -20,5 +20,10 @@
   "collab_group": "Group collaboration",
   "collab_label": "Turn on group collaboration",
   "collab_hint": "Puts groups of your Agents in Messages. Off by default; applies to the whole hub.",
-  "collab_footer": "In a group, only the members you @ answer, one reply each; you can pause, take over or end at any time. Anything that leaves the group still asks you on your phone."
+  "collab_footer": "In a group, only the members you @ answer, one reply each; you can pause, take over or end at any time. Anything that leaves the group still asks you on your phone.",
+  "collab_lark_label": "Roundtables from Feishu groups",
+  "collab_lark_hint": "In a Feishu group, @ the bot with “/roundtable <topic>” to start one; add “members: <names>” to seat only some of the template. The same bot posts each Agent's answer back: into the topic in a topic group, into the chat in an ordinary group. Turning this on lets the bot speak in every topic and group bound this way. Off by default.",
+  "collab_lark_template": "Who sits at the table",
+  "collab_lark_template_hint": "A group whose Agents join every roundtable started from Feishu. It needs a chair and at least one other Agent.",
+  "collab_lark_template_none": "Choose a group"
 }

@@ -411,6 +411,9 @@ func (h *Manager) botGroupMessage(api botport.Client, set FeishuBotSettings, ev 
 			return
 		}
 	}
+	if h.botCollabRoundtable(api, set, ev) {
+		return // the owner's "@bot /roundtable …" with the Feishu liaison on (collab_lark.go): the hub's own
+	}
 	if msg.MessageType == "text" || msg.MessageType == "post" {
 		content := botcard.ParseContent(msg.MessageType, msg.Content, msg.Mentions)
 		if cmd, arg, ok := parseTopicsCmd(content.Text, msg.Mentions); ok && !content.Forward {

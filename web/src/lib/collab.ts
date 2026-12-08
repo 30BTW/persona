@@ -143,6 +143,21 @@ export const collabSetting = () => api<CollabSetting>("/settings/collab", { dedu
 export const setCollabEnabled = (enabled: boolean) =>
   api<CollabSetting>("/settings/collab", { method: "PUT", json: { enabled } });
 
+/** The Feishu liaison (#24839): the owner's "@bot /roundtable <topic>" in a Feishu group opens a roundtable of the
+ *  template group's Agents, and the one bot posts their answers back into that topic. Off by default. */
+export interface CollabLarkSetting {
+  enabled: boolean;
+  template_group_id: string;
+  topics: number;
+}
+
+export const collabLarkSetting = () => api<CollabLarkSetting>("/settings/collab/lark", { dedupe: false });
+
+export const setCollabLark = (input: { enabled?: boolean; template_group_id?: string }) =>
+  api<CollabLarkSetting>("/settings/collab/lark", { method: "PUT", json: input });
+
+export const listCollabGroups = () => api<{ groups: CollabGroup[] }>("/collab/groups", { dedupe: false });
+
 export const collabGroup = (id: string) => api<CollabGroupDetail>(groupPath(id), { dedupe: false });
 
 export const createCollabGroup = (input: { name: string; topic?: string; members: CollabMemberInput[] }) =>

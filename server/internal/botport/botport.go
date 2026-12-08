@@ -44,6 +44,9 @@ type Client interface {
 	Pin(ctx context.Context, messageID string) error
 	Unpin(ctx context.Context, messageID string) error
 	Pins(ctx context.Context, chatID string) ([]botcard.Pin, error)
+	// ChatKind is a group chat's chat_mode and group_message_type (GET /open-apis/im/v1/chats/:chat_id): "topic" /
+	// "thread" for a topic group chat.
+	ChatKind(ctx context.Context, chatID string) (chatMode, groupMessageType string, err error)
 	Recall(ctx context.Context, messageID string) error
 	UpdateCard(ctx context.Context, messageID, card string) error
 	Message(ctx context.Context, messageID string) ([]botcard.Item, error)

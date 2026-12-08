@@ -57,6 +57,8 @@ type collabHost struct {
 	// for an answer (0: defaultCollabPollInterval; the tests set it).
 	executor     *collab.Executor
 	pollInterval time.Duration
+	// transport, when set, reaches the members instead of the real transports (the tests).
+	transport collab.TurnTransport
 
 	// Coalesced messaging.changed pushes for the source, as an extension's are (extension_messaging.go).
 	pushMu  sync.Mutex
@@ -158,7 +160,12 @@ func (h *Manager) collabEngine(ctx context.Context) (*collab.Engine, *collab.Mes
 
 // collabStarted attaches the member executor to a new engine (called under collab.mu).
 func (h *Manager) collabStarted(eng *collab.Engine) {
-	x := collab.NewExecutor(eng, h.newCollabTransport(), h.logf)
+	eng.SubscribeEvents(h.collabLarkEvent) // the Feishu liaison (collab_lark.go)
+	tr := h.collab.transport
+	if tr == nil {
+		tr = h.newCollabTransport()
+	}
+	x := collab.NewExecutor(eng, tr, h.logf)
 	x.Start()
 	h.collab.executor = x
 }
@@ -267,6 +274,7 @@ func (h *Manager) collabReady(w http.ResponseWriter, r *http.Request) bool {
 func (h *Manager) collabRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/settings/collab", h.collabSettingsHTTP)
 	api.HandleFunc("PUT /api/v1/settings/collab", h.collabSettingsHTTP)
+	h.collabLarkRoutes(api)
 	api.HandleFunc("GET /api/v1/collab/groups", h.collabAPI(h.listCollabGroups))
 	api.HandleFunc("POST /api/v1/collab/groups", h.collabAPI(h.createCollabGroup))
 	api.HandleFunc("GET /api/v1/collab/groups/{id}", h.collabAPI(h.getCollabGroup))

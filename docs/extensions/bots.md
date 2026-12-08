@@ -541,6 +541,61 @@ A group message never changes where the owner's pushes go: the DM's chat id (`ow
 - **Reporting back.** Web Settings › Connectors › Lark Bot previews a short result for ten minutes by default. **Reply timing for the original group** sets the preview window for new replies. Choose **Immediately** to send as soon as the result is ready or choose **10 min** to restore the default. **Reply with the complete final answer** lets the original group see the task's full answer, including its paragraphs and links. Anyone in that group can read it. Turn it off to return to short results and stop pending full answers from being sent while it is off. With a positive wait, the owner can cancel by sending `/noreply` in the preview's topic or replying to the preview in the private chat. Details: [Where it came from](../assistant/todos.md#where-it-came-from).
 - **Later channels.** `openFromElsewhere` takes a `Source` (channel, chat and message of the request, the words, the quoted text) and does not care who received the request: the bot's gate is the first caller. A channel that sees the owner's own chats as the owner (an extension; the bot is usually not a member of those chats) can hand the same `Source` over the bus once a bus method for it exists, and tell the outcome back itself: a channel is added to `sourceChannels` and to `sendSourceReport` in `assistant/todo_source.go`, and until then a request from it is refused when it comes, so that no to-do is opened that cannot answer.
 
+### Roundtables from a topic
+
+(#24839, RFC #18605) The owner can seat several Agents at one table without giving each a bot: the hub's one bot is
+the liaison. It is off by default; Settings › Messages › Group collaboration turns it on and picks the template group
+whose Agents (a chair and at least one other) sit at every table opened from Feishu.
+
+- **What the hub takes** (`botCollabRoundtable`, `extmgr/collab_lark.go`, before the topic and `/ai` gates of
+  `botGroupMessage`): the paired owner's text or rich-text message (not a merged forward) in a group chat that is not
+  blocked, which @-mentions the bot (told by its open id) and whose words, the bot's @ taken off, start with
+  `/roundtable <topic>` or `/圆桌 <topic>` as a word. Anything else goes on exactly as before: ordinary chat, an @ of <!-- i18n-ignore -->
+  the bot without the command, the command without the @, someone else's message.
+- **Two kinds of group chat.** The chat's kind is read from Feishu (`GET /open-apis/im/v1/chats/:chat_id`,
+  `ChatKind` in `botport.Client`; `im:chat:readonly`, or the bot being in the chat) once per chat and cached for an
+  hour; a chat whose kind cannot be read counts as an ordinary group chat (asked again after five minutes).
+  - **Topic group chat** (`chat_mode` `topic` or `group_message_type` `thread`): one topic, one table. The topic is
+    the chat and its root message (`root_id`, else the message itself). The first trigger makes a collab group from
+    the template and binds the topic to it; every later trigger in the topic opens the next roundtable in the same
+    group. Every line goes into the topic as a reply in thread.
+  - **Ordinary group chat**: the chat itself is bound, to one collab group kept from table to table, and the chat
+    has one table at a time: the binding's root is the message that opened the current one. Every line goes into
+    the chat's main stream as a reply quoting that message (no `reply_in_thread`), so the chat sees the discussion
+    and each line shows which table it belongs to. A new `/roundtable` while one is in flight ends it first (`EndRun`;
+    a closing line under the message that opened it), then opens the next in the same group, anchored at its own
+    message. The group is kept rather than made anew because the chat's tables are one history: its Messages
+    conversation shows them all in order, the members are seated once, and the engine runs one table after another
+    in a group. Stop, summary and ask act on the current table from anywhere in the chat; any other words are a
+    takeover only while a round is in flight, so the owner's other @s of the bot there go on as before.
+
+  Bindings are saved in `collab.lark` in the settings table (the last 500). Audited as `bot_collab_roundtable`
+  (chat, group, whether it was made now, the kind; never the words).
+- **Who sits**: the whole template, or only the members named at the end of the command,
+  `/圆桌 <topic> 成员：Fable、Carbon` (`members: Fable, Carbon`; a display name or id, any case). The chair always sits. <!-- i18n-ignore -->
+  A name that matches nobody gets a line listing who can be named, and no table is opened and no group made. The run's
+  `ParticipantOrder` holds the named members, so only they speak.
+- **The owner at the table** (`collabLarkInterject`): where a table is bound (a topic, or an ordinary group chat's
+  current table) the owner's @ of the bot is read as
+  - `停` or `/stop`: the round in flight ends (`EndRun`); a member still working is cancelled and its late answer stays in the hub; <!-- i18n-ignore -->
+  - `总结` or `/summary`: the chair writes the closing summary (`Executor.Summarize`, `prompts/agents/collab_chair_summary.md`, in the owner's language). A member still speaking is stopped first (a takeover). A roundtable waiting for its chair is closed by the summary as converged; after a takeover it is a `chair_summary` message of its own that changes no run; <!-- i18n-ignore -->
+  - `让 <name> 再看一下` or `/ask <name> <what to add>`: the owner's explicit @ of that member, posted to the group, takes the next turn (a running roundtable is taken over first, so its order does not also go on); <!-- i18n-ignore -->
+  - any other words: a takeover (the epoch goes up, whoever speaks stops) with the words kept in the group as the owner's message. Nobody answers until the owner @s someone. Another of the hub's slash commands (`/ai`, `/read`, `/topics`) is never read as one.
+
+  A short note under each says what was done. Someone else's message in a bound topic is never read as one of these:
+  it goes to the group access policy as before, and at most is data. The owner's words without the bot's @ are not
+  read either.
+- **What the bot writes there**: a note under the trigger, then each Agent's statement and the chair's summary, one
+  at a time in the order said, as replies to the table's root (in a topic, in its thread), prefixed `【name】` and clipped to 6000 <!-- i18n-ignore -->
+  characters. After the chair's summary, one more line links to the group in Persona's Messages
+  (`<public_url>/messages/source/collab/<group>`, from the hub's `public_url` / `PERSONA_PUBLIC_URL`; with none set
+  no link is sent, and no host is guessed). A reply whose root is gone is dropped, never sent into the chat
+  (`no_detour`). The owner's own messages, system lines, relay drafts, replies that came back after a takeover and
+  edits stay in the hub, and nothing at all leaves while the liaison is off, for a group no topic is bound to, or for
+  a chat on the blocklist.
+- **Authorisation**: turning the liaison on is the owner's authorisation for this bot to speak in every topic bound
+  this way, in place of a confirmation on the phone before the first post. Turning it off stops every post at once.
+
 ### Reading a group with /read
 
 (#11803) Alert and problem groups are where questions come up, and the question is usually about what was said there: an alert's cards, someone's screenshot, a log file. `/read` brings that history in. With `read_group` on, the owner writes `@bot /read <task>` (Chinese alias `/读群`; a full-width slash and any case count) in any group the bot is in, opted in or not, in a topic or not. The main chat reads the group as the owner, downloads its images and files and does the task with them. The answer comes to the owner's DM first, and goes under that message (in its topic when it was asked in one) only when the owner presses **Post to group** (#14437, "The owner looks first" below); with `read_group_direct` on it goes there straight away. Unlike `/ai`, the work does not move to the home topic group: the point is to answer in the group, on the spot, once the owner is happy with it.

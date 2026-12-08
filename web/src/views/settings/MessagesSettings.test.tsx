@@ -189,3 +189,59 @@ describe("Settings › Messages page", () => {
     expect(host.textContent).toContain(t("settings-messages.coding_mix_label"));
   });
 });
+
+describe("Settings › Messages › roundtables from Feishu groups (#24839)", () => {
+  it("stays off until a template is chosen, then turns on with that template", async () => {
+    Object.assign(getState(), { features: ["messaging"], loaded: true });
+    const puts: { url: string; body: unknown }[] = [];
+    let lark = { enabled: false, template_group_id: "", topics: 0 };
+    const json = (v: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(v), headers: new Headers() });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/settings/collab/lark")) {
+        if (init?.method === "PUT") {
+          const body = JSON.parse(String(init.body));
+          puts.push({ url, body });
+          lark = { ...lark, ...body };
+        }
+        return json(lark);
+      }
+      if (url.includes("/settings/collab")) return json({ enabled: true, writable: true });
+      if (url.includes("/collab/groups")) return json({ groups: [{ id: "grp_panel", name: "Panel", visibility: "private", default_policy: { mode: "roundtable" }, epoch: 0, created_at: "", updated_at: "" }] });
+      return json({});
+    }));
+
+    await act(async () => root.render(<MessagesSettings />));
+    await flush();
+
+    const sw = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-messages.collab_lark_label")}"]`)!;
+    expect(sw).toBeTruthy();
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(sw.disabled).toBe(true);
+
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-messages.collab_lark_template")}"]`)!;
+    expect([...select.options].map((o) => o.textContent)).toEqual([t("settings-messages.collab_lark_template_none"), "Panel"]);
+    await act(async () => {
+      select.value = "grp_panel";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(puts.at(-1)?.body).toEqual({ template_group_id: "grp_panel" });
+    expect(sw.disabled).toBe(false);
+
+    await act(async () => sw.click());
+    await flush();
+    expect(puts.at(-1)?.body).toEqual({ enabled: true, template_group_id: "grp_panel" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("is not offered while group collaboration is off", async () => {
+    Object.assign(getState(), { features: ["messaging"], loaded: true });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => JSON.stringify(url.includes("/settings/collab") ? { enabled: false, writable: true } : {}),
+    })));
+    await act(async () => root.render(<MessagesSettings />));
+    await flush();
+    expect(host.querySelector(`[data-settings-row="messages-collab-lark"]`)).toBeNull();
+  });
+});
