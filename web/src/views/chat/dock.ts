@@ -15,8 +15,26 @@ export function visibleShare(share: number, cap?: number): string {
 export const DOCK_MAX = visibleShare(0.55);
 /** Answer can give the existing command field room above its sticky footer. The composer keeps its place below it. */
 export const COMMAND_DOCK_MAX = visibleShare(0.72);
+/** On a wide (desktop) screen while an open waiting card is shown above the composer: enough room for multi-option
+ *  questions and expanded approval commands without squeezing the card into a slit, while keeping recent chat above. */
+export const DESKTOP_CARD_DOCK_MAX = visibleShare(0.78);
 /** The composer's text box: 240px, less when little is visible, so the send button stays on screen. */
 export const INPUT_MAX = visibleShare(0.35, 240);
+
+/** Maximum height of `[data-chat-dock]`: `COMMAND_DOCK_MAX` when a compact dock reveals an existing command input,
+ *  `DESKTOP_CARD_DOCK_MAX` on wide screens while an open waiting card is shown above the composer, else `DOCK_MAX`. */
+export function dockMaxHeight({
+  compact,
+  commandInSlot,
+  waitingCardOpen,
+}: {
+  compact: boolean;
+  commandInSlot: boolean;
+  waitingCardOpen: boolean;
+}): string {
+  if (compact) return commandInSlot ? COMMAND_DOCK_MAX : DOCK_MAX;
+  return waitingCardOpen ? DESKTOP_CARD_DOCK_MAX : DOCK_MAX;
+}
 
 /** The answered line's list, opened (card-stack.ts): it scrolls inside past a third of what is visible. */
 export const ANSWERED_LIST_MAX = visibleShare(0.3, 220);

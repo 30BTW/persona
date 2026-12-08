@@ -1,6 +1,6 @@
 // Tool approval is not part of the chat's first screen: load the complete card with the first permission interaction,
 // as CommandScreenCard does. Its optional question editor is a further chunk loaded only when that action opens.
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
 import { offersHandBack } from "../../lib/card-actions";
@@ -14,6 +14,7 @@ import type { Interaction } from "../../lib/types";
 import { Button, cx, Kbd, SECRET_INPUT, toast } from "../../ui/atoms";
 import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText } from "../../ui/ErrorNotice";
+import { useClamped } from "../../ui/use-clamped";
 import { isCommandInput, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
 import { DIFF_TOOLS, DiffBlocks, diffStats, editDiffs, lineDiff } from "./ActionRow";
 import { useChatCardTapGuard } from "./card-tap-guard";
@@ -367,7 +368,7 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
         </div>
       )}
       {commandText && (
-        <CardText id={`${ix.id}:command`} title={title} text={commandText} look="code" lines={4} details={false} data-approval-command-preview="" />
+        <ApprovalCommandPreview key={ix.id} commandText={commandText} />
       )}
       <div className="flex flex-wrap items-center gap-x-2 text-label">
         {gated && <span data-gated-risk={gated.risk} className="text-ink-2">{gatedCommandRiskLabel(gated.risk)}</span>}
@@ -397,6 +398,65 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
         </CardDetails>
       </div>
     </>
+  );
+}
+
+/** Compact single-line collapsible command row inside `ApprovalDetails`: long or multi-line commands fold to one
+ *  truncated monospace line by default with an understated Expand / Collapse toggle, while short single-line commands
+ *  render cleanly on one line without extra chrome. */
+function ApprovalCommandPreview({ commandText }: { commandText: string }) {
+  const full = commandText.replace(/\s+$/, "");
+  const lines = full.split("\n");
+  const multiline = lines.length > 1;
+  const previewLine = multiline ? (lines.find((line) => line.trim()) ?? lines[0]) : full;
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    setExpanded(false);
+  }, [full]);
+  const clamp = useClamped<HTMLDivElement>(expanded, "x", previewLine);
+  const collapsible = multiline || clamp.cut;
+  const bodyId = useId();
+  const expandFromRow = () => {
+    if (!collapsible || expanded) return;
+    if (typeof window !== "undefined" && window.getSelection?.()?.toString()) return;
+    setExpanded(true);
+  };
+  return (
+    <div
+      data-approval-command-row=""
+      data-expanded={expanded ? "true" : "false"}
+      className={cx(
+        "flex min-w-0 gap-2 rounded-control bg-inset px-2.5 py-1.5 shadow-hairline",
+        expanded ? "items-start" : "items-center",
+      )}
+    >
+      <div
+        id={bodyId}
+        ref={clamp.ref}
+        data-approval-command-preview=""
+        onClick={!expanded && collapsible ? expandFromRow : undefined}
+        className={cx(
+          "min-w-0 flex-1 font-mono text-submeta leading-relaxed",
+          expanded
+            ? "whitespace-pre-wrap break-words text-ink"
+            : cx("truncate text-ink-2", collapsible && "cursor-pointer"),
+        )}
+      >
+        {expanded ? full : previewLine}
+      </div>
+      {collapsible && (
+        <button
+          type="button"
+          data-approval-command-toggle=""
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={() => setExpanded((value) => !value)}
+          className="touch-hit shrink-0 rounded-sm font-sans text-submeta font-medium leading-relaxed whitespace-nowrap text-ink-3 transition-colors hover:text-ink focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 motion-reduce:transition-none"
+        >
+          {t(expanded ? "ui-disclosure.collapse" : "ui-disclosure.expand")}
+        </button>
+      )}
+    </div>
   );
 }
 
