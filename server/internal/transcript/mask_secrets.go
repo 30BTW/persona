@@ -9,5 +9,5 @@ import "strings"
 // (node/ownerlines.go, #22405), where the owner's words should stay as they wrote them. Best effort: prose about a
 // secret is not a secret, and a secret in a shape it does not know stays.
 func MaskSecrets(s string) string {
-	return redactCredentials(strings.ToValidUTF8(s, "\uFFFD"), true)
+	return redactCredentials(strings.ToValidUTF8(s, "\uFFFD"), false)
 }
