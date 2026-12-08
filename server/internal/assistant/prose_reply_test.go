@@ -30,18 +30,22 @@ func proseReplyRig(t *testing.T, reply string) (*Service, *fakeHub) {
 }
 
 func TestAssistantProseReplyNeverAsks(t *testing.T) {
-	for _, reply := range []string{
+	replies := []string{
 		"So whether to resend the list is settled. The point worth raising is whether old marks should refresh on a rerun, or every rerun repeats the work.",
 		"Shall I publish the update?",
 		"Do you want me to push it to beta now? Option A: now. Option B: tomorrow.",
 		"Please confirm which environment to use.",
 		"The update is deployed.",
-	} {
+	}
+	ss, fs := make([]*Service, len(replies)), make([]*fakeHub, len(replies)) // a service and hub of its own for each
+	for i, reply := range replies {
+		ss[i], fs[i] = proseReplyRig(t, reply)
+		ss[i].TurnEnded(context.Background(), SessionRef{MachineID: "box", SessionID: "brief"})
+	}
+	time.Sleep(300 * time.Millisecond) // sleep-ok: one wait for all, as long as each had; a check that nothing happens: TurnEnded's hooks run on untracked goroutines and settle timers, with nothing to wait on
+	for i, reply := range replies {
 		t.Run(reply, func(t *testing.T) {
-			s, f := proseReplyRig(t, reply)
-			ctx := context.Background()
-			s.TurnEnded(ctx, SessionRef{MachineID: "box", SessionID: "brief"})
-			time.Sleep(300 * time.Millisecond) // sleep-ok: a check that nothing happens; TurnEnded's hooks run on untracked goroutines and settle timers, with nothing to wait on
+			s, f, ctx := ss[i], fs[i], context.Background()
 			if cards := s.workCards(); len(cards) != 0 {
 				t.Fatalf("a reply's prose became a card: %+v", cards)
 			}

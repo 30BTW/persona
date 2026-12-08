@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -101,38 +102,40 @@ func TestAgentSessionArchiveBoundedStorageAndLock(t *testing.T) {
 			name = "read"
 		}
 		t.Run(name, func(t *testing.T) {
-			ft, rows := archiveTestService(t)
-			h := ft.s
-			mid := "mac"
-			if !read {
-				ft.d.setSessions(mid, rows)
-				h.decorated(mid)
-			}
-			store := &archiveBlockingStore{fleetMem: ft.st, read: read, entered: make(chan struct{})}
-			h.setStore(func() Store { return store })
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			done := make(chan error, 1)
-			go func() { done <- h.noteAgentArchive(ctx, rows[0], true) }()
-			<-store.entered
-			// A contending paginated/list reader can cancel its wait for the gate.
-			waiter, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer stop()
-			start := time.Now()
-			if _, _, err := h.archivedSessions(waiter, mid, rows, h.archiveMark()); !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("lock wait: %v", err)
-			}
-			if time.Since(start) > 500*time.Millisecond {
-				t.Fatal("lock ignored reader deadline")
-			}
-			// Visibility reads do not acquire the mutation gate at all.
-			h.agentArchiveChanges(mid)
-			if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("store wait: %v", err)
-			}
-			if _, ok := h.agentArchives.records[runtimeListID(mid, rows[0].SessionID)]; ok {
-				t.Fatal("timed-out mutation committed")
-			}
+			synctest.Test(t, func(t *testing.T) { // the mutation's second of deadline passes on the fake clock
+				ft, rows := archiveTestService(t)
+				h := ft.s
+				mid := "mac"
+				if !read {
+					ft.d.setSessions(mid, rows)
+					h.decorated(mid)
+				}
+				store := &archiveBlockingStore{fleetMem: ft.st, read: read, entered: make(chan struct{})}
+				h.setStore(func() Store { return store })
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- h.noteAgentArchive(ctx, rows[0], true) }()
+				<-store.entered
+				// A contending paginated/list reader can cancel its wait for the gate.
+				waiter, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+				defer stop()
+				start := time.Now()
+				if _, _, err := h.archivedSessions(waiter, mid, rows, h.archiveMark()); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("lock wait: %v", err)
+				}
+				if time.Since(start) > 500*time.Millisecond {
+					t.Fatal("lock ignored reader deadline")
+				}
+				// Visibility reads do not acquire the mutation gate at all.
+				h.agentArchiveChanges(mid)
+				if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("store wait: %v", err)
+				}
+				if _, ok := h.agentArchives.records[runtimeListID(mid, rows[0].SessionID)]; ok {
+					t.Fatal("timed-out mutation committed")
+				}
+			})
 		})
 	}
 }

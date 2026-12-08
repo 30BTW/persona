@@ -116,13 +116,8 @@ func TestInteractionHistoryStuckDatabase(t *testing.T) {
 	start = time.Now()
 	resolved := make(chan error, 1)
 	go func() { resolved <- s.resolve("ix_stuck", proto.Resolution{Allow: &yes}) }()
-	select {
-	case r := <-got:
-		if r.Allow == nil || !*r.Allow {
-			t.Fatalf("hook got %+v", r)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the hook never got the answer")
+	if r := recvWithin(t, got, 2*time.Second, "the hook never got the answer"); r.Allow == nil || !*r.Allow {
+		t.Fatalf("hook got %+v", r)
 	}
 	if err := <-resolved; err != nil {
 		t.Fatal(err)
@@ -148,13 +143,8 @@ func TestKeepAlwaysStuckDatabase(t *testing.T) {
 	start := time.Now()
 	resolved := make(chan error, 1)
 	go func() { resolved <- s.resolve("ix_always", proto.Resolution{Allow: &yes, Always: true}) }()
-	select {
-	case r := <-got:
-		if r.Allow == nil || !*r.Allow || !r.Always {
-			t.Fatalf("hook got %+v", r)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the hook never got the 本会话总是允许 answer")
+	if r := recvWithin(t, got, 2*time.Second, "the hook never got the 本会话总是允许 answer"); r.Allow == nil || !*r.Allow || !r.Always {
+		t.Fatalf("hook got %+v", r)
 	}
 	if d := time.Since(start); d < historyTimeout {
 		t.Fatalf("answer delivered after %v, before the grant write gave up", d) // the order stays: grant first
@@ -193,6 +183,7 @@ func TestInteractionResolveRowLockedPostgres(t *testing.T) {
 	if url == "" {
 		t.Skip("PERSONA_TEST_DATABASE_URL not set")
 	}
+	shortHistoryTimeout(t, time.Second) // the locked write's wait is not what this checks; set before the Service exists
 	database, err := db.Open(t.Context(), url, db.ManagerSet)
 	if err != nil {
 		t.Fatal(err)

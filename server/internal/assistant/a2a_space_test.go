@@ -6,9 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -176,10 +177,18 @@ func TestA2ASensitiveSpaceLaunchWaitsForTheOwner(t *testing.T) {
 		{"send_main", map[string]any{"machine_id": main.Machine, "session_id": main.Session, "message_id": "money-main-1", "text": "Share synthetic budget with main."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer cancel()
+			// Its deadline runs out once the owner is asked (or it refused), not after half a second: nobody answers.
+			ctx := expiringContext{context.WithoutCancel(t.Context()), make(chan struct{})}
+			expire := sync.OnceFunc(func() { close(ctx.done) })
+			defer expire() // should the wait fail
 			raw, _ := json.Marshal(tc.args)
-			res := s.mcpCall(ctx, money.Machine, money.Session, "a2a_send", raw, false)
+			done := make(chan proto.ToolResult, 1)
+			go func() { done <- s.mcpCall(ctx, money.Machine, money.Session, "a2a_send", raw, false) }()
+			waitFor(t, "the owner asked, or the send refused", func() bool {
+				return len(done) > 0 || slices.ContainsFunc(s.pendingQuestions(), func(ix proto.Interaction) bool { return ix.OwnerProposal })
+			})
+			expire()
+			res := <-done
 			if got := resultText(res); !res.IsError || strings.Contains(got, errA2AUnavailable.Error()) ||
 				!strings.Contains(got, "nothing was sent") && !strings.Contains(got, context.DeadlineExceeded.Error()) {
 				t.Fatalf("unconfirmed %s = %s", tc.name, got)
@@ -188,6 +197,24 @@ func TestA2ASensitiveSpaceLaunchWaitsForTheOwner(t *testing.T) {
 	}
 	if len(h.starts) != 0 {
 		t.Fatalf("unconfirmed launch started an Agent: %+v", h.starts)
+	}
+}
+
+// expiringContext carries a context's values and runs out (context.DeadlineExceeded) when done closes, so a test ends a
+// call's deadline once the call is known to wait. Made WithoutCancel, contexts derived from it follow this Done.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.done }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
 

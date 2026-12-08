@@ -1357,14 +1357,18 @@ func ownerMessage(t *testing.T, s *Service, id, msg string) string {
 // within waits for c, failing the test after a bound instead of hanging when a regression never sends.
 func within[T any](t *testing.T, c <-chan T, what string) T {
 	t.Helper()
+	return recvWithin(t, c, 30*time.Second, what+" never came")
+}
+
+// recvWithin is c's next value, failing with msg after d: within with its own bound and failure text.
+func recvWithin[T any](t testing.TB, c <-chan T, d time.Duration, msg string) (v T) {
+	t.Helper()
 	select {
-	case v := <-c:
-		return v
-	case <-time.After(30 * time.Second):
-		t.Fatalf("%s never came", what)
-		var zero T
-		return zero
+	case v = <-c:
+	case <-time.After(d):
+		t.Fatal(msg)
 	}
+	return v
 }
 
 // dispatchedPolicy is the role policy the owner's next message to conversation id is sent with, which the node takes.
@@ -1742,13 +1746,7 @@ func callOwnerBuiltin(t *testing.T, s *Service, item ownerActionItem) proto.Tool
 	go func() {
 		done <- s.Tool(context.Background(), ToolCall{Name: item.Tool, Arguments: json.RawMessage(item.Canonical), MachineID: "server", SessionID: "main"})
 	}()
-	select {
-	case result := <-done:
-		return result
-	case <-time.After(5 * time.Second):
-		t.Fatalf("built-in item %s opened an unexpected second approval or hung", item.ID)
-		return proto.ToolResult{}
-	}
+	return recvWithin(t, done, 5*time.Second, "built-in item "+item.ID+" opened an unexpected second approval or hung")
 }
 
 func ownerBuiltinInput(tool string, input map[string]any) map[string]any {

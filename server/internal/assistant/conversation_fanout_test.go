@@ -71,7 +71,7 @@ func fanoutWaitsOf(t *testing.T, s *Service) []schedule.DelayedWait {
 // automatically after the window without any other message, exactly once, and count against the cap so bursts stay
 // spread out over time.
 func TestConversationSendDeferredWakeFiresOnceAndCountsAgainstCap(t *testing.T) {
-	shortFanoutWindow(t, 250*time.Millisecond)
+	shortFanoutWindow(t, 150*time.Millisecond)
 	st := withDelayedWaitCAS(&memStore{})
 	f := newFakeHub().withMachine()
 	s, ctx, _ := newFanoutTestService(t, st, f, "lead1", "lead2", "lead3", "lead4", "lead5", "lead6")
@@ -138,20 +138,11 @@ func TestConversationSendDeferredWakeFiresOnceAndCountsAgainstCap(t *testing.T) 
 	}
 
 	// First deferred wave: lead3 and lead4 wake after the first window without any other message.
-	var ev3, ev4 wakeEvent
-	select {
-	case ev3 = <-lead3Ch:
-	case <-time.After(2 * time.Second):
-		t.Fatal("lead3 was not woken automatically after the window")
-	}
+	ev3 := recvWithin(t, lead3Ch, 2*time.Second, "lead3 was not woken automatically after the window")
 	if !strings.Contains(ev3.text, "deferred lead3 task") || !strings.Contains(ev3.text, "第 1 跳") {
 		t.Fatalf("lead3 delivered text = %q", ev3.text)
 	}
-	select {
-	case ev4 = <-lead4Ch:
-	case <-time.After(2 * time.Second):
-		t.Fatal("lead4 was not woken automatically after the window")
-	}
+	ev4 := recvWithin(t, lead4Ch, 2*time.Second, "lead4 was not woken automatically after the window")
 	if !strings.Contains(ev4.text, "deferred lead4 task") {
 		t.Fatalf("lead4 delivered text = %q", ev4.text)
 	}
@@ -169,16 +160,12 @@ func TestConversationSendDeferredWakeFiresOnceAndCountsAgainstCap(t *testing.T) 
 	}
 
 	// Second deferred wave: lead5 and lead6 wake after the next window, each once.
-	select {
-	case ev5 := <-lead5Ch:
-		if !strings.Contains(ev5.text, "deferred lead5 task") {
-			t.Fatalf("lead5 delivered text = %q", ev5.text)
-		}
-		if gap := ev5.at.Sub(ev3.at); gap < keptwatch.Window-40*time.Millisecond {
-			t.Fatalf("lead5 woke only %v after lead3 (window %v): burst was not spread out", gap, keptwatch.Window)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("lead5 was not woken automatically in the next window")
+	ev5 := recvWithin(t, lead5Ch, 2*time.Second, "lead5 was not woken automatically in the next window")
+	if !strings.Contains(ev5.text, "deferred lead5 task") {
+		t.Fatalf("lead5 delivered text = %q", ev5.text)
+	}
+	if gap := ev5.at.Sub(ev3.at); gap < keptwatch.Window-40*time.Millisecond {
+		t.Fatalf("lead5 woke only %v after lead3 (window %v): burst was not spread out", gap, keptwatch.Window)
 	}
 	waitFor(t, "lead6 deferred wake", func() bool { return f.sentTo("lead6") == 1 })
 	waitFor(t, "all deferred wakes to leave backlog", func() bool { return len(fanoutWaitsOf(t, s)) == 0 })
@@ -189,7 +176,7 @@ func TestConversationSendDeferredWakeFiresOnceAndCountsAgainstCap(t *testing.T) 
 		t.Fatalf("lead3 received a second wake: %q", extra.text)
 	case extra := <-lead5Ch:
 		t.Fatalf("lead5 received a second wake: %q", extra.text)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(keptwatch.Window + 50*time.Millisecond):
 	}
 	for _, id := range []string{"lead1", "lead2", "lead3", "lead4", "lead5", "lead6"} {
 		if got := f.sentTo(id); got != 1 {
@@ -233,12 +220,7 @@ func TestConversationSendDeferredWakeDroppedWhenReceiverWakesEarlier(t *testing.
 		if _, err := s.toolConversationSend(ctx, "lead1", []byte(`{"id":"lead3","text":"urgent ping from lead1"}`)); err != nil {
 			t.Fatalf("lead1 -> lead3: %v", err)
 		}
-		var first string
-		select {
-		case first = <-lead3Ch:
-		case <-time.After(2 * time.Second):
-			t.Fatal("lead3 did not wake for lead1")
-		}
+		first := recvWithin(t, lead3Ch, 2*time.Second, "lead3 did not wake for lead1")
 		if !strings.Contains(first, "from main to lead3") || !strings.Contains(first, "urgent ping from lead1") {
 			t.Fatalf("earlier wake did not carry kept message: %q", first)
 		}
@@ -447,13 +429,8 @@ func TestConversationSendDeferredWakeSurvivesHubRestart(t *testing.T) {
 		case <-time.After(40 * time.Millisecond):
 		}
 	}
-	select {
-	case got := <-sent3:
-		if !strings.Contains(got, "restart check lead3") {
-			t.Fatalf("restored wake text = %q", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("restored deferred wake did not fire after restart")
+	if got := recvWithin(t, sent3, 2*time.Second, "restored deferred wake did not fire after restart"); !strings.Contains(got, "restart check lead3") {
+		t.Fatalf("restored wake text = %q", got)
 	}
 	waitFor(t, "post-restart lead4 deferred wake", func() bool { return f.sentTo("lead4") == 1 })
 	waitFor(t, "restored deferred wakes cleared", func() bool { return len(fanoutWaitsOf(t, second)) == 0 })
@@ -573,12 +550,7 @@ func TestConversationSendMultipleCappedToSameTargetCoalesce(t *testing.T) {
 	if waits := fanoutWaitsOf(t, s); len(waits) != 1 {
 		t.Fatalf("expected 1 coalesced deferred wake, got %d", len(waits))
 	}
-	var delivered string
-	select {
-	case delivered = <-lead3Ch:
-	case <-time.After(2 * time.Second):
-		t.Fatal("coalesced deferred wake did not fire")
-	}
+	delivered := recvWithin(t, lead3Ch, 2*time.Second, "coalesced deferred wake did not fire")
 	if !strings.Contains(delivered, "quiet side note") ||
 		!strings.Contains(delivered, "part one") ||
 		!strings.Contains(delivered, "part two") ||
@@ -657,13 +629,8 @@ func TestConversationSendDeferredWakeStoreless(t *testing.T) {
 			t.Fatalf("send %s: %v", id, err)
 		}
 	}
-	select {
-	case got := <-lead3Ch:
-		if !strings.Contains(got, "storeless lead3") {
-			t.Fatalf("storeless wake text = %q", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("storeless deferred wake did not fire")
+	if got := recvWithin(t, lead3Ch, 2*time.Second, "storeless deferred wake did not fire"); !strings.Contains(got, "storeless lead3") {
+		t.Fatalf("storeless wake text = %q", got)
 	}
 	select {
 	case extra := <-lead3Ch:

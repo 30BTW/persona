@@ -158,6 +158,9 @@ func TestExternalRuntimeSessionControlRechecksAssignmentAfterApproval(t *testing
 }
 
 func TestExternalRuntimeSessionInterruptRechecksAssignmentBeforeRedirect(t *testing.T) {
+	every := interruptSettleEvery
+	interruptSettleEvery = 10 * time.Millisecond // how often it looks again: the turn ends only after the task fails
+	t.Cleanup(func() { interruptSettleEvery = every })
 	s, f := newQuietService(t)
 	c := externalRuntimeAgent()
 	f.setSessions("box", c)

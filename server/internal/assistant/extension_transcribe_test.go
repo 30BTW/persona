@@ -227,6 +227,10 @@ func TestExtensionTranscriptionUnavailable(t *testing.T) {
 				f.infoErr, f.dialErr, f.replay = nil, nil, jobScript{}
 				set(f)
 			})
+			if old := jobReadyWait; name == "never ready" { // its length is not what this checks; the others fail for their own reason
+				jobReadyWait = 50 * time.Millisecond
+				t.Cleanup(func() { jobReadyWait = old })
+			}
 			if err := extTr(t, s, "ext-a", assistantwire.MethodTranscriptionStart, assistantwire.TranscriptionStartParams{}, nil); codeOf(err) != "transcription_unavailable" {
 				t.Fatalf("%v", err)
 			}

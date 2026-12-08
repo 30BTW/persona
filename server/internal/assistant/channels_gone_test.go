@@ -86,11 +86,7 @@ func TestChannelRunOnAMachineGoneTriesAgain(t *testing.T) {
 	r := goneRun(t, s)
 	done := make(chan struct{})
 	go func() { s.watchChannelRun(r); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the run was left waiting")
-	}
+	recvWithin(t, done, 5*time.Second, "the run was left waiting")
 	if tries != 2 {
 		t.Fatalf("tries %d", tries)
 	}
@@ -120,8 +116,14 @@ func TestChannelRunMachineNotConfirmedGone(t *testing.T) {
 				t.Fatal("judged removed")
 			}
 			r := goneRun(t, s)
-			go s.watchChannelRun(r)
-			time.Sleep(200 * time.Millisecond)
+			watched := make(chan struct{})
+			go func() { defer close(watched); s.watchChannelRun(r) }()
+			// The watcher's first decision: gone, it answers the run and never follows it; not gone, it follows it.
+			waitFor(t, "the run followed", func() bool {
+				s.chans.mu.Lock()
+				defer s.chans.mu.Unlock()
+				return s.chans.follows[[2]string{"box", "a1"}] > 0
+			})
 			if len(*posts) != 0 {
 				t.Fatalf("answered: %v", *posts)
 			}
@@ -134,6 +136,7 @@ func TestChannelRunMachineNotConfirmedGone(t *testing.T) {
 				close(p.done)
 			}
 			s.chans.mu.Unlock()
+			recvWithin(t, watched, 5*time.Second, "the watcher did not end with its run")
 		})
 	}
 }

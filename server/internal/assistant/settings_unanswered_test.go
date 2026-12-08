@@ -37,13 +37,7 @@ func interjectOn(t *testing.T, s *Service) bool {
 
 func resultOf(t *testing.T, done chan string, wait time.Duration) string {
 	t.Helper()
-	select {
-	case out := <-done:
-		return out
-	case <-time.After(wait):
-		t.Fatal("persona_settings did not return")
-		return ""
-	}
+	return recvWithin(t, done, wait, "persona_settings did not return")
 }
 
 // The card a leader conversation raised goes through the manager's queue like any card. Unanswered in its decision
@@ -51,7 +45,7 @@ func resultOf(t *testing.T, done chan string, wait time.Duration) string {
 // waiting window ends too it expires without changing the setting.
 func TestSettingCardExpiringUnansweredIsNoDecline(t *testing.T) {
 	old, oldWaiting := settingCardWait, approvalWaitingWindow
-	settingCardWait, approvalWaitingWindow = 300*time.Millisecond, 300*time.Millisecond
+	settingCardWait, approvalWaitingWindow = 100*time.Millisecond, 100*time.Millisecond
 	t.Cleanup(func() { settingCardWait, approvalWaitingWindow = old, oldWaiting })
 	a := newAskRig(t)
 	setSettings(t, a.s, func(v *Settings) { v.Main, v.Leaders = "main-1", []string{"s1"} })

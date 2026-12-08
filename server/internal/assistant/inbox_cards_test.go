@@ -357,6 +357,8 @@ func TestMessageCardOfAnItemFiledWhileAnotherReplyIsOutSendsNothing(t *testing.T
 		}
 		r, _ := h.Service.inbox.replies.LoadOrStore(it.ID, &inboxReply{})
 		other := r.(*inboxReply)
+		reached := make(chan struct{})
+		other.beforeLock = sync.OnceFunc(func() { close(reached) })
 		other.mu.Lock() // the other reply is out
 		sent := make(chan error, 1)
 		go func() {
@@ -366,7 +368,13 @@ func TestMessageCardOfAnItemFiledWhileAnotherReplyIsOutSendsNothing(t *testing.T
 			_, _, err := h.Service.sendFromCard(context.Background(), list[0].ID, it.ID, send)
 			sent <- err
 		}()
-		time.Sleep(200 * time.Millisecond) // the card's send is past its checks, waiting on the reply lock
+		select { // the card's send is past its checks, at the reply lock
+		case <-reached:
+		case err := <-sent:
+			t.Fatalf("filed by %s: the card's send ended before the reply lock: %v", by, err)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("filed by %s: the card's send never reached the reply lock", by)
+		}
 		h.Service.inbox.mu.Lock()
 		it.done(time.Now(), by)
 		h.Service.inbox.mu.Unlock()

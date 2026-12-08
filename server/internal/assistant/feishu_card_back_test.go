@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -42,6 +43,17 @@ func feishuCardsOn(ft *fleetTest) func() (posts int, updates []string) {
 		defer mu.Unlock()
 		return posts, append([]string(nil), updates...)
 	}
+}
+
+// endFleetQueue ends s's fleet queue (inOrder) when a synctest bubble's test ends, once the rest has settled: it lives
+// as long as the Service, and a bubble's goroutines must all end with its test.
+func endFleetQueue(t *testing.T, s *Service) {
+	t.Cleanup(func() {
+		synctest.Wait()
+		q := &s.fleet.q
+		q.once.Do(func() { q.ch = make(chan func()) }) // never started: none may start now
+		close(q.ch)
+	})
 }
 
 // waitFeishu waits up to d for ok to hold on what the bot posted and updated.
@@ -103,19 +115,22 @@ func TestFeishuCardBackAfterTheNodeReconnects(t *testing.T) {
 // The agent moved on while its node was away: the card does not come back, and its Feishu card stays "Ended".
 func TestFeishuCardThatEndedWhileTheNodeWasAwayStaysClosed(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
-	ft, n := newCardFleet(t, false)
-	seen := feishuCardsOn(ft)
-	n.setScreen(pickModel)
-	blockSession(ft, proto.Session{SessionID: "s1", Agent: "claude"})
-	if p, _ := waitFeishu(seen, 2*time.Second, func(p int, _ []string) bool { return p == 1 }); p != 1 {
-		t.Fatalf("first card: %d posts", p)
-	}
-	waitCardKept(t, ft)
-	ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Agent: "claude", Status: proto.StatusUnknown}})
-	ft.s.NodeDetached("mac")
-	ft.sessions("mac", proto.Session{SessionID: "s1", Agent: "claude", Status: proto.StatusWorking}) // back, moved on
-	posts, updates := waitFeishu(seen, 500*time.Millisecond, func(_ int, u []string) bool { return len(u) >= 2 })
-	if posts != 1 || len(updates) != 1 || !strings.Contains(updates[0], "已结束") {
-		t.Fatalf("an ended card was asked again: %d posts, updates %q", posts, updates)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ft, n := newCardFleet(t, false)
+		endFleetQueue(t, ft.s) // in a bubble: the window passes on the fake clock, once the card's close and reopen settled
+		seen := feishuCardsOn(ft)
+		n.setScreen(pickModel)
+		blockSession(ft, proto.Session{SessionID: "s1", Agent: "claude"})
+		if p, _ := waitFeishu(seen, 2*time.Second, func(p int, _ []string) bool { return p == 1 }); p != 1 {
+			t.Fatalf("first card: %d posts", p)
+		}
+		waitCardKept(t, ft)
+		ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Agent: "claude", Status: proto.StatusUnknown}})
+		ft.s.NodeDetached("mac")
+		ft.sessions("mac", proto.Session{SessionID: "s1", Agent: "claude", Status: proto.StatusWorking}) // back, moved on
+		posts, updates := waitFeishu(seen, 500*time.Millisecond, func(_ int, u []string) bool { return len(u) >= 2 })
+		if posts != 1 || len(updates) != 1 || !strings.Contains(updates[0], "已结束") {
+			t.Fatalf("an ended card was asked again: %d posts, updates %q", posts, updates)
+		}
+	})
 }

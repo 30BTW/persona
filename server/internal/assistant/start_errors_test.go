@@ -134,23 +134,22 @@ func TestTaskTurnEndingNotLoggedInFails(t *testing.T) {
 	n := newFakeHub().withMachine()
 	h := newStorelessService(t, n)
 	h.runRetry = time.Hour // the retry is another test's
-	h.schedule().SetTurnPoll(200 * time.Millisecond)
+	h.schedule().SetTurnPoll(20 * time.Millisecond)
 	n.items = []proto.Item{{Role: "assistant", Kind: "text", Text: "Not logged in · Please run /login"}}
 	setTasks(h, schedule.Task{ID: "p", Title: "早报", Prompt: "go", Repeat: schedule.RepeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true, MachineID: "server", CreatedBy: "assistant"})
 	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
 		Cwd: "/home/me/.persona/assistant"})
+	from := n.callCount()
 	if _, err := runNow(t, h, "p"); err != nil {
 		t.Fatal(err)
 	}
-	// The turn ends after the first poll saw it working (started after the run went, so the watcher's polls line up).
-	go func() {
-		time.Sleep(3 * h.schedule().TurnPoll() / 2)
-		n.mu.Lock()
-		for i := range n.sessions["server"] {
-			n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
-		}
-		n.mu.Unlock()
-	}()
+	// The turn ends after the run's watcher saw it working: its poll's read is logged under the lock the sessions are.
+	waitFor(t, "the run's watcher to read its turn working", func() bool { return n.watcherReadAfter(from, "s1") != "" })
+	n.mu.Lock()
+	for i := range n.sessions["server"] {
+		n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
+	}
+	n.mu.Unlock()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		sc := h.schedule().LoadSchedule(context.Background())
@@ -165,7 +164,7 @@ func TestTaskTurnEndingNotLoggedInFails(t *testing.T) {
 			}
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep-ok: poll interval of a deadline loop
 	}
 	t.Fatal("the run that was not logged in was not recorded as failed")
 }

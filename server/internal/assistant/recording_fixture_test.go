@@ -168,6 +168,20 @@ func (m *meetingFixture) do(method, path, role string, body any, want int) map[s
 	return out
 }
 
+// doInProcess is do for a body the service refuses unread, served in this process: over the test server net/http
+// holds such a connection for its half-second RST-avoidance delay, which the fixture's Close waits out.
+func (m *meetingFixture) doInProcess(method, path, body string, want int) map[string]any {
+	m.t.Helper()
+	w, req := httptest.NewRecorder(), httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Accept-Language", "ja")
+	m.s.ServeHTTP(w, req)
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != want {
+		m.t.Fatalf("%s %s: %d %s, want %d", method, path, w.Code, w.Body, want)
+	}
+	return out
+}
+
 // upload PUTs recording id: a phone meeting started an hour ago, with fields over the defaults.
 func (m *meetingFixture) upload(id string, revision int, fields map[string]any) map[string]any {
 	m.t.Helper()

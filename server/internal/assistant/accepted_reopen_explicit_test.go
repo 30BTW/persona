@@ -481,7 +481,9 @@ func TestALiveSendNeverAnsweredEndsWithItsWait(t *testing.T) {
 			name = "the turn ends during the wait"
 		}
 		t.Run(name, func(t *testing.T) {
-			shortSends(t, 300*time.Millisecond)
+			// The wait must outlast the send's steps before its node (the reopen it notes, the call's own); past them the send
+			// hangs and ends with the wait, whatever is left of it. 200 ms, as the bounded case below.
+			shortSends(t, 200*time.Millisecond)
 			s, f, accepted := acceptedPlanTask(t, nil)
 			before := supervisionOf(s, f, accepted.ID)
 			f.mu.Lock()
@@ -495,13 +497,8 @@ func TestALiveSendNeverAnsweredEndsWithItsWait(t *testing.T) {
 			})
 			done := make(chan error, 1)
 			go func() { done <- sendTo(t, s, "agent_send", "conv1", "Please cover the landscape case too") }()
-			select {
-			case err := <-done:
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("the send no node answered: %v, want its wait run out", err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("the send no node answered never ended")
+			if err := recvWithin(t, done, 10*time.Second, "the send no node answered never ended"); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("the send no node answered: %v, want its wait run out", err)
 			}
 			if got := todoNow(s, accepted.ID); got.DoneAt != nil || got.ReopenedAt == nil {
 				t.Fatalf("the turn held for the send left the task closed: %+v", got)
@@ -530,7 +527,8 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 		{"an agent with no task", "conv1", false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			shortSends(t, 200*time.Millisecond)
+			// An unbounded send is shown to outlive five liveSendWait below: a shorter one keeps that margin, in less time.
+			shortSends(t, map[bool]time.Duration{true: 200 * time.Millisecond, false: 50 * time.Millisecond}[c.bounded])
 			var s *Service
 			var f *fakeHub
 			if c.accepted {
@@ -561,13 +559,9 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 			}
 			wentOut := time.Now()
 			if c.bounded {
-				select {
-				case err := <-done:
-					if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "check with agent_read before sending again") {
-						t.Fatalf("the send of more no node answered: %v, want its own wait run out, saying it may still arrive", err)
-					}
-				case <-time.After(10 * time.Second):
-					t.Fatal("the send of more no node answered never ended")
+				err := recvWithin(t, done, 10*time.Second, "the send of more no node answered never ended")
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "check with agent_read before sending again") {
+					t.Fatalf("the send of more no node answered: %v, want its own wait run out, saying it may still arrive", err)
 				}
 				return
 			}
@@ -578,13 +572,8 @@ func TestOnlyASendOfMoreForAnAcceptedTaskEndsWithItsOwnWait(t *testing.T) {
 			default:
 			}
 			cancel()
-			select {
-			case err := <-done:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("the send its caller stopped waiting for: %v, want cancelled", err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("the send did not end with its caller")
+			if err := recvWithin(t, done, 10*time.Second, "the send did not end with its caller"); !errors.Is(err, context.Canceled) {
+				t.Fatalf("the send its caller stopped waiting for: %v, want cancelled", err)
 			}
 		})
 	}

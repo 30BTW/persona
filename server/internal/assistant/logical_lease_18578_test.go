@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -858,7 +859,11 @@ func TestPhysicalCtxIsTheOnlyRouteToANode(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || name == "physical_ctx.go" {
 			continue
 		}
-		file, err := parser.ParseFile(fset, filepath.Clean(name), nil, 0)
+		src, err := os.ReadFile(name)
+		if err == nil && !bytes.Contains(src, []byte("PhysicalCtx")) {
+			continue // a PhysicalCtx composite literal names its type: a file without the word has none
+		}
+		file, err := parser.ParseFile(fset, filepath.Clean(name), src, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}

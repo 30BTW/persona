@@ -80,24 +80,28 @@ func TestInboxDraftBeforeTheStartReturned(t *testing.T) {
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentRunning, Task: "t"} // starting: no conversation yet
 	h.Service.inbox.items[it.ID] = it
-	go func() {
-		time.Sleep(300 * time.Millisecond)
+	waited := false // the start records the conversation while the draft waits: its wait hook, in place of the poll's sleep
+	h.Service.inbox.mu.Lock()
+	h.Service.inbox.waitHook = func() {
+		waited = true
 		h.Service.inbox.mu.Lock()
 		it.Agent.SessionID = "session-r1"
 		h.Service.inbox.mu.Unlock()
-	}()
-	if id, refused, _ := h.Service.inboxDraft(context.Background(), "session-r1", "好的", "", nil, it.Agent.ProcessingTurn); id != it.ID || refused != nil {
-		t.Fatalf("drafted on %q, refused %+v", id, refused)
+	}
+	h.Service.inbox.mu.Unlock()
+	if id, refused, _ := h.Service.inboxDraft(context.Background(), "session-r1", "好的", "", nil, it.Agent.ProcessingTurn); id != it.ID || refused != nil || !waited {
+		t.Fatalf("drafted on %q, refused %+v, waited %v", id, refused, waited)
 	}
 	if it.Agent.State != AgentDrafted || it.Agent.Draft != "好的" {
 		t.Fatalf("agent = %+v", it.Agent)
 	}
 	old := inboxDraftWait
-	inboxDraftWait = 200 * time.Millisecond
+	inboxDraftWait = 20 * time.Millisecond // gives up on the poll's real sleep; how long is not what this checks
 	t.Cleanup(func() { inboxDraftWait = old })
 	other := actionItem("y", time.Now())
 	other.Agent = &InboxAgent{State: AgentRunning}
 	h.Service.inbox.mu.Lock()
+	h.Service.inbox.waitHook = nil
 	h.Service.inbox.items[other.ID] = other
 	h.Service.inbox.mu.Unlock()
 	if id, _, _ := h.Service.inboxDraft(context.Background(), "session-nobody", "hi", "", nil, ""); id != "" {

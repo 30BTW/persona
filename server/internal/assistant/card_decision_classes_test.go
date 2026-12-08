@@ -770,6 +770,7 @@ func TestUnparsedAndNonSupervisableScreenCardsClassifyInPerson(t *testing.T) {
 		ft, n := newCardFleet(t, false)
 		s := ft.s
 		shortScreenUpgrade(s)
+		s.fleet.upgradeFor = 100 * time.Millisecond // the window's length is not what this checks, only what happens after it
 		n.setScreen("Waiting for interactive terminal confirmation...\n")
 		blockSession(ft, proto.Session{SessionID: "s-unparsed", Agent: "claude"})
 
