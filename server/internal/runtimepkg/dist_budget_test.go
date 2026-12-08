@@ -281,7 +281,15 @@ func TestDistBudget(t *testing.T) {
 	// "generated runtime packages are 432022 bytes, over the budget of 431991") and a Linux host at origin/main
 	// 23ecf0c892 (the five later commits do not touch integrations/). Raise the budget by the measured 31 B rather
 	// than weakening the gate (#25523).
-	const budget = 432_022
+	// The v0.12.0 stable CLI/Web run 47951550686 (dispatched from 09376629b9, job 147090659311, step 8) failed at
+	// 433,177 B against this 432,022 ceiling. The growth is the #25622 runtime wave (commit a0b3263af1,
+	// "fix(update,nodeupdate,devices): reject node binaries built without embedded runtime packages"): it adds the
+	// new integrations/runtime-sdk/lib/powershell.js PowerShell 7 helper (+51 lines) with its test and a
+	// package.js entry, plus small Antigravity runtime.js and dsh/companion.mjs additions. The same deterministic
+	// measurement reproduces at 433,177 B on a Linux host with the module-pinned Go 1.27.1 (GOTOOLCHAIN=auto) at
+	// the budget branch base 5022dee5db (current origin/main); the macOS release runner reported the identical
+	// number. Raise the budget by the measured 1,155 B rather than weakening the gate (#25683).
+	const budget = 433_177
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
