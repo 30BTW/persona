@@ -243,34 +243,99 @@ func foldSearchRoute(ctx context.Context, rawArgs json.RawMessage, alias bool) f
 			foldSearchTool+" is unavailable because tool folding is not active for this session.", true))}
 	}
 	var in struct {
-		Query string   `json:"query"`
-		Names []string `json:"names"`
-		Limit int      `json:"limit"`
+		Query   string   `json:"query"`
+		Names   []string `json:"names"`
+		Limit   int      `json:"limit"`
+		Full    *bool    `json:"full"`
+		Compact *bool    `json:"compact"`
 	}
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602, Message: "persona_tools_search: invalid arguments: " + err.Error()}}
 	}
-	return foldRoute{matched: true, answer: renderFoldSearch(st, in.Query, in.Names, in.Limit)}
+	compact := len(in.Names) == 0
+	if in.Full != nil {
+		compact = !*in.Full
+	} else if in.Compact != nil {
+		compact = *in.Compact
+	}
+	return foldRoute{matched: true, answer: renderFoldSearch(st, in.Query, in.Names, in.Limit, compact)}
+}
+
+const foldCallEnvelopeExample = `{"name": "<tool_name>", "arguments": {...}}`
+
+func unexpectedFoldEnvelopeKeys(rawArgs json.RawMessage, allowQuery bool) []string {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(rawArgs, &top); err != nil || len(top) == 0 {
+		return nil
+	}
+	var extra []string
+	for k := range top {
+		if k == "name" || k == "arguments" || (allowQuery && k == "query") {
+			continue
+		}
+		extra = append(extra, k)
+	}
+	slices.Sort(extra)
+	return extra
+}
+
+func formatFoldEnvelopeKeys(keys []string) string {
+	const maxShown = 8
+	shown := keys
+	truncated := false
+	if len(shown) > maxShown {
+		shown = shown[:maxShown]
+		truncated = true
+	}
+	raw, err := json.Marshal(shown)
+	if err != nil {
+		return "[]"
+	}
+	if truncated {
+		return string(raw[:len(raw)-1]) + ", ...]"
+	}
+	return string(raw)
 }
 
 func foldCallRoute(ctx context.Context, metaName string, rawArgs json.RawMessage) foldRoute {
 	// Syntactic validation first, before any node round trip: the meta envelope is {name, arguments}.
+	allowQuery := metaName == legacyAgyCallName
+	extraKeys := unexpectedFoldEnvelopeKeys(rawArgs, allowQuery)
 	var env struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
+		Query     string          `json:"query"`
 	}
 	if err := json.Unmarshal(rawArgs, &env); err != nil {
-		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602, Message: "persona_tool_call: invalid arguments: " + err.Error()}}
+		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602,
+			Message: metaName + ": invalid arguments: " + err.Error() + "; expected " + foldCallEnvelopeExample}}
 	}
 	inner := strings.TrimSpace(env.Name)
-	if inner == "" && metaName != legacyAgyCallName {
-		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602, Message: "persona_tool_call: name is required"}}
+	if inner == "" && (!allowQuery || len(extraKeys) > 0) {
+		msg := metaName + ": name is required"
+		if len(extraKeys) > 0 {
+			msg += " (received unexpected top-level keys " + formatFoldEnvelopeKeys(extraKeys) + ` instead of "name")`
+		}
+		msg += "; expected " + foldCallEnvelopeExample + ". Call persona_tools_search first if unsure of the exact tool name."
+		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602, Message: msg}}
+	}
+	if inner != "" && len(extraKeys) > 0 {
+		quotedName, _ := json.Marshal(inner)
+		msg := metaName + ": unexpected top-level keys " + formatFoldEnvelopeKeys(extraKeys) +
+			`; nest tool parameters inside "arguments", expected {"name": ` + string(quotedName) + `, "arguments": {...}}.`
+		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602, Message: msg}}
 	}
 	innerArgs := bytes.TrimSpace(env.Arguments)
 	if len(innerArgs) == 0 || bytes.Equal(innerArgs, []byte("null")) {
 		innerArgs = json.RawMessage(`{}`) // absent/null arguments mean an empty object, as checkCallParams does
 	} else if innerArgs[0] != '{' {
-		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602, Message: "persona_tool_call: arguments must be a JSON object"}}
+		example := foldCallEnvelopeExample
+		if inner != "" {
+			quotedName, _ := json.Marshal(inner)
+			example = `{"name": ` + string(quotedName) + `, "arguments": {...}}`
+		}
+		return foldRoute{matched: true, rpcErr: &rpcError{Code: -32602,
+			Message: metaName + ": arguments must be a JSON object; expected " + example}}
 	}
 	snap, err := foldSnapshot(ctx)
 	st := (*foldState)(nil)
@@ -282,7 +347,7 @@ func foldCallRoute(ctx context.Context, metaName string, rawArgs json.RawMessage
 			"Tool folding is not active for this session, so "+metaName+" cannot dispatch a folded tool; call the original tool by name.", true))}
 	}
 	if inner == "" {
-		return foldRoute{matched: true, answer: renderFoldSearch(st, "", nil, 0)}
+		return foldRoute{matched: true, answer: renderFoldSearch(st, env.Query, nil, 0, true)}
 	}
 	// ④ No meta-tool recursion.
 	if foldMetaNames[inner] {
@@ -352,18 +417,27 @@ func appendFoldParams(res *proto.ToolResult, rawSchema []byte) {
 }
 
 // renderFoldSearch produces the persona_tools_search tool result. An empty query with no names returns the bounded
-// group index; otherwise it returns the ranked tools with their exact Portable schemas and a "more" hint.
-func renderFoldSearch(st *foldState, query string, names []string, limit int) map[string]any {
+// group index; otherwise it returns ranked tools with either compact top-level schema summaries (<= 8 KiB, default for
+// query discovery so runtime ~10 KB output caps do not spill to disk) or exact Portable schemas (<= 24 KiB, default
+// for exact names lookup or when full=true).
+func renderFoldSearch(st *foldState, query string, names []string, limit int, compact bool) map[string]any {
 	q := strings.TrimSpace(query)
 	if len(names) == 0 && q == "" {
 		// Deterministic group -> names index, bounded to GroupIndexMaxBytes by the library (whole groups drop last).
 		return toolResult(proto.TextResult(string(toolfold.EncodeGroupIndex(st.entries, toolfold.GroupIndexMaxBytes)), false))
 	}
-	hits := toolfold.Search(st.entries, query, names, limit)
+	var hits []toolfold.Entry
+	maxBytes := toolfold.SearchResultMaxBytes
+	if compact {
+		hits = toolfold.SearchCompact(st.entries, query, names, limit)
+		maxBytes = toolfold.CompactSearchMaxBytes
+	} else {
+		hits = toolfold.Search(st.entries, query, names, limit)
+	}
 	tools := make([]map[string]any, 0, len(hits))
 	for _, e := range hits {
 		// Entry.Schema is plain []byte; wrap it as json.RawMessage so the schema is emitted as a JSON object,
-		// not a base64 string (the same Portable bytes the direct list advertises).
+		// not a base64 string (the same Portable bytes the direct list advertises when full).
 		tools = append(tools, map[string]any{
 			"name":        e.Name(),
 			"description": e.Description(),
@@ -374,19 +448,28 @@ func renderFoldSearch(st *foldState, query string, names []string, limit int) ma
 	if len(names) == 0 {
 		more = max(0, toolfold.MatchCount(st.entries, query)-len(hits))
 	}
-	return toolResult(proto.TextResult(encodeFoldSearchReply(tools, more), false))
+	return toolResult(proto.TextResult(encodeFoldSearchReply(tools, more, compact, maxBytes), false))
 }
 
-// encodeFoldSearchReply marshals the {"tools":[…],"more":n} text and trims trailing entries if the framing ever
-// exceeds SearchResultMaxBytes (the Search truncation already targets this budget; this is the exact transport guard).
-func encodeFoldSearchReply(tools []map[string]any, more int) string {
+// encodeFoldSearchReply marshals the {"tools":[…],"more":n} text (with "compact":true in compact mode) and trims
+// trailing entries if the framing ever exceeds maxBytes.
+func encodeFoldSearchReply(tools []map[string]any, more int, compact bool, maxBytes int) string {
+	build := func(items []map[string]any, remaining int) map[string]any {
+		m := map[string]any{"tools": items, "more": remaining}
+		if compact {
+			m["compact"] = true
+		}
+		return m
+	}
+	dropped := 0
 	for len(tools) > 0 {
-		raw, err := json.Marshal(map[string]any{"tools": tools, "more": more})
-		if err == nil && len(raw) <= toolfold.SearchResultMaxBytes {
+		raw, err := json.Marshal(build(tools, more+dropped))
+		if err == nil && len(raw) <= maxBytes {
 			return string(raw)
 		}
 		tools = tools[:len(tools)-1]
+		dropped++
 	}
-	raw, _ := json.Marshal(map[string]any{"tools": []any{}, "more": more})
+	raw, _ := json.Marshal(build([]map[string]any{}, more+dropped))
 	return string(raw)
 }

@@ -196,6 +196,61 @@ func TestSearchNoMatch(t *testing.T) {
 	}
 }
 
+// TestSearchCompactStaysUnder8KiB verifies that compact schema summaries keep multi-tool supervision queries well
+// below CompactSearchMaxBytes (8 KiB) while preserving required fields and top-level property keys (#26405).
+func TestSearchCompactStaysUnder8KiB(t *testing.T) {
+	names := []string{"task_plan", "task_review", "task_scope", "task_retry", "task_plan_withdraw", "todo_create", "agent_send"}
+	var entries []Entry
+	for _, n := range names {
+		tool := prompts.Tool(n, "en")
+		entries = append(entries, NewEntry(tool.Name, "tasks", tool.Description, tool.InputSchema))
+	}
+
+	fullHits := Search(entries, "task", nil, DefaultSearchLimit)
+	compactHits := SearchCompact(entries, "task", nil, DefaultSearchLimit)
+	if len(compactHits) < 4 {
+		t.Fatalf("compact search returned only %d hits, want >= 4", len(compactHits))
+	}
+
+	fullBytes, compactBytes := 2, 2
+	for _, e := range fullHits {
+		fullBytes += resultEntryBytes(e) + 1
+	}
+	for _, e := range compactHits {
+		compactBytes += resultEntryBytes(e) + 1
+	}
+	if compactBytes > CompactSearchMaxBytes {
+		t.Fatalf("compact result is %d bytes, over %d", compactBytes, CompactSearchMaxBytes)
+	}
+	if compactBytes >= fullBytes {
+		t.Fatalf("compact result (%d B) should be smaller than full (%d B)", compactBytes, fullBytes)
+	}
+
+	// Compact task_review schema must still carry required fields and top-level property types.
+	var review *Entry
+	for i := range compactHits {
+		if compactHits[i].Name() == "task_review" {
+			review = &compactHits[i]
+			break
+		}
+	}
+	if review == nil {
+		t.Fatalf("expected task_review in compact hits: %v", namesOf(compactHits))
+	}
+	var schema struct {
+		Type       string                    `json:"type"`
+		Required   []string                  `json:"required"`
+		Properties map[string]map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(review.Schema(), &schema); err != nil {
+		t.Fatalf("compact schema not valid JSON: %v", err)
+	}
+	if schema.Type != "object" || len(schema.Required) == 0 || len(schema.Properties) == 0 {
+		t.Fatalf("compact schema lost structural fields: %s", review.Schema())
+	}
+	t.Logf("task query: full=%d bytes (%d hits), compact=%d bytes (%d hits)", fullBytes, len(fullHits), compactBytes, len(compactHits))
+}
+
 func pad2(i int) string {
 	if i < 10 {
 		return "0" + string(rune('0'+i))

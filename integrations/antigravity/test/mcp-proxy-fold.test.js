@@ -281,7 +281,9 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
           } else if (name === 'persona_tool_call' || name === 'persona_call') {
             const inner = typeof args?.name === 'string' ? args.name.trim() : '';
             if (!inner && name === 'persona_call') {
-              send({ jsonrpc: '2.0', id: msg.id, ...searchReply({}) });
+              send({ jsonrpc: '2.0', id: msg.id, ...searchReply({ query: args?.query }) });
+            } else if (!inner) {
+              send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'persona_tool_call: name is required; expected {"name": "<tool_name>", "arguments": {...}}. Call persona_tools_search first if unsure of the exact tool name.' } });
             } else if (coreNames.has(inner)) {
               send({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: inner + ' is a core tool advertised directly in tools/list; call ' + inner + ' directly instead of through persona_tool_call.' }] } });
             } else {
@@ -289,10 +291,15 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
             }
           } else if (Array.isArray(args)) {
             send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'tools/call: arguments must be a JSON object' } });
+          } else if (name === 'ask_user' && !args?.question) {
+            send({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'question is required' }] } });
           } else if (name === 'task_review' && !args?.todo_id) {
             send({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'todo_id is required' }] } });
           } else {
-            send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify({ direct: true, name, args }) }] } });
+            const delayMs = Number.isInteger(args?.delay_ms) ? args.delay_ms : 0;
+            const reply = () => send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify({ direct: true, name, args }) }] } });
+            if (delayMs > 0) setTimeout(reply, delayMs);
+            else reply();
           }
         }
       });
@@ -322,11 +329,11 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     { name: 'phone_call', group: 'phone', description: 'Check recent phone calls.', inputSchema: { type: 'object', properties: {} } },
   ];
 
-  it('caps oversized SceneLeader (23 tools, >43 KB) to safe budget, protects meta-tools (#10756), and routes hidden core tools directly', async (t) => {
+  it('caps oversized SceneLeader (23 tools, >43 KB) to safe budget, protects core supervision tools and meta-tools (#10756, #26405), and routes hidden core tools directly', async (t) => {
     const catalog = realLeaderCatalog();
     const rawTotal = catalog.reduce((s, x) => s + toolBytes(x), 0);
     assert.ok(rawTotal > 43_000, `fixture must reproduce >43 KB SceneLeader catalog (got ${rawTotal} B)`);
-    assert.ok(toolBytes(catalog.find((x) => x.name === 'task_review')) > 7_000);
+    assert.ok(toolBytes(catalog.find((x) => x.name === 'task_review')) > 6_500);
 
     const { call } = proxiedFoldedServer(t, [catalog], UPSTREAM_FOLDED);
     const listed = await call('tools/list', {});
@@ -353,40 +360,53 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     const filteredOrder = upstreamOrder.filter((n) => names.includes(n));
     assert.deepEqual(names, filteredOrder);
 
-    // Oversized task_review and task_plan are withheld by the proxy rather than left for AGY to silently evict.
-    assert.ok(!names.includes('task_review'), 'bulky task_review must be withheld into proxyHidden');
-    assert.ok(!names.includes('task_plan'), 'bulky task_plan must be withheld into proxyHidden');
+    // Core leader supervision tools larger than metaMax stay directly declared (#26405).
+    for (const keptLeader of ['task_plan', 'task_review', 'todo_create', 'agent_send', 'leader_progress']) {
+      assert.ok(names.includes(keptLeader), `core leader tool ${keptLeader} must stay directly declared, got ${names}`);
+    }
+    // Lower-frequency overflow tools are withheld into proxyHidden rather than overflowing AGY's eager budget.
+    assert.ok(!names.includes('schedule_followup'), 'lower-frequency schedule_followup is withheld into proxyHidden');
+    assert.ok(!names.includes('ask_user'), 'overflow ask_user is withheld into proxyHidden when leader tools take priority');
 
-    // Calling task_review via persona_tool_call rewrites to direct upstream tools/call (bypassing fold.go's core refusal).
-    const reviewArgs = { todo_id: 'todo_1', verdict: 'accepted' };
-    const reviewRes = await call('tools/call', {
+    // Calling a proxy-hidden core tool via persona_tool_call rewrites to direct upstream tools/call (bypassing fold.go's core refusal).
+    const askArgs = { question: 'Ready to ship?' };
+    const askRes = await call('tools/call', {
       name: 'persona_tool_call',
-      arguments: { name: 'task_review', arguments: reviewArgs },
+      arguments: { name: 'ask_user', arguments: askArgs },
     });
-    assert.equal(reviewRes.result?.isError, undefined, `expected direct dispatch, got: ${JSON.stringify(reviewRes)}`);
-    assert.deepEqual(JSON.parse(reviewRes.result.content[0].text), { direct: true, name: 'task_review', args: reviewArgs });
+    assert.equal(askRes.result?.isError, undefined, `expected direct dispatch, got: ${JSON.stringify(askRes)}`);
+    assert.deepEqual(JSON.parse(askRes.result.content[0].text), { direct: true, name: 'ask_user', args: askArgs });
 
     // Legacy persona_call alias also rewrites proxy-hidden core tools to direct upstream tools/call.
-    const planRes = await call('tools/call', {
+    const schedRes = await call('tools/call', {
       name: 'persona_call',
-      arguments: { name: 'task_plan', arguments: { tasks: [] } },
+      arguments: { name: 'schedule_followup', arguments: { delay_minutes: 5 } },
     });
-    assert.deepEqual(JSON.parse(planRes.result.content[0].text), { direct: true, name: 'task_plan', args: { tasks: [] } });
+    assert.deepEqual(JSON.parse(schedRes.result.content[0].text), { direct: true, name: 'schedule_followup', args: { delay_minutes: 5 } });
 
     // Argument validation errors on proxy-hidden tools receive schema parameter hints.
     const missingArg = await call('tools/call', {
       name: 'persona_tool_call',
-      arguments: { name: 'task_review', arguments: {} },
+      arguments: { name: 'ask_user', arguments: {} },
     });
     assert.equal(missingArg.result.isError, true);
-    assert.match(missingArg.result.content[0].text, /todo_id is required\nparams: .*todo_id\*/);
+    assert.match(missingArg.result.content[0].text, /question is required\nparams: .*questions\*/);
 
     const wrongType = await call('tools/call', {
       name: 'persona_tool_call',
-      arguments: { name: 'task_review', arguments: [] },
+      arguments: { name: 'ask_user', arguments: [] },
     });
     assert.equal(wrongType.error.code, -32602);
-    assert.match(wrongType.error.message, /arguments must be a JSON object\nparams: .*todo_id\*/);
+    assert.match(wrongType.error.message, /arguments must be a JSON object\nparams: .*questions\*/);
+
+    // Wrongly nested envelope (top-level inner params) on a proxy-hidden tool returns structured -32602 instead of dropping args.
+    const smuggled = await call('tools/call', {
+      name: 'persona_tool_call',
+      arguments: { name: 'ask_user', question: 'leaked-top-level' },
+    });
+    assert.equal(smuggled.error.code, -32602);
+    assert.match(smuggled.error.message, /unexpected top-level keys \["question"\].*nest tool parameters inside "arguments"/);
+    assert.match(smuggled.error.message, /params: .*questions\*/);
 
     // Server-folded tools (not in proxyHidden) still pass through as persona_tool_call for upstream unpacking.
     const mailRes = await call('tools/call', {
@@ -395,73 +415,89 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     });
     assert.deepEqual(JSON.parse(mailRes.result.content[0].text), { via: 'persona_tool_call', inner: 'mail_search', args: { query: 'hello' } });
 
-    // Directly advertised core tools are NOT rewritten, so fold.go's per-name guard still applies.
-    assert.ok(names.includes('ask_user'));
+    // Directly advertised core tools (such as task_review) are NOT rewritten, so fold.go's per-name guard still applies.
+    assert.ok(names.includes('task_review'));
     const directCoreViaMeta = await call('tools/call', {
       name: 'persona_tool_call',
-      arguments: { name: 'ask_user', arguments: { question: 'hi' } },
+      arguments: { name: 'task_review', arguments: { todo_id: 'todo_1', verdict: 'accepted' } },
     });
     assert.equal(directCoreViaMeta.result.isError, true);
-    assert.match(directCoreViaMeta.result.content[0].text, /call ask_user directly/);
+    assert.match(directCoreViaMeta.result.content[0].text, /call task_review directly/);
   });
 
-  it('merges proxy-hidden core tools into persona_tools_search (index, names, query, aliases) without corrupting errors', async (t) => {
+  it('merges proxy-hidden core tools into persona_tools_search (index, names, compact query, aliases) without corrupting errors', async (t) => {
     const { call } = proxiedFoldedServer(t, [realLeaderCatalog()], UPSTREAM_FOLDED);
     await call('tools/list', {});
 
-    // 1. Empty-arg group index merges proxy-hidden tools into matching groups.
+    // 1. Empty-arg group index merges proxy-hidden tools into matching groups (directly advertised task_plan/task_review stay out of hidden).
     const idxRes = await call('tools/call', { name: 'persona_tools_search', arguments: {} });
     const idx = JSON.parse(idxRes.result.content[0].text);
     assert.ok(Buffer.byteLength(idxRes.result.content[0].text) <= 6 * 1024);
     assert.deepEqual(idx.mail, ['mail_search']);
-    assert.deepEqual(idx.tasks, ['task_plan', 'task_retry', 'task_review']);
-    assert.ok(idx.assistant.includes('notify_user') && idx.assistant.includes('supervision_finish'));
-    assert.ok(idx.agents.includes('agent_read'));
+    assert.deepEqual(idx.tasks, ['task_retry']);
+    assert.ok(idx.assistant.includes('ask_user') && idx.assistant.includes('notify_user') && idx.assistant.includes('supervision_finish'));
+    assert.ok(idx.agents.includes('agent_read') && idx.agents.includes('agent_start'));
 
     // persona_call({}) empty-name alias also gets merged proxy-hidden groups.
     const aliasIdxRes = await call('tools/call', { name: 'persona_call', arguments: {} });
     const aliasIdx = JSON.parse(aliasIdxRes.result.content[0].text);
-    assert.deepEqual(aliasIdx.tasks, ['task_plan', 'task_retry', 'task_review']);
+    assert.ok(aliasIdx.assistant.includes('ask_user') && aliasIdx.assistant.includes('supervision_finish'));
 
-    // 2. Exact names lookup merges proxy-hidden and upstream-folded tools in requested order with cleaned schemas.
+    // persona_call({query: ...}) forwards query instead of dropping it to empty group index (#26405).
+    const aliasQueryRes = await call('tools/call', { name: 'persona_call', arguments: { query: 'schedule_followup' } });
+    const aliasQuery = JSON.parse(aliasQueryRes.result.content[0].text);
+    assert.equal(aliasQuery.compact, true);
+    assert.equal(aliasQuery.tools[0].name, 'schedule_followup');
+
+    // 2. Exact names lookup merges proxy-hidden and upstream-folded tools in requested order with full cleaned schemas.
     const byNamesRes = await call('tools/call', {
       name: 'persona_tools_search',
-      arguments: { names: ['task_review', 'mail_search', 'task_plan', 'task_review'], limit: 5 },
+      arguments: { names: ['schedule_followup', 'mail_search', 'ask_user', 'schedule_followup'], limit: 5 },
     });
     const byNames = JSON.parse(byNamesRes.result.content[0].text);
-    assert.deepEqual(byNames.tools.map((x) => x.name), ['task_review', 'mail_search', 'task_plan']);
+    assert.deepEqual(byNames.tools.map((x) => x.name), ['schedule_followup', 'mail_search', 'ask_user']);
     assert.equal(byNames.more, 0);
-    const reviewSchema = byNames.tools[0].inputSchema;
-    assert.equal(reviewSchema.properties.evidence.properties.ready.enum, undefined, 'cleaned schema strips boolean enum');
-    assert.equal(reviewSchema.properties.evidence.properties.watch.properties.exit_code.enum, undefined, 'cleaned schema strips integer enum');
+    assert.equal(byNames.compact, undefined, 'exact names lookup defaults to full schemas');
 
     // Exact names respects limit.
     const limitedNames = JSON.parse((await call('tools/call', {
       name: 'persona_tools_search',
-      arguments: { names: ['task_review', 'task_plan', 'mail_search'], limit: 2 },
+      arguments: { names: ['schedule_followup', 'ask_user', 'mail_search'], limit: 2 },
     })).result.content[0].text);
-    assert.deepEqual(limitedNames.tools.map((x) => x.name), ['task_review', 'task_plan']);
+    assert.deepEqual(limitedNames.tools.map((x) => x.name), ['schedule_followup', 'ask_user']);
 
-    // 3. Keyword query lookup ranks proxy-hidden exact match first and updates more count accurately.
-    const exactQuery = JSON.parse((await call('tools/call', {
+    // 3. Keyword query lookup defaults to compact summaries <= 8 KiB, ranks proxy-hidden exact match first, and updates more accurately.
+    const exactQueryRaw = (await call('tools/call', {
       name: 'persona_tools_search',
-      arguments: { query: 'task_review' },
-    })).result.content[0].text);
-    assert.equal(exactQuery.tools[0].name, 'task_review');
+      arguments: { query: 'schedule_followup' },
+    })).result.content[0].text;
+    assert.ok(Buffer.byteLength(exactQueryRaw) <= 8 * 1024, `compact query reply (${Buffer.byteLength(exactQueryRaw)} B) must fit <= 8 KiB`);
+    const exactQuery = JSON.parse(exactQueryRaw);
+    assert.equal(exactQuery.compact, true);
+    assert.equal(exactQuery.tools[0].name, 'schedule_followup');
     assert.equal(exactQuery.more, 0);
 
     const prefixQuery = JSON.parse((await call('tools/call', {
       name: 'persona_tools_search',
-      arguments: { query: 'task_', limit: 2 },
+      arguments: { query: 'agent', limit: 2 },
     })).result.content[0].text);
     const fullPrefixQuery = JSON.parse((await call('tools/call', {
       name: 'persona_tools_search',
-      arguments: { query: 'task_', limit: 10 },
+      arguments: { query: 'agent', limit: 10 },
     })).result.content[0].text);
-    assert.deepEqual(prefixQuery.tools.map((x) => x.name), ['task_plan', 'task_retry']);
-    assert.ok(fullPrefixQuery.tools.some((x) => x.name === 'task_review'));
+    assert.equal(prefixQuery.compact, true);
+    assert.ok(prefixQuery.tools.length === 2);
+    assert.ok(fullPrefixQuery.tools.some((x) => x.name === 'agent_start'));
     assert.equal(prefixQuery.more, fullPrefixQuery.tools.length - prefixQuery.tools.length);
     assert.equal(fullPrefixQuery.more, 0);
+
+    // Explicit full: true opts back into full schemas for query hits.
+    const fullModeQuery = JSON.parse((await call('tools/call', {
+      name: 'persona_tools_search',
+      arguments: { query: 'agent_start', full: true },
+    })).result.content[0].text);
+    assert.equal(fullModeQuery.compact, undefined);
+    assert.equal(fullModeQuery.tools[0].name, 'agent_start');
 
     // Query with no proxy-hidden matches passes upstream results through untouched.
     const mailQuery = JSON.parse((await call('tools/call', {
@@ -474,9 +510,9 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     // 4. work_tools_search alias also surfaces proxy-hidden core tools.
     const workSearch = JSON.parse((await call('tools/call', {
       name: 'work_tools_search',
-      arguments: { names: ['task_review'] },
+      arguments: { names: ['schedule_followup'] },
     })).result.content[0].text);
-    assert.deepEqual(workSearch.tools.map((x) => x.name), ['task_review']);
+    assert.deepEqual(workSearch.tools.map((x) => x.name), ['schedule_followup']);
 
     // 5. Upstream search errors pass through untouched.
     const errSearch = await call('tools/call', {
@@ -485,6 +521,64 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
     });
     assert.equal(errSearch.result.isError, true);
     assert.equal(errSearch.result.content[0].text, 'search failed upstream');
+  });
+
+  it('prioritizes supervision_finish and agent_read alongside task/todo leader tools when they exceed metaMax (#26405)', async (t) => {
+    const sized = (name, repeats = 140) => ({
+      name,
+      description: `Leader tool ${name}. ` + 'detail body. '.repeat(repeats),
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, note: { type: 'string' } } },
+    });
+    const catalog = [
+      sized('agent_read', 160),
+      sized('agent_send', 220),
+      sized('agent_start', 260),
+      sized('conversation_read', 260),
+      sized('conversations_list', 260),
+      sized('kb_get', 260),
+      sized('kb_search', 260),
+      sized('leader_progress', 160),
+      sized('schedule_followup', 260),
+      sized('supervision_finish', 160),
+      sized('task_plan', 360),
+      sized('task_review', 360),
+      sized('todo_create', 220),
+      META_SEARCH,
+      META_CALL,
+    ];
+    const { call } = proxiedFoldedServer(t, [catalog], UPSTREAM_FOLDED);
+    const listed = await call('tools/list', {});
+    const declared = listed.result.tools;
+    const names = declared.map((x) => x.name);
+    const weighted = declared.reduce((s, x) => s + toolBytes(x) + 256, 0);
+    assert.ok(weighted <= 26_000, `leader weighted bytes (${weighted}) must stay <= 26 KB`);
+    for (const coreSupervision of ['supervision_finish', 'agent_read', 'todo_create', 'agent_send', 'task_plan', 'task_review']) {
+      assert.ok(names.includes(coreSupervision), `expected ${coreSupervision} protected in leader catalog, got ${names}`);
+    }
+    for (const lowFreq of ['conversations_list', 'conversation_read', 'kb_get']) {
+      assert.ok(!names.includes(lowFreq), `lower-frequency ${lowFreq} should be evicted before core supervision tools`);
+    }
+  });
+
+  it('handles 5 parallel persona_tool_call requests cleanly across proxy-hidden, folded, and invalid envelopes (#26405)', async (t) => {
+    const { call } = proxiedFoldedServer(t, [realLeaderCatalog()], UPSTREAM_FOLDED);
+    await call('tools/list', {});
+
+    const [r1, r2, r3, r4, r5] = await Promise.all([
+      call('tools/call', { name: 'persona_tool_call', arguments: { name: 'ask_user', arguments: { question: 'q1', delay_ms: 40 } } }),
+      call('tools/call', { name: 'persona_tool_call', arguments: { name: 'schedule_followup', arguments: { delay_minutes: 10, delay_ms: 10 } } }),
+      call('tools/call', { name: 'persona_tool_call', arguments: { name: 'mail_search', arguments: { query: 'batch-3' } } }),
+      call('tools/call', { name: 'persona_tool_call', arguments: { name: 'ask_user', question: 'smuggled-4' } }),
+      call('tools/call', { name: 'persona_tool_call', arguments: { todo_id: 'missing-name-5' } }),
+    ]);
+
+    assert.deepEqual(JSON.parse(r1.result.content[0].text), { direct: true, name: 'ask_user', args: { question: 'q1', delay_ms: 40 } });
+    assert.deepEqual(JSON.parse(r2.result.content[0].text), { direct: true, name: 'schedule_followup', args: { delay_minutes: 10, delay_ms: 10 } });
+    assert.deepEqual(JSON.parse(r3.result.content[0].text), { via: 'persona_tool_call', inner: 'mail_search', args: { query: 'batch-3' } });
+    assert.equal(r4.error.code, -32602);
+    assert.match(r4.error.message, /unexpected top-level keys \["question"\]/);
+    assert.equal(r5.error.code, -32602);
+    assert.match(r5.error.message, /name is required.*expected \{"name": "<tool_name>", "arguments": \{\.\.\.\}\}/);
   });
 
   it('trims oversized --agent folded catalogs while prioritizing agent core tools and protecting meta-tools', async (t) => {
@@ -531,31 +625,31 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
 
   it('clears proxyHidden when a subsequent tools/list shrinks back inside budget', async (t) => {
     const compact = [
-      bigTool('task_review'),
+      bigTool('ask_user'),
       META_SEARCH,
       META_CALL,
     ];
     const { call } = proxiedFoldedServer(t, [realLeaderCatalog(), compact], UPSTREAM_FOLDED);
 
-    // First list is oversized -> task_review is proxy-hidden and rewritten to direct call.
+    // First list is oversized -> overflow ask_user is proxy-hidden and rewritten to direct call.
     const first = await call('tools/list', {});
-    assert.ok(!first.result.tools.some((x) => x.name === 'task_review'));
+    assert.ok(!first.result.tools.some((x) => x.name === 'ask_user'));
     const viaFirst = await call('tools/call', {
       name: 'persona_tool_call',
-      arguments: { name: 'task_review', arguments: { todo_id: 't1', verdict: 'accepted' } },
+      arguments: { name: 'ask_user', arguments: { question: 'q1' } },
     });
     assert.deepEqual(JSON.parse(viaFirst.result.content[0].text), {
-      direct: true, name: 'task_review', args: { todo_id: 't1', verdict: 'accepted' },
+      direct: true, name: 'ask_user', args: { question: 'q1' },
     });
 
-    // Second list fits in budget -> proxyHidden clears, task_review is advertised directly, and persona_tool_call passes through.
+    // Second list fits in budget -> proxyHidden clears, ask_user is advertised directly, and persona_tool_call passes through.
     const second = await call('tools/list', {});
-    assert.deepEqual(second.result.tools.map((x) => x.name), ['task_review', 'persona_tools_search', 'persona_tool_call']);
+    assert.deepEqual(second.result.tools.map((x) => x.name), ['ask_user', 'persona_tools_search', 'persona_tool_call']);
     const viaSecond = await call('tools/call', {
       name: 'persona_tool_call',
-      arguments: { name: 'task_review', arguments: { todo_id: 't1', verdict: 'accepted' } },
+      arguments: { name: 'ask_user', arguments: { question: 'q1' } },
     });
     assert.equal(viaSecond.result.isError, true);
-    assert.match(viaSecond.result.content[0].text, /call task_review directly/);
+    assert.match(viaSecond.result.content[0].text, /call ask_user directly/);
   });
 });

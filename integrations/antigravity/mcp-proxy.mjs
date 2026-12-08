@@ -47,7 +47,10 @@ const FOLD_CALL = "persona_tool_call";
 const FOLD_SEARCH = "persona_tools_search";
 const WORK_SEARCH = "work_tools_search";
 const SEARCH_MAX_BYTES = 24 * 1024;
+const COMPACT_SEARCH_MAX_BYTES = 8 * 1024;
 const INDEX_MAX_BYTES = 6 * 1024;
+const COMPACT_DESC_MAX = 160;
+const COMPACT_PROP_DESC_MAX = 80;
 const DISPATCH_TOOL = {
   name: DISPATCH,
   description: "Call a Persona tool by name. Omit name to list tools or use query to look up a deferred tool and its arguments.",
@@ -68,6 +71,11 @@ const ASST_GATE = /_api$/;
 const ASST_CORE = /^(?:ask_user|notify_user|agents_list)$/;
 const ASST_HOT = /^(?:agent_read|todo_list|todo_get|kb_search|kb_get|conversations_list|conversation_read|interaction_answer)$/;
 const ASST_BUDGET = 16e3;
+const LEADER_MARKER = /^(?:task_plan|task_review|leader_progress)$/;
+const LEADER_PRIORITY = [
+  "supervision_finish", "agent_read", "todo_create", "agent_send",
+  "task_plan", "task_review", "leader_progress", "todo_update",
+];
 
 const AGENT_MODE = process.argv[2] === "--agent";
 const [command, ...args] = process.argv.slice(AGENT_MODE ? 3 : 2);
@@ -167,7 +175,7 @@ const FOLD_GROUPS = [
 ];
 const foldGroup = (name) => FOLD_GROUPS.find(([re]) => re.test(name))?.[1] ?? "other";
 
-function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill) {
+function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill, leaderPriority = false) {
   let order;
   if (AGENT_MODE) {
     const core = [];
@@ -178,16 +186,22 @@ function pickIndices(all, minSize, eligible, cap, budget, kept, agentBackfill) {
     order = agentBackfill ? [...core, ...overflow] : (core.length ? core : overflow);
   } else {
     const gate = [];
+    const leader = [];
     const core = [];
     const hot = [];
     const rest = [];
     all.forEach((t, i) => {
       if (!kept.has(i) && size(t) > minSize && eligible(t)) {
-        (ASST_GATE.test(t.name) ? gate : ASST_CORE.test(t.name) ? core : ASST_HOT.test(t.name) ? hot : rest).push(i);
+        if (ASST_GATE.test(t.name)) gate.push(i);
+        else if (leaderPriority && LEADER_PRIORITY.includes(t.name)) leader.push(i);
+        else if (ASST_CORE.test(t.name)) core.push(i);
+        else if (ASST_HOT.test(t.name)) hot.push(i);
+        else rest.push(i);
       }
     });
+    leader.sort((x, y) => LEADER_PRIORITY.indexOf(all[x].name) - LEADER_PRIORITY.indexOf(all[y].name));
     hot.sort((x, y) => size(all[x]) - size(all[y]));
-    order = [...gate, ...core, ...hot, ...rest];
+    order = [...gate, ...leader, ...core, ...hot, ...rest];
   }
   for (const i of order) {
     const w = size(all[i]) + 256;
@@ -208,7 +222,60 @@ function rankQuery(tool, q, words) {
   return -1;
 }
 
+function trimSummary(s, max) {
+  const clean = String(s || "").trim().replace(/\s+/g, " ");
+  if (Buffer.byteLength(clean) <= max) return clean;
+  const head = clean.slice(0, max);
+  const dot = head.indexOf(". ");
+  if (dot >= 40 && Buffer.byteLength(head.slice(0, dot + 1)) <= max) return head.slice(0, dot + 1);
+  let cut = clean.slice(0, Math.max(1, max - 3));
+  while (cut.length > 1 && Buffer.byteLength(cut) > max - 3) cut = cut.slice(0, -1);
+  const sp = cut.lastIndexOf(" ");
+  if (sp >= cut.length / 2) cut = cut.slice(0, sp);
+  return cut.replace(/[ ,;:]+$/, "") + "...";
+}
+
+function compactSchema(s) {
+  if (!isObject(s)) return s ?? {};
+  const out = {};
+  if (typeof s.type === "string" && s.type) out.type = s.type;
+  const req = Array.isArray(s.required) ? s.required.filter((x) => typeof x === "string" && x) : [];
+  if (req.length) out.required = req;
+  if (s.additionalProperties === false) out.additionalProperties = false;
+  if (isObject(s.properties)) {
+    const props = {};
+    for (const [k, v] of Object.entries(s.properties)) {
+      if (!isObject(v)) {
+        props[k] = {};
+        continue;
+      }
+      const p = {};
+      if (typeof v.type === "string" && v.type) p.type = v.type;
+      if (Array.isArray(v.enum) && v.enum.length && v.enum.length <= 8 &&
+          v.enum.every((x) => typeof x === "string" && x) && Buffer.byteLength(JSON.stringify(v.enum)) <= 120) {
+        p.enum = v.enum;
+      }
+      const nreq = Array.isArray(v.required) ? v.required.filter((x) => typeof x === "string" && x) : [];
+      if (nreq.length) p.required = nreq;
+      if (isObject(v.items)) {
+        const ci = {};
+        if (typeof v.items.type === "string" && v.items.type) ci.type = v.items.type;
+        const ireq = Array.isArray(v.items.required) ? v.items.required.filter((x) => typeof x === "string" && x) : [];
+        if (ireq.length) ci.required = ireq;
+        if (Object.keys(ci).length) p.items = ci;
+      }
+      if (typeof v.description === "string" && v.description.trim()) p.description = trimSummary(v.description, COMPACT_PROP_DESC_MAX);
+      props[k] = p;
+    }
+    if (Object.keys(props).length) out.properties = props;
+  }
+  return Buffer.byteLength(JSON.stringify(out)) < Buffer.byteLength(JSON.stringify(s)) ? out : s;
+}
+
 const searchEntry = (t) => ({ name: t.name, description: t.description || "", inputSchema: t.inputSchema ?? {} });
+const compactSearchEntry = (t) => ({ name: t.name, description: trimSummary(t.description, COMPACT_DESC_MAX), inputSchema: compactSchema(t.inputSchema) });
+const unexpectedEnvelopeKeys = (raw, allowQuery) =>
+  Object.keys(raw).filter((k) => k !== "name" && k !== "arguments" && !(allowQuery && k === "query")).sort();
 
 function mergeFoldSearch(text, req) {
   const parsed = parse(text);
@@ -216,6 +283,10 @@ function mergeFoldSearch(text, req) {
   const reqNames = Array.isArray(req.names) ? req.names.filter((n) => typeof n === "string") : [];
   const q = typeof req.query === "string" ? req.query.trim().toLowerCase() : "";
   const lim = Number.isInteger(req.limit) && req.limit > 0 ? Math.min(req.limit, 10) : 5;
+  const compact = Boolean(req.compact);
+  const maxBytes = compact ? COMPACT_SEARCH_MAX_BYTES : SEARCH_MAX_BYTES;
+  const toEntry = (t) => (compact ? compactSearchEntry(t) : searchEntry(t));
+  const encodeReply = (tools, more) => JSON.stringify(compact ? { tools, more, compact: true } : { tools, more });
   if (!reqNames.length && !q) {
     if (!Object.values(parsed).every((v) => Array.isArray(v) && v.every((x) => typeof x === "string"))) return null;
     const groups = new Map(Object.entries(parsed).map(([g, list]) => [g, new Set(list)]));
@@ -240,23 +311,25 @@ function mergeFoldSearch(text, req) {
   if (!Array.isArray(parsed.tools)) return null;
   const upTools = parsed.tools.filter((t) => isObject(t) && typeof t.name === "string");
   if (reqNames.length) {
-    const upByName = new Map(upTools.map((t) => [t.name, t]));
+    const upByName = new Map(upTools.map((t) => [t.name, compact ? compactSearchEntry(t) : t]));
     const seen = new Set();
     const tools = [];
     for (const name of reqNames) {
       if (tools.length >= lim || seen.has(name)) continue;
       const h = hidden.get(name);
-      const item = h ? searchEntry(h) : upByName.get(name);
+      const item = h ? toEntry(h) : upByName.get(name);
       if (item) {
         seen.add(name);
         tools.push(item);
       }
     }
     const more = Number.isInteger(parsed.more) ? parsed.more : 0;
-    let raw = JSON.stringify({ tools, more });
-    while (tools.length > 0 && Buffer.byteLength(raw) > SEARCH_MAX_BYTES) {
+    let dropped = 0;
+    let raw = encodeReply(tools, more);
+    while (tools.length > 0 && Buffer.byteLength(raw) > maxBytes) {
       tools.pop();
-      raw = JSON.stringify({ tools, more });
+      dropped++;
+      raw = encodeReply(tools, more + dropped);
     }
     return raw;
   }
@@ -266,20 +339,20 @@ function mergeFoldSearch(text, req) {
   for (const t of hidden.values()) {
     if (upNames.has(t.name)) continue;
     const r = rankQuery(t, q, words);
-    if (r >= 0) hits.push({ r, tool: searchEntry(t) });
+    if (r >= 0) hits.push({ r, tool: toEntry(t) });
   }
-  if (!hits.length) return null;
+  if (!hits.length && (!compact || Buffer.byteLength(text) <= maxBytes)) return null;
   const total = upTools.length + (Number.isInteger(parsed.more) && parsed.more > 0 ? parsed.more : 0) + hits.length;
   for (const t of upTools) {
     const r = rankQuery(t, q, words);
-    hits.push({ r: r >= 0 ? r : 4, tool: t });
+    hits.push({ r: r >= 0 ? r : 4, tool: compact ? compactSearchEntry(t) : t });
   }
   hits.sort((a, b) => a.r - b.r || (a.tool.name < b.tool.name ? -1 : a.tool.name > b.tool.name ? 1 : 0));
   const tools = hits.slice(0, lim).map((x) => x.tool);
-  let raw = JSON.stringify({ tools, more: Math.max(0, total - tools.length) });
-  while (tools.length > 0 && Buffer.byteLength(raw) > SEARCH_MAX_BYTES) {
+  let raw = encodeReply(tools, Math.max(0, total - tools.length));
+  while (tools.length > 0 && Buffer.byteLength(raw) > maxBytes) {
     tools.pop();
-    raw = JSON.stringify({ tools, more: Math.max(0, total - tools.length) });
+    raw = encodeReply(tools, Math.max(0, total - tools.length));
   }
   return raw;
 }
@@ -319,15 +392,28 @@ createInterface({ input: process.stdin, crlfDelay: 1 / 0 }).on("line", (line) =>
       if (callName === FOLD_CALL || callName === DISPATCH) {
         const raw = isObject(msg.params?.arguments) ? msg.params.arguments : null;
         const inner = typeof raw?.name === "string" ? raw.name.trim() : "";
+        const extra = raw ? unexpectedEnvelopeKeys(raw, callName === DISPATCH) : [];
         if (inner && hidden.has(inner)) {
+          if (extra.length) {
+            if (Object.hasOwn(msg, "id")) {
+              const shown = extra.length > 8 ? JSON.stringify(extra.slice(0, 8)).slice(0, -1) + ", ...]" : JSON.stringify(extra);
+              const hint = parameterHint(hidden.get(inner).inputSchema);
+              const message = `${callName}: unexpected top-level keys ${shown}; nest tool parameters inside "arguments", expected {"name": ${JSON.stringify(inner)}, "arguments": {...}}.` + (hint ? `\n${hint}` : "");
+              send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message } });
+            }
+            return;
+          }
           if (Object.hasOwn(msg, "id")) pendingDispatch.set(msg.id, hidden.get(inner).inputSchema);
           line = JSON.stringify({ ...msg, params: { ...msg.params, name: inner, arguments: raw.arguments ?? {} } });
-        } else if (callName === DISPATCH && !inner && hidden.size && Object.hasOwn(msg, "id")) {
-          pendingSearch.set(msg.id, { query: "", names: null, limit: 0 });
+        } else if (callName === DISPATCH && !inner && !extra.length && hidden.size && Object.hasOwn(msg, "id")) {
+          const query = typeof raw?.query === "string" ? raw.query : "";
+          pendingSearch.set(msg.id, { query, names: null, limit: 0, compact: true });
         }
       } else if ((callName === FOLD_SEARCH || callName === WORK_SEARCH) && hidden.size && Object.hasOwn(msg, "id")) {
         const raw = isObject(msg.params?.arguments) ? msg.params.arguments : {};
-        pendingSearch.set(msg.id, { query: raw.query, names: raw.names, limit: raw.limit });
+        const hasNames = Array.isArray(raw.names) && raw.names.some((n) => typeof n === "string");
+        const compact = typeof raw.full === "boolean" ? !raw.full : typeof raw.compact === "boolean" ? raw.compact : !hasNames;
+        pendingSearch.set(msg.id, { query: raw.query, names: raw.names, limit: raw.limit, compact });
       }
     }
   }
@@ -392,7 +478,8 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
               metaMax = Math.max(metaMax, size(t));
             }
           });
-          pickIndices(all, metaMax, () => true, AGENT_BUDGET, budget, kept, true);
+          const leaderPriority = !AGENT_MODE && all.some((t) => LEADER_MARKER.test(t.name));
+          pickIndices(all, metaMax, () => true, AGENT_BUDGET, budget, kept, true, leaderPriority);
           const advertised = [];
           hidden = new Map();
           all.forEach((t, i) => {

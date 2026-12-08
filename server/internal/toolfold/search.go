@@ -4,15 +4,23 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
-// Search limits (the #23568 design): the default answer holds five tools, at most ten; a query result's total
-// compact JSON stays within 24 KiB; the empty-query group index stays within 6 KiB.
+// Search limits (the #23568 design): the default answer holds five tools, at most ten; a full query result's total
+// compact JSON stays within 24 KiB; default compact query summaries stay within 8 KiB (below runtime ~10 KB inline
+// tool-output truncation thresholds, #26405); the empty-query group index stays within 6 KiB.
 const (
-	DefaultSearchLimit   = 5
-	MaxSearchLimit       = 10
-	SearchResultMaxBytes = 24 * 1024
-	GroupIndexMaxBytes   = 6 * 1024
+	DefaultSearchLimit    = 5
+	MaxSearchLimit        = 10
+	SearchResultMaxBytes  = 24 * 1024
+	CompactSearchMaxBytes = 8 * 1024
+	GroupIndexMaxBytes    = 6 * 1024
+
+	compactDescMaxBytes     = 160
+	compactPropDescMaxBytes = 80
+	compactEnumMaxItems     = 8
+	compactEnumMaxBytes     = 120
 )
 
 // Entry is one searchable tool: its stable name, the stable group name used by the meta-tool description, the
@@ -81,6 +89,10 @@ func normalizeLimit(limit int) int {
 }
 
 func searchNames(entries []Entry, names []string, limit int) []Entry {
+	return truncateResultBytes(matchNames(entries, names, limit), limit, SearchResultMaxBytes)
+}
+
+func matchNames(entries []Entry, names []string, limit int) []Entry {
 	byName := make(map[string]Entry, len(entries))
 	for _, e := range entries {
 		if _, exists := byName[e.name]; !exists {
@@ -100,7 +112,7 @@ func searchNames(entries []Entry, names []string, limit int) []Entry {
 		seen[name] = true
 		out = append(out, e)
 	}
-	return truncateResultBytes(out, limit)
+	return out
 }
 
 // rankQuery scores one entry. Lower rank is better; -1 means no match.
@@ -139,6 +151,10 @@ func anyWordIn(words []string, haystack string) bool {
 }
 
 func searchQuery(entries []Entry, q string, limit int) []Entry {
+	return truncateResultBytes(matchQuery(entries, q, limit), limit, SearchResultMaxBytes)
+}
+
+func matchQuery(entries []Entry, q string, limit int) []Entry {
 	words := strings.Fields(q)
 	type ranked struct {
 		e    Entry
@@ -164,7 +180,173 @@ func searchQuery(entries []Entry, q string, limit int) []Entry {
 		}
 		out = append(out, h.e)
 	}
-	return truncateResultBytes(out, limit)
+	return out
+}
+
+// SearchCompact behaves like Search for ranking and selection, then compresses each matched entry's description and
+// inputSchema into a compact summary (required keys + top-level property types/summaries) bounded to
+// CompactSearchMaxBytes so discovery results stay below ~10 KB runtime truncation limits (#26405).
+func SearchCompact(entries []Entry, query string, names []string, limit int) []Entry {
+	if len(names) > 0 {
+		lim := normalizeLimit(limit)
+		matched := compactEntries(matchNames(entries, names, lim))
+		return truncateResultBytes(matched, lim, CompactSearchMaxBytes)
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		rows := groupIndexEntries(entries)
+		if limit > 0 && limit < len(rows) {
+			rows = rows[:limit]
+		}
+		return rows
+	}
+	lim := normalizeLimit(limit)
+	matched := compactEntries(matchQuery(entries, q, lim))
+	return truncateResultBytes(matched, lim, CompactSearchMaxBytes)
+}
+
+func compactEntries(entries []Entry) []Entry {
+	out := make([]Entry, len(entries))
+	for i, e := range entries {
+		out[i] = CompactEntry(e)
+	}
+	return out
+}
+
+// CompactEntry returns a copy of e with a shortened description and a compact top-level input schema summary.
+func CompactEntry(e Entry) Entry {
+	return NewEntry(e.name, e.group, CompactDescription(e.description), CompactSchema(e.schema))
+}
+
+// CompactDescription normalizes whitespace and trims long tool descriptions to a concise single-line summary.
+func CompactDescription(desc string) string {
+	return trimSummary(desc, compactDescMaxBytes)
+}
+
+func trimSummary(s string, maxBytes int) string {
+	clean := strings.Join(strings.Fields(s), " ")
+	if len(clean) <= maxBytes {
+		return clean
+	}
+	// Prefer a sentence boundary if one lands cleanly inside the budget.
+	if dot := strings.Index(clean[:maxBytes], ". "); dot >= 40 {
+		return clean[:dot+1]
+	}
+	cut := maxBytes - 3
+	if cut < 1 {
+		cut = maxBytes
+	}
+	for cut > 0 && !utf8.ValidString(clean[:cut]) {
+		cut--
+	}
+	// Avoid cutting mid-word when a space is nearby.
+	if sp := strings.LastIndexByte(clean[:cut], ' '); sp >= cut/2 {
+		cut = sp
+	}
+	return strings.TrimRight(clean[:cut], " ,;:") + "..."
+}
+
+// CompactSchema reduces a JSON Schema object to its top-level type, required list, and compact property summaries
+// (type, short string enum, array item type/required, nested object required, and concise description). If the
+// input is not a JSON object or the compact form is not smaller, raw is returned unchanged.
+func CompactSchema(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return raw
+	}
+	out := map[string]any{}
+	if t, ok := obj["type"].(string); ok && t != "" {
+		out["type"] = t
+	}
+	if req := compactStringSlice(obj["required"]); len(req) > 0 {
+		out["required"] = req
+	}
+	if ap, ok := obj["additionalProperties"].(bool); ok && !ap {
+		out["additionalProperties"] = false
+	}
+	if props, ok := obj["properties"].(map[string]any); ok && len(props) > 0 {
+		cprops := make(map[string]any, len(props))
+		for k, v := range props {
+			cprops[k] = compactProperty(v)
+		}
+		out["properties"] = cprops
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil || len(encoded) >= len(raw) {
+		return raw
+	}
+	return encoded
+}
+
+func compactProperty(v any) map[string]any {
+	m, ok := v.(map[string]any)
+	if !ok || m == nil {
+		return map[string]any{}
+	}
+	out := map[string]any{}
+	if t, ok := m["type"].(string); ok && t != "" {
+		out["type"] = t
+	}
+	if enum := compactEnum(m["enum"]); len(enum) > 0 {
+		out["enum"] = enum
+	}
+	if req := compactStringSlice(m["required"]); len(req) > 0 {
+		out["required"] = req
+	}
+	if items, ok := m["items"].(map[string]any); ok && items != nil {
+		ci := map[string]any{}
+		if it, ok := items["type"].(string); ok && it != "" {
+			ci["type"] = it
+		}
+		if ireq := compactStringSlice(items["required"]); len(ireq) > 0 {
+			ci["required"] = ireq
+		}
+		if len(ci) > 0 {
+			out["items"] = ci
+		}
+	}
+	if d, ok := m["description"].(string); ok && strings.TrimSpace(d) != "" {
+		out["description"] = trimSummary(d, compactPropDescMaxBytes)
+	}
+	return out
+}
+
+func compactStringSlice(v any) []string {
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if s, ok := item.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func compactEnum(v any) []string {
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 || len(arr) > compactEnumMaxItems {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	total := 0
+	for _, item := range arr {
+		s, ok := item.(string)
+		if !ok || s == "" {
+			return nil
+		}
+		total += len(s) + 3
+		if total > compactEnumMaxBytes {
+			return nil
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // MatchCount reports how many entries the query ranking would match (rank >= 0), without the limit or byte
@@ -246,10 +428,10 @@ func resultEntryBytes(e Entry) int {
 	return DefinitionBytes(e.name, e.description, e.schema)
 }
 
-// truncateResultBytes keeps entries in rank order while the cumulative compact result stays within
-// SearchResultMaxBytes. A single entry larger than the budget is kept (its schema is the caller's Portable schema
-// and the ST2 result layer owns any hard transport limit); the byte cap trims the number of entries, not a schema.
-func truncateResultBytes(out []Entry, limit int) []Entry {
+// truncateResultBytes keeps entries in rank order while the cumulative compact result stays within maxBytes. A
+// single entry larger than the budget is kept (its schema is the caller's Portable schema and the ST2 result layer
+// owns any hard transport limit); the byte cap trims the number of entries, not a schema.
+func truncateResultBytes(out []Entry, limit, maxBytes int) []Entry {
 	if len(out) == 0 {
 		return out
 	}
@@ -257,7 +439,7 @@ func truncateResultBytes(out []Entry, limit int) []Entry {
 	used := 2 // the enclosing {"tools":[…]} framing is accounted by the caller's result encoder
 	for _, e := range out {
 		size := resultEntryBytes(e) + 1 // comma separator
-		if len(kept) > 0 && used+size > SearchResultMaxBytes {
+		if len(kept) > 0 && used+size > maxBytes {
 			break
 		}
 		kept = append(kept, e)
