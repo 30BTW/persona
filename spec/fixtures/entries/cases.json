@@ -67,6 +67,28 @@
           "supervisor_review": [
             "task:t-review"
           ]
+        },
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-review"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -155,7 +177,24 @@
           "task:t-user"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -285,7 +324,35 @@
           "task:t-fresh",
           "task:t-almost",
           "task:t-seen"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 3,
+            "rows": [
+              {
+                "key": "task:t-fresh"
+              },
+              {
+                "key": "task:t-almost"
+              },
+              {
+                "key": "task:t-seen"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -414,6 +481,31 @@
             "task:t-review-pr",
             "task:t-overdue-pr"
           ]
+        },
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-overdue-pr"
+              },
+              {
+                "key": "task:t-review-pr"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -518,6 +610,31 @@
             "task:t-hour",
             "task:t-late"
           ]
+        },
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-hour"
+              },
+              {
+                "key": "task:t-late"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -623,6 +740,31 @@
             "task:t-old-hub",
             "task:t-no-time"
           ]
+        },
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-old-hub"
+              },
+              {
+                "key": "task:t-no-time"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -804,7 +946,29 @@
         ],
         "web_review": [
           "task:t-fresh"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-fresh"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -857,7 +1021,29 @@
         "running": [
           "task:t-run"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-run"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -932,7 +1118,24 @@
           "task:t-ask"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -985,7 +1188,29 @@
         "running": [
           "task:t-ask"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-ask"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1036,7 +1261,24 @@
           "agent:mac/m-ask"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1105,7 +1347,29 @@
         "running": [
           "agent:mac/m-work"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "agent:mac/m-work"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1224,7 +1488,29 @@
         "running": [
           "task:t-side"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-side"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1277,7 +1563,29 @@
         "running": [
           "task:t-side"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-side"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1404,7 +1712,38 @@
           "task:t-accepted",
           "task:t-cancel",
           "task:t-done"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 3,
+            "rows": [
+              {
+                "key": "task:t-accepted",
+                "fresh": true
+              },
+              {
+                "key": "task:t-cancel",
+                "fresh": true
+              },
+              {
+                "key": "task:t-done",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -1566,7 +1905,49 @@
           "task:t-other",
           "task:t-new",
           "task:t-almost"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-read"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 3,
+            "rows": [
+              {
+                "key": "task:t-other",
+                "fresh": true
+              },
+              {
+                "key": "task:t-new",
+                "fresh": true
+              },
+              {
+                "key": "task:t-seen"
+              },
+              {
+                "key": "task:t-accepted"
+              },
+              {
+                "key": "task:t-almost",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -1615,7 +1996,30 @@
         ],
         "finished_new": [
           "task:t-mine"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-mine",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -1702,7 +2106,24 @@
           "message:msg-1"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1767,7 +2188,24 @@
           "task:t-fail"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1833,7 +2271,30 @@
         ],
         "finished_new": [
           "task:t-done"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-done",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -1912,7 +2373,34 @@
         ],
         "shelved": [
           "task:t-stale"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-stopped"
+              }
+            ],
+            "shelved": [
+              {
+                "key": "task:t-stale"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -1990,7 +2478,24 @@
           "task:t-ask"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -2046,7 +2551,29 @@
         "running": [
           "task:t-run"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-run"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -2103,7 +2630,29 @@
         "running": [
           "agent:mac/w-done"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "agent:mac/w-done"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -2184,7 +2733,29 @@
         "running": [
           "task:t-ask"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-ask"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -2246,6 +2817,28 @@
             "tasks": 2,
             "subagents": 0,
             "workflows": 0
+          }
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:activity-task"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
           }
         }
       }
@@ -2326,6 +2919,28 @@
             "phase": "Adversarial review",
             "progress": "5/6+"
           }
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:activity-task"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -2403,6 +3018,28 @@
             "tasks": 0,
             "subagents": 2,
             "workflows": 0
+          }
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:activity-task"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
           }
         }
       }
@@ -2484,6 +3121,28 @@
             "phase": "Adversarial review",
             "progress": "5/6+"
           }
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:activity-task"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -2546,6 +3205,28 @@
         "shelved": [],
         "activity": {
           "task:activity-task": null
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:activity-task"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -2629,7 +3310,24 @@
           "task:activity-task"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -2691,6 +3389,28 @@
             "workflows": 1,
             "phase": "Adversarial review",
             "progress": "5/6+"
+          }
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "agent:fixture-device/manual-worker"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
           }
         }
       }
@@ -2772,6 +3492,28 @@
             "tasks": 2,
             "subagents": 0,
             "workflows": 0
+          }
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:activity-task"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
           }
         }
       }
@@ -2872,7 +3614,32 @@
           "task:t-tests",
           "task:t-cache"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-tests"
+              },
+              {
+                "key": "task:t-cache"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -2952,7 +3719,29 @@
         "running": [
           "task:t-tests"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-tests"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3057,7 +3846,29 @@
         "running": [
           "task:t-alpha"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-alpha"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3115,7 +3926,24 @@
           "task:t-invalid"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3182,7 +4010,29 @@
         "running": [
           "task:t-invalid"
         ],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-invalid"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3261,6 +4111,28 @@
         "shelved": [],
         "activity": {
           "task:t-invalid": null
+        },
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-invalid"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
         }
       }
     },
@@ -3329,7 +4201,29 @@
         "shelved": [],
         "web_parked": [
           "task:t-invalid"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-invalid"
+              }
+            ]
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3387,7 +4281,30 @@
         ],
         "finished_new": [
           "task:t-invalid"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-invalid",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -3456,7 +4373,35 @@
         ],
         "finished_new": [
           "task:closed"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:upstream"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:closed",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     },
     {
@@ -3570,7 +4515,29 @@
         ],
         "web_review": [
           "task:t-held"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-held"
+              }
+            ]
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3639,7 +4606,29 @@
           "task:t-personal-check"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-personal-check"
+              }
+            ]
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3712,7 +4701,29 @@
           "task:t-personal-check"
         ],
         "running": [],
-        "shelved": []
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-personal-check"
+              }
+            ]
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
       }
     },
     {
@@ -3848,7 +4859,30 @@
         ],
         "finished_new": [
           "task:t-verified"
-        ]
+        ],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-verified",
+                "fresh": true
+              }
+            ]
+          }
+        }
       }
     }
   ]

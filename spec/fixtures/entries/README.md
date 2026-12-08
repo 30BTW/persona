@@ -56,6 +56,38 @@ same input the same way. Rows and wording are each platform's own; the split and
   workflow summary phase and progress, subagents, mixed counts, a real external wait, user-question precedence,
   hand-opened Agents, and duplicate/non-lead task bindings. Both entry functions derive this from the same wire input.
 - All data is made up.
-- Run: `cd web && npx vitest run src/lib/assistant-entries.test.ts`,
+- Run: `cd web && npx vitest run src/lib/assistant-entries.test.ts src/lib/assistant-tray-fixture.test.ts`,
   `cd android && ./gradlew :core:domain:test --tests '*AssistantEntriesFixtureTest*'` and, on Apple,
   `AssistantEntriesFixtureTests` in `PersonaTests`.
+
+## The tray (#25810)
+
+`expected.tray` pins the tray the web draws, in the shape the hub is to send it once it sorts each conversation's
+entries itself (#25810). For now the web replays it (`web/src/lib/assistant-tray-fixture.test.ts`); the hub's replay
+comes with the hub's sorting. Apple and Android ignore the field.
+
+- One object per entry: `running` (In progress), `verify` (To verify), `parked` (Parked), `review` (Persona reviewing)
+  and `finished` (Finished), each `{n, rows?, shelved?}`. `rows` and `shelved` are absent when empty. Needs you is not
+  pinned yet: its number goes through the screen's own filter (`directUserWaiting`), the conversation's own cards and
+  Later, which #25810 settles first.
+- `n` is the number on the entry's capsule and tray header:
+  - `running`: one per group of related tasks with a counted row, plus one per running Agent opened by hand (#25173);
+  - `parked`: one per group;
+  - `review`: its rows the To-dos page counts open;
+  - `verify`: its rows;
+  - `finished`: its rows nobody has opened since they finished.
+- A row is `{key, root?, counted?, fresh?}`, in the order the tray lists it:
+  - `key` uses the keys above.
+  - `root` is the key of the top-level row it folds under, absent for a top-level row. Tasks fold by `part_of`, through
+    tasks the tray does not list; the members of a cycle are listed on their own, and a task below a cycle joins the
+    first member it reaches (`trayTaskRoots`).
+  - `counted: false` marks a listed row that does not count: a task nobody started, or one the To-dos page does not
+    count open.
+  - `fresh: true` marks a Finished row nobody has opened since it finished.
+- `shelved` (In progress only) lists the folded rows nobody worked on for 48 hours. They are never counted, but a
+  counted step under a shelved parent counts as the parent's group.
+- `tray/cases.json` holds the grouping cases, with `expected.tray` only: steps under their parent, steps whose parent
+  is missing, closed, parked or waiting for the owner, folding through a closed step, cycles, a stale parent, a parked
+  task's idle steps, another conversation's own tasks, and a group with nothing started. It sits in a folder of its own
+  so that Android's `FixtureReader`, which reads every JSON file in `entries/`, and Apple do not replay it until they
+  fold steps under their parents.
