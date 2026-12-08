@@ -57,7 +57,10 @@ type chatData struct {
 	settleAsk      func(todoID string, ok bool)
 	openTodo       func(t assistantwire.ChatOpenTodo) (string, error)
 	acceptReply    func(messageID, text string) bool
+	acceptAction   func(ctx context.Context, a *botcard.CardAction) (string, string)
 	batchDecide    func(ctx context.Context, a *botcard.CardAction) *botcard.CardResponse
+	interrupt      func(ctx context.Context, rt assistantwire.ChatResolved) (string, string)
+	findInterrupt  func(match func(*channel.Run) bool) func(proto.Session, func(string) string)
 	resolutionText func(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
 
 	guest *guestFake
@@ -266,17 +269,24 @@ func (s *Service) ApproveOwnerAction(context.Context, botcard.MessageEvent, stri
 
 func (s *Service) ProjectReviewOwnerInput(context.Context, string, string, string) error { return nil }
 
-func (s *Service) InterruptConversation(_ context.Context, rt assistantwire.ChatResolved) (string, string) {
+func (s *Service) InterruptConversation(ctx context.Context, rt assistantwire.ChatResolved) (string, string) {
 	d := s.ch()
 	s.tmu.Lock()
 	d.stopped = append(d.stopped, assistantwire.ChatTarget{MachineID: rt.Machine, SessionID: rt.Session.SessionID})
+	fn := d.interrupt
 	s.tmu.Unlock()
+	if fn != nil {
+		return fn(ctx, rt)
+	}
 	return "success", "stopped " + rt.Session.SessionID
 }
 
 func (s *Service) TurnPending(string, string) bool { return false }
 
-func (s *Service) FindInterruptibleRun(func(*channel.Run) bool) func(proto.Session, func(string) string) {
+func (s *Service) FindInterruptibleRun(match func(*channel.Run) bool) func(proto.Session, func(string) string) {
+	if fn := s.ch().findInterrupt; fn != nil {
+		return fn(match)
+	}
 	return nil
 }
 
@@ -445,7 +455,10 @@ func (s *Service) ClarifyInteractionAt(context.Context, string, string, string, 
 	return true, nil
 }
 
-func (s *Service) AcceptAction(context.Context, *botcard.CardAction) (string, string) {
+func (s *Service) AcceptAction(ctx context.Context, a *botcard.CardAction) (string, string) {
+	if f := s.ch().acceptAction; f != nil {
+		return f(ctx, a)
+	}
 	return "info", "accepted"
 }
 

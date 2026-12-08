@@ -49,7 +49,7 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 	case "accept":
 		// The hub checked the owner pressed it; marking a task verified approves nothing. The decision is the core's
 		// (its acceptance ledger and decisions), and so is what the toast says.
-		return toast(s.h.AcceptAction(ctx, a))
+		return s.acceptAction(ctx, a)
 	case "batch_decide":
 		return s.batchDecideAction(ctx, a)
 	case "second_opinion":
@@ -149,7 +149,7 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 		// A progress card may outlive its run when its final edit was refused.
 		f, _ := s.feishuFeatures(ctx)
 		t := botTarget{Kind: a.Str("k"), MachineID: a.Str("m"), SessionID: a.Str("s")}
-		return toast(s.stopProgressCard(ctx, f, t, a.Context.MessageID))
+		return s.stopAction(ctx, f, t, a.Context.ChatID, a.Context.MessageID)
 	}
 	return toast("info", i18n.T(l, "assistant-feishu_cards.card_expired"))
 }
@@ -157,6 +157,161 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 // cardAnswerWait is how long a press waits for its answer to go through before it says "Processing…": the hub has
 // Feishu's 3 seconds, and the press came over the bus (the timing "card_answer_wait").
 const cardAnswerWait = 1500 * time.Millisecond
+
+func acceptInFlightKey(a *botcard.CardAction) string {
+	if a == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(a.Str("id")); id != "" {
+		return "accept:id:" + id
+	}
+	if mid := strings.TrimSpace(a.Context.MessageID); mid != "" {
+		return "accept:mid:" + mid
+	}
+	return ""
+}
+
+func (s core) tryAcquireCardInFlight(key string) bool {
+	if key == "" {
+		return true
+	}
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	if s.t.cardInFlight == nil {
+		s.t.cardInFlight = map[string]bool{}
+	}
+	if s.t.cardInFlight[key] {
+		return false
+	}
+	s.t.cardInFlight[key] = true
+	return true
+}
+
+func (s core) releaseCardInFlight(key string) {
+	if key == "" {
+		return
+	}
+	s.t.mu.Lock()
+	delete(s.t.cardInFlight, key)
+	s.t.mu.Unlock()
+}
+
+// runCardToastAction executes a toast-returning card action within card_answer_wait (1500 ms) so
+// slow DB/agent/node calls never hit Feishu's 3 s callback timeout. Fast completions return
+// toast(kind, text) inline; slower ones return "Working on it…" and finish in a tracked worker
+// with context.WithoutCancel(ctx) (preserving caller values such as verified owner-button proof),
+// falling back to botNote when the card itself will not reflect the outcome.
+func (s core) runCardToastAction(
+	ctx context.Context,
+	inFlightKey, chatID, mid string,
+	bgTimeout time.Duration,
+	noteOnSuccess bool,
+	run func(context.Context) (kind, text string),
+) *botcard.CardResponse {
+	l := s.botLang(ctx)
+	if !s.tryAcquireCardInFlight(inFlightKey) {
+		return toast("info", i18n.T(l, "assistant-feishu_cards.working_on_it"))
+	}
+	type outcome struct {
+		kind, text string
+	}
+	done := make(chan outcome, 1)
+	s.t.workers.Add(1)
+	go func() {
+		defer s.t.workers.Done()
+		defer close(done)
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bgTimeout)
+		defer cancel()
+		kind, text := run(rctx)
+		done <- outcome{kind: kind, text: text}
+	}()
+	finishInline := func(o outcome, ok bool) *botcard.CardResponse {
+		s.releaseCardInFlight(inFlightKey)
+		if !ok {
+			return toast("error", i18n.T(l, "http-status.unavailable"))
+		}
+		return toast(o.kind, o.text)
+	}
+	handoff := func() *botcard.CardResponse {
+		noteTo := feishuTarget{ChatID: strings.TrimSpace(chatID)}
+		noteMid := strings.TrimSpace(mid)
+		s.t.workers.Add(1)
+		go func() {
+			defer s.t.workers.Done()
+			released := false
+			release := func() {
+				if !released {
+					released = true
+					s.releaseCardInFlight(inFlightKey)
+				}
+			}
+			defer release()
+			o, ok := <-done
+			release()
+			if noteMid == "" {
+				return
+			}
+			var note string
+			switch {
+			case !ok:
+				note = i18n.T(l, "http-status.unavailable")
+			case o.text == "":
+				return
+			case o.kind != "success" || noteOnSuccess:
+				note = o.text
+			default:
+				return
+			}
+			uCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			s.botNoteTo(uCtx, noteTo, noteMid, note)
+		}()
+		return toast("info", i18n.T(l, "assistant-feishu_cards.working_on_it"))
+	}
+	timer := time.NewTimer(s.timing("card_answer_wait"))
+	defer timer.Stop()
+	select {
+	case o, ok := <-done:
+		return finishInline(o, ok)
+	case <-timer.C:
+		select {
+		case o, ok := <-done:
+			return finishInline(o, ok)
+		default:
+			return handoff()
+		}
+	case <-ctx.Done():
+		select {
+		case o, ok := <-done:
+			return finishInline(o, ok)
+		default:
+			return handoff()
+		}
+	}
+}
+
+// acceptAction executes a single-card verification or decision press within Feishu's 3 s callback budget:
+// fast completions return the toast inline; slower DB/agent deliveries return "Working on it…", keep
+// running with caller context values preserved, and reply with botNoteTo if the card will not reflect the result.
+func (s core) acceptAction(ctx context.Context, a *botcard.CardAction) *botcard.CardResponse {
+	noteOnSuccess := a.Str("asked_at") != "" || a.Str("resp") == "explain_first"
+	return s.runCardToastAction(ctx, acceptInFlightKey(a), a.Context.ChatID, a.Context.MessageID, 2*time.Minute, noteOnSuccess, func(rctx context.Context) (string, string) {
+		return s.h.AcceptAction(rctx, a)
+	})
+}
+
+// stopAction executes a progress card's Stop button within Feishu's 3 s callback budget so a slow
+// remote session.interrupt RPC does not trigger Feishu's gateway timeout; background duration is
+// bounded to 15 s so a stalled node cannot hold the run's progress lock indefinitely.
+func (s core) stopAction(ctx context.Context, f FeishuFeatures, t botTarget, chatID, mid string) *botcard.CardResponse {
+	key := ""
+	if trimmed := strings.TrimSpace(mid); trimmed != "" {
+		key = "stop:mid:" + trimmed
+	}
+	return s.runCardToastAction(ctx, key, chatID, mid, 15*time.Second, false, func(rctx context.Context) (string, string) {
+		return s.stopProgressCard(rctx, f, t, mid)
+	})
+}
 
 // botBatchReplayWindow is how long a completed batch_decide press is remembered per (messageID, payloadDigest)
 // so a rapid double-click or Feishu 3s redelivery returns an idempotent toast without overwriting the redrawn card.

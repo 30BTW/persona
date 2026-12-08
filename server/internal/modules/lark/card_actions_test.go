@@ -3,10 +3,16 @@ package lark
 import (
 	"context"
 	"encoding/json"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -75,4 +81,442 @@ func TestStartCardLateFailureKeepsNewerSlot(t *testing.T) {
 	if blocked, _ := c.startCardPressed(mid); !blocked {
 		t.Fatal("third press was not deduped: the late failure had dropped the newer slot")
 	}
+}
+
+func TestAcceptActionFastSlowDedupContextAndNotes(t *testing.T) {
+	type verifiedKey struct{}
+
+	t.Run("fast_path_returns_inline_without_note", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		var calls atomic.Int32
+		s.ch().acceptAction = func(ctx context.Context, a *botcard.CardAction) (string, string) {
+			calls.Add(1)
+			if v, _ := ctx.Value(verifiedKey{}).(bool); !v {
+				t.Errorf("fast path lost caller context value")
+			}
+			return "success", "Taken: " + a.Str("id")
+		}
+
+		ctx := context.WithValue(context.Background(), verifiedKey{}, true)
+		var a botcard.CardAction
+		a.Context.MessageID = "om_accept_fast"
+		a.Action.Value = map[string]any{"a": "accept", "id": "todo_fast"}
+		resp := s.chat().botCardAction(ctx, &a, "")
+		if resp == nil || resp.Toast == nil || resp.Toast.Type != "success" || resp.Toast.Content != "Taken: todo_fast" {
+			t.Fatalf("fast accept response = %+v, want inline success toast", resp)
+		}
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+		if notes := f.appParams(AppFeishu, FeishuText); len(notes) != 0 {
+			t.Fatalf("fast path unexpectedly sent botNote: %v", notes)
+		}
+		// Lock is released synchronously on fast return, so a second press runs immediately.
+		resp2 := s.chat().botCardAction(ctx, &a, "")
+		if resp2 == nil || resp2.Toast == nil || resp2.Toast.Type != "success" || calls.Load() != 2 {
+			t.Fatalf("second press = %+v (calls=%d), want success and calls=2", resp2, calls.Load())
+		}
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+	})
+
+	t.Run("slow_path_returns_working_preserves_context_and_dedups", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		s.setLarkTiming("card_answer_wait", 25*time.Millisecond)
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		var sawVerified atomic.Bool
+		var sawUncanceled atomic.Bool
+		var sawDeadline atomic.Bool
+		s.ch().acceptAction = func(ctx context.Context, a *botcard.CardAction) (string, string) {
+			id := a.Str("id")
+			if id == "todo_slow" {
+				if calls.Add(1) == 1 {
+					if v, _ := ctx.Value(verifiedKey{}).(bool); v {
+						sawVerified.Store(true)
+					}
+					if _, ok := ctx.Deadline(); ok {
+						sawDeadline.Store(true)
+					}
+					close(entered)
+					<-release
+					if ctx.Err() == nil {
+						sawUncanceled.Store(true)
+					}
+				}
+				return "success", "Taken: " + id
+			}
+			return "success", "Other: " + id
+		}
+
+		parentCtx, cancelParent := context.WithCancel(context.WithValue(context.Background(), verifiedKey{}, true))
+		var a botcard.CardAction
+		a.Context.MessageID = "om_accept_slow"
+		a.Action.Value = map[string]any{"a": "accept", "id": "todo_slow"}
+
+		resp1 := s.chat().botCardAction(parentCtx, &a, "")
+		wantWorking := i18n.T(i18n.En, "assistant-feishu_cards.working_on_it")
+		if resp1 == nil || resp1.Toast == nil || resp1.Toast.Type != "info" || resp1.Toast.Content != wantWorking {
+			t.Fatalf("first slow accept = %+v, want info %q", resp1, wantWorking)
+		}
+		<-entered
+		// Cancel the caller context right after the callback returns; background worker must survive.
+		cancelParent()
+		// Restore a generous wait window before testing inline sibling presses so they cannot race the 25ms timer.
+		s.setLarkTiming("card_answer_wait", time.Second)
+
+		// Duplicate click on the same todoID (same message or another message) is deduped immediately.
+		dupSameMsg := s.chat().botCardAction(context.Background(), &a, "")
+		if dupSameMsg == nil || dupSameMsg.Toast == nil || dupSameMsg.Toast.Type != "info" || dupSameMsg.Toast.Content != wantWorking {
+			t.Fatalf("duplicate press same msg = %+v, want info %q", dupSameMsg, wantWorking)
+		}
+		var otherCard botcard.CardAction
+		otherCard.Context.MessageID = "om_briefing_copy"
+		otherCard.Action.Value = map[string]any{"a": "accept", "id": "todo_slow"}
+		dupOtherMsg := s.chat().botCardAction(context.Background(), &otherCard, "")
+		if dupOtherMsg == nil || dupOtherMsg.Toast == nil || dupOtherMsg.Toast.Type != "info" || dupOtherMsg.Toast.Content != wantWorking {
+			t.Fatalf("duplicate press same todo other msg = %+v, want info %q", dupOtherMsg, wantWorking)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("duplicate presses re-entered AcceptAction, calls=%d", calls.Load())
+		}
+
+		// A distinct todo on the same card message (e.g. another button on a briefing card) is NOT blocked.
+		var sibling botcard.CardAction
+		sibling.Context.MessageID = "om_accept_slow"
+		sibling.Action.Value = map[string]any{"a": "accept", "id": "todo_other"}
+		respSibling := s.chat().botCardAction(context.Background(), &sibling, "")
+		if respSibling == nil || respSibling.Toast == nil || respSibling.Toast.Type != "success" || respSibling.Toast.Content != "Other: todo_other" {
+			t.Fatalf("distinct todo on same message = %+v, want success Other: todo_other", respSibling)
+		}
+
+		close(release)
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+		if !sawVerified.Load() || !sawUncanceled.Load() || !sawDeadline.Load() {
+			t.Fatalf("background ctx flags: verified=%v uncanceled=%v deadline=%v", sawVerified.Load(), sawUncanceled.Load(), sawDeadline.Load())
+		}
+		// Ordinary individual card success updates the card in place and should not spam botNote.
+		if notes := f.appParams(AppFeishu, FeishuText); len(notes) != 0 {
+			t.Fatalf("ordinary slow success unexpectedly sent botNote: %v", notes)
+		}
+
+		// After completion, the lock is released and a subsequent press runs again.
+		respAfter := s.chat().botCardAction(context.Background(), &a, "")
+		if respAfter == nil || respAfter.Toast == nil || respAfter.Toast.Type != "success" || calls.Load() != 2 {
+			t.Fatalf("press after completion = %+v (calls=%d), want success and calls=2", respAfter, calls.Load())
+		}
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+	})
+
+	t.Run("slow_path_dedups_by_message_id_when_todo_id_empty", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		s.setLarkTiming("card_answer_wait", 20*time.Millisecond)
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		s.ch().acceptAction = func(context.Context, *botcard.CardAction) (string, string) {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+			return "success", "ok"
+		}
+
+		var a botcard.CardAction
+		a.Context.MessageID = "om_no_todo_id"
+		a.Action.Value = map[string]any{"a": "accept"}
+		resp1 := s.chat().botCardAction(context.Background(), &a, "")
+		if resp1 == nil || resp1.Toast == nil || resp1.Toast.Type != "info" {
+			t.Fatalf("first press = %+v, want info toast", resp1)
+		}
+		<-entered
+		resp2 := s.chat().botCardAction(context.Background(), &a, "")
+		if resp2 == nil || resp2.Toast == nil || resp2.Toast.Type != "info" || calls.Load() != 1 {
+			t.Fatalf("concurrent fallback mid press = %+v (calls=%d), want deduped with calls=1", resp2, calls.Load())
+		}
+		close(release)
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+	})
+
+	t.Run("slow_path_error_briefing_explain_first_and_abnormal_exit_send_bot_note", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		var noteMu sync.Mutex
+		type sentNote struct{ chatID, replyTo, text string }
+		var notes []sentNote
+		f.answerApp(AppFeishu, FeishuText, func(raw json.RawMessage) (any, error) {
+			var p struct {
+				ChatID  string `json:"chat_id"`
+				ReplyTo string `json:"reply_to"`
+				Text    string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			noteMu.Lock()
+			notes = append(notes, sentNote{chatID: p.ChatID, replyTo: p.ReplyTo, text: p.Text})
+			noteMu.Unlock()
+			return map[string]any{}, nil
+		})
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		s.setLarkTiming("card_answer_wait", 20*time.Millisecond)
+
+		releaseErr := make(chan struct{})
+		releaseBrief := make(chan struct{})
+		releaseExplain := make(chan struct{})
+		releaseAbort := make(chan struct{})
+		s.ch().acceptAction = func(_ context.Context, a *botcard.CardAction) (string, string) {
+			switch a.Str("id") {
+			case "todo_err":
+				<-releaseErr
+				return "error", "Not taken: agent unreachable"
+			case "todo_brief":
+				<-releaseBrief
+				return "success", "Verified"
+			case "todo_explain":
+				<-releaseExplain
+				return "success", "Asked supervisor to explain first"
+			case "todo_abort":
+				<-releaseAbort
+				runtime.Goexit()
+			}
+			return "success", "ok"
+		}
+
+		var aErr, aBrief, aExplain, aAbort botcard.CardAction
+		aErr.Context.ChatID = "oc_group_err"
+		aErr.Context.MessageID = "om_err"
+		aErr.Action.Value = map[string]any{"a": "accept", "id": "todo_err"}
+		aBrief.Context.MessageID = "om_brief"
+		aBrief.Action.Value = map[string]any{"a": "accept", "id": "todo_brief", "asked_at": "2026-12-01T00:00:00Z"}
+		aExplain.Context.MessageID = "om_explain"
+		aExplain.Action.Value = map[string]any{"a": "accept", "id": "todo_explain", "resp": "explain_first"}
+		aAbort.Context.MessageID = "om_abort"
+		aAbort.Action.Value = map[string]any{"a": "accept", "id": "todo_abort"}
+
+		wantWorking := i18n.T(i18n.En, "assistant-feishu_cards.working_on_it")
+		for _, a := range []*botcard.CardAction{&aErr, &aBrief, &aExplain, &aAbort} {
+			resp := s.chat().botCardAction(context.Background(), a, "")
+			if resp == nil || resp.Toast == nil || resp.Toast.Type != "info" || resp.Toast.Content != wantWorking {
+				t.Fatalf("slow press %s = %+v, want info %q", a.Str("id"), resp, wantWorking)
+			}
+		}
+
+		close(releaseErr)
+		close(releaseBrief)
+		close(releaseExplain)
+		close(releaseAbort)
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+
+		noteMu.Lock()
+		got := map[string]sentNote{}
+		for _, n := range notes {
+			got[n.replyTo] = n
+		}
+		noteMu.Unlock()
+
+		if got["om_err"].text != "Not taken: agent unreachable" || got["om_err"].chatID != "oc_group_err" {
+			t.Errorf("error slow-path note = %+v, want chat_id=oc_group_err text=%q", got["om_err"], "Not taken: agent unreachable")
+		}
+		if got["om_brief"].text != "Verified" {
+			t.Errorf("briefing slow-path note = %+v, want %q", got["om_brief"], "Verified")
+		}
+		if got["om_explain"].text != "Asked supervisor to explain first" {
+			t.Errorf("explain_first slow-path note = %+v, want %q", got["om_explain"], "Asked supervisor to explain first")
+		}
+		wantUnavail := i18n.T(i18n.En, "http-status.unavailable")
+		if got["om_abort"].text != wantUnavail {
+			t.Errorf("abnormal exit slow-path note = %+v, want %q", got["om_abort"], wantUnavail)
+		}
+
+		// Slot after abnormal exit must be released so a retry succeeds immediately.
+		s.setLarkTiming("card_answer_wait", time.Second)
+		s.ch().acceptAction = func(context.Context, *botcard.CardAction) (string, string) {
+			return "success", "Recovered"
+		}
+		retry := s.chat().botCardAction(context.Background(), &aAbort, "")
+		if retry == nil || retry.Toast == nil || retry.Toast.Type != "success" || retry.Toast.Content != "Recovered" {
+			t.Fatalf("retry after abnormal exit = %+v, want success Recovered", retry)
+		}
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+	})
+
+	t.Run("tight_caller_deadline_hands_off_before_card_answer_wait", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		s.setLarkTiming("card_answer_wait", 10*time.Second)
+
+		release := make(chan struct{})
+		var ranUncanceled atomic.Bool
+		s.ch().acceptAction = func(ctx context.Context, _ *botcard.CardAction) (string, string) {
+			<-release
+			if ctx.Err() == nil && ctx.Value(verifiedKey{}) == true {
+				ranUncanceled.Store(true)
+			}
+			return "success", "Done"
+		}
+
+		ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), verifiedKey{}, true), 30*time.Millisecond)
+		defer cancel()
+		var a botcard.CardAction
+		a.Context.MessageID = "om_tight"
+		a.Action.Value = map[string]any{"a": "accept", "id": "todo_tight"}
+
+		start := time.Now()
+		resp := s.chat().botCardAction(ctx, &a, "")
+		elapsed := time.Since(start)
+		wantWorking := i18n.T(i18n.En, "assistant-feishu_cards.working_on_it")
+		if resp == nil || resp.Toast == nil || resp.Toast.Type != "info" || resp.Toast.Content != wantWorking {
+			t.Fatalf("tight deadline press = %+v, want info %q", resp, wantWorking)
+		}
+		if elapsed > time.Second {
+			t.Fatalf("tight deadline press waited %v instead of handing off on ctx.Done()", elapsed)
+		}
+		close(release)
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+		if !ranUncanceled.Load() {
+			t.Fatal("background accept lost context value or was canceled with caller ctx")
+		}
+	})
+}
+
+func TestStopActionSlowPathReturnsWorkingAndNotesError(t *testing.T) {
+	t.Run("error_notes_in_card_chat_and_dedups", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
+				Features: FeishuFeatures{Main: true, Agents: true}}, nil
+		})
+		var noteMu sync.Mutex
+		var gotChatID, gotReplyTo, gotNote string
+		f.answerApp(AppFeishu, FeishuText, func(raw json.RawMessage) (any, error) {
+			var p struct {
+				ChatID  string `json:"chat_id"`
+				ReplyTo string `json:"reply_to"`
+				Text    string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			noteMu.Lock()
+			gotChatID, gotReplyTo, gotNote = p.ChatID, p.ReplyTo, p.Text
+			noteMu.Unlock()
+			return map[string]any{}, nil
+		})
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		s.setLarkTiming("card_answer_wait", 25*time.Millisecond)
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		s.ch().findInterrupt = func(func(*channel.Run) bool) func(proto.Session, func(string) string) {
+			return func(_ proto.Session, interrupt func(string) string) {
+				interrupt("")
+			}
+		}
+		s.ch().interrupt = func(ctx context.Context, _ assistantwire.ChatResolved) (string, string) {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+			if ctx.Err() != nil {
+				t.Errorf("background stop ctx canceled: %v", ctx.Err())
+			}
+			return "error", "Couldn't stop: node busy"
+		}
+
+		var a botcard.CardAction
+		a.Context.ChatID = "oc_topic_group"
+		a.Context.MessageID = "om_stop_slow"
+		a.Action.Value = map[string]any{"a": "stop", "k": targetAgent, "m": "mac", "s": "sess1"}
+
+		wantWorking := i18n.T(i18n.En, "assistant-feishu_cards.working_on_it")
+		resp1 := s.chat().botCardAction(context.Background(), &a, "")
+		if resp1 == nil || resp1.Toast == nil || resp1.Toast.Type != "info" || resp1.Toast.Content != wantWorking {
+			t.Fatalf("slow stop = %+v, want info %q", resp1, wantWorking)
+		}
+		<-entered
+		// Concurrent stop press on the same progress card is deduped immediately.
+		resp2 := s.chat().botCardAction(context.Background(), &a, "")
+		if resp2 == nil || resp2.Toast == nil || resp2.Toast.Type != "info" || resp2.Toast.Content != wantWorking || calls.Load() != 1 {
+			t.Fatalf("duplicate stop press = %+v (calls=%d), want deduped with calls=1", resp2, calls.Load())
+		}
+
+		close(release)
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+		noteMu.Lock()
+		chatID, replyTo, note := gotChatID, gotReplyTo, gotNote
+		noteMu.Unlock()
+		if chatID != "oc_topic_group" || replyTo != "om_stop_slow" || note != "Couldn't stop: node busy" {
+			t.Fatalf("slow stop error note = (chat=%q reply_to=%q text=%q), want (oc_topic_group, om_stop_slow, Couldn't stop: node busy)", chatID, replyTo, note)
+		}
+	})
+
+	t.Run("success_does_not_send_bot_note", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
+				Features: FeishuFeatures{Main: true, Agents: true}}, nil
+		})
+		f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+		s := newTestService(t, f)
+		s.lang = string(i18n.En)
+		s.setLarkTiming("card_answer_wait", 20*time.Millisecond)
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		s.ch().findInterrupt = func(func(*channel.Run) bool) func(proto.Session, func(string) string) {
+			return func(_ proto.Session, interrupt func(string) string) {
+				interrupt("")
+			}
+		}
+		s.ch().interrupt = func(context.Context, assistantwire.ChatResolved) (string, string) {
+			close(entered)
+			<-release
+			return "success", "Stopped"
+		}
+
+		var a botcard.CardAction
+		a.Context.ChatID = "oc_topic_group"
+		a.Context.MessageID = "om_stop_ok"
+		a.Action.Value = map[string]any{"a": "stop", "k": targetAgent, "m": "mac", "s": "sess1"}
+
+		wantWorking := i18n.T(i18n.En, "assistant-feishu_cards.working_on_it")
+		resp := s.chat().botCardAction(context.Background(), &a, "")
+		if resp == nil || resp.Toast == nil || resp.Toast.Type != "info" || resp.Toast.Content != wantWorking {
+			t.Fatalf("slow stop success = %+v, want info %q", resp, wantWorking)
+		}
+		<-entered
+		close(release)
+		if err := s.layer.Wait(context.Background()); err != nil {
+			t.Fatalf("layer wait: %v", err)
+		}
+		if notes := f.appParams(AppFeishu, FeishuText); len(notes) != 0 {
+			t.Fatalf("slow stop success unexpectedly sent botNote: %v", notes)
+		}
+	})
 }

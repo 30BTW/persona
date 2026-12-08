@@ -50,6 +50,9 @@ type turns struct {
 	// double-clicks or Feishu 3s retries do not overwrite the redrawn success card (card_actions.go).
 	batchInFlight map[string]bool
 	batchDone     map[string]time.Time
+	// cardInFlight deduplicates concurrent slow card presses (e.g., accept by todo/message ID,
+	// stop by message ID) while an earlier press is still running in the background (card_actions.go).
+	cardInFlight map[string]bool
 	// secondOpinionInFlight tracks in-flight second_opinion workers per (kind, targetID) so a slow
 	// review never triggers concurrent duplicate LLM calls or double quota consumption (second_opinion_card.go).
 	secondOpinionInFlight map[string]bool

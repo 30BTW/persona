@@ -122,12 +122,13 @@ type fakeOpenAPI struct {
 	read  map[string]any // message id -> what GET /messages/:id answers (its items)
 	// rejectInteractive, when set, is the business code returned for interactive message sends (card rejection).
 	rejectInteractive int
-	rejectReply       int              // business code for /reply, e.g. 230011 parent withdrawn
-	readCode          map[string]int   // message id -> business code GET /messages/:id answers instead of its items
-	readFail          map[string]int   // message id -> how many more GETs answer HTTP 500 (the client reads again)
-	botInfoFail       bool             // GET /bot/v3/info answers a business error
-	beforeBotInfo     func(app string) // optional response barrier, called outside mu with the asking app (token t-<app>)
-	pins              []map[string]any // what GET /pins answers (its items)
+	rejectReply       int                                  // business code for /reply, e.g. 230011 parent withdrawn
+	readCode          map[string]int                       // message id -> business code GET /messages/:id answers instead of its items
+	readFail          map[string]int                       // message id -> how many more GETs answer HTTP 500 (the client reads again)
+	botInfoFail       bool                                 // GET /bot/v3/info answers a business error
+	beforeBotInfo     func(app string)                     // optional response barrier, called outside mu with the asking app (token t-<app>)
+	beforeRead        func(ctx context.Context, id string) // optional hook before GET /messages/:id responds
+	pins              []map[string]any                     // what GET /pins answers (its items)
 }
 
 func newFakeOpenAPI(t *testing.T) *fakeOpenAPI {
@@ -187,7 +188,14 @@ func newFakeOpenAPI(t *testing.T) *fakeOpenAPI {
 			if flaky {
 				f.readFail[id]--
 			}
+			beforeRead := f.beforeRead
 			f.mu.Unlock()
+			if beforeRead != nil {
+				beforeRead(r.Context(), id)
+				if r.Context().Err() != nil {
+					return
+				}
+			}
 			if flaky {
 				w.WriteHeader(http.StatusInternalServerError)
 				return

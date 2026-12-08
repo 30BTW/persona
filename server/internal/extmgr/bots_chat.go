@@ -555,8 +555,17 @@ func (h *Manager) handToAssistant(api botport.Client, ev botcard.MessageEvent, r
 	h.botNoteIn(ctx, api, msg.ChatID, msg.MessageID, text, inThread)
 }
 
+var (
+	// feishuCardCallbackBudget is the total callback budget for Feishu's 3 s card.action.trigger hard limit,
+	// shared across cardChat lookup and the assistant RPC so they can never add up past 3 s.
+	feishuCardCallbackBudget = 2500 * time.Millisecond
+	// feishuCardCallPer is the per-attempt RPC timeout inside feishuCardCallbackBudget.
+	feishuCardCallPer = 2 * time.Second
+)
+
 // botCardAction answers a press on one of the bot's cards: only the owner's count, and the assistant answers them.
 func (h *Manager) botCardAction(ctx context.Context, source botport.Client, appID string, a *botcard.CardAction, raw json.RawMessage) any {
+	callbackDeadline := time.Now().Add(feishuCardCallbackBudget)
 	api, set := h.botAPI()
 	if api == nil || api != source || set.Owner == nil || a.Operator.OpenID == "" || a.Operator.OpenID != set.Owner.OpenID {
 		return toast("error", i18n.T(h.userLang(), "hub-bots_chat.owner_only_action"))
@@ -567,7 +576,9 @@ func (h *Manager) botCardAction(ctx context.Context, source botport.Client, appI
 	// told is refused rather than let through.
 	chat := a.Context.ChatID
 	if chat == "" {
-		chat = h.cardChat(ctx, api, a.Context.MessageID)
+		chatCtx, cancel := context.WithDeadline(ctx, callbackDeadline)
+		chat = h.cardChat(chatCtx, api, a.Context.MessageID)
+		cancel()
 	}
 	if !botChatAllowed(set, chat) {
 		key := "hub-bots_chat.chat_not_enabled"
@@ -576,27 +587,33 @@ func (h *Manager) botCardAction(ctx context.Context, source botport.Client, appI
 		}
 		return toast("error", i18n.T(h.userLang(), key))
 	}
+	if err := ctx.Err(); err != nil {
+		return toast("error", clip(oneLine(err.Error()), 80))
+	}
 	// The owner pressed it (checked here): the assistant answers the card with this, once (interactions.resolve).
 	action := ""
 	if a.Str("a") == "ix" && a.Str("id") != "" {
 		action = h.issueOwnerAction(channel.Feishu, a.Str("id"))
 	}
 	var out json.RawMessage
-	// Feishu waits 3 s: a moment for an assistant that is reconnecting, then the call itself.
+	// Feishu waits 3 s: share one callbackDeadline across cardChat and the assistant call.
 	press := assistantwire.FeishuAction{Event: raw, Action: action,
 		VerifiedOwnerButton: a.Str("a") == "accept" && appID != "" && appID == api.AppID() &&
 			ctx.Err() == nil && botcard.FromOfficialConnection(ctx)}
-	err := h.callAssistantWaiting(assistantwire.MethodFeishuAction, press, &out,
-		time.Now().Add(2500*time.Millisecond), 2*time.Second)
+	err := h.callAssistantWaitingCtx(ctx, assistantwire.MethodFeishuAction, press, &out, callbackDeadline, feishuCardCallPer)
 	switch {
 	case errors.Is(err, errAssistantOffline):
 		return toast("error", errAssistantOffline.Error())
+	case errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, rpc.ErrNotSent) && !errors.Is(err, rpc.ErrNotWritten):
+		return toast("info", i18n.T(h.userLang(), "assistant-feishu_cards.working_on_it"))
 	case err != nil:
 		return toast("error", clip(oneLine(err.Error()), 80))
 	case len(out) == 0 || string(out) == "null":
 		return nil
 	}
-	return h.decorateFeishuDMCardResponse(ctx, set, chat, out)
+	decorateCtx, cancel := context.WithDeadline(ctx, callbackDeadline)
+	defer cancel()
+	return h.decorateFeishuDMCardResponse(decorateCtx, set, chat, out)
 }
 
 // cardChat is the chat of the message a card press names when the callback does not say: what the hub remembers of the
