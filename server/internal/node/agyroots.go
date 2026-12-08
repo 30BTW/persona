@@ -33,7 +33,6 @@ const agyRootsScanTimeout = 5 * time.Second
 type agyRootsState struct {
 	mu           sync.Mutex
 	extra        []string
-	scanned      time.Time
 	paneScanned  map[string]time.Time
 	paneScanning map[string]chan struct{}
 }
@@ -87,13 +86,13 @@ func (n *Node) agyRootFor(conversation string) string {
 	if !validID(conversation) || agyHasConversation(def, conversation) {
 		return def
 	}
-	if root := n.agyKnownRootWith(conversation); root != "" {
+	root, knownLen := n.agyKnownRootWithCount(conversation)
+	if root != "" {
 		return root
 	}
-	if n.agyScanRoots() {
-		if root := n.agyKnownRootWith(conversation); root != "" {
-			return root
-		}
+	n.agyScanRoots()
+	if root := n.agyKnownRootFrom(conversation, knownLen); root != "" {
+		return root
 	}
 	return def
 }
@@ -110,10 +109,30 @@ func (n *Node) agyRootKnownFor(conversation string) string {
 
 // agyKnownRootWith is the first other directory already known that holds conversation.
 func (n *Node) agyKnownRootWith(conversation string) string {
+	root, _ := n.agyKnownRootWithCount(conversation)
+	return root
+}
+
+func (n *Node) agyKnownRootWithCount(conversation string) (string, int) {
 	n.agyRoots.mu.Lock()
 	roots := slices.Clone(n.agyRoots.extra)
 	n.agyRoots.mu.Unlock()
 	for _, root := range roots {
+		if agyHasConversation(root, conversation) {
+			return root, len(roots)
+		}
+	}
+	return "", len(roots)
+}
+
+func (n *Node) agyKnownRootFrom(conversation string, start int) string {
+	n.agyRoots.mu.Lock()
+	var added []string
+	if len(n.agyRoots.extra) > start {
+		added = slices.Clone(n.agyRoots.extra[start:])
+	}
+	n.agyRoots.mu.Unlock()
+	for _, root := range added {
 		if agyHasConversation(root, conversation) {
 			return root
 		}
@@ -121,19 +140,9 @@ func (n *Node) agyKnownRootWith(conversation string) string {
 	return ""
 }
 
-// agyScanRoots reads the data directories of the agy panes whose conversation no known directory holds, unless a scan
-// ran within agyRootsRescan; it says whether it found a new one. The caller must not hold n.mu.
+// agyScanRoots reads the data directories of the agy panes whose conversation no known directory holds, coalescing
+// overlapping scans and throttling at most once per agyRootsRescan per pane. The caller must not hold n.mu.
 func (n *Node) agyScanRoots() bool {
-	now := agyRootsNow()
-	n.agyRoots.mu.Lock()
-	if !n.agyRoots.scanned.IsZero() && now.Sub(n.agyRoots.scanned) < agyRootsRescan {
-		n.agyRoots.mu.Unlock()
-		return false
-	}
-	n.agyRoots.scanned = now
-	known := slices.Clone(n.agyRoots.extra)
-	n.agyRoots.mu.Unlock()
-
 	def := n.agyDataRoot()
 	type paneConversation struct{ pane, conversation string }
 	var reported []paneConversation
@@ -146,13 +155,22 @@ func (n *Node) agyScanRoots() bool {
 		}
 	}
 	n.mu.Unlock()
-	var panes []string
+	if len(reported) == 0 {
+		return false
+	}
+
+	n.agyRoots.mu.Lock()
+	known := slices.Clone(n.agyRoots.extra)
+	n.agyRoots.mu.Unlock()
+	var panes []paneConversation
+	seenPane := make(map[string]bool, len(reported))
 	for _, r := range reported {
-		if slices.Contains(panes, r.pane) || agyHasConversation(def, r.conversation) ||
+		if seenPane[r.pane] || agyHasConversation(def, r.conversation) ||
 			slices.ContainsFunc(known, func(root string) bool { return agyHasConversation(root, r.conversation) }) {
 			continue
 		}
-		panes = append(panes, r.pane)
+		seenPane[r.pane] = true
+		panes = append(panes, r)
 	}
 	if len(panes) == 0 {
 		return false
@@ -160,48 +178,44 @@ func (n *Node) agyScanRoots() bool {
 
 	ctx, cancel := context.WithTimeout(context.Background(), agyRootsScanTimeout)
 	defer cancel()
-	var found []string
-	for _, pane := range panes {
+	scanned := false
+	for _, p := range panes {
 		if ctx.Err() != nil {
 			break
 		}
-		for _, root := range agyPaneRoots(n, ctx, pane) {
-			root = filepath.Clean(root)
-			if !filepath.IsAbs(root) || root == filepath.Clean(def) || slices.Contains(known, root) || slices.Contains(found, root) {
-				continue
-			}
-			if st, err := os.Stat(filepath.Join(root, "brain")); err != nil || !st.IsDir() {
-				continue
-			}
-			found = append(found, root)
+		if n.agyKnownRootFrom(p.conversation, len(known)) != "" {
+			continue
+		}
+		if n.agyScanPaneRootsCtx(ctx, p.pane) {
+			scanned = true
 		}
 	}
-	if len(found) == 0 {
-		return false
-	}
-	n.agyRoots.mu.Lock()
-	for _, root := range found {
-		if !slices.Contains(n.agyRoots.extra, root) {
-			n.agyRoots.extra = append(n.agyRoots.extra, root)
-		}
-	}
-	n.agyRoots.mu.Unlock()
-	return true
+	return scanned
 }
 
 // agyScanPaneRoots reads the data directories of the processes under pane, at most once per agyRootsRescan per pane,
 // coalescing overlapping scans for the same pane so concurrent callers wait for any newly discovered roots to be
 // published in n.agyRoots.extra. The caller must not hold n.mu.
 func (n *Node) agyScanPaneRoots(pane string) bool {
-	if pane == "" {
+	ctx, cancel := context.WithTimeout(context.Background(), agyRootsScanTimeout)
+	defer cancel()
+	return n.agyScanPaneRootsCtx(ctx, pane)
+}
+
+func (n *Node) agyScanPaneRootsCtx(ctx context.Context, pane string) bool {
+	if pane == "" || ctx.Err() != nil {
 		return false
 	}
 	now := agyRootsNow()
 	n.agyRoots.mu.Lock()
 	if inFlight, ok := n.agyRoots.paneScanning[pane]; ok {
 		n.agyRoots.mu.Unlock()
-		<-inFlight
-		return true
+		select {
+		case <-inFlight:
+			return true
+		case <-ctx.Done():
+			return false
+		}
 	}
 	if last, ok := n.agyRoots.paneScanned[pane]; ok && now.Sub(last) < agyRootsRescan {
 		n.agyRoots.mu.Unlock()
@@ -248,8 +262,6 @@ func (n *Node) agyScanPaneRoots(pane string) bool {
 	}()
 
 	def := filepath.Clean(n.agyDataRoot())
-	ctx, cancel := context.WithTimeout(context.Background(), agyRootsScanTimeout)
-	defer cancel()
 	for _, root := range agyPaneRoots(n, ctx, pane) {
 		root = filepath.Clean(root)
 		if !filepath.IsAbs(root) || root == def || slices.Contains(known, root) || slices.Contains(found, root) {
