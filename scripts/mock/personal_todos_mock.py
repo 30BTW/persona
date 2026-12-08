@@ -20,6 +20,9 @@ MODE = os.environ.get("MOCK_PERSONAL_TODOS", "")
 # how long a restart takes before the module is up (MOCK_PERSONAL_TODOS_RESTART seconds, default 3): screenshots of the
 # restart under way
 RESTART_S = float(os.environ.get("MOCK_PERSONAL_TODOS_RESTART") or 3)
+# MOCK_PERSONAL_TODOS_BUSY_DAY=1: a busy today, done and open to-dos around this hour (some already past due, some
+# later), for screenshots of a day's card (#26076)
+BUSY_DAY = os.environ.get("MOCK_PERSONAL_TODOS_BUSY_DAY", "") == "1"
 PREFIX = r"/api/v1/modules/personal-todos"
 
 
@@ -48,6 +51,18 @@ def _items():
         ("todo_pt_report", "Weekly report", {"due_at": at(3, 15), "schedule_only": True}),
         ("todo_pt_books", "Return the library books", {}),
     ]
+    if BUSY_DAY:
+        start, end = today + timedelta(minutes=5), today + timedelta(hours=23, minutes=55)
+        def around(hours):
+            return _stamp(min(max(now + timedelta(hours=hours), start), end))
+        busy = [("Morning run", -4, True), ("Reply to the landlord", -3, True), ("Pick up the parcel", -2, False),
+                ("Book the train tickets", -1.5, True), ("Send the invoice", -1, False), ("Pay the electricity bill", 1, False),
+                ("Buy a birthday card", 1.5, True), ("Call the plumber", 2, False), ("Water the plants", 3, True)]
+        for n, (title, hours, done) in enumerate(busy):
+            extra = {"due_at": around(hours)}
+            if done:
+                extra["done_at"] = around(min(hours, 0) - 0.1)
+            rows.append(("todo_pt_busy_%d" % n, title, extra))
     out = []
     for i, (tid, title, extra) in enumerate(rows):
         item = {"id": tid, "title": title, "created_at": _stamp(now - timedelta(days=3, hours=i)),
@@ -108,7 +123,7 @@ def _calendar_day(item):
 
 
 def register(d):
-    d.help("MOCK_PERSONAL_TODOS=1|off|restart  Personal To-dos module routes and items around today (#24892), with MOCK_CORE_TASKS=1 beside Tasks; off / restart: not loaded yet, switched off or waiting for a restart, which loads it (#24893)")
+    d.help("MOCK_PERSONAL_TODOS=1|off|restart  Personal To-dos module routes and items around today (#24892), with MOCK_CORE_TASKS=1 beside Tasks; off / restart: not loaded yet, switched off or waiting for a restart, which loads it (#24893); MOCK_PERSONAL_TODOS_BUSY_DAY=1: a busy today, done and open around this hour (#26076)")
     if not MODE:
         return
 

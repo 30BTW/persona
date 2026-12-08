@@ -344,6 +344,11 @@ struct TodoCalendarView: View {
                 monthStyle = style
             }
             if let level = UserDefaults.standard.string(forKey: "calendarStartsAt").flatMap(TodoCalendarMode.init) { mode = level }
+            // `-calendarOpensDayCard YES`: today's card up at full height (screenshots of its order, #26076)
+            if UserDefaults.standard.bool(forKey: "calendarOpensDayCard") {
+                cardDetent = .large
+                showCard(CalendarDayPick(day: Date()))
+            }
         }
         #endif
         .sheet(item: $adding) { slot in
@@ -520,7 +525,8 @@ struct TodoCalendarView: View {
     /// day changes what it lists), dragged up to the whole screen, down to close.
     private var dayCard: some View {
         TodoCalendarDayCard(
-            day: card.day, entries: TodoCalendar.on(card.day, entries, calendar: calendar), todos: todos, focus: card.focus,
+            day: card.day, entries: TodoCalendar.on(card.day, entries, calendar: calendar).sorted(by: TodoCalendar.cardOrder),
+            todos: todos, focus: card.focus,
             tick: tickEntry, reschedules: moves != nil, host: host,
             openOutside: host == nil ? nil : { id in
                 cardTodo = id

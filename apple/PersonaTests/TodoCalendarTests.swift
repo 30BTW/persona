@@ -102,6 +102,22 @@ struct TodoCalendarTests {
         #expect(TodoCalendar.on(at(9, 12), entries, calendar: cal).map(\.title) == ["rent", "open", "done", "late"])
     }
 
+    /// A phone's day card (#26076): what is still to do first, the overdue on top, then all-day and by time; the done
+    /// after, all-day first and by time; an event with the open ones by its time.
+    @Test func aDaysCardListsWhatIsStillToDoFirst() {
+        var overdue = entry("missed", at(9, 11))
+        overdue.overdue = true
+        var event = entry("standup", at(9, 9, 30))
+        event.source = .event("standup")
+        let entries = [entry("done-early", at(9, 8), done: true), overdue, entry("lunch", at(9, 12)),
+                       entry("rent", at(9, 0), allDay: true), entry("done-day", at(9, 0), allDay: true, done: true),
+                       event, entry("done-late", at(9, 16), done: true), entry("call", at(9, 15))]
+        let card = TodoCalendar.on(at(9, 12), entries, calendar: cal).sorted(by: TodoCalendar.cardOrder)
+        #expect(card.map(\.title) == ["missed", "rent", "standup", "lunch", "call", "done-day", "done-early", "done-late"])
+        // The month's lines keep the drawing order.
+        #expect(TodoCalendar.on(at(9, 12), entries, calendar: cal).map(\.title).prefix(3) == ["rent", "done-day", "done-early"])
+    }
+
     @Test func overlappingLinesFold() {
         // A to-do's line is half an hour (#18857): two at 18:00 overlap and fold into one; 18:30 starts where they end and
         // has its own line, as 20:00 does.

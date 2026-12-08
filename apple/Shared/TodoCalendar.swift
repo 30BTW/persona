@@ -243,6 +243,16 @@ nonisolated enum TodoCalendar {
         return a.id < b.id
     }
 
+    /// A phone's day card (#26076, `TodoCalendarDayCard`): what is still to do first, the most urgent on top, then what
+    /// is done. Open to-dos (and the phone's events, never done) before done ones; among the open, overdue first; within
+    /// each, `drawOrder` (all-day first, then by time, then by title). The hub and the Personal To-dos module order no
+    /// day; the month's lines, the All Day row and the axis keep `drawOrder`.
+    static func cardOrder(_ a: CalendarEntry, _ b: CalendarEntry) -> Bool {
+        if a.done != b.done { return !a.done }
+        if !a.done, a.overdue != b.overdue { return a.overdue }
+        return drawOrder(a, b)
+    }
+
     // MARK: The time axis
 
     /// Minutes from the start of `day` to `date`.

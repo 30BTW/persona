@@ -8,7 +8,7 @@ import SwiftUI
 /// Show Day opens the day's time axis, as a tap on the day did before.
 struct TodoCalendarDayCard: View {
     var day: Date
-    /// The day's to-dos and events, in the month's order.
+    /// The day's to-dos and events, in the card's order (`TodoCalendar.cardOrder`: open first, the most urgent on top).
     var entries: [CalendarEntry]
     /// The to-dos they come from: a row's project and Agent.
     var todos: [TodoItem]
