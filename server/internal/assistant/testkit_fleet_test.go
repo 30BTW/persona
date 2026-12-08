@@ -2769,6 +2769,7 @@ type cardNode struct {
 	err       error
 	screen    string
 	dialogRev *string
+	owned     bool           // the node says the captured Codex approval belongs to its app-server
 	keysErr   error          // what session.keys answers
 	held      map[string]any // what session.screen says of a message the session holds (#25941)
 }
@@ -2799,7 +2800,7 @@ func newCardFleet(t *testing.T, store bool) (*fleetTest, *cardNode) {
 			if c.screen == "node-error" {
 				return nil, errNode
 			}
-			res := map[string]any{"text": c.screen, "held": c.held}
+			res := map[string]any{"text": c.screen, "codex_approval_owned": c.owned, "held": c.held}
 			if c.dialogRev != nil {
 				if *c.dialogRev != "" {
 					res["dialog_rev"] = *c.dialogRev

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,7 +27,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	listed := codexq.BuildListed(machine, p.Interactions, reservedCard,
 		func(ix proto.Interaction) { s.logf("[%s] codex card %s: %v", machine, ix.ID, errReservedCard) },
 		func(ix proto.Interaction, input bool) proto.Interaction {
-			ix = cleanTitle(ix)
+			ix = screencard.CleanTitle(ix)
 			if input {
 				ix = commandInputCard(lang, ix)
 			}

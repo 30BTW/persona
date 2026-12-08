@@ -206,6 +206,13 @@ Codex 0.172 shares submit/cancel hints between approvals and questions; match th
 ignore approval titles above a composer or a newer question. PlainScreen drops dim styling: compare complete known
 placeholders after joining wrapped rows, and preserve text that only starts with a placeholder.
 
+## Codex can draw a settled child approval on the parent's pane (#26079)
+
+Use the native request as the authority for an app-server approval. The hook's session ID identifies the requesting
+thread, while the terminal read identifies the pane that draws it. A pane can stay blocked or repaint a queued
+confirmation after the native request is gone. Carry screen ownership through capture and keep independent terminal
+dialogs available. Never send terminal keys to clear a supposed duplicate.
+
 ## A missing queue receipt leaves delivery unknown (#17444)
 
 Fall back to steering after an explicit queue rejection. A lost or incomplete receipt may follow a persisted submission, so steering then can deliver a duplicate.

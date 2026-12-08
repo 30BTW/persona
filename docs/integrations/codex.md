@@ -182,9 +182,11 @@ not screen reading or typing into the terminal. Panes it cannot join retain the 
   - The thread's turn on the app-server counts over herdr's state: a pane herdr calls done / idle / unknown is listed Working while the app-server runs a turn in it,
     from the reply to `turn/start` on (#4865, `docs/protocol/agent-states.md`, "Codex").
   - Thinking effort can be changed on the phone (permission mode cannot); see "Thinking effort" below.
-  - Computer answers first: `serverRequest/resolved` removes the card (`interaction.dismiss`); a later phone answer does nothing. Phone answers first: the TUI prompt closes.
+  - Computer answers first: `serverRequest/resolved` removes the card (`interaction.dismiss`); a later phone answer does nothing. Phone answers first: the app-server settles the request.
     Simultaneous answers: app-server accepts only the first, and runs the command only once. Observers never auto-answer (`codex_remote_asks.go`).
-  - Disable the terminal route for these panes: do not inspect their screens for approvals or recognize blocking questions from their rollout. One question must not produce two cards or two answers.
+  - On a shared pane, the root TUI can display a child's approval, and it can keep drawing it after the app-server has settled it.
+    The node identifies app-server approval overlays in screen-card reads, and the hub withdraws their screen copies.
+    Independent terminal dialogs such as folder trust and Hooks Review still use their existing screen-card behavior.
 - **Panes that cannot join**: launches with `-c` / `--profile` and similar arguments (0.163 runs in its own process rather than the daemon in this case), already-running non-daemon sessions, 0.153 (auto-connects only
   if the socket already exists), and TRAE CLI retain the terminal route.
 - **Daemon restart, disconnect, or version change**: disconnect clears join state, and these panes immediately fall back to the terminal route (screen cards, typing), with existing cards removed. The TUI displays

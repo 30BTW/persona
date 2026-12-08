@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -11,7 +12,7 @@ func TestOldNodeStartScriptTitleFallsBack(t *testing.T) {
 	const title = ". /Users/u/.persona-nas/agent-start-3456784508.sh && true"
 	sess := proto.Session{SessionID: "s1", MachineID: "mac", Title: title, Cwd: "/work/demo", Status: proto.StatusIdle}
 	ix := proto.Interaction{MachineID: "mac", SessionID: "s1", SessionTitle: title, Cwd: sess.Cwd, Kind: proto.IxScreen}
-	if got := cleanTitle(ix).SessionTitle; got != "demo" {
+	if got := screencard.CleanTitle(ix).SessionTitle; got != "demo" {
 		t.Errorf("card title = %q, want demo", got)
 	}
 	if got := sessionTitle(&sess); got != "demo" {
@@ -24,20 +25,6 @@ func TestOldNodeStartScriptTitleFallsBack(t *testing.T) {
 	ft.d.setSessions("mac", []proto.Session{sess})
 	if got, _, _ := ft.s.feishuAgentPlaceParts(t.Context(), ix); got != "demo" {
 		t.Errorf("Feishu agent label with the legacy row = %q, want demo", got)
-	}
-}
-
-// A card's conversation title made by clipping a first message inside its injected tag (an older node's).
-func TestCleanTitleDropsInjectedTags(t *testing.T) {
-	for title, want := range map[string]string{
-		`<persona-context kind="context" title="接上…`:                 "demo",
-		`<persona-context kind="context" title="接上旧主对话">` + "\n摘要被截": "接上旧主对话",
-		"修一下登录": "修一下登录",
-		"":      "",
-	} {
-		if got := cleanTitle(proto.Interaction{SessionTitle: title, Cwd: "/work/demo"}).SessionTitle; got != want {
-			t.Errorf("cleanTitle(%q) = %q, want %q", title, got, want)
-		}
 	}
 }
 

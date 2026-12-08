@@ -13,15 +13,17 @@ import (
 // scrollback (the phone pages it: ask for more lines until fewer come back than were asked for). ansi keeps the colors
 // (SGR escapes; rows end in \r\n).
 func (n *Node) screen(ctx context.Context, id string, lines int, source string, ansi bool) (string, string, error) {
-	return n.readScreen(ctx, id, lines, source, ansi, false)
+	text, status, _, err := n.readScreen(ctx, id, lines, source, ansi, false)
+	return text, status, err
 }
 
 // readScreen is screen. card: a newer hub's read for a screen card (session.screen's "dialog"), which reads a
 // permission prompt whose command starts above the bottom DialogLines rows from the whole pane when it shows all of it
 // (cardScreen, #23323); without it a DialogLines read is the bottom rows, as an older hub's card was made from.
-func (n *Node) readScreen(ctx context.Context, id string, lines int, source string, ansi, card bool) (string, string, error) {
+// The boolean marks a card capture whose approval is already handled by Codex's app-server.
+func (n *Node) readScreen(ctx context.Context, id string, lines int, source string, ansi, card bool) (string, string, bool, error) {
 	if n.isAssistantSession(id) {
-		return "", proto.StatusIdle, nil // headless: no terminal; live text arrives as session.delta
+		return "", proto.StatusIdle, false, nil // headless: no terminal; live text arrives as session.delta
 	}
 	if source != "recent" {
 		source = "visible"
@@ -33,11 +35,12 @@ func (n *Node) readScreen(ctx context.Context, id string, lines int, source stri
 	if !ok {
 		// A claude the user started in tmux has no host agent: its own record names the pane (#2562).
 		if pane := n.outsidePaneOf(id); pane != "" {
-			return n.readOutsideScreen(ctx, id, pane, source, lines, ansi, card)
+			text, status, err := n.readOutsideScreen(ctx, id, pane, source, lines, ansi, card)
+			return text, status, false, err
 		}
 		pane, err := n.terminalPane(ctx, id) // also a "pane:" address (panes.go)
 		if err != nil {
-			return "", proto.StatusOffline, nil
+			return "", proto.StatusOffline, false, nil
 		}
 		a, _ = n.agent(id)
 		a.PaneID = pane
@@ -51,7 +54,7 @@ func (n *Node) readScreen(ctx context.Context, id string, lines int, source stri
 			if ansi {
 				eol = "\r\n" // plain rows, ended as colored ones are
 			}
-			return strings.Join(all, eol) + eol, a.AgentStatus, nil
+			return strings.Join(all, eol) + eol, a.AgentStatus, false, nil
 		}
 	}
 	if ansi && n.plainScreen(a.PaneID) {
@@ -60,18 +63,24 @@ func (n *Node) readScreen(ctx context.Context, id string, lines int, source stri
 		if err == nil && text != "" {
 			text = strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\r\n") + "\r\n"
 		}
-		return text, a.AgentStatus, err
+		return text, a.AgentStatus, false, err
 	}
 	if ansi {
 		text, err := n.readPaneANSI(ctx, a.PaneID, source, lines)
-		return text, a.AgentStatus, err
+		return text, a.AgentStatus, false, err
 	}
 	if lines == screen.DialogLines && source == "visible" { // a screen card's read: what the answer will read too (#6318)
+		classify := card && liveCodexApprovalPane(a)
+		var checkpoint uint64
+		if classify {
+			checkpoint = n.cx.childApprovalCheckpoint()
+		}
 		text, err := n.dialogRead(card)(ctx, a.PaneID)
-		return text, a.AgentStatus, err
+		owned := err == nil && classify && n.codexOwnsApprovalScreen(id, a, n.codexApprovalCardView(ctx, a.PaneID, text), checkpoint)
+		return text, a.AgentStatus, owned, err
 	}
 	text, err := n.readPane(ctx, a.PaneID, source, lines)
-	return text, a.AgentStatus, err
+	return text, a.AgentStatus, false, err
 }
 
 // readOutsideScreen reads the pane of a claude no host lists as an agent (a Claude Code the user started in tmux,

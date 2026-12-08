@@ -339,6 +339,9 @@ func (c *codexRemote) request(m codexMessage) {
 	}
 	c.asks[key] = ask
 	c.mu.Unlock()
+	if ix.ToolName == "Bash" {
+		c.noteChildApproval(codexApprovalRequest{thread: r.ThreadID, id: key}, ix.Summary)
+	}
 	go func() {
 		defer func() {
 			c.mu.Lock()

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -25,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // The interactions (docs/protocol/protocol.md "Interactions"): the cards the user answers on the phone — a hook's permission, question
@@ -747,7 +749,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		}
 	}
 	defer releaseAdmission()
-	ix = cleanTitle(ix)
+	ix = screencard.CleanTitle(ix)
 	// Only an operation registered by this process can advertise clarification.
 	ix.CanClarify = prepared != nil
 	if ix.Kind == proto.IxPermission && (prepared != nil || ix.OwnerProposal) {
@@ -946,6 +948,12 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		ix = p.ix
 	}
 	handed := p.handedToOwner
+	native := screencard.NativePermission(ix)
+	var screenRows map[string]*proto.Session
+	if native {
+		list, _ := s.nodeSessions(ix.MachineID, nil, false)
+		screenRows = screencard.SessionIndex(list)
+	}
 	var replaced *pending
 	var dropped []*pending
 	for {
@@ -980,12 +988,14 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 			<-attempt.done
 			continue
 		}
-		// A screen interaction for the same session was a premature guess; the hook knows better.
-		// Tell the app now: the wait below can last until the hook times out.
 		dropped = nil
 		m := s.ixMapLocked()
 		for id, old := range m {
-			if old.ix.Kind == proto.IxScreen && old.ix.MachineID == ix.MachineID && old.ix.SessionID == ix.SessionID {
+			if old.ix.Kind != proto.IxScreen || old.ix.MachineID != ix.MachineID {
+				continue
+			}
+			if !native && old.ix.SessionID == ix.SessionID || native &&
+				screencard.CoversApproval(ix, old.ix, screen.NativeCodexApproval(old.ix.Screen), screenRows) {
 				delete(m, id)
 				dropped = append(dropped, old)
 			}
@@ -999,8 +1009,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		s.finishPrepared(replaced, "cancelled")
 	}
 	for _, old := range dropped { // as a Codex card withdraws a screen card
-		s.recordEndBy(old.ix.ID, "cancelled", db.EndedByCleared, nil)
-		s.finished(old)
+		s.finishScreen(old)
 	}
 	if handed {
 		s.show(ix)

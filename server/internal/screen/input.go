@@ -468,8 +468,12 @@ func withoutBlankTail(lines []string) []string {
 // agent's own answer is often a numbered list (#2872: its numbers were read as the notice's options, so dismiss_notice
 // refused the notice and the phone offered the agent's prose as buttons).
 func dialogTop(lines []string) int {
+	return dialogTopWithin(lines, DialogLines)
+}
+
+func dialogTopWithin(lines []string, rows int) int {
 	end := len(withoutBlankTail(lines)) // blank rows under the dialog are no part of it (ParseDialog)
-	top := max(0, end-DialogLines)
+	top := max(0, end-rows)
 	start := top
 	for i := end - 1; i >= top; i-- {
 		if isHistory(lines[i]) {

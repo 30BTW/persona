@@ -155,6 +155,26 @@ func TestReadCodex0172ImplementPlan(t *testing.T) {
 	}
 }
 
+func TestNativeCodexApprovalSeparatesRuntimeAndTerminalDialogs(t *testing.T) {
+	for title, native := range map[string]bool{
+		"Would you like to run the following command?":            true,
+		"Would you like to make the following edits?":             true,
+		"Would you like to grant these permissions?":              true,
+		"Would you like to send input to the existing terminal?":  true,
+		"Would you like to send input to terminal 123?":           true,
+		`Do you want to approve network access to "example.com"?`: true,
+		"Would you like to trust the files in this folder?":       false,
+		"Implement this plan?":                                    false,
+		"Hooks need review":                                       false,
+		"Do you want to install the new version?":                 false,
+	} {
+		text := title + "\n\n› 1. Yes, proceed\n  2. No, and tell Codex what to do differently\n\nenter confirm · esc cancel"
+		if got := NativeCodexApproval(text) != nil; got != native {
+			t.Errorf("%q: native approval = %v, want %v", title, got, native)
+		}
+	}
+}
+
 func TestReadCodex0172QuestionFooters(t *testing.T) {
 	text := "  Question 1/2 (2 unanswered)\n  Which color should the banner be?\n\n" +
 		"  › 1. Red                warm\n    2. Blue               calm\n" +

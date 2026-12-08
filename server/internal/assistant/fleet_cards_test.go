@@ -20,6 +20,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/link"
@@ -686,37 +687,73 @@ func TestNoScreenCardWithoutATerminal(t *testing.T) {
 	}
 }
 
-// #5538: the card carries the revision the node will check the answer against. A node says its own (dialog_rev), so
-// a hub and a node of different builds that parse the screen differently still agree; a node from before that says
-// none and checks the old formula, which the card then carries.
-func TestScreenCardTakesTheNodesRevision(t *testing.T) {
-	d := screen.ParseDialog(pickModel)
-	for _, c := range []struct {
-		name, nodeSays, want string
-	}{
-		{"another build", "0123456789ab", "0123456789ab"},
-		{"same build", d.Rev, d.Rev},
-		{"before #5538", "", d.LegacyRev},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			ft, n := newCardFleet(t, false)
-			n.setScreen(pickModel)
-			n.mu.Lock()
-			n.dialogRev = &c.nodeSays
-			n.mu.Unlock()
-			blockSession(ft, proto.Session{SessionID: "s1"})
-			got, _ := waitCards(ft.s, 1, 5*time.Second)
-			if len(got) != 1 || got["scr_mac_s1_"+c.want] != proto.IxScreen {
-				t.Fatalf("want the card scr_mac_s1_%s: %v", c.want, got)
-			}
-			for _, ix := range ft.s.pendingInteractions() {
-				if ix.Dialog == nil || ix.Dialog.Rev != c.want {
-					t.Fatalf("dialog %+v", ix.Dialog)
+func TestCodexNativeApprovalOwnsItsScreen(t *testing.T) {
+	for _, source := range []string{"root", "child"} {
+		t.Run(source, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ft, node := newCardFleet(t, false)
+				s := ft.s
+				text, err := os.ReadFile("../screen/testdata/codex-0.163.0-exec-approval-120.txt")
+				if err != nil {
+					t.Fatal(err)
 				}
-				if p, err := screenAnswer("s1", ix.Dialog, proto.Resolution{Option: "2"}); err != nil || p["rev"] != c.want {
-					t.Fatalf("answer %v %v", p, err)
+				node.setScreen(string(text))
+				root := proto.Session{SessionID: "root", Agent: "codex", PaneID: "pane", Status: proto.StatusBlocked}
+				child := proto.Session{SessionID: "child", Agent: "codex", ParentSessionID: root.SessionID, Status: proto.StatusBlocked,
+					SourceKind: "codex_app_server"}
+				rows := []proto.Session{root, child}
+				ft.d.setSessions("mac", rows)
+				s.createScreenInteraction("mac", root)
+				screenID := onlyCard(t, s)
+				ix := proto.Interaction{ID: "codex-example", MachineID: "mac", SessionID: source, Agent: "codex",
+					Kind: proto.IxPermission, ToolName: "Bash", Summary: screen.NativeCodexApproval(string(text)).Command,
+					ExpiresAt: time.Now().Add(time.Minute)}
+				ready, done := make(chan struct{}), make(chan proto.Resolution, 1)
+				go func() {
+					r, err := s.waitInteractionReady(t.Context(), ix, nil, ready)
+					if err != nil {
+						t.Error(err)
+					}
+					done <- r
+				}()
+				<-ready
+				s.createScreenInteraction("mac", root)
+				if got := onlyCard(t, s); got != ix.ID {
+					t.Fatalf("want only native approval, got %s (screen %s)", got, screenID)
 				}
-			}
+				yes := true
+				if err := s.resolve(ix.ID, proto.Resolution{Allow: &yes}); err != nil {
+					t.Fatal(err)
+				}
+				if r := <-done; r.Allow == nil || !*r.Allow {
+					t.Fatalf("native approval returned %+v", r)
+				}
+				if source == "child" {
+					// A capture by an older node may already have left a screen card.
+					s.createScreenInteraction("mac", root)
+					onlyCard(t, s)
+					rows[1].Status = proto.StatusDone
+					ft.d.setSessions("mac", rows)
+				}
+				node.mu.Lock()
+				node.owned = true
+				node.mu.Unlock()
+				s.syncScreenInteractions("mac", rows)
+				elapse(2 * screenCardCodexWait)
+				if got := pendingIDs(s); len(got) != 0 {
+					t.Fatalf("settled approval replayed while the pane was still blocked: %v", got)
+				}
+				node.mu.Lock()
+				node.owned = false
+				node.screen = dialogScreen
+				node.mu.Unlock()
+				s.syncScreenInteractions("mac", rows)
+				elapse(2 * screenCardCodexWait)
+				if err := s.resolve(onlyCard(t, s), proto.Resolution{Option: "1"}); err != nil {
+					t.Fatalf("independent terminal dialog could not be answered: %v", err)
+				}
+				elapse(screenRecheckFor + screenRecheck)
+			})
 		})
 	}
 }
@@ -869,28 +906,6 @@ func TestScreenCardForASafetyCheckWithACountdown(t *testing.T) {
 		if now := pendingIDs(ft.s); len(now) != 1 || now[ix.ID] == "" {
 			t.Fatalf("%s: cards %v, want only %s", later, now, ix.ID)
 		}
-	}
-}
-
-func TestScreenAnswer(t *testing.T) {
-	d := screen.ParseDialog(dialogScreen)
-	p, err := screenAnswer("s1", d, proto.Resolution{Option: "3"})
-	if err != nil || p["rev"] != d.Rev || p["option"] != "3" || !slices.Equal(p["keys"].([]string), []string{"3"}) {
-		t.Fatalf("%v %v", p, err)
-	}
-	p, _ = screenAnswer("s1", d, proto.Resolution{Option: "2", Text: "use the staging db"})
-	if !slices.Equal(p["pre_keys"].([]string), []string{"2"}) || !slices.Equal(p["keys"].([]string), []string{"enter"}) || p["text"] != "use the staging db" {
-		t.Fatalf("type something: %v", p)
-	}
-	p, _ = screenAnswer("s1", d, proto.Resolution{Keys: []string{"1"}})
-	if p["rev"] != d.Rev || p["option"] != nil || !slices.Equal(p["keys"].([]string), []string{"1"}) {
-		t.Fatalf("legacy: %v", p)
-	}
-	if _, err := screenAnswer("s1", d, proto.Resolution{Option: "9"}); err == nil {
-		t.Fatal("no such option")
-	}
-	if p, _ := screenAnswer("s1", nil, proto.Resolution{Keys: []string{"esc"}}); p["rev"] != nil {
-		t.Fatalf("%v", p)
 	}
 }
 
@@ -2002,7 +2017,7 @@ func TestScreenCardOffersTheBypassConfirmationsChoices(t *testing.T) {
 		ix.Dialog.Options[0].Label != "No, exit" || ix.Dialog.Options[1].Label != "Yes, I accept" {
 		t.Fatalf("card %+v dialog %+v", ix, ix.Dialog)
 	}
-	p, err := screenAnswer("s1", ix.Dialog, proto.Resolution{Option: ix.Dialog.Options[1].Key})
+	p, err := screencard.Answer("s1", ix.Dialog, proto.Resolution{Option: ix.Dialog.Options[1].Key})
 	if err != nil || !slices.Equal(p["keys"].([]string), []string{"down", "enter"}) {
 		t.Fatalf("answer %v %v", p, err)
 	}

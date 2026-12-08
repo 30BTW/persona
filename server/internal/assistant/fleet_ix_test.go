@@ -321,15 +321,6 @@ func TestAskHub(t *testing.T) {
 	}
 }
 
-func TestTrimScreen(t *testing.T) {
-	if got := trimScreen("\n  \n⏺ hi\n> \n\n"); got != "⏺ hi\n>" {
-		t.Fatalf("trimScreen = %q", got)
-	}
-	if trimScreen("") != "" {
-		t.Fatal("empty screen should stay empty")
-	}
-}
-
 func TestAnnounceKeepsUnroutedInternalPlanInAppAndPushesOwnerPlan(t *testing.T) {
 	now := time.Now().UTC()
 	plan := proto.Interaction{

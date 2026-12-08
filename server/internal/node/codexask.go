@@ -77,23 +77,25 @@ type codexCard struct {
 }
 
 type codexCards struct {
-	lastNativePublish time.Time
-	publication       sync.Mutex
-	mu                sync.Mutex
-	tails             map[string]*codexTail              // session id → its rollout
-	sent              string                             // sorted card ids last listed to the hub
-	sentOccurrences   string                             // sorted card ids plus occurrence times used for change detection
-	held              map[string]time.Time               // card id → answered from the phone: not listed again until then
-	heldIn            map[string]string                  // card id → the session of a held card
-	dismissed         map[string]dismissedCard           // card id → handed back to the computer from the phone
-	approvals         map[string]bool                    // session id → last screen scan saw a Codex approval dialog
-	created           map[string]codexApprovalOccurrence // approval card id → its first-seen occurrence while open
-	askOccurrences    map[[2]string]codexAskOccurrence   // session, call id → last timestamp-less question occurrence
-	outsideAsks       map[string]string                  // session id → card id of the active clq_ card last listed to the hub
-	outsideAskCache   map[string]outsideAskCacheEntry    // session id → stat-cached bounded read-only pending AskUserQuestion
-	pagerAt           map[string]time.Time               // pane → when its transcript pager was last closed to show a dialog
-	joins             map[string]codexJoinState          // session id → joining it on its app-server (codex_daemon.go)
-	input             agyInputs                          // commands waiting for input in agy panes (agyinput.go)
+	lastNativePublish        time.Time
+	publication              sync.Mutex
+	mu                       sync.Mutex
+	tails                    map[string]*codexTail              // session id → its rollout
+	sent                     string                             // sorted card ids last listed to the hub
+	sentOccurrences          string                             // sorted card ids plus occurrence times used for change detection
+	held                     map[string]time.Time               // card id → answered from the phone: not listed again until then
+	heldIn                   map[string]string                  // card id → the session of a held card
+	dismissed                map[string]dismissedCard           // card id → handed back to the computer from the phone
+	approvals                map[string]bool                    // session id → last screen scan saw a Codex approval dialog
+	created                  map[string]codexApprovalOccurrence // approval card id → its first-seen occurrence while open
+	childApprovalCommands    map[codexApprovalPane]map[codexApprovalRequest]codexApprovalEvidence
+	childApprovalSettlements uint64
+	askOccurrences           map[[2]string]codexAskOccurrence // session, call id → last timestamp-less question occurrence
+	outsideAsks              map[string]string                // session id → card id of the active clq_ card last listed to the hub
+	outsideAskCache          map[string]outsideAskCacheEntry  // session id → stat-cached bounded read-only pending AskUserQuestion
+	pagerAt                  map[string]time.Time             // pane → when its transcript pager was last closed to show a dialog
+	joins                    map[string]codexJoinState        // session id → joining it on its app-server (codex_daemon.go)
+	input                    agyInputs                        // commands waiting for input in agy panes (agyinput.go)
 }
 
 type codexApprovalOccurrence struct {
@@ -265,7 +267,7 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 		// botmux's sessions are answered in Feishu, as its Claude Code ones: their screens are botmux's.
 		if (a.Agent == "codex" || a.Agent == traexAgent) && a.PaneID != "" && host.ParsePane(a.PaneID).Kind != host.Botmux &&
 			(only == "" || id == only) {
-			agents[id] = codexAgent{kind: a.Agent, pane: a.PaneID, cwd: a.Cwd, readDialog: codexDialogDue(a)}
+			agents[id] = codexAgent{kind: a.Agent, pane: a.PaneID, cwd: a.Cwd, pid: a.ForegroundPID, readDialog: codexDialogDue(a)}
 		}
 	}
 	n.mu.Unlock()
@@ -318,8 +320,10 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 			}
 			continue
 		}
-		d, read := n.codexApprovalOn(ctx, a.pane)
-		if d != nil {
+		checkpoint := n.cx.childApprovalCheckpoint()
+		view, read := n.codexApprovalOn(ctx, a.pane)
+		owned := read && n.codexOwnsApprovalScreen(id, host.Agent{Agent: a.kind, PaneID: a.pane, ForegroundPID: a.pid}, view, checkpoint)
+		if d := view.Approval; d != nil && !owned {
 			if only == "" {
 				n.cx.setApproval(id, true)
 			}
@@ -381,6 +385,7 @@ func (n *Node) desktopCodexAskSources(only string) map[string]codexSource {
 
 type codexAgent struct {
 	kind, pane, cwd string
+	pid             int
 	readDialog      bool
 	joined          bool // on its app-server (codex_daemon.go)
 }
@@ -405,6 +410,11 @@ func (c *codexCards) forget(live map[string]codexAgent) {
 	for id, occurrence := range c.created {
 		if _, ok := live[occurrence.session]; !ok {
 			delete(c.created, id)
+		}
+	}
+	for pane := range c.childApprovalCommands {
+		if a, ok := live[pane.session]; !ok || a.pane != pane.pane || a.pid != pane.pid {
+			delete(c.childApprovalCommands, pane)
 		}
 	}
 	for key := range c.askOccurrences {
@@ -763,16 +773,15 @@ func (n *Node) codexScreen(ctx context.Context, pane string) (screen.CodexScreen
 // codexPagerGap: the transcript pager over a pending dialog is closed at most this often (the user may open it again).
 const codexPagerGap = 10 * time.Second
 
-// codexApprovalOn reads the approval a blocked Codex shows, or nil. The 0.153 transcript pager (Ctrl+T) hides a dialog
-// that came while it was open, though Codex waits on it: the pager is read-only, so it is closed ("q", its own key)
-// to show the dialog. read says whether the screen was read (no approval on a screen read is the dialog gone; a failed
-// read or a pager left open says nothing).
-func (n *Node) codexApprovalOn(ctx context.Context, pane string) (d *screen.CodexApprovalDialog, read bool) {
+// codexApprovalOn reads the screen of a blocked Codex. The 0.153 transcript pager (Ctrl+T) hides a dialog that
+// came while it was open, though Codex waits on it: the pager is read-only, so it is closed ("q", its own key)
+// to show the dialog. A failed read or a pager left open says nothing.
+func (n *Node) codexApprovalOn(ctx context.Context, pane string) (screen.CodexScreen, bool) {
 	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	s, err := n.codexScreen(rctx, pane)
 	if err != nil {
-		return nil, false
+		return screen.CodexScreen{}, false
 	}
 	if s.View == screen.CodexTranscript {
 		n.cx.mu.Lock()
@@ -785,21 +794,21 @@ func (n *Node) codexApprovalOn(ctx context.Context, pane string) (d *screen.Code
 		}
 		n.cx.mu.Unlock()
 		if !due {
-			return nil, false
+			return screen.CodexScreen{}, false
 		}
 		n.logf("codex %s: closing the transcript pager over a pending dialog", pane)
 		if n.sendKeys(rctx, pane, "q") != nil {
-			return nil, false
+			return screen.CodexScreen{}, false
 		}
 		time.Sleep(codexStep)
 		if s, err = n.codexScreen(rctx, pane); err != nil {
-			return nil, false
+			return screen.CodexScreen{}, false
 		}
 		if s.View == screen.CodexTranscript {
-			return nil, false // still the pager: what is under it is not known
+			return screen.CodexScreen{}, false // still the pager: what is under it is not known
 		}
 	}
-	return s.Approval, true
+	return s, true
 }
 
 // codexAnswer answers a card from the phone: only into the question or approval it was made from, as it is on screen

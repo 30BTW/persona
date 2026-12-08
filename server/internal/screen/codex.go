@@ -52,6 +52,32 @@ type CodexApprovalDialog struct {
 	Rev string
 }
 
+// NativeCodexApproval recognizes app-server approval overlays. Other Codex menus,
+// including folder trust, hooks review and the plan-mode switch, are terminal dialogs.
+func NativeCodexApproval(text string) *CodexApprovalDialog {
+	a := readCodex(text, codexApprovalRows).Approval
+	if a.Native() {
+		return a
+	}
+	return nil
+}
+
+// Native reports whether a is an app-server approval overlay.
+func (a *CodexApprovalDialog) Native() bool {
+	if a == nil || !slices.ContainsFunc(a.Options, func(o CodexOption) bool { return o.Role() != "" }) {
+		return false
+	}
+	switch a.Title {
+	case "Would you like to run the following command?",
+		"Would you like to make the following edits?",
+		"Would you like to grant these permissions?",
+		"Would you like to send input to the existing terminal?":
+		return true
+	}
+	return strings.HasSuffix(a.Title, "?") && (strings.HasPrefix(a.Title, "Do you want to approve network access to ") ||
+		strings.HasPrefix(a.Title, "Would you like to send input to terminal "))
+}
+
 // CodexOption is a numbered option of a Codex dialog.
 type CodexOption struct {
 	Key         string // its number, which picks it
@@ -197,6 +223,12 @@ func traexNumberedDraft(plain []string, i, end int) bool {
 // ReadCodex reads a Codex screen, best read with its colors: without them a draft the user typed cannot be told from
 // the box's dim placeholder beyond the known placeholder texts.
 func ReadCodex(screen string) CodexScreen {
+	return readCodex(screen, DialogLines)
+}
+
+const codexApprovalRows = 80
+
+func readCodex(screen string, dialogRows int) CodexScreen {
 	raw := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
 	plain := make([]string, len(raw))
 	for i, l := range raw {
@@ -213,9 +245,9 @@ func ReadCodex(screen string) CodexScreen {
 		return CodexScreen{View: CodexTranscript}
 	}
 	if codexDialogFooterRE.MatchString(last) || strings.Contains(last, "clear notes") ||
-		strings.Contains(strings.Join(plain[max(0, len(plain)-80):], "\n"), "Implement this plan?") {
+		strings.Contains(strings.Join(plain[max(0, len(plain)-codexApprovalRows):], "\n"), "Implement this plan?") {
 		// Footer-like text above the composer, or in a Markdown quote, does not own the keyboard.
-		live := plain[dialogTop(plain):]
+		live := plain[dialogTopWithin(plain, dialogRows):]
 		rows := strings.Split(lastText(live, 3), "\n")
 		for i, row := range rows {
 			if isBlockquote(row) {
@@ -601,7 +633,7 @@ func codexApproval(plain []string) *CodexApprovalDialog {
 		return nil // a visible composer means any approval title belongs to history
 	}
 	title := -1
-	for i := len(plain) - 1; i >= 0 && i >= len(plain)-80; i-- {
+	for i := len(plain) - 1; i >= 0 && i >= len(plain)-codexApprovalRows; i-- {
 		if codexQuestionRE.MatchString(plain[i]) {
 			return nil // the current question owns the numbered options below it
 		}
