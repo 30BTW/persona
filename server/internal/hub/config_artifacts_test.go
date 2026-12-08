@@ -251,3 +251,21 @@ func TestArtifactsOriginStartupCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestArtifactStateLimitsDefaultsAndOverrides(t *testing.T) {
+	h := &Hub{cfg: defaultConfig()}
+	got := h.artifactStateLimits()
+	if got.MaxValueBytes != 256<<10 || got.MaxPageBytes != 10<<20 || got.MaxPageKeys != 5000 || got.MaxOwnerBytes != 100<<20 || got.MaxHubBytes != 1<<30 {
+		t.Fatalf("default page storage limits = %+v", got)
+	}
+	if p := h.artifactPreviewStateLimits(); p.MaxPageBytes != 1<<20 || p.MaxPageKeys != 200 || p.MaxValueBytes != 256<<10 || p.MaxOwnerBytes != 0 || p.MaxHubBytes != 0 {
+		t.Fatalf("default preview storage limits = %+v", p)
+	}
+	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com", Limits: ArtifactsLimitsConfig{MaxStateKeysPerPage: 10, MaxPreviewStateBytes: 4096}}
+	if got := h.artifactStateLimits(); got.MaxPageKeys != 10 || got.MaxPageBytes != 10<<20 {
+		t.Fatalf("overridden page storage limits = %+v", got)
+	}
+	if p := h.artifactPreviewStateLimits(); p.MaxPageBytes != 4096 || p.MaxPageKeys != 200 {
+		t.Fatalf("overridden preview storage limits = %+v", p)
+	}
+}

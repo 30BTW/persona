@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/db"
 )
 
 const (
@@ -60,6 +62,15 @@ type ArtifactsLimitsConfig struct {
 	MaxVersionsPerSite       int   `json:"max_versions_per_site,omitempty"`
 	RateLimitIPPerMin        int   `json:"rate_limit_ip_per_min,omitempty"`
 	RateLimitTokenPerMin     int   `json:"rate_limit_token_per_min,omitempty"`
+
+	// Page storage quotas (#26565, docs/server/web-publishing.md, "Keys and defaults").
+	MaxStateValueBytes    int   `json:"max_state_value_bytes,omitempty"`
+	MaxStateBytesPerPage  int64 `json:"max_state_bytes_per_page,omitempty"`
+	MaxStateKeysPerPage   int   `json:"max_state_keys_per_page,omitempty"`
+	MaxStateBytesPerOwner int64 `json:"max_state_bytes_per_owner,omitempty"`
+	MaxStateTotalHubBytes int64 `json:"max_state_total_hub_bytes,omitempty"`
+	MaxPreviewStateBytes  int64 `json:"max_preview_state_bytes,omitempty"`
+	MaxPreviewStateKeys   int   `json:"max_preview_state_keys,omitempty"`
 }
 
 func defaultArtifactLimits() ArtifactsLimitsConfig {
@@ -73,6 +84,13 @@ func defaultArtifactLimits() ArtifactsLimitsConfig {
 		MaxVersionsPerSite:       20,
 		RateLimitIPPerMin:        120,
 		RateLimitTokenPerMin:     240,
+		MaxStateValueBytes:       256 << 10, // 256 KiB
+		MaxStateBytesPerPage:     10 << 20,  // 10 MiB
+		MaxStateKeysPerPage:      5000,
+		MaxStateBytesPerOwner:    100 << 20, // 100 MiB
+		MaxStateTotalHubBytes:    1 << 30,   // 1 GiB
+		MaxPreviewStateBytes:     1 << 20,   // 1 MiB
+		MaxPreviewStateKeys:      200,
 	}
 }
 
@@ -104,6 +122,27 @@ func (c ArtifactsLimitsConfig) effective() ArtifactsLimitsConfig {
 	}
 	if c.RateLimitTokenPerMin > 0 {
 		d.RateLimitTokenPerMin = c.RateLimitTokenPerMin
+	}
+	if c.MaxStateValueBytes > 0 {
+		d.MaxStateValueBytes = c.MaxStateValueBytes
+	}
+	if c.MaxStateBytesPerPage > 0 {
+		d.MaxStateBytesPerPage = c.MaxStateBytesPerPage
+	}
+	if c.MaxStateKeysPerPage > 0 {
+		d.MaxStateKeysPerPage = c.MaxStateKeysPerPage
+	}
+	if c.MaxStateBytesPerOwner > 0 {
+		d.MaxStateBytesPerOwner = c.MaxStateBytesPerOwner
+	}
+	if c.MaxStateTotalHubBytes > 0 {
+		d.MaxStateTotalHubBytes = c.MaxStateTotalHubBytes
+	}
+	if c.MaxPreviewStateBytes > 0 {
+		d.MaxPreviewStateBytes = c.MaxPreviewStateBytes
+	}
+	if c.MaxPreviewStateKeys > 0 {
+		d.MaxPreviewStateKeys = c.MaxPreviewStateKeys
 	}
 	return d
 }
@@ -593,6 +632,28 @@ func (h *Hub) artifactLimits() ArtifactsLimitsConfig {
 		return defaultArtifactLimits()
 	}
 	return h.cfg.Artifacts.Limits.effective()
+}
+
+// artifactStateLimits are the quotas a write to a published page's stored data checks (db.SetArtifactState).
+func (h *Hub) artifactStateLimits() db.ArtifactStateLimits {
+	l := h.artifactLimits()
+	return db.ArtifactStateLimits{
+		MaxValueBytes: l.MaxStateValueBytes,
+		MaxPageBytes:  l.MaxStateBytesPerPage,
+		MaxPageKeys:   l.MaxStateKeysPerPage,
+		MaxOwnerBytes: l.MaxStateBytesPerOwner,
+		MaxHubBytes:   l.MaxStateTotalHubBytes,
+	}
+}
+
+// artifactPreviewStateLimits are the quotas of a pre-publish preview's temporary data (db.SetArtifactPreviewState).
+func (h *Hub) artifactPreviewStateLimits() db.ArtifactStateLimits {
+	l := h.artifactLimits()
+	return db.ArtifactStateLimits{
+		MaxValueBytes: l.MaxStateValueBytes,
+		MaxPageBytes:  l.MaxPreviewStateBytes,
+		MaxPageKeys:   l.MaxPreviewStateKeys,
+	}
 }
 
 func (h *Hub) artifactCDNHosts() []string {

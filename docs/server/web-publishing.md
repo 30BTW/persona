@@ -35,7 +35,14 @@ All publishing settings live under the optional `artifacts` object in `hub.json`
       "max_pending_drafts_per_owner": 20,
       "max_versions_per_site": 20,
       "rate_limit_ip_per_min": 120,
-      "rate_limit_token_per_min": 240
+      "rate_limit_token_per_min": 240,
+      "max_state_value_bytes": 262144,
+      "max_state_bytes_per_page": 10485760,
+      "max_state_keys_per_page": 5000,
+      "max_state_bytes_per_owner": 104857600,
+      "max_state_total_hub_bytes": 1073741824,
+      "max_preview_state_bytes": 1048576,
+      "max_preview_state_keys": 200
     }
   }
 }
@@ -56,6 +63,7 @@ All publishing settings live under the optional `artifacts` object in `hub.json`
 | `artifacts.allow_indexing` | `false` | When `false`, serves `X-Robots-Tag: noindex, noarchive, nofollow` and `robots.txt` `Disallow: /`. |
 | `artifacts.cert_file` / `artifacts.key_file` | `""` | Optional TLS certificate and private key for `artifacts.public_origin`, served by `public.tls_listen` via SNI and reloaded automatically. Requires `public.tls_listen`. |
 | `artifacts.limits.*` | See example above | Per-site, per-file, file-count, hub-wide deduplicated storage, per-owner active/draft quotas, version retention, and HTML page-open rate limits. |
+| `artifacts.limits.max_state_*`, `max_preview_state_*` | See example above | Page storage quotas: one value (256 KiB), one page across both scopes (10 MiB, 5000 keys), one owner's pages together (100 MiB), every page on the hub (1 GiB), and one pre-publish preview's temporary data (1 MiB, 200 keys). |
 
 ### Startup origin isolation check
 
