@@ -148,7 +148,13 @@ Before planning a task, a supervisor can see `quota_warnings` on a profile retur
 `model_profile_get`. The tools use the same cached usage windows for the calling computer, defaulting to the
 assistant's configured computer. Warnings are grouped by tier. Each names the launcher, the model if configured,
 and the candidate's remaining headroom as `percent` under the tier's policy. The tools warn when a candidate has
-known zero headroom under that policy and include a future `recovers_at` in UTC when available. An empty or
+known zero headroom under that policy and include a future `recovers_at` in UTC when available. `percent` is
+dispatch headroom, not the quota left on the account: `basis` says what it measures (`pace_headroom` under the pace
+policy, `reserve_headroom` under `ordered`, both from a usage window; `capacity` from a gateway's pool inventory or
+provider capacity). With a usage window, `used_percent` and `remaining_percent` (`100 - used_percent`, at least 0)
+describe the tightest window of the account that recovers first, and under pace `pace_deficit_pp` is how many percentage
+points its use runs ahead of the pace line, so a week 25% used on its first day warns with `percent: 0` and
+`remaining_percent: 75`. A `capacity` warning carries no usage numbers. An empty or
 expired usage cache does not poll the nodes or produce local subscription warnings. For gateway launchers,
 the tools can still report exhaustion from the in-memory pool inventory or provider capacity. They omit
 `quota_warnings` when no candidate has a warning. The warnings are advisory and do not block dispatch.

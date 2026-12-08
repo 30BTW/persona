@@ -183,9 +183,9 @@ func TestModelProfileQuotaWarnings(t *testing.T) {
 	}
 	wants := map[string]string{
 		"primary": `{"batch":[{"launcher":"agy","model":"beta","percent":0,"recovers_at":"` + short.Add(-time.Hour).UTC().Format(time.RFC3339Nano) +
-			`"},{"launcher":"claude","percent":0,"recovers_at":"` + long.UTC().Format(time.RFC3339Nano) +
-			`"}],"interactive":[{"launcher":"agy","model":"alpha","percent":0,"recovers_at":"` + short.UTC().Format(time.RFC3339Nano) + `"}]}`,
-		"saved": `{"weekly":[{"launcher":"codex","model":"test-model","percent":0,"recovers_at":"` + long.UTC().Format(time.RFC3339Nano) + `"}]}`,
+			`","basis":"pace_headroom","used_percent":68,"remaining_percent":32,"pace_deficit_pp":51},{"launcher":"claude","percent":0,"recovers_at":"` + long.UTC().Format(time.RFC3339Nano) +
+			`","basis":"pace_headroom","used_percent":100,"remaining_percent":0,"pace_deficit_pp":25}],"interactive":[{"launcher":"agy","model":"alpha","percent":0,"recovers_at":"` + short.UTC().Format(time.RFC3339Nano) + `","basis":"reserve_headroom","used_percent":86,"remaining_percent":14}]}`,
+		"saved": `{"weekly":[{"launcher":"codex","model":"test-model","percent":0,"recovers_at":"` + long.UTC().Format(time.RFC3339Nano) + `","basis":"reserve_headroom","used_percent":91,"remaining_percent":9}]}`,
 	}
 	for _, raw := range result.Profiles {
 		var profile struct {
@@ -244,7 +244,7 @@ func TestModelProfileQuotaWarningsWithoutCurrentRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d.capacity.Providers[0].EarliestRecovery = tc.at
 			got := profileQuotaToolText(t, s, "model_profile_get", args)
-			requireProfileQuotaWarnings(t, got, `{"coding":[{"launcher":"gateway","percent":0}]}`)
+			requireProfileQuotaWarnings(t, got, `{"coding":[{"launcher":"gateway","percent":0,"basis":"capacity"}]}`)
 		})
 	}
 	if usage, capacity, calls := d.usageReads.Load(), d.capacityReads.Load(), d.nodeCalls.Load(); usage != 2 || capacity != 2 || calls != 0 {
@@ -271,7 +271,7 @@ func TestModelProfileQuotaWarningsFromPoolInventory(t *testing.T) {
 	}}
 	got := profileQuotaToolText(t, s, "model_profile_get", map[string]string{"id": "daily"})
 	requireProfileQuotaWarnings(t, got, `{"coding":[{"launcher":"gateway","percent":0,"recovers_at":"`+
-		cool.UTC().Format(time.RFC3339Nano)+`"}]}`)
+		cool.UTC().Format(time.RFC3339Nano)+`","basis":"capacity"}]}`)
 	if usage, capacity, calls := d.usageReads.Load(), d.capacityReads.Load(), d.nodeCalls.Load(); usage != 1 || capacity != 0 || calls != 0 {
 		t.Errorf("quota pool: usage reads=%d, capacity reads=%d, node calls=%d, want 1, 0, 0", usage, capacity, calls)
 	}
@@ -291,7 +291,7 @@ func TestModelProfileQuotaWarningsAntigravityFamilies(t *testing.T) {
 	}})
 	reset := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
 	warning := func(model string) string {
-		return `{"launcher":"agy","model":"` + model + `","percent":0,"recovers_at":"` + reset.Format(time.RFC3339Nano) + `"}`
+		return `{"launcher":"agy","model":"` + model + `","percent":0,"recovers_at":"` + reset.Format(time.RFC3339Nano) + `","basis":"reserve_headroom","used_percent":100,"remaining_percent":0}`
 	}
 	for _, tc := range []struct {
 		name                  string
