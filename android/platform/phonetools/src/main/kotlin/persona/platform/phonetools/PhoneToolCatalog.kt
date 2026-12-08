@@ -43,6 +43,44 @@ internal object PhoneToolCatalog {
         "phone_calendar_create_event", "phone_calendar_update_event", "phone_calendar_delete_event",
         "phone_contacts_create", "phone_contacts_update", "phone_call_start",
     )
+    /**
+     * The hub's phoneConfirmedTools (server/internal/hub/hub.go), including tools only iOS offers today, so the check
+     * below says the same thing whichever tools this phone gains later.
+     */
+    private val hubConfirmedNames = setOf(
+        "phone_calendar_create_event", "phone_calendar_update_event", "phone_calendar_delete_event",
+        "phone_reminders_create", "phone_reminders_complete", "phone_reminders_update", "phone_reminders_delete",
+        "phone_health_write_sample", "phone_alarm_create", "phone_timer_start", "phone_alarm_cancel",
+        "phone_messages_compose", "phone_call_start", "phone_shortcuts_register",
+        "phone_home_control", "phone_home_run_scene", "phone_contacts_create", "phone_contacts_update",
+    )
+    private val homeSecurityControls = setOf("lock", "door", "garage_door", "security_system")
+
+    /**
+     * The phone's own check before a call the hub marked `autonomous` skips the confirmation card; it mirrors the hub's
+     * phoneToolAutonomousEligible and never trusts the flag alone. Health access requests (an OS permission screen),
+     * clipboard writes of a file, and lock, door, garage door or security system controls always ask, as does any
+     * argument of the wrong type. Only the card is skipped: the source switch, permission, foreground and same-call
+     * checks still apply.
+     */
+    fun autonomousEligible(name: String, args: JsonObject): Boolean {
+        if (name == "phone_health_request_access") return false
+        if (name == "phone_clipboard_set") {
+            val file = args["file"] ?: return true
+            if (file is JsonNull) return true
+            val text = (file as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+            return text.isBlank()
+        }
+        if (name !in hubConfirmedNames) return false
+        if (name == "phone_home_control") {
+            val control = args["control"] ?: return true
+            if (control is JsonNull) return true
+            val text = (control as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+            if (text.trim().lowercase() in homeSecurityControls) return false
+        }
+        return true
+    }
+
     private fun string(description: String, values: List<String> = emptyList()) = buildJsonObject {
         put("type", "string"); put("description", description)
         if (values.isNotEmpty()) put("enum", JsonArray(values.map(::JsonPrimitive)))

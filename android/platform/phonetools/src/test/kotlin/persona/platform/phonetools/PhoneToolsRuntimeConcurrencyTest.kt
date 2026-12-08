@@ -162,6 +162,40 @@ class PhoneToolsRuntimeConcurrencyTest {
     }
 
     /**
+     * #26270: through the runtime, a call the hub marked `autonomous` runs without a card even while another write's
+     * card waits for the user; the unmarked write still shows its card.
+     */
+    @Test fun anAutonomousWriteRunsWithoutACardWhileAnUnmarkedOneStillAsks() = runTest {
+        val transport = FakeTransport()
+        val connection = FakeConnection()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val executed = mutableListOf<String>()
+        val rt = runtime(scope, transport, connection) { name, _ -> executed += name; PhoneToolResult.text("created") }
+        enableAllSources(rt)
+        rt.setForeground(true)
+        advanceUntilIdle()
+        val writeArgs = buildJsonObject {
+            put("title", kotlinx.serialization.json.JsonPrimitive("测试日程"))
+            put("start", kotlinx.serialization.json.JsonPrimitive("2026-11-01T10:00:00+08:00"))
+            put("end", kotlinx.serialization.json.JsonPrimitive("2026-11-01T11:00:00+08:00"))
+        }
+        transport.incoming.send(PhoneToolCall("asks", "phone_calendar_create_event", writeArgs))
+        transport.incoming.send(PhoneToolCall("auto", "phone_calendar_create_event", writeArgs, autonomous = true))
+        advanceUntilIdle()
+        assertEquals(listOf("auto"), transport.sent.map { it.first })
+        assertEquals("created", text(transport.sent.single().second))
+        val token = rt.confirmations.pending.value?.token
+        assertNotNull("the unmarked write still waits on its card", token)
+        rt.confirmations.resolve(token!!, false)
+        advanceUntilIdle()
+        assertEquals(PhoneToolText.DECLINED, text(transport.sent.single { it.first == "asks" }.second))
+        assertEquals(listOf("phone_calendar_create_event"), executed)
+        assertNull(rt.confirmations.pending.value)
+        rt.close()
+        scope.cancel()
+    }
+
+    /**
      * #4456: a confirmed write whose result could not be sent (socket dropped right after Allow) is held and
      * re-sent on reconnect, not re-executed.
      */

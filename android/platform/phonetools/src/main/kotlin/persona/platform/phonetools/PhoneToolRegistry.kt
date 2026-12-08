@@ -153,12 +153,19 @@ class PhoneToolRegistry(
             } else {
                 tool.confirmation!!.invoke(call.args)
             }
-            ticket.awaitTurn()
-            coroutineScope {
-                // `confirm` queues its card before its first suspension, so the next ticket may go once it is running.
-                val answer = async(start = CoroutineStart.UNDISPATCHED) { confirm(text) }
+            if (call.autonomous && PhoneToolCatalog.autonomousEligible(call.name, call.args)) {
+                // Full autonomy, and both the hub and this phone found the write eligible: no card to queue, so no
+                // turn to wait for. The arguments were still parsed (or the target prepared) above.
                 ticket.release()
-                answer.await()
+                PhoneConfirmation.Allowed
+            } else {
+                ticket.awaitTurn()
+                coroutineScope {
+                    // `confirm` queues its card before its first suspension, so the next ticket may go once it is running.
+                    val answer = async(start = CoroutineStart.UNDISPATCHED) { confirm(text) }
+                    ticket.release()
+                    answer.await()
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: PhoneToolFailure) {
@@ -170,8 +177,8 @@ class PhoneToolRegistry(
 
         return when (decision) {
             PhoneConfirmation.Allowed -> {
-                // Recheck after the user's Allow: a permission, the source toggle or the connection may have
-                // changed while the card was on screen. Refuse rather than executing a stale write.
+                // Recheck after the user's Allow (or the autonomous skip): a permission, the source toggle or the
+                // connection may have changed while the card was on screen. Refuse rather than executing a stale write.
                 refusal(tool)?.let { return it }
                 executeCall(call, tool, isConfirmedWrite = true, prepared = prepared)
             }
