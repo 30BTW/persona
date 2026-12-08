@@ -42,6 +42,9 @@
       "direction_id": {
         "type": "string"
       },
+      "transfer_supervision": {
+        "type": "boolean"
+      },
       "conversation_id": {
         "type": "string",
         "description": "ID or self."

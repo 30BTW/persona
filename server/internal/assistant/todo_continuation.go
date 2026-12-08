@@ -346,7 +346,7 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 }
 
 func (s *Service) stopPlannedPredecessor(ctx context.Context, conversation string, task *PlanTask) ([]TodoAgent, error) {
-	todo, err := s.taskTodoForConversation(conversation, task.ReuseTodo)
+	todo, err := s.taskTodoForConversation(ctx, conversation, task.ReuseTodo)
 	if err != nil {
 		return nil, err
 	}

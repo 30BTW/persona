@@ -369,37 +369,6 @@ var handOffTasks = []string{`{"title":"Weekly numbers"}`, `{"done_when":["the sh
 	`"Weekly numbers"`, `""`, `[]`, `true`, `0`, `{"title":123}`, `{"done_when":"a PR"}`, `{"expect_minutes":"30"}`,
 	`{"titel":"Weekly numbers"}`, `{"title":"","done_when":[],"expect_minutes":0,"note":""}`}
 
-// taskLedger is every todo as stored (the user's own included: todosOf leaves them out) and every item of these
-// conversations' feeds, for a before and after that a send must leave alone.
-func taskLedger(t *testing.T, s *Service, convs ...string) string {
-	t.Helper()
-	s.todos.mu.RLock()
-	todos := make([]Todo, 0, len(s.todos.todos))
-	for _, td := range s.todos.todos {
-		copy := copyTodoLocked(td)
-		if copy.Supervision != nil {
-			// These snapshots guard ownership and lifecycle; task_followup_test.go checks send receipts separately.
-			copy.Supervision.FollowedUpAt = nil
-		}
-		todos = append(todos, copy)
-	}
-	s.todos.mu.RUnlock()
-	slices.SortFunc(todos, func(a, b Todo) int { return strings.Compare(a.ID, b.ID) })
-	feeds := map[string][]FeedItem{}
-	for _, c := range convs {
-		items, _, err := s.feed(t.Context(), c, time.Time{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		feeds[c] = items
-	}
-	b, err := json.Marshal(map[string]any{"todos": todos, "feeds": feeds})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 // The schema the assistant's conversations get asks for no task (#3386): task is not required, may be null, requires
 // none of its fields and has no others than the ones the handler reads (sendTask, givenTask).
 func TestAgentSendSchemaLeavesTaskOptional(t *testing.T) {

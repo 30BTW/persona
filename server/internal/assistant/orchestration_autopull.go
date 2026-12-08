@@ -747,9 +747,10 @@ func (s *Service) autopullDirectionActive(ctx context.Context, dirID string, ses
 		agents      []linkedAgent
 	}
 	var entries []todoEntry
+	leaders := s.settings(ctx).Leaders
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
-		if t == nil || t.DoneAt != nil || t.Cancelled() || !todoMatchesSupervisorDirection(*t, dirID, dirID) {
+		if t == nil || t.DoneAt != nil || t.Cancelled() || !todoMatchesSupervisorDirection(*t, dirID, dirID, leaders) {
 			continue
 		}
 		if t.planPending {
@@ -826,7 +827,7 @@ func (s *Service) autopullDirectionActive(ctx context.Context, dirID string, ses
 			}
 			belongs := p.Conversation == dirID || strings.TrimSpace(pt.Supervisor) == dirID
 			if !belongs && pt.TodoID != "" {
-				if t, ok := s.todoNow(pt.TodoID); ok && todoMatchesSupervisorDirection(t, dirID, dirID) {
+				if t, ok := s.todoNow(pt.TodoID); ok && todoMatchesSupervisorDirection(t, dirID, dirID, leaders) {
 					belongs = true
 				}
 			}
@@ -948,7 +949,7 @@ func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settin
 	s.todos.mu.RLock()
 	var candidates, nonReadyIDs []Todo
 	for _, todo := range s.todos.todos {
-		if todo == nil || !todoMatchesSupervisorDirection(*todo, dir.id, dir.id) {
+		if todo == nil || !todoMatchesSupervisorDirection(*todo, dir.id, dir.id, cfg.Leaders) {
 			continue
 		}
 		if todo.DoneAt != nil || todo.Cancelled() || todo.isConcern() || isAskTodo(todo.ID) || strings.TrimSpace(todo.MergedInto) != "" {
@@ -1193,10 +1194,11 @@ func (s *Service) autopullDirectionBoundRepos(ctx context.Context, dir autopullD
 		}
 	}
 
+	leaders := s.settings(ctx).Leaders
 	s.todos.mu.RLock()
 	var todoIDs []string
 	for _, t := range s.todos.todos {
-		if t == nil || t.Cancelled() || t.isConcern() || t.ItemType == db.ItemTypePersonal || !todoMatchesSupervisorDirection(*t, dir.id, dir.id) {
+		if t == nil || t.Cancelled() || t.isConcern() || t.ItemType == db.ItemTypePersonal || !todoMatchesSupervisorDirection(*t, dir.id, dir.id, leaders) {
 			continue
 		}
 		if t.ID != "" {
@@ -1275,10 +1277,11 @@ func (s *Service) autopullReplenishQuality(ctx context.Context, dirID string, no
 		return s.autopull.ComputeQuality("", nil, now)
 	}
 	s.autopull.EnsureReplenishLoaded(ctx, s.store(), s.logf)
+	leaders := s.settings(ctx).Leaders
 	s.todos.mu.RLock()
 	var records []autopull.QualityRecord
 	for _, t := range s.todos.todos {
-		if t == nil || t.isConcern() || !todoMatchesSupervisorDirection(*t, dirID, dirID) {
+		if t == nil || t.isConcern() || !todoMatchesSupervisorDirection(*t, dirID, dirID, leaders) {
 			continue
 		}
 		var supUpdated time.Time

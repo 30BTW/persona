@@ -14,6 +14,7 @@ import (
 func TestTaskWorkspaceBulkEditsPostgres(t *testing.T) {
 	e, st := workspaceOrchestrationPostgres(t)
 	ctx := t.Context()
+	setSettings(t, e.s, func(v *Settings) { v.Leaders = []string{"dir_release"} })
 	parent := e.create("New release parent")
 	moving, err := e.s.createTodo(ctx, "Move release checks", "", "conv1", "")
 	mustDo(t, err)

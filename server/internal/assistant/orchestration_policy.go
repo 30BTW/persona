@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -548,13 +549,14 @@ func (s *Service) collectSupervisorBacklog(ctx context.Context, self, excludeTod
 		}
 		s.directions.mu.Unlock()
 	}
+	leaders := s.settings(ctx).Leaders
 	s.todos.mu.RLock()
 	var candidates []Todo
 	for _, todo := range s.todos.todos {
 		if todo == nil || todo.ID == excludeTodoID || todo.DoneAt != nil || todo.Cancelled() || todo.isConcern() || todo.StartError != "" ||
 			(todo.SomedayUntil != nil && todo.SomedayUntil.After(now)) || todoHasActiveAgent(*todo) ||
 			(todo.Supervision != nil && (todo.Supervision.parking() != nil || todo.Supervision.State == reviewNeedsUser || todo.Supervision.Waits != nil)) ||
-			!todoMatchesSupervisorDirection(*todo, self, taskDir) {
+			!todoMatchesSupervisorDirection(*todo, self, taskDir, leaders) {
 			continue
 		}
 		candidates = append(candidates, copyTodoLocked(todo))
@@ -623,11 +625,8 @@ func (s *Service) supervisorBacklogHintOnWait(ctx context.Context, self, todoID,
 	return formatSupervisorBacklogHint(ready, active, capLimit, verdict)
 }
 
-func todoMatchesSupervisorDirection(t Todo, self, closedDir string) bool {
-	if t.Supervision != nil && t.Supervision.Supervisor != "" {
-		return t.Supervision.Supervisor == self
-	}
-	return t.Origin == self || (t.DirectionID != "" && (t.DirectionID == self || (closedDir != "" && t.DirectionID == closedDir)))
+func todoMatchesSupervisorDirection(t Todo, self, closedDir string, leaders []string) bool {
+	return tododir.MatchesSupervisorDirection(supervisorOf(t), t.DirectionID, t.Origin, self, closedDir, leaders)
 }
 
 func (s *Service) scheduledWorkQueueBlock(ctx context.Context, sessionID string) string {

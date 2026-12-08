@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -329,6 +330,7 @@ func (s *Service) handBackDirectionTasks(ctx context.Context, id string) int {
 	}
 	if err := s.transferTarget(ctx, cfg, main); err != nil {
 		s.logf("direction %s ended: its open tasks keep it as supervisor: %v", short(id), err)
+		s.clearEndedDirectionLabels(ctx, id)
 		return 0
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -358,7 +360,31 @@ func (s *Service) handBackDirectionTasks(ctx context.Context, id string) int {
 	if moved > 0 {
 		s.logf("direction %s ended: %d open tasks are supervised by the main conversation now", short(id), moved)
 	}
+	s.clearEndedDirectionLabels(ctx, id)
 	return moved
+}
+
+func (s *Service) clearEndedDirectionLabels(ctx context.Context, id string) {
+	if s.ensureTodosLoaded(ctx) != nil {
+		return
+	}
+	var ids []string
+	s.todos.mu.RLock()
+	for _, t := range s.todos.todos {
+		if t != nil && !isAskTodo(t.ID) && !t.closedForGood() && supervisorOf(*t) == "" && t.DirectionID == id {
+			ids = append(ids, t.ID)
+		}
+	}
+	s.todos.mu.RUnlock()
+	none := ""
+	for _, tid := range ids {
+		if cur, ok := s.todoNow(tid); !ok || cur.closedForGood() || supervisorOf(cur) != "" || cur.DirectionID != id {
+			continue
+		}
+		if _, err := s.editTodo(ctx, tid, db.TodoEdit{DirectionID: &none}); err != nil {
+			s.logf("direction %s ended: to-do %s keeps its label: %v", short(id), tid, err)
+		}
+	}
 }
 
 // routeRoutes are the owner's taps on a direction (docs/protocol/protocol.md "REST (App → hub)").

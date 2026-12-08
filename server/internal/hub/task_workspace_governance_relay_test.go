@@ -21,7 +21,7 @@ func TestTaskWorkspaceGovernanceRelayed(t *testing.T) {
 	for _, tc := range []struct{ method, path, body, contains string }{
 		{http.MethodGet, "/decisions/groups", "", `"total_pending":0`},
 		{http.MethodPost, "/decisions/batch?manager=assistant", fmt.Sprintf(`{"items":[{"task_id":%q,"option":"Wait","expected_ask_id":"decision@2026-11-26T10:01:00Z","expected_asked_at":"2026-11-26T10:01:00Z"}]}`, task.ID), `"code":"ask_stale"`},
-		{http.MethodPost, "/reorganize?manager=assistant", fmt.Sprintf(`{"ids":[%q],"direction_id":"dir_release"}`, task.ID), `"direction_id":"dir_release"`},
+		{http.MethodPost, "/reorganize?manager=assistant", fmt.Sprintf(`{"ids":[%q],"direction_id":""}`, task.ID), fmt.Sprintf(`"updated":[{"id":%q`, task.ID)},
 		{http.MethodPost, "/retitle?manager=assistant&dry_run=1", "", `"dry_run":true`},
 		{http.MethodGet, "/tasks/" + task.ID + "/trace", "", `"kind":"created"`},
 	} {

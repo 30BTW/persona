@@ -102,6 +102,9 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 	var targetDirection *string
 	if in.DirectionID != nil {
 		d := strings.TrimSpace(*in.DirectionID)
+		if err := s.checkTodoDirectionLabel(ctx, d); err != nil {
+			return todoReorganizeResponse{}, reorganizeBadRequestError{err}
+		}
 		targetDirection = &d
 	}
 

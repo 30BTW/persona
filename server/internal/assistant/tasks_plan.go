@@ -225,6 +225,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		}
 		t.Audience = aud
 		t.DirectionID = strings.TrimSpace(t.DirectionID)
+		if err := s.checkTodoDirectionLabel(ctx, t.DirectionID); err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
+		}
 		if s.settings(ctx).todosV2On() {
 			if len(t.BlockedByPR) > 0 {
 				normPRs, err := parseBlockedByPRURLs(t.BlockedByPR)

@@ -144,7 +144,7 @@ func TestTaskWorkspaceOrchestrationToolsPostgres(t *testing.T) {
 
 func TestTaskWorkspaceGovernanceToolsPostgres(t *testing.T) {
 	e, st := workspaceOrchestrationPostgres(t)
-	setSettings(t, e.s, func(v *Settings) { v.Main = "c1" })
+	setSettings(t, e.s, func(v *Settings) { v.Main, v.Leaders = "c1", []string{"dir_release"} })
 	task := e.create("Publish the package")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

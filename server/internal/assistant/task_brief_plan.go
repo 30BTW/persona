@@ -77,7 +77,7 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 	if succ, ok := s.openSuccessor(t.Continues); ok {
 		return errContinued(t.Continues, succ)
 	}
-	todo, err := s.taskTodoForConversation(conversation, id)
+	todo, err := s.taskTodoForConversation(ctx, conversation, id)
 	if err != nil && t.Continues == "" && ownerStarts(ctx) && ctx.Value(ownerBackendTodoKey{}) == id {
 		if manual, ok := s.todoNow(id); ok && manual.Origin == "" && supervisorOf(manual) == "" {
 			todo, err = manual, nil

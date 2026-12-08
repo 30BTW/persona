@@ -14,6 +14,7 @@ Set supplied fields; "" clears text fields (clearing waiting_kind clears waiting
     "project": {"type": "string"},
     "audience": {"type": "string", "description": "human/autonomous."},
     "direction_id": {"type": "string"},
+    "transfer_supervision": {"type": "boolean"},
     "conversation_id": {"type": "string", "description": "ID or self."},
     "waiting_kind": {"type": "string", "description": "owner_decision/owner_action/external."},
     "waiting_on": {"type": "string", "maxLength": 500},

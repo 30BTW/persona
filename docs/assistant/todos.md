@@ -2375,6 +2375,30 @@ history remain available. To-do creation and reassignment store direction owners
 rows with unset ownership retain their previous attribution. Moving a to-do in the hierarchy leaves its saved
 direction and execution dependencies in place. Critical-path ranking follows active to-do prerequisite edges.
 
+### Direction label and supervisor
+
+A to-do's `direction_id` says which direction it is filed under; its supervision ledger says which conversation
+watches the task while it runs; `conversation_id` ties it to one conversation's room. They are separate facts, and
+changing the label alone never moves a supervisor.
+
+- **Who a to-do belongs to** is read in one order everywhere work is pulled, listed or claimed: the supervisor its
+  ledger names; without one, the current direction its label names; without either, the conversation that opened it.
+  So a to-do that is only filed under a direction is that lead's to pull (autopull), list
+  (`todo_list` with `conversation_id="self"`) and take (`task_plan` with `todo_id`), and no other lead's.
+- **The label names a current direction or nothing.** `todo_create`, `todo_update`, a `task_plan` task's
+  `direction_id` and `POST /reorganize` refuse an ended direction or any other string. Ending a direction clears
+  the label of the open to-dos that were only filed under it.
+- **Handing a supervised task over** is explicit: `todo_update` with `transfer_supervision=true` moves the
+  supervisor with the label, by the same move as Move to and `agent_transfer`, and asks nobody. The target is the
+  `direction_id` of the call (`""` is the main conversation) or, when the call leaves it out, the to-do's current
+  label. The main conversation may move any open supervised task; a direction's lead only one it supervises; the
+  owner's own to-dos stay theirs. The call's fields are saved first and the new lead is woken last, so
+  `todo_update(id, direction_id=D, transfer_supervision=true, conversation_id="")` hands a task over whole. A
+  to-do with no ledger gets none: only its label is written.
+- **The receipt says what did not move.** After a call that names the direction, the room or the transfer,
+  `todo_update` adds who still supervises the to-do, which room it is still tied to, or who an unsupervised to-do
+  with no current label falls to.
+
 Supervisors judge the meaning of review notes and Agent closeouts. The manager checks explicit criteria, owner decisions, required delivery proof and linked deferred work using their saved records.
 
 Under To-dos v2, a bound target with no active or merged delivery PR contributes to `target_count` and keeps its `missing_pr` state when it holds the gate. The gate then omits `blocking_repo` and `blocking_pr`, and the binding alone leaves the task in its original list section. Gates held by an active delivery PR report the review, CI or merge state with the responsible repository and PR. Reference repositories contribute only to `reference_count` (#17937). The same delivery PR membership and observations decide a merge-based unlock. Each target needs a merged delivery PR and all its remaining delivery PRs must be merged. A green and approved open PR can make the repository ready for merge while dependents still wait for the merge itself.
@@ -2396,7 +2420,7 @@ conflicts. Write-scope advisories use the current saved plan bindings for open t
 | `todo_list` | Open to-dos and failed starts by default, earliest due first (none last), filtered by state, due before / after, overdue, with or without agents, project, words | — |
 | `todo_get` | One in full: notes, agents, the task it is, its pending user decision and decisions in force | — |
 | `todo_create` | `title`, `notes`, `due` (a day, a moment in the user's time zone or RFC 3339, `2h` / `3d`), `remind` (a moment, not past), `priority`, `project`, `part_of`, `after` ("Requests in pieces"). An open to-do with the same title, due date, kind and project is returned on retry. A different requested parent is reported as a conflict. | No |
-| `todo_update` | Title, notes, due, remind, priority, project, `part_of`, `after`; `""` / `[]` clears | No |
+| `todo_update` | Title, notes, due, remind, priority, project, `direction_id`, `conversation_id`, `part_of`, `after`; `""` / `[]` clears. `transfer_supervision` also hands an open supervised task to the direction's lead ("Direction label and supervisor") | No |
 | `todo_complete` / `todo_reopen` | Mark done / open again | Only for a task, or a to-do agents work on (completing closes its agents) |
 | `todo_delete` | Delete for good | Always |
 
