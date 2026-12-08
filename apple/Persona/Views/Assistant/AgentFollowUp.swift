@@ -165,6 +165,13 @@ import SwiftUI
         }
     }
 
+    /// One pending Full Autonomy confirmation. The alert's button passes back the one it was shown with, so closing
+    /// the alert (SwiftUI writes `isPresented = false` before running the button) never loses the owner's answer.
+    struct AutonomousConfirmation: Equatable, Identifiable, Sendable {
+        let id: UUID
+        init(id: UUID = UUID()) { self.id = id }
+    }
+
     private(set) var state: APIClient.AssistantState?
     /// Why the first read failed; with values on screen a failed refresh says so in a toast instead.
     private(set) var error: String?
@@ -176,6 +183,8 @@ import SwiftUI
     private(set) var modelLedBundleLoading = false
     /// True while the Full Autonomy confirmation is on screen: nothing is sent until the owner confirms it.
     private(set) var autonomousConfirmShown = false
+    /// The confirmation the alert asks about; only its own button's answer, given once, sends the write.
+    private(set) var autonomousConfirmation: AutonomousConfirmation?
 
     /// Whether the compact bundle review row is shown under Task Orchestration.
     var modelLedBundleEntryShown: Bool { ModelLedBundle.isEntryShown(for: state) }
@@ -218,6 +227,8 @@ import SwiftUI
     }
 
     func load() async {
+        // A confirmation whose alert has gone without an answer is stale once the page reads again.
+        if !autonomousConfirmShown { autonomousConfirmation = nil }
         // What the app already holds shows at once; the read below brings the hub's latest.
         if state == nil { state = deps.held() }
         guard let api else {
@@ -277,9 +288,12 @@ import SwiftUI
               policy != current, AgentFollowUpText.orchestrationPolicies.contains(policy),
               !saving.contains(.orchestrationPolicy), !modelLedBundleLoading, modelLedBundle == nil, !autonomousConfirmShown else { return }
         if policy == AgentFollowUpText.autonomousPolicy {
+            autonomousConfirmation = AutonomousConfirmation()
             autonomousConfirmShown = true
             return
         }
+        // Another choice drops a confirmation left behind by an alert that closed without an answer.
+        autonomousConfirmation = nil
         // Stepping down from Full Autonomy is one tap: no bundle sheet in the way, as on the web.
         guard policy == ModelLedBundle.targetPolicy, current != AgentFollowUpText.autonomousPolicy else {
             await set(.orchestrationPolicy(policy))
@@ -312,16 +326,24 @@ import SwiftUI
         await set(.orchestrationPolicy(policy))
     }
 
-    /// The owner confirmed Full Autonomy: the one write that carries `confirm_autonomous: true`.
-    func confirmAutonomous() async {
-        guard autonomousConfirmShown else { return }
+    /// The owner confirmed Full Autonomy: the one write that carries `confirm_autonomous: true`. It takes the
+    /// confirmation the alert was shown with, not whether the alert is still up: SwiftUI may close it first.
+    func confirmAutonomous(_ confirmation: AutonomousConfirmation) async {
+        guard autonomousConfirmation == confirmation else { return }
+        autonomousConfirmation = nil
         autonomousConfirmShown = false
         guard state?.orchestrationPolicy != AgentFollowUpText.autonomousPolicy else { return }
         await set(.orchestrationPolicy(AgentFollowUpText.autonomousPolicy, confirmAutonomous: true))
     }
 
+    /// The alert closed: it is no longer shown, but closing answers nothing (lessons/ios.md, #1830); the buttons answer.
+    func autonomousConfirmClosed() { autonomousConfirmShown = false }
+
     /// The owner cancelled the Full Autonomy confirmation: the policy stays as it was and nothing is sent.
-    func cancelAutonomous() { autonomousConfirmShown = false }
+    func cancelAutonomous() {
+        autonomousConfirmation = nil
+        autonomousConfirmShown = false
+    }
 
     /// Opens the recommended companion bundle while already in `model_led` mode.
     func openModelLedBundle() async {
@@ -639,11 +661,13 @@ struct AgentFollowUpView: View {
         .sheet(item: Binding(get: { page.modelLedBundle }, set: { if $0 == nil { page.dismissModelLedBundle() } })) { _ in
             ModelLedBundleSheet(page: page)
         }
+        // Closing the alert only hides it: the button carries the confirmation it was shown with (#26456).
         .alert(String(localized: "Turn On Full Autonomy?"),
-               isPresented: Binding(get: { page.autonomousConfirmShown }, set: { if !$0 { page.cancelAutonomous() } })) {
+               isPresented: Binding(get: { page.autonomousConfirmShown }, set: { if !$0 { page.autonomousConfirmClosed() } }),
+               presenting: page.autonomousConfirmation) { confirmation in
             Button(String(localized: "Cancel"), role: .cancel) { page.cancelAutonomous() }
-            Button(String(localized: "Turn On Full Autonomy")) { Task { await page.confirmAutonomous() } }
-        } message: {
+            Button(String(localized: "Turn On Full Autonomy")) { Task { await page.confirmAutonomous(confirmation) } }
+        } message: { _ in
             Text("Routine plans, scheduling, outgoing messages and everyday phone changes run without a confirmation card, and each one is recorded. Physical passwords, sign-ins and two-factor codes, private-space boundaries, locks and security systems, system permissions, clipboard files and details only you know still ask you. Switching back to Guided or Model-led takes effect at once.")
         }
     }

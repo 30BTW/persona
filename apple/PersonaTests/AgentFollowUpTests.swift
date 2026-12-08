@@ -175,33 +175,133 @@ struct AgentFollowUpTests {
         #expect(unconfirmed.count == 1 && unconfirmed["confirm_autonomous"] == nil, "unconfirmed: the hub refuses it")
     }
 
-    /// Choosing Full Autonomy asks first: Cancel sends nothing; Confirm sends the one write with the confirmation.
-    @Test func choosingFullAutonomyAsksBeforeAnyWrite() async throws {
-        let hub = FakeHub()
+    /// A page on the guided state whose PUT answers with Full Autonomy turned on.
+    private func autonomousPage(_ hub: FakeHub, seen: Seen = Seen()) async -> AgentFollowUpModel {
         hub.on("GET", "/api/v1/assistant", json: Self.state)
         hub.on("PUT", "/api/v1/assistant", json: Self.state.replacingOccurrences(of: #""orchestration_policy":"guided""#,
                                                                                    with: #""orchestration_policy":"autonomous""#))
-        let seen = Seen()
         let page = page(hub, seen: seen)
         await page.load()
+        return page
+    }
 
-        await page.chooseOrchestrationPolicy("autonomous")
-        #expect(page.autonomousConfirmShown)
-        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.state?.orchestrationPolicy == "guided")
-        page.cancelAutonomous()
-        #expect(!page.autonomousConfirmShown)
-        await page.confirmAutonomous()
-        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.state?.orchestrationPolicy == "guided", "cancelled: nothing sent")
-
-        await page.chooseOrchestrationPolicy("autonomous")
-        await page.confirmAutonomous()
+    /// The one write the confirmation sends: Full Autonomy with `confirm_autonomous: true`, naming the assistant.
+    private func expectOneConfirmedWrite(_ hub: FakeHub, _ page: AgentFollowUpModel, _ seen: Seen,
+                                         sourceLocation: SourceLocation = #_sourceLocation) {
         let puts = hub.sent("PUT", "/api/v1/assistant")
         let b = Self.object(puts.first?.body)
-        #expect(puts.count == 1 && b.count == 2)
-        #expect(b["orchestration_policy"] as? String == "autonomous" && b["confirm_autonomous"] as? Bool == true)
-        #expect(puts.first?.headers[APIClient.managerHeader] == "assistant")
-        #expect(page.state?.orchestrationPolicy == "autonomous" && !page.autonomousConfirmShown)
-        #expect(seen.saved.count == 1 && seen.toasts.isEmpty)
+        #expect(puts.count == 1 && b.count == 2, sourceLocation: sourceLocation)
+        #expect(b["orchestration_policy"] as? String == "autonomous" && b["confirm_autonomous"] as? Bool == true, sourceLocation: sourceLocation)
+        #expect(puts.first?.headers[APIClient.managerHeader] == "assistant", sourceLocation: sourceLocation)
+        #expect(page.state?.orchestrationPolicy == "autonomous" && !page.autonomousConfirmShown && page.autonomousConfirmation == nil,
+                sourceLocation: sourceLocation)
+        #expect(seen.saved.count == 1 && seen.toasts.isEmpty, sourceLocation: sourceLocation)
+    }
+
+    /// Choosing Full Autonomy asks first: Cancel sends nothing, and its confirmation cannot be used afterwards.
+    @Test func choosingFullAutonomyAsksBeforeAnyWriteAndCancelSendsNothing() async throws {
+        let hub = FakeHub()
+        let page = await autonomousPage(hub)
+
+        await page.chooseOrchestrationPolicy("autonomous")
+        let asked = try #require(page.autonomousConfirmation)
+        #expect(page.autonomousConfirmShown)
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.state?.orchestrationPolicy == "guided")
+        // SwiftUI closes the alert, then Cancel's action runs.
+        page.autonomousConfirmClosed()
+        page.cancelAutonomous()
+        #expect(!page.autonomousConfirmShown && page.autonomousConfirmation == nil)
+        await page.confirmAutonomous(asked)
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.state?.orchestrationPolicy == "guided", "cancelled: nothing sent")
+    }
+
+    /// SwiftUI writes `isPresented = false` before the button's action, whose task then runs: the confirmation it
+    /// captured still sends the one write (#26456: the dismissal used to cancel it, so nothing was ever sent).
+    @Test func confirmingAfterTheAlertClosedSendsTheConfirmedWrite() async throws {
+        let hub = FakeHub()
+        let seen = Seen()
+        let page = await autonomousPage(hub, seen: seen)
+
+        await page.chooseOrchestrationPolicy("autonomous")
+        let asked = try #require(page.autonomousConfirmation)
+        page.autonomousConfirmClosed()
+        #expect(!page.autonomousConfirmShown && page.autonomousConfirmation == asked, "closing answers nothing")
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty)
+        await page.confirmAutonomous(asked)
+        expectOneConfirmedWrite(hub, page, seen)
+
+        // The same confirmation again, or a late dismissal, sends nothing more.
+        await page.confirmAutonomous(asked)
+        page.autonomousConfirmClosed()
+        #expect(hub.sent("PUT", "/api/v1/assistant").count == 1, "a confirmation is used once")
+    }
+
+    /// The other order, the button's task before the dismissal, sends the same single write.
+    @Test func confirmingBeforeTheAlertClosedSendsTheConfirmedWriteOnce() async throws {
+        let hub = FakeHub()
+        let seen = Seen()
+        let page = await autonomousPage(hub, seen: seen)
+
+        await page.chooseOrchestrationPolicy("autonomous")
+        let asked = try #require(page.autonomousConfirmation)
+        await page.confirmAutonomous(asked)
+        page.autonomousConfirmClosed()
+        expectOneConfirmedWrite(hub, page, seen)
+        await page.confirmAutonomous(asked)
+        #expect(hub.sent("PUT", "/api/v1/assistant").count == 1, "a confirmation is used once")
+    }
+
+    /// Only the confirmation the alert was shown with counts: a made-up one, or one from an earlier alert, sends nothing.
+    @Test func aForgedOrEarlierConfirmationSendsNothing() async throws {
+        let hub = FakeHub()
+        let seen = Seen()
+        let page = await autonomousPage(hub, seen: seen)
+
+        await page.confirmAutonomous(AgentFollowUpModel.AutonomousConfirmation())
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty, "nothing was asked")
+
+        await page.chooseOrchestrationPolicy("autonomous")
+        let first = try #require(page.autonomousConfirmation)
+        page.autonomousConfirmClosed()
+        // The alert went without an answer; asking again replaces the first confirmation.
+        await page.chooseOrchestrationPolicy("autonomous")
+        let second = try #require(page.autonomousConfirmation)
+        #expect(first != second && page.autonomousConfirmShown)
+        await page.confirmAutonomous(first)
+        await page.confirmAutonomous(AgentFollowUpModel.AutonomousConfirmation())
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty && page.autonomousConfirmation == second)
+        await page.confirmAutonomous(second)
+        page.autonomousConfirmClosed()
+        expectOneConfirmedWrite(hub, page, seen)
+    }
+
+    /// A confirmation left by an alert that closed without an answer is dropped by a reload or another choice.
+    @Test func aReloadOrAnotherChoiceDropsALeftoverConfirmation() async throws {
+        let hub = FakeHub()
+        let page = await autonomousPage(hub)
+        await page.chooseOrchestrationPolicy("autonomous")
+        let left = try #require(page.autonomousConfirmation)
+        page.autonomousConfirmClosed()
+        await page.load()
+        #expect(page.autonomousConfirmation == nil)
+        await page.confirmAutonomous(left)
+        #expect(hub.sent("PUT", "/api/v1/assistant").isEmpty, "reloaded: nothing sent")
+
+        // From Model-led, Guided saves at once and drops the leftover confirmation.
+        let modelLed = Self.state.replacingOccurrences(of: #""orchestration_policy":"guided""#, with: #""orchestration_policy":"model_led""#)
+        let other = FakeHub()
+        other.on("GET", "/api/v1/assistant", json: modelLed)
+        other.on("PUT", "/api/v1/assistant", json: Self.state)
+        let switching = self.page(other)
+        await switching.load()
+        await switching.chooseOrchestrationPolicy("autonomous")
+        let stale = try #require(switching.autonomousConfirmation)
+        switching.autonomousConfirmClosed()
+        await switching.chooseOrchestrationPolicy("guided")
+        #expect(switching.autonomousConfirmation == nil && switching.state?.orchestrationPolicy == "guided")
+        await switching.confirmAutonomous(stale)
+        let puts = other.sent("PUT", "/api/v1/assistant")
+        #expect(puts.count == 1 && Self.object(puts.first?.body)["confirm_autonomous"] == nil, "only the Guided write")
     }
 
     /// Stepping down from Full Autonomy is one tap: no confirmation, no bundle sheet, no `confirm_autonomous`.
@@ -219,7 +319,7 @@ struct AgentFollowUpTests {
             let b = Self.object(hub.sent("PUT", "/api/v1/assistant").first?.body)
             #expect(hub.sent("PUT", "/api/v1/assistant").count == 1 && b.count == 1 && b["orchestration_policy"] as? String == target, "\(target)")
             #expect(hub.sent("GET", "/api/v1/assistant/settings/model-led-bundle").isEmpty, "\(target)")
-            #expect(!page.autonomousConfirmShown && page.modelLedBundle == nil, "\(target)")
+            #expect(!page.autonomousConfirmShown && page.autonomousConfirmation == nil && page.modelLedBundle == nil, "\(target)")
             #expect(page.state?.orchestrationPolicy == target && seen.toasts.isEmpty, "\(target)")
         }
     }
