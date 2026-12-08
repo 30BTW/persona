@@ -35,6 +35,28 @@ func TestDelegateBlockedInteractionWebPublishAndP0Allowlists(t *testing.T) {
 		t.Fatal("web_publish confirmation card MUST be hard-blocked from agent.delegate")
 	}
 
+	// public-read page state write/delete confirmation cards are ALSO hard-blocked (both by ToolName and OutwardWrite).
+	stateWrite := proto.Interaction{
+		ID: "artstate_1", MachineID: "box", SessionID: "ag-1", Kind: proto.IxQuestion,
+		ToolName:     assistantwire.ArtifactToolName,
+		ToolInput:    json.RawMessage(`{"kind":"state_write","pending_id":"st_1","artifact_id":"art_1","op":"set","scope":"public-read","key":"status"}`),
+		OutwardWrite: true,
+		Questions: []proto.Question{{
+			Header:   "Update public page data",
+			Question: "Confirm updating public data?",
+			Options:  []proto.QuestionOption{{Label: "Update public data"}, {Label: "Don't change"}},
+		}},
+	}
+	if !DelegateBlockedInteraction(stateWrite) {
+		t.Fatal("public-read state write confirmation card MUST be hard-blocked from agent.delegate")
+	}
+	// Even without web_publish ToolName, OutwardWrite alone hard-blocks delegation.
+	stateWriteOtherTool := stateWrite
+	stateWriteOtherTool.ToolName = "other_tool"
+	if !DelegateBlockedInteraction(stateWriteOtherTool) {
+		t.Fatal("OutwardWrite confirmation card MUST be hard-blocked from agent.delegate")
+	}
+
 	// Fail-closed allowlists for DecisionClass and ask_user metadata.
 	for _, tc := range []struct {
 		name string

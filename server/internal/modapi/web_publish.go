@@ -15,15 +15,25 @@ const WebPublishToolName = assistantwire.ArtifactToolName
 type WebPublishAction string
 
 const (
-	WebPublishActionPublish   WebPublishAction = "publish"
-	WebPublishActionList      WebPublishAction = "list"
-	WebPublishActionWithdraw  WebPublishAction = "withdraw"
-	WebPublishActionUnpublish WebPublishAction = "unpublish"
+	WebPublishActionPublish     WebPublishAction = "publish"
+	WebPublishActionList        WebPublishAction = "list"
+	WebPublishActionWithdraw    WebPublishAction = "withdraw"
+	WebPublishActionUnpublish   WebPublishAction = "unpublish"
+	WebPublishActionStateList   WebPublishAction = "state_list"
+	WebPublishActionStateGet    WebPublishAction = "state_get"
+	WebPublishActionStateSet    WebPublishAction = "state_set"
+	WebPublishActionStateDelete WebPublishAction = "state_delete"
 )
 
 // Valid reports whether a is a valid web_publish action.
 func (a WebPublishAction) Valid() bool {
-	return a == "" || a == WebPublishActionPublish || a == WebPublishActionList || a == WebPublishActionWithdraw || a == WebPublishActionUnpublish
+	switch a {
+	case "", WebPublishActionPublish, WebPublishActionList, WebPublishActionWithdraw, WebPublishActionUnpublish,
+		WebPublishActionStateList, WebPublishActionStateGet, WebPublishActionStateSet, WebPublishActionStateDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 // WebPublishNetwork selects the network policy requested on a draft.
@@ -45,20 +55,27 @@ func (n WebPublishNetwork) Valid() bool {
 type WebPublishOutcomeStatus string
 
 const (
-	WebPublishOutcomePublished   WebPublishOutcomeStatus = "published"
-	WebPublishOutcomeAutoUpdated WebPublishOutcomeStatus = "auto_updated"
-	WebPublishOutcomeDeclined    WebPublishOutcomeStatus = "declined"
-	WebPublishOutcomeCancelled   WebPublishOutcomeStatus = "cancelled"
-	WebPublishOutcomeWithdrawn   WebPublishOutcomeStatus = "withdrawn"
-	WebPublishOutcomeUnpublished WebPublishOutcomeStatus = "unpublished"
-	WebPublishOutcomeListed      WebPublishOutcomeStatus = "listed"
+	WebPublishOutcomePublished     WebPublishOutcomeStatus = "published"
+	WebPublishOutcomeAutoUpdated   WebPublishOutcomeStatus = "auto_updated"
+	WebPublishOutcomeDeclined      WebPublishOutcomeStatus = "declined"
+	WebPublishOutcomeCancelled     WebPublishOutcomeStatus = "cancelled"
+	WebPublishOutcomeWithdrawn     WebPublishOutcomeStatus = "withdrawn"
+	WebPublishOutcomeUnpublished   WebPublishOutcomeStatus = "unpublished"
+	WebPublishOutcomeListed        WebPublishOutcomeStatus = "listed"
+	WebPublishOutcomeStateListed   WebPublishOutcomeStatus = "state_listed"
+	WebPublishOutcomeStateRead     WebPublishOutcomeStatus = "state_read"
+	WebPublishOutcomeStateNotFound WebPublishOutcomeStatus = "state_not_found"
+	WebPublishOutcomeStateWritten  WebPublishOutcomeStatus = "state_written"
+	WebPublishOutcomeStateDeleted  WebPublishOutcomeStatus = "state_deleted"
 )
 
 // Valid reports whether s is a valid web_publish outcome status.
 func (s WebPublishOutcomeStatus) Valid() bool {
 	switch s {
 	case WebPublishOutcomePublished, WebPublishOutcomeAutoUpdated, WebPublishOutcomeDeclined,
-		WebPublishOutcomeCancelled, WebPublishOutcomeWithdrawn, WebPublishOutcomeUnpublished, WebPublishOutcomeListed:
+		WebPublishOutcomeCancelled, WebPublishOutcomeWithdrawn, WebPublishOutcomeUnpublished, WebPublishOutcomeListed,
+		WebPublishOutcomeStateListed, WebPublishOutcomeStateRead, WebPublishOutcomeStateNotFound,
+		WebPublishOutcomeStateWritten, WebPublishOutcomeStateDeleted:
 		return true
 	default:
 		return false
@@ -95,11 +112,20 @@ type WebPublishRequest struct {
 	DownloadsPolicy     assistantwire.ArtifactDownloadsPolicy `json:"downloads_policy,omitempty"`
 	SuggestedExpiryDays *int                                  `json:"suggested_expiry_days,omitempty"`
 	Note                string                                `json:"note,omitempty"`
+	Scope               assistantwire.ArtifactStateScope      `json:"scope,omitempty"`
+	Key                 string                                `json:"key,omitempty"`
+	Value               assistantwire.ArtifactStateValue      `json:"value,omitempty"`
+	IfMatch             *int64                                `json:"if_match,omitempty"`
+	Prefix              string                                `json:"prefix,omitempty"`
+	Limit               int                                   `json:"limit,omitempty"`
+	Cursor              string                                `json:"cursor,omitempty"`
+	IncludeValues       bool                                  `json:"include_values,omitempty"`
 }
 
 // WebPublishResult is the structured JSON returned to the assistant model.
 type WebPublishResult struct {
 	Status         WebPublishOutcomeStatus                  `json:"status"`
+	DataTrust      string                                   `json:"data_trust,omitempty"`
 	DraftID        assistantwire.ArtifactDraftID            `json:"draft_id,omitempty"`
 	ArtifactID     assistantwire.ArtifactID                 `json:"artifact_id,omitempty"`
 	Version        int                                      `json:"version,omitempty"`
@@ -112,6 +138,10 @@ type WebPublishResult struct {
 	Warnings       []assistantwire.ArtifactWarning          `json:"warnings,omitempty"`
 	Artifacts      []assistantwire.ArtifactSummaryItem      `json:"artifacts,omitempty"`
 	Drafts         []assistantwire.ArtifactDraftSummaryItem `json:"drafts,omitempty"`
+	Scope          assistantwire.ArtifactStateScope         `json:"scope,omitempty"`
+	StateItem      *assistantwire.ArtifactStateItem         `json:"state_item,omitempty"`
+	StateItems     []assistantwire.ArtifactStateItem        `json:"state_items,omitempty"`
+	NextCursor     string                                   `json:"next_cursor,omitempty"`
 	Message        string                                   `json:"message,omitempty"`
 }
 
@@ -121,4 +151,6 @@ type WebPublishPort interface {
 	CanDraft(ctx context.Context, caller WebPublishCaller) bool
 	Execute(ctx context.Context, caller WebPublishCaller, req WebPublishRequest) (WebPublishResult, error)
 	OnDraftSettled(ev assistantwire.ArtifactDraftSettledEvent)
+	OnStateSettled(ev assistantwire.ArtifactStateSettledEvent)
+	OnHubEvent(event string, params []byte) bool
 }

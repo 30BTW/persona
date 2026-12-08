@@ -123,7 +123,8 @@ func isArtifactRPCErrorCode(code string) bool {
 	case "forbidden", "disabled", "unavailable", "invalid_request", "invalid_bundle",
 		"invalid_expiry", "missing_blob", "file_too_large", "checksum_mismatch",
 		"quota_exceeded", "manager_owner_unbound", "not_found", "not_active",
-		"draft_changed", "invalid_state", "origin_mismatch":
+		"draft_changed", "invalid_state", "origin_mismatch",
+		"state_locked", "conflict", "value_too_large", "invalid_key", "invalid_value", "invalid_scope":
 		return true
 	default:
 		return false
@@ -230,6 +231,42 @@ func (h *Hub) meshHandleArtifactsBus(ctx context.Context, from string, params js
 			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
 		}
 		return h.handleArtifactsConversationList(ctx, caller, p)
+	case assistantwire.MethodArtifactsStateList.Name:
+		var p assistantwire.ArtifactStateListParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsStateList(ctx, caller, p)
+	case assistantwire.MethodArtifactsStateGet.Name:
+		var p assistantwire.ArtifactStateGetParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsStateGet(ctx, caller, p)
+	case assistantwire.MethodArtifactsStateSet.Name:
+		var p assistantwire.ArtifactStateSetParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsStateSet(ctx, caller, p)
+	case assistantwire.MethodArtifactsStateDelete.Name:
+		var p assistantwire.ArtifactStateDeleteParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsStateDelete(ctx, caller, p)
+	case assistantwire.MethodArtifactsStateBindCard.Name:
+		var p assistantwire.ArtifactStateBindCardParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsStateBindCard(caller, p)
+	case assistantwire.MethodArtifactsStateCancel.Name:
+		var p assistantwire.ArtifactStateCancelParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &rpc.Error{Code: "invalid_request", Message: err.Error()}
+		}
+		return h.handleArtifactsStateCancel(caller, p)
 	default:
 		return nil, &rpc.Error{Code: "invalid_request", Message: "unknown web publishing method"}
 	}
@@ -284,8 +321,10 @@ func (h *Hub) meshHandleArtifactsCardRaise(ctx context.Context, from string, par
 	}
 	storedMgr := artifactPeerManagerKey(from, req.ManagerID)
 	draft, err := s.GetPendingArtifactDraftByInteraction(ctx, h.hubID(), req.Interaction.ID)
-	if err != nil || draft.SourceManager != storedMgr {
-		return nil, &rpc.Error{Code: "not_found", Message: "bound draft not found for confirmation card"}
+	boundDraft := err == nil && draft.SourceManager == storedMgr
+	boundState := !boundDraft && h.hasPendingArtifactStateInteraction(h.hubID(), storedMgr, req.Interaction.ID)
+	if !boundDraft && !boundState {
+		return nil, &rpc.Error{Code: "not_found", Message: "bound confirmation not found for confirmation card"}
 	}
 	ix := req.Interaction
 	ix.Manager = storedMgr
@@ -313,7 +352,9 @@ func (h *Hub) meshHandleArtifactsCardResolve(_ context.Context, from string, par
 	if err := json.Unmarshal(params, &req); err != nil || req.ManagerID == "" || req.ID == "" {
 		return nil, &rpc.Error{Code: "invalid_request", Message: "invalid confirmation card resolution"}
 	}
-	h.clearRelayedArtifactCard(artifactPeerManagerKey(from, req.ManagerID), req.ID, req.CreatedAt)
+	storedMgr := artifactPeerManagerKey(from, req.ManagerID)
+	h.cancelPendingArtifactStateByInteraction(storedMgr, req.ID)
+	h.clearRelayedArtifactCard(storedMgr, req.ID, req.CreatedAt)
 	return map[string]any{"ok": true}, nil
 }
 
@@ -1021,21 +1062,8 @@ func (h *Hub) handleArtifactsConversationList(ctx context.Context, caller artifa
 	}
 	artOut := make([]assistantwire.ArtifactSummaryItem, 0, len(arts))
 	for _, a := range arts {
-		sameConv := p.ConversationID != "" &&
-			db.ArtifactAutoUpdateSourceKindMatches(a.AutoUpdateSourceKind, string(listSourceKind)) &&
-			a.AutoUpdateManager == storedMgr &&
-			a.AutoUpdateMachine == string(p.MachineID) &&
-			a.AutoUpdateConversation == string(p.ConversationID)
-		if !sameConv && p.ConversationID != "" {
-			if orig, ok := origins[a.ArtifactID]; ok &&
-				orig.SourceKind == string(listSourceKind) &&
-				orig.SourceManager == storedMgr &&
-				orig.SourceConversation == string(p.ConversationID) &&
-				((listSourceKind == assistantwire.ArtifactSourceAgentSession && orig.SourceMachine != "" && orig.SourceMachine == string(p.MachineID)) ||
-					(listSourceKind != assistantwire.ArtifactSourceAgentSession && (orig.SourceMachine == "" || p.MachineID == "" || orig.SourceMachine == string(p.MachineID)))) {
-				sameConv = true
-			}
-		}
+		orig, hasOrig := origins[a.ArtifactID]
+		sameConv := artifactMatchesCallerSession(a, orig, hasOrig, listSourceKind, storedMgr, string(p.MachineID), string(p.ConversationID))
 		if listSourceKind == assistantwire.ArtifactSourceAgentSession && !sameConv {
 			continue
 		}

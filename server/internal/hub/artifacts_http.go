@@ -1320,7 +1320,7 @@ func (h *Hub) artifactInteractionGate(w http.ResponseWriter, r *http.Request, in
 	defer cancel()
 	draft, err := s.GetPendingArtifactDraftByInteraction(ctx, h.hubID(), interactionID)
 	if errors.Is(err, db.ErrArtifactNotFound) {
-		return false
+		return h.artifactStateInteractionGate(w, r, interactionID, res)
 	}
 	if err != nil {
 		h.artifactErr(w, r, http.StatusServiceUnavailable, "unavailable", "artifacts.unavailable")

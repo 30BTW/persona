@@ -422,6 +422,9 @@ func TestDelegateP0RedLinesRemainStrictlyBlocked(t *testing.T) {
 			func() proto.Interaction { ix := baseAsk("Which shard?"); ix.DecisionClass = "future_class"; return ix }(),
 			{ID: "ix_web_pub", MachineID: "box", SessionID: "agy-lead-1", Kind: proto.IxQuestion, ToolName: assistantwire.ArtifactToolName,
 				Questions: []proto.Question{{Question: "Publish page?", Options: []proto.QuestionOption{{Label: "Publish"}}}}},
+			{ID: "artstate_pub_1", MachineID: "box", SessionID: "agy-lead-1", Kind: proto.IxQuestion, ToolName: assistantwire.ArtifactToolName,
+				OutwardWrite: true, ToolInput: json.RawMessage(`{"kind":"state_write","pending_id":"st_1","artifact_id":"art_1","op":"set","scope":"public-read","key":"status"}`),
+				Questions: []proto.Question{{Question: "Update public page data?", Options: []proto.QuestionOption{{Label: "Update public data"}, {Label: "Don't change"}}}}},
 		} {
 			before := len(f.delegateAsked)
 			res, err := s.Delegate(context.Background(), DelegateParams{Interaction: ix})

@@ -103,6 +103,8 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 		return h.meshHandleArtifactsCardResolve(ctx, from, params)
 	case meshMethodArtifactsDraftSettled:
 		return h.meshHandleArtifactsDraftSettled(ctx, from, params)
+	case meshMethodArtifactsStateSettled:
+		return h.meshHandleArtifactsStateSettled(ctx, from, params)
 	default:
 		return nil, errors.New("unknown mesh call " + method)
 	}

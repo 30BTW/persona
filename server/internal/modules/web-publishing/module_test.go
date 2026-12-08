@@ -32,6 +32,8 @@ func (s *stubWebPublishPort) Execute(_ context.Context, caller modapi.WebPublish
 	return s.res, s.err
 }
 func (s *stubWebPublishPort) OnDraftSettled(assistantwire.ArtifactDraftSettledEvent) {}
+func (s *stubWebPublishPort) OnStateSettled(assistantwire.ArtifactStateSettledEvent) {}
+func (s *stubWebPublishPort) OnHubEvent(string, []byte) bool                         { return false }
 
 type stubReviewSharesPort struct {
 	listReq     assistantwire.ReviewsListParams
@@ -177,5 +179,130 @@ func TestModuleManifestRegistrationAndStrictToolDecode(t *testing.T) {
 	}
 	if reviews.commentsReq.IncludeComments {
 		t.Fatal("expected IncludeComments=false")
+	}
+}
+
+func TestWebPublishToolDescriptionSchemaAndStateDecode(t *testing.T) {
+	port := &stubWebPublishPort{
+		available: true,
+		res: modapi.WebPublishResult{
+			Status:     modapi.WebPublishOutcomeStateRead,
+			DataTrust:  assistantwire.ArtifactStateDataTrust,
+			ArtifactID: "art_1",
+			Scope:      assistantwire.ArtifactStateScopeMine,
+		},
+	}
+	host := &fakeHost{port: port, reviews: &stubReviewSharesPort{}}
+	if err := (webpublishing.Module{}).Register(host); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	tool := host.tools[modapi.WebPublishToolName]
+
+	// 1. Description covers design 10.1 guidance while staying compact.
+	if len(tool.Description) > 1800 {
+		t.Fatalf("web_publish description grew too large (%d bytes)", len(tool.Description))
+	}
+	for _, want := range []string{
+		"window.persona.storage",
+		"ready",
+		"mode",
+		"signIn()",
+		"get(",
+		"set(",
+		"delete(",
+		"list(",
+		"'mine'",
+		"'public-read'",
+		"localStorage",
+		"IndexedDB",
+		"persona-login-badge",
+		"URL params",
+		"Service Workers",
+		"relative",
+		"state_list",
+		"state_get",
+		"state_set",
+		"state_delete",
+	} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("web_publish description missing %q", want)
+		}
+	}
+
+	// 2. Schema stays portable: valid JSON, non-empty enums without "", required fields defined, and every property typed.
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(tool.InputSchema), &schema); err != nil {
+		t.Fatalf("unmarshal input schema: %v", err)
+	}
+	props, _ := schema["properties"].(map[string]any)
+	for name, rawProp := range props {
+		p, _ := rawProp.(map[string]any)
+		if _, ok := p["type"]; !ok {
+			t.Errorf("web_publish schema property %q missing type", name)
+		}
+		if rawEnum, hasEnum := p["enum"]; hasEnum {
+			vals, ok := rawEnum.([]any)
+			if !ok || len(vals) == 0 {
+				t.Errorf("web_publish schema property %q has empty enum", name)
+			}
+			for _, v := range vals {
+				if s, ok := v.(string); ok && s == "" {
+					t.Errorf("web_publish schema property %q enum contains empty string", name)
+				}
+			}
+		}
+	}
+
+	// 3. State action decoding (including explicit null value and if_match=0).
+	if _, err := tool.Run(context.Background(), modapi.ToolCall{
+		Machine: "m1",
+		Session: "s1",
+		Args:    modapi.ToolArgs(`{"action":"state_list","target_artifact_id":"art_1","scope":"mine","prefix":"items/","limit":25,"cursor":"items/a","include_values":true}`),
+	}); err != nil {
+		t.Fatalf("state_list Run: %v", err)
+	}
+	if port.lastReq.Action != modapi.WebPublishActionStateList ||
+		port.lastReq.TargetArtifactID != "art_1" ||
+		port.lastReq.Scope != assistantwire.ArtifactStateScopeMine ||
+		port.lastReq.Prefix != "items/" ||
+		port.lastReq.Limit != 25 ||
+		port.lastReq.Cursor != "items/a" ||
+		!port.lastReq.IncludeValues {
+		t.Fatalf("unexpected state_list req: %+v", port.lastReq)
+	}
+
+	if _, err := tool.Run(context.Background(), modapi.ToolCall{
+		Machine: "m1",
+		Session: "s1",
+		Args:    modapi.ToolArgs(`{"action":"state_set","target_artifact_id":"art_1","scope":"public-read","key":"flag","value":null,"if_match":0}`),
+	}); err != nil {
+		t.Fatalf("state_set null Run: %v", err)
+	}
+	if port.lastReq.Action != modapi.WebPublishActionStateSet ||
+		port.lastReq.Scope != assistantwire.ArtifactStateScopePublicRead ||
+		port.lastReq.Key != "flag" ||
+		string(port.lastReq.Value) != "null" ||
+		port.lastReq.IfMatch == nil || *port.lastReq.IfMatch != 0 {
+		t.Fatalf("unexpected state_set req: %+v (val=%q)", port.lastReq, string(port.lastReq.Value))
+	}
+
+	if _, err := tool.Run(context.Background(), modapi.ToolCall{
+		Machine: "m1",
+		Session: "s1",
+		Args:    modapi.ToolArgs(`{"action":"state_delete","target_artifact_id":"art_1","scope":"mine","key":"k1","if_match":3}`),
+	}); err != nil {
+		t.Fatalf("state_delete Run: %v", err)
+	}
+	if port.lastReq.Action != modapi.WebPublishActionStateDelete ||
+		port.lastReq.IfMatch == nil || *port.lastReq.IfMatch != 3 {
+		t.Fatalf("unexpected state_delete req: %+v", port.lastReq)
+	}
+
+	if _, err := tool.Run(context.Background(), modapi.ToolCall{
+		Machine: "m1",
+		Session: "s1",
+		Args:    modapi.ToolArgs(`{"action":"state_get","target_artifact_id":"art_1","scope":"mine","key":"k1","confirm_auto":true}`),
+	}); err == nil {
+		t.Fatal("expected unknown field confirm_auto to be rejected")
 	}
 }

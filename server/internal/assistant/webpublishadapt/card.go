@@ -223,3 +223,161 @@ func formatByteSize(n int64) string {
 		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 	}
 }
+
+type stateConfirmCardSpec struct {
+	interaction  proto.Interaction
+	questionText string
+	confirmLabel string
+	declineLabel string
+}
+
+func buildStateConfirmCard(
+	lang i18n.Lang,
+	now time.Time,
+	caller resolvedCaller,
+	op assistantwire.ArtifactStateOp,
+	pendingID assistantwire.ArtifactStatePendingID,
+	artifactID assistantwire.ArtifactID,
+	title, key string,
+	valueBytes int,
+	valuePreview string,
+) stateConfirmCardSpec {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	ixID := "artstate_" + hex.EncodeToString(raw[:])
+
+	displayTitle := strings.TrimSpace(title)
+	if displayTitle == "" {
+		displayTitle = string(artifactID)
+	}
+	isDelete := op == assistantwire.ArtifactStateOpDelete
+	isAgent := caller.SourceKind == assistantwire.ArtifactSourceAgentSession
+
+	headerKey := "artifacts.state_card_header_set"
+	summaryKey := "artifacts.state_card_summary_set"
+	promptKey := "artifacts.state_card_prompt_set"
+	confirmKey := "artifacts.state_card_opt_confirm_set"
+	confirmDescKey := "artifacts.state_card_opt_confirm_set_desc"
+	if isDelete {
+		headerKey = "artifacts.state_card_header_delete"
+		summaryKey = "artifacts.state_card_summary_delete"
+		promptKey = "artifacts.state_card_prompt_delete"
+		confirmKey = "artifacts.state_card_opt_confirm_delete"
+		confirmDescKey = "artifacts.state_card_opt_confirm_delete_desc"
+	}
+
+	header := i18n.T(lang, headerKey)
+	confirmLabel := i18n.T(lang, confirmKey)
+	confirmDesc := i18n.T(lang, confirmDescKey)
+	declineLabel := i18n.T(lang, "artifacts.state_card_opt_decline")
+	declineDesc := i18n.T(lang, "artifacts.state_card_opt_decline_desc")
+
+	opts := []proto.QuestionOption{
+		{Label: confirmLabel, Description: confirmDesc},
+		{Label: declineLabel, Description: declineDesc},
+	}
+
+	var md strings.Builder
+	fmt.Fprintf(&md, "**%s**\n\n", escapeMarkdownInline(displayTitle))
+	if isAgent {
+		fmt.Fprintf(&md, "%s\n\n", stateAgentOriginLine(lang, caller.SessionTitle, caller.MachineName))
+	}
+	if isAgent && caller.TodoTitle != "" {
+		fmt.Fprintf(&md, "- %s\n", i18n.T(lang, "artifacts.card_meta_task", i18n.Args{"task": escapeMarkdownInline(caller.TodoTitle)}))
+	}
+	fmt.Fprintf(&md, "- %s\n", i18n.T(lang, "artifacts.state_card_meta_key", i18n.Args{"key": escapeMarkdownInline(key)}))
+	if !isDelete {
+		fmt.Fprintf(&md, "- %s\n", i18n.T(lang, "artifacts.state_card_meta_size", i18n.Args{"size": formatByteSize(int64(valueBytes))}))
+		if valuePreview != "" {
+			fence := safeCodeFence(valuePreview)
+			fmt.Fprintf(&md, "\n%s\n%sjson\n%s\n%s\n", i18n.T(lang, "artifacts.state_card_meta_value"), fence, valuePreview, fence)
+			if len(valuePreview) < valueBytes {
+				fmt.Fprintf(&md, "\n_%s_\n", i18n.T(lang, "artifacts.state_card_value_truncated", i18n.Args{
+					"shown": formatByteSize(int64(len(valuePreview))),
+					"total": formatByteSize(int64(valueBytes)),
+				}))
+			}
+		}
+	}
+	md.WriteString("\n" + i18n.T(lang, promptKey))
+	questionText := md.String()
+
+	toolInput, _ := json.Marshal(assistantwire.ArtifactStateConfirmCardPayload{
+		Kind:               assistantwire.ArtifactConfirmCardKindStateWrite,
+		PendingID:          pendingID,
+		ArtifactID:         artifactID,
+		ArtifactTitle:      displayTitle,
+		Op:                 op,
+		Scope:              assistantwire.ArtifactStateScopePublicRead,
+		Key:                key,
+		ValueBytes:         valueBytes,
+		SourceKind:         caller.SourceKind,
+		SourceMachineID:    wireids.MachineID(caller.CanonMachine),
+		SourceMachineName:  caller.MachineName,
+		SourceSessionID:    wireids.SessionID(caller.SessionID),
+		SourceSessionTitle: caller.SessionTitle,
+		SourceTodoID:       caller.TodoID,
+		SourceTodoTitle:    caller.TodoTitle,
+	})
+
+	ix := proto.Interaction{
+		ID:           ixID,
+		Kind:         proto.IxQuestion,
+		MachineID:    caller.CanonMachine,
+		SessionID:    caller.SessionID,
+		ToolName:     assistantwire.ArtifactToolName,
+		ToolInput:    toolInput,
+		Summary:      i18n.T(lang, summaryKey, i18n.Args{"title": displayTitle}),
+		Format:       "markdown",
+		CanCancel:    true,
+		NoHandBack:   true,
+		OutwardWrite: true,
+		CreatedAt:    now,
+		ExpiresAt:    now.Add(confirmCardTTL),
+		Questions: []proto.Question{{
+			Header:   header,
+			Question: questionText,
+			Options:  opts,
+		}},
+	}
+	return stateConfirmCardSpec{
+		interaction:  ix,
+		questionText: questionText,
+		confirmLabel: confirmLabel,
+		declineLabel: declineLabel,
+	}
+}
+
+func stateAgentOriginLine(lang i18n.Lang, sessionTitle, machineName string) string {
+	s := escapeMarkdownInline(sessionTitle)
+	m := escapeMarkdownInline(machineName)
+	switch {
+	case s != "" && m != "":
+		return i18n.T(lang, "artifacts.state_card_agent_origin", i18n.Args{"session": s, "machine": m})
+	case s != "":
+		return i18n.T(lang, "artifacts.state_card_agent_origin_no_machine", i18n.Args{"session": s})
+	case m != "":
+		return i18n.T(lang, "artifacts.state_card_agent_origin_no_title", i18n.Args{"machine": m})
+	default:
+		return i18n.T(lang, "artifacts.state_card_agent_origin_generic")
+	}
+}
+
+func safeCodeFence(s string) string {
+	maxRun := 0
+	cur := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			cur++
+			if cur > maxRun {
+				maxRun = cur
+			}
+		} else {
+			cur = 0
+		}
+	}
+	if maxRun < 3 {
+		return "```"
+	}
+	return strings.Repeat("`", maxRun+1)
+}

@@ -1389,6 +1389,25 @@ func (d *DB) ListArtifactOriginConversationsForOwner(ctx context.Context, issuer
 	return out, rows.Err()
 }
 
+// GetArtifactOriginConversationForOwner returns the latest published draft source for one
+// published artifact belonging to (issuer, ownerSubject).
+func (d *DB) GetArtifactOriginConversationForOwner(ctx context.Context, issuer, ownerSubject, artifactID string) (ArtifactOriginConversation, bool, error) {
+	var origin ArtifactOriginConversation
+	err := d.pool.QueryRow(ctx, `SELECT source_kind, source_manager, source_machine, source_conversation
+		FROM published_artifact_drafts
+		WHERE issuer = $1 AND owner_subject = $2 AND published_artifact_id = $3 AND status = 'published'
+		ORDER BY published_version DESC, updated_at DESC
+		LIMIT 1`, issuer, ownerSubject, artifactID).
+		Scan(&origin.SourceKind, &origin.SourceManager, &origin.SourceMachine, &origin.SourceConversation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ArtifactOriginConversation{}, false, nil
+	}
+	if err != nil {
+		return ArtifactOriginConversation{}, false, err
+	}
+	return origin, true, nil
+}
+
 // RevokeArtifactByAssistant takes down an active published page on behalf of an interactive
 // assistant conversation, strictly scoped to (issuer, ownerSubject) and the exact originating
 // (managerID, machineID, conversationID) that most recently published the artifact.

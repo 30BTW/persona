@@ -61,3 +61,29 @@ func (b busClientAdapter) ArtifactsUnpublish(ctx context.Context, p assistantwir
 func (b busClientAdapter) ArtifactsConversationList(ctx context.Context, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
 	return buswire.Call(ctx, b.client, assistantwire.MethodArtifactsConversationList, p)
 }
+
+func (b busClientAdapter) ArtifactsStateList(ctx context.Context, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error) {
+	return buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateList, p)
+}
+
+func (b busClientAdapter) ArtifactsStateGet(ctx context.Context, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error) {
+	return buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateGet, p)
+}
+
+func (b busClientAdapter) ArtifactsStateSet(ctx context.Context, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error) {
+	return buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateSet, p)
+}
+
+func (b busClientAdapter) ArtifactsStateDelete(ctx context.Context, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error) {
+	return buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateDelete, p)
+}
+
+func (b busClientAdapter) ArtifactsStateBindCard(ctx context.Context, p assistantwire.ArtifactStateBindCardParams) error {
+	_, err := buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateBindCard, p)
+	return err
+}
+
+func (b busClientAdapter) ArtifactsStateCancel(ctx context.Context, p assistantwire.ArtifactStateCancelParams) error {
+	_, err := buswire.Call(ctx, b.client, assistantwire.MethodArtifactsStateCancel, p)
+	return err
+}

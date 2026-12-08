@@ -204,8 +204,12 @@ func init() {
 			}
 			h.broadcastInteractionResolved(ix, event)
 		}
-		if h.isMember() && exists && current.Kind == proto.IxQuestion && current.ToolName == assistantwire.ArtifactToolName {
-			h.relayMemberArtifactCardResolve(c.managerID(), id, p.CreatedAt)
+		if exists && current.Kind == proto.IxQuestion && current.ToolName == assistantwire.ArtifactToolName {
+			if h.isMember() {
+				h.relayMemberArtifactCardResolve(c.managerID(), id, p.CreatedAt)
+			} else {
+				h.cancelPendingArtifactStateByInteraction(c.managerID(), id)
+			}
 		}
 	})
 	handleBusEvent(assistantwire.EventFleetInteractions, func(h *Hub, c *busConn, params json.RawMessage) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -589,29 +590,12 @@ func TestDecorateInventorySameHostView(t *testing.T) {
 
 type webPublishTestHub struct {
 	*fakeHub
+	webpublishadapt.HubClient
 	cfg assistantwire.ArtifactBusConfig
 }
 
 func (h *webPublishTestHub) ArtifactsConfig(context.Context) (assistantwire.ArtifactBusConfig, error) {
 	return h.cfg, nil
-}
-func (h *webPublishTestHub) ArtifactsBlobsHas(context.Context, assistantwire.ArtifactBlobsHasParams) (assistantwire.ArtifactBlobsHasResult, error) {
-	return assistantwire.ArtifactBlobsHasResult{}, nil
-}
-func (h *webPublishTestHub) ArtifactsBlobPut(context.Context, assistantwire.ArtifactBlobPutParams) (assistantwire.ArtifactBlobPutResult, error) {
-	return assistantwire.ArtifactBlobPutResult{Complete: true}, nil
-}
-func (h *webPublishTestHub) ArtifactsDraftSubmit(context.Context, assistantwire.ArtifactDraftSubmitParams) (assistantwire.ArtifactDraftSubmitResult, error) {
-	return assistantwire.ArtifactDraftSubmitResult{Status: assistantwire.ArtifactSubmitPendingConfirmation, DraftID: "drf_1", Revision: 1}, nil
-}
-func (h *webPublishTestHub) ArtifactsDraftBindCard(context.Context, assistantwire.ArtifactDraftBindCardParams) error {
-	return nil
-}
-func (h *webPublishTestHub) ArtifactsDraftWithdraw(context.Context, assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error) {
-	return assistantwire.ArtifactDraftWithdrawResult{}, nil
-}
-func (h *webPublishTestHub) ArtifactsUnpublish(context.Context, assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error) {
-	return assistantwire.ArtifactUnpublishResult{}, nil
 }
 func (h *webPublishTestHub) ArtifactsConversationList(context.Context, assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
 	return assistantwire.ArtifactConversationListResult{}, nil

@@ -39,6 +39,11 @@ type artifactsRuntimeState struct {
 	// uploads tracks in-progress chunked bus blob uploads keyed by manager + sha256.
 	uploadsMu sync.Mutex
 	uploads   map[string]*artifactChunkUpload
+
+	// statePending tracks unconfirmed public-read state writes/deletes awaiting owner confirmation.
+	statePendingMu            sync.Mutex
+	statePending              map[string]*pendingArtifactStateOp
+	statePendingByInteraction map[string]string
 }
 
 type artifactChunkUpload struct {

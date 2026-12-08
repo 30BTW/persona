@@ -1,6 +1,8 @@
 package assistantwire
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -21,10 +23,14 @@ const (
 	ArtifactToolName = "web_publish"
 
 	EventArtifactDraftSettled = "artifacts.draft.settled"
+	EventArtifactStateSettled = "artifacts.state.settled"
 
 	ArtifactNetworkOffline  = "offline"
 	ArtifactNetworkStandard = "standard"
 	ArtifactNetworkOpen     = "open"
+
+	// ArtifactStateDataTrust marks published-page state returned to models as untrusted data.
+	ArtifactStateDataTrust = "untrusted_page_state"
 )
 
 // ArtifactID identifies a published static site on the center Hub.
@@ -133,6 +139,12 @@ var (
 	MethodArtifactsDraftWithdraw    = buswire.Method[ArtifactDraftWithdrawParams, ArtifactDraftWithdrawResult]{Name: "artifacts.draft.withdraw"}
 	MethodArtifactsUnpublish        = buswire.Method[ArtifactUnpublishParams, ArtifactUnpublishResult]{Name: "artifacts.unpublish"}
 	MethodArtifactsConversationList = buswire.Method[ArtifactConversationListParams, ArtifactConversationListResult]{Name: "artifacts.conversation.list"}
+	MethodArtifactsStateList        = buswire.Method[ArtifactStateListParams, ArtifactStateListResult]{Name: "artifacts.state.list"}
+	MethodArtifactsStateGet         = buswire.Method[ArtifactStateGetParams, ArtifactStateGetResult]{Name: "artifacts.state.get"}
+	MethodArtifactsStateSet         = buswire.Method[ArtifactStateSetParams, ArtifactStateSetResult]{Name: "artifacts.state.set"}
+	MethodArtifactsStateDelete      = buswire.Method[ArtifactStateDeleteParams, ArtifactStateDeleteResult]{Name: "artifacts.state.delete"}
+	MethodArtifactsStateBindCard    = buswire.Method[ArtifactStateBindCardParams, buswire.None]{Name: "artifacts.state.bind_interaction"}
+	MethodArtifactsStateCancel      = buswire.Method[ArtifactStateCancelParams, buswire.None]{Name: "artifacts.state.cancel"}
 )
 
 type ArtifactBusConfig struct {
@@ -358,4 +370,238 @@ type ArtifactConfirmCardPayload struct {
 	SourceSessionTitle   string             `json:"source_session_title,omitempty"`
 	SourceTodoID         wireids.TodoID     `json:"source_todo_id,omitempty"`
 	SourceTodoTitle      string             `json:"source_todo_title,omitempty"`
+}
+
+// ArtifactStateScope identifies a published page's cloud storage scope.
+type ArtifactStateScope string
+
+const (
+	ArtifactStateScopeMine       ArtifactStateScope = "mine"
+	ArtifactStateScopePublicRead ArtifactStateScope = "public-read"
+)
+
+func (s ArtifactStateScope) Valid() bool {
+	return s == ArtifactStateScopeMine || s == ArtifactStateScopePublicRead
+}
+
+// ArtifactStateOp selects a published-page state mutation operation.
+type ArtifactStateOp string
+
+const (
+	ArtifactStateOpSet    ArtifactStateOp = "set"
+	ArtifactStateOpDelete ArtifactStateOp = "delete"
+)
+
+func (o ArtifactStateOp) Valid() bool {
+	return o == ArtifactStateOpSet || o == ArtifactStateOpDelete
+}
+
+// ArtifactStatePendingID identifies an unconfirmed public-read state write/delete awaiting owner confirmation.
+type ArtifactStatePendingID string
+
+// ArtifactStateActionStatus reports whether a state mutation applied immediately or requires confirmation.
+type ArtifactStateActionStatus string
+
+const (
+	ArtifactStateStatusApplied             ArtifactStateActionStatus = "applied"
+	ArtifactStateStatusPendingConfirmation ArtifactStateActionStatus = "pending_confirmation"
+)
+
+func (s ArtifactStateActionStatus) Valid() bool {
+	return s == ArtifactStateStatusApplied || s == ArtifactStateStatusPendingConfirmation
+}
+
+// ArtifactStateSettledStatus reports the final outcome of a pending public-read state confirmation.
+type ArtifactStateSettledStatus string
+
+const (
+	ArtifactStateSettledApplied   ArtifactStateSettledStatus = "applied"
+	ArtifactStateSettledDeclined  ArtifactStateSettledStatus = "declined"
+	ArtifactStateSettledCancelled ArtifactStateSettledStatus = "cancelled"
+	ArtifactStateSettledFailed    ArtifactStateSettledStatus = "failed"
+)
+
+func (s ArtifactStateSettledStatus) Valid() bool {
+	switch s {
+	case ArtifactStateSettledApplied, ArtifactStateSettledDeclined, ArtifactStateSettledCancelled, ArtifactStateSettledFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// ArtifactStateValue holds one arbitrary JSON value stored under a published page state key.
+// It marshals and unmarshals verbatim like json.RawMessage so object key order and explicit JSON
+// null survive round trips.
+type ArtifactStateValue json.RawMessage
+
+func (v ArtifactStateValue) MarshalJSON() ([]byte, error) {
+	if len(v) == 0 {
+		return []byte("null"), nil
+	}
+	return json.RawMessage(v).MarshalJSON()
+}
+
+func (v *ArtifactStateValue) UnmarshalJSON(data []byte) error {
+	if v == nil {
+		return errors.New("assistantwire.ArtifactStateValue: UnmarshalJSON on nil pointer")
+	}
+	*v = append((*v)[0:0], data...)
+	return nil
+}
+
+// ArtifactConfirmCardKind identifies a non-draft confirmation card variant carried in ToolInput.
+type ArtifactConfirmCardKind string
+
+const (
+	ArtifactConfirmCardKindStateWrite ArtifactConfirmCardKind = "state_write"
+)
+
+func (k ArtifactConfirmCardKind) Valid() bool {
+	return k == ArtifactConfirmCardKindStateWrite
+}
+
+// ArtifactStateItem is one published-page state entry returned over the bus and tool output.
+// When Truncated is true, Value is omitted, ValuePreview holds the UTF-8-safe prefix, and OriginalBytes
+// holds the full UTF-8 JSON byte length.
+type ArtifactStateItem struct {
+	Key           string             `json:"key"`
+	Scope         ArtifactStateScope `json:"scope"`
+	Value         ArtifactStateValue `json:"value,omitempty"`
+	ValuePreview  string             `json:"value_preview,omitempty"`
+	Truncated     bool               `json:"truncated,omitempty"`
+	OriginalBytes int                `json:"original_bytes,omitempty"`
+	Rev           int64              `json:"rev"`
+	Bytes         int                `json:"bytes"`
+	UpdatedBy     string             `json:"updated_by,omitempty"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type ArtifactStateCaller struct {
+	SourceKind     ArtifactSourceKind     `json:"source_kind,omitempty"`
+	MachineID      wireids.MachineID      `json:"machine_id,omitempty"`
+	ConversationID wireids.ConversationID `json:"conversation_id,omitempty"`
+	Interactive    bool                   `json:"interactive"`
+}
+
+type ArtifactStateListParams struct {
+	ArtifactStateCaller
+	ArtifactID    ArtifactID         `json:"artifact_id"`
+	Scope         ArtifactStateScope `json:"scope"`
+	Prefix        string             `json:"prefix,omitempty"`
+	Limit         int                `json:"limit,omitempty"`
+	Cursor        string             `json:"cursor,omitempty"`
+	IncludeValues bool               `json:"include_values,omitempty"`
+}
+
+type ArtifactStateListResult struct {
+	ArtifactID ArtifactID          `json:"artifact_id"`
+	Scope      ArtifactStateScope  `json:"scope"`
+	Items      []ArtifactStateItem `json:"items"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+}
+
+type ArtifactStateGetParams struct {
+	ArtifactStateCaller
+	ArtifactID ArtifactID         `json:"artifact_id"`
+	Scope      ArtifactStateScope `json:"scope"`
+	Key        string             `json:"key"`
+}
+
+type ArtifactStateGetResult struct {
+	ArtifactID ArtifactID         `json:"artifact_id"`
+	Scope      ArtifactStateScope `json:"scope"`
+	Found      bool               `json:"found"`
+	Item       *ArtifactStateItem `json:"item,omitempty"`
+}
+
+type ArtifactStateSetParams struct {
+	ArtifactStateCaller
+	ArtifactID ArtifactID         `json:"artifact_id"`
+	Scope      ArtifactStateScope `json:"scope"`
+	Key        string             `json:"key"`
+	Value      ArtifactStateValue `json:"value"`
+	IfMatch    *int64             `json:"if_match,omitempty"`
+}
+
+type ArtifactStateSetResult struct {
+	Status        ArtifactStateActionStatus `json:"status"`
+	ArtifactID    ArtifactID                `json:"artifact_id"`
+	Scope         ArtifactStateScope        `json:"scope"`
+	Item          *ArtifactStateItem        `json:"item,omitempty"`
+	PendingID     ArtifactStatePendingID    `json:"pending_id,omitempty"`
+	ArtifactTitle string                    `json:"artifact_title,omitempty"`
+	Key           string                    `json:"key,omitempty"`
+	ValueBytes    int                       `json:"value_bytes,omitempty"`
+	ValuePreview  string                    `json:"value_preview,omitempty"`
+	ExpiresAt     time.Time                 `json:"expires_at,omitzero"`
+}
+
+type ArtifactStateDeleteParams struct {
+	ArtifactStateCaller
+	ArtifactID ArtifactID         `json:"artifact_id"`
+	Scope      ArtifactStateScope `json:"scope"`
+	Key        string             `json:"key"`
+	IfMatch    *int64             `json:"if_match,omitempty"`
+}
+
+type ArtifactStateDeleteResult struct {
+	Status        ArtifactStateActionStatus `json:"status"`
+	ArtifactID    ArtifactID                `json:"artifact_id"`
+	Scope         ArtifactStateScope        `json:"scope"`
+	Deleted       bool                      `json:"deleted,omitempty"`
+	PendingID     ArtifactStatePendingID    `json:"pending_id,omitempty"`
+	ArtifactTitle string                    `json:"artifact_title,omitempty"`
+	Key           string                    `json:"key,omitempty"`
+	ExpiresAt     time.Time                 `json:"expires_at,omitzero"`
+}
+
+type ArtifactStateBindCardParams struct {
+	PendingID     ArtifactStatePendingID `json:"pending_id"`
+	InteractionID wireids.InteractionID  `json:"interaction_id"`
+	QuestionText  string                 `json:"question_text"`
+	ConfirmLabel  string                 `json:"confirm_label"`
+	DeclineLabel  string                 `json:"decline_label"`
+}
+
+type ArtifactStateCancelParams struct {
+	PendingID ArtifactStatePendingID `json:"pending_id"`
+}
+
+// ArtifactStateSettledEvent is pushed from Hub to the originating manager whenever a pending
+// public-read state write or delete settles (applied, declined, cancelled, or failed).
+type ArtifactStateSettledEvent struct {
+	PendingID      ArtifactStatePendingID     `json:"pending_id"`
+	InteractionID  wireids.InteractionID      `json:"interaction_id,omitempty"`
+	ConversationID wireids.ConversationID     `json:"conversation_id,omitempty"`
+	Status         ArtifactStateSettledStatus `json:"status"`
+	ArtifactID     ArtifactID                 `json:"artifact_id,omitempty"`
+	Scope          ArtifactStateScope         `json:"scope,omitempty"`
+	Op             ArtifactStateOp            `json:"op,omitempty"`
+	Key            string                     `json:"key,omitempty"`
+	Item           *ArtifactStateItem         `json:"item,omitempty"`
+	Deleted        bool                       `json:"deleted,omitempty"`
+	ErrorCode      string                     `json:"error_code,omitempty"`
+	ErrorMessage   string                     `json:"error_message,omitempty"`
+}
+
+// ArtifactStateConfirmCardPayload is carried in Interaction.ToolInput for public-read
+// state confirmation cards. It intentionally omits draft_id so Web and iOS render the
+// standard question confirmation card.
+type ArtifactStateConfirmCardPayload struct {
+	Kind               ArtifactConfirmCardKind `json:"kind"`
+	PendingID          ArtifactStatePendingID  `json:"pending_id"`
+	ArtifactID         ArtifactID              `json:"artifact_id"`
+	ArtifactTitle      string                  `json:"artifact_title"`
+	Op                 ArtifactStateOp         `json:"op"`
+	Scope              ArtifactStateScope      `json:"scope"`
+	Key                string                  `json:"key"`
+	ValueBytes         int                     `json:"value_bytes,omitempty"`
+	SourceKind         ArtifactSourceKind      `json:"source_kind,omitempty"`
+	SourceMachineID    wireids.MachineID       `json:"source_machine_id,omitempty"`
+	SourceMachineName  string                  `json:"source_machine_name,omitempty"`
+	SourceSessionID    wireids.SessionID       `json:"source_session_id,omitempty"`
+	SourceSessionTitle string                  `json:"source_session_title,omitempty"`
+	SourceTodoID       wireids.TodoID          `json:"source_todo_id,omitempty"`
+	SourceTodoTitle    string                  `json:"source_todo_title,omitempty"`
 }

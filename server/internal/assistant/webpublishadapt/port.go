@@ -5,6 +5,7 @@
 package webpublishadapt
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -42,6 +43,12 @@ type HubClient interface {
 	ArtifactsDraftWithdraw(ctx context.Context, p assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error)
 	ArtifactsUnpublish(ctx context.Context, p assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error)
 	ArtifactsConversationList(ctx context.Context, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error)
+	ArtifactsStateList(ctx context.Context, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error)
+	ArtifactsStateGet(ctx context.Context, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error)
+	ArtifactsStateSet(ctx context.Context, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error)
+	ArtifactsStateDelete(ctx context.Context, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error)
+	ArtifactsStateBindCard(ctx context.Context, p assistantwire.ArtifactStateBindCardParams) error
+	ArtifactsStateCancel(ctx context.Context, p assistantwire.ArtifactStateCancelParams) error
 }
 
 // Host provides the narrow core dependencies needed by webpublishadapt.
@@ -101,6 +108,32 @@ func (w *draftWaiter) get() (assistantwire.ArtifactDraftSettledEvent, bool) {
 	return w.event, w.settled
 }
 
+type stateWaiter struct {
+	pendingID     assistantwire.ArtifactStatePendingID
+	interactionID wireids.InteractionID
+	once          sync.Once
+	done          chan struct{}
+	mu            sync.Mutex
+	settled       bool
+	event         assistantwire.ArtifactStateSettledEvent
+}
+
+func (w *stateWaiter) resolve(ev assistantwire.ArtifactStateSettledEvent) {
+	w.once.Do(func() {
+		w.mu.Lock()
+		w.settled = true
+		w.event = ev
+		w.mu.Unlock()
+		close(w.done)
+	})
+}
+
+func (w *stateWaiter) get() (assistantwire.ArtifactStateSettledEvent, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.event, w.settled
+}
+
 // Port implements modapi.WebPublishPort.
 type Port struct {
 	host Host
@@ -110,19 +143,25 @@ type Port struct {
 	cfgCachedAt time.Time
 	cfgValid    bool
 
-	mu            sync.Mutex
-	byDraft       map[assistantwire.ArtifactDraftID]*draftWaiter
-	byInteraction map[wireids.InteractionID]*draftWaiter
-	settledEarly  map[assistantwire.ArtifactDraftID]assistantwire.ArtifactDraftSettledEvent
+	mu                 sync.Mutex
+	byDraft            map[assistantwire.ArtifactDraftID]*draftWaiter
+	byInteraction      map[wireids.InteractionID]*draftWaiter
+	settledEarly       map[assistantwire.ArtifactDraftID]assistantwire.ArtifactDraftSettledEvent
+	stateByPending     map[assistantwire.ArtifactStatePendingID]*stateWaiter
+	stateByInteraction map[wireids.InteractionID]*stateWaiter
+	stateSettledEarly  map[assistantwire.ArtifactStatePendingID]assistantwire.ArtifactStateSettledEvent
 }
 
 // NewPort builds a WebPublishPort backed by host.
 func NewPort(host Host) *Port {
 	return &Port{
-		host:          host,
-		byDraft:       map[assistantwire.ArtifactDraftID]*draftWaiter{},
-		byInteraction: map[wireids.InteractionID]*draftWaiter{},
-		settledEarly:  map[assistantwire.ArtifactDraftID]assistantwire.ArtifactDraftSettledEvent{},
+		host:               host,
+		byDraft:            map[assistantwire.ArtifactDraftID]*draftWaiter{},
+		byInteraction:      map[wireids.InteractionID]*draftWaiter{},
+		settledEarly:       map[assistantwire.ArtifactDraftID]assistantwire.ArtifactDraftSettledEvent{},
+		stateByPending:     map[assistantwire.ArtifactStatePendingID]*stateWaiter{},
+		stateByInteraction: map[wireids.InteractionID]*stateWaiter{},
+		stateSettledEarly:  map[assistantwire.ArtifactStatePendingID]assistantwire.ArtifactStateSettledEvent{},
 	}
 }
 
@@ -249,6 +288,94 @@ func (p *Port) unregisterWaiter(w *draftWaiter) {
 	p.mu.Unlock()
 }
 
+// OnHubEvent dispatches Hub web-publishing settlement notifications onto the port.
+func (p *Port) OnHubEvent(event string, params []byte) bool {
+	switch event {
+	case assistantwire.EventArtifactDraftSettled:
+		var ev assistantwire.ArtifactDraftSettledEvent
+		if json.Unmarshal(params, &ev) == nil {
+			p.OnDraftSettled(ev)
+		}
+		return true
+	case assistantwire.EventArtifactStateSettled:
+		var ev assistantwire.ArtifactStateSettledEvent
+		if json.Unmarshal(params, &ev) == nil {
+			p.OnStateSettled(ev)
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// OnStateSettled receives Hub push notifications whenever a pending public-read state change
+// is confirmed, declined, cancelled, or fails to apply, unblocking any waiting tool call.
+func (p *Port) OnStateSettled(ev assistantwire.ArtifactStateSettledEvent) {
+	if p == nil || (ev.PendingID == "" && ev.InteractionID == "") {
+		return
+	}
+	p.mu.Lock()
+	w := p.stateByPending[ev.PendingID]
+	if w == nil && ev.InteractionID != "" {
+		w = p.stateByInteraction[ev.InteractionID]
+	}
+	if w == nil && ev.PendingID != "" {
+		if len(p.stateSettledEarly) > 64 {
+			clear(p.stateSettledEarly)
+		}
+		p.stateSettledEarly[ev.PendingID] = ev
+		p.mu.Unlock()
+		return
+	}
+	var dismissID string
+	if w != nil {
+		dismissID = string(cmp.Or(ev.InteractionID, w.interactionID))
+	}
+	p.mu.Unlock()
+
+	if w != nil {
+		w.resolve(ev)
+	}
+	if dismissID != "" && p.host != nil {
+		go p.host.DismissQuestion(context.Background(), dismissID)
+	}
+}
+
+func (p *Port) registerStateWaiter(pendingID assistantwire.ArtifactStatePendingID, interactionID wireids.InteractionID) *stateWaiter {
+	w := &stateWaiter{
+		pendingID:     pendingID,
+		interactionID: interactionID,
+		done:          make(chan struct{}),
+	}
+	p.mu.Lock()
+	if ev, ok := p.stateSettledEarly[pendingID]; ok {
+		delete(p.stateSettledEarly, pendingID)
+		w.settled = true
+		w.event = ev
+		close(w.done)
+	}
+	p.stateByPending[pendingID] = w
+	if interactionID != "" {
+		p.stateByInteraction[interactionID] = w
+	}
+	p.mu.Unlock()
+	return w
+}
+
+func (p *Port) unregisterStateWaiter(w *stateWaiter) {
+	if w == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.stateByPending[w.pendingID] == w {
+		delete(p.stateByPending, w.pendingID)
+	}
+	if w.interactionID != "" && p.stateByInteraction[w.interactionID] == w {
+		delete(p.stateByInteraction, w.interactionID)
+	}
+	p.mu.Unlock()
+}
+
 func (p *Port) resolveTargetMachine(ctx context.Context, callerMachine, query string) (string, error) {
 	if query == "" {
 		return p.host.CanonicalMachine(callerMachine), nil
@@ -279,7 +406,7 @@ func (p *Port) Execute(ctx context.Context, caller modapi.WebPublishCaller, req 
 		return modapi.WebPublishResult{}, err
 	}
 	if !req.Action.Valid() {
-		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: invalid action %q (use publish, list, withdraw, or unpublish)", req.Action)
+		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: invalid action %q (use publish, list, withdraw, unpublish, state_list, state_get, state_set, or state_delete)", req.Action)
 	}
 	if !req.NetworkLevel.Valid() {
 		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: invalid network_level %q (use offline, standard, or open)", req.NetworkLevel)
@@ -384,6 +511,14 @@ func (p *Port) Execute(ctx context.Context, caller modapi.WebPublishCaller, req 
 
 	case modapi.WebPublishActionPublish:
 		return p.executePublish(ctx, hub, cfg, caller, resolved, req)
+	case modapi.WebPublishActionStateList:
+		return p.executeStateList(ctx, hub, resolved, req)
+	case modapi.WebPublishActionStateGet:
+		return p.executeStateGet(ctx, hub, resolved, req)
+	case modapi.WebPublishActionStateSet:
+		return p.executeStateSet(ctx, hub, caller, resolved, req)
+	case modapi.WebPublishActionStateDelete:
+		return p.executeStateDelete(ctx, hub, resolved, req)
 	default:
 		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: unsupported action %q", action)
 	}
@@ -613,4 +748,290 @@ func (p *Port) formatHubError(ctx context.Context, err error) error {
 		return errors.New(i18n.T(p.host.Lang(ctx).Or(i18n.En), "artifacts.manager_owner_unbound"))
 	}
 	return fmt.Errorf("web_publish: %w", err)
+}
+
+func stateCallerOf(resolved resolvedCaller) assistantwire.ArtifactStateCaller {
+	return assistantwire.ArtifactStateCaller{
+		SourceKind:     resolved.SourceKind,
+		MachineID:      wireids.MachineID(resolved.CanonMachine),
+		ConversationID: wireids.ConversationID(resolved.SessionID),
+		Interactive:    resolved.Interactive,
+	}
+}
+
+func (p *Port) executeStateList(ctx context.Context, hub HubClient, resolved resolvedCaller, req modapi.WebPublishRequest) (modapi.WebPublishResult, error) {
+	if strings.TrimSpace(string(req.TargetArtifactID)) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_list")
+	}
+	if !req.Scope.Valid() {
+		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+	}
+	if req.Limit < 0 {
+		return modapi.WebPublishResult{}, errors.New("web_publish: limit must be non-negative")
+	}
+	res, err := hub.ArtifactsStateList(ctx, assistantwire.ArtifactStateListParams{
+		ArtifactStateCaller: stateCallerOf(resolved),
+		ArtifactID:          req.TargetArtifactID,
+		Scope:               req.Scope,
+		Prefix:              req.Prefix,
+		Limit:               req.Limit,
+		Cursor:              req.Cursor,
+		IncludeValues:       req.IncludeValues,
+	})
+	if err != nil {
+		return modapi.WebPublishResult{}, p.formatHubError(ctx, err)
+	}
+	return modapi.WebPublishResult{
+		Status:     modapi.WebPublishOutcomeStateListed,
+		DataTrust:  assistantwire.ArtifactStateDataTrust,
+		ArtifactID: res.ArtifactID,
+		Scope:      res.Scope,
+		StateItems: res.Items,
+		NextCursor: res.NextCursor,
+	}, nil
+}
+
+func (p *Port) executeStateGet(ctx context.Context, hub HubClient, resolved resolvedCaller, req modapi.WebPublishRequest) (modapi.WebPublishResult, error) {
+	if strings.TrimSpace(string(req.TargetArtifactID)) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_get")
+	}
+	if !req.Scope.Valid() {
+		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+	}
+	if strings.TrimSpace(req.Key) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: key is required for action=state_get")
+	}
+	res, err := hub.ArtifactsStateGet(ctx, assistantwire.ArtifactStateGetParams{
+		ArtifactStateCaller: stateCallerOf(resolved),
+		ArtifactID:          req.TargetArtifactID,
+		Scope:               req.Scope,
+		Key:                 req.Key,
+	})
+	if err != nil {
+		return modapi.WebPublishResult{}, p.formatHubError(ctx, err)
+	}
+	if !res.Found {
+		return modapi.WebPublishResult{
+			Status:     modapi.WebPublishOutcomeStateNotFound,
+			DataTrust:  assistantwire.ArtifactStateDataTrust,
+			ArtifactID: res.ArtifactID,
+			Scope:      res.Scope,
+		}, nil
+	}
+	return modapi.WebPublishResult{
+		Status:     modapi.WebPublishOutcomeStateRead,
+		DataTrust:  assistantwire.ArtifactStateDataTrust,
+		ArtifactID: res.ArtifactID,
+		Scope:      res.Scope,
+		StateItem:  res.Item,
+	}, nil
+}
+
+func (p *Port) executeStateSet(ctx context.Context, hub HubClient, caller modapi.WebPublishCaller, resolved resolvedCaller, req modapi.WebPublishRequest) (modapi.WebPublishResult, error) {
+	if !resolved.Interactive {
+		return modapi.WebPublishResult{}, errors.New("web_publish: scheduled routines and background supervision have read-only access to published page data")
+	}
+	if strings.TrimSpace(string(req.TargetArtifactID)) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_set")
+	}
+	if !req.Scope.Valid() {
+		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+	}
+	if strings.TrimSpace(req.Key) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: key is required for action=state_set")
+	}
+	if len(bytes.TrimSpace(req.Value)) == 0 {
+		return modapi.WebPublishResult{}, errors.New("web_publish: value is required for action=state_set")
+	}
+	if req.IfMatch != nil && *req.IfMatch < 0 {
+		return modapi.WebPublishResult{}, errors.New("web_publish: if_match must be non-negative")
+	}
+	if req.Scope == assistantwire.ArtifactStateScopePublicRead {
+		rawArgs, _ := json.Marshal(req)
+		if err := p.host.ConfirmOutboundOrErr(ctx, string(caller.MachineID), resolved.SessionID, "", "", assistantwire.ArtifactToolName, req.Key+"\n"+string(req.Value), "web_publish state_set: "+req.Key, rawArgs, "page public data was not changed"); err != nil {
+			return modapi.WebPublishResult{}, err
+		}
+	}
+	res, err := hub.ArtifactsStateSet(ctx, assistantwire.ArtifactStateSetParams{
+		ArtifactStateCaller: stateCallerOf(resolved),
+		ArtifactID:          req.TargetArtifactID,
+		Scope:               req.Scope,
+		Key:                 req.Key,
+		Value:               req.Value,
+		IfMatch:             req.IfMatch,
+	})
+	if err != nil {
+		return modapi.WebPublishResult{}, p.formatHubError(ctx, err)
+	}
+	if res.Status == assistantwire.ArtifactStateStatusApplied {
+		return modapi.WebPublishResult{
+			Status:     modapi.WebPublishOutcomeStateWritten,
+			DataTrust:  assistantwire.ArtifactStateDataTrust,
+			ArtifactID: res.ArtifactID,
+			Scope:      res.Scope,
+			StateItem:  res.Item,
+			Message:    "Updated the page's data.",
+		}, nil
+	}
+	return p.confirmPublicStateWrite(ctx, hub, resolved, assistantwire.ArtifactStateOpSet, res.PendingID, res.ArtifactID, res.ArtifactTitle, res.Key, res.ValueBytes, res.ValuePreview)
+}
+
+func (p *Port) executeStateDelete(ctx context.Context, hub HubClient, resolved resolvedCaller, req modapi.WebPublishRequest) (modapi.WebPublishResult, error) {
+	if !resolved.Interactive {
+		return modapi.WebPublishResult{}, errors.New("web_publish: scheduled routines and background supervision have read-only access to published page data")
+	}
+	if strings.TrimSpace(string(req.TargetArtifactID)) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=state_delete")
+	}
+	if !req.Scope.Valid() {
+		return modapi.WebPublishResult{}, errors.New("web_publish: scope must be mine or public-read")
+	}
+	if strings.TrimSpace(req.Key) == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: key is required for action=state_delete")
+	}
+	if req.IfMatch != nil && *req.IfMatch < 0 {
+		return modapi.WebPublishResult{}, errors.New("web_publish: if_match must be non-negative")
+	}
+	res, err := hub.ArtifactsStateDelete(ctx, assistantwire.ArtifactStateDeleteParams{
+		ArtifactStateCaller: stateCallerOf(resolved),
+		ArtifactID:          req.TargetArtifactID,
+		Scope:               req.Scope,
+		Key:                 req.Key,
+		IfMatch:             req.IfMatch,
+	})
+	if err != nil {
+		return modapi.WebPublishResult{}, p.formatHubError(ctx, err)
+	}
+	if res.Status == assistantwire.ArtifactStateStatusApplied {
+		if !res.Deleted {
+			return modapi.WebPublishResult{
+				Status:     modapi.WebPublishOutcomeStateNotFound,
+				DataTrust:  assistantwire.ArtifactStateDataTrust,
+				ArtifactID: res.ArtifactID,
+				Scope:      res.Scope,
+				Message:    "The key was not present in the page's data.",
+			}, nil
+		}
+		return modapi.WebPublishResult{
+			Status:     modapi.WebPublishOutcomeStateDeleted,
+			DataTrust:  assistantwire.ArtifactStateDataTrust,
+			ArtifactID: res.ArtifactID,
+			Scope:      res.Scope,
+			Message:    "Deleted the key from the page's data.",
+		}, nil
+	}
+	return p.confirmPublicStateWrite(ctx, hub, resolved, assistantwire.ArtifactStateOpDelete, res.PendingID, res.ArtifactID, res.ArtifactTitle, res.Key, 0, "")
+}
+
+func (p *Port) confirmPublicStateWrite(
+	ctx context.Context,
+	hub HubClient,
+	resolved resolvedCaller,
+	op assistantwire.ArtifactStateOp,
+	pendingID assistantwire.ArtifactStatePendingID,
+	artifactID assistantwire.ArtifactID,
+	title, key string,
+	valueBytes int,
+	valuePreview string,
+) (modapi.WebPublishResult, error) {
+	if pendingID == "" {
+		return modapi.WebPublishResult{}, errors.New("web_publish: missing pending confirmation identifier for public page data change")
+	}
+	card := buildStateConfirmCard(p.host.Lang(ctx), p.now(), resolved, op, pendingID, artifactID, title, key, valueBytes, valuePreview)
+	ixID := wireids.InteractionID(card.interaction.ID)
+	waiter := p.registerStateWaiter(pendingID, ixID)
+	defer p.unregisterStateWaiter(waiter)
+
+	if err := hub.ArtifactsStateBindCard(ctx, assistantwire.ArtifactStateBindCardParams{
+		PendingID:     pendingID,
+		InteractionID: ixID,
+		QuestionText:  card.questionText,
+		ConfirmLabel:  card.confirmLabel,
+		DeclineLabel:  card.declineLabel,
+	}); err != nil {
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = hub.ArtifactsStateCancel(cancelCtx, assistantwire.ArtifactStateCancelParams{PendingID: pendingID})
+		cancel()
+		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: bind confirmation card: %w", err)
+	}
+
+	resolution, askErr := p.host.AskQuestion(ctx, card.interaction)
+
+	settled, hasSettled := waiter.get()
+	if !hasSettled && askErr == nil && !resolution.Cancel && !resolution.Dismiss {
+		timer := time.NewTimer(settlementWaitGrace)
+		select {
+		case <-waiter.done:
+			settled, hasSettled = waiter.get()
+		case <-timer.C:
+			settled, hasSettled = waiter.get()
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	} else if !hasSettled {
+		settled, hasSettled = waiter.get()
+	}
+
+	if hasSettled {
+		switch settled.Status {
+		case assistantwire.ArtifactStateSettledApplied:
+			if op == assistantwire.ArtifactStateOpDelete {
+				if !settled.Deleted {
+					return modapi.WebPublishResult{
+						Status:     modapi.WebPublishOutcomeStateNotFound,
+						DataTrust:  assistantwire.ArtifactStateDataTrust,
+						ArtifactID: artifactID,
+						Scope:      assistantwire.ArtifactStateScopePublicRead,
+						Message:    "The key was not present in the page's public data.",
+					}, nil
+				}
+				return modapi.WebPublishResult{
+					Status:     modapi.WebPublishOutcomeStateDeleted,
+					DataTrust:  assistantwire.ArtifactStateDataTrust,
+					ArtifactID: artifactID,
+					Scope:      assistantwire.ArtifactStateScopePublicRead,
+					Message:    "Deleted the key from the page's public data after owner confirmation.",
+				}, nil
+			}
+			return modapi.WebPublishResult{
+				Status:     modapi.WebPublishOutcomeStateWritten,
+				DataTrust:  assistantwire.ArtifactStateDataTrust,
+				ArtifactID: artifactID,
+				Scope:      assistantwire.ArtifactStateScopePublicRead,
+				StateItem:  settled.Item,
+				Message:    "Updated the page's public data after owner confirmation.",
+			}, nil
+		case assistantwire.ArtifactStateSettledDeclined:
+			return modapi.WebPublishResult{
+				Status:     modapi.WebPublishOutcomeDeclined,
+				ArtifactID: artifactID,
+				Scope:      assistantwire.ArtifactStateScopePublicRead,
+				Message:    "The owner chose not to change the page's public data.",
+			}, nil
+		case assistantwire.ArtifactStateSettledFailed:
+			code := cmp.Or(settled.ErrorCode, "unavailable")
+			msg := cmp.Or(settled.ErrorMessage, "could not apply public page data change")
+			return modapi.WebPublishResult{}, p.formatHubError(ctx, &rpc.Error{Code: code, Message: msg})
+		default:
+			return modapi.WebPublishResult{
+				Status:     modapi.WebPublishOutcomeCancelled,
+				ArtifactID: artifactID,
+				Scope:      assistantwire.ArtifactStateScopePublicRead,
+				Message:    "Confirmation ended without changing the page's public data.",
+			}, nil
+		}
+	}
+
+	// Clean up the pending confirmation on Hub so a cancelled/timed-out card can never apply later.
+	cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_ = hub.ArtifactsStateCancel(cancelCtx, assistantwire.ArtifactStateCancelParams{PendingID: pendingID})
+	cancel()
+	p.host.DismissQuestion(context.Background(), string(ixID))
+
+	return modapi.WebPublishResult{
+		Status:     modapi.WebPublishOutcomeCancelled,
+		ArtifactID: artifactID,
+		Scope:      assistantwire.ArtifactStateScopePublicRead,
+		Message:    "Confirmation ended without changing the page's public data.",
+	}, nil
 }

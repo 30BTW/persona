@@ -23,9 +23,18 @@ type mcpWebPublishArgs struct {
 	DownloadsPolicy     assistantwire.ArtifactDownloadsPolicy `json:"downloads_policy,omitempty"`
 	SuggestedExpiryDays *int                                  `json:"suggested_expiry_days,omitempty"`
 	Note                string                                `json:"note,omitempty"`
+	Scope               assistantwire.ArtifactStateScope      `json:"scope,omitempty"`
+	Key                 string                                `json:"key,omitempty"`
+	Value               assistantwire.ArtifactStateValue      `json:"value,omitempty"`
+	IfMatch             *int64                                `json:"if_match,omitempty"`
+	Prefix              string                                `json:"prefix,omitempty"`
+	Limit               int                                   `json:"limit,omitempty"`
+	Cursor              string                                `json:"cursor,omitempty"`
+	IncludeValues       bool                                  `json:"include_values,omitempty"`
 }
 
-const webPublishToolDesc = "Draft, update, list, withdraw, or unpublish public static web pages and multi-file static sites (including build output directories or zip archives) hosted on the configured publishing origin. First publishes always require owner preview and confirmation; subsequent updates from the same conversation or Agent session auto-update only if the owner explicitly opted in for that exact session and no security boundary changed. Interactive assistant conversations may also unpublish an active page they published."
+const webPublishToolDesc = "Draft, update, list, withdraw, or unpublish static web pages/sites on the publishing origin, and read or write their cloud state (state_list/state_get/state_set/state_delete; reading and 'mine' writes run directly, 'public-read' writes/deletes require owner confirmation). First publishes require owner preview and confirmation; same-session updates auto-update only if opted in with no security boundary change; interactive assistant chats may unpublish pages they published. " +
+	"Page storage (auto-injected in every HTML on offline/standard/open): window.persona.storage exposes ready, mode ('owner'|'visitor'|'preview'), signIn(), get(scope,key), set(scope,key,val,{ifMatch?}), delete(scope,key,{ifMatch?}), list(scope,{prefix?,limit?,cursor?,includeValues?}). Scopes: 'mine' (owner-only) and 'public-read' (owner writes, anyone with link reads). Use persona.storage for cross-device, long-term, or public data; localStorage/IndexedDB work directly with auto per-page key prefixing (any key names work; avoid Storage.prototype.*.call) for local temporary state only (~5 MB shared origin quota, browser may evict). Adapt UI to mode: hide edit controls for visitors; optionally add an owner sign-in button calling signIn() and <meta name=\"persona-login-badge\" content=\"off\"> to hide the corner badge. Never mutate/delete stored data on page load from URL params; never put passwords or secrets in public-read; do not register Service Workers; use relative paths for links and assets."
 
 var webPublishToolSchema = modapi.ToolSchema(`{
   "type": "object",
@@ -33,8 +42,8 @@ var webPublishToolSchema = modapi.ToolSchema(`{
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["publish", "list", "withdraw", "unpublish"],
-      "description": "Operation to perform: 'publish' (default) drafts or updates a static site, 'list' lists this owner's published sites and pending drafts, 'withdraw' cancels a pending draft, 'unpublish' takes down an active published page created from this conversation."
+      "enum": ["publish", "list", "withdraw", "unpublish", "state_list", "state_get", "state_set", "state_delete"],
+      "description": "Operation: 'publish' (default) drafts/updates a site, 'list' lists pages/drafts, 'withdraw' cancels a draft, 'unpublish' takes down a live page from this chat, 'state_list'/'state_get'/'state_set'/'state_delete' read or update a page's cloud data."
     },
     "title": {
       "type": "string",
@@ -68,7 +77,7 @@ var webPublishToolSchema = modapi.ToolSchema(`{
     },
     "target_artifact_id": {
       "type": "string",
-      "description": "Existing artifact_id to update (when action='publish') or take down (when action='unpublish', interactive assistant conversations only). Auto-updates silently only when the owner enabled auto-update for this exact conversation or Agent session and no boundary changed; otherwise opens a confirmation card."
+      "description": "Existing artifact_id to update ('publish'), take down ('unpublish', interactive assistant chats only), or read/write cloud data ('state_list', 'state_get', 'state_set', 'state_delete')."
     },
     "draft_id": {
       "type": "string",
@@ -92,6 +101,42 @@ var webPublishToolSchema = modapi.ToolSchema(`{
     "note": {
       "type": "string",
       "description": "Short changelog note recorded on the new version."
+    },
+    "scope": {
+      "type": "string",
+      "enum": ["mine", "public-read"],
+      "description": "Page storage scope for state_* actions: 'mine' (owner-only) or 'public-read' (visible to anyone with the link; writes/deletes require owner confirmation)."
+    },
+    "key": {
+      "type": "string",
+      "description": "State key for state_get/state_set/state_delete (1-128 bytes matching ^[A-Za-z0-9._:/-]+$ without '..')."
+    },
+    "value": {
+      "type": ["string", "number", "integer", "boolean", "object", "array", "null"],
+      "description": "JSON value to store for state_set (serialized <= 256 KiB)."
+    },
+    "if_match": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Optional expected revision for state_set/state_delete (0 = create only if absent, n > 0 = require revision n)."
+    },
+    "prefix": {
+      "type": "string",
+      "description": "Optional key prefix filter for state_list."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "Max keys per page for state_list (default 50, max 100)."
+    },
+    "cursor": {
+      "type": "string",
+      "description": "Pagination cursor returned by a previous state_list call."
+    },
+    "include_values": {
+      "type": "boolean",
+      "description": "Include values in state_list (total values capped at 64 KiB)."
     }
   }
 }`)
@@ -119,6 +164,14 @@ func (s service) mcpTool() modapi.MCPTool {
 				DownloadsPolicy:     args.DownloadsPolicy,
 				SuggestedExpiryDays: args.SuggestedExpiryDays,
 				Note:                args.Note,
+				Scope:               args.Scope,
+				Key:                 args.Key,
+				Value:               args.Value,
+				IfMatch:             args.IfMatch,
+				Prefix:              args.Prefix,
+				Limit:               args.Limit,
+				Cursor:              args.Cursor,
+				IncludeValues:       args.IncludeValues,
 			})
 			if err != nil {
 				return modapi.ToolResult{}, err
