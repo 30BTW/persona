@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,31 +22,50 @@ type manualQuotaRead struct {
 }
 
 func (c *Component) ManualAGYQuota(ctx context.Context, machine, launcher string) ([]LauncherHealth, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var records []LauncherHealth
+	var firstErr error
 	for _, d := range c.host.Devices(ctx) {
+		if err := ctx.Err(); err != nil {
+			return records, err
+		}
 		if !d.Reachable || machine != "" && d.ID != machine {
 			continue
 		}
 		list, known := c.LaunchersHere(ctx, d.ID)
 		names := []string{}
 		for _, l := range list {
-			if (l.Agent == "agy" || l.Name == "agy") && (launcher == "" || l.Name == launcher) {
+			if (l.Agent == "agy" || l.Name == "agy") && (launcher == "" || l.Name == launcher) && !slices.Contains(names, l.Name) {
 				names = append(names, l.Name)
 			}
 		}
-		if !known && launcher == "agy" {
+		if !known && launcher == "agy" && !slices.Contains(names, "agy") {
 			names = append(names, "agy")
 		}
 		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return records, err
+			}
 			if c.LauncherScopeErr(ctx, d.ID, name) != nil {
 				continue
 			}
 			if err := c.ManualAGYQuotaLauncher(ctx, d.ID, name); err != nil {
-				return records, err
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return records, err
+				}
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
 			}
 			h, _ := c.LauncherHealth(ctx, d.ID, name)
 			records = append(records, h)
 		}
+	}
+	if firstErr != nil {
+		return records, firstErr
 	}
 	if len(records) == 0 {
 		return nil, i18n.Err("assistant-start.manual_quota_no_launcher")
@@ -54,6 +74,9 @@ func (c *Component) ManualAGYQuota(ctx context.Context, machine, launcher string
 }
 
 func (c *Component) ManualAGYQuotaLauncher(ctx context.Context, machine, launcher string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	key := HealthKey(machine, launcher)
 	b := &c.health
 	b.Mu.Lock()
@@ -85,6 +108,11 @@ func (c *Component) ManualAGYQuotaLauncher(ctx context.Context, machine, launche
 	err := c.runManualAGYQuota(ctx, machine, launcher)
 	b.Mu.Lock()
 	job.err, job.At = err, time.Now()
+	if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		if b.ManualQuota[key] == job {
+			delete(b.ManualQuota, key)
+		}
+	}
 	close(job.done)
 	b.Mu.Unlock()
 	return err
@@ -112,6 +140,9 @@ func (c *Component) runManualAGYQuota(ctx context.Context, machine, launcher str
 		}
 		result, got := c.ProbeLauncherHealth(context.WithValue(ctx, manualQuotaProbeKey{}, true), machine, launcher, id)
 		if !got {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			return i18n.Err("assistant-start.manual_quota_failed")
 		}
 		quotaReadable = quotaReadable && result.quotaRefreshed

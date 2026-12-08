@@ -3,7 +3,9 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -135,5 +137,82 @@ func TestAGYManualQuotaAcceptsNonNativeWrapperWithoutNativeQuotaRefreshed(t *tes
 	}
 	if len(single) != 1 || single[0].State != models.HealthOK {
 		t.Fatalf("unexpected single-wrapper result: %+v", single)
+	}
+}
+
+func TestAGYManualQuotaCanceledCallerDoesNotPoisonDebounceCache(t *testing.T) {
+	t.Run("already canceled context does not cache failure", func(t *testing.T) {
+		s, f := launcherHealthHub(t)
+		f.checks["l4/agy"] = proto.LauncherCheck{QuotaRefreshed: true, OK: true, Agent: "agy", Model: "carbon"}
+
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := s.models().ManualAGYQuotaLauncher(canceled, "l4", "agy"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("ManualAGYQuotaLauncher(canceled) = %v, want context.Canceled", err)
+		}
+		if err := s.models().ManualAGYQuotaLauncher(t.Context(), "l4", "agy"); err != nil {
+			t.Fatalf("subsequent ManualAGYQuotaLauncher poisoned by canceled call: %v", err)
+		}
+		if h := healthState(s, "l4", "agy"); h.State != models.HealthOK {
+			t.Fatalf("health after follow-up = %+v, want ok", h)
+		}
+	})
+
+	t.Run("mid-probe cancellation returns context.Canceled and allows immediate retry", func(t *testing.T) {
+		s, f := launcherHealthHub(t)
+		firstCtx, cancelFirst := context.WithCancel(t.Context())
+		calls := 0
+		f.answerNode(assistantwire.DeviceLaunchersCheck, func(_ string, _ json.RawMessage) (any, error) {
+			calls++
+			if calls == 1 {
+				cancelFirst()
+				return nil, context.Canceled
+			}
+			return proto.LauncherCheck{QuotaRefreshed: true, OK: true, Agent: "agy", Model: "carbon"}, nil
+		})
+
+		if err := s.models().ManualAGYQuotaLauncher(firstCtx, "l4", "agy"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("first call = %v, want context.Canceled", err)
+		}
+		if err := s.models().ManualAGYQuotaLauncher(t.Context(), "l4", "agy"); err != nil {
+			t.Fatalf("retry immediately after canceled probe failed: %v", err)
+		}
+		if calls != 2 {
+			t.Fatalf("probe calls = %d, want 2", calls)
+		}
+	})
+}
+
+func TestAGYManualQuotaDeduplicatesRepeatedLauncherEntries(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	f.launcherList = append(f.launcherList, agyRuntimeLauncher, agyRuntimeLauncher)
+	f.checks["l4/agy"] = proto.LauncherCheck{QuotaRefreshed: true, OK: true, Agent: "agy", Model: "carbon"}
+
+	records, err := s.models().ManualAGYQuota(t.Context(), "l4", "")
+	if err != nil {
+		t.Fatalf("ManualAGYQuota = %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("ManualAGYQuota returned %d records for duplicate launcher entry, want 1", len(records))
+	}
+}
+
+func TestAGYManualQuotaContinuesAcrossSiblingLaunchersAfterFailure(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	wrapper := proto.Launcher{Name: "agy-work", Agent: "agy", Source: "path"}
+	f.launcherList = append(f.launcherList, agyRuntimeLauncher, wrapper)
+	// Built-in agy fails with manual_quota_unreadable, while agy-work succeeds.
+	f.checks["l4/agy"] = proto.LauncherCheck{QuotaRefreshed: false, OK: true, Agent: "agy", Model: "carbon"}
+	f.checks["l4/agy-work"] = proto.LauncherCheck{QuotaRefreshed: false, OK: true, Agent: "agy", Model: "carbon"}
+
+	records, err := s.models().ManualAGYQuota(t.Context(), "l4", "")
+	if err == nil {
+		t.Fatal("expected error from unreadable built-in agy")
+	}
+	if len(records) != 1 || records[0].Launcher != "agy-work" {
+		t.Fatalf("records = %+v, want sibling agy-work refreshed despite agy error", records)
+	}
+	if h := healthState(s, "l4", "agy-work"); h.State != models.HealthOK {
+		t.Fatalf("sibling agy-work health = %+v, want ok", h)
 	}
 }
