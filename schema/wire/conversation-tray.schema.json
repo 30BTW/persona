@@ -6,9 +6,10 @@
   "x-out": {
     "go": "server/internal/assistantwire/conversation_tray_gen.go",
     "ts": "web/src/lib/conversation-tray-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ConversationTrayWire.swift"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ConversationTrayWire.swift",
+    "arkts": "harmony/entry/src/main/ets/models/ConversationTrayWire.ets"
   },
-  "x-guard": ["kotlin", "arkts", "rust"],
+  "x-guard": ["kotlin", "rust"],
   "$defs": {
     "ConversationTray": {
       "description": "One conversation's tray. A tray with a new epoch replaces the one kept; within an epoch a lower rev loses to a higher one.",

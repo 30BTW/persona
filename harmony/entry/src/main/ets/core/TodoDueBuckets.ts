@@ -23,6 +23,8 @@ export interface DueBucketItemMeta {
   readonly done: boolean;
   readonly failedStart: boolean;
   readonly someday?: boolean;
+  readonly allDay?: boolean;
+  readonly dueDayMs?: number;
   readonly dueAtMs: number;
   readonly dueEndMs: number;
 }
@@ -175,8 +177,17 @@ export function projectFallbackDueBuckets(
   }
 
   overdue.sort((a: DueBucketItemMeta, b: DueBucketItemMeta) => b.dueEndMs - a.dueEndMs);
-  dueToday.sort((a: DueBucketItemMeta, b: DueBucketItemMeta) => a.dueAtMs - b.dueAtMs);
-  laterDated.sort((a: DueBucketItemMeta, b: DueBucketItemMeta) => a.dueAtMs - b.dueAtMs);
+  const compareSoonest = (a: DueBucketItemMeta, b: DueBucketItemMeta): number => {
+    const aDay = a.dueDayMs !== undefined && Number.isFinite(a.dueDayMs) ? a.dueDayMs : a.dueAtMs;
+    const bDay = b.dueDayMs !== undefined && Number.isFinite(b.dueDayMs) ? b.dueDayMs : b.dueAtMs;
+    if (aDay !== bDay) return aDay - bDay;
+    const aTimed = a.allDay === true ? 0 : 1;
+    const bTimed = b.allDay === true ? 0 : 1;
+    if (aTimed !== bTimed) return aTimed - bTimed;
+    return a.dueAtMs - b.dueAtMs;
+  };
+  dueToday.sort(compareSoonest);
+  laterDated.sort(compareSoonest);
 
   const buckets: DueProjectedBucket[] = [];
   const bucketedIds: string[] = [];
@@ -203,5 +214,384 @@ export function projectFallbackDueBuckets(
     undatedIds,
     undatedCount: undatedIds.length,
     usedServerBuckets: false
+  };
+}
+
+export const PERSONAL_TODOS_FILTER_STORAGE_KEY: string = 'personalTodos.filter';
+export const PERSONAL_TODOS_CALENDAR_DAY_STORAGE_KEY: string = 'personalTodos.calendar.day';
+export const CORE_TASKS_FILTER_STORAGE_KEY: string = 'tasks.filter';
+export const PERSONAL_TODOS_DUE_KEYS: readonly string[] = ['overdue', 'due_today', 'later'];
+
+export interface PersonalTodoSearchable {
+  readonly title: string;
+  readonly notes?: string;
+  readonly section?: string;
+  readonly steps?: readonly string[];
+}
+
+/** Personal To-dos search (`#25601`): matches trimmed words against title, notes, section, and checklist steps. */
+export function matchesPersonalTodoSearch(item: PersonalTodoSearchable, query: string): boolean {
+  const needle = (query || '').trim().toLocaleLowerCase();
+  if (!needle) return true;
+  if ((item.title || '').toLocaleLowerCase().includes(needle)) return true;
+  if ((item.notes || '').toLocaleLowerCase().includes(needle)) return true;
+  if ((item.section || '').toLocaleLowerCase().includes(needle)) return true;
+  if (item.steps) {
+    for (const step of item.steps) {
+      if ((step || '').toLocaleLowerCase().includes(needle)) return true;
+    }
+  }
+  return false;
+}
+
+export interface PersonalDueSectionItem {
+  readonly id: string;
+}
+
+export interface PersonalDueSectionResult<T extends PersonalDueSectionItem> {
+  readonly key: string;
+  readonly titleKey: string;
+  readonly count: number;
+  readonly items: readonly T[];
+}
+
+/**
+ * Joins hub/module due groups (`overdue`, `due_today`, `later`) onto visible items in exact module order
+ * (`#25695` / `#25915`), preserving total counts unless narrowed by search.
+ */
+export function projectPersonalDueSections<T extends PersonalDueSectionItem>(
+  groups: readonly DueBucketGroupInput[],
+  shown: readonly T[],
+  narrowed: boolean
+): PersonalDueSectionResult<T>[] {
+  const byId = new Map<string, T>();
+  for (const item of shown) {
+    if (item.id && !byId.has(item.id)) byId.set(item.id, item);
+  }
+  const drawn = new Set<string>();
+  const out: PersonalDueSectionResult<T>[] = [];
+  for (const group of groups) {
+    if (!PERSONAL_TODOS_DUE_KEYS.includes(group.key)) continue;
+    const items: T[] = [];
+    for (const id of group.todoIds) {
+      if (!id || drawn.has(id)) continue;
+      const item = byId.get(id);
+      if (!item) continue;
+      drawn.add(id);
+      items.push(item);
+    }
+    if (items.length === 0) continue;
+    const count = narrowed
+      ? items.length
+      : (Number.isFinite(group.totalCount) && group.totalCount >= items.length ? group.totalCount : items.length);
+    out.push({
+      key: group.key,
+      titleKey: dueBucketTitleKey(group.key),
+      count,
+      items
+    });
+  }
+  return out;
+}
+
+export interface ParsedCivilDay {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+}
+
+/** Parses `"yyyy-MM-dd"` civil dates (`#25915` reopen-where-it-was). Rejects malformed or rollover dates. */
+export function parseStoredCivilDay(raw: string | undefined | null): ParsedCivilDay | undefined {
+  const clean = (raw || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) {
+    return undefined;
+  }
+  const check = new Date(year, month - 1, day, 12, 0, 0, 0);
+  if (check.getFullYear() !== year || check.getMonth() !== month - 1 || check.getDate() !== day) {
+    return undefined;
+  }
+  return { year, month, day };
+}
+
+export function formatStoredCivilDay(dateOrMs: Date | number): string {
+  const date = typeof dateOrMs === 'number' ? new Date(dateOrMs) : dateOrMs;
+  if (!Number.isFinite(date.getTime())) return '';
+  const y = String(date.getFullYear()).padStart(4, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
+}
+
+/**
+ * Resolves the calendar day anchor when reopening Personal To-dos (`#25915`):
+ * returns `openedAtMs` when nothing valid is saved or the saved day is already today;
+ * otherwise returns noon local time on the remembered civil day so DST transitions stay stable.
+ */
+export function resolveRememberedCalendarAnchor(savedDay: string | undefined | null, openedAtMs: number): number {
+  const parsed = parseStoredCivilDay(savedDay);
+  if (!parsed) return openedAtMs;
+  const today = new Date(openedAtMs);
+  if (today.getFullYear() === parsed.year && today.getMonth() + 1 === parsed.month && today.getDate() === parsed.day) {
+    return openedAtMs;
+  }
+  return new Date(parsed.year, parsed.month - 1, parsed.day, 12, 0, 0, 0).getTime();
+}
+
+export function normalizeRememberedTodoFilter(
+  raw: string | undefined | null,
+  allowed: readonly string[],
+  fallback: string
+): string {
+  const clean = (raw || '').trim();
+  return clean && allowed.includes(clean) ? clean : fallback;
+}
+
+export function isTodoItemOverdue(
+  dueByMs: number,
+  isDone: boolean,
+  nowMs: number,
+  inOverdueBucket: boolean = false
+): boolean {
+  if (isDone) return false;
+  if (inOverdueBucket) return true;
+  return Number.isFinite(dueByMs) && dueByMs < nowMs;
+}
+
+export interface DueGroupsWireItem {
+  readonly id: string;
+  readonly due_at?: string;
+  readonly due_date?: string;
+  readonly open?: boolean;
+  readonly done_at?: string;
+  readonly someday_until?: string;
+}
+
+export interface DueGroupsWireGroup {
+  readonly key: 'overdue' | 'due_today' | 'later';
+  readonly total_count: number;
+  readonly visible_count: number;
+  readonly todo_ids: string[];
+}
+
+export interface DueGroupsWireOutput {
+  readonly groups: DueGroupsWireGroup[];
+  readonly next_boundary?: string;
+  readonly zone: string;
+}
+
+interface ZonedCivilParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+}
+
+const zonedFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getZonedFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = zonedFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+    zonedFormatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+function resolveZoneName(zone?: string): string {
+  const trimmed = (zone || '').trim();
+  if (!trimmed || trimmed === 'Local') {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch (_) {
+      return 'UTC';
+    }
+  }
+  return trimmed;
+}
+
+function zonedPartsAt(utcMs: number, timeZone: string): ZonedCivilParts {
+  const parts = getZonedFormatter(timeZone).formatToParts(new Date(utcMs));
+  let year = 0;
+  let month = 1;
+  let day = 1;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const part of parts) {
+    if (part.type === 'year') year = Number(part.value);
+    else if (part.type === 'month') month = Number(part.value);
+    else if (part.type === 'day') day = Number(part.value);
+    else if (part.type === 'hour') hour = Number(part.value) % 24;
+    else if (part.type === 'minute') minute = Number(part.value);
+    else if (part.type === 'second') second = Number(part.value);
+  }
+  return { year, month, day, hour, minute, second };
+}
+
+function zonedOffsetMinutes(utcMs: number, timeZone: string): number {
+  const p = zonedPartsAt(utcMs, timeZone);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  const truncatedUtc = Math.floor(utcMs / 1000) * 1000;
+  return Math.round((asUtc - truncatedUtc) / 60000);
+}
+
+function zonedMidnightUtcMs(year: number, month: number, day: number, timeZone: string): number {
+  const approx = Date.UTC(year, month - 1, day, 0, 0, 0);
+  const firstOffset = zonedOffsetMinutes(approx, timeZone);
+  const candidate = approx - firstOffset * 60000;
+  const secondOffset = zonedOffsetMinutes(candidate, timeZone);
+  return approx - secondOffset * 60000;
+}
+
+function civilDayNumber(year: number, month: number, day: number): number {
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+}
+
+function formatZonedRfc3339(utcMs: number, timeZone: string): string {
+  const p = zonedPartsAt(utcMs, timeZone);
+  const pad2 = (n: number): string => String(n).padStart(2, '0');
+  const datePart = String(p.year).padStart(4, '0') + '-' + pad2(p.month) + '-' + pad2(p.day);
+  const timePart = pad2(p.hour) + ':' + pad2(p.minute) + ':' + pad2(p.second);
+  const offsetMin = zonedOffsetMinutes(utcMs, timeZone);
+  if (offsetMin === 0) return datePart + 'T' + timePart + 'Z';
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  return datePart + 'T' + timePart + sign + pad2(Math.floor(abs / 60)) + ':' + pad2(abs % 60);
+}
+
+interface ComputedDueEntry {
+  readonly idx: number;
+  readonly id: string;
+  readonly atMs: number | undefined;
+  readonly dayOrd: number | undefined;
+  readonly dayStartMs: number | undefined;
+  readonly allDay: boolean;
+}
+
+/**
+ * Exact client-side implementation of hub `duegroups` / Personal To-dos `due` bucketing
+ * (`spec/fixtures/due-groups/cases.json`) across UTC, Local, and IANA time zones.
+ */
+export function computeDueGroups(
+  items: readonly DueGroupsWireItem[],
+  nowMs: number,
+  zone: string = 'UTC'
+): DueGroupsWireOutput {
+  const tz = resolveZoneName(zone);
+  const outZone = zone === 'Local' ? tz : (zone || 'UTC');
+  const nowParts = zonedPartsAt(nowMs, tz);
+  const todayOrd = civilDayNumber(nowParts.year, nowParts.month, nowParts.day);
+
+  const overdue: ComputedDueEntry[] = [];
+  const dueToday: ComputedDueEntry[] = [];
+  const later: ComputedDueEntry[] = [];
+  let nextBoundaryMs: number | undefined = undefined;
+  const noteBoundary = (candidateMs: number | undefined): void => {
+    if (candidateMs === undefined || !Number.isFinite(candidateMs)) return;
+    if (nextBoundaryMs === undefined || candidateMs < nextBoundaryMs) {
+      nextBoundaryMs = candidateMs;
+    }
+  };
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.open === false || item.done_at) continue;
+    const somedayMs = item.someday_until ? Date.parse(item.someday_until) : Number.NaN;
+    if (Number.isFinite(somedayMs) && somedayMs > nowMs) continue;
+
+    let atMs: number | undefined = undefined;
+    let dayOrd: number | undefined = undefined;
+    let dayStartMs: number | undefined = undefined;
+    let allDay = false;
+
+    if (item.due_at) {
+      const parsedAt = Date.parse(item.due_at);
+      if (Number.isFinite(parsedAt)) {
+        atMs = parsedAt;
+        const p = zonedPartsAt(parsedAt, tz);
+        dayOrd = civilDayNumber(p.year, p.month, p.day);
+        dayStartMs = zonedMidnightUtcMs(p.year, p.month, p.day, tz);
+      }
+    } else if (item.due_date) {
+      const parsedDay = parseStoredCivilDay(item.due_date);
+      if (parsedDay) {
+        allDay = true;
+        dayOrd = civilDayNumber(parsedDay.year, parsedDay.month, parsedDay.day);
+        dayStartMs = zonedMidnightUtcMs(parsedDay.year, parsedDay.month, parsedDay.day, tz);
+        const nextDay = new Date(Date.UTC(parsedDay.year, parsedDay.month - 1, parsedDay.day + 1));
+        atMs = zonedMidnightUtcMs(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), tz);
+      }
+    }
+
+    const entry: ComputedDueEntry = { idx: i, id: item.id, atMs, dayOrd, dayStartMs, allDay };
+    if (atMs !== undefined && nowMs >= atMs) {
+      overdue.push(entry);
+    } else if (atMs !== undefined && dayOrd === todayOrd) {
+      dueToday.push(entry);
+      noteBoundary(atMs);
+    } else {
+      later.push(entry);
+      if (dayStartMs !== undefined) {
+        noteBoundary(dayStartMs);
+      }
+    }
+  }
+
+  overdue.sort((a: ComputedDueEntry, b: ComputedDueEntry) => (b.atMs! - a.atMs!) || (a.idx - b.idx));
+  const compareSoonestEntry = (a: ComputedDueEntry, b: ComputedDueEntry): number => {
+    const aHasDay = a.dayOrd !== undefined;
+    const bHasDay = b.dayOrd !== undefined;
+    if (aHasDay !== bHasDay) return aHasDay ? -1 : 1;
+    if (aHasDay && bHasDay && a.dayOrd !== b.dayOrd) return a.dayOrd! - b.dayOrd!;
+    const aTimed = a.allDay ? 0 : 1;
+    const bTimed = b.allDay ? 0 : 1;
+    if (aTimed !== bTimed) return aTimed - bTimed;
+    const aAt = a.atMs ?? 0;
+    const bAt = b.atMs ?? 0;
+    if (aAt !== bAt) return aAt - bAt;
+    return a.idx - b.idx;
+  };
+  dueToday.sort(compareSoonestEntry);
+  later.sort(compareSoonestEntry);
+
+  const makeGroup = (key: 'overdue' | 'due_today' | 'later', list: readonly ComputedDueEntry[]): DueGroupsWireGroup => ({
+    key,
+    total_count: list.length,
+    visible_count: list.length,
+    todo_ids: list.map((e: ComputedDueEntry) => e.id)
+  });
+
+  const groups: DueGroupsWireGroup[] = [
+    makeGroup('overdue', overdue),
+    makeGroup('due_today', dueToday),
+    makeGroup('later', later)
+  ];
+
+  if (nextBoundaryMs !== undefined) {
+    return {
+      groups,
+      next_boundary: formatZonedRfc3339(nextBoundaryMs, tz),
+      zone: outZone
+    };
+  }
+  return {
+    groups,
+    zone: outZone
   };
 }

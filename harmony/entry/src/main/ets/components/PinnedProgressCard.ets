@@ -1,5 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { PinnedProgressView, PinnedViewCount } from '../core/PinnedProgressModel';
+import {
+  extractProgressSortingLabel,
+  PinnedProgressView,
+  PinnedViewCount
+} from '../core/PinnedProgressModel';
+import { WorkingArcSpinner } from './StatusMotionMarks';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
@@ -42,8 +47,15 @@ export struct SummaryLine {
     return this.view.counts.slice(0, 4);
   }
 
+  private sortingLabel(): string {
+    return extractProgressSortingLabel(this.view.view);
+  }
+
   private lineAccessibilityText(): string {
     const parts: string[] = [tr('summary_open_title').replace('{title}', this.displayTitle())];
+    if (this.sortingLabel()) {
+      parts.push(this.sortingLabel());
+    }
     const counts = this.visibleCounts();
     for (let i = 0; i < counts.length; i++) {
       parts.push(counts[i].label + ' ' + String(counts[i].count));
@@ -110,6 +122,21 @@ export struct SummaryLine {
             ForEach(this.visibleCounts(), (entry: PinnedViewCount, idx: number) => {
               this.countBadge(entry)
             }, (entry: PinnedViewCount, idx: number) => entry.label + ':' + entry.color + ':' + String(entry.count) + ':' + String(idx))
+          }
+          if (this.sortingLabel()) {
+            Row({ space: Tokens.spaceXs }) {
+              WorkingArcSpinner({ diameter: 11, tint: Colors.workingMark, surface: Color.Transparent, showCoreDot: true })
+                .accessibilityLevel('no')
+              Text(this.sortingLabel())
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.working)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(VerticalAlign.Center)
+            .id('summary-line.sorting')
           }
         }
         .layoutWeight(1)

@@ -9,8 +9,14 @@ import { TODO_HUB_CHOICES, TODO_HUB_SECTIONS, TodoHubCounts, TodoHubRow, todoHub
 import { TODO_LIST_SECTIONS, type TodoListSection } from './TodoViewWire';
 import { TODO_BOARD_DUE_KEYS, type TodoBoardDue, type TodoBoardDueGroup, type TodoBoardProjection } from './TodoBoardWire';
 import {
+  formatStoredCivilDay,
+  matchesPersonalTodoSearch,
+  normalizeRememberedTodoFilter,
+  PERSONAL_TODOS_CALENDAR_DAY_STORAGE_KEY,
+  PERSONAL_TODOS_FILTER_STORAGE_KEY,
   projectDueBuckets,
   projectFallbackDueBuckets,
+  resolveRememberedCalendarAnchor,
   type DueBucketGroupInput,
   type DueBucketItemMeta,
   type DueBucketProjectionOutcome
@@ -385,6 +391,8 @@ export class TodoWorkspaceItem {
   source: Record<string, Object> = {};
   brief: Record<string, Object> = {};
   lineage: Record<string, Object>[] = [];
+  section: string = '';
+  steps: string[] = [];
   externalEntities: ExternalEntityLike[] = [];
   raw: string = '{}';
 
@@ -446,6 +454,24 @@ export class TodoWorkspaceItem {
     this.source = Wire.object(data, 'source');
     this.brief = Wire.object(data, 'brief');
     this.lineage = Wire.rows(data, 'lineage');
+    this.section = Wire.text(data, 'section').trim();
+    const stepList: string[] = [];
+    const rawSteps = Array.isArray(data['steps'])
+      ? (data['steps'] as Object[])
+      : Array.isArray(data['checklist'])
+        ? (data['checklist'] as Object[])
+        : [];
+    for (const rawStep of rawSteps) {
+      if (typeof rawStep === 'string') {
+        const s = (rawStep as string).trim();
+        if (s) stepList.push(s);
+      } else if (rawStep && typeof rawStep === 'object' && !Array.isArray(rawStep)) {
+        const rec = rawStep as Record<string, Object>;
+        const title = Wire.text(rec, 'title', Wire.text(rec, 'text')).trim();
+        if (title) stepList.push(title);
+      }
+    }
+    this.steps = stepList;
     this.externalEntities = parseLocalExternalEntities(
       Array.isArray(data['external_entities'])
         ? (data['external_entities'] as Object[])
@@ -1002,7 +1028,8 @@ export class TodoWorkspace {
       await this.draftWrites;
       const saved = Wire.parse(await client.loadView('todo-workspace'));
       if (this.ownerClient !== client || !this.loadCurrent(this.rootClient, revision)) return;
-      this.search = Wire.text(saved, 'search');
+      // Search is ephemeral per page open (#25601 / #25915): never restored across reopens.
+      this.search = '';
       this.scopeFilter = normalizeTodoScope(Wire.text(saved, 'scope'));
       this.statusFilter = ['all'].concat(TODO_STATES).includes(Wire.text(saved, 'status')) ? Wire.text(saved, 'status', 'all') : 'all';
       const rawGroup = Wire.text(saved, 'group');
@@ -1031,6 +1058,22 @@ export class TodoWorkspace {
       const monthStyle = Wire.text(saved, 'calendarMonthStyle');
       this.calendarMonthStyle = VALID_CALENDAR_MONTH_STYLES.includes(monthStyle) ? monthStyle : 'stacked';
       this.calendarShowSystemEvents = Wire.bool(saved, 'calendarShowSystemEvents');
+      if (typeof client.captureView === 'function') {
+        try {
+          const savedDueFilter = await client.captureView(PERSONAL_TODOS_FILTER_STORAGE_KEY).read();
+          if (this.ownerClient !== client || !this.loadCurrent(this.rootClient, revision)) return;
+          if (savedDueFilter.trim()) {
+            this.dueFilter = normalizeRememberedTodoFilter(savedDueFilter, TODO_DUE_FILTERS, 'all');
+          }
+        } catch (_) {}
+        try {
+          const savedCalDay = await client.captureView(PERSONAL_TODOS_CALENDAR_DAY_STORAGE_KEY).read();
+          if (this.ownerClient !== client || !this.loadCurrent(this.rootClient, revision)) return;
+          if (savedCalDay.trim()) {
+            this.calendarAnchor = resolveRememberedCalendarAnchor(savedCalDay, Date.now());
+          }
+        } catch (_) {}
+      }
     } catch (_) { if (this.ownerClient === client && this.loadCurrent(this.rootClient, revision)) this.error = 'draft_restore_failed'; }
     finally { if (this.ownerClient===client && this.loadCurrent(this.rootClient,revision)) this.calendarReady=true; }
   }
@@ -1041,8 +1084,8 @@ export class TodoWorkspace {
     const scope=this.ownerScope,rootScope=this.rootScope,group=this.groupId,manager=this.managerId;
     const current=():boolean => client.scope()===scope && root.scope()===rootScope && root.profile.id===group && client.profile.manager===manager;
     if (!current()) return;
-    const value = JSON.stringify(Wire.payload(['search','scope','status','group','due','order','hubUnfolded','viewMode','boardSubMode','calendar','calendarMode','calendarDate','calendarMonthStyle','calendarShowSystemEvents'],
-      [this.search,this.scopeFilter,this.statusFilter,this.groupBy,this.dueFilter,this.order,this.hubUnfolded,this.viewMode,this.boardSubMode,this.calendarOpen,this.calendarMode,todoDayKey(new Date(this.calendarAnchor)),this.calendarMonthStyle,this.calendarShowSystemEvents]));
+    const value = JSON.stringify(Wire.payload(['scope','status','group','due','order','hubUnfolded','viewMode','boardSubMode','calendar','calendarMode','calendarDate','calendarMonthStyle','calendarShowSystemEvents'],
+      [this.scopeFilter,this.statusFilter,this.groupBy,this.dueFilter,this.order,this.hubUnfolded,this.viewMode,this.boardSubMode,this.calendarOpen,this.calendarMode,todoDayKey(new Date(this.calendarAnchor)),this.calendarMonthStyle,this.calendarShowSystemEvents]));
     const epoch=client.viewRevision('todo-workspace');
     this.draftWrites = this.draftWrites.catch(() => {}).then(async () => {
       if (current()) await client.saveView('todo-workspace',value,epoch);
@@ -1078,6 +1121,12 @@ export class TodoWorkspace {
     if (!TODO_CALENDAR_MODES.includes(mode) || !Number.isFinite(new Date(anchor).getTime())) return;
     this.calendarOpen=open; this.viewMode = open ? 'calendar' : (this.viewMode === 'board' ? 'board' : 'list');
     this.calendarMode=mode; this.calendarAnchor=anchor; this.saveViewLater();
+    if (this.ownerClient && typeof this.ownerClient.captureView === 'function') {
+      const civilDay = formatStoredCivilDay(anchor);
+      if (civilDay) {
+        void this.ownerClient.captureView(PERSONAL_TODOS_CALENDAR_DAY_STORAGE_KEY).write(civilDay).catch(() => {});
+      }
+    }
   }
   setCalendarMonthStyle(style: string): void {
     if (!VALID_CALENDAR_MONTH_STYLES.includes(style)) return;
@@ -1281,7 +1330,13 @@ export class TodoWorkspace {
     this.statusFilter = value; this.saveViewLater();
   }
   setDueFilter(value:string):void {
-    if (TODO_DUE_FILTERS.includes(value)) { this.dueFilter=value; this.saveViewLater(); }
+    if (TODO_DUE_FILTERS.includes(value)) {
+      this.dueFilter=value;
+      this.saveViewLater();
+      if (this.ownerClient && typeof this.ownerClient.captureView === 'function') {
+        void this.ownerClient.captureView(PERSONAL_TODOS_FILTER_STORAGE_KEY).write(value).catch(() => {});
+      }
+    }
   }
   setOrder(value:string):void {
     if (TODO_LIST_ORDERS.includes(value)) { this.order=value; this.saveViewLater(); }
@@ -1451,7 +1506,10 @@ export class TodoWorkspace {
         this.boardProjection = undefined;
       }
       const inlineDue = Wire.object(inlineBoard, 'due');
-      this.boardDue = Array.isArray(inlineDue['groups']) ? (inlineDue as Object as TodoBoardDue) : undefined;
+      const topDue = Wire.object(result, 'due');
+      this.boardDue = Array.isArray(inlineDue['groups'])
+        ? (inlineDue as Object as TodoBoardDue)
+        : (Array.isArray(topDue['groups']) ? (topDue as Object as TodoBoardDue) : undefined);
       this.items = items;
       this.syncSessions(owner.client);
       if (this.viewMode === 'board') {
@@ -2233,7 +2291,15 @@ export class TodoWorkspace {
   searchMatches(todo: TodoWorkspaceItem, query: string): boolean {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return true;
-    const values: string[] = [todo.title, todo.notes, todo.project, this.projectTitle(todo),
+    if (matchesPersonalTodoSearch({
+      title: todo.title,
+      notes: todo.notes,
+      section: todo.section,
+      steps: todo.steps
+    }, query)) {
+      return true;
+    }
+    const values: string[] = [todo.project, this.projectTitle(todo),
       Wire.text(todo.thread, 'title'), Wire.text(todo.source, 'channel'),
       todo.wait?.waiting_on || '', todo.wait?.reason || '', todo.wait?.step || ''];
     todo.agents.forEach((agent: TodoWorkspaceAgent) => values.push(agent.title, agent.cwd));
@@ -2348,6 +2414,10 @@ export class TodoWorkspace {
     return items.map((item: TodoWorkspaceItem): DueBucketItemMeta => {
       const atMs = item.dueAt ? Date.parse(item.dueAt) : Number.NaN;
       const dayMs = item.dueDate ? dayFromKey(item.dueDate) : Number.NaN;
+      const atDayMs = Number.isFinite(atMs)
+        ? new Date(new Date(atMs).getFullYear(), new Date(atMs).getMonth(), new Date(atMs).getDate()).getTime()
+        : dayMs;
+      const allDay = !Number.isFinite(atMs) && Number.isFinite(dayMs);
       const endMs = Number.isFinite(atMs)
         ? atMs
         : (Number.isFinite(dayMs) ? new Date(dayMs).setHours(23, 59, 59, 999) + 1 : Number.NaN);
@@ -2368,6 +2438,8 @@ export class TodoWorkspace {
         done: item.isDone() || cancelled,
         failedStart: !!item.startError,
         someday,
+        allDay,
+        dueDayMs: atDayMs,
         dueAtMs: Number.isFinite(atMs) ? atMs : dayMs,
         dueEndMs: endMs
       };
@@ -2553,7 +2625,8 @@ export class TodoWorkspace {
     return row;
   }
 
-  lineageResources(todo: TodoWorkspaceItem): ResourceRow[] {
+  lineageResources(todo: TodoWorkspaceItem, includeDerivedLineage: boolean = true): ResourceRow[] {
+    if (!includeDerivedLineage) return [];
     const rows: ResourceRow[] = [];
     for (const step of todo.lineage) {
       const id = Wire.text(step, 'todo_id');

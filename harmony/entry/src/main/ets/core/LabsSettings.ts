@@ -21,6 +21,9 @@ export const LAB_ID_SETTINGS_V2: string = 'settings_v2';
 export const LAB_ID_OWNER_WORDS_TRIAGE: string = 'owner_words_triage_enabled';
 export const LAB_ID_VERIFY_DRAWER: string = 'verify_drawer';
 export const VERIFY_DRAWER_STORAGE_KEY: string = 'persona.labs.verify_drawer';
+export const LAB_ID_SIDEBAR_DERIVED_NAV: string = 'sidebar-derived-nav';
+export const SIDEBAR_DERIVED_NAV_STORAGE_KEY: string = 'persona.labs.sidebar_derived_nav';
+export const WORKSPACE_NAMING_VERSION: string = 'workspace-naming/v1';
 export const TODOS_V2_MANAGER_HEADER: string = 'X-Persona-Manager';
 
 export const TODOS_V2_AUTO_SEEN_OPTIONS: readonly TodosV2AutoSeen[] = ['off', 'subtasks', 'all_autonomous'];
@@ -1045,5 +1048,121 @@ export function buildSkillImportRefOpPayload(
   const cleanEnv = (environment || '').trim();
   if (cleanEnv) payload['environment'] = cleanEnv;
   return payload;
+}
+
+// ── Derived Sidebar Navigation & Todo Lineage Labs Gate (#25967) and Unified Workspace Settings (#25975) ──
+
+let sidebarDerivedNavState: boolean = false;
+const sidebarDerivedNavListeners: Set<(enabled: boolean) => void> = new Set();
+
+export function parseSidebarDerivedNavEnabled(raw: string | undefined | null): boolean {
+  const clean = (raw || '').trim().toLowerCase();
+  return clean === '1' || clean === 'true';
+}
+
+export function serializeSidebarDerivedNavEnabled(enabled: boolean): string {
+  return enabled ? '1' : '0';
+}
+
+export function isSidebarDerivedNavEnabled(): boolean {
+  return sidebarDerivedNavState;
+}
+
+export function setSidebarDerivedNavEnabled(enabled: boolean): void {
+  const next = enabled === true;
+  sidebarDerivedNavState = next;
+  sidebarDerivedNavListeners.forEach((listener: (val: boolean) => void) => {
+    try {
+      listener(next);
+    } catch (_) {}
+  });
+}
+
+export function subscribeSidebarDerivedNav(listener: (enabled: boolean) => void): () => void {
+  sidebarDerivedNavListeners.add(listener);
+  return (): void => {
+    sidebarDerivedNavListeners.delete(listener);
+  };
+}
+
+export function resetSidebarDerivedNavForTests(): void {
+  sidebarDerivedNavState = false;
+  sidebarDerivedNavListeners.clear();
+}
+
+export interface SidebarDerivedNavFieldDescriptor {
+  readonly id: string;
+  readonly kind: 'toggle';
+  readonly defaultValue: boolean;
+  readonly titleKey: string;
+  readonly descriptionKey: string;
+}
+
+export interface SidebarDerivedNavDocument {
+  readonly schema_version: string;
+  readonly id: string;
+  readonly field: string;
+  readonly defaultValue: boolean;
+  readonly value: boolean;
+  readonly titleKey: string;
+  readonly descriptionKey: string;
+  readonly scopeKey: string;
+  readonly activationKey: string;
+  readonly rollbackKey: string;
+}
+
+export function buildSidebarDerivedNavDocument(enabled: boolean): SidebarDerivedNavDocument {
+  return {
+    schema_version: 'configuration/v1',
+    id: LAB_ID_SIDEBAR_DERIVED_NAV,
+    field: 'derived_nav',
+    defaultValue: false,
+    value: enabled === true,
+    titleKey: 'labs_sidebar_derived_nav_title',
+    descriptionKey: 'labs_sidebar_derived_nav_hint',
+    scopeKey: 'labs_scope_this_device',
+    activationKey: 'labs_sidebar_derived_nav_activation',
+    rollbackKey: 'labs_sidebar_derived_nav_rollback'
+  };
+}
+
+export interface WorkspaceNamingManagerInfo {
+  readonly manager?: string;
+  readonly workspace_naming_version?: string;
+}
+
+/**
+ * Shows unified Workspace Naming inside Assistant / Persona settings when the active manager
+ * matches `WORKSPACE_NAMING_VERSION` (`#25975`), independent of task-workspace module flags.
+ */
+export function shouldShowWorkspaceNamingSection(
+  info: WorkspaceNamingManagerInfo | undefined | null,
+  activeManager: string
+): boolean {
+  if (!info) return false;
+  const infoMgr = (info.manager || '').trim();
+  const targetMgr = (activeManager || '').trim();
+  if (!infoMgr || infoMgr !== targetMgr) return false;
+  return (info.workspace_naming_version || '').trim() === WORKSPACE_NAMING_VERSION;
+}
+
+/** Returns unified Task Workspace summary wording (`#25975`: direction notes & task notifications, without split workspace naming). */
+export function resolveTaskWorkspaceSettingsHintKey(workspaceModuleActive: boolean): string {
+  return workspaceModuleActive ? 'assistant_task_workspace_moved_hint' : 'assistant_task_workspace_enable_hint';
+}
+
+export interface LegacySettingsRedirect {
+  readonly tab: string;
+  readonly anchor: string;
+}
+
+/** Maps legacy `?tab=task-workspace#workspace-naming|workspace-preference` redirects onto unified Persona settings (`#25975`). */
+export function resolveLegacySettingsRedirect(tab: string, anchor: string): LegacySettingsRedirect | null {
+  const cleanTab = (tab || '').trim();
+  const cleanAnchor = (anchor || '').trim().replace(/^#/, '');
+  if (cleanTab === 'task-workspace' && (cleanAnchor === 'workspace-naming' || cleanAnchor === 'workspace-preference')) {
+    return { tab: 'persona', anchor: cleanAnchor };
+  }
+  return null;
 }
 

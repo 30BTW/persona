@@ -16,6 +16,8 @@ import {
   buildHandOffToExistingAgentRequest,
   buildNewAgentHandOffRawJson,
   combineNewAgentHandOffNotes,
+  CORE_TASKS_FILTER_STORAGE_KEY,
+  CORE_TASKS_SEARCH_DEBOUNCE_MS,
   CORE_TASKS_TAB_FILTERS,
   coreTaskIdleCueKey,
   coreTaskPhaseLabelKey,
@@ -26,9 +28,11 @@ import {
   formatCoreTaskStatusLabelKey,
   isTaskManagerOffline,
   isTaskNotFound,
+  isTaskSearchUnavailable,
   isTasksContractsUnavailable,
   isTerminalCoreTaskPhase,
   mergeCoreTaskPages,
+  normalizeRememberedCoreTasksFilter,
   offersCoreTaskHandOff,
   parseCoreTaskDetailResponse,
   parseCoreTasksListResponse,
@@ -36,7 +40,8 @@ import {
   projectCoreTaskCriterion,
   resolveProgressNoNewKey,
   resolveTasksCapability,
-  shouldContinueCoreTaskPaging
+  shouldContinueCoreTaskPaging,
+  supportsCoreTasksSearch
 } from '../core/TasksKernel';
 import type {
   CoreTasksTabFilter,
@@ -151,6 +156,9 @@ export struct CoreTasksView {
   @Local private paneWidth: number = 360;
   @Local private filter: CoreTasksTabFilter = 'active';
   @Local private query: string = '';
+  @Local private hubQuery: string = '';
+  @Local private loadedHubQuery: string = '';
+  @Local private searchRefused: boolean = false;
   @Local private tasks: TasksKernelItemSummary[] = [];
   @Local private counts: TasksKernelCounts = { open: 0, closed: 0, needs_you: 0 };
   @Local private nextCursor: string = '';
@@ -186,8 +194,10 @@ export struct CoreTasksView {
   private mounted: boolean = false;
   private lastScope: string = '';
   private listSeq: number = 0;
+  private filterSeq: number = 0;
   private detailSeq: number = 0;
   private opCounter: number = 0;
+  private searchTimer: number = -1;
   private activeTextInputs: Set<string> = new Set<string>();
 
   private activeLocale(): string {
@@ -377,10 +387,44 @@ export struct CoreTasksView {
   aboutToAppear(): void {
     this.mounted = true;
     this.lastScope = this.model.scope();
-    if (!this.directDetailOnly) {
+    void this.restoreFilterAndLoad();
+    this.openInitialTaskDetail(true);
+  }
+
+  private async restoreFilterAndLoad(): Promise<void> {
+    const owner = this.model;
+    const gen = owner.connectionGeneration();
+    const scope = owner.scope();
+    const fSeq = ++this.filterSeq;
+    if (owner.profile?.id && typeof owner.captureView === 'function') {
+      try {
+        const saved = await owner.captureView(CORE_TASKS_FILTER_STORAGE_KEY).read();
+        if (!this.mounted || this.filterSeq !== fSeq || owner !== this.model || !owner.owns(gen, scope)) {
+          return;
+        }
+        this.filter = normalizeRememberedCoreTasksFilter(saved);
+      } catch (_) {
+        if (!this.mounted || this.filterSeq !== fSeq || owner !== this.model || !owner.owns(gen, scope)) {
+          return;
+        }
+      }
+    }
+    if (this.mounted && !this.directDetailOnly && this.filterSeq === fSeq && owner === this.model && owner.owns(gen, scope)) {
       void this.loadList(true);
     }
-    this.openInitialTaskDetail(true);
+  }
+
+  private clearSearchDebounce(): void {
+    if (this.searchTimer !== -1) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+  }
+
+  private rememberFilter(tab: CoreTasksTabFilter): void {
+    if (this.model.profile?.id && typeof this.model.captureView === 'function') {
+      void this.model.captureView(CORE_TASKS_FILTER_STORAGE_KEY).write(tab).catch(() => {});
+    }
   }
 
   @Monitor('initialTaskId', 'initialTaskManager', 'directDetailOnly')
@@ -390,13 +434,21 @@ export struct CoreTasksView {
   }
 
   aboutToDisappear(): void {
+    this.clearSearchDebounce();
     this.clearTextInputsFocus();
     this.mounted = false;
+    this.filterSeq++;
     this.listSeq++;
     this.detailSeq++;
   }
 
   private resetScopeState(): void {
+    this.clearSearchDebounce();
+    this.filterSeq++;
+    this.query = '';
+    this.hubQuery = '';
+    this.loadedHubQuery = '';
+    this.searchRefused = false;
     this.tasks = [];
     this.counts = { open: 0, closed: 0, needs_you: 0 };
     this.nextCursor = '';
@@ -431,7 +483,7 @@ export struct CoreTasksView {
       this.lastScope = currentScope;
       this.resetScopeState();
       if (!this.directDetailOnly) {
-        void this.loadList(true);
+        void this.restoreFilterAndLoad();
       }
       this.openInitialTaskDetail(false);
       return;
@@ -468,7 +520,8 @@ export struct CoreTasksView {
         online: m.state === 'online' || Wire.bool(data, 'online', true),
         tasks_contracts_v1: Wire.has(data, 'tasks_contracts_v1') ? Wire.bool(data, 'tasks_contracts_v1') : undefined,
         tasks_write_routes_v1: Wire.has(data, 'tasks_write_routes_v1') ? Wire.bool(data, 'tasks_write_routes_v1') : undefined,
-        tasks_inbox_v1: Wire.has(data, 'tasks_inbox_v1') ? Wire.bool(data, 'tasks_inbox_v1') : undefined
+        tasks_inbox_v1: Wire.has(data, 'tasks_inbox_v1') ? Wire.bool(data, 'tasks_inbox_v1') : undefined,
+        tasks_search_v1: Wire.has(data, 'tasks_search_v1') ? Wire.bool(data, 'tasks_search_v1') : undefined
       };
     });
   }
@@ -502,8 +555,80 @@ export struct CoreTasksView {
     return prefix + '-' + String(Date.now()) + '-' + String(this.opCounter);
   }
 
+  private searchOnHub(): boolean {
+    return supportsCoreTasksSearch({
+      roster: this.rosterEntries(),
+      targetManager: this.activeManagerId()
+    });
+  }
+
+  private activeSearchWords(): string {
+    return this.query.trim();
+  }
+
+  private isLoadedOnlySearch(): boolean {
+    const words = this.activeSearchWords();
+    return !!words && (!this.searchOnHub() || this.searchRefused);
+  }
+
+  private loadedInCurrentFilterCount(): number {
+    return filterCoreTaskSummaries(this.tasks, this.filter, '').length;
+  }
+
+  private onQueryChanged(val: string): void {
+    this.query = val;
+    const words = val.trim();
+    if (!words) {
+      this.searchRefused = false;
+    }
+    this.clearSearchDebounce();
+    if (!words || !this.searchOnHub() || this.searchRefused) {
+      if (this.hubQuery) {
+        this.hubQuery = '';
+        void this.loadList(true);
+      }
+      return;
+    }
+    const targetWords = words;
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = -1;
+      if (!this.mounted || this.activeSearchWords() !== targetWords || !this.searchOnHub() || this.searchRefused) {
+        return;
+      }
+      if (this.hubQuery !== targetWords) {
+        this.hubQuery = targetWords;
+        void this.loadList(true);
+      }
+    }, CORE_TASKS_SEARCH_DEBOUNCE_MS);
+  }
+
+  private submitSearch(): void {
+    const words = this.activeSearchWords();
+    this.clearSearchDebounce();
+    if (!words || !this.searchOnHub() || this.searchRefused) return;
+    if (this.hubQuery !== words) {
+      this.hubQuery = words;
+      void this.loadList(true);
+    }
+  }
+
+  private clearSearch(): void {
+    this.onQueryChanged('');
+  }
+
+  private isSearchPending(): boolean {
+    if (this.loadError) return false;
+    const words = this.activeSearchWords();
+    if (words && this.searchOnHub() && !this.searchRefused) {
+      return this.searchTimer !== -1 || this.hubQuery !== words || this.loadedHubQuery !== words;
+    }
+    return this.loading && this.loadedHubQuery !== '';
+  }
+
   private visibleTasks(): TasksKernelItemSummary[] {
-    return filterCoreTaskSummaries(this.tasks, this.filter, this.query);
+    const words = this.activeSearchWords();
+    const localQuery = this.loadedHubQuery && this.loadedHubQuery === words && !this.searchRefused ? '' : words;
+    return filterCoreTaskSummaries(this.tasks, this.filter, localQuery);
   }
 
   private canLoadMore(): boolean {
@@ -536,11 +661,13 @@ export struct CoreTasksView {
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
     const manager = this.activeManagerId();
-    if (resetCache) {
+    const activeHubQuery = !this.searchRefused ? this.hubQuery.trim() : '';
+    const bypassEtag = resetCache || !!activeHubQuery;
+    if (bypassEtag) {
       this.etag = '';
       this.nextCursor = '';
     }
-    if (!this.tasks.length || resetCache) this.loading = true;
+    if (!this.tasks.length || bypassEtag) this.loading = true;
     this.loadError = '';
     this.contractsUnavailable = false;
     this.managerOffline = false;
@@ -548,8 +675,9 @@ export struct CoreTasksView {
     const req = buildCoreTasksListRequest({
       filter: this.filter,
       limit: CORE_TASKS_PAGE_LIMIT,
+      search: activeHubQuery || undefined,
       manager,
-      etag: resetCache ? '' : this.etag
+      etag: bypassEtag ? '' : this.etag
     });
 
     try {
@@ -562,7 +690,8 @@ export struct CoreTasksView {
         this.counts = parsed.counts;
         this.nextCursor = parsed.next_cursor;
       }
-      if (parsed.etag) this.etag = parsed.etag;
+      this.loadedHubQuery = activeHubQuery;
+      if (!activeHubQuery && parsed.etag) this.etag = parsed.etag;
       if (parsed.revision) this.revision = parsed.revision;
       this.loading = false;
       this.refreshing = false;
@@ -571,6 +700,14 @@ export struct CoreTasksView {
       this.loading = false;
       this.refreshing = false;
       if (err instanceof HttpFailure) {
+        if (isTaskSearchUnavailable(err.status, err.code) && (!!activeHubQuery || !!this.activeSearchWords())) {
+          this.searchRefused = true;
+          this.hubQuery = '';
+          this.loadedHubQuery = '';
+          this.loadError = '';
+          void this.loadList(true);
+          return;
+        }
         if (isTasksContractsUnavailable(err.status, err.code)) {
           this.contractsUnavailable = true;
           this.loadError = 'core_tasks_unavailable';
@@ -595,10 +732,12 @@ export struct CoreTasksView {
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
     const cursor = this.nextCursor;
+    const activeHubQuery = !this.searchRefused ? this.hubQuery.trim() : '';
     const req = buildCoreTasksListRequest({
       filter: this.filter,
       limit: CORE_TASKS_PAGE_LIMIT,
       cursor,
+      search: activeHubQuery || undefined,
       manager: this.activeManagerId()
     });
     this.loadingMore = true;
@@ -611,9 +750,19 @@ export struct CoreTasksView {
         this.counts = parsed.counts;
         this.nextCursor = parsed.next_cursor !== cursor ? parsed.next_cursor : '';
       }
-      if (parsed.etag) this.etag = parsed.etag;
+      if (!activeHubQuery && parsed.etag) this.etag = parsed.etag;
       if (parsed.revision) this.revision = parsed.revision;
-    } catch (_) {
+    } catch (err) {
+      if (this.mounted && seq === this.listSeq && owner === this.model && owner.owns(gen, scope) &&
+        err instanceof HttpFailure && isTaskSearchUnavailable(err.status, err.code) && (!!activeHubQuery || !!this.activeSearchWords())) {
+        this.loadingMore = false;
+        this.searchRefused = true;
+        this.hubQuery = '';
+        this.loadedHubQuery = '';
+        this.loadError = '';
+        void this.loadList(true);
+        return;
+      }
       // Keep already-loaded rows intact on paging error.
     } finally {
       if (this.mounted && seq === this.listSeq && owner === this.model && owner.owns(gen, scope)) {
@@ -880,7 +1029,9 @@ export struct CoreTasksView {
         .onClick(() => {
           if (this.filter === tab) return;
           Haptics.selection();
+          this.filterSeq++;
           this.filter = tab;
+          this.rememberFilter(tab);
           void this.loadList(true);
         })
         .id('core_tasks.filter.' + tab)
@@ -992,9 +1143,11 @@ export struct CoreTasksView {
           .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.isCompact) })
           .minFontScale(Tokens.typeMinScale('bodyUi'))
           .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .accessibilityText(tr('core_tasks_search_placeholder'))
           .onFocus(() => { this.setTextFieldFocused('search', true); })
           .onBlur(() => { this.setTextFieldFocused('search', false); })
-          .onChange((val: string) => { this.query = val; })
+          .onChange((val: string) => { this.onQueryChanged(val); })
+          .onSubmit(() => { this.submitSearch(); })
           .id('core_tasks.search')
 
         Button({ type: ButtonType.Circle }) {
@@ -1056,27 +1209,53 @@ export struct CoreTasksView {
 
       Refresh({ refreshing: $$this.refreshing }) {
         List({ space: Tokens.spaceS }) {
-          if (this.loading && !this.tasks.length) {
+          if ((this.loading && (!this.tasks.length || (!this.activeSearchWords() && this.loadedHubQuery !== ''))) ||
+              (!this.visibleTasks().length && this.isSearchPending())) {
             ListItem() {
               PersonaSkeleton({ variant: 'list_row', rows: 4, identity: 'core_tasks.skeleton' })
             }
           } else if (!this.visibleTasks().length) {
             ListItem() {
-              PersonaEmptyState({
-                symbol: this.query.trim() ? Symbols.search : $r('sys.symbol.list_checkmark'),
-                title: this.query.trim()
-                  ? tr('core_tasks_empty_search_title')
-                  : tr('core_tasks_empty_' + this.filter + '_title'),
-                message: this.query.trim()
-                  ? tr('core_tasks_empty_search_body')
-                  : tr('core_tasks_empty_' + this.filter + '_body'),
-                actionLabel: this.query.trim() ? tr('clear') : tr('refresh'),
-                identity: 'core_tasks.empty',
-                onAction: () => {
-                  if (this.query.trim()) this.query = '';
-                  else void this.loadList(true);
+              Column({ space: Tokens.spaceS }) {
+                PersonaEmptyState({
+                  symbol: this.activeSearchWords() ? Symbols.search : $r('sys.symbol.list_checkmark'),
+                  title: this.activeSearchWords()
+                    ? tr('core_tasks_search_empty_title').replace('{query}', this.activeSearchWords())
+                    : tr('core_tasks_empty_' + this.filter + '_title'),
+                  message: this.activeSearchWords()
+                    ? (this.isLoadedOnlySearch()
+                      ? tr('core_tasks_search_empty_loaded_body')
+                          .replace('{filter}', this.filterLabel(this.filter))
+                          .replace('{count}', String(this.loadedInCurrentFilterCount()))
+                      : tr('core_tasks_search_empty_hub_body')
+                          .replace('{filter}', this.filterLabel(this.filter)))
+                    : tr('core_tasks_empty_' + this.filter + '_body'),
+                  actionLabel: this.activeSearchWords() ? tr('core_tasks_search_clear') : tr('refresh'),
+                  identity: 'core_tasks.empty',
+                  onAction: () => {
+                    if (this.activeSearchWords()) this.clearSearch();
+                    else void this.loadList(true);
+                  }
+                })
+                if (this.activeSearchWords() && this.isLoadedOnlySearch() && this.canLoadMore()) {
+                  Row() {
+                    Button(this.loadingMore ? tr('loading') : tr('core_tasks_load_more'), { type: ButtonType.Capsule })
+                      .constraintSize({ minWidth: 120, minHeight: Tokens.controlBar })
+                      .padding({ left: Tokens.spaceL, right: Tokens.spaceL })
+                      .backgroundColor(Colors.control)
+                      .fontColor(Colors.link)
+                      .fontSize(Tokens.typeSize('caption', this.isCompact))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .enabled(!this.loadingMore)
+                      .onClick(() => { void this.loadMore(); })
+                      .id('core_tasks.search.load_more')
+                  }
+                  .width('100%')
+                  .justifyContent(FlexAlign.Center)
                 }
-              })
+              }
+              .width('100%')
             }
           } else {
             ForEach(this.visibleTasks(), (task: TasksKernelItemSummary) => {
@@ -1085,6 +1264,21 @@ export struct CoreTasksView {
               }
             }, (task: TasksKernelItemSummary) => task.manager + '|' + task.id + '|' + task.phase + '|' + task.updated_at + '|' +
               (task.idle ? task.idle.reason + '|' + (task.idle.since || '') : ''))
+
+            if (this.isLoadedOnlySearch()) {
+              ListItem() {
+                Text(tr('core_tasks_search_loaded_only').replace('{count}', String(this.loadedInCurrentFilterCount())))
+                  .fontSize(Tokens.typeSize('caption', this.isCompact))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+                  .fontFeature(Tokens.tabularNumerals)
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .padding({ top: Tokens.spaceS, bottom: Tokens.spaceS })
+                  .id('core_tasks.search.loaded_only')
+              }
+            }
 
             if (this.canLoadMore()) {
               ListItem() {

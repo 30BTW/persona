@@ -9,7 +9,18 @@ export interface PinnedViewCount {
   readonly color: string;
 }
 
+export const PROGRESS_SORT_ACTION_ID: string = 'sort';
+export const PROGRESS_UNDO_ACTION_PREFIX: string = 'undo:';
 export const SUMMARY_BORDER_MEDIUM: number = 1.5;
+
+export interface ProgressCardActionSpec {
+  readonly id: string;
+  readonly title: string;
+  readonly reply: string;
+  readonly confirm: string;
+  readonly pushPage: string;
+  readonly source: 'item' | 'button' | 'menu';
+}
 
 export interface PinnedProgressView {
   readonly id: string;
@@ -307,9 +318,11 @@ export function mergePinnedAwareViews(
     const nextNeedsLook = incoming['needs_look'] === true || nextBody['needs_look'] === true;
     const prevEntryCount = parseSummaryEntryCount(prevBody['entry_count'] ?? previous['entry_count']);
     const nextEntryCount = parseSummaryEntryCount(nextBody['entry_count'] ?? incoming['entry_count']);
+    const prevSorting = extractProgressSortingLabel(prevBody) || extractProgressSortingLabel(previous);
+    const nextSorting = extractProgressSortingLabel(nextBody) || extractProgressSortingLabel(incoming);
     const pinOrLookChangedAtSameVersion = Object.keys(previous).length > 0 &&
       prevVersion === version &&
-      (prevPin !== nextPin || prevNeedsLook !== nextNeedsLook || prevEntryCount !== nextEntryCount);
+      (prevPin !== nextPin || prevNeedsLook !== nextNeedsLook || prevEntryCount !== nextEntryCount || prevSorting !== nextSorting);
     if (!Object.keys(previous).length || prevVersion < version || pinOrLookChangedAtSameVersion) {
       const normalized = normalizeTaskViewRecord(incoming);
       if (nextPin === 'top') {
@@ -436,8 +449,108 @@ export function lineSummaryViewKey(
     summary.needsLook ? '1' : '0',
     String(summary.entryCount),
     summary.title,
-    countsKey
+    countsKey,
+    extractProgressSortingLabel(summary.view)
   ].join('::');
+}
+
+function appendCollectedAction(
+  out: ProgressCardActionSpec[],
+  seenIds: Set<string>,
+  rawAction: Object | undefined | null,
+  fallbackTitle: string,
+  source: 'item' | 'button' | 'menu'
+): void {
+  const act = asRec(rawAction);
+  const id = asStr(act, 'id');
+  if (!id || seenIds.has(id)) return;
+  seenIds.add(id);
+  const push = asRec(act['push']);
+  out.push({
+    id,
+    title: fallbackTitle,
+    reply: asStr(act, 'reply'),
+    confirm: asStr(act, 'confirm'),
+    pushPage: asStr(push, 'page'),
+    source
+  });
+}
+
+/**
+ * Collects every declared action across the progress card's root page and nested `pages`
+ * (item `action`, `button.action`, and row `"…"` menu `actions[].action` including `sort` and `undo:<id>`).
+ */
+export function collectProgressViewActions(rawView: Record<string, Object> | undefined): ProgressCardActionSpec[] {
+  const root = asRec(rawView);
+  if (Object.keys(root).length === 0) return [];
+  const body = Object.keys(asRec(root['view'])).length > 0 ? asRec(root['view']) : root;
+  const pages: Record<string, Object>[] = [body];
+  const rawPages = asRec(body['pages']);
+  for (const pageKey of Object.keys(rawPages)) {
+    const page = asRec(rawPages[pageKey]);
+    if (Object.keys(page).length > 0) pages.push(page);
+  }
+  const out: ProgressCardActionSpec[] = [];
+  const seenIds = new Set<string>();
+  for (const page of pages) {
+    const sections = Array.isArray(page['sections']) ? (page['sections'] as Object[]) : [];
+    for (const rawSection of sections) {
+      const sec = asRec(rawSection);
+      const items = Array.isArray(sec['items']) ? (sec['items'] as Object[]) : [];
+      for (const rawItem of items) {
+        const it = asRec(rawItem);
+        const itemTitle = asStr(it, 'title') || asStr(it, 'text');
+        appendCollectedAction(out, seenIds, it['action'], itemTitle, 'item');
+        const btn = asRec(it['button']);
+        appendCollectedAction(out, seenIds, btn['action'], asStr(btn, 'title') || itemTitle, 'button');
+        const menu = Array.isArray(it['actions']) ? (it['actions'] as Object[]) : [];
+        for (const rawMenuItem of menu) {
+          const entry = asRec(rawMenuItem);
+          appendCollectedAction(out, seenIds, entry['action'], asStr(entry, 'title') || itemTitle, 'menu');
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** True while the progress card offers a `'sort'` batch action button (`#25904`). */
+export function hasProgressSortButton(rawView: Record<string, Object> | undefined): boolean {
+  return collectProgressViewActions(rawView).some((a: ProgressCardActionSpec) => a.id === PROGRESS_SORT_ACTION_ID);
+}
+
+/** Extracts the active sorting loading label (e.g. from `type: 'loading'` in the `confirm`/`to_sort` section). */
+export function extractProgressSortingLabel(rawView: Record<string, Object> | undefined): string {
+  const root = asRec(rawView);
+  if (Object.keys(root).length === 0) return '';
+  const body = Object.keys(asRec(root['view'])).length > 0 ? asRec(root['view']) : root;
+  const rawSections = Array.isArray(body['sections']) ? (body['sections'] as Object[]) : [];
+  for (const rawSec of rawSections) {
+    const sec = asRec(rawSec);
+    const secKey = (asStr(sec, 'key') || asStr(sec, 'id')).toLowerCase();
+    if (secKey !== 'confirm' && secKey !== 'to_sort') continue;
+    const items = Array.isArray(sec['items']) ? (sec['items'] as Object[]) : [];
+    for (const rawItem of items) {
+      const it = asRec(rawItem);
+      if (asStr(it, 'type').toLowerCase() === 'loading') {
+        const title = asStr(it, 'title') || asStr(it, 'text');
+        if (title) return title;
+      }
+    }
+  }
+  return '';
+}
+
+/** True while Persona is actively sorting to-sort items on the card (`#25904`). */
+export function isProgressConfirmSorting(rawView: Record<string, Object> | undefined): boolean {
+  return !!extractProgressSortingLabel(rawView);
+}
+
+/** Collects `'undo:<entry>'` row-menu actions on the card or its record page (`#25904`). */
+export function collectProgressUndoActions(rawView: Record<string, Object> | undefined): ProgressCardActionSpec[] {
+  return collectProgressViewActions(rawView).filter(
+    (a: ProgressCardActionSpec) => a.source === 'menu' && a.id.startsWith(PROGRESS_UNDO_ACTION_PREFIX)
+  );
 }
 
 /** Identifies `'task'` carryover feed cards marked `reason: "handover"` (`f0d27a8683`). */

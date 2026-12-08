@@ -29,14 +29,18 @@ export * from './InboxSuggestionErrors.ts';
 export const CAPABILITY_TASKS_CONTRACTS: string = 'tasks_contracts_v1';
 export const CAPABILITY_TASKS_WRITE_ROUTES: string = 'tasks_write_routes_v1';
 export const CAPABILITY_TASKS_INBOX: string = 'tasks_inbox_v1';
+export const CAPABILITY_TASKS_SEARCH: string = 'tasks_search_v1';
 
 export const TASK_REVISION_HEADER: string = 'X-Persona-Tasks-Revision';
 export const TASKS_MANAGER_HEADER: string = 'X-Persona-Manager';
 export const TASKS_OP_ID_HEADER: string = 'X-Persona-Op-Id';
+export const CORE_TASKS_SEARCH_DEBOUNCE_MS: number = 300;
+export const CORE_TASKS_FILTER_STORAGE_KEY: string = 'tasks.filter';
 
 export const CODE_TASK_NOT_FOUND: string = 'task_not_found';
 export const CODE_TASKS_CONTRACTS_UNAVAILABLE: string = 'tasks_contracts_unavailable';
 export const CODE_TASK_REVISION_UNAVAILABLE: string = 'task_revision_unavailable';
+export const CODE_TASK_SEARCH_UNAVAILABLE: string = 'task_search_unavailable';
 export const CODE_ASSISTANT_OFFLINE: string = 'assistant_offline';
 
 export type CoreTasksTabFilter = 'active' | 'needs_you' | 'closed';
@@ -71,6 +75,7 @@ export interface TasksKernelManagerEntry {
   readonly tasks_contracts_v1?: boolean;
   readonly tasks_write_routes_v1?: boolean;
   readonly tasks_inbox_v1?: boolean;
+  readonly tasks_search_v1?: boolean;
 }
 
 export interface TasksKernelCapability {
@@ -433,8 +438,36 @@ export function isTasksContractsUnavailable(status: number, code: string = ''): 
   return status === 409 && code.trim() === CODE_TASKS_CONTRACTS_UNAVAILABLE;
 }
 
+export function isTaskSearchUnavailable(status: number, code: string = ''): boolean {
+  return status === 409 && code.trim() === CODE_TASK_SEARCH_UNAVAILABLE;
+}
+
 export function isTaskManagerOffline(status: number, code: string = ''): boolean {
   return status === 503 && code.trim() === CODE_ASSISTANT_OFFLINE;
+}
+
+/**
+ * Checks whether the target manager (or every online manager on a merged view) advertises
+ * `tasks_search_v1` in the roster (`#25673` / `#25938`). Never trusts hello/features alone.
+ */
+export function supportsCoreTasksSearch(input: TasksKernelCapabilityInput): boolean {
+  const roster = input.roster || [];
+  if (roster.length === 0) return false;
+  const target = (input.targetManager || '').trim();
+  if (target) {
+    const entry = roster.find((m: TasksKernelManagerEntry) => m.id.trim() === target);
+    return !!entry && entry.online === true && entry.tasks_search_v1 === true;
+  }
+  const online = roster.filter((m: TasksKernelManagerEntry) => m.online === true);
+  return online.length > 0 && online.every((m: TasksKernelManagerEntry) => m.tasks_search_v1 === true);
+}
+
+export function normalizeRememberedCoreTasksFilter(raw: string | undefined | null): CoreTasksTabFilter {
+  const clean = (raw || '').trim();
+  if (CORE_TASKS_TAB_FILTERS.includes(clean as CoreTasksTabFilter)) {
+    return clean as CoreTasksTabFilter;
+  }
+  return 'active';
 }
 
 export function buildTasksManagerHeaders(
@@ -460,6 +493,7 @@ export function buildCoreTasksListRequest(opts: {
   filter?: CoreTasksTabFilter;
   limit?: number;
   cursor?: string;
+  search?: string;
   manager?: string;
   etag?: string;
 } = {}): TasksKernelHttpRequest {
@@ -472,6 +506,10 @@ export function buildCoreTasksListRequest(opts: {
   }
   if (opts.cursor && opts.cursor.trim()) {
     params.push('cursor=' + enc(opts.cursor.trim()));
+  }
+  const trimmedSearch = (opts.search || '').trim();
+  if (trimmedSearch) {
+    params.push('q=' + enc(trimmedSearch));
   }
   const path = '/api/v1/tasks' + (params.length > 0 ? '?' + params.join('&') : '');
   const extra: Record<string, string> = {};
@@ -944,11 +982,8 @@ export function matchesCoreTaskFilter(
 
   const q = query.trim().toLocaleLowerCase();
   if (!q) return true;
-  return (
-    task.title.toLocaleLowerCase().includes(q) ||
-    task.id.toLocaleLowerCase().includes(q) ||
-    (task.wait?.reason || '').toLocaleLowerCase().includes(q)
-  );
+  // Client loaded-row search inspects title only; full title+notes search runs on supporting managers via `q=`.
+  return task.title.toLocaleLowerCase().includes(q);
 }
 
 export function filterCoreTaskSummaries(
