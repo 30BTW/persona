@@ -4,6 +4,22 @@ The history of the rules in `docs/design/DESIGN_SYSTEM.md`: what was decided, wh
 
 ## 2026-12
 
+- **12-08 The manager sorts each conversation's tray; clients draw it** (#25810, the owner chose the recommended
+  option C and the six recommended points D1 to D6): which entry above the composer each task, Agent opened by hand,
+  plan and message card is in, its order, the top-level row it folds under and each entry's number are the manager's
+  (`ConversationTray`, `server/internal/assistant/tray`), sent with the feed and as `assistant_tray`; the hub only
+  relays it. Every client takes the web's entries (Needs you, To verify, In progress, Parked, Persona reviewing,
+  Finished), so iPhone gains Parked and Persona reviewing and a supervisor's review no longer moves to Needs you after
+  an hour (D1). The tray is the composer's Needs you carrier: it replaces the `assistant_needs` payload of
+  `docs/design/proposals/todos-redesign.md` 7.3 and the 11-19 entry below, whose `AssistantNeeds` reservation in
+  `schema/wire/todo-view.schema.json` goes when Needs you moves into the tray (D3). A restore from shelved is the hub's
+  `restored_at`, a Finished row's × moves to the hub with Finished, and Later stays on the device until Needs you moves
+  (D4). Against an older hub In progress shows no number and still opens, while Needs you keeps the client's own number
+  (D5). The progress card's In progress section reads the tray's (D6, #23240). Replaces: each client sorting and
+  counting its own tray. Rejected: a hub copy of the In progress number alone (the rows would stay the clients' and
+  could disagree with it) and the hub's to-do sections grouped by root (a different taxonomy from the tray's rows).
+  Where: `docs/protocol/protocol.md` ("Conversation tray"); `docs/protocol/rolling-upgrade-compatibility.md`
+  ("Conversation tray"); `spec/fixtures/entries/README.md` ("The tray").
 - **12-03 Done holds only closed to-dos; a seen but unclosed one waits in Check and close** (#19378, the owner chose
   option A: a to-do whose Agent finished a turn the owner had looked at sat in Done with an empty tick and the Agent's
   "Finished, unread", although nobody had closed it): rule 9a now files such a to-do in a section of its own, Check and

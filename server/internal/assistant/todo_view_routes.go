@@ -285,7 +285,7 @@ func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapsh
 	if s.todoViewsSeen(gen, p, nil) {
 		s.todoViewDiffers()
 	}
-	s.todosCounted(gen, p) // the counts view's to-dos (counts_view.go)
+	s.todosCounted(gen, p, list) // the counts view's to-dos and the trays' rows (counts_view.go)
 	return todoListSnapshot{rows: list, projection: p, settings: cfg}, nil
 }
 

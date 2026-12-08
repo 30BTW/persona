@@ -30,18 +30,18 @@ func sessionKey(machine, session string) string { return machine + "/" + session
 type book struct {
 	now          time.Time
 	sideFold     bool
+	list         []*proto.Session // the sessions, in the order the caller gave them
 	sessions     map[string]*proto.Session
 	interactions []proto.Interaction
 	byID         map[string]*proto.Interaction
 	runs         map[string][]*proto.Interaction
 }
 
-func newBook(sessions []proto.Session, interactions []proto.Interaction, now time.Time, sideFold bool) *book {
-	b := &book{now: now, sideFold: sideFold, sessions: make(map[string]*proto.Session, len(sessions)),
+func newBook(sessions []*proto.Session, interactions []proto.Interaction, now time.Time, sideFold bool) *book {
+	b := &book{now: now, sideFold: sideFold, list: sessions, sessions: make(map[string]*proto.Session, len(sessions)),
 		interactions: interactions, byID: make(map[string]*proto.Interaction, len(interactions)),
 		runs: map[string][]*proto.Interaction{}}
-	for i := range sessions {
-		s := &sessions[i]
+	for _, s := range sessions {
 		b.sessions[sessionKey(s.MachineID, s.SessionID)] = s
 	}
 	for i := range interactions {

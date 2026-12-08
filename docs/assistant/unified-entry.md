@@ -148,6 +148,11 @@ retire, while the checkout is retained (`docs/integrations/engines.md` "Task wor
 
 ### Needs you and In progress: each thing once (#3387)
 
+**Who sorts it (#25810).** The manager sorts each conversation's tray by the rules below and sends it with the feed
+and on every change ([protocol.md](../protocol/protocol.md), "Conversation tray"); `spec/fixtures/entries` pins it, and
+`server/internal/assistant/tray` and the clients replay the same cases. Clients move to drawing it entry by entry, In
+progress first; until then each sorts its own as described here, and against a hub without it keeps doing so.
+
 Above the Assistant's composer, **Needs you** lists the user's turn and **In progress** the work that does not need
 them. On the web, **Parked** is their peer for external waits, including ready review/merge waits (#9325), not a fold
 inside active work. Each thing is one row in exactly one entry, Needs you first; task badges use the shared open-count

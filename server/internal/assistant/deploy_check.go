@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/githubdiag"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -249,8 +250,7 @@ func (s *Service) compareGitHub(ctx context.Context, repo string, number int, hu
 			s.logf("deploy verification unavailable: %v; no global pause for unconfigured authentication", r.Err)
 			return r
 		}
-		var response *githubReadError
-		if errors.As(r.Err, &response) && response.kind == "permission" {
+		if githubdiag.IsPermission(r.Err) {
 			// Authorization failures are not evidence that GitHub is down for other PRs.
 			s.logf("deploy verification unavailable: %v; no global pause for permission errors", r.Err)
 			return r
@@ -759,17 +759,17 @@ func (g githubForge) get(ctx context.Context, path string, out any) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("GitHub network error: %s", githubDiagnostic(err.Error()))
+		return fmt.Errorf("GitHub network error: %s", githubdiag.Diagnostic(err.Error()))
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		// Preserve diagnostics while keeping the compare endpoint's missing-commit semantics.
-		return fmt.Errorf("%w: %w", errForgeNotFound, githubResponseError(resp))
+		return fmt.Errorf("%w: %w", errForgeNotFound, githubdiag.ResponseError(resp))
 	case resp.StatusCode == http.StatusUnprocessableEntity:
-		return fmt.Errorf("%w: %w", errForgeUnprocessable, githubResponseError(resp))
+		return fmt.Errorf("%w: %w", errForgeUnprocessable, githubdiag.ResponseError(resp))
 	case resp.StatusCode != http.StatusOK:
-		return githubResponseError(resp)
+		return githubdiag.ResponseError(resp)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/fail"
 	// Named apart: the package's tests declare a helper called outcome.
+	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -61,7 +62,8 @@ type liveState struct {
 
 	roundMu sync.Mutex
 	round   fleetRound
-	counts  countsTeller // liveLoop's own
+	counts  countsTeller    // liveLoop's own
+	trays   traytell.Teller // the conversations' trays (counts_view.go tellTrays, #25810)
 }
 
 func (l *liveState) ch() chan struct{} {
@@ -120,10 +122,11 @@ func (s *Service) liveLoop(ctx context.Context) {
 		round.hideAgentIntroducedUnread = s.hideAgentIntroducedUnread(context.Background())
 		s.tellLive(round.buildFleet(l, agents, ixs))
 		attention, counts := round.linkAndCounts(l, agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
-		clear(quiet)
-		quiet = quiet[:0]
 		s.devs.SetAttention(attention) // sent on only when it changed
 		s.tellCounts(counts)
+		s.tellTrays(agents, quiet, ixs)
+		clear(quiet)
+		quiet = quiet[:0]
 	}
 }
 

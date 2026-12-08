@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The counts view (docs/protocol/counts.md, step 7a of docs/plans/plan-derived-counts.md): the counts people see, as
@@ -103,6 +105,29 @@ func (s *Service) tellCounts(v assistantwire.CountsView) {
 	}
 }
 
+// tellTrays tells the apps each conversation's tray that changed this round (traytell, #25810): sorted from the to-dos
+// as the list last read them, this round's agents (quiet tasks' too) and cards, and the plans the to-dos name.
+func (s *Service) tellTrays(agents, quiet []fleetInput, ixs []proto.Interaction) {
+	ctx, t := context.Background(), &s.fleet.live.counts.todos
+	t.mu.Lock()
+	gen, rows := t.gen, t.rows
+	t.mu.Unlock()
+	cfg := s.settings(ctx)
+	in := assistantwire.TrayInput{Main: wireids.ConversationID(cfg.Main), BackgroundSupervisor: wireids.SessionID(cfg.BackgroundSupervisor), Interactions: ixs, Now: time.Now()}
+	var sessions []*proto.Session
+	for _, a := range slices.Concat(agents, quiet) {
+		sessions = append(sessions, a.Session)
+	}
+	plans := func(ids []string) []byte {
+		plans, _ := s.taskPlanMap(ctx, ids)
+		b, _ := json.Marshal(plans)
+		return b
+	}
+	for _, ev := range s.fleet.live.trays.Round(gen, rows, plans, in, sessions, zoneOf(cfg.Timezone)) {
+		s.conversationEvent(ctx, string(ev.Conversation), assistantwire.ConversationTrayEvent{Type: assistantwire.ConversationTrayChanged, Conversation: ev.Conversation, Tray: ev.Tray})
+	}
+}
+
 // countsTodos is the to-do list's counts the view carries as todos_needs_you (docs/protocol/counts.md): the Counts() of
 // the whole list's projection, the call GET /api/v1/todos answers its counts with (todoProjection.counts), as the
 // manager last worked it out. Every whole-list read keeps its counts (todosCounted). Every {"type":"todos"} has each
@@ -113,6 +138,7 @@ func (s *Service) tellCounts(v assistantwire.CountsView) {
 type countsTodos struct {
 	mu      sync.Mutex
 	counts  opt.Option[assistantwire.TodoCounts]
+	rows    []byte // the list's rows as GET /api/v1/todos sends them, for the conversations' trays (tellTrays)
 	gen     uint64 // the {"type":"todos"} gone out when the kept counts' to-dos were read (todoViewGen)
 	failing bool   // the last recount could not read the list: its failure is logged once, until a count is kept
 
@@ -137,13 +163,14 @@ func (t *countsTodos) kept() opt.Option[assistantwire.TodoCounts] {
 // out (taken before they were read, todoViewGen), for the counts view, and has liveLoop make the view again (one whose
 // counts did not change tells nothing). Counts of to-dos read before the kept ones' last push are older and change
 // nothing.
-func (s *Service) todosCounted(gen uint64, p todoProjection) {
+func (s *Service) todosCounted(gen uint64, p todoProjection, list []listedTodo) {
 	counts := p.counts()
+	rows, _ := json.Marshal(list) // none on a failure: the trays keep what they told
 	t := &s.fleet.live.counts.todos
 	t.mu.Lock()
 	older := gen < t.gen
 	if !older {
-		t.counts, t.gen, t.failing = opt.Some(counts), gen, false
+		t.counts, t.gen, t.failing, t.rows = opt.Some(counts), gen, false, rows
 	}
 	t.mu.Unlock()
 	if !older {

@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Tasks dispatched from an assistant conversation (docs/assistant/unified-entry.md, #930). The assistant hands the user a plan
@@ -1641,6 +1642,9 @@ func (s *Service) taskRoutes() {
 			cards = slices.DeleteFunc(cards, func(c TaskCard) bool { return !shown(c) })
 		}
 		out := map[string]any{"items": items, "plans": plans, "task_cards": cards}
+		if tray, known := s.fleet.live.trays.Of(wireids.ConversationID(id)); known && !ext {
+			out["tray"] = tray // the conversation's tray as the last live round sorted it (#25810)
+		}
 		tail.AddFields(out, items)
 		read.AddWatermark(out, now, window.at, !paginated && nextCursor != "")
 		if !skipSnapshot {

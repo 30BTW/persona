@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -14,10 +15,16 @@ const rowsMost = 200
 // folds under, and its number (docs/assistant/unified-entry.md "Needs you and In progress", #25810). loc is the
 // owner's zone, where a due date ends. Needs you is not sorted here yet (#25810 phase 4).
 func Sort(in assistantwire.TrayInput, loc *time.Location) assistantwire.ConversationTrayEntries {
+	return SortWith(in, pointers(in.Sessions), loc)
+}
+
+// SortWith is Sort with the sessions given as pointers into the caller's own lists (in.Sessions is not read), so a
+// live round sorts every conversation without copying a row: the tray only reads them.
+func SortWith(in assistantwire.TrayInput, sessions []*proto.Session, loc *time.Location) assistantwire.ConversationTrayEntries {
 	if loc == nil {
 		loc = time.UTC
 	}
-	b := newBook(in.Sessions, in.Interactions, in.Now, in.SideFold)
+	b := newBook(sessions, in.Interactions, in.Now, in.SideFold)
 	e := b.split(&in, loc)
 	byID := make(map[wireids.TodoID]*todo, len(in.Todos))
 	todos := make([]*todo, len(in.Todos))
@@ -76,6 +83,15 @@ func Sort(in assistantwire.TrayInput, loc *time.Location) assistantwire.Conversa
 	out := assistantwire.ConversationTrayEntries{Running: running, Verify: verify, Parked: parked, Review: review, Finished: finished}
 	for _, entry := range []*assistantwire.ConversationTrayEntry{running, verify, parked, review, finished} {
 		bound(entry)
+	}
+	return out
+}
+
+// pointers is each session of list, in order.
+func pointers(list []proto.Session) []*proto.Session {
+	out := make([]*proto.Session, len(list))
+	for i := range list {
+		out[i] = &list[i]
 	}
 	return out
 }

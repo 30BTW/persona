@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/githubdiag"
 )
 
 // hasGitHubCLI positively identifies gh before trusting it with an authenticated request.
@@ -64,28 +66,28 @@ func githubCLIGet(ctx context.Context, path string, out any) error {
 		if runErr != nil {
 			if isGitHubCLIUnconfigured(runErr, stderr.String()) {
 				return fmt.Errorf("authenticated GitHub CLI unavailable (no anonymous fallback) (%w): %s; %s",
-					errGitHubUnconfigured, githubDiagnostic(runErr.Error()), githubDiagnostic(stderr.String()))
+					errGitHubUnconfigured, githubdiag.Diagnostic(runErr.Error()), githubdiag.Diagnostic(stderr.String()))
 			}
 			return fmt.Errorf("authenticated GitHub CLI unavailable (no anonymous fallback): %s; %s",
-				githubDiagnostic(runErr.Error()), githubDiagnostic(stderr.String()))
+				githubdiag.Diagnostic(runErr.Error()), githubdiag.Diagnostic(stderr.String()))
 		}
 		return fmt.Errorf("authenticated GitHub CLI returned an invalid response")
 	}
 	defer resp.Body.Close()
 	log.Printf("deploy verification: authenticated GitHub CLI GET %s: status=%d limit=%s remaining=%s request_id=%s",
-		path, resp.StatusCode, githubDiagnostic(resp.Header.Get("X-RateLimit-Limit")),
-		githubDiagnostic(resp.Header.Get("X-RateLimit-Remaining")), githubDiagnostic(resp.Header.Get("X-GitHub-Request-Id")))
+		path, resp.StatusCode, githubdiag.Diagnostic(resp.Header.Get("X-RateLimit-Limit")),
+		githubdiag.Diagnostic(resp.Header.Get("X-RateLimit-Remaining")), githubdiag.Diagnostic(resp.Header.Get("X-GitHub-Request-Id")))
 	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%w: %w", errForgeNotFound, githubResponseError(resp))
+		return fmt.Errorf("%w: %w", errForgeNotFound, githubdiag.ResponseError(resp))
 	}
 	if resp.StatusCode == http.StatusUnprocessableEntity {
-		return fmt.Errorf("%w: %w", errForgeUnprocessable, githubResponseError(resp))
+		return fmt.Errorf("%w: %w", errForgeUnprocessable, githubdiag.ResponseError(resp))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return githubResponseError(resp)
+		return githubdiag.ResponseError(resp)
 	}
 	if runErr != nil {
-		return fmt.Errorf("authenticated GitHub CLI failed: %s", githubDiagnostic(stderr.String()))
+		return fmt.Errorf("authenticated GitHub CLI failed: %s", githubdiag.Diagnostic(stderr.String()))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }

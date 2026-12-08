@@ -206,8 +206,9 @@ for cards omitted from `keys`, and excluded cards have no `held` entries. A mana
 its line here. `surfaces.json` lists their rules until then. Until the Inbox has a
 core of its own, its count comes into the view as one more input of `Fleet.View`: the number package assistant works
 out today (the Inbox items' `status()` fold), never a record made for it, as the to-dos' did (`todos_needs_you`). Once
-the view's schema carries an id, its row in `surfaces.json` names its `producer`, and the guard fails until it does. The composer's Needs you is not a count id: it stays the `assistant_needs` payload of
-`docs/design/proposals/todos-redesign.md`.
+the view's schema carries an id, its row in `surfaces.json` names its `producer`, and the guard fails until it does. The composer's Needs you is not a count id: it is the conversation's tray
+([protocol.md](protocol.md), "Conversation tray"), which replaced the `assistant_needs` payload of
+`docs/design/proposals/todos-redesign.md` (`docs/design/DECISIONS.md`, 12-08).
 
 ## Changing a count
 

@@ -465,9 +465,9 @@ func (b *book) split(in *assistantwire.TrayInput, loc *time.Location) entries {
 	now := ms(in.Now)
 	conversationMachine := string(in.ConversationMachine)
 	if conversationMachine == "" {
-		for i := range in.Sessions {
-			if in.Sessions[i].SessionID == conversation {
-				conversationMachine = in.Sessions[i].MachineID
+		for _, s := range b.list {
+			if s.SessionID == conversation {
+				conversationMachine = s.MachineID
 				break
 			}
 		}
@@ -687,11 +687,7 @@ func (b *book) split(in *assistantwire.TrayInput, loc *time.Location) entries {
 
 	// Agents that belong to no task, the main conversation's only: asking ones wait on the user, working ones run.
 	var agentsAsking, agentsRunning []*row
-	sessions := make([]*proto.Session, len(in.Sessions))
-	for i := range in.Sessions {
-		sessions[i] = &in.Sessions[i]
-	}
-	for _, dock := range b.dockAgents(sessions, todos, conversation, main) {
+	for _, dock := range b.dockAgents(b.list, todos, conversation, main) {
 		s := dock.session
 		sk := sessionKey(s.MachineID, s.SessionID)
 		if folded[sk] || s.SessionID == backgroundSupervisor {

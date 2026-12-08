@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -286,7 +287,7 @@ func TestCountsViewCountsTheToDosAsTheListDoes(t *testing.T) {
 				t.Fatalf("the list's counts say needs_you %d, the case %d", listed.NeedsYou, want)
 			}
 			s := newFleetTestNoStore(t).s
-			s.todosCounted(s.todoViewGen(), p)
+			s.todosCounted(s.todoViewGen(), p, nil)
 			var r fleetRound
 			_, v := r.linkAndCounts("en", nil, nil, nil, nil, s.fleet.live.counts.todos.kept())
 			got := v.Counts.TodosNeedsYou
@@ -391,6 +392,16 @@ func TestCountsViewFollowsTheToDoList(t *testing.T) {
 		t.Fatalf("after a read: todos_needs_you %d at rev %d, want the list's %d at rev 2", needsYou(v), v.Rev, first)
 	}
 	epoch := v.Epoch
+	// The same read sorts the conversations' trays: the round tells each that changed, and the feed answer has it (#25810).
+	setSettings(t, s, func(cfg *Settings) { cfg.Main = "main" })
+	s.tellTrays(nil, nil, nil)
+	var feed struct {
+		Tray *assistantwire.ConversationTray
+	}
+	_ = json.Unmarshal(e.must("GET", "/api/v1/assistant/conversations/main/feed", "").Body.Bytes(), &feed)
+	if !strings.Contains(f.eventTypes(), "assistant_tray") || feed.Tray == nil || feed.Tray.Rev != 1 || feed.Tray.Entries.Running == nil {
+		t.Fatalf("trays: events %s, the feed's tray %+v", f.eventTypes(), feed.Tray)
+	}
 
 	// The run's first view asked for a recount, but the read since counted the list: it reads nothing, so another
 	// failed start, whose {"type":"todos"} has not gone out yet, is not counted.
