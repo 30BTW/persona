@@ -19,7 +19,28 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import { ClientModel, ClientViewLease } from '../models/ClientModel';
-import { InboxAttachmentDraft, InboxMailComposeSnapshot, InboxMailMessage, InboxMessage, InboxWorkspace, InboxListSection, InboxQuickFilter, inboxTier, inboxTierLabel, inboxLineKey, inboxRowSourceLabel } from '../models/InboxWorkspace';
+import {
+  InboxAttachmentDraft,
+  inboxDisplaySourceLabel,
+  InboxListSection,
+  InboxMailComposeSnapshot,
+  InboxMailMessage,
+  InboxMessage,
+  InboxQuickFilter,
+  inboxLineKey,
+  inboxRowSourceLabel,
+  inboxSourceLabelFilter,
+  inboxTier,
+  inboxTierLabel,
+  InboxWorkspace
+} from '../models/InboxWorkspace';
+import {
+  formatClockTimeIfMeaningful,
+  formatWhen,
+  formatWhenDate,
+  isMeaningfulTime,
+  parseTimeMs
+} from '../core/TimeRule';
 import { ResourceRow, Wire } from '../models/Wire';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { MarkdownText } from './MarkdownText';
@@ -33,7 +54,7 @@ import { Haptics } from '../platform/Haptics';
 import { workspaceGridColumns, workspaceGridGutter, workspaceHorizontalPadding } from '../core/WorkspaceGrid';
 import { isHubPageHidden } from '../core/HubModules';
 import { InboxKBChatLink, parseInboxKBChat } from '../core/KBChatInbox';
-import type { InboxBulkActionKind, InboxDocChange, InboxDueKind, InboxItemTarget } from '../core/InboxActions';
+import type { InboxBulkActionKind, InboxBulkReply, InboxDocChange, InboxDueKind, InboxItemTarget } from '../core/InboxActions';
 import { canMergeCount, normalizeInboxBulkTier } from '../core/InboxActions';
 import type { InboxFolderTreeNode } from '../core/InboxFolders';
 import {
@@ -687,10 +708,16 @@ export struct InboxWorkspacePage {
   private sourceIndex(): number { return Math.max(0, this.workspace.sourceOptions.indexOf(this.workspace.sourceFilter)); }
   private accountIndex(): number { return Math.max(0, this.workspace.accountOptions.indexOf(this.workspace.accountFilter)); }
   private mailAccountIndex(): number { return Math.max(0, this.workspace.mailAccounts.findIndex((item: Record<string, Object>) => Wire.text(item, 'id') === this.workspace.mailComposeAccount)); }
-  private sourceLabel(value: string): string { return tr(this.workspace.sourceName(value)); }
+  private sourceLabel(value: string): string {
+    const custom = inboxSourceLabelFilter(value);
+    if (custom) return this.workspace.labelDisplayName(custom) || tr('inbox_source_label_default');
+    return tr(this.workspace.sourceName(value));
+  }
   private doneLabel(row: ResourceRow): string { return this.workspace.isHandled(row) ? tr('done') : tr('inbox_open'); }
   private rowSource(row: ResourceRow): string {
     const data = row.data();
+    const customLabel = inboxDisplaySourceLabel(data);
+    if (customLabel) return customLabel;
     return inboxRowSourceLabel(data, this.sourceLabel(Wire.text(data, 'source')));
   }
   private openListHandoff(row: ResourceRow): void {
@@ -952,7 +979,7 @@ export struct InboxWorkspacePage {
       MenuItemGroup({ header: tr('source') }) {
         ForEach(this.workspace.sourceOptions, (value: string) => {
           MenuItem({ content: this.sourceLabel(value) }).selected(this.workspace.sourceFilter === value).selectIcon(true)
-            .onClick(() => this.workspace.sourceFilter = value)
+            .onClick(() => this.applySourceFilter(value))
         }, (value: string) => value)
       }
       MenuItemGroup({ header: tr('account') }) {
@@ -1302,15 +1329,32 @@ export struct InboxWorkspacePage {
     return this.resolvedClearTier() !== null;
   }
 
+  private applySourceFilter(nextSource: string, nextAccount: string = this.workspace.accountFilter, forceReset: boolean = false): void {
+    this.workspace.setSourceFilter(nextSource, forceReset);
+    this.workspace.accountFilter = nextAccount;
+    if (this.workspace.statusFilter === 'done' && this.workspace.haveDoneDays &&
+      !this.workspace.doneItems.length && !this.workspace.historyEnded) {
+      void this.workspace.loadOlderDone();
+    }
+  }
+
   private async clearTierInView(): Promise<void> {
     const tier = this.resolvedClearTier();
     if (tier === null) return;
-    const res = await this.workspace.bulkAction('done', undefined, undefined, {
-      sources: 'all',
-      source: this.workspace.sourceFilter !== 'all' ? this.workspace.sourceFilter : undefined,
-      account: this.workspace.accountFilter !== 'all' ? this.workspace.accountFilter : undefined,
-      tier
-    }, this.workspace.listAsOf || new Date().toISOString());
+    const selectedLabel = inboxSourceLabelFilter(this.workspace.sourceFilter);
+    let res: InboxBulkReply | null = null;
+    if (selectedLabel) {
+      const targets = this.workspace.clearableTargetsForTier(tier);
+      if (!targets.length) return;
+      res = await this.workspace.bulkAction('done', targets);
+    } else {
+      res = await this.workspace.bulkAction('done', undefined, undefined, {
+        sources: 'all',
+        source: this.workspace.sourceFilter !== 'all' ? this.workspace.sourceFilter : undefined,
+        account: this.workspace.accountFilter !== 'all' ? this.workspace.accountFilter : undefined,
+        tier
+      }, this.workspace.listAsOf || new Date().toISOString());
+    }
     if (res) {
       Haptics.success();
       const undoIds = res.undoIds.length ? res.undoIds.slice() : res.ids.slice();
@@ -1361,7 +1405,7 @@ export struct InboxWorkspacePage {
 
   @Builder sourceFilterControl() {
     Select(this.optionList(this.workspace.sourceOptions.map((value: string) => this.sourceLabel(value)))).attributeModifier(SelectStyles.inline)
-      .selected(this.sourceIndex()).value(this.sourceLabel(this.workspace.sourceFilter)).onSelect((index: number) => this.workspace.sourceFilter = this.workspace.sourceOptions[index])
+      .selected(this.sourceIndex()).value(this.sourceLabel(this.workspace.sourceFilter)).onSelect((index: number) => this.applySourceFilter(this.workspace.sourceOptions[index]))
       .constraintSize({ minHeight: Tokens.touch }).width('100%')
   }
   @Builder accountFilterControl() {
@@ -1512,8 +1556,12 @@ export struct InboxWorkspacePage {
         Haptics.selection();
         const clear=this.chipSelected(value,account);
         Motion.run(this.getUIContext(), Motion.state(this.environment.reduceMotion), () => {
+          const prevSource = this.workspace.sourceFilter;
           this.workspace.sourceFilter=account || clear ? 'all' : value; this.workspace.accountFilter=account && !clear ? value : 'all';
           if (value==='all') this.workspace.kindFilter='';
+          if (this.workspace.sourceFilter !== prevSource) {
+            this.applySourceFilter(this.workspace.sourceFilter, this.workspace.accountFilter, true);
+          }
         });
       })
       .id('inbox.'+(account ? 'account.' : 'source.')+value)
@@ -1527,6 +1575,9 @@ export struct InboxWorkspacePage {
         ForEach(this.workspace.channelOptions,(value:string) => {
           this.sourceChip(value,false)
         },(value:string) => value)
+        ForEach(this.workspace.labelFilterOptions, (value: string) => {
+          this.sourceChip(value, false)
+        }, (value: string) => value)
         ForEach(this.workspace.sourceAccounts,(value:string) => {
           this.sourceChip(value,true)
         },(value:string) => value)
@@ -1544,12 +1595,24 @@ export struct InboxWorkspacePage {
     }
   }
 
-  private rowTime(row:ResourceRow):string {
-    const d=row.data();
-    const stamp=Date.parse(row.kind==='session' ? Wire.text(d,'inbox_asked_at') : Wire.text(d,'at') || Wire.text(d,'updated_at') || Wire.text(d,'created_at'));
-    if (!Number.isFinite(stamp)) return '';
-    const date=new Date(stamp);
-    return String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
+  private inboxLocale(): string {
+    return this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
+  }
+
+  private rowTime(row: ResourceRow): string {
+    const d = row.data();
+    const raw = row.kind === 'session'
+      ? Wire.text(d, 'inbox_asked_at')
+      : Wire.text(d, 'at') || Wire.text(d, 'updated_at') || Wire.text(d, 'created_at');
+    return formatWhen(raw, Date.now(), this.inboxLocale());
+  }
+
+  private chainStepTime(entry: Record<string, Object>): string {
+    const raw = Wire.text(entry, 'at');
+    if (!raw) return '';
+    const ms = parseTimeMs(raw);
+    if (!Number.isFinite(ms)) return raw;
+    return isMeaningfulTime(ms) ? formatClockTimeIfMeaningful(ms) : '';
   }
   private rowPreview(row:ResourceRow):string {
     const data=row.data();
@@ -1608,12 +1671,10 @@ export struct InboxWorkspacePage {
     const group=section.sourceGroup;
     if (group==='agents') return tr('phone_inbox_waiting_agents');
     if (group.startsWith('time:d:')) {
-      const date = new Date(group.slice(7) + 'T12:00:00');
-      const locale = this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
-      return date.toLocaleDateString(locale, {weekday:'short',month:'short',day:'numeric'});
+      return formatWhenDate(group.slice(7) + 'T12:00:00', undefined, this.inboxLocale());
     }
     if (group === 'time:today') return tr('machine_today');
-    if (group === 'time:yesterday') return tr('kb_yesterday');
+    if (group === 'time:yesterday') return formatWhenDate(Date.now() - 86_400_000, undefined, this.inboxLocale());
     if (group === 'time:week') return tr('phone_inbox_week_ago');
     if (group === 'time:month') return tr('phone_inbox_month_ago');
     if (group.startsWith('mail:')) return this.workspace.filterAccountName(group.slice(5)) || tr('mail');
@@ -2217,7 +2278,7 @@ export struct InboxWorkspacePage {
           .minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader')).fontWeight(600)
         ForEach(this.chain(), (entry: Record<string, Object>) => {
           ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: Wire.text(entry, 'text', Wire.text(entry, 'kind')),
-            secondaryText: [Wire.text(entry, 'detail'), Wire.text(entry, 'at')].filter((value: string) => !!value).join(' · ') || undefined }) })
+            secondaryText: [Wire.text(entry, 'detail'), this.chainStepTime(entry)].filter((value: string) => !!value).join(' · ') || undefined }) })
         }, (entry: Record<string, Object>) => Wire.text(entry, 'id'))
         if (Object.keys(this.handling()).length) {
           Column({ space: Tokens.spaceS }) {

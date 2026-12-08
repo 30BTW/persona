@@ -1,4 +1,11 @@
 import { parseSettingsV2CategoryPage, settingsV2CategoryMeta } from './SettingsV2Registry.ts';
+import type { AssistantStripLayout } from './AssistantStripSwipe.ts';
+import {
+  computeStripBottomRoomVp,
+  PHONE_TAB_BAR_HEIGHT_VP,
+  shouldKeepStripBottomRoom,
+  shouldShowStripBottomBar
+} from './AssistantStripSwipe.ts';
 
 /**
  * Pure navigation, sheet, title, pane, and overlay state math extracted from Index.ets (#23046).
@@ -37,6 +44,7 @@ export interface ShellOverlayFlags {
   readonly closeSpaceSheetOpen: boolean;
   readonly tokenUsageOpen: boolean;
   readonly navigationOrderSheetShown: boolean;
+  readonly phoneMoreShown?: boolean;
   readonly chatTitleMenuVisible: boolean;
   readonly chatBodyMenuVisible: boolean;
   readonly moduleMenuShown: boolean;
@@ -106,6 +114,7 @@ export function hasCompetingShellModalOverlay(f: ShellOverlayFlags): boolean {
     f.closeSpaceSheetOpen ||
     f.tokenUsageOpen ||
     f.navigationOrderSheetShown ||
+    Boolean(f.phoneMoreShown) ||
     f.messageLiftActive;
 }
 
@@ -154,9 +163,58 @@ export function computeCompactNavigationInsetVp(
   return Math.max(0, compactStatusInset - safeTopVp);
 }
 
-export function computeToastBottomOffsetVp(keyboardVp: number, safeBottomVp: number): number {
+export function normalizePhoneNavigationLayout(phoneNavigation: string): AssistantStripLayout {
+  if (phoneNavigation === 'merged' || phoneNavigation === 'tabs') return phoneNavigation;
+  return 'separate';
+}
+
+export function shouldKeepPhoneBarRoom(
+  phoneNavigation: string,
+  keyboardHeightPx: number,
+  bottomBarRendered: boolean = false
+): boolean {
+  return shouldKeepStripBottomRoom(
+    normalizePhoneNavigationLayout(phoneNavigation),
+    keyboardHeightPx > 0,
+    bottomBarRendered
+  );
+}
+
+export function computePhoneBottomBarRoomVp(
+  phoneNavigation: string,
+  keyboardHeightPx: number,
+  bottomBarRendered: boolean = false,
+  barHeightVp: number = PHONE_TAB_BAR_HEIGHT_VP
+): number {
+  return computeStripBottomRoomVp(
+    normalizePhoneNavigationLayout(phoneNavigation),
+    keyboardHeightPx > 0,
+    bottomBarRendered,
+    barHeightVp
+  );
+}
+
+export function isPhoneBottomBarVisible(
+  phoneNavigation: string,
+  keyboardHeightPx: number,
+  phoneAtRoot: boolean,
+  moreShown: boolean,
+  spacesShown: boolean,
+  bottomBarRendered: boolean = false
+): boolean {
+  return shouldShowStripBottomBar(
+    normalizePhoneNavigationLayout(phoneNavigation),
+    keyboardHeightPx > 0,
+    phoneAtRoot,
+    moreShown,
+    spacesShown,
+    bottomBarRendered
+  );
+}
+
+export function computeToastBottomOffsetVp(keyboardVp: number, safeBottomVp: number, bottomBarRoomVp: number = 0): number {
   if (keyboardVp > 0) return 16;
-  return Math.max(16, safeBottomVp) + 74;
+  return Math.max(16, safeBottomVp) + 74 + Math.max(0, bottomBarRoomVp);
 }
 
 export function resolvePeerIndex(section: number): number {

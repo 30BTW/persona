@@ -7,7 +7,7 @@ import { Motion } from '../design/Motion';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { NeedsYouPulseDot, WorkingArcSpinner } from './StatusMotionMarks';
-import { KnowledgeRecording } from '../models/KnowledgeRecording';
+import { formatRecordingTitleOrTime, KnowledgeRecording } from '../models/KnowledgeRecording';
 import type { KnowledgeRecordingEntry } from '../models/KnowledgeRecording';
 import { Tokens } from '../design/Tokens';
 import { tr, trError } from '../design/Strings';
@@ -87,7 +87,7 @@ export struct KnowledgeRecordingView {
 
   private recordingOptions(): SelectOption[] {
     return this.model.entries.map((entry: KnowledgeRecordingEntry): SelectOption => ({
-      value: entry.title || new Date(entry.startedAt).toLocaleString()
+      value: formatRecordingTitleOrTime(entry.title, entry.startedAt, tr('knowledge_kind_recordings'))
     }));
   }
 
@@ -458,7 +458,7 @@ export struct KnowledgeRecordingView {
             WorkingArcSpinner({ diameter: 16, tint: Colors.working, surface: Color.Transparent, showCoreDot: false })
         }.width('100%').alignItems(VerticalAlign.Center)
         if (this.model.entry) {
-          Text(this.model.entry.title || new Date(this.model.entry.startedAt).toLocaleString())
+          Text(formatRecordingTitleOrTime(this.model.entry.title, this.model.entry.startedAt, tr('knowledge_kind_recordings')))
             .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
             .fontFeature(Tokens.tabularNumerals).fontWeight(600).fontColor(Colors.ink).maxLines(2)

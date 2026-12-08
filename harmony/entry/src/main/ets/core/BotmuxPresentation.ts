@@ -6,6 +6,7 @@
  */
 
 import type { ToolTurnProjection } from './Domain';
+import { formatWhen, isMeaningfulTime, parseTimeMs } from './TimeRule.ts';
 
 export type BotmuxDisplayMode = 'decode' | 'all';
 
@@ -136,6 +137,25 @@ export function parseBotmuxExternalTrigger(sessionData: Record<string, Object> |
   };
 }
 
+export function normalizeBotmuxTimestampMs(rawAt: string | number | undefined | null): number {
+  if (typeof rawAt === 'number') {
+    if (!Number.isFinite(rawAt) || rawAt <= 0) return Number.NaN;
+    return rawAt < 1e11 ? rawAt * 1000 : rawAt;
+  }
+  return parseTimeMs(rawAt);
+}
+
+export function formatBotmuxTimestamp(
+  rawAt: string | number | undefined | null,
+  nowMs: number = Date.now(),
+  locale: string = 'en',
+  timeZone?: string
+): string {
+  const ms = normalizeBotmuxTimestampMs(rawAt);
+  if (!isMeaningfulTime(ms, nowMs)) return '';
+  return formatWhen(ms, nowMs, locale, timeZone);
+}
+
 export function extractBotmuxRepliesFromWork(work: ToolTurnProjection | undefined): BotmuxSyntheticReply[] {
   if (!work) return [];
   const replies: BotmuxSyntheticReply[] = [];
@@ -150,7 +170,7 @@ export function extractBotmuxRepliesFromWork(work: ToolTurnProjection | undefine
         replies.push({
           id: step.id + '#botmux-reply',
           itemId: step.id,
-          at: Number.isFinite(tsRaw) ? tsRaw : 0,
+          at: isMeaningfulTime(tsRaw) ? tsRaw : 0,
           botmux: msg
         });
       }
@@ -165,7 +185,7 @@ export function extractBotmuxRepliesFromWork(work: ToolTurnProjection | undefine
             replies.push({
               id: step.id + '#botmux-reply-' + String(i),
               itemId: step.id,
-              at: Number.isFinite(tsRaw) ? tsRaw : 0,
+              at: isMeaningfulTime(tsRaw) ? tsRaw : 0,
               botmux: msg
             });
           }

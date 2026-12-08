@@ -85,6 +85,7 @@ export type InboxBulkActionKind = 'done' | 'dismiss' | 'reopen';
 export interface InboxBulkFilter {
   readonly sources?: string;
   readonly source?: string;
+  readonly source_label?: string;
   readonly account?: string;
   readonly tier?: string;
   readonly kinds?: readonly string[];
@@ -436,6 +437,7 @@ export function buildInboxBulkBody(
     const fObj: Record<string, Object> = {};
     if (filter.sources) fObj['sources'] = filter.sources;
     if (filter.source) fObj['source'] = filter.source;
+    if (filter.source_label) fObj['source_label'] = filter.source_label;
     if (filter.account) fObj['account'] = filter.account;
     if (filter.tier) fObj['tier'] = filter.tier;
     if (filter.kinds && filter.kinds.length) fObj['kinds'] = filter.kinds.slice() as Object;

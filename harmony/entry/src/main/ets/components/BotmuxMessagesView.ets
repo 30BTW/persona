@@ -1,5 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { i18n } from '@kit.LocalizationKit';
 import {
+  formatBotmuxTimestamp,
   isBotmuxInbound,
   needsBotmuxReplyPlaceholder
 } from '../core/BotmuxPresentation';
@@ -104,6 +106,8 @@ export struct BotmuxMessagesView {
   @Require @Param role: string;
   @Require @Param rawText: string;
   @Require @Param botmux: BotmuxMessage;
+  @Param at: string | number = 0;
+  @Param locale: string = '';
   @Param clipped: boolean = false;
   @Param workspaceRoot: string = '';
   @Event onReadOriginal: () => Promise<string> = async (): Promise<string> => '';
@@ -176,8 +180,22 @@ export struct BotmuxMessagesView {
     return needsBotmuxReplyPlaceholder(this.botmux);
   }
 
+  private displayTime(): string {
+    const loc = this.locale || i18n.System.getSystemLanguage();
+    return formatBotmuxTimestamp(this.at, Date.now(), loc);
+  }
+
   build() {
     Column({ space: Tokens.spaceXs }) {
+      if (this.displayTime()) {
+        Text(this.displayTime())
+          .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontColor(Colors.secondary)
+          .id('botmux.time.' + this.itemId)
+      }
       if (this.buildTags().length > 0) {
         Flex({
           wrap: FlexWrap.Wrap,

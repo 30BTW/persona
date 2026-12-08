@@ -1,3 +1,5 @@
+import { formatWhen, isMeaningfulTime, parseTimeMs } from './TimeRule.ts';
+
 export type ExtensionDiffSide = 'old' | 'new';
 export type ExtensionDiffDirection = 'up' | 'down';
 
@@ -295,4 +297,26 @@ export class LatestControlValue {
   }
   fail(serverValue: string): void { this.flight = false; this.current = serverValue; this.pending = ''; this.hasPending = false; this.ready = false; }
   discardPending(serverValue: string): void { this.current = serverValue; this.pending = ''; this.hasPending = false; this.ready = false; }
+}
+
+/**
+ * Formats a code-review comment timestamp according to Design System 5.8 (#25798 / #25845):
+ * - Empty or blank input returns `''`.
+ * - Non-date descriptive text returns as it arrived.
+ * - Valid ISO/numeric instants format with `formatWhen` ("Just now", minutes/hours today, date before today)
+ *   and return `''` when carrying zero-value placeholders (`0001-01-01`, `1970-01-01`, `2001-01-01`).
+ */
+export function formatCodeCommentTime(
+  raw: string | undefined | null,
+  nowMs: number = Date.now(),
+  locale: string = 'en',
+  timeZone?: string
+): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const ms = parseTimeMs(trimmed);
+  if (!Number.isFinite(ms)) return trimmed;
+  if (!isMeaningfulTime(ms, nowMs)) return '';
+  return formatWhen(ms, nowMs, locale, timeZone);
 }

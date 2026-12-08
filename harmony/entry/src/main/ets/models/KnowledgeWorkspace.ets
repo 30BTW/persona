@@ -542,6 +542,21 @@ export class KnowledgeWorkspace {
 
   async makeMinutes(): Promise<boolean> { return this.recordingWrite('minutes', objectPayload([], [])); }
 
+  minutesState(): string {
+    return Wire.text(Wire.object(this.detail, 'meta'), 'minutes_state');
+  }
+
+  minutesFailReason(): string {
+    const raw = Wire.text(Wire.object(this.detail, 'meta'), 'minutes_fail_reason').trim().toLowerCase();
+    if (!raw) return '';
+    if (raw === 'truncated' || raw === 'timeout' || raw === 'refused' || raw === 'unusable') return raw;
+    return 'unknown';
+  }
+
+  minutesMaterialsTruncated(): boolean {
+    return Wire.bool(Wire.object(this.detail, 'minutes'), 'materials_truncated');
+  }
+
   async addMinutesTodos(actionIds: string[]): Promise<boolean> {
     const minutes = Wire.object(this.detail, 'minutes'), version = Wire.number(minutes, 'version');
     if (version <= 0 || !actionIds.length) return false;

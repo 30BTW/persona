@@ -13,7 +13,9 @@ import { AgentStartPicker } from '../components/AgentStartPicker';
 import { AgentLaunchChoices, builtinLauncherTitle, providerStartModes, LaunchChoice, RecentAgentSetup, loadAgentSetups, rememberAgentSetup, recentLaunchDirectories } from '../models/AgentLaunchChoices';
 import { WorktreeSheet } from '../components/WorktreeSheet';
 import { phonePlaceAtRoot, phonePanIntent, finishesPhonePan } from '../models/PhoneNavigation';
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
+import { PhoneMoreOverlay } from '../components/PhoneMoreOverlay';
+import { computeMoreOverlayTranslateX, shouldYieldPhonePanToChild } from '../core/AssistantStripSwipe';
 import { PhoneConversationSearch } from '../components/PhoneConversationSearch';
 import { PhoneAllChats } from '../components/PhoneAllChats';
 import { SessionSpaceTabs } from '../components/SessionSpaceTabs';
@@ -157,27 +159,11 @@ import { FoldInspectorPanel } from '../components/FoldInspectorPanel';
 import { ShellOverlayHost } from '../components/ShellOverlayHost';
 import { ShellHoverDeck } from '../components/ShellHoverDeck';
 import {
-  compactHeaderUsesCanvas,
-  computeEffectiveMasterWidthVp,
-  computeToastBottomOffsetVp,
-  hasAnyShellOverlayOpen,
-  hasCompetingShellModalOverlay,
-  isAdminSettingsPage,
-  isCompactPairingSheet,
-  isPhoneHeaderVisible,
-  isPhoneLargeTitle,
-  isPhonePeerMode,
-  isRailMode,
-  isTriFoldPostureKind,
-  isWideShell,
-  resolveCompactPeerIndex,
-  resolvePeerIndex,
-  resolveSettingsFamily,
-  resolveSettingsLabelKey,
-  resolveSheetTitleKey,
-  shouldShowFoldInspector,
-  topScrimUsesCanvas,
-  usesCustomSheetHeader
+  compactHeaderUsesCanvas, computeEffectiveMasterWidthVp, computePhoneBottomBarRoomVp, computeToastBottomOffsetVp,
+  hasAnyShellOverlayOpen, hasCompetingShellModalOverlay, isAdminSettingsPage, isCompactPairingSheet,
+  isPhoneHeaderVisible, isPhoneLargeTitle, isPhonePeerMode, isRailMode, isTriFoldPostureKind, isWideShell,
+  resolveCompactPeerIndex, resolvePeerIndex, resolveSettingsFamily, resolveSettingsLabelKey,
+  resolveSheetTitleKey, shouldShowFoldInspector, topScrimUsesCanvas, usesCustomSheetHeader
 } from '../core/ShellRouteState';
 import type { ShellOverlayFlags } from '../core/ShellRouteState';
 import { QuickCommandEntry } from '../core/QuickCommandPalette';
@@ -437,7 +423,7 @@ struct Index {
   @Local private closeSpaceSheetOpen: boolean = false;
   @Local private closeSpaceDismissRevision: number = 0;
   @Local private forkSessionTarget: string = '';
-  @Local private navigationOrderSheetShown: boolean = false;
+  @Local private navigationOrderSheetShown: boolean = false; @Local private phoneMoreShown: boolean = false; @Local private phoneMoreDragFraction: number = 0;
   private directionPermissionsTarget:string='';
   private pairingSettingsOwner:string='';
   @Local activeChild: string = '';
@@ -589,7 +575,7 @@ struct Index {
   }
   private browsePeer(index: number): void {
     if (index !== 0 && index !== 1) return;
-    this.spacesShown = false;
+    this.spacesShown = false; this.phoneMoreShown = false; this.phoneMoreDragFraction = 0;
     if (this.model.section !== index) this.changeSection(index);
     if (index === 1) this.ensureAgentWorkspace();
     else if (!this.stack.size()) this.openMain();
@@ -670,7 +656,7 @@ struct Index {
   private openPickedChat(row:ResourceRow,hit:string = ''): void {
     this.pendingSearchHit = hit; this.pendingSearchTarget = hit ? this.hitIdentity(row) : '';
 
-    this.spacesShown = false; this.drawerSearching = false; this.chatSearchShown = false;
+    this.phoneMoreShown = false; this.phoneMoreDragFraction = 0; this.spacesShown = false; this.drawerSearching = false; this.chatSearchShown = false;
     this.fullSearchSheetShown = false; this.autoChatsSheetShown = false; this.standingAuthSheetShown = false; this.archivedSheetShown = false;
     this.spacesSheetShown = false; this.directionsSheetShown = false; this.pushInterceptsSheetShown = false;
     const section = row.kind === 'session' ? 1 : 0;
@@ -829,7 +815,7 @@ struct Index {
     const finger = event.fingerList[0];
     if (!finger) return;
     const x = finger.localX - event.offsetX, y = finger.localY - event.offsetY;
-    this.gestureKind = phonePanIntent(this.mergedPhone() ? -1 : this.compactPeerIndex(),this.phoneAtRoot,this.spacesShown,x,y,this.phoneWidth,this.phoneHeight,event.offsetX,event.offsetY);
+    this.gestureKind = phonePanIntent(this.mergedPhone() ? -1 : this.compactPeerIndex(),this.phoneAtRoot,this.spacesShown,x,y,this.phoneWidth,this.phoneHeight,event.offsetX,event.offsetY,{navigationMode:this.look.phoneNavigation,moreShown:this.phoneMoreShown,moreEnabled:true});
     this.gestureScope = this.model.scope(); this.gesturePlace = this.model.section;
     this.drawerFrom = this.drawerFraction;
     if (this.mergedPhone() && (this.gestureKind === 'persona' || this.gestureKind === 'agents')) this.gestureKind = '';
@@ -844,17 +830,22 @@ struct Index {
     if (this.environment.reduceMotion) return;
     if (this.gestureKind === 'open' || this.gestureKind === 'close')
       this.drawerFraction = Math.max(0,Math.min(1,this.drawerFrom + dx / this.drawerWidth()));
-    else if (this.gestureKind === 'agents' || this.gestureKind === 'persona') {
+    else if (this.gestureKind === 'more' || this.gestureKind === 'leave_more') {
+      const w = Math.max(this.phoneWidth, 1);
+      this.phoneMoreDragFraction = Math.max(0.001, Math.min(1, this.gestureKind === 'more' ? -dx / w : 1 - Math.max(0, dx) / w));
+    } else if (this.gestureKind === 'agents' || this.gestureKind === 'persona') {
       const here = this.compactPeerIndex();
-      this.peerDrag = Math.max(-here, Math.min(1-here, -dx/Math.max(this.phoneWidth,1)));
+      const dir = this.look?.phoneNavigation === 'tabs' ? 1 : -1;
+      this.peerDrag = Math.max(-here, Math.min(1 - here, dir * dx / Math.max(this.phoneWidth, 1)));
     }
   }
   private endPhonePan(dx:number,vx:number): void {
     const kind = this.gestureKind; this.gestureKind = '';
     if (!kind) return;
     if (kind === 'agents' || kind === 'persona') this.peerDrag = 0;
+    if (kind === 'more' || kind === 'leave_more') this.phoneMoreDragFraction = 0;
     if (this.gestureScope !== this.model.scope() || this.model.section !== this.gesturePlace) {
-      this.settlePhoneDrawer(this.spacesShown); return;
+      this.settlePhoneDrawer(this.spacesShown); this.phoneMoreShown = false; return;
     }
     const done = finishesPhonePan(dx,vx,kind === 'open' || kind === 'close' ? this.drawerWidth() : this.phoneWidth);
     if (kind === 'close') this.drawerTapBlockedUntil = Date.now() + 200;
@@ -862,7 +853,9 @@ struct Index {
       const open = done ? kind === 'open' && dx > 0 || kind === 'close' && dx >= 0 : this.spacesShown;
       if (open !== this.spacesShown) { Haptics.selection(); this.drawerSearching = false; this.drawerVelocity = vx; this.spacesShown = open; }
       else this.settlePhoneDrawer(open, vx);
-    } else if (done && this.phonePeer() && (kind === 'agents' && dx < 0 || kind === 'persona' && dx > 0)) {
+    } else if (done && (kind === 'more' && dx < 0 || kind === 'leave_more' && dx > 0)) {
+      Haptics.selection(); this.phoneMoreShown = kind === 'more';
+    } else if (done && this.phonePeer() && (kind === 'agents' || kind === 'persona')) {
       Haptics.selection();
       this.browsePeer(kind === 'agents' ? 1 : 0);
     }
@@ -872,22 +865,19 @@ struct Index {
     const dx = (event as PanGestureEvent).offsetX;
     const finger = event.fingerList[0];
     const startX = finger ? finger.localX - dx : -1;
-    const leftEdgeOpen = !this.wide() && this.phoneAtRoot && !this.spacesShown && !this.anyOverlayOpen() && dx > 0 && startX >= 0 && startX < 28;
+    const leftEdgeOpen = !this.wide() && this.phoneAtRoot && !this.spacesShown && !this.phoneMoreShown && !this.anyOverlayOpen() && dx > 0 && startX >= 0 && startX < 28;
     if (leftEdgeOpen) {
       for (const peer of peers) {
-        if (peer.isBuiltIn() && peer instanceof PanRecognizer && peer.getDirection() === PanDirection.Horizontal) {
-          peer.preventBegin();
-        }
+        if (peer.isBuiltIn() && peer instanceof PanRecognizer && peer.getDirection() === PanDirection.Horizontal) peer.preventBegin();
       }
       return GestureJudgeResult.CONTINUE;
     }
     for (const peer of peers) {
-      if (!peer.isBuiltIn() || !(peer instanceof PanRecognizer) || peer.getDirection() !== PanDirection.Horizontal) continue;
+      if (!(peer instanceof PanRecognizer)) continue;
       const target = peer.getEventTargetInfo();
-      if (target instanceof ScrollableTargetInfo && (dx < 0 && !target.isEnd() || dx > 0 && !target.isBegin())) return GestureJudgeResult.REJECT;
-      const targetId = target.getId();
-      if (!(target instanceof ScrollableTargetInfo) && startX >= 28 &&
-        (targetId.startsWith('todo.') || targetId.startsWith('agent.') || targetId.startsWith('inbox.'))) {
+      const scrollable = target instanceof ScrollableTargetInfo;
+      const isHoriz = (peer.getDirection() & PanDirection.Horizontal) !== 0;
+      if (shouldYieldPhonePanToChild(isHoriz, target.getId(), scrollable, scrollable ? target.isBegin() : true, scrollable ? target.isEnd() : true, dx, startX)) {
         return GestureJudgeResult.REJECT;
       }
     }
@@ -1767,6 +1757,7 @@ struct Index {
       closeSpaceSheetOpen: this.closeSpaceSheetOpen,
       tokenUsageOpen: this.tokenUsageOpen,
       navigationOrderSheetShown: this.navigationOrderSheetShown,
+      phoneMoreShown: this.phoneMoreShown,
       chatTitleMenuVisible: this.chatTitleMenuVisible,
       chatBodyMenuVisible: this.chatBodyMenuVisible,
       moduleMenuShown: this.moduleMenuShown,
@@ -2314,13 +2305,14 @@ struct Index {
       }
     }
   }
+  private phoneBottomBarRoom(): number { return !this.wide() ? computePhoneBottomBarRoomVp(this.look.phoneNavigation, this.environment.keyboardHeightPx, false) : 0; }
   private toastBottomOffset(): number {
     const ui = this.getUIContext();
     const keyboardVp = this.environment.keyboardHeightPx > 0 ? ui.px2vp(this.environment.keyboardHeightPx) : 0;
     const safeBottomVp = this.environment.safeBottomPx > 0 && this.environment.windowHeightPx > 0
       ? Math.max(0, ui.px2vp(this.environment.windowHeightPx - this.environment.safeBottomPx))
       : 0;
-    return computeToastBottomOffsetVp(keyboardVp, safeBottomVp);
+    return computeToastBottomOffsetVp(keyboardVp, safeBottomVp, this.phoneBottomBarRoom());
   }
   private dismissTopOverlay(): boolean {
     if (this.directionPermissionsVisible) { this.directionPermissionsVisible = false; return true; }
@@ -2334,6 +2326,7 @@ struct Index {
     if (this.archivedSheetShown) { this.archivedSheetShown = false; return true; }
     if (this.standingAuthSheetShown) { this.standingAuthSheetShown = false; return true; }
     if (this.fullSearchSheetShown) { this.fullSearchSheetShown = false; return true; }
+    if (this.phoneMoreShown) { this.phoneMoreShown = false; this.phoneMoreDragFraction = 0; return true; }
     if (this.autoChatsSheetShown) { this.autoChatsSheetShown = false; return true; }
     if (this.spacesSheetShown) {
       if (this.spacesSheetCanStepBack) this.spacesSheetBackRevision++;
@@ -5633,7 +5626,7 @@ struct Index {
   }
   private recentUsed(choice: LaunchChoice): string {
     const locale = this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
-    return relativeActivityDate(Date.parse(choice.description),Date.now(),locale,tr('agent_time_just_now'),tr('kb_minutes_ago'),tr('kb_yesterday'));
+    return phoneWhenText(choice.description, Date.now(), locale);
   }
   @Builder recentDirectory(choice: LaunchChoice) {
     Row({space:8}) {
@@ -7154,7 +7147,7 @@ struct Index {
             .navBarWidth(this.rail() ? Tokens.collapsed : this.foldLayout.masterWidth)
             .navBarWidthRange(this.rail() ? [Tokens.collapsed, Tokens.collapsed] : [this.foldLayout.masterMin, this.foldLayout.masterMax])
             .minContentWidth(this.foldLayout.detailMin).enableDragBar(!this.rail()).navDestination(this.destination)
-            .onAreaChange(() => this.updateBreakpoint()).width('100%').layoutWeight(1)
+            .onAreaChange(() => this.updateBreakpoint()).width('100%').layoutWeight(1).padding({ bottom: this.phoneBottomBarRoom() })
 
             .bindSheet($$this.showSheet, this.sheetContent(), { title: this.usesCustomSheetHeader() ? undefined : {title:this.sheetTitle()}, height: this.sheetKind === 'newagent' || this.compactPairing() ? this.compactFormHeight() : SheetSize.LARGE, keyboardAvoidMode: this.sheetKind === 'newagent' ? SheetKeyboardAvoidMode.RESIZE_ONLY : undefined, showClose: !this.usesCustomSheetHeader(), onWillDismiss:(d:DismissSheetAction) => { if (this.sheetKind === 'newagent' && this.agentPanel) this.closeAgentPanel(); else if (!this.creatingAgent) d.dismiss(); }, onDisappear: () => { if (this.sheetKind === 'newagent') { this.newAgentAttachments?.cancelUploads(); this.newAgentAttachments?.reset(); this.agentWaitingForReconnect = false; this.agentReconnectRetry?.disarm(); } } })
           if (this.showDetachedCodePane() && !this.hoverSplit.active) {
@@ -7274,6 +7267,9 @@ struct Index {
       if (this.chatSearchShown && this.startSearchInAgents) Column() {
         this.phoneSearch()
       }.width('100%').height('100%').backgroundColor(Colors.grouped).zIndex(2).id('shell.chat_search')
+      if (!this.wide() && (this.phoneMoreShown || this.phoneMoreDragFraction > 0)) {
+        PhoneMoreOverlay({ spaces: this.arrangedSpaces('drawer'), inboxCount: this.placeCount('inbox'), todoCount: this.placeCount('todo'), hubName: this.model.profile.name, interactive: this.phoneMoreShown && this.phoneMoreDragFraction === 0, onSelectSpace: (kind: string): void => { this.phoneMoreShown = false; this.phoneMoreDragFraction = 0; this.openSpace(kind); }, onClose: (): void => { this.phoneMoreShown = false; this.phoneMoreDragFraction = 0; } }).translate({ x: computeMoreOverlayTranslateX(this.phoneMoreDragFraction > 0 ? this.phoneMoreDragFraction : (this.phoneMoreShown ? 1 : 0), this.phoneWidth) }).animation(this.phoneMoreDragFraction === 0 ? Motion.state(this.environment.reduceMotion) : undefined).zIndex(2)
+      }
       Column().width(0).height(0)
         .bindSheet(this.chatSearchShown && !this.startSearchInAgents, this.allChatsSheet(), {
           height:this.compactFormHeight(), preferType:SheetType.BOTTOM, showClose:false, dragBar:false, backgroundColor:Colors.canvas,

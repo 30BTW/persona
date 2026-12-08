@@ -24,6 +24,24 @@ import type {
 
 const MAX_TRANSCRIPT_BYTES: number = 4 * 1024 * 1024 - 4096;
 const MAX_DURATION_SECONDS: number = 60 * 60;
+const RECORDING_MEANINGFUL_SINCE_MS: number = Date.UTC(2020, 0, 1);
+
+export function formatRecordingStartedLabel(startedAt: string, locale?: string): string {
+  if (!startedAt) return '';
+  const ms = Date.parse(startedAt);
+  if (!Number.isFinite(ms) || ms < RECORDING_MEANINGFUL_SINCE_MS || ms > Date.now() + 86_400_000) return '';
+  try {
+    return new Date(ms).toLocaleString(locale || undefined);
+  } catch (_) {
+    return '';
+  }
+}
+
+export function formatRecordingTitleOrTime(title: string, startedAt: string, fallback: string, locale?: string): string {
+  const cleanTitle = (title || '').trim();
+  if (cleanTitle) return cleanTitle;
+  return formatRecordingStartedLabel(startedAt, locale) || fallback;
+}
 
 export interface KnowledgeRecordingSegment {
   start: number;

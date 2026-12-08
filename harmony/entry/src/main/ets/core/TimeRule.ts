@@ -1,4 +1,4 @@
-import { supportedInterfaceLocale } from './ClientLocale';
+import { supportedInterfaceLocale } from './ClientLocale.ts';
 
 export interface WhenJustNowForm {
   form: 'just_now';
@@ -85,6 +85,32 @@ function getExactFormatter(localeTag: string, timeZone?: string, hour12?: boolea
   return cached;
 }
 
+/**
+ * Earliest instant a real activity time can carry: 2020-01-01T00:00:00Z (#25845).
+ * Drops Go zero (`0001-01-01`), Unix epoch (`1970-01-01`), Apple reference zero (`2001-01-01`), and `<= 0`.
+ */
+export const MEANINGFUL_SINCE_MS: number = Date.UTC(2020, 0, 1);
+
+/** Allowable ahead clock skew before treating an activity timestamp as a far-future placeholder. */
+export const MEANINGFUL_CLOCK_SKEW_MS: number = 86_400_000;
+
+/**
+ * Explicit exceptions under Design System 5.8 ("the three kinds of time that keep the clock time", #25807):
+ * - chat_separator: conversation time separators stay clock time while open
+ * - approval_event_time: approval card event/alarm/reminder times are what is being approved
+ * - inbox_processing_chain: Inbox processing chain steps read as a log of order
+ */
+export type TimeRuleClockExceptionKind =
+  | 'chat_separator'
+  | 'approval_event_time'
+  | 'inbox_processing_chain';
+
+export const CLOCK_TIME_EXCEPTION_KINDS: readonly TimeRuleClockExceptionKind[] = [
+  'chat_separator',
+  'approval_event_time',
+  'inbox_processing_chain'
+];
+
 /** Parse ISO-8601 string or epoch milliseconds into finite UTC epoch milliseconds. */
 export function parseTimeMs(value: string | number | undefined | null): number {
   if (typeof value === 'number') {
@@ -94,6 +120,34 @@ export function parseTimeMs(value: string | number | undefined | null): number {
   const trimmed = value.trim();
   if (!trimmed) return Number.NaN;
   return Date.parse(trimmed);
+}
+
+/**
+ * Whether an activity timestamp represents a meaningful moment rather than a zero-value or out-of-range
+ * placeholder (`0001-01-01`, `1970-01-01`, `2001-01-01`, `<= 0`, or >1 day ahead of `now`).
+ */
+export function isMeaningfulTime(
+  value: string | number | undefined | null,
+  nowIsoOrMs: string | number = Date.now(),
+  allowFuture: boolean = false
+): boolean {
+  const ms = parseTimeMs(value);
+  if (!Number.isFinite(ms) || ms < MEANINGFUL_SINCE_MS) return false;
+  if (allowFuture) return true;
+  const nowParsed = parseTimeMs(nowIsoOrMs);
+  const effectiveNow = Number.isFinite(nowParsed) ? nowParsed : Date.now();
+  return ms <= effectiveNow + MEANINGFUL_CLOCK_SKEW_MS;
+}
+
+/** Formats local `HH:MM` clock time strictly for 5.8 clock-time exceptions while dropping zero-value dates. */
+export function formatClockTimeIfMeaningful(
+  value: string | number | undefined | null,
+  nowIsoOrMs: string | number = Date.now()
+): string {
+  const ms = parseTimeMs(value);
+  if (!isMeaningfulTime(ms, nowIsoOrMs)) return '';
+  const date = new Date(ms);
+  return pad2(date.getHours()) + ':' + pad2(date.getMinutes());
 }
 
 /** Extract calendar year/month/day (and YYYY-MM-DD key) in the target timezone. */
@@ -148,7 +202,7 @@ export function whenForm(
 ): WhenForm | null {
   const atMs = parseTimeMs(atIsoOrMs);
   const nowMs = parseTimeMs(nowIsoOrMs);
-  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs) || !isMeaningfulTime(atMs, nowMs)) return null;
 
   const atDay = calendarDayInZone(atMs, timeZone);
   const nowDay = calendarDayInZone(nowMs, timeZone);
@@ -235,6 +289,7 @@ export function formatDayHeading(
   todayLabel: string = 'Today',
   timeZone?: string
 ): string {
+  if (!isMeaningfulTime(dayIsoOrMs, nowIsoOrMs)) return '';
   const atDay = calendarDayInZone(dayIsoOrMs, timeZone);
   const nowDay = calendarDayInZone(nowIsoOrMs, timeZone);
   if (!atDay) return '';
@@ -249,10 +304,11 @@ export function formatDayHeading(
 export function formatWhenExact(
   atIsoOrMs: string | number,
   locale: string = 'en',
-  timeZone?: string
+  timeZone?: string,
+  nowIsoOrMs: string | number = Date.now()
 ): string {
   const ms = parseTimeMs(atIsoOrMs);
-  if (!Number.isFinite(ms)) return '';
+  if (!isMeaningfulTime(ms, nowIsoOrMs)) return '';
   const date = new Date(ms);
   const lang = supportedInterfaceLocale(locale);
   if (lang === 'zh-Hans' || lang === 'ja') {

@@ -10,9 +10,11 @@
  */
 
 import { recordingDeviceLabelKey } from './SupervisionFleet';
+import { isMeaningfulTime } from './TimeRule.ts';
 
 export type RecordingArtifactKind = 'doc' | 'image' | 'file' | 'link';
 export type RecordingArtifactSource = 'magic_share' | 'chat';
+export type MinutesFailReason = 'truncated' | 'timeout' | 'refused' | 'unusable' | 'unknown';
 
 export interface RecordingArtifact {
   readonly n: number;
@@ -58,6 +60,8 @@ export interface KBRecordingMeta {
   readonly startedAtMs?: number;
   readonly duration?: number;
   readonly trimmedAt?: string;
+  readonly minutesState?: string;
+  readonly minutesFailReason?: MinutesFailReason;
   readonly isMeeting: boolean;
   readonly isTrimmed: boolean;
 }
@@ -114,6 +118,7 @@ export interface ParsedMinutesCitations {
   readonly markdown?: string;
   readonly version?: number;
   readonly partial: boolean;
+  readonly materialsTruncated: boolean;
   readonly overview?: MinutesOverview;
   readonly points: MinutesStructuredItem[];
   readonly decisions: MinutesStructuredItem[];
@@ -416,6 +421,42 @@ export function parseMinutesReferences(minutes: Object | null | undefined): Minu
   return out;
 }
 
+export function parseMinutesFailReason(raw: Object | null | undefined): MinutesFailReason | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  if (trimmed === 'truncated' || trimmed === 'timeout' || trimmed === 'refused' || trimmed === 'unusable') {
+    return trimmed;
+  }
+  return 'unknown';
+}
+
+export function minutesFailureKey(reason: MinutesFailReason | undefined): string {
+  switch (reason) {
+    case 'truncated':
+      return 'recording_minutes_failed_truncated';
+    case 'timeout':
+      return 'recording_minutes_failed_timeout';
+    case 'refused':
+      return 'recording_minutes_failed_refused';
+    case 'unusable':
+      return 'recording_minutes_failed_unusable';
+    default:
+      return 'recording_minutes_failed';
+  }
+}
+
+export function resolveMinutesFailureMessage(
+  rawReason: Object | null | undefined,
+  hasEarlierMinutes: boolean,
+  translate: (key: string) => string
+): string {
+  const reason = parseMinutesFailReason(rawReason);
+  const message = translate(minutesFailureKey(reason));
+  if (!hasEarlierMinutes) return message;
+  return translate('recording_minutes_earlier_failed').replace('{reason}', message);
+}
+
 /**
  * Extracts `KBRecordingMeta` from `detail.meta` (or a `KBDetail` object containing `meta`).
  */
@@ -430,14 +471,17 @@ export function parseKBRecordingMeta(metaOrDetail: Object | null | undefined): K
   const deviceLabelKey = device ? recordingDeviceLabelKey(device) : undefined;
   const rawStartedAt = nonBlankString(meta['started_at']) ?? nonBlankString(meta['startedAt']);
   const parsedStartMs = rawStartedAt ? Date.parse(rawStartedAt) : Number.NaN;
-  const startedAt = Number.isFinite(parsedStartMs) ? rawStartedAt : undefined;
-  const startedAtMs = Number.isFinite(parsedStartMs) ? parsedStartMs : undefined;
+  const validStart = Number.isFinite(parsedStartMs) && isMeaningfulTime(parsedStartMs);
+  const startedAt = validStart ? rawStartedAt : undefined;
+  const startedAtMs = validStart ? parsedStartMs : undefined;
 
   const durationSec = nonNegFiniteNumber(meta['duration_sec']);
   const durationFallback = nonNegFiniteNumber(meta['duration']);
   const duration = durationSec !== undefined ? durationSec : durationFallback;
 
   const trimmedAt = nonBlankString(meta['trimmed_at']) ?? nonBlankString(meta['trimmedAt']);
+  const minutesState = nonBlankString(meta['minutes_state']);
+  const minutesFailReason = parseMinutesFailReason(meta['minutes_fail_reason']);
 
   return {
     kind,
@@ -447,6 +491,8 @@ export function parseKBRecordingMeta(metaOrDetail: Object | null | undefined): K
     startedAtMs,
     duration,
     trimmedAt,
+    minutesState,
+    minutesFailReason,
     isMeeting: kind === 'meeting',
     isTrimmed: !!trimmedAt
   };
@@ -576,6 +622,7 @@ export function parseRecordingMinutesCitations(minutesRaw: Object | null | undef
     return {
       attendees: [],
       partial: false,
+      materialsTruncated: false,
       points: [],
       decisions: [],
       actions: [],
@@ -598,6 +645,7 @@ export function parseRecordingMinutesCitations(minutesRaw: Object | null | undef
     markdown: rawNonBlankString(m['markdown']),
     version: positiveWholeInt(m['version']),
     partial: m['partial'] === true,
+    materialsTruncated: m['materials_truncated'] === true,
     overview: parseRecordingMinutesOverview(m['overview']),
     points: cleanStructuredItemList(m['points'], false),
     decisions: cleanStructuredItemList(m['decisions'], false),

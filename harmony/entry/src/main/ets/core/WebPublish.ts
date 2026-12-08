@@ -7,6 +7,8 @@
  * update-source contract runs in host Node tests.
  */
 
+import { isMeaningfulTime } from './TimeRule.ts';
+
 export const WEB_PUBLISH_TOOL_NAME = 'web_publish';
 
 export type WebPublishEffectiveStatus = 'active' | 'expired' | 'revoked';
@@ -129,6 +131,12 @@ function readNumber(rec: Record<string, Object>, key: string, fallback: number =
   return fallback;
 }
 
+function readMeaningfulIso(rec: Record<string, Object>, key: string, allowFuture: boolean = false): string {
+  const raw = readText(rec, key);
+  if (!raw) return '';
+  return isMeaningfulTime(raw, Date.now(), allowFuture) ? raw : '';
+}
+
 function parseNetworkLevel(raw: string): WebPublishNetworkLevel {
   const v = raw.trim().toLowerCase();
   if (v === 'offline' || v === 'standard' || v === 'open') return v;
@@ -204,9 +212,9 @@ export function parseWebPublishArtifact(raw: Object | undefined | null): WebPubl
     autoUpdateSourceKind: readText(rec, 'auto_update_source_kind'),
     autoUpdateMachineId: readText(rec, 'auto_update_machine_id'),
     views: readNumber(rec, 'view_count', readNumber(rec, 'views', 0)),
-    expiresAt: readText(rec, 'expires_at'),
-    createdAt: readText(rec, 'created_at'),
-    updatedAt: readText(rec, 'updated_at'),
+    expiresAt: readMeaningfulIso(rec, 'expires_at', true),
+    createdAt: readMeaningfulIso(rec, 'created_at', false),
+    updatedAt: readMeaningfulIso(rec, 'updated_at', false),
     origin: parseWebPublishOrigin(rec)
   };
 }
@@ -275,7 +283,7 @@ export function parseWebPublishVersion(raw: Object | undefined | null): WebPubli
     kind,
     title: readText(rec, 'title'),
     summary: readText(rec, 'summary'),
-    createdAt: readText(rec, 'created_at'),
+    createdAt: readMeaningfulIso(rec, 'created_at', false),
     fileCount: readNumber(rec, 'file_count'),
     totalBytes: readNumber(rec, 'total_bytes')
   };
@@ -453,7 +461,7 @@ export function parseHubDevelopment(raw: Record<string, Object>): HubDevelopment
     why: readText(dev, 'why'),
     branch: readText(dev, 'branch'),
     currentCommit: readText(dev, 'current_commit'),
-    currentUpdatedAt: readText(dev, 'current_updated_at')
+    currentUpdatedAt: readMeaningfulIso(dev, 'current_updated_at', false)
   };
 }
 

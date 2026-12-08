@@ -1,4 +1,5 @@
-import { relativeActivityDate } from '../core/PhoneDate';
+import { phoneWhenText } from '../core/PhoneDate';
+import { isMeaningfulTime } from '../core/TimeRule';
 import { MinutesWaitResult, resolveMinutesWait } from '../core/MinutesWait';
 import { isKnownDebateStatus, MinutesDebateItem, MinutesDebatePosition, parseMinutesDebates } from '../core/MinutesDebates';
 import {
@@ -27,6 +28,7 @@ import {
   recordingArtifactDisplayTitle,
   recordingArtifactIconSymbol,
   recordingArtifactSourceKey,
+  resolveMinutesFailureMessage,
   safeArtifactHttpUrl,
   splitMinutesBoldParts
 } from '../core/RecordingArtifacts';
@@ -120,8 +122,8 @@ struct KnowledgeLibraryRow {
   @Computed get entry(): KnowledgeListEntry { return new KnowledgeListEntry(this.row); }
 
   private dateLabel(): string {
-    return relativeActivityDate(Date.parse(this.entry.updated),Date.now(),this.language==='default' ? i18n.System.getSystemLanguage() : this.language,
-      tr('agent_time_just_now'),tr('kb_minutes_ago'),tr('kb_yesterday'));
+    const locale = this.language === 'default' ? i18n.System.getSystemLanguage() : this.language;
+    return phoneWhenText(this.entry.updated, Date.now(), locale);
   }
   private textWidth(label:string,points:number,bold:boolean):number {
     const ctx=this.getUIContext(), scale=Math.min(nativeEnvironment.fontScale,Tokens.interfaceScaleFor(points));
@@ -751,6 +753,7 @@ export struct KnowledgeWorkspacePage {
     return String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
   }
   private localDate(raw:string): string {
+    if (!isMeaningfulTime(raw, Date.now(), false)) return '';
     const date = new Date(raw);
     return Number.isFinite(date.getTime()) ? date.toLocaleDateString() + ' ' + String(date.getHours()).padStart(2,'0') + ':' + String(date.getMinutes()).padStart(2,'0') : '';
   }
@@ -2396,6 +2399,51 @@ export struct KnowledgeWorkspacePage {
     return '';
   }
 
+  private hasAnyMinutesContent(detail: Record<string, Object>): boolean {
+    const minutes = Wire.object(detail, 'minutes');
+    const parsed = this.minutesParsed(detail);
+    return !!(Wire.text(minutes, 'markdown') || this.hasStructuredMinutesCards(parsed) || this.minutesDebates(detail).length > 0 || Wire.rows(minutes, 'actions').length > 0);
+  }
+
+  private isRecordingTrimmed(detail: Record<string, Object>): boolean {
+    const meta = Wire.object(detail, 'meta');
+    return !!(Wire.text(meta, 'trimmed_at') || Wire.text(meta, 'trimmedAt') || Wire.text(detail, 'trimmed_at'));
+  }
+
+  private isMinutesFailed(detail: Record<string, Object>): boolean {
+    const meta = Wire.object(detail, 'meta');
+    return !this.isRecordingTrimmed(detail) && Wire.text(meta, 'minutes_state') === 'failed';
+  }
+
+  private minutesFailureText(detail: Record<string, Object>, hasEarlierMinutes: boolean): string {
+    const meta = Wire.object(detail, 'meta');
+    return resolveMinutesFailureMessage(meta['minutes_fail_reason'], hasEarlierMinutes, (key: string): string => tr(key));
+  }
+
+  @Builder private minutesMaterialsTrimmedNote(truncated: boolean) {
+    if (truncated) {
+      Text(tr('recording_minutes_materials_truncated'))
+        .fontSize(Tokens.typeSize('label', this.listCompact()))
+        .minFontScale(Tokens.typeMinScale('label'))
+        .maxFontScale(Tokens.typeMaxScale('label'))
+        .fontColor(Colors.secondary)
+        .width('100%')
+        .id('knowledge.minutes.materials_truncated')
+    }
+  }
+
+  @Builder private minutesFailureBanner(detail: Record<string, Object>, hasEarlierMinutes: boolean) {
+    if (this.isMinutesFailed(detail)) {
+      Text(this.minutesFailureText(detail, hasEarlierMinutes))
+        .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.secondary)
+        .width('100%')
+        .id('knowledge.minutes.failed')
+    }
+  }
+
   private resetRecordingArtifactUiState(): void {
     this.litArtifactToken++;
     this.litArtifact = -1;
@@ -3155,6 +3203,7 @@ export struct KnowledgeWorkspacePage {
               .fontColor(Colors.secondary)
               .width('100%')
           }
+          this.minutesMaterialsTrimmedNote(parsed.materialsTruncated)
           if (parsed.overview.conclusions.length > 0) {
             Column({ space: Tokens.spaceS }) {
               Row({ space: Tokens.spaceXs }) {
@@ -3712,7 +3761,7 @@ export struct KnowledgeWorkspacePage {
 
   @Builder recordingSection(detail: Binding<Record<string, Object>>) {
     Column({ space: Tokens.spaceM }) {
-      if (Object.keys(Wire.object(detail.value, 'minutes')).length) {
+      if (this.hasAnyMinutesContent(detail.value)) {
         Row({ space: Tokens.spaceS }) {
           PersonaSectionLabel({ text: tr('knowledge_minutes') })
             .layoutWeight(1)
@@ -3753,27 +3802,31 @@ export struct KnowledgeWorkspacePage {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
+        this.minutesFailureBanner(detail.value, this.hasAnyMinutesContent(detail.value))
         if (this.minutesParsed(detail.value).overview) {
           this.minutesOverviewCard(this.minutesParsed(detail.value))
           this.minutesDebatesSection(detail.value)
-        } else if (this.hasStructuredMinutesCards(this.minutesParsed(detail.value))) {
-          this.minutesStructuredItemList(tr('recording_minutes_points'), this.minutesParsed(detail.value).points, this.minutesParsed(detail.value), 'points')
-          this.minutesStructuredItemList(tr('recording_minutes_decisions'), this.minutesParsed(detail.value).decisions, this.minutesParsed(detail.value), 'decisions')
-          this.minutesDebatesSection(detail.value)
         } else {
-          if (Wire.text(Wire.object(detail.value, 'minutes'), 'markdown')) {
-            Column() {
-              MarkdownText({ text: Wire.text(Wire.object(detail.value, 'minutes'), 'markdown'), chatReply: true, onLink: (url: string) => this.openSafeLink(url) })
+          this.minutesMaterialsTrimmedNote(this.minutesParsed(detail.value).materialsTruncated)
+          if (this.hasStructuredMinutesCards(this.minutesParsed(detail.value))) {
+            this.minutesStructuredItemList(tr('recording_minutes_points'), this.minutesParsed(detail.value).points, this.minutesParsed(detail.value), 'points')
+            this.minutesStructuredItemList(tr('recording_minutes_decisions'), this.minutesParsed(detail.value).decisions, this.minutesParsed(detail.value), 'decisions')
+            this.minutesDebatesSection(detail.value)
+          } else {
+            if (Wire.text(Wire.object(detail.value, 'minutes'), 'markdown')) {
+              Column({ space: Tokens.spaceS }) {
+                MarkdownText({ text: Wire.text(Wire.object(detail.value, 'minutes'), 'markdown'), chatReply: true, onLink: (url: string) => this.openSafeLink(url) })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding(Tokens.spaceL)
+              .backgroundColor(Colors.surface)
+              .borderRadius(PhoneStyle.cardRadius)
+              .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
+              .shadow(PhoneStyle.cardElevation(this.environment.dark))
             }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(Tokens.spaceL)
-            .backgroundColor(Colors.surface)
-            .borderRadius(PhoneStyle.cardRadius)
-            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
-            .shadow(PhoneStyle.cardElevation(this.environment.dark))
+            this.minutesDebatesSection(detail.value)
           }
-          this.minutesDebatesSection(detail.value)
         }
         if (Wire.rows(Wire.object(detail.value, 'minutes'), 'actions').length > 0) {
           Column({ space: Tokens.spaceS }) {
@@ -3839,6 +3892,9 @@ export struct KnowledgeWorkspacePage {
           this.minutesStructuredItemList(tr('recording_minutes_open'), this.minutesParsed(detail.value).open, this.minutesParsed(detail.value), 'open')
         }
         this.minutesReferencesSection(this.minutesParsed(detail.value).references)
+      } else if (this.isMinutesFailed(detail.value)) {
+        PersonaSectionLabel({ text: tr('knowledge_minutes') })
+        this.minutesFailureBanner(detail.value, false)
       } else if (this.minutesWaitLine(detail.value).line !== 'none') {
         PersonaSectionLabel({ text: tr('knowledge_minutes') })
         Row({ space: Tokens.gap }) {
@@ -3852,30 +3908,32 @@ export struct KnowledgeWorkspacePage {
             .layoutWeight(1)
         }.width('100%').alignItems(VerticalAlign.Center).id('knowledge.minutes.wait')
       }
-      Button({ type: ButtonType.Capsule }) {
-        Row({ space: Tokens.spaceXs }) {
-          SymbolGlyph(IconActions.symbol('knowledge_minutes_make'))
-            .fontSize('14vp')
-            .fontColor([Colors.link])
-          Text(tr('knowledge_minutes_make'))
-            .fontSize(Tokens.typeSize('caption', this.listCompact()))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.link)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .flexShrink(1)
+      if (!this.isRecordingTrimmed(detail.value)) {
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: Tokens.spaceXs }) {
+            SymbolGlyph(IconActions.symbol('knowledge_minutes_make'))
+              .fontSize('14vp')
+              .fontColor([Colors.link])
+            Text(tr(this.hasAnyMinutesContent(detail.value) || this.isMinutesFailed(detail.value) ? 'recording_minutes_regenerate' : 'knowledge_minutes_make'))
+              .fontSize(Tokens.typeSize('caption', this.listCompact()))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.link)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
+          }
         }
+        .constraintSize({ minHeight: Tokens.controlCompact })
+        .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+        .backgroundColor(Colors.control)
+        .accessibilityText(tr(this.hasAnyMinutesContent(detail.value) || this.isMinutesFailed(detail.value) ? 'recording_minutes_regenerate' : 'knowledge_minutes_make'))
+        .enabled(!this.workspace.busy && this.workspace.writeState !== 'pending' && this.workspace.writeState !== 'unknown' && this.workspace.minutesState() !== 'pending')
+        .onClick(() => this.workspace.makeMinutes())
+        .id('knowledge.minutes.make')
       }
-      .constraintSize({ minHeight: Tokens.controlCompact })
-      .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
-      .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-      .backgroundColor(Colors.control)
-      .accessibilityText(tr('knowledge_minutes_make'))
-      .enabled(!this.workspace.busy && this.workspace.writeState !== 'pending' && this.workspace.writeState !== 'unknown')
-      .onClick(() => this.workspace.makeMinutes())
-      .id('knowledge.minutes.make')
       if (this.phoneRecordingDetail) {
         this.recordingArtifactsSection()
       }

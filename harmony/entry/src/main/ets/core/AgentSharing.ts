@@ -6,6 +6,8 @@
  * Zero ArkUI / @kit dependencies so full client contracts run directly in host Node tests.
  */
 
+import { isMeaningfulTime } from './TimeRule.ts';
+
 export type ShareTargetKind = 'agent' | 'assistant';
 export type ShareSelectionMode = 'all' | 'from' | 'individual';
 export type ShareStatus = 'active' | 'revoked' | 'expired';
@@ -137,7 +139,7 @@ export interface ShareOmissionDisplayItem {
 }
 
 export interface ShareGuidance {
-  readonly kind: 'none' | 'candidate_claim' | 'hub_outdated' | 'empty_after_filter' | 'ownership_unbound' | 'owner_enrollment_required' | 'unavailable';
+  readonly kind: 'none' | 'candidate_claim' | 'hub_outdated' | 'empty_after_filter' | 'ownership_unbound' | 'owner_enrollment_required' | 'preview_required' | 'unavailable';
   readonly titleKey: string;
   readonly bodyKey: string;
   readonly actionHintKey: string;
@@ -753,6 +755,7 @@ function formatCompactTimestamp(iso: string | null | undefined): string {
   if (!trimmed) return '';
   const ms = Date.parse(trimmed);
   if (!Number.isFinite(ms)) return trimmed;
+  if (!isMeaningfulTime(ms)) return '';
   const d = new Date(ms);
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
@@ -1153,6 +1156,60 @@ export function mapShareHttpCode(rawError: Object | undefined | null, isAssistan
   return cleanCode || 'unavailable';
 }
 
+export const PRE_COMMIT_SHARE_REFUSAL_STATUSES: Readonly<Record<string, number>> = {
+  source_unsupported: 409,
+  source_incomplete: 409,
+  source_limit: 409,
+  node_outdated: 409,
+  machine_offline: 503,
+  mesh_machine_unsupported: 409,
+  manager_unsupported: 409,
+  preview_required: 409,
+  preview_changed: 409,
+  insecure_transport_ack_required: 409
+};
+
+export function isPreviewRecoverableShareCode(code: string | null | undefined): boolean {
+  const c = (code || '').trim().toLowerCase();
+  return c === 'preview_required' || c === 'preview_changed' || c === 'insecure_transport_ack_required';
+}
+
+export interface ShareSubmitEligibilityArgs {
+  readonly busy: boolean;
+  readonly canShare: boolean;
+  readonly preview: SharePreview | undefined;
+  readonly freshPreviewRequired: boolean;
+  readonly hasValidSelection: boolean;
+  readonly needsHttpAck: boolean;
+  readonly httpRiskAck: boolean;
+}
+
+export function extractShareHttpStatus(rawError: Object | undefined | null): number {
+  const rec = asRecord(rawError);
+  const bodyObj = parseErrorBodyRecord(readText(rec, 'rawBody'));
+  return readNumber(rec, 'status', readNumber(bodyObj, 'status', 0));
+}
+
+export function isPreCommitShareRefusal(rawError: Object | undefined | null, isAssistant: boolean = false): boolean {
+  const status = extractShareHttpStatus(rawError);
+  const code = mapShareHttpCode(rawError, isAssistant);
+  const expectedStatus = PRE_COMMIT_SHARE_REFUSAL_STATUSES[code];
+  return expectedStatus !== undefined && status === expectedStatus;
+}
+
+export function isListPreservingShareError(code: string | null | undefined): boolean {
+  return (code || '').trim().toLowerCase() === 'share_link_unrecoverable';
+}
+
+export function canSubmitShareCreate(args: ShareSubmitEligibilityArgs): boolean {
+  if (args.busy || !args.canShare) return false;
+  if (args.freshPreviewRequired && !args.preview) return false;
+  if (args.preview && !args.preview.can_create) return false;
+  if (!args.hasValidSelection) return false;
+  if (args.needsHttpAck && !args.httpRiskAck) return false;
+  return true;
+}
+
 export function resolveShareGuidance(
   code: string | null | undefined,
   canClaim: boolean = false,
@@ -1213,8 +1270,74 @@ export function resolveShareGuidance(
         actionHintKey: '',
         blocking: true
       };
-    case 'hub_outdated':
+    case 'source_unsupported':
+    case 'source_incomplete':
+      return {
+        kind: 'unavailable',
+        titleKey: 'share_guidance_source_unsupported_title',
+        bodyKey: 'share_refusal_source_unsupported',
+        actionHintKey: '',
+        blocking: true
+      };
+    case 'source_limit':
+      return {
+        kind: 'unavailable',
+        titleKey: 'share_guidance_source_limit_title',
+        bodyKey: 'share_refusal_source_limit',
+        actionHintKey: '',
+        blocking: true
+      };
     case 'node_outdated':
+      return {
+        kind: 'hub_outdated',
+        titleKey: 'share_guidance_node_outdated_title',
+        bodyKey: 'share_refusal_node_outdated',
+        actionHintKey: '',
+        blocking: true
+      };
+    case 'machine_offline':
+      return {
+        kind: 'unavailable',
+        titleKey: 'share_guidance_machine_offline_title',
+        bodyKey: 'share_refusal_machine_offline',
+        actionHintKey: '',
+        blocking: true
+      };
+    case 'mesh_machine_unsupported':
+      return {
+        kind: 'unavailable',
+        titleKey: 'share_guidance_mesh_unsupported_title',
+        bodyKey: 'share_refusal_mesh_machine_unsupported',
+        actionHintKey: '',
+        blocking: true
+      };
+    case 'manager_unsupported':
+      return {
+        kind: 'unavailable',
+        titleKey: 'share_guidance_manager_unsupported_title',
+        bodyKey: 'share_refusal_manager_unsupported',
+        actionHintKey: '',
+        blocking: true
+      };
+    case 'preview_required':
+    case 'preview_changed':
+    case 'insecure_transport_ack_required':
+      return {
+        kind: 'preview_required',
+        titleKey: 'share_guidance_preview_required_title',
+        bodyKey: 'share_refusal_preview_required',
+        actionHintKey: '',
+        blocking: false
+      };
+    case 'share_link_unrecoverable':
+      return {
+        kind: 'unavailable',
+        titleKey: 'share_guidance_link_unrecoverable_title',
+        bodyKey: 'share_link_unrecoverable_notice',
+        actionHintKey: '',
+        blocking: true
+      };
+    case 'hub_outdated':
       return {
         kind: 'hub_outdated',
         titleKey: 'share_guidance_outdated_title',
