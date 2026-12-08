@@ -20,6 +20,7 @@ import {
   type KBList,
   type KBResult,
 } from "../../lib/kb";
+import { moduleKBKindAt } from "../../core/module-host";
 import { href, navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { Button, Collapse, cx, Dialog, EASE, IconButton, Loading, Menu, Spinner, toast } from "../../ui/atoms";
@@ -28,8 +29,17 @@ import type { MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
 import { BrandMark } from "../../ui/BrandMark";
 import { connectorBrand } from "../../lib/connectors";
-import { lists, listKey, remember, searches, searchKey } from "./cache";
+import { currentKBScope, lists, listKey, remember, searches, searchKey } from "./cache";
 import { mergeMeetingLists } from "./meetings";
+import {
+  canDeleteRecordingEntry,
+  fetchActiveRecordingIds,
+  isAllDayRecording,
+  isRecordingHidden,
+  scheduleRecordingDelete,
+  subscribeRecordingDeleteCommitted,
+  useRecordingDeleteVersion,
+} from "./recording-delete";
 import { Badges, Card, importedNotesLabel, KBIcon, KIND_ICON, Marked, onPlainClick, SectionTitle, Tile, TonePill } from "./KBParts";
 import { t } from "../../i18n";
 
@@ -62,6 +72,9 @@ export function ListPane({
   const [list, setList] = useState<KBList | undefined>(() => lists.get(key));
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [activeRecordingIds, setActiveRecordingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const deleteVersion = useRecordingDeleteVersion();
+  const scope = currentKBScope();
 
   useEffect(() => {
     setList(lists.get(key));
@@ -129,7 +142,70 @@ export function ListPane({
     });
   }, [error, searchError]);
 
-  const sections = useMemo(() => (list?.items ? groupEntries(kind, list.items, tag) : []), [list, kind, tag]);
+  const hasNonDayRecording = (kind === "meetings" || kind === "recordings")
+    && (list?.items ?? []).some((e) => e.kind === "recordings" && !isAllDayRecording(e));
+  useEffect(() => {
+    if (!hasNonDayRecording || moduleKBKindAt("recordings") === "absent") {
+      setActiveRecordingIds(new Set());
+      return;
+    }
+    const ac = new AbortController();
+    let live = true;
+    const readActive = () => {
+      void fetchActiveRecordingIds(ac.signal).then((ids) => {
+        if (live && !ac.signal.aborted) setActiveRecordingIds(ids);
+      });
+    };
+    readActive();
+    const offHello = onHubEvent("hello", readActive);
+    return () => {
+      live = false;
+      ac.abort();
+      offHello();
+    };
+  }, [hasNonDayRecording, reloadKey, retry, scope]);
+
+  useEffect(() => subscribeRecordingDeleteCommitted((event) => {
+    if (event.scope !== scope) return;
+    const lower = event.id.toLowerCase();
+    setList((prev) => {
+      if (!prev?.items) return prev;
+      let changed = false;
+      const next: KBEntry[] = [];
+      for (const item of prev.items) {
+        if (item.kind === "recordings" && item.id.toLowerCase() === lower) {
+          changed = true;
+          if (
+            kind === "meetings"
+            && item.imported
+            && !prev.items.some((other) => other.kind === item.imported!.kind && other.id === item.imported!.id)
+          ) {
+            next.push(item.imported);
+          }
+        } else {
+          next.push(item);
+        }
+      }
+      return changed ? { ...prev, items: next } : prev;
+    });
+    setFound((prev) => {
+      if (!prev) return prev;
+      const next = prev.results.filter((r) => !(r.entry.kind === "recordings" && r.entry.id.toLowerCase() === lower));
+      return next.length === prev.results.length ? prev : { ...prev, results: next };
+    });
+    if (kind === "meetings" && event.hadImported) setRetry((x) => x + 1);
+  }), [scope, kind]);
+
+  const visibleItems = useMemo(
+    () => (list?.items ? list.items.filter((e) => !(e.kind === "recordings" && isRecordingHidden(e.id, scope))) : undefined),
+    // deleteVersion updates whenever a recording enters/leaves the local undo window or in-flight delete set.
+    [list, scope, deleteVersion],
+  );
+  const visibleFound = useMemo(
+    () => (found ? { ...found, results: found.results.filter((r) => !(r.entry.kind === "recordings" && isRecordingHidden(r.entry.id, scope))) } : null),
+    [found, scope, deleteVersion],
+  );
+  const sections = useMemo(() => (visibleItems ? groupEntries(kind, visibleItems, tag) : []), [visibleItems, kind, tag]);
   const first = sections[0]?.items[0];
   useEffect(() => onFirst?.(first ? { listKind: kind, entry: first } : undefined), [first, kind, onFirst]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -179,7 +255,16 @@ export function ListPane({
     setRetry((x) => x + 1);
     toast(t("knowledge-kblist.restored", { name: e.name }), "ok");
   };
-  const onRowMenu = (e: KBEntry) => (e.kind === "projects" ? (at: MenuAt) => setRowMenu({ e, at }) : undefined);
+  const deleteRecording = (e: KBEntry) => {
+    setConfirm(null);
+    if (!scheduleRecordingDelete({ entry: e, scope })) return;
+    if (isSel(e)) navigate({ name: "kb", kind: "meetings" }, true);
+  };
+  const onRowMenu = (e: KBEntry) => {
+    if (e.kind === "projects") return (at: MenuAt) => setRowMenu({ e, at });
+    if (canDeleteRecordingEntry(e, activeRecordingIds, scope)) return (at: MenuAt) => setRowMenu({ e, at });
+    return undefined;
+  };
 
   return (
     <section className={cx("min-h-0 min-w-0 flex-col @3xl:w-[400px] @3xl:shrink-0 @3xl:border-r @3xl:border-line", detailOpen ? "hidden @3xl:flex" : "flex w-full")}>
@@ -208,7 +293,7 @@ export function ListPane({
           {q ? (
             <SearchResults
               q={q}
-              found={found}
+              found={visibleFound}
               error={searchError}
               searching={searching}
               isSel={isSel}
@@ -321,13 +406,23 @@ export function ListPane({
           items={[{ key: "delete", label: t("knowledge-kblist.delete"), icon: "trash", danger: true, onSelect: () => setConfirm(rowMenu.e) }]}
         />
       )}
-      <Dialog open={Boolean(confirm)} onClose={() => setConfirm(null)} title={t("knowledge-kblist.delete_title")}>
-        <div className="py-2 text-[13.5px] text-ink-2">{confirm && t("knowledge-kblist.delete_confirm", { name: confirm.name })}</div>
+      <Dialog
+        open={Boolean(confirm)}
+        onClose={() => setConfirm(null)}
+        title={confirm?.kind === "recordings" ? t("knowledge-kblist.delete_recording_title") : t("knowledge-kblist.delete_title")}
+      >
+        <div className="py-2 text-[13.5px] text-ink-2">
+          {confirm && t(confirm.kind === "recordings" ? "knowledge-kblist.delete_recording_confirm" : "knowledge-kblist.delete_confirm", { name: confirm.name })}
+        </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button tone="secondary" onClick={() => setConfirm(null)}>
             {t("common.cancel")}
           </Button>
-          <Button tone="danger" busy={deleting} onClick={() => confirm && void deleteProject(confirm)}>
+          <Button
+            tone="danger"
+            busy={confirm?.kind === "projects" && deleting}
+            onClick={() => confirm && (confirm.kind === "recordings" ? deleteRecording(confirm) : void deleteProject(confirm))}
+          >
             {t("knowledge-kblist.delete")}
           </Button>
         </div>

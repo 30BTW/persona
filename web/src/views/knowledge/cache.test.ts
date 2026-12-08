@@ -1,8 +1,8 @@
 // The knowledge page's search cache keeps only the most recent queries, so typing many queries while the page stays
 // open does not keep every result list for good.
 import { afterEach, describe, expect, it } from "vitest";
-import type { KBResult } from "../../lib/kb";
-import { SEARCHES_KEPT, searches, lists, known, remember } from "./cache";
+import type { KBEntry, KBResult } from "../../lib/kb";
+import { SEARCHES_KEPT, forgetRecording, known, listKey, lists, remember, searches, searchKey } from "./cache";
 
 const results = (q: string): KBResult[] => [{ entry: { kind: "docs", id: q, name: q, relevance: 0 }, count: 1 }];
 
@@ -62,5 +62,34 @@ describe("the knowledge search cache", () => {
     searches.clear();
     expect(searches.size).toBe(0);
     expect(searches.get("ab")).toBeUndefined();
+  });
+});
+
+describe("forgetRecording", () => {
+  afterEach(() => {
+    lists.clear();
+    searches.clear();
+  });
+
+  it("removes a deleted recording from entries, meetings/recordings lists and scoped searches while keeping any merged imported meeting", () => {
+    const imported: KBEntry = { kind: "meetings", id: "imp-1", name: "Weekly sync", relevance: 1 };
+    const merged: KBEntry = { kind: "recordings", id: "rec-1", name: "Weekly sync", relevance: 1, imported };
+    const other: KBEntry = { kind: "recordings", id: "rec-2", name: "Other call", relevance: 1 };
+    remember([merged, other]);
+    lists.set(listKey("meetings"), { items: [merged, other] });
+    lists.set(listKey("meetings", "ops"), { items: [merged] });
+    lists.set(listKey("recordings"), { items: [merged, other] });
+    searches.set(searchKey("weekly"), [{ entry: merged, count: 1 }]);
+    searches.set("other-manager|weekly", [{ entry: other, count: 1 }]);
+
+    forgetRecording("REC-1", "");
+
+    expect(known("recordings", "rec-1")).toBeUndefined();
+    expect(known("recordings", "rec-2")?.id).toBe("rec-2");
+    expect(lists.get(listKey("meetings"))?.items?.map((x) => `${x.kind}/${x.id}`)).toEqual(["meetings/imp-1", "recordings/rec-2"]);
+    expect(lists.get(listKey("meetings", "ops"))?.items?.map((x) => `${x.kind}/${x.id}`)).toEqual(["meetings/imp-1"]);
+    expect(lists.get(listKey("recordings"))?.items?.map((x) => `${x.kind}/${x.id}`)).toEqual(["recordings/rec-2"]);
+    expect(searches.get(searchKey("weekly"))).toBeUndefined();
+    expect(searches.get("other-manager|weekly")).toBeDefined();
   });
 });

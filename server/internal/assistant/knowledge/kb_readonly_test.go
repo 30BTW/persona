@@ -72,6 +72,7 @@ func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 	for _, req := range []struct{ method, path string }{
 		{"PUT", "/api/v1/kb/projects/example"},
 		{"DELETE", "/api/v1/kb/projects/example"},
+		{"DELETE", "/api/v1/kb/recordings/11111111-1111-4111-8111-111111111111"},
 		{"POST", "/api/v1/kb-trash/example-1/restore"},
 	} {
 		r := httptest.NewRecorder()
