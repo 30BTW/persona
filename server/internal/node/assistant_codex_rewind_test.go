@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func newDynamicFakeCodex(t *testing.T, n *Node, id, cwd string, handler func(method string, params map[string]any) (any, *codexError)) (*assistantProc, *codexConn) {
@@ -536,4 +538,212 @@ func fakeRuntimePeer(t *testing.T, onCall func(method string, params json.RawMes
 		_ = aR.Close()
 		_ = bR.Close()
 	}
+}
+
+func TestCodexRewindAfterNonAuthoredInputs(t *testing.T) {
+	heartbeat := "<heartbeat><automation_id>auto-1</automation_id><current_time_iso>2026-12-08T09:00:00Z</current_time_iso><instructions>first ask</instructions></heartbeat>"
+	peerRelay := "<paseo-system version=\"1\" kind=\"agent-message\" source-agent-id=\"peer-1\" message-id=\"m1\">\nfirst ask\n</paseo-system>"
+	wakeNotice := "<paseo-system version=\"1\" kind=\"agent-notification\" source-agent-id=\"child-1\" message-id=\"m2\" event=\"finished\">\nAgent child-1 (helper) finished.\n</paseo-system>"
+	superviseRound := prompts.RenderSupervise(prompts.Supervise{
+		Fresh:   true,
+		Entries: []prompts.SuperviseEntry{{ID: "todo_1", Title: "deploy", Kind: "review"}},
+	})
+	if !prompts.IsSuperviseRound(superviseRound) {
+		t.Fatalf("expected RenderSupervise(Fresh:true) to satisfy IsSuperviseRound")
+	}
+
+	type rolloutTurn struct {
+		turnID string
+		users  [][2]string // (itemID, text)
+	}
+	writeRollout := func(t *testing.T, path, threadID, cwd string, spec []rolloutTurn) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		meta, _ := json.Marshal(map[string]any{
+			"type":    "session_meta",
+			"payload": map[string]any{"id": threadID, "cwd": cwd},
+		})
+		lines = append(lines, string(meta))
+		for _, tr := range spec {
+			started, _ := json.Marshal(map[string]any{
+				"type":    "event_msg",
+				"payload": map[string]any{"type": "task_started", "turn_id": tr.turnID},
+			})
+			lines = append(lines, string(started))
+			for _, u := range tr.users {
+				uLine, _ := json.Marshal(map[string]any{
+					"type": "event_msg",
+					"payload": map[string]any{
+						"type":    "item_completed",
+						"turn_id": tr.turnID,
+						"item": map[string]any{
+							"type":    "UserMessage",
+							"id":      u[0],
+							"content": []map[string]any{{"type": "text", "text": u[1]}},
+						},
+					},
+				})
+				lines = append(lines, string(uLine))
+			}
+			aLine, _ := json.Marshal(map[string]any{
+				"type": "event_msg",
+				"payload": map[string]any{
+					"type":    "item_completed",
+					"turn_id": tr.turnID,
+					"item": map[string]any{
+						"type":    "AgentMessage",
+						"id":      "a-" + tr.turnID,
+						"content": []map[string]any{{"type": "text", "text": "Reply " + tr.turnID}},
+					},
+				},
+			})
+			done, _ := json.Marshal(map[string]any{
+				"type":    "event_msg",
+				"payload": map[string]any{"type": "task_complete", "turn_id": tr.turnID},
+			})
+			lines = append(lines, string(aLine), string(done))
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rawSpec := []rolloutTurn{
+		{turnID: "t1", users: [][2]string{{"u-t1", "<persona-context>live snapshot</persona-context>\nfirst ask"}, {"u-t1-steer", "first ask"}}},
+		{turnID: "t2", users: [][2]string{{"u-t2", heartbeat}}},
+		{turnID: "t3", users: [][2]string{{"u-t3", peerRelay}}},
+		{turnID: "t4", users: [][2]string{{"u-t4", wakeNotice}}},
+		{turnID: "t5", users: [][2]string{{"u-t5", superviseRound}}},
+		{turnID: "t6", users: [][2]string{{"u-t6", "<persona-context>live snapshot</persona-context>\nsecond ask"}}},
+	}
+
+	t.Run("resolveCodexTargetItem aligns with Codex turns and rejects non-authored targets", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		writeRollout(t, path, "thr-1", t.TempDir(), rawSpec)
+		f := transcript.NewFile(path)
+		if _, _, err := f.RefreshSpan(); err != nil {
+			t.Fatal(err)
+		}
+
+		prompt, occ, after, canonicalID, err := resolveCodexTargetItem(f, "u-t1#0")
+		if err != nil {
+			t.Fatalf("resolveCodexTargetItem(u-t1#0) error = %v", err)
+		}
+		if prompt != "first ask" || occ != 2 || after != 6 || canonicalID != "u-t1#0" {
+			t.Fatalf("resolveCodexTargetItem(u-t1#0) = (%q, occ=%d, after=%d, id=%q), want (%q, occ=2, after=6, id=%q)",
+				prompt, occ, after, canonicalID, "first ask", "u-t1#0")
+		}
+
+		turns := []codexRewindTurn{
+			rewindTurn("t1", "<persona-context>live snapshot</persona-context>\nfirst ask", "first ask"),
+			rewindTurn("t2", heartbeat),
+			rewindTurn("t3", peerRelay),
+			rewindTurn("t4", wakeNotice),
+			rewindTurn("t5", superviseRound),
+			rewindTurn("t6", "<persona-context>live snapshot</persona-context>\nsecond ask"),
+		}
+		idx, matched, err := codexAssistantRewindTarget(turns, rewindOpts{Prompt: prompt, Occurrence: occ, PromptsAfter: &after})
+		if err != nil || idx != 0 || matched != "first ask" {
+			t.Fatalf("codexAssistantRewindTarget = (idx=%d, %q, err=%v), want (0, %q, nil)", idx, matched, err, "first ask")
+		}
+
+		// Native Codex target matching (without <persona-context> wrappers) also aligns.
+		nativeTurns := []codexRewindTurn{
+			rewindTurn("t1", "first ask", "first ask"),
+			rewindTurn("t2", heartbeat),
+			rewindTurn("t3", peerRelay),
+			rewindTurn("t4", wakeNotice),
+			rewindTurn("t5", superviseRound),
+			rewindTurn("t6", "second ask"),
+		}
+		idx, matched, err = codexRewindTarget(nativeTurns, rewindOpts{Prompt: prompt, Occurrence: occ, PromptsAfter: &after})
+		if err != nil || idx != 0 || matched != "first ask" {
+			t.Fatalf("codexRewindTarget = (idx=%d, %q, err=%v), want (0, %q, nil)", idx, matched, err, "first ask")
+		}
+
+		// Direct targeting of non-authored messages stays refused with rewindUnsupported.
+		for _, nonAuthoredID := range []string{"u-t1-steer#0", "u-t2#0", "u-t3#0", "u-t4#0", "u-t5#0"} {
+			if _, _, _, _, rerr := resolveCodexTargetItem(f, nonAuthoredID); rewindRPCErrorCode(t, rerr) != rewindUnsupported {
+				t.Fatalf("resolveCodexTargetItem(%s) code = %q (%v), want %q", nonAuthoredID, rewindRPCErrorCode(t, rerr), rerr, rewindUnsupported)
+			}
+		}
+
+		// A concurrently appended turn still triggers rewindMismatch.
+		turnsWithExtra := append(append([]codexRewindTurn(nil), turns...), rewindTurn("t7", "concurrent ask"))
+		if _, _, rerr := codexAssistantRewindTarget(turnsWithExtra, rewindOpts{Prompt: prompt, Occurrence: occ, PromptsAfter: &after}); rewindRPCErrorCode(t, rerr) != rewindMismatch {
+			t.Fatalf("concurrent extra turn code = %q (%v), want %q", rewindRPCErrorCode(t, rerr), rerr, rewindMismatch)
+		}
+	})
+
+	t.Run("end-to-end rewindCodexAssistant succeeds after trailing non-authored turns", func(t *testing.T) {
+		n := codexTestNode(t)
+		n.codices = newCodexRegistry()
+		home := sessionScopePath(t.TempDir())
+		n.configureCodex(proto.CodexConfig{Homes: []string{home}})
+		asstDir := identity.AssistantDir(n.home)
+		if err := os.MkdirAll(asstDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const rawID = "11111111-2222-4333-8444-555555555599"
+		rollout := filepath.Join(home, "sessions", "2026", "12", "08", "rollout-2026-12-08T00-00-00-"+rawID+".jsonl")
+		spec := append([]rolloutTurn(nil), rawSpec...)
+		writeRollout(t, rollout, rawID, asstDir, spec)
+		sid := n.registerCodex(home, rawID, rollout)
+
+		var mu sync.Mutex
+		turns := []codexRewindTurn{
+			rewindTurn("t1", "<persona-context>live snapshot</persona-context>\nfirst ask", "first ask"),
+			rewindTurn("t2", heartbeat),
+			rewindTurn("t3", peerRelay),
+			rewindTurn("t4", wakeNotice),
+			rewindTurn("t5", superviseRound),
+			rewindTurn("t6", "<persona-context>live snapshot</persona-context>\nsecond ask"),
+		}
+		p, cx := newDynamicFakeCodex(t, n, sid, asstDir, func(method string, params map[string]any) (any, *codexError) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch method {
+			case "initialize":
+				return map[string]any{"codexHome": home}, nil
+			case "thread/resume":
+				return map[string]any{"thread": map[string]any{"id": rawID, "path": rollout}}, nil
+			case "thread/read":
+				return map[string]any{"thread": map[string]any{"id": rawID, "status": map[string]any{"type": "idle"}}}, nil
+			case "thread/turns/list":
+				return map[string]any{"data": turns}, nil
+			case "thread/revert":
+				beforeID, _ := params["beforeTurnId"].(string)
+				for i, tr := range turns {
+					if tr.ID == beforeID {
+						turns = turns[:i]
+						spec = spec[:i]
+						break
+					}
+				}
+				writeRollout(t, rollout, rawID, asstDir, spec)
+				return map[string]any{"thread": map[string]any{"id": rawID, "path": rollout}}, nil
+			}
+			return map[string]any{}, nil
+		})
+		source, _ := n.codexAssistantResumeSource(sid, nil)
+		cx.resumeSource = source
+		if err := cx.start(t.Context(), sid, asstDir, true); err != nil {
+			t.Fatal(err)
+		}
+		n.mu.Lock()
+		n.procs[sid] = p
+		n.mu.Unlock()
+		n.state.put(sid, sessionState{Cwd: asstDir, Launcher: "codex"})
+
+		out, err := n.rewind(t.Context(), sid, rewindOpts{TargetItemID: "u-t1#0", Restore: RestoreConversation})
+		if err != nil {
+			t.Fatalf("rewindCodexAssistant(u-t1#0) after non-authored turns failed: %v", err)
+		}
+		if out["prompt"] != "first ask" || out["first_message"] != true {
+			t.Fatalf("unexpected rewind result: %+v", out)
+		}
+	})
 }
