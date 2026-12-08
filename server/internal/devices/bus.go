@@ -343,6 +343,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	route("POST /api/v1/machines/{mid}/cleanup", d.postCleanup)
 	d.usageMapRoutes(route)
 	route("GET /api/v1/machines/{mid}/claude-dirs", d.getClaudeDirs)
+	route("GET /api/v1/machines/{mid}/codex-dirs", d.getCodexDirs)
 	route("GET /api/v1/machines/{mid}/agent-dirs/hidden", d.getHiddenAgentDirs)
 	route("PUT /api/v1/machines/{mid}/agent-dirs/hidden", d.putHiddenAgentDirs)
 	route("GET /api/v1/machines/{mid}/claude-live-replies", d.getLiveReplies)
@@ -365,6 +366,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	d.shareRoutes(mux)
 	d.personaSessionFilterRoutes(mux)
 	route("PUT /api/v1/machines/{mid}/claude-dirs/blocked", d.putClaudeDirsBlocked)
+	route("PUT /api/v1/machines/{mid}/codex-dirs/blocked", d.putCodexDirsBlocked)
 	mux.Handle("/", next)
 	return mux
 }

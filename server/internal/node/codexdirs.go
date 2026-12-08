@@ -175,6 +175,9 @@ func (n *Node) setBlockedCodexDirs(patterns []string) {
 		r.index.mu.Unlock()
 	}
 	if changed || len(prunedHomes) > 0 || len(closedRemotes) > 0 {
+		// The pruned inventory goes to the hub at once (rememberCodex), so the copy it keeps loses the blocked homes
+		// now, not at the inventory's next change.
+		n.rememberCodex()
 		n.notifySessionsSoon()
 		select {
 		case r.reconnect <- struct{}{}:

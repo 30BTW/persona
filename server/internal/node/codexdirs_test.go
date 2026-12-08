@@ -202,3 +202,46 @@ func TestNodeConfigureCodexDirsBlockedAndListRPC(t *testing.T) {
 	// Ensure no stale background hook timer interferes.
 	_ = time.Second
 }
+
+// Blocking a home sends the pruned inventory to the hub at once: the copy the hub keeps (hub/codex_inventory.go) loses
+// the home on that report, not at the inventory's next change. The same patterns again send nothing.
+func TestBlockingCodexDirsReportsTheInventoryAtOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	ephemeral := filepath.Join(home, "multica_workspaces_abc", "ws1", "issue-42", "codex-home")
+	workCodex := filepath.Join(home, ".codex-work")
+	n, err := New(filepath.Join(home, "node-data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.home = home
+	n.codices.scan = func() []codexProcess { return nil }
+	var reported []proto.CodexConfig
+	n.codices.report = func(cfg proto.CodexConfig) { reported = append(reported, cfg) }
+	n.codexHanded()
+	n.configureCodex(proto.CodexConfig{
+		Homes:   []string{ephemeral, workCodex},
+		Servers: []proto.CodexServer{{ID: "srv-eph", Home: ephemeral, Endpoint: "unix://" + filepath.Join(ephemeral, "srv.sock")}},
+	})
+	canonEphemeral, canonWork := canonicalCodexHome(ephemeral, home), canonicalCodexHome(workCodex, home)
+	if inv := n.codexInventory(); !slices.Contains(inv.Homes, canonEphemeral) || len(inv.Servers) != 1 {
+		t.Fatalf("inventory before blocking = %+v, want the ephemeral home and its server", inv)
+	}
+
+	reported = nil
+	patterns := []string{"~/multica_workspaces_*/**/codex-home"}
+	n.setBlockedCodexDirs(patterns)
+	if len(reported) != 1 {
+		t.Fatalf("reports after blocking = %d, want 1 at once", len(reported))
+	}
+	if got := reported[0]; slices.Contains(got.Homes, canonEphemeral) || len(got.Servers) != 0 || !slices.Contains(got.Homes, canonWork) {
+		t.Fatalf("report after blocking = %+v, want the work home without the blocked one and its server", got)
+	}
+
+	reported = nil
+	n.setBlockedCodexDirs(patterns)
+	if len(reported) != 0 {
+		t.Fatalf("the same patterns again reported %d times", len(reported))
+	}
+}

@@ -663,9 +663,6 @@ func (h *Hub) machineConnected(ctx context.Context, m *Machine, at time.Time) de
 	if b, err := json.Marshal(h.features()); err == nil {
 		out.Configure["hub_features"] = b
 	}
-	if b, err := json.Marshal(m.blockedCodexDirsParam(ctx)); err == nil {
-		out.Configure["codex_dirs_blocked"] = b
-	}
 	if b, err := json.Marshal(m.codexConfig(ctx)); err == nil {
 		out.Configure["codex"] = b
 	}

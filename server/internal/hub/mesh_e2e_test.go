@@ -59,6 +59,8 @@ type meshNode struct {
 	// failWatch: the next session.watch calls of a session that fail (a node still starting).
 	pushWatchedOnly bool
 	failWatch       map[string]int
+	// codexBlocked: the codex_dirs_blocked of each node.configure that named it, in order.
+	codexBlocked [][]string
 }
 
 type whoAt struct {
@@ -237,6 +239,24 @@ func (f *meshNode) handle(method string, params json.RawMessage) (any, error) {
 		return map[string]any{"listening": true}, nil
 	case "claude.dirs.list":
 		return map[string]any{"dirs": []proto.ClaudeDir{{Path: "/home/user/.automation/claude-a", Sessions: 1}}}, nil
+	case "node.configure":
+		var c struct {
+			CodexBlocked *[]string `json:"codex_dirs_blocked"`
+		}
+		_ = json.Unmarshal(params, &c)
+		if c.CodexBlocked != nil {
+			f.codexBlocked = append(f.codexBlocked, *c.CodexBlocked)
+		}
+	case "codex.dirs.list":
+		var blocked []string
+		if len(f.codexBlocked) > 0 {
+			blocked = f.codexBlocked[len(f.codexBlocked)-1]
+		}
+		dirs := []proto.CodexDir{{Path: "/home/user/.codex", Default: true, Source: "default"}}
+		for _, d := range []string{"/home/user/.codex-work", "/home/user/multica_workspaces_1/w/i/codex-home"} {
+			dirs = append(dirs, proto.CodexDir{Path: d, Source: "found", Blocked: proto.CodexDirBlocked(d, "/home/user", blocked)})
+		}
+		return map[string]any{"dirs": dirs}, nil
 	}
 	return map[string]any{}, nil
 }

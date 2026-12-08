@@ -611,6 +611,9 @@ var Routes = []string{
 	"POST /api/v1/machines/{mid}/storage/trash/purge",
 	"GET /api/v1/machines/{mid}/claude-dirs",
 	"PUT /api/v1/machines/{mid}/claude-dirs/blocked",
+	// Blocked Codex home folders (#24650, internal/devices codexdirs.go).
+	"GET /api/v1/machines/{mid}/codex-dirs",
+	"PUT /api/v1/machines/{mid}/codex-dirs/blocked",
 	// Hidden Agent folders, beside the blocked Claude config folders (internal/devices agentdirs.go).
 	"GET /api/v1/machines/{mid}/agent-dirs/hidden",
 	"PUT /api/v1/machines/{mid}/agent-dirs/hidden",
