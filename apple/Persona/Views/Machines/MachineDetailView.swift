@@ -464,17 +464,9 @@ struct MachineDetailView: View {
         }
     }
 
-    /// Details: what the hub said, under the card's plain words.
+    /// Original: what the hub said, word for word, under the card's plain words (3.10.1 `.raw`).
     private func problemDetails(_ raw: String) -> some View {
-        DisclosureGroup {
-            Text(raw).font(Theme.Font.label).foregroundStyle(.secondary).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, Theme.Space.xs)
-        } label: {
-            Text("Details [Readiness Card 979a33]").font(Theme.Font.secondary).lineLimit(1)
-        }
-        .accessibilityIdentifier("machine.problemDetails")
-        .card(padding: 14)
+        MachineProblemOriginal(raw: raw).card(padding: 14)
     }
 
     /// How the hub reaches the machine, and Reconnect.
@@ -825,5 +817,25 @@ private struct SystemFacts: View {
         if let c = machine?.claudeVersion, !c.isEmpty { out.append(("Claude Code", c)) }
         if let n = machine?.nodeVersion, !n.isEmpty { out.append(("Persona node", n)) }
         return out
+    }
+}
+
+/// The hub's own words about a computer's problem, folded under the shared fold's Original
+/// (`docs/design/DESIGN_SYSTEM.md` 3.10.1 `.raw`, #23900): the card above says it in plain words.
+private struct MachineProblemOriginal: View {
+    var raw: String
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            DisclosureButton(kind: .raw, open: open, identifier: "machine.problemDetails") {
+                withAnimation(Theme.Motion.standard) { open.toggle() }
+            }
+            if open {
+                Text(raw).font(Theme.Font.label).foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
