@@ -353,7 +353,7 @@ The URL is an origin without a route or token. The runner uses `playwright-core`
 Checks run in light and dark at 1440 × 900 and 390 × 844. Wide cases verify the visible resting rail in the right
 gutter clear of the scrollbar, leftward bell-shaped expansion, a card opening leftward over the transcript, a bold single-line query and up to three lines of reply, a continuous hover
 bridge, and immediate preview dismissal after mouse-out. They verify body-scroll ownership, click and drag landing,
-keyboard previews and jumps, Escape cancellation and Tab reachability after idle. At 390 px this short fixture has symmetric padding and a separate scrollbar. The 240-input conversation
+keyboard previews and jumps, Escape cancellation and Tab reachability after idle. At 390 px the same 16-input conversation has no rail (#26432), symmetric padding and a separate scrollbar. The 240-input conversation
 reaches every input by keyboard, jumps to three positions and checks native wheel scrolling and viewport-bounded
 rendering with 7–8 px rows.
 
@@ -381,7 +381,7 @@ node web/e2e/user-history-navigation.mjs <loopback-web-origin> <artifact-directo
 
 Serve the production web build on an isolated loopback origin. The runner intercepts data requests and the
 WebSocket with an invented conversation, so this scenario needs only a web server. The default starts with two
-input bodies and a 120-input compact index. Light and dark runs at 1440 × 900 and 390 × 844 check the pixel-sized
+input bodies and a 120-input compact index. Light and dark runs at 1440 × 900 (a phone-width pane has no rail, #26432) check the pixel-sized
 native wheel step, lazy excerpt batches, the visible loading label, a direct context jump and return to the live
 tail after a WebSocket reply. It saves all three states per run and writes the observed requests to `results.json`.
 Pass `120 main 2 large` for the largest app text size.

@@ -5,15 +5,6 @@
   scrollbar-width: none;
 }
 
-/* A phone-width pane's rail takes its own room at the right (default) or left edge of the transcript. */
-[data-chat-scroll][data-nav-compact]:not([data-nav-compact="left"]) > [data-chat-content] {
-  padding-inline-end: var(--nav-compact-inset);
-}
-
-[data-chat-scroll][data-nav-compact="left"] > [data-chat-content] {
-  padding-inline-start: var(--nav-compact-inset);
-}
-
 /* Always-on pinned reading anchor tick & preview styles (#25420). */
 .nav-pin-edge-mark {
   position: absolute;

@@ -373,7 +373,8 @@ async function open(browser, name, theme, viewport, count, reducedMotion = "no-p
 }
 async function standard(browser, theme, size) {
   const name = `${size}-${theme}`;
-  const { context, page, run } = await open(browser, name, theme, size === "wide" ? WIDE : NARROW, size === "wide" ? INPUTS : INPUTS - 1);
+  // The narrow run has as many inputs as the wide one: a phone-width pane hides the rail however long the chat (#26432).
+  const { context, page, run } = await open(browser, name, theme, size === "wide" ? WIDE : NARROW, INPUTS);
   try {
     if (size === "narrow") {
       await check(`${name}: the narrow conversation scrolls without a rail or extra padding`, async () => {

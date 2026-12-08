@@ -172,7 +172,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
   const touch = !finePointer && (Boolean(marks) || highlights);
   const enabled = finePointer || touch;
   const markOf = (tick: NavRailTick | undefined) => (tick ? marks?.get(tick.lineId ?? tick.retainedLineId ?? tick.id) : undefined);
-  const [layout, setLayout] = useState<{ height: number; width: number; compact: boolean; scrollbar: number } | null>(null);
+  const [layout, setLayout] = useState<{ height: number; width: number; scrollbar: number } | null>(null);
   const [trackTop, setTrackTop] = useState(0);
   const [active, setActive] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -245,14 +245,14 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
       }
       const content = lineParent(scroller);
       const availableHeight = scroller.clientHeight - M.padding * 2;
-      // The centered column's outer margin is the available gutter. clientWidth excludes the right scrollbar, which
-      // the rail sits clear of (0 for an overlay scrollbar).
+      // The centered column's outer margin is the available gutter, the same on either side. clientWidth excludes the
+      // right scrollbar, which the rail sits clear of (0 for an overlay scrollbar). The rail shows only where that
+      // margin holds its clearance, hit strip and gap to the text; a narrower pane hides it rather than narrowing the
+      // transcript (#26432).
       const width = scroller.clientWidth;
       const scrollbar = Math.max(0, scroller.offsetWidth - width);
       const gutter = (width - content.clientWidth) / 2;
-      const wide = gutter >= M.edgeGap + M.width + M.contentGap;
-      const compact = !wide && width >= M.compactMinWidth && width <= M.compactMaxWidth && list.current.length >= M.compactMinTicks;
-      if ((!wide && !compact) || availableHeight < NAV_RAIL_MIN_HEIGHT) {
+      if (gutter < M.edgeGap + M.width + M.contentGap || availableHeight < NAV_RAIL_MIN_HEIGHT) {
         offsets.current = [];
         lastTick.current = null;
         trackedIds.current = EMPTY_TRACKED;
@@ -261,7 +261,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
         resetInteraction();
         return;
       }
-      setLayout((old) => old?.height === availableHeight && old.width === width && old.compact === compact && old.scrollbar === scrollbar ? old : { height: availableHeight, width, compact, scrollbar });
+      setLayout((old) => old?.height === availableHeight && old.width === width && old.scrollbar === scrollbar ? old : { height: availableHeight, width, scrollbar });
       const rows = new Map<string, { line: HTMLElement; row: HTMLElement }>();
       for (const el of content.children) {
         const child = el.firstElementChild;
@@ -429,9 +429,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
   }, [highlights, filter, ticks]);
 
   const height = layout?.height ?? 0;
-  const compact = layout?.compact;
-  const showControls = highlights && !compact;
-  const trackBudget = showControls ? Math.max(NAV_RAIL_MIN_HEIGHT, height - 64) : height;
+  const trackBudget = highlights ? Math.max(NAV_RAIL_MIN_HEIGHT, height - 64) : height;
   const slotResult = useMemo(() => {
     if (!highlights) {
       return {
@@ -451,14 +449,9 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
   const shownSlots = displaySlots.slice(plan.start, plan.start + plan.count);
   const railHeight = height + M.padding * 2;
   const trackY = (railHeight - plan.viewport) / 2;
+  // A classic scrollbar's width is added to the right edge's clearance; no native scrollbar sits on the left.
   const scrollbar = layout?.scrollbar ?? 0;
-  // Right edge: a compact rail hugs the right edge unless a pointer's overlay scrollbar (no layout width) shows over it;
-  // a classic scrollbar's width is added on top, and a touch screen's indicator takes no input.
-  // Left edge: no native scrollbar sits there, so compact rails always hug M.compactEdge.
-  const edge = isLeft
-    ? (compact ? M.compactEdge : M.edgeGap)
-    : (compact && (touch || scrollbar > 0) ? M.compactEdge : M.edgeGap);
-  const previewWidth = Math.min(M.previewWidth + M.previewGap, (layout?.width ?? 0) - edge - M.width - M.previewGap);
+  const previewWidth = Math.min(M.previewWidth + M.previewGap, (layout?.width ?? 0) - M.edgeGap - M.width - M.previewGap);
   const previewIndex = indexOf(preview?.id);
   const previewY = (previewIndex + 0.5) * plan.pitch - trackTop;
   const previewSlot = previewIndex >= 0 && previewY >= 0 && previewY <= plan.viewport ? displaySlots[previewIndex] : undefined;
@@ -526,16 +519,6 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
   useLayoutEffect(() => {
     if (preview?.origin === "keyboard") revealSelection.current(previewIndex);
   }, [preview, previewIndex, plan.viewport, plan.pitch]);
-
-  useLayoutEffect(() => {
-    if (!compact || !scroller) return;
-    scroller.setAttribute("data-nav-compact", side);
-    scroller.style.setProperty("--nav-compact-inset", `${edge + M.width + M.previewGap}px`);
-    return () => {
-      scroller.removeAttribute("data-nav-compact");
-      scroller.style.removeProperty("--nav-compact-inset");
-    };
-  }, [compact, scroller, edge, side]);
 
   const requestPreview = useRef(onPreview);
   requestPreview.current = onPreview;
@@ -624,9 +607,8 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
       data-nav-source={total === undefined ? "loaded" : "server"}
       tabIndex={0}
       data-nav-touch={touch || undefined}
-      data-nav-compact={compact || undefined}
       className="group/nav pointer-events-none absolute inset-y-0 z-10 flex flex-col justify-center focus-visible:outline-none"
-      style={isLeft ? { left: edge, width: M.width } : { right: edge + scrollbar, width: M.width }}
+      style={isLeft ? { left: M.edgeGap, width: M.width } : { right: M.edgeGap + scrollbar, width: M.width }}
       onMouseEnter={() => { if (!touch) hovered.current = true; }}
       onMouseLeave={() => {
         hovered.current = false;
@@ -710,7 +692,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
         {announcement && previewHighlightWords ? ` ${previewHighlightWords}` : ""}
       </span>
 
-      {showControls && (
+      {highlights && (
         <div
           data-nav-controls
           data-open={filterOpen || filter !== "all" ? "true" : undefined}
@@ -1081,7 +1063,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
         </button>
       )}
 
-      {showControls && slotResult.compressible && filter === "all" && (
+      {highlights && slotResult.compressible && filter === "all" && (
         <button
           type="button"
           data-nav-lod-toggle

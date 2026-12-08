@@ -135,8 +135,8 @@ async function verifyContextWindow({ page, run, shot, previewRequested, showPrev
 
 try {
   browser = await chromium.launch({ channel: "chrome", executablePath: process.env.CHROME_BIN, headless: true, ignoreDefaultArgs: ["--hide-scrollbars"] });
-  const cases = mode === "cancel" ? interruptedJumps :
-    (compatibility ? ["wide"] : ["wide", "narrow"]).flatMap(size => ["light", "dark"].map(theme => ({ theme, size })));
+  // A phone-width pane has no gutter for the rail (#26432), so this rail-driven flow runs in a wide window only.
+  const cases = mode === "cancel" ? interruptedJumps : ["light", "dark"].map(theme => ({ theme, size: "wide" }));
   for (const { theme, size, source, action } of cases) {
     const name = `${size}-${theme}${action ? "-" + action.toLowerCase().replaceAll(" ", "-") : ""}`;
     const run = { name, serverTotal: COUNT, olderReads: 0, afterReads: 0, previews: [], aroundReads: [], pageErrors: [], screenshots: [] };

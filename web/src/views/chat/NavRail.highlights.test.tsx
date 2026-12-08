@@ -313,7 +313,6 @@ describe("NavRail timeline highlights", () => {
 
     const css = readFileSync(resolve(import.meta.dirname, "./nav-rail.css"), "utf8");
     for (const selector of [
-      '[data-nav-compact="left"]',
       '[data-nav-side="left"] .nav-hl-active-bar',
       '[data-nav-side="left"] .nav-hl-shape',
       '[data-nav-side="left"] .nav-hl-star-dot',
