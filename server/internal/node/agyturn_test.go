@@ -206,3 +206,73 @@ func TestAgyPaneListReportsTranscriptErrorMessageAndClearsOnNextTurn(t *testing.
 		t.Fatalf("classifyAgyTurnErrorKind(Verification Required) = %q, want %q", got, proto.TurnErrorUser)
 	}
 }
+
+func TestClassifyAgyTurnErrorKindQuotaAndTransient(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{
+			name: "individual quota with RESOURCE_EXHAUSTED 429",
+			text: "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 2h30m.",
+			want: proto.TurnErrorUsageLimit,
+		},
+		{
+			name: "account budget exhausted with RESOURCE_EXHAUSTED 429",
+			text: "⚠ RESOURCE_EXHAUSTED (code 429): Account budget exhausted. Resets in 30m.",
+			want: proto.TurnErrorUsageLimit,
+		},
+		{
+			name: "third-party quota without warning icon",
+			text: "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Resets in 48h.",
+			want: proto.TurnErrorUsageLimit,
+		},
+		{
+			name: "signed-out UNAUTHENTICATED status",
+			text: "⚠ UNAUTHENTICATED (code 401): Please sign in again.",
+			want: proto.TurnErrorUser,
+		},
+		{
+			name: "503 UNAVAILABLE remains transient",
+			text: "⚠ UNAVAILABLE (code 503): Slow down.",
+			want: proto.TurnErrorTransient,
+		},
+		{
+			name: "generic 429 rate limit remains transient",
+			text: "API Error: 429 Too Many Requests",
+			want: proto.TurnErrorTransient,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyAgyTurnErrorKind(tc.text); got != tc.want {
+				t.Fatalf("classifyAgyTurnErrorKind(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		})
+	}
+
+	// End-to-end pane list check: a transcript ERROR_MESSAGE carrying RESOURCE_EXHAUSTED (code 429) must classify
+	// as TurnErrorUsageLimit rather than TurnErrorTransient.
+	n, f, home := herdrNode(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	a := agyTestAgent(agyTestPane, home, agyTestID)
+	a["agent_status"] = proto.StatusDone
+	seedAgents(t, n, f, a)
+	agyTestFile(t, n.agyDataRoot(), agyTestID,
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2025-01-01T00:00:00Z","content":"Run tests"}`+"\n"+
+			`{"step_index":1,"type":"ERROR_MESSAGE","source":"MODEL","status":"DONE","created_at":"2025-01-01T00:00:01Z","error":"⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 2h30m."}`+"\n")
+	var found bool
+	for _, row := range listSessions(t, n) {
+		if row.SessionID != agyTestRow {
+			continue
+		}
+		found = true
+		if row.TurnErrorKind != proto.TurnErrorUsageLimit {
+			t.Fatalf("pane row TurnErrorKind = %q (err=%q), want %q", row.TurnErrorKind, row.TurnError, proto.TurnErrorUsageLimit)
+		}
+	}
+	if !found {
+		t.Fatal("missing AGY pane row")
+	}
+}

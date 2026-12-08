@@ -51,6 +51,15 @@ type agyTurnEvidence struct {
 }
 
 func classifyAgyTurnErrorKind(text string) string {
+	if assistantwire.UsageLimitText(text) {
+		return proto.TurnErrorUsageLimit
+	}
+	switch kind, _ := proto.CLIErrorKind(text); kind {
+	case proto.CLIErrorQuota:
+		return proto.TurnErrorUsageLimit
+	case proto.CLIErrorSignedOut:
+		return proto.TurnErrorUser
+	}
 	switch {
 	case modelretry.Temporary(text):
 		return proto.TurnErrorTransient
