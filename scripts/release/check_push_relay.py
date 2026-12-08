@@ -10,7 +10,8 @@ replaces the phone's push registration with that, and every hub without its own 
 
 Only release.sh runs it; development, simulator and test builds keep building without a relay. A self-published App
 whose hubs all push with their own APNs key (apns.json) can be released without one by setting
-PERSONA_RELEASE_WITHOUT_PUSH_RELAY=1. Messages never print the address: CI reads it from a protected secret.
+PERSONA_RELEASE_WITHOUT_PUSH_RELAY=1. A passing check says so in one line (PASSED), so a hosted release log shows the
+archive carries the relay (#26216). No message prints the address or its host: CI reads it from a protected secret.
 """
 import os
 import plistlib
@@ -22,6 +23,8 @@ import persona_config  # noqa: E402
 
 OPT_OUT = "PERSONA_RELEASE_WITHOUT_PUSH_RELAY"
 INFO_KEY = "PersonaPushRelay"
+PASSED = {"config": "push relay: configured in the release config",
+          "bundle": f"push relay: configured, Info.plist {INFO_KEY} matches the release config"}
 
 
 def problem(value) -> str:
@@ -99,9 +102,13 @@ def main(argv=None, env=None) -> int:
     if opted_out(env):
         print(f"{OPT_OUT}=1: releasing without the push relay; only hubs with their own APNs key can push to it.",
               file=sys.stderr)
+        return 0
     for line in errors:
         print(line, file=sys.stderr)
-    return 1 if errors else 0
+    if errors:
+        return 1
+    print(PASSED[args[0]])
+    return 0
 
 
 if __name__ == "__main__":

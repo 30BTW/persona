@@ -103,6 +103,26 @@ class CheckTest(unittest.TestCase):
                                text=True, timeout=30)
         self.assertEqual(usage.returncode, 2)
 
+    def test_a_passing_check_says_so_in_one_line_without_the_address(self):
+        # A hosted release log shows the archive carries the relay (#26216), never the address or its host.
+        config = self.app.parent / "config.json"
+        config.write_text(json.dumps({"app": {"push_relay": RELAY}}), encoding="utf-8")
+        self.ship({"PersonaPushRelay": RELAY})
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.app.parent), "PERSONA_CONFIG": str(config)}
+        for args, line in ((["config"], "push relay: configured in the release config"),
+                           (["bundle", str(self.app)],
+                            "push relay: configured, Info.plist PersonaPushRelay matches the release config")):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, str(HERE / "check_push_relay.py"), *args], env=env,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, line + "\n", ""))
+                self.assertEqual(relay.PASSED[args[0]], line)
+                self.assertNotIn("relay.example.com", result.stdout + result.stderr)
+                opted = subprocess.run([sys.executable, str(HERE / "check_push_relay.py"), *args],
+                                       env={**env, relay.OPT_OUT: "1"}, capture_output=True, text=True, timeout=30)
+                self.assertEqual(opted.returncode, 0)
+                self.assertNotIn("configured", opted.stdout)  # skipped, so nothing is confirmed
+
 
 if __name__ == "__main__":
     unittest.main()

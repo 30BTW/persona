@@ -355,6 +355,10 @@ class ReleasePushRelayGateTest(ReleaseHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.record.exists())
         self.assertNotIn("push relay", result.stderr)
+        # Both checks say they passed, so a hosted release log shows it (#26216), without the address or host.
+        self.assertIn("push relay: configured in the release config\n", result.stdout)
+        self.assertIn("push relay: configured, Info.plist PersonaPushRelay matches the release config\n", result.stdout)
+        self.assertNotIn("relay.example.com", result.stdout + result.stderr)
 
     def test_an_explicit_opt_out_releases_without_a_relay(self):
         self.write_relay(None)
@@ -362,6 +366,7 @@ class ReleasePushRelayGateTest(ReleaseHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.record.exists())
         self.assertIn("PERSONA_RELEASE_WITHOUT_PUSH_RELAY=1: releasing without the push relay", result.stderr)
+        self.assertNotIn("push relay: configured", result.stdout)
 
 
 if __name__ == "__main__":
