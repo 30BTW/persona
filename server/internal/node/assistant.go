@@ -2636,7 +2636,7 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 			p.cx.speedRow(&s)
 		}
 		n.decorateIn(&s, pass)
-		if s.RequestedModel == nil && procModel != "" {
+		if s.RequestedModel == nil {
 			model := procModel
 			s.RequestedModel = &model
 		}
