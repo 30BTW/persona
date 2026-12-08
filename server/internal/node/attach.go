@@ -118,7 +118,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 			logf("runtime socket: %v", err)
 			runtimes = nil // each connection's Node opens its own, as without a resident node
 		} else {
-			defer runtimes.stopAutoCompanions()
+			defer runtimes.stopBridges()
 		}
 	}
 	relayed := make(chan net.Conn)

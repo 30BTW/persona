@@ -215,20 +215,14 @@ type t3codeBridgeState struct {
 
 // setT3CodeBridge starts or stops the T3 Code runtime bridge on rh.
 func (rh *RuntimeHost) setT3CodeBridge(on bool) {
+	if !on {
+		rh.stopT3CodeBridge("the engine is not T3 Code any more")
+		return
+	}
 	b := &rh.t3code
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if on == (b.cancel != nil) {
-		return
-	}
-	if !on {
-		b.cancel()
-		b.cancel = nil
-		done := b.done
-		b.mu.Unlock()
-		<-done
-		b.mu.Lock()
-		rh.logger.Printf("t3code bridge: stopped (the engine is not T3 Code any more)")
+	if b.cancel != nil {
 		return
 	}
 	base := rh.ctx
@@ -238,6 +232,24 @@ func (rh *RuntimeHost) setT3CodeBridge(on bool) {
 	ctx, cancel := context.WithCancel(base)
 	b.cancel, b.done, b.status = cancel, make(chan struct{}), ""
 	go rh.t3codeBridgeLoop(ctx, b.done)
+}
+
+func (rh *RuntimeHost) stopT3CodeBridge(reason string) {
+	b := &rh.t3code
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancel == nil {
+		return
+	}
+	b.cancel()
+	b.cancel = nil
+	done := b.done
+	b.mu.Unlock()
+	<-done
+	b.mu.Lock()
+	if reason != "" {
+		rh.logger.Printf("t3code bridge: stopped (%s)", reason)
+	}
 }
 
 func (rh *RuntimeHost) t3codeBridgeStatus() string {

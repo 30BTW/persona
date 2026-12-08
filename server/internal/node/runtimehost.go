@@ -573,11 +573,15 @@ func (rh *RuntimeHost) Listen(ctx context.Context) error {
 	return nil
 }
 
-// stopAutoCompanions stops every built-in companion bridge started by Listen and waits for each loop to exit.
-func (rh *RuntimeHost) stopAutoCompanions() {
+// stopBridges stops every companion and engine bridge supervised by rh and waits for each loop to exit.
+func (rh *RuntimeHost) stopBridges() {
 	rh.setAgyDesktopBridge(false)
 	rh.setOpencodeBridge(false)
 	rh.setAgyBridge(false)
+	rh.stopPaseoBridge("runtime host shutting down")
+	rh.stopOrcaBridge("runtime host shutting down")
+	rh.stopCindyBridge("runtime host shutting down")
+	rh.stopT3CodeBridge("runtime host shutting down")
 }
 
 // dialPath is where a runtime the node starts connects: the named pipe on Windows, whose Node.js cannot reach a Unix

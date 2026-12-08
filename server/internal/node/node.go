@@ -804,7 +804,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		} else {
 			ownRuntimeHost = rh
 			n.runtimeHost = rh
-			defer rh.stopAutoCompanions()
+			defer rh.stopBridges()
 		}
 	}
 	n.cdirs.report = func(dirs []string) { _ = n.peer.Notify("claude.dirs", map[string]any{"dirs": dirs}) }

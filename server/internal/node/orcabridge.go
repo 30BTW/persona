@@ -76,20 +76,14 @@ func (rh *RuntimeHost) orcaBridgeInstance() string {
 // setOrcaBridge runs the bridge (on) or stops it (off). Called whenever a hub connection says which engine the
 // machine uses.
 func (rh *RuntimeHost) setOrcaBridge(on bool) {
+	if !on {
+		rh.stopOrcaBridge("the engine is not Orca any more")
+		return
+	}
 	b := &rh.orca
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if on == (b.cancel != nil) {
-		return
-	}
-	if !on {
-		b.cancel()
-		b.cancel = nil
-		done := b.done
-		b.mu.Unlock()
-		<-done
-		b.mu.Lock()
-		rh.logger.Printf("orca bridge: stopped (the engine is not Orca any more)")
+	if b.cancel != nil {
 		return
 	}
 	base := rh.ctx
@@ -99,6 +93,24 @@ func (rh *RuntimeHost) setOrcaBridge(on bool) {
 	ctx, cancel := context.WithCancel(base)
 	b.cancel, b.done = cancel, make(chan struct{})
 	go rh.orcaBridgeLoop(ctx, b.done)
+}
+
+func (rh *RuntimeHost) stopOrcaBridge(reason string) {
+	b := &rh.orca
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancel == nil {
+		return
+	}
+	b.cancel()
+	b.cancel = nil
+	done := b.done
+	b.mu.Unlock()
+	<-done
+	b.mu.Lock()
+	if reason != "" {
+		rh.logger.Printf("orca bridge: stopped (%s)", reason)
+	}
 }
 
 // orcaBridgeLoop runs the bridge until ctx ends, again after its connection ends.

@@ -48,20 +48,14 @@ type cindyBridgeState struct {
 
 // setCindyBridge starts or stops the Cindy runtime bridge on rh.
 func (rh *RuntimeHost) setCindyBridge(on bool) {
+	if !on {
+		rh.stopCindyBridge("the engine is not Cindy any more")
+		return
+	}
 	b := &rh.cindy
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if on == (b.cancel != nil) {
-		return
-	}
-	if !on {
-		b.cancel()
-		b.cancel = nil
-		done := b.done
-		b.mu.Unlock()
-		<-done
-		b.mu.Lock()
-		rh.logger.Printf("cindy bridge: stopped (the engine is not Cindy any more)")
+	if b.cancel != nil {
 		return
 	}
 	base := rh.ctx
@@ -71,6 +65,24 @@ func (rh *RuntimeHost) setCindyBridge(on bool) {
 	ctx, cancel := context.WithCancel(base)
 	b.cancel, b.done, b.status = cancel, make(chan struct{}), ""
 	go rh.cindyBridgeLoop(ctx, b.done)
+}
+
+func (rh *RuntimeHost) stopCindyBridge(reason string) {
+	b := &rh.cindy
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancel == nil {
+		return
+	}
+	b.cancel()
+	b.cancel = nil
+	done := b.done
+	b.mu.Unlock()
+	<-done
+	b.mu.Lock()
+	if reason != "" {
+		rh.logger.Printf("cindy bridge: stopped (%s)", reason)
+	}
 }
 
 func (rh *RuntimeHost) cindyBridgeStatus() string {
