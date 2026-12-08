@@ -27,18 +27,11 @@ var (
 	ErrInvalidAnswer  = i18n.Err("assistant-codex_delivery.invalid_answer")
 )
 
-// SyncPayload is the parsed body of a node codex.interactions notification.
-type SyncPayload struct {
-	Interactions   []proto.Interaction       `json:"interactions"`
-	NativeEvidence bool                      `json:"native_evidence"`
-	Facts          []proto.CodexQuestionFact `json:"question_facts"`
-}
-
 // ParseSyncPayload decodes a codex.interactions payload, rejecting native-evidence frames with nil interactions.
-func ParseSyncPayload(params json.RawMessage) (SyncPayload, bool) {
-	var p SyncPayload
+func ParseSyncPayload(params json.RawMessage) (proto.CodexInteractions, bool) {
+	var p proto.CodexInteractions
 	if json.Unmarshal(params, &p) != nil || p.NativeEvidence && p.Interactions == nil {
-		return SyncPayload{}, false
+		return proto.CodexInteractions{}, false
 	}
 	return p, true
 }
@@ -118,13 +111,31 @@ func ResolveCollisions(
 	return recs
 }
 
-// Outcome is the resolved terminal state of a native Codex question derived from node rollout facts.
+// Outcome is the resolved terminal state of a native Codex question: derived from node rollout facts
+// (EvaluateResult) or from an answer the node confirmed (Settled). The zero Outcome has no status.
 type Outcome struct {
-	Status      string
-	By          string
-	Res         *proto.Resolution
-	TurnAborted bool
+	status      string
+	by          string
+	res         *proto.Resolution
+	turnAborted bool
 }
+
+// Settled is the outcome of an answer the node confirmed: its end status, who answered, and the answer kept.
+func Settled(status, by string, res *proto.Resolution) Outcome {
+	return Outcome{status: status, by: by, res: res}
+}
+
+// Status is the interaction's end status, "resolved" or "cancelled".
+func (o Outcome) Status() string { return o.status }
+
+// By is the end attribution recorded with the outcome.
+func (o Outcome) By() string { return o.by }
+
+// Resolution is the answer kept with the outcome, or nil.
+func (o Outcome) Resolution() *proto.Resolution { return o.res }
+
+// TurnAborted reports a withdrawal that may come from an interrupted turn rather than a definite close.
+func (o Outcome) TurnAborted() bool { return o.turnAborted }
 
 // EvaluateResult reconciles a pending native Codex question against reported rollout facts.
 func EvaluateResult(ix proto.Interaction, intent *db.CodexQuestionIntent, facts []proto.CodexQuestionFact) (Outcome, bool) {
@@ -163,17 +174,17 @@ func EvaluateResult(ix proto.Interaction, intent *db.CodexQuestionIntent, facts 
 		return Outcome{}, false
 	}
 	if withdrawn {
-		out := Outcome{Status: "cancelled", By: db.EndedByWithdrawn, TurnAborted: turnAborted}
+		out := Outcome{status: "cancelled", by: db.EndedByWithdrawn, turnAborted: turnAborted}
 		if len(answers) > 0 {
-			out.Res = &proto.Resolution{Answers: answers}
+			out.res = &proto.Resolution{Answers: answers}
 		}
 		return out, true
 	}
 	if intent != nil && maps.Equal(answers, intent.Resolution.Answers) {
 		r := intent.Resolution
-		return Outcome{Status: "resolved", By: intent.By, Res: &r}, true
+		return Outcome{status: "resolved", by: intent.By, res: &r}, true
 	}
-	return Outcome{Status: "resolved", By: db.EndedByTerminal, Res: &proto.Resolution{Answers: answers}}, true
+	return Outcome{status: "resolved", by: db.EndedByTerminal, res: &proto.Resolution{Answers: answers}}, true
 }
 
 // DisplayInteraction overlays manager-owned delivery/source status onto a pending interaction copy.
@@ -244,16 +255,24 @@ func PruneHistory(now time.Time, ttl time.Duration, announced, ended, answered m
 	}
 }
 
-// DeliveryHooks abstracts Service interactions needed by the queued answer retry loop.
-type DeliveryHooks struct {
-	IsCurrent   func() bool
-	Show        func()
-	CallNode    func(ctx context.Context, params map[string]any) error
-	SetWait     func(reason string) bool
-	LogWait     func(reason string)
-	MarkGone    func()
-	MarkFailure func(ctx context.Context, code string)
-	Finish      func(r proto.Resolution, by, failure string)
+// DeliveryHooks is what the queued answer retry loop asks of the manager for one card.
+type DeliveryHooks interface {
+	// IsCurrent reports whether the manager still tracks this card.
+	IsCurrent() bool
+	// Show sends the card's current display state.
+	Show()
+	// CallNode sends one codex.answer attempt to the card's node.
+	CallNode(ctx context.Context, params map[string]any) error
+	// SetWait records why the answer waits and reports whether the reason changed.
+	SetWait(reason string) bool
+	// LogWait logs a changed wait reason.
+	LogWait(reason string)
+	// MarkGone marks the delivery unconfirmed once the node no longer has the native question.
+	MarkGone()
+	// MarkFailure records the code of an attempt that failed for good.
+	MarkFailure(ctx context.Context, code string)
+	// Finish ends the card with the answer, who gave it, and the failure code ("" once delivered).
+	Finish(r proto.Resolution, by, failure string)
 }
 
 // Deliver owns one occurrence's answer delivery loop until confirmed, gone, or unconfirmed.
@@ -319,12 +338,16 @@ func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by s
 	}
 }
 
-// LocalHooks abstracts Service callbacks for one direct (non-queued) Codex card answer.
-type LocalHooks struct {
-	OnDismiss func(ctx context.Context)
-	CallNode  func(ctx context.Context, params map[string]any) error
-	MarkEnded func(ended time.Time)
-	Reopen    func()
+// LocalHooks is what one direct (non-queued) Codex card answer asks of the manager.
+type LocalHooks interface {
+	// OnDismiss forgets the card's announcement before a dismissal goes to the node.
+	OnDismiss(ctx context.Context)
+	// CallNode sends the codex.answer call to the card's node.
+	CallNode(ctx context.Context, params map[string]any) error
+	// MarkEnded records when the card's occurrence ended.
+	MarkEnded(ended time.Time)
+	// Reopen puts the card back when the answer did not reach Codex.
+	Reopen()
 }
 
 // AnswerLocal executes a direct node codex.answer RPC for a Codex TUI card.

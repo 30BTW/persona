@@ -673,8 +673,6 @@ func (s *Service) takeHandoffPush(id string) (handoffPushOutcome, bool) {
 	return o, ok
 }
 
-func handoffWaitText(d time.Duration) string { return sharedelegation.HandoffWaitText(d) }
-
 func handoffExpiredMessage(waited time.Duration, push handoffPushOutcome, pushed bool) string {
 	return sharedelegation.HandoffExpiredMessage(waited, push.err, push.res.Held, push.res.Reason, push.res.Devices, pushed)
 }

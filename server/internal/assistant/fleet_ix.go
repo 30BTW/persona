@@ -1734,17 +1734,14 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		p = nil // answered a moment ago: the first answer is the one the hook and the history get
 	}
 	if p != nil {
-		if dec := codexq.HandleQueuedResolve(ctx, codexq.PendingState{
-			Ix: p.ix, Codex: p.codex, Delivery: &p.answerDelivery, Intent: &p.answerIntent,
-			WaitReason: &p.answerWaitReason, InterruptCh: &p.answerInterrupt,
-			InterruptRequested: &p.answerInterruptRequested, SourceUnknown: p.nativeSourceUnknown,
-			StopReminder: p.stopReminderLocked,
-		}, r, by, authorization != nil, s.persistNativeIntent); dec.Handled {
+		if handled, deliver, err := codexq.HandleQueuedResolve(ctx, codexq.NewPendingState(p.ix, p.codex, p.nativeSourceUnknown,
+			p.stopReminderLocked, &p.answerDelivery, &p.answerIntent, &p.answerWaitReason, &p.answerInterrupt,
+			&p.answerInterruptRequested), r, by, authorization != nil, s.persistNativeIntent); handled {
 			s.fleet.mu.Unlock()
-			if dec.StartDelivery {
+			if deliver {
 				go s.deliverCodexAnswer(context.WithoutCancel(ctx), p, r, by)
 			}
-			return dec.Err
+			return err
 		}
 	}
 	if p != nil && p.local != nil && authorization != nil {

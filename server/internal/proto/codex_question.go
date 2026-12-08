@@ -29,6 +29,14 @@ type CodexQuestionFact struct {
 	WithdrawalReason string         `json:"withdrawal_reason,omitempty"`
 }
 
+// CodexInteractions is the params of a node's codex.interactions notification: the Codex questions and approvals
+// open on its machine. A node that reads native question evidence sets NativeEvidence and sends that evidence in Facts.
+type CodexInteractions struct {
+	Interactions   []Interaction       `json:"interactions"`
+	NativeEvidence bool                `json:"native_evidence"`
+	Facts          []CodexQuestionFact `json:"question_facts"`
+}
+
 func (ix Interaction) IsNativeCodexQuestion() bool {
 	if ix.Kind != IxQuestion || ix.Agent != "codex" || ix.ToolName != "request_user_input_async" ||
 		ix.ToolUseID == "" || len(ix.NativeQuestionIndices) == 0 || len(ix.NativeQuestionIndices) != len(ix.Questions) {

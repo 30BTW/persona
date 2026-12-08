@@ -8,34 +8,73 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// ExistingCard describes a live Codex pending entry already tracked in the manager map.
+// ExistingCard describes a live Codex pending entry already tracked in the manager map. The zero ExistingCard is no
+// card; build one with NewExistingCard.
 type ExistingCard struct {
-	ID                  string
-	Ix                  proto.Interaction
-	Codex               bool
-	Intent              *db.CodexQuestionIntent
-	Delivery            proto.AnswerDelivery
-	NativeSourceUnknown bool
-	NativeTerminalOnly  bool
+	id                  string
+	ix                  proto.Interaction
+	codex               bool
+	intent              *db.CodexQuestionIntent
+	delivery            proto.AnswerDelivery
+	nativeSourceUnknown bool
+	nativeTerminalOnly  bool
 }
 
-// ReconcileChange records a native question whose source-unavailable or terminal-only flag changed.
-type ReconcileChange struct {
-	ID            string
-	SourceUnknown bool
-	TerminalOnly  bool
-	SetTerminal   bool
+// NewExistingCard is the entry id of the manager map: its card ix, whether it is a Codex card, its saved answer
+// intent, its answer delivery, and whether its native question's source is unknown or terminal-only.
+func NewExistingCard(id string, ix proto.Interaction, codex bool, intent *db.CodexQuestionIntent,
+	delivery proto.AnswerDelivery, nativeSourceUnknown, nativeTerminalOnly bool) ExistingCard {
+	return ExistingCard{id: id, ix: ix, codex: codex, intent: intent, delivery: delivery,
+		nativeSourceUnknown: nativeSourceUnknown, nativeTerminalOnly: nativeTerminalOnly}
 }
 
-// ReconcileOutcome carries the pure per-machine reconciliation diff between live cards and listed cards.
+// reconcileChange records a native question whose source-unavailable or terminal-only flag changed.
+type reconcileChange struct {
+	id            string
+	sourceUnknown bool
+	terminalOnly  bool
+	setTerminal   bool
+}
+
+// completion is a native question whose rollout facts settled it.
+type completion struct {
+	id      string
+	outcome Outcome
+}
+
+// ReconcileOutcome carries the pure per-machine reconciliation diff between live cards and listed cards. The zero
+// ReconcileOutcome changes nothing; ReconcileExisting makes the others.
 type ReconcileOutcome struct {
-	Completed []struct {
-		ID      string
-		Outcome Outcome
+	completed []completion
+	changed   []reconcileChange
+	gone      []string
+	replaced  map[string]bool
+}
+
+// EachCompleted calls f, in order, for each native question its rollout facts settled.
+func (o ReconcileOutcome) EachCompleted(f func(id string, out Outcome)) {
+	for _, c := range o.completed {
+		f(c.id, c.outcome)
 	}
-	Changed  []ReconcileChange
-	Gone     []string
-	Replaced map[string]bool
+}
+
+// EachChanged calls f, in order, for each native question whose source-unavailable or terminal-only flag changed;
+// terminalOnly applies only when setTerminal is set.
+func (o ReconcileOutcome) EachChanged(f func(id string, sourceUnknown, terminalOnly, setTerminal bool)) {
+	for _, c := range o.changed {
+		f(c.id, c.sourceUnknown, c.terminalOnly, c.setTerminal)
+	}
+}
+
+// Gone lists the cards that ended: no longer listed, or replaced by another occurrence.
+func (o ReconcileOutcome) Gone() []string { return o.gone }
+
+// GoneReason returns the durable end attribution for the dropped or replaced Codex card id.
+func (o ReconcileOutcome) GoneReason(id string) string {
+	if o.replaced[id] {
+		return db.EndedByCleared
+	}
+	return db.EndedByWithdrawn
 }
 
 // ReconcileExisting compares existing Codex cards for machine against the node's newly listed map,
@@ -48,68 +87,65 @@ func ReconcileExisting(
 	listed map[string]proto.Interaction,
 	sameOccurrence func(a, b proto.Interaction) bool,
 ) ReconcileOutcome {
-	out := ReconcileOutcome{Replaced: map[string]bool{}}
+	out := ReconcileOutcome{replaced: map[string]bool{}}
 	for _, pd := range existing {
-		if !pd.Codex || pd.Ix.MachineID != machine {
+		if !pd.codex || pd.ix.MachineID != machine {
 			continue
 		}
-		if nativeEvidence && pd.Ix.IsNativeCodexQuestion() {
-			next, present := listed[pd.ID]
-			same := present && sameOccurrence(pd.Ix, next)
-			if res, complete := EvaluateResult(pd.Ix, pd.Intent, facts); complete {
-				out.Completed = append(out.Completed, struct {
-					ID      string
-					Outcome Outcome
-				}{ID: pd.ID, Outcome: res})
+		if nativeEvidence && pd.ix.IsNativeCodexQuestion() {
+			next, present := listed[pd.id]
+			same := present && sameOccurrence(pd.ix, next)
+			if res, complete := EvaluateResult(pd.ix, pd.intent, facts); complete {
+				out.completed = append(out.completed, completion{id: pd.id, outcome: res})
 				if same {
-					delete(listed, pd.ID)
+					delete(listed, pd.id)
 				}
 				continue
 			}
 			if !present || same {
 				unknown := !present || next.QuestionSourceUnavailable
-				if pd.NativeSourceUnknown != unknown || same && !unknown && pd.NativeTerminalOnly != next.TerminalOnly {
-					out.Changed = append(out.Changed, ReconcileChange{
-						ID:            pd.ID,
-						SourceUnknown: unknown,
-						TerminalOnly:  next.TerminalOnly,
-						SetTerminal:   same && !unknown,
+				if pd.nativeSourceUnknown != unknown || same && !unknown && pd.nativeTerminalOnly != next.TerminalOnly {
+					out.changed = append(out.changed, reconcileChange{
+						id:            pd.id,
+						sourceUnknown: unknown,
+						terminalOnly:  next.TerminalOnly,
+						setTerminal:   same && !unknown,
 					})
 				}
 				if same {
-					delete(listed, pd.ID)
+					delete(listed, pd.id)
 				}
 				continue
 			}
 		}
-		if next, ok := listed[pd.ID]; ok && sameOccurrence(pd.Ix, next) {
-			delete(listed, pd.ID)
+		if next, ok := listed[pd.id]; ok && sameOccurrence(pd.ix, next) {
+			delete(listed, pd.id)
 			continue
 		}
-		if _, ok := listed[pd.ID]; ok {
-			out.Replaced[pd.ID] = true
-		} else if pd.Delivery.IsQueued() {
+		if _, ok := listed[pd.id]; ok {
+			out.replaced[pd.id] = true
+		} else if pd.delivery.IsQueued() {
 			continue
 		}
-		out.Gone = append(out.Gone, pd.ID)
+		out.gone = append(out.gone, pd.id)
 	}
 	return out
 }
 
-// TrackAnnounced prunes history, records gone cards, and computes which added cards stay quiet (no re-ring).
+// TrackAnnounced prunes history, records the diff's gone cards, and computes which added cards stay quiet (no
+// re-ring).
 func TrackAnnounced(
 	now time.Time,
 	ttl, askedAgain time.Duration,
 	announced, ended, answered map[string]time.Time,
-	goneIDs []string,
+	diff ReconcileOutcome,
 	added []proto.Interaction,
 	recs map[string]*db.InteractionRecord,
-	replaced map[string]bool,
 	sameOccurrence func(a, b proto.Interaction) bool,
 ) map[string]bool {
 	quiet := map[string]bool{}
 	PruneHistory(now, ttl, announced, ended, answered)
-	for _, id := range goneIDs {
+	for _, id := range diff.gone {
 		ended[id] = now
 	}
 	for _, ix := range added {
@@ -119,7 +155,7 @@ func TrackAnnounced(
 		if rec := recs[ix.ID]; rec != nil && sameOccurrence(rec.Interaction, ix) {
 			quiet[ix.ID] = true
 		}
-		if wasAnnounced && !replaced[ix.ID] && !(wasEnded && now.Sub(endedAt) >= askedAgain) {
+		if wasAnnounced && !diff.replaced[ix.ID] && !(wasEnded && now.Sub(endedAt) >= askedAgain) {
 			quiet[ix.ID] = true
 		}
 		announced[ix.ID] = now
@@ -128,12 +164,17 @@ func TrackAnnounced(
 }
 
 // PublishHooks delivers side effects for added interactions after unlocking the manager map.
-type PublishHooks struct {
-	Record   func(proto.Interaction)
-	TellApps func(proto.Interaction)
-	Show     func(proto.Interaction)
-	AskBack  func(proto.Interaction)
-	Announce func(proto.Interaction)
+type PublishHooks interface {
+	// Record persists the card.
+	Record(proto.Interaction)
+	// TellApps makes a card that cannot be answered from the apps the user's there, without announcing it.
+	TellApps(proto.Interaction)
+	// Show puts a quiet card on the apps without a push.
+	Show(proto.Interaction)
+	// AskBack has the channels ask a quiet card again, as after its node reconnected.
+	AskBack(proto.Interaction)
+	// Announce puts a new card on the apps, pushes it and gives it to the channels.
+	Announce(proto.Interaction)
 }
 
 // PublishAdded persists and publishes newly added Codex interactions according to quiet/status flags.
@@ -151,7 +192,7 @@ func PublishAdded(added []proto.Interaction, quiet map[string]bool, h PublishHoo
 	}
 }
 
-// PersistIntent saves or clears a native question intent with timeout bounds.
+// IntentStore saves or clears a native question's intent (db.DB).
 type IntentStore interface {
 	SaveCodexQuestionIntent(context.Context, proto.Interaction, *db.CodexQuestionIntent) error
 }
@@ -161,6 +202,25 @@ func PersistIntent(ctx context.Context, timeout time.Duration, store IntentStore
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return store.SaveCodexQuestionIntent(c, ix, intent)
+}
+
+// RecordStore is the store's one interaction with its outcome (db.DB).
+type RecordStore interface {
+	InteractionRecord(ctx context.Context, id string) (*db.InteractionRecord, error)
+}
+
+// RecordLoader loads durable interaction records from store, each within timeout of the context runCtx returns at
+// the call; it is nil when store keeps no records.
+func RecordLoader(store any, runCtx func() context.Context, timeout time.Duration) func(string) (*db.InteractionRecord, error) {
+	recorder, durable := store.(RecordStore)
+	if !durable {
+		return nil
+	}
+	return func(id string) (*db.InteractionRecord, error) {
+		ctx, cancel := context.WithTimeout(runCtx(), timeout)
+		defer cancel()
+		return recorder.InteractionRecord(ctx, id)
+	}
 }
 
 // BuildListed normalizes node-reported cards into a keyed map before taking the fleet lock.
@@ -183,15 +243,6 @@ func BuildListed(
 		listed[ix.ID] = enrich(ix, input)
 	}
 	return listed
-}
-
-// SettleAfterUnlock runs the post-lock side effects of syncCodexInteractions in order.
-type SyncFinishHooks struct {
-	SettleNative func(id string, out Outcome)
-	ShowChanged  func(id string)
-	ClearScreen  func(id string)
-	EndGone      func(id string, replaced bool)
-	Publish      PublishHooks
 }
 
 // RecordMapEnd initializes nil maps and stores the ended occurrence timestamp.
@@ -222,15 +273,8 @@ func ShouldSkipListed(ix proto.Interaction, alreadyLive bool, answeredAt time.Ti
 	return alreadyLive || !ix.CreatedAt.IsZero() && answeredAt.Equal(ix.CreatedAt) || ix.IsNativeCodexQuestion() && hasOwned()
 }
 
-// GoneReason returns the durable end attribution for a dropped or replaced Codex card.
-func GoneReason(replaced bool) string {
-	if replaced {
-		return db.EndedByCleared
-	}
-	return db.EndedByWithdrawn
-}
-
-// CopyResolution returns a redacted resolution pointer and updates failure-free fields for finishCodexAnswer.
+// FinishState returns a finished answer's end status and the redacted resolution it keeps: "failed" and none when
+// failure is set.
 func FinishState(failure string, statusFn func() string, redactFn func() proto.Resolution) (status string, kept *proto.Resolution) {
 	if failure != "" {
 		return "failed", nil

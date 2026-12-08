@@ -8,28 +8,35 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// PendingState exposes the mutable queued-answer fields of a pending Codex card under the fleet lock.
+// PendingState is a pending Codex card as HandleQueuedResolve sees it under the fleet lock: the card's values, and
+// pointers to the caller's queued-answer fields it reads and changes. The zero PendingState is no card; build one
+// with NewPendingState.
 type PendingState struct {
-	Ix                 proto.Interaction
-	Codex              bool
-	Delivery           *proto.AnswerDelivery
-	Intent             **db.CodexQuestionIntent
-	WaitReason         *string
-	InterruptCh        *chan struct{}
-	InterruptRequested *bool
-	SourceUnknown      bool
-	StopReminder       func()
+	ix                 proto.Interaction
+	codex              bool
+	sourceUnknown      bool
+	stopReminder       func()
+	delivery           *proto.AnswerDelivery
+	intent             **db.CodexQuestionIntent
+	waitReason         *string
+	interruptCh        *chan struct{}
+	interruptRequested *bool
 }
 
-// ResolveDecision reports whether HandleQueuedResolve handled the interaction resolve call.
-type ResolveDecision struct {
-	Handled       bool
-	StartDelivery bool
-	Err           error
+// NewPendingState is the card ix, whether it is a Codex card, whether its native question's source is unknown, how
+// to stop its reminder, and its queued-answer fields: delivery, saved intent, wait reason, interrupt channel and
+// whether an interrupt was requested.
+func NewPendingState(ix proto.Interaction, codex, sourceUnknown bool, stopReminder func(),
+	delivery *proto.AnswerDelivery, intent **db.CodexQuestionIntent, waitReason *string,
+	interruptCh *chan struct{}, interruptRequested *bool) PendingState {
+	return PendingState{ix: ix, codex: codex, sourceUnknown: sourceUnknown, stopReminder: stopReminder,
+		delivery: delivery, intent: intent, waitReason: waitReason, interruptCh: interruptCh,
+		interruptRequested: interruptRequested}
 }
 
 // HandleQueuedResolve handles queued-answer interruption, unconfirmed/source-unavailable refusal,
-// and initial queueing for a pending Codex question under the caller's lock.
+// and initial queueing for a pending Codex question under the caller's lock. handled says whether it answered the
+// resolve call, startDelivery whether the caller starts the delivery loop, and err is the call's answer.
 func HandleQueuedResolve(
 	ctx context.Context,
 	st PendingState,
@@ -37,52 +44,52 @@ func HandleQueuedResolve(
 	by string,
 	hasAuth bool,
 	persist func(context.Context, proto.Interaction, *db.CodexQuestionIntent) error,
-) ResolveDecision {
-	if st.Delivery.IsQueued() {
-		if r.Action == "interrupt_and_deliver" && r.AnsweredBy == "" && !hasAuth && st.Ix.CanInterruptAnswer && !*st.InterruptRequested {
-			if *st.Intent != nil {
-				intent := **st.Intent
+) (handled, startDelivery bool, err error) {
+	if st.delivery.IsQueued() {
+		if r.Action == "interrupt_and_deliver" && r.AnsweredBy == "" && !hasAuth && st.ix.CanInterruptAnswer && !*st.interruptRequested {
+			if *st.intent != nil {
+				intent := **st.intent
 				intent.InterruptAuthorized = true
-				if err := persist(ctx, st.Ix, &intent); err != nil {
-					return ResolveDecision{Handled: true, Err: err}
+				if err := persist(ctx, st.ix, &intent); err != nil {
+					return true, false, err
 				}
-				*st.Intent = &intent
+				*st.intent = &intent
 			}
-			*st.InterruptRequested = true
+			*st.interruptRequested = true
 			select {
-			case *st.InterruptCh <- struct{}{}:
+			case *st.interruptCh <- struct{}{}:
 			default:
 			}
 		}
-		return ResolveDecision{Handled: true, Err: ErrQueued}
+		return true, false, ErrQueued
 	}
-	if st.Delivery.IsUnconfirmed() && !r.Dismiss {
-		return ResolveDecision{Handled: true, Err: ErrUnconfirmed}
+	if st.delivery.IsUnconfirmed() && !r.Dismiss {
+		return true, false, ErrUnconfirmed
 	}
-	if st.Ix.IsNativeCodexQuestion() && st.SourceUnknown && !r.Dismiss {
-		return ResolveDecision{Handled: true, Err: ErrUnavailable}
+	if st.ix.IsNativeCodexQuestion() && st.sourceUnknown && !r.Dismiss {
+		return true, false, ErrUnavailable
 	}
-	if st.Codex && st.Ix.CanQueueAnswer && !hasAuth && !r.Dismiss && !r.Cancel {
+	if st.codex && st.ix.CanQueueAnswer && !hasAuth && !r.Dismiss && !r.Cancel {
 		if r.Action == "interrupt_and_deliver" {
-			return ResolveDecision{Handled: true, Err: ErrInvalidAnswer}
+			return true, false, ErrInvalidAnswer
 		}
-		if err := ValidateAnswer(st.Ix, r); err != nil {
-			return ResolveDecision{Handled: true, Err: err}
+		if err := ValidateAnswer(st.ix, r); err != nil {
+			return true, false, err
 		}
 		now := time.Now().UTC()
-		if st.Ix.IsNativeCodexQuestion() {
+		if st.ix.IsNativeCodexQuestion() {
 			intent := &db.CodexQuestionIntent{Resolution: r, By: by, At: now}
-			if err := persist(ctx, st.Ix, intent); err != nil {
-				return ResolveDecision{Handled: true, Err: err}
+			if err := persist(ctx, st.ix, intent); err != nil {
+				return true, false, err
 			}
-			*st.Intent = intent
+			*st.intent = intent
 		}
-		*st.Delivery = proto.QueueAnswer(now)
-		*st.WaitReason = "checking"
-		*st.InterruptCh = make(chan struct{}, 1)
-		*st.InterruptRequested = false
-		st.StopReminder()
-		return ResolveDecision{Handled: true, StartDelivery: true, Err: ErrQueued}
+		*st.delivery = proto.QueueAnswer(now)
+		*st.waitReason = "checking"
+		*st.interruptCh = make(chan struct{}, 1)
+		*st.interruptRequested = false
+		st.stopReminder()
+		return true, true, ErrQueued
 	}
-	return ResolveDecision{}
+	return false, false, nil
 }

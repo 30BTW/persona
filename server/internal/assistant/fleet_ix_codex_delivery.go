@@ -29,8 +29,6 @@ func (s *Service) persistNativeIntent(ctx context.Context, ix proto.Interaction,
 	return codexq.PersistIntent(ctx, historyTimeout, st, ix, intent)
 }
 
-func sameNativeCall(a, b proto.Interaction) bool { return codexq.SameNativeCall(a, b) }
-
 type nativeQuestionOutcome struct {
 	p *pending
 	codexq.Outcome
@@ -44,55 +42,69 @@ func (p *pending) displayInteraction() proto.Interaction {
 	return codexq.DisplayInteraction(p.ix, p.answerDelivery, p.nativeTerminalOnly, p.nativeSourceUnknown, p.answerWaitReason, p.answerInterruptRequested)
 }
 
-func validateCodexQuestionAnswer(ix proto.Interaction, r proto.Resolution) error {
-	return codexq.ValidateAnswer(ix, r)
+// codexCard is the manager's side of answering one Codex card (codexq.DeliveryHooks, codexq.LocalHooks): the card's
+// pending entry p, the card ix as it was when the answer started, and the machine its codex.answer goes to.
+type codexCard struct {
+	s       *Service
+	p       *pending
+	ix      proto.Interaction
+	machine string
 }
 
 func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Resolution, by string) {
 	ix := p.ix
-	codexq.Deliver(ctx, ix, r, by, codexAnswerRetry, codexAnswerTimeout, p.answerInterrupt, codexq.DeliveryHooks{
-		IsCurrent: func() bool {
-			s.fleet.mu.Lock()
-			defer s.fleet.mu.Unlock()
-			return s.fleet.interactions[ix.ID] == p
-		},
-		Show: func() { s.showCodexAnswer(p) },
-		CallNode: func(c context.Context, params map[string]any) error {
-			return s.nodeCall(c, ix.MachineID, "codex.answer", params, nil)
-		},
-		SetWait: func(reason string) bool {
-			s.fleet.mu.Lock()
-			defer s.fleet.mu.Unlock()
-			changed := p.answerWaitReason != reason
-			p.answerWaitReason = reason
-			return changed
-		},
-		LogWait: func(reason string) {
-			s.logf("Codex answer waiting session=%s card=%s reason=%s", ix.SessionID, ix.ID, reason)
-		},
-		MarkGone: func() {
-			s.fleet.mu.Lock()
-			if s.fleet.interactions[ix.ID] == p {
-				p.answerDelivery = p.answerDelivery.AfterAttempt(proto.AnswerUnconfirmed)
+	codexq.Deliver(ctx, ix, r, by, codexAnswerRetry, codexAnswerTimeout, p.answerInterrupt, codexCard{s, p, ix, ix.MachineID})
+}
+
+func (c codexCard) IsCurrent() bool {
+	c.s.fleet.mu.Lock()
+	defer c.s.fleet.mu.Unlock()
+	return c.s.fleet.interactions[c.ix.ID] == c.p
+}
+
+func (c codexCard) Show() { c.s.showCodexAnswer(c.p) }
+
+func (c codexCard) CallNode(ctx context.Context, params map[string]any) error {
+	return c.s.nodeCall(ctx, c.machine, "codex.answer", params, nil)
+}
+
+func (c codexCard) SetWait(reason string) bool {
+	c.s.fleet.mu.Lock()
+	defer c.s.fleet.mu.Unlock()
+	changed := c.p.answerWaitReason != reason
+	c.p.answerWaitReason = reason
+	return changed
+}
+
+func (c codexCard) LogWait(reason string) {
+	c.s.logf("Codex answer waiting session=%s card=%s reason=%s", c.ix.SessionID, c.ix.ID, reason)
+}
+
+func (c codexCard) MarkGone() {
+	c.s.fleet.mu.Lock()
+	if c.s.fleet.interactions[c.ix.ID] == c.p {
+		c.p.answerDelivery = c.p.answerDelivery.AfterAttempt(proto.AnswerUnconfirmed)
+	}
+	c.s.fleet.mu.Unlock()
+}
+
+func (c codexCard) MarkFailure(ctx context.Context, code string) {
+	c.s.fleet.mu.Lock()
+	if c.s.fleet.interactions[c.ix.ID] == c.p {
+		if c.p.answerIntent != nil && (code == screen.InputDraft || code == screen.DialogOpen) {
+			if err := c.s.persistNativeIntent(ctx, c.ix, nil); err == nil {
+				c.p.answerIntent = nil
+			} else {
+				code = proto.AnswerUnconfirmed
 			}
-			s.fleet.mu.Unlock()
-		},
-		MarkFailure: func(c context.Context, code string) {
-			s.fleet.mu.Lock()
-			if s.fleet.interactions[ix.ID] == p {
-				if p.answerIntent != nil && (code == screen.InputDraft || code == screen.DialogOpen) {
-					if err := s.persistNativeIntent(c, ix, nil); err == nil {
-						p.answerIntent = nil
-					} else {
-						code = proto.AnswerUnconfirmed
-					}
-				}
-				p.answerDelivery = p.answerDelivery.AfterAttempt(code)
-			}
-			s.fleet.mu.Unlock()
-		},
-		Finish: func(res proto.Resolution, who, failure string) { s.finishCodexAnswer(p, res, who, failure) },
-	})
+		}
+		c.p.answerDelivery = c.p.answerDelivery.AfterAttempt(code)
+	}
+	c.s.fleet.mu.Unlock()
+}
+
+func (c codexCard) Finish(res proto.Resolution, who, failure string) {
+	c.s.finishCodexAnswer(c.p, res, who, failure)
 }
 
 func (s *Service) showCodexAnswer(p *pending) {
@@ -113,7 +125,7 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 	ix := p.ix
 	if ix.IsNativeCodexQuestion() && failure == "" {
 		told := redacted(ix, r)
-		s.settleNativeQuestion(nativeQuestionOutcome{p: p, Outcome: codexq.Outcome{Status: endStatus(r), By: by, Res: &told}})
+		s.settleNativeQuestion(nativeQuestionOutcome{p: p, Outcome: codexq.Settled(endStatus(r), by, &told)})
 		return
 	}
 	s.fleet.mu.Lock()
@@ -138,11 +150,11 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
 	p, ix := out.p, out.p.ix
 	s.fleet.mu.Lock()
-	if s.fleet.interactions[ix.ID] != p || out.TurnAborted && p.interruptAuthorized() {
+	if s.fleet.interactions[ix.ID] != p || out.TurnAborted() && p.interruptAuthorized() {
 		s.fleet.mu.Unlock()
 		return
 	}
-	if err := s.recordEndOccurrenceStrictBy(ix, out.Status, out.By, out.Res); err != nil {
+	if err := s.recordEndOccurrenceStrictBy(ix, out.Status(), out.By(), out.Resolution()); err != nil {
 		s.fleet.mu.Unlock()
 		s.logf("persist native question receipt: %v", err)
 		return
@@ -150,12 +162,12 @@ func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
 	delete(s.fleet.interactions, ix.ID)
 	s.recordCodexEndLocked(ix, time.Now())
 	p.answerDelivery = p.answerDelivery.AfterAttempt("")
-	if out.Res != nil {
-		p.answeredBy, p.answeredReason, p.answeredWith = out.Res.AnsweredBy, out.Res.Reason, out.Res.Answers
+	if res := out.Resolution(); res != nil {
+		p.answeredBy, p.answeredReason, p.answeredWith = res.AnsweredBy, res.Reason, res.Answers
 	}
 	s.fleet.mu.Unlock()
-	if out.Status == "resolved" {
-		s.notifyCodexSettled(p, ix, out.Status, out.Res)
+	if out.Status() == "resolved" {
+		s.notifyCodexSettled(p, ix, out.Status(), out.Resolution())
 		return
 	}
 	s.finished(p)

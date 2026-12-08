@@ -124,8 +124,6 @@ func (s *Service) forwardInboxSoon(ctx context.Context) {
 	}()
 }
 
-func isValidGitHubSegment(s string) bool { return taskapp.IsValidGitHubSegment(s) }
-
 func normalizeGitHubTaskURL(raw string) (string, string, bool) {
 	return taskapp.NormalizeGitHubTaskURL(raw)
 }

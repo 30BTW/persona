@@ -42,7 +42,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		})
 	s.fleet.mu.Lock()
 	m := s.ixMapLocked()
-	loadRec := s.codexRecordLoader()
+	loadRec := codexq.RecordLoader(s.store(), s.runCtx, historyTimeout)
 	recs := codexq.ResolveCollisions(machine, listed, func(id string) (string, bool) {
 		if pd := m[id]; pd != nil {
 			return pd.ix.MachineID, true
@@ -51,23 +51,23 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	}, loadRec)
 	existing := make([]codexq.ExistingCard, 0, len(m))
 	for id, pd := range m {
-		existing = append(existing, codexq.ExistingCard{ID: id, Ix: pd.ix, Codex: pd.codex, Intent: pd.answerIntent, Delivery: pd.answerDelivery, NativeSourceUnknown: pd.nativeSourceUnknown, NativeTerminalOnly: pd.nativeTerminalOnly})
+		existing = append(existing, codexq.NewExistingCard(id, pd.ix, pd.codex, pd.answerIntent, pd.answerDelivery, pd.nativeSourceUnknown, pd.nativeTerminalOnly))
 	}
 	diff := codexq.ReconcileExisting(machine, p.NativeEvidence, p.Facts, existing, listed, sameDurableApprovalOccurrence)
 	var completed []nativeQuestionOutcome
-	for _, c := range diff.Completed {
-		completed = append(completed, nativeQuestionOutcome{p: m[c.ID], Outcome: c.Outcome})
-	}
+	diff.EachCompleted(func(id string, out codexq.Outcome) {
+		completed = append(completed, nativeQuestionOutcome{p: m[id], Outcome: out})
+	})
 	var changed, gone, screens []*pending
-	for _, ch := range diff.Changed {
-		pd := m[ch.ID]
-		if ch.SetTerminal {
-			pd.nativeTerminalOnly = ch.TerminalOnly
+	diff.EachChanged(func(id string, sourceUnknown, terminalOnly, setTerminal bool) {
+		pd := m[id]
+		if setTerminal {
+			pd.nativeTerminalOnly = terminalOnly
 		}
-		pd.nativeSourceUnknown = ch.SourceUnknown
+		pd.nativeSourceUnknown = sourceUnknown
 		changed = append(changed, pd)
-	}
-	for _, id := range diff.Gone {
+	})
+	for _, id := range diff.Gone() {
 		gone = append(gone, m[id])
 		delete(m, id)
 	}
@@ -96,7 +96,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	if s.fleet.codexEnded == nil {
 		s.fleet.codexEnded = map[string]time.Time{}
 	}
-	quiet := codexq.TrackAnnounced(time.Now(), codexAnnouncedFor, codexAskedAgain, s.fleet.codexAnnounced, s.fleet.codexEnded, s.fleet.codexAnswered, diff.Gone, added, recs, diff.Replaced, sameDurableApprovalOccurrence)
+	quiet := codexq.TrackAnnounced(time.Now(), codexAnnouncedFor, codexAskedAgain, s.fleet.codexAnnounced, s.fleet.codexEnded, s.fleet.codexAnswered, diff, added, recs, sameDurableApprovalOccurrence)
 	s.fleet.mu.Unlock()
 	for _, out := range completed {
 		s.settleNativeQuestion(out)
@@ -109,16 +109,22 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		s.finished(old)
 	}
 	for _, old := range gone {
-		if err := s.recordEndOccurrenceStrictBy(old.ix, "cancelled", codexq.GoneReason(diff.Replaced[old.ix.ID]), nil); err != nil {
+		if err := s.recordEndOccurrenceStrictBy(old.ix, "cancelled", diff.GoneReason(old.ix.ID), nil); err != nil {
 			s.logf("record Codex occurrence outcome: %v", err)
 		}
 		s.finished(old)
 	}
-	codexq.PublishAdded(added, quiet, codexq.PublishHooks{
-		Record: s.record, TellApps: func(ix proto.Interaction) { s.tellApps(ix) }, Show: s.show, Announce: s.announce,
-		AskBack: func(ix proto.Interaction) { go s.larkModule().AskBack(ix, resumeGrace) },
-	})
+	codexq.PublishAdded(added, quiet, codexPublisher{s})
 }
+
+// codexPublisher puts the cards a codex.interactions list added on the apps and the channels (codexq.PublishHooks).
+type codexPublisher struct{ s *Service }
+
+func (c codexPublisher) Record(ix proto.Interaction)   { c.s.record(ix) }
+func (c codexPublisher) TellApps(ix proto.Interaction) { c.s.tellApps(ix) }
+func (c codexPublisher) Show(ix proto.Interaction)     { c.s.show(ix) }
+func (c codexPublisher) AskBack(ix proto.Interaction)  { go c.s.larkModule().AskBack(ix, resumeGrace) }
+func (c codexPublisher) Announce(ix proto.Interaction) { c.s.announce(ix) }
 
 func hasOwnedNativeCall(m map[string]*pending, ix proto.Interaction) bool {
 	for _, e := range m {
@@ -148,51 +154,38 @@ func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
 	ix.AlwaysHonored, ix.ToolTitle, ix.ToolNameTitle, ix.NoHandBack = nil, "", "", false
 	p := &pending{ix: ix, codex: true}
 	p.local = func(answerCtx context.Context, r proto.Resolution) error {
-		return codexq.AnswerLocal(answerCtx, ix, r, codexAnswerTimeout, codexAskedAgain, codexq.LocalHooks{
-			OnDismiss: func(ctx context.Context) {
-				s.fleet.mu.Lock()
-				delete(s.fleet.codexAnnounced, ix.ID)
-				delete(s.fleet.codexEnded, ix.ID)
-				s.fleet.mu.Unlock()
-				s.cardBurstTracker().ResetPattern(s.cardBurstScope(ctx, ix), ix)
-			},
-			CallNode: func(ctx context.Context, params map[string]any) error {
-				return s.nodeCall(ctx, machine, "codex.answer", params, nil)
-			},
-			MarkEnded: func(ended time.Time) {
-				s.fleet.mu.Lock()
-				if cur := s.ixMapLocked()[ix.ID]; cur == nil || sameDurableApprovalOccurrence(cur.ix, ix) {
-					if s.fleet.codexEnded == nil {
-						s.fleet.codexEnded = make(map[string]time.Time)
-					}
-					s.fleet.codexEnded[ix.ID] = ended
-				}
-				s.fleet.mu.Unlock()
-			},
-			Reopen: func() {
-				s.fleet.mu.Lock()
-				reopened := s.ixMapLocked()[ix.ID] == nil
-				if reopened {
-					s.ixMapLocked()[ix.ID] = p
-				}
-				s.fleet.mu.Unlock()
-				if reopened {
-					s.show(ix)
-				}
-			},
-		})
+		return codexq.AnswerLocal(answerCtx, ix, r, codexAnswerTimeout, codexAskedAgain, codexCard{s, p, ix, machine})
 	}
 	return p
 }
 
-func (s *Service) codexRecordLoader() func(string) (*db.InteractionRecord, error) {
-	recorder, durable := s.store().(interactionRecorder)
-	if !durable {
-		return nil
+func (c codexCard) OnDismiss(ctx context.Context) {
+	c.s.fleet.mu.Lock()
+	delete(c.s.fleet.codexAnnounced, c.ix.ID)
+	delete(c.s.fleet.codexEnded, c.ix.ID)
+	c.s.fleet.mu.Unlock()
+	c.s.cardBurstTracker().ResetPattern(c.s.cardBurstScope(ctx, c.ix), c.ix)
+}
+
+func (c codexCard) MarkEnded(ended time.Time) {
+	c.s.fleet.mu.Lock()
+	if cur := c.s.ixMapLocked()[c.ix.ID]; cur == nil || sameDurableApprovalOccurrence(cur.ix, c.ix) {
+		if c.s.fleet.codexEnded == nil {
+			c.s.fleet.codexEnded = make(map[string]time.Time)
+		}
+		c.s.fleet.codexEnded[c.ix.ID] = ended
 	}
-	return func(id string) (*db.InteractionRecord, error) {
-		ctx, cancel := context.WithTimeout(s.runCtx(), historyTimeout)
-		defer cancel()
-		return recorder.InteractionRecord(ctx, id)
+	c.s.fleet.mu.Unlock()
+}
+
+func (c codexCard) Reopen() {
+	c.s.fleet.mu.Lock()
+	reopened := c.s.ixMapLocked()[c.ix.ID] == nil
+	if reopened {
+		c.s.ixMapLocked()[c.ix.ID] = c.p
+	}
+	c.s.fleet.mu.Unlock()
+	if reopened {
+		c.s.show(c.ix)
 	}
 }
