@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,11 @@ func (n *Node) sourcePermission(c net.Conn, session, name string, args json.RawM
 }
 
 func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.RawMessage) proto.SourcePermission {
+	return n.sourcePermissionWith(pids, parentPID, session, name, args)
+}
+
+// sourcePermissionWith is sourcePermissionIn with the process tree read through parent (tests give a fake one).
+func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), session, name string, args json.RawMessage) proto.SourcePermission {
 	switch name {
 	case "agent_send", "a2a_send", "report_to_supervisor", "task_review", "task_plan", "task_retry", "conversation_send":
 	default:
@@ -71,10 +77,17 @@ func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.Ra
 			break
 		}
 	}
+	evidence := proto.SourcePermission{At: time.Now().UTC(), Session: session, Digest: proto.SourceCallDigest(name, args)}
+	if nearest == "" {
+		// No Claude and no assistant process of this node's in the line: an Antigravity assistant conversation's
+		// runtime worker may be (#25843).
+		if found, ok := n.runtimeAssistantEvidence(pids, parent, evidence); ok {
+			return found
+		}
+	}
 	if nearest != session {
 		return proto.SourcePermission{}
 	}
-	evidence := proto.SourcePermission{At: time.Now().UTC(), Session: session, Digest: proto.SourceCallDigest(name, args)}
 	n.mu.Lock()
 	p := n.procs[session]
 	managed := p != nil && p.agent == "claude" && p.cmd != nil && p.cmd.Process != nil && slices.Contains(pids, p.cmd.Process.Pid) && !p.born.IsZero()
@@ -113,6 +126,63 @@ func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.Ra
 		}
 	}
 	return proto.SourcePermission{}
+}
+
+// runtimeAssistantEvidence is the source permission of a call made under an Antigravity runtime's assistant worker
+// (#25843). The nearest runtime worker in pids must be one the runtime attested (pid and process identity) and that
+// is bound to evidence's session, and the runtime connection it runs on must have confirmed the conversation's mode
+// (runtimeModeAck): what the node asked for (noteModes) is not enough, since a switch can fail. A session row that now
+// reports another class, a Guest conversation, an Inbox one in bypass, plan and any unknown mode give none. ok is
+// false only when pids holds no runtime worker at all; a worker that is there but does not qualify gives no evidence,
+// never one read further up the line.
+func (n *Node) runtimeAssistantEvidence(pids []int, parent func(int) (int, error), evidence proto.SourcePermission) (proto.SourcePermission, bool) {
+	if n.runtimes == nil {
+		return proto.SourcePermission{}, false
+	}
+	workers := map[int]runtimeAssistantWorker{}
+	for _, w := range n.runtimes.allAssistantWorkersWithParent(parent) {
+		workers[w.pid] = w
+	}
+	session := evidence.Session
+	for _, pid := range pids {
+		w, ok := workers[pid]
+		if !ok {
+			continue
+		}
+		if w.closed || w.revoked || w.host == nil || w.session != session || w.host.agent() != agyAgent ||
+			!runtimeWorkerLineageValid(w, parent) || !n.runtimeWorkerBoundToSession(w.host, session) {
+			return proto.SourcePermission{}, true
+		}
+		if isGuest, _, _, _, _ := n.guestSessionInfo(session, ""); isGuest {
+			return proto.SourcePermission{}, true
+		}
+		ack := n.runtimeModeAckOf(session)
+		class := permissionClass(ack.mode)
+		if ack.host != w.host || class == "" || class == peerModeBypass && n.assistantOrigin(session) == originInbox {
+			return proto.SourcePermission{}, true
+		}
+		if row := n.runtimePermissionMode(w.host, session); row != "" && permissionClass(row) != class {
+			return proto.SourcePermission{}, true
+		}
+		evidence.Class = class
+		evidence.Generation = fmt.Sprintf("%d/%s", w.pid, cmp.Or(w.procID.Start, "runtime-"+strconv.Itoa(w.runtimePID)))
+		if !evidence.Valid() {
+			return proto.SourcePermission{}, true
+		}
+		return evidence, true
+	}
+	return proto.SourcePermission{}, false
+}
+
+// runtimeSettledMode is the permission mode a runtime's session.send answer says the turn runs in, else sent.
+func runtimeSettledMode(said json.RawMessage, sent string) string {
+	var r struct {
+		PermissionMode string `json:"permission_mode"`
+	}
+	if len(said) > 0 && json.Unmarshal(said, &r) == nil && r.PermissionMode != "" {
+		return r.PermissionMode
+	}
+	return sent
 }
 
 func permissionClass(mode string) string {

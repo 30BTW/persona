@@ -701,6 +701,7 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 	default:
 		return false
 	}
+	n.setRuntimeModeAck(id, h, applied) // the runtime reported it applies the approved plan's mode (#25843)
 	if n.state != nil && n.isAssistantSession(id) {
 		n.noteModes(id, applied, "")
 		n.persistModes(id, applied, "", true)
