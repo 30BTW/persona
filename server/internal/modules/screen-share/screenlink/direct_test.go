@@ -495,7 +495,9 @@ func directRefreshGoroutineID() string {
 	return header
 }
 
-func directRefreshWaitsOnMutex(id, method string) bool {
+// directRefreshState is goroutine id's state, the bracketed part of its stack header ("select (durable), synctest
+// bubble 1", "sync.Mutex.Lock, synctest bubble 1"), while it runs (*Direct).method; "" while it does not.
+func directRefreshState(id, method string) string {
 	buf := make([]byte, 1<<16)
 	for {
 		n := runtime.Stack(buf, true)
@@ -510,9 +512,10 @@ func directRefreshWaitsOnMutex(id, method string) bool {
 		if !strings.HasPrefix(header, id+" [") || !strings.Contains(stack, "(*Direct)."+method+"(") {
 			continue
 		}
-		return strings.Contains(header, "sync.Mutex.Lock")
+		state, _, _ := strings.Cut(strings.TrimPrefix(header, id+" ["), "]")
+		return state
 	}
-	return false
+	return ""
 }
 
 // Concurrent watch triggers hold no state lock while waiting for refreshMu. The probe gate records that no two
@@ -589,15 +592,22 @@ func TestDirectConcurrentRefreshesAreSerialized(t *testing.T) {
 			done <- struct{}{}
 		}()
 		id := <-secondID
-		// Mutex waits are not durably blocking in synctest. Advance fake time until this exact watch reaches its
-		// refreshMu wait; otherwise the test would not know which watch performs the second probe.
+		// Let this exact watch reach its refreshMu wait; otherwise the test would not know which watch performs the second
+		// probe. Its ticker runs on fake time, which moves only while every goroutine of the bubble waits durably, and a
+		// mutex wait is not durable: fake time is advanced only while the watch waits durably (on its ticker), and the
+		// test yields while it runs. Waiting on fake time while the watch sat on refreshMu never ended.
 		waiting := false
 		for range 10000 {
-			if directRefreshWaitsOnMutex(id, "watch") {
+			state := directRefreshState(id, "watch")
+			if strings.Contains(state, "sync.Mutex.Lock") {
 				waiting = true
 				break
 			}
-			<-time.After(time.Millisecond)
+			if strings.Contains(state, "(durable)") {
+				<-time.After(time.Millisecond)
+			} else {
+				runtime.Gosched()
+			}
 		}
 		if !waiting {
 			buf := make([]byte, 1<<16)
