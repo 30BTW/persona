@@ -122,19 +122,18 @@ func selfContainedCode(words []string) bool {
 	base := filepath.Base(words[0])
 	switch {
 	case base == "awk" || base == "gawk":
-		scripts, ok := larkInlineScripts(words[1:], "-F -v", "", base == "gawk")
+		scripts, ok := larkAwkScripts(words[1:], base == "gawk")
 		if !ok {
 			return false
 		}
 		for _, code := range scripts {
-			if strings.ContainsAny(code, "|>") || strings.Contains(code, "system") || strings.Contains(code, "getline") ||
-				strings.Contains(code, "@include") || strings.Contains(code, "@load") || strings.Contains(code, "/inet") {
+			if strings.TrimSpace(code) == "" || strings.IndexByte(code, 0) >= 0 {
 				return false
 			}
 		}
-		return true
+		return awkScriptReadsOnly(strings.Join(scripts, "\n"))
 	case base == "sed":
-		scripts, ok := larkInlineScripts(words[1:], "", "-n -E -r", true)
+		scripts, ok := larkSedScripts(words[1:])
 		if !ok {
 			return false
 		}
@@ -196,8 +195,8 @@ func larkInterpreterScripts(base string, args []string) ([]string, bool) {
 			continue
 		}
 		if !afterEnd {
-			switch base {
-			case "node":
+			switch {
+			case strings.HasPrefix(base, "node"):
 				if w == "-e" || w == "--eval" || w == "-p" || w == "--print" {
 					if seenOperand || i+1 >= len(args) {
 						return nil, false
@@ -212,22 +211,29 @@ func larkInterpreterScripts(base string, args []string) ([]string, bool) {
 					}
 					continue
 				}
-			case "perl":
-				if w == "-e" {
-					if seenOperand || i+1 >= len(args) {
-						return nil, false
-					}
-					i++
-					scripts = append(scripts, args[i])
-					continue
-				}
-				if isSafePerlFlags(w) {
+			case strings.HasPrefix(base, "perl"), strings.HasPrefix(base, "ruby"):
+				if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && len(w) > 1 {
 					if seenOperand {
 						return nil, false
 					}
+					isPerl := strings.HasPrefix(base, "perl")
+					boolFlags := "npla"
+					if isPerl {
+						boolFlags = "nplwa"
+					}
+					script, hasScript, consumedNext, ok := parseShortEvalFlags(w, args, i, boolFlags, isPerl)
+					if !ok {
+						return nil, false
+					}
+					if consumedNext {
+						i++
+					}
+					if hasScript {
+						scripts = append(scripts, script)
+					}
 					continue
 				}
-			default: // ruby, lua, php
+			default: // lua, php
 				if w == "-e" {
 					if seenOperand || i+1 >= len(args) {
 						return nil, false
@@ -252,18 +258,29 @@ func larkInterpreterScripts(base string, args []string) ([]string, bool) {
 	return scripts, true
 }
 
-func isSafePerlFlags(w string) bool {
-	if len(w) < 2 || w[0] != '-' {
-		return false
-	}
-	for i := 1; i < len(w); i++ {
-		switch w[i] {
-		case 'n', 'p', 'l', 'w', 'a', '0':
+func parseShortEvalFlags(w string, args []string, idx int, boolFlags string, allowOctalZero bool) (script string, hasScript, consumedNext, ok bool) {
+	for j := 1; j < len(w); j++ {
+		ch := w[j]
+		switch {
+		case strings.IndexByte(boolFlags, ch) >= 0:
+		case allowOctalZero && ch == '0':
+			// Perl accepts optional octal record-separator digits after -0 (e.g. -00, -0777).
+			for j+1 < len(w) && w[j+1] >= '0' && w[j+1] <= '7' {
+				j++
+			}
+		case ch == 'e':
+			if j+1 < len(w) {
+				return w[j+1:], true, false, true
+			}
+			if idx+1 >= len(args) {
+				return "", false, false, false
+			}
+			return args[idx+1], true, true, true
 		default:
-			return false
+			return "", false, false, false
 		}
 	}
-	return true
+	return "", false, false, true
 }
 
 func isInertSegmentEnv(name string) bool {
@@ -396,19 +413,20 @@ var larkCodeRuns = lazyre.New("(?i)(?:^|[^.\\w])(?:eval|exec|compile|__import__|
 	"|subprocess|importlib|runpy|child_process|ctypes|getattr|__builtins__|builtins|__dict__|globals\\s*\\(|\\bpty\\.|`|\\bqx\\W|%x[{(\\[]|open\\s*\\(\\s*[\"']\\s*\\|" +
 	"|\\b(?:posix_spawn\\w*|environ|putenv|unsetenv)\\b")
 
+func isPOSIXCharClassName(name string) bool {
+	switch name {
+	case "alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit":
+		return true
+	}
+	return false
+}
+
 // sedScriptReadsOnly reports whether a sed script uses only non-mutating, non-executing, non-file-reading
 // commands. It parses commands with an allowlist and handles POSIX [...] bracket expressions inside regex
 // sections so comments (#), backslash escapes (\c...c, a\/i\/c\), branch/label commands, multiline sections,
 // and unsafe flags (e/E/w/W/r/R) fail closed instead of desynchronizing delimiter scanning.
 func sedScriptReadsOnly(code string) bool {
 	if strings.TrimSpace(code) == "" || strings.IndexByte(code, 0) >= 0 {
-		return false
-	}
-	isPOSIXCharClass := func(name string) bool {
-		switch name {
-		case "alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit":
-			return true
-		}
 		return false
 	}
 	scanBracket := func(start int) (int, bool) {
@@ -435,7 +453,7 @@ func sedScriptReadsOnly(code string) bool {
 					closed := false
 					for j+1 < len(code) {
 						if code[j] == ':' && code[j+1] == ']' {
-							if !isPOSIXCharClass(code[bodyStart:j]) {
+							if !isPOSIXCharClassName(code[bodyStart:j]) {
 								return len(code), false
 							}
 							j += 2
@@ -664,50 +682,499 @@ func sedScriptReadsOnly(code string) bool {
 	return depth == 0 && cmdCount > 0
 }
 
-// larkInlineScripts collects every inline script of `awk|gawk|sed [options] SCRIPT [files…]` (or `-e SCRIPT` when
-// allowE is true) while checking all arguments and rejecting options after operands so trailing options such as
-// `-i`, `-f`, or additional `-e` scripts cannot bypass validation.
-func larkInlineScripts(args []string, valued, flags string, allowE bool) ([]string, bool) {
+// awkScriptReadsOnly reports whether an inline awk/gawk script contains no output or pipe redirections
+// (print/printf > / >> / | / |&), no system() or getline calls, no gawk @ directives (@include, @load,
+// indirect @fn calls), and no /inet special-file paths. Unlike a raw substring check, it understands awk
+// strings, comments, regex literals, logical OR (||), and comparison operators (>, >=) outside print/printf
+// redirection position so everyday read-only filters such as `NR > 1 {print $1}` stay allowed.
+func awkScriptReadsOnly(code string) bool {
+	if strings.TrimSpace(code) == "" || strings.IndexByte(code, 0) >= 0 || strings.Contains(code, "/inet") {
+		return false
+	}
+	braceDepth, bracketDepth, printParenDepth := 0, 0, 0
+	var ctrlParens []bool
+	inPrint, regexAllowed, contAcrossNewline, expectCtrlParen, afterCase := false, true, false, false, false
+	isIdentStart := func(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
+	isIdentCont := func(b byte) bool { return isIdentStart(b) || (b >= '0' && b <= '9') }
+	isHexDigit := func(b byte) bool {
+		return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+	}
+	scanRegexBracket := func(start int) (int, bool) {
+		j := start + 1
+		if j < len(code) && code[j] == '^' {
+			j++
+		}
+		if j < len(code) && code[j] == ']' {
+			j++
+		}
+		for j < len(code) {
+			switch code[j] {
+			case '\n', '\r', '/':
+				return len(code), false
+			case '\\':
+				if j+1 >= len(code) {
+					return len(code), false
+				}
+				nx := code[j+1]
+				if nx != '/' && !((nx >= 'a' && nx <= 'z') || (nx >= 'A' && nx <= 'Z') || (nx >= '0' && nx <= '7')) {
+					return len(code), false
+				}
+				j += 2
+			case '[':
+				if j+1 < len(code) && (code[j+1] == ':' || code[j+1] == '.' || code[j+1] == '=') {
+					if code[j+1] != ':' {
+						return len(code), false
+					}
+					j += 2
+					bodyStart := j
+					closed := false
+					for j+1 < len(code) {
+						if code[j] == ':' && code[j+1] == ']' {
+							if !isPOSIXCharClassName(code[bodyStart:j]) {
+								return len(code), false
+							}
+							j += 2
+							closed = true
+							break
+						}
+						if code[j] < 'a' || code[j] > 'z' {
+							return len(code), false
+						}
+						j++
+					}
+					if !closed {
+						return len(code), false
+					}
+					continue
+				}
+				j++
+			case ']':
+				return j + 1, true
+			default:
+				j++
+			}
+		}
+		return len(code), false
+	}
+	for i := 0; i < len(code); {
+		c := code[i]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '#' && c != '(' && c != '\\' {
+			expectCtrlParen = false
+		}
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '#' && c != '/' && c != '\\' {
+			afterCase = false
+		}
+		switch {
+		case c == ' ' || c == '\t':
+			i++
+		case c == '\\':
+			if i+1 < len(code) && code[i+1] == '\n' {
+				i += 2
+			} else if i+2 < len(code) && code[i+1] == '\r' && code[i+2] == '\n' {
+				i += 3
+			} else {
+				return false
+			}
+		case c == '#':
+			for i < len(code) && code[i] != '\n' {
+				if code[i] == '\r' && (i+1 >= len(code) || code[i+1] != '\n') {
+					return false
+				}
+				i++
+			}
+		case c == '\r':
+			// Bare CR is horizontal whitespace in awk, not a newline; reject fail-closed and permit only CRLF.
+			if i+1 >= len(code) || code[i+1] != '\n' {
+				return false
+			}
+			i++
+		case c == '\n':
+			if !contAcrossNewline {
+				inPrint = false
+			}
+			regexAllowed = true
+			i++
+		case c == ';':
+			inPrint, regexAllowed, contAcrossNewline = false, true, false
+			i++
+		case c == '{':
+			braceDepth++
+			inPrint, regexAllowed, contAcrossNewline = false, true, false
+			i++
+		case c == '}':
+			if braceDepth == 0 {
+				return false
+			}
+			braceDepth--
+			inPrint, regexAllowed, contAcrossNewline = false, true, false
+			i++
+		case c == '(':
+			ctrlParens = append(ctrlParens, expectCtrlParen)
+			expectCtrlParen = false
+			regexAllowed, contAcrossNewline = true, true
+			i++
+		case c == ')':
+			if len(ctrlParens) == 0 {
+				return false
+			}
+			wasCtrl := ctrlParens[len(ctrlParens)-1]
+			ctrlParens = ctrlParens[:len(ctrlParens)-1]
+			regexAllowed, contAcrossNewline = wasCtrl, wasCtrl
+			i++
+		case c == '[':
+			bracketDepth++
+			regexAllowed, contAcrossNewline = true, true
+			i++
+		case c == ']':
+			if bracketDepth == 0 {
+				return false
+			}
+			bracketDepth--
+			regexAllowed, contAcrossNewline = false, false
+			i++
+		case c == '"':
+			i++
+			closed := false
+			for i < len(code) {
+				if code[i] == '\n' || code[i] == '\r' {
+					return false
+				}
+				if code[i] == '\\' {
+					if i+1 >= len(code) || code[i+1] == '\n' || code[i+1] == '\r' {
+						return false
+					}
+					i += 2
+					continue
+				}
+				if code[i] == '"' {
+					i++
+					closed = true
+					break
+				}
+				i++
+			}
+			if !closed {
+				return false
+			}
+			regexAllowed, contAcrossNewline = false, false
+		case c == '@':
+			return false // rejects gawk @include, @load, @namespace, and indirect @fn(...) calls
+		case c == '/':
+			if afterCase {
+				return false // `case /` is division in BWK/mawk and a regex label in gawk
+			}
+			if regexAllowed {
+				i++
+				closed := false
+				for i < len(code) && !closed {
+					switch code[i] {
+					case '\n', '\r':
+						return false
+					case '\\':
+						if i+1 >= len(code) || code[i+1] == '\n' || code[i+1] == '\r' {
+							return false
+						}
+						i += 2
+					case '[':
+						next, ok := scanRegexBracket(i)
+						if !ok {
+							return false
+						}
+						i = next
+					case '/':
+						i++
+						closed = true
+					default:
+						i++
+					}
+				}
+				if !closed {
+					return false
+				}
+				regexAllowed, contAcrossNewline = false, false
+			} else {
+				i++
+				if i < len(code) && code[i] == '=' {
+					i++
+				}
+				regexAllowed, contAcrossNewline = true, true
+			}
+		case c == '|':
+			if i+1 >= len(code) || code[i+1] != '|' {
+				return false // single '|' or '|&' is a command pipe or coprocess redirection
+			}
+			i += 2
+			regexAllowed, contAcrossNewline = true, true
+		case c == '>':
+			if i+1 < len(code) && code[i+1] == '>' {
+				return false // append output redirection
+			}
+			if i+1 < len(code) && code[i+1] == '=' {
+				i += 2
+			} else {
+				if inPrint && len(ctrlParens) == printParenDepth && bracketDepth == 0 {
+					return false // unparenthesized '>' inside print/printf redirects to a file
+				}
+				i++
+			}
+			regexAllowed, contAcrossNewline = true, true
+		case c == '<' || c == '!' || c == '=' || c == '%' || c == '^':
+			i++
+			if i < len(code) && (code[i] == '=' || (c == '!' && code[i] == '~')) {
+				i++
+			}
+			regexAllowed, contAcrossNewline = true, true
+		case c == '&':
+			if i+1 >= len(code) || code[i+1] != '&' {
+				return false
+			}
+			i += 2
+			regexAllowed, contAcrossNewline = true, true
+		case c == '+' || c == '-':
+			if i+1 < len(code) && code[i+1] == c {
+				i += 2
+				regexAllowed, contAcrossNewline = false, false
+			} else {
+				i++
+				if i < len(code) && code[i] == '=' {
+					i++
+				}
+				regexAllowed, contAcrossNewline = true, true
+			}
+		case c == '*':
+			i++
+			if i < len(code) && code[i] == '*' {
+				i++
+			}
+			if i < len(code) && code[i] == '=' {
+				i++
+			}
+			regexAllowed, contAcrossNewline = true, true
+		case c == '~' || c == '?' || c == ':' || c == ',':
+			i++
+			regexAllowed, contAcrossNewline = true, true
+		case c == '$':
+			i++
+			regexAllowed, contAcrossNewline = false, false
+		case (c >= '0' && c <= '9') || (c == '.' && i+1 < len(code) && code[i+1] >= '0' && code[i+1] <= '9'):
+			// Strict numeric scan so juxtaposed identifiers like 0system("id") are never swallowed into the number.
+			if c == '0' && i+2 < len(code) && (code[i+1] == 'x' || code[i+1] == 'X') && isHexDigit(code[i+2]) {
+				i += 2
+				for i < len(code) && isHexDigit(code[i]) {
+					i++
+				}
+			} else {
+				for i < len(code) && code[i] >= '0' && code[i] <= '9' {
+					i++
+				}
+				if i < len(code) && code[i] == '.' {
+					i++
+					for i < len(code) && code[i] >= '0' && code[i] <= '9' {
+						i++
+					}
+				}
+				if i < len(code) && (code[i] == 'e' || code[i] == 'E') {
+					exp := i + 1
+					if exp < len(code) && (code[exp] == '+' || code[exp] == '-') {
+						exp++
+					}
+					if exp < len(code) && code[exp] >= '0' && code[exp] <= '9' {
+						i = exp
+						for i < len(code) && code[i] >= '0' && code[i] <= '9' {
+							i++
+						}
+					}
+				}
+			}
+			regexAllowed, contAcrossNewline = false, false
+		case isIdentStart(c):
+			start := i
+			for i < len(code) && isIdentCont(code[i]) {
+				i++
+			}
+			switch code[start:i] {
+			case "system", "getline":
+				return false
+			case "print", "printf":
+				inPrint, printParenDepth, regexAllowed, contAcrossNewline = true, len(ctrlParens), true, false
+			case "else":
+				inPrint, regexAllowed, contAcrossNewline = false, true, true
+			case "do":
+				regexAllowed, contAcrossNewline = true, true
+			case "if", "while", "for":
+				expectCtrlParen = true
+				regexAllowed, contAcrossNewline = true, false
+			case "case":
+				afterCase = true
+				regexAllowed, contAcrossNewline = false, false
+			case "return", "exit", "in", "delete":
+				regexAllowed, contAcrossNewline = true, false
+			default:
+				regexAllowed, contAcrossNewline = false, false
+			}
+		default:
+			return false
+		}
+	}
+	return braceDepth == 0 && len(ctrlParens) == 0 && bracketDepth == 0
+}
+
+// larkAwkScripts collects every inline script of `awk|gawk [options] SCRIPT [files…]`, supporting POSIX
+// attached/separate `-F` and `-v` (and gawk-only `-e`, `--field-separator`, `--assign`, `--source` when allowGNU
+// is true; BWK/macOS awk silently ignores unknown `--` options without consuming their argument) while rejecting
+// unknown options and options after operands.
+func larkAwkScripts(args []string, allowGNU bool) ([]string, bool) {
 	var scripts []string
-	hasE := false
-	afterEnd := false
-	seenOperand := false
+	hasE, afterEnd, seenOperand := false, false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		switch {
-		case !afterEnd && a == "--":
+		if !afterEnd && a == "--" {
 			if seenOperand {
 				return nil, false
 			}
 			afterEnd = true
-		case !afterEnd && allowE && a == "-e":
-			if seenOperand || i+1 >= len(args) {
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(a, "--") {
+			if !allowGNU || seenOperand {
 				return nil, false
 			}
-			i++
-			scripts = append(scripts, args[i])
-			hasE = true
-		case !afterEnd && wrapperHasOption(valued, a):
-			if seenOperand || i+1 >= len(args) {
+			key, val, inline := strings.Cut(a, "=")
+			if key != "--field-separator" && key != "--assign" && key != "--source" {
 				return nil, false
 			}
-			i++
-		case !afterEnd && wrapperHasOption(flags, a):
+			if !inline {
+				if i+1 >= len(args) {
+					return nil, false
+				}
+				i++
+				val = args[i]
+			}
+			if key == "--source" {
+				scripts = append(scripts, val)
+				hasE = true
+			}
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(a, "-") {
+			if a == "-" && len(scripts) > 0 {
+				seenOperand = true
+				continue
+			}
+			if seenOperand || len(a) < 2 {
+				return nil, false
+			}
+			switch a[1] {
+			case 'F', 'v':
+				if len(a) == 2 {
+					if i+1 >= len(args) {
+						return nil, false
+					}
+					i++
+				}
+			case 'e':
+				if !allowGNU {
+					return nil, false
+				}
+				val := a[2:]
+				if len(a) == 2 {
+					if i+1 >= len(args) {
+						return nil, false
+					}
+					i++
+					val = args[i]
+				}
+				scripts = append(scripts, val)
+				hasE = true
+			default:
+				return nil, false
+			}
+			continue
+		}
+		if !hasE && len(scripts) == 0 {
+			scripts = append(scripts, a)
+		}
+		seenOperand = true
+	}
+	if len(scripts) == 0 {
+		return nil, false
+	}
+	return scripts, true
+}
+
+// larkSedScripts collects every inline script of `sed [options] SCRIPT [files…]`, supporting combined safe short
+// flags (`-n`, `-E`, `-r`, attached/separate `-e`) and GNU long flags (`--quiet`, `--silent`, `--regexp-extended`,
+// `--expression`) while rejecting `-i`, `-f`, unknown options, and any option after operands.
+func larkSedScripts(args []string) ([]string, bool) {
+	var scripts []string
+	hasE, afterEnd, seenOperand := false, false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !afterEnd && a == "--" {
 			if seenOperand {
 				return nil, false
 			}
-		case !afterEnd && strings.HasPrefix(a, "-"):
+			afterEnd = true
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(a, "--") {
+			if seenOperand {
+				return nil, false
+			}
+			key, val, inline := strings.Cut(a, "=")
+			switch key {
+			case "--quiet", "--silent", "--regexp-extended":
+				if inline {
+					return nil, false
+				}
+			case "--expression":
+				if !inline {
+					if i+1 >= len(args) {
+						return nil, false
+					}
+					i++
+					val = args[i]
+				}
+				scripts = append(scripts, val)
+				hasE = true
+			default:
+				return nil, false
+			}
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(a, "-") {
 			if a == "-" && len(scripts) > 0 {
 				seenOperand = true
-				continue // stdin filename after script
+				continue
 			}
-			return nil, false
-		default:
-			if !hasE && len(scripts) == 0 {
-				scripts = append(scripts, a)
+			if seenOperand || len(a) < 2 {
+				return nil, false
 			}
-			seenOperand = true
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'n', 'E', 'r':
+				case 'e':
+					val := a[j+1:]
+					if j+1 == len(a) {
+						if i+1 >= len(args) {
+							return nil, false
+						}
+						i++
+						val = args[i]
+					}
+					scripts = append(scripts, val)
+					hasE = true
+					j = len(a)
+				default:
+					return nil, false
+				}
+			}
+			continue
 		}
+		if !hasE && len(scripts) == 0 {
+			scripts = append(scripts, a)
+		}
+		seenOperand = true
 	}
 	if len(scripts) == 0 {
 		return nil, false
