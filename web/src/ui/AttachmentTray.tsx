@@ -54,14 +54,14 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
           <div
             role="status"
             aria-label={preparingLabel}
-            className="relative block size-full overflow-hidden rounded-[7px] bg-field"
+            className="relative block size-full overflow-hidden rounded-chip bg-field"
           >
             {a.url && (
               <img
                 src={a.url}
                 alt=""
                 aria-hidden="true"
-                className="size-full scale-105 rounded-[7px] object-cover opacity-50 blur-[2px]"
+                className="size-full scale-105 rounded-chip object-cover opacity-50 blur-[2px]"
               />
             )}
             <span aria-hidden="true" className="attachment-shimmer pointer-events-none absolute inset-0" />
