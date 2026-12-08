@@ -1318,7 +1318,7 @@ struct PairView: View {
     /// Cloudflare Access, closed until needed; filled in before scanning or connecting.
     private var accessSection: some View {
         Section {
-            DisclosureGroup(isExpanded: $showAccess) {
+            DisclosureSection(isExpanded: $showAccess) {
                 CloudflareAccessFields(clientID: $accessID, clientSecret: $accessSecret, idPrefix: "pair.access")
             } label: {
                 Label("Cloudflare Access", systemImage: Theme.Icon.cloudflareAccess).lineLimit(1)

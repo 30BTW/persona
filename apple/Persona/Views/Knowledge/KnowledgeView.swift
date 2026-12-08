@@ -924,7 +924,7 @@ struct KnowledgeDetailView: View {
                 }
                 if let recent = d.recent, !recent.isEmpty {
                     Section {
-                        DisclosureGroup(isExpanded: $showRecent) {
+                        DisclosureSection(isExpanded: $showRecent) {
                             // A row an Inbox item holds opens that item (#15356).
                             KBRecentText(text: recent, pieces: opensInbox ? chatInbox?.pieces : nil, open: openInboxItem)
                         } label: {

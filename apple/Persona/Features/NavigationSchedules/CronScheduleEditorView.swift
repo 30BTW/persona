@@ -61,7 +61,7 @@ struct CronScheduleEditorView: View {
                 .accessibilityIdentifier("cron-preset-error")
         }
 
-        DisclosureGroup(isExpanded: Bindable(model).advancedExpanded) {
+        DisclosureSection(isExpanded: Bindable(model).advancedExpanded) {
             advancedExpressionFields
         } label: {
             HStack(spacing: Theme.Space.s) {

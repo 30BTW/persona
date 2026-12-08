@@ -270,7 +270,7 @@ struct PersonalAgentBubble: View {
             .padding(.horizontal, Theme.Space.s).padding(.vertical, Theme.Space.xxs)
             .background(Capsule().fill(Theme.Fill.chip))
         case "tool-call", "tool-result":
-            DisclosureGroup {
+            DisclosureSection {
                 Text(Self.summary(b.raw)).font(Theme.Font.label.monospaced()).textSelection(.enabled)
             } label: {
                 Label([b.name ?? b.type, b.status, b.summary].compactMap { $0 }.joined(separator: " · "),

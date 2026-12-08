@@ -109,7 +109,7 @@ struct QuotaPoolRow: View {
             }
             ForEach(pool.windows ?? [], id: \.label) { w in QuotaWindowRow(window: w) }
             if let models = pool.models, !models.isEmpty {
-                DisclosureGroup(isExpanded: $showModels) {
+                DisclosureSection(isExpanded: $showModels) {
                     ForEach(models, id: \.model) { m in
                         VStack(alignment: .leading, spacing: Theme.Space.xs) {
                             Text(m.model).font(Theme.Font.label.monospaced()).foregroundStyle(.secondary).lineLimit(1)

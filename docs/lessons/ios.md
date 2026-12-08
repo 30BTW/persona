@@ -2838,7 +2838,9 @@ A worktree's display name and its Agents' conversation names are different comma
   needs a real touch through `idb`), so a DEBUG switch picks the launcher for the screenshot instead (`-showRunHereLauncher`).
 - **DisclosureGroup**: `.tint(.secondary)` on it leaves its chevron in the primary color, so a gray "Details" label sat
   next to a black / white chevron that read as a navigation link. Use a borderless button with the expand / collapse icon
-  in `.secondary`, as `ReadinessCard`'s Details does.
+  in `.secondary`, as `ReadinessCard`'s Details does. Since #23900 a section's own fold is `DisclosureSection`
+  (`apple/Persona/DesignSystem/Disclosure.swift`), which draws its chevron in the accent; the app has no
+  `DisclosureGroup` left.
 
 ## A `Menu` draws no section header over an inline picker (2026-11-11, #3719)
 

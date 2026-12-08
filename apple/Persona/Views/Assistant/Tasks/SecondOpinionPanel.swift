@@ -291,7 +291,7 @@ struct SecondOpinionPanel: View {
         }
 
         if !opinion.uncoveredScope.isEmpty {
-            DisclosureGroup(isExpanded: Binding(get: { controller.showUncovered }, set: { controller.showUncovered = $0 })) {
+            DisclosureSection(isExpanded: Binding(get: { controller.showUncovered }, set: { controller.showUncovered = $0 })) {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     ForEach(Array(opinion.uncoveredScope.enumerated()), id: \.offset) { _, item in
                         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {

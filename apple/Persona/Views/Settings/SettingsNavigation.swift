@@ -282,7 +282,7 @@ struct SettingsAboutPage: View {
             Section { LabeledContent("Version", value: version) }
             DevModeSection()
             Section {
-                DisclosureGroup("Diagnostics", isExpanded: $diagnosticsOpen) {
+                DisclosureSection("Diagnostics", isExpanded: $diagnosticsOpen) {
                     LabeledContent("Build") { Text(commit).font(Theme.Font.code).textSelection(.enabled) }
                     if let check {
                         VStack(alignment: .leading, spacing: Theme.Space.xs) {

@@ -73,7 +73,7 @@ struct QueueStrip: View {
     }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
+        DisclosureSection(isExpanded: $expanded) {
             ScrollView {
                 QueueRowsView(
                     key: key,

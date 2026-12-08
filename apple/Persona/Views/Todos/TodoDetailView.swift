@@ -442,7 +442,7 @@ struct TodoDetailView: View {
 
             if !releasedAgents.isEmpty {
                 Section {
-                    DisclosureGroup(isExpanded: $showReleased) {
+                    DisclosureSection(isExpanded: $showReleased) {
                         ForEach(releasedAgents, id: \.sessionID) { a in
                             agentRow(a, todo: todo, isReleased: true, lookup: lookup)
                         }

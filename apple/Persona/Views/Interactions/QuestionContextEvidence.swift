@@ -36,7 +36,7 @@ struct QuestionContextEvidence: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .compact(let view, let summary):
-                DisclosureGroup(isExpanded: $expanded) {
+                DisclosureSection(isExpanded: $expanded) {
                     if expanded { ExtensionEvidenceView(view: view) }
                 } label: {
                     Text(verbatim: summary)

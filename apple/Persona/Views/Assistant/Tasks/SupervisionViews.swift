@@ -148,7 +148,7 @@ struct AutoReviewSection: View {
     }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
+        DisclosureSection(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 if !findingsText.isEmpty {
                     InteractionMarkdown(text: findingsText)

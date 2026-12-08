@@ -154,7 +154,7 @@ struct ProviderComputersPage: View {
         let rows = scope.keyRows(machines, stored: stored)
         if !rows.isEmpty {
             Section {
-                DisclosureGroup(isExpanded: $keysOpen) {
+                DisclosureSection(isExpanded: $keysOpen) {
                     ForEach(rows, id: \.self) { id in keyRow(id) }
                 } label: {
                     HStack {

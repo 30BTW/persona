@@ -54,6 +54,62 @@ struct DisclosureChevron: View {
     }
 }
 
+/// A fold whose header names what it holds (3.10.1 "A header that names its section"; the web's
+/// `DisclosureSection`): its own full-width row with the header as the place words it and `DisclosureChevron` at its
+/// end in the accent, so it never reads as a row that opens another page (the owner chose this on 2026-12-08,
+/// #23900). The whole row is a button, and the body's rows come under it once open, lined up with it. In a `Form` or
+/// `List` the header and the body are rows of the section. It stands where the system `DisclosureGroup` stood: the
+/// same three ways to make one, and a modifier on it reaches the header and the body alike.
+struct DisclosureSection<Label: View, Content: View>: View {
+    private var external: Binding<Bool>?
+    @State private var own = false
+    private var content: () -> Content
+    private var label: () -> Label
+
+    /// Open while `isExpanded` is true.
+    init(isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder label: @escaping () -> Label) {
+        external = isExpanded
+        self.content = content
+        self.label = label
+    }
+
+    /// Folded at first; it keeps its own state.
+    init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label) {
+        external = nil
+        self.content = content
+        self.label = label
+    }
+
+    private var isExpanded: Binding<Bool> { external ?? $own }
+
+    var body: some View {
+        Button {
+            withAnimation(Theme.Motion.standard) { isExpanded.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: Theme.Space.s) {
+                label()
+                Spacer(minLength: Theme.Space.s)
+                DisclosureChevron(open: isExpanded.wrappedValue)
+                    .font(Theme.Font.labelHeavy)
+                    .foregroundStyle(Theme.accent)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isExpanded.wrappedValue ? String(localized: "Expanded")
+            : String(localized: "Collapsed [Readiness Card ee6046]"))
+        if isExpanded.wrappedValue { content() }
+    }
+}
+
+extension DisclosureSection where Label == Text {
+    /// A header that is only its title.
+    init(_ title: LocalizedStringKey, isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
+        self.init(isExpanded: isExpanded, content: content) { Text(title) }
+    }
+}
+
 /// The fold's look: the chevron, then its kind's words, in the caption's strong weight; `tint` is their color (the accent
 /// unless the place says otherwise). `DisclosureButton`'s label, and the words of a row that is a button of its own (a
 /// folded report's line, a bubble's or a card's fold row in `FoldToggle`).

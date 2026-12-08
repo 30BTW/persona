@@ -439,7 +439,7 @@ struct ProviderWizard: View {
             .disabled(wizard.signupPresets.isEmpty)
         }
         Section {
-            DisclosureGroup(isExpanded: $showPickAdvanced) {
+            DisclosureSection(isExpanded: $showPickAdvanced) {
                 pickRow(title: String(localized: "Import from ~/.zshrc"),
                         detail: noComputer ? String(localized: "No computer yet: add one first, then import from it") : String(localized: "Turn the aliases that call claude on a computer into providers"),
                         id: "wizard.kind.import") {
@@ -521,7 +521,7 @@ struct ProviderWizard: View {
                 } footer: { Text("Which computers can run it and get its key.") }
             }
             Section {
-                DisclosureGroup(isExpanded: $showPresetMore) { presetMoreFields(p) } label: {
+                DisclosureSection(isExpanded: $showPresetMore) { presetMoreFields(p) } label: {
                     HStack {
                         Text("More options").lineLimit(1)
                         Spacer()
@@ -833,7 +833,7 @@ struct ProviderWizard: View {
             } footer: { Text("Used when no model is chosen. Choose per use in Model Configuration.") }
         }
         Section {
-            DisclosureGroup(isExpanded: $showAdvanced) { advancedFields } label: { Text("Advanced").lineLimit(1) }
+            DisclosureSection(isExpanded: $showAdvanced) { advancedFields } label: { Text("Advanced").lineLimit(1) }
                 .accessibilityIdentifier("wizard.advanced")
         }
         if let e = wizard.error {

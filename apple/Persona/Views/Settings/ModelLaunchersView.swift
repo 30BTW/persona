@@ -520,7 +520,7 @@ struct ModelLauncherDetailView: View {
                 }
                 if let defs = l.definitions, !defs.isEmpty {
                     Section {
-                        DisclosureGroup(isExpanded: $showDefinition) {
+                        DisclosureSection(isExpanded: $showDefinition) {
                             ForEach(defs.sorted(by: { $0.key < $1.key }), id: \.key) { id, def in
                                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                     if defs.count > 1 { Text(model.machine(model.hubRef(id))?.name ?? id).font(Theme.Font.labelStrong).foregroundStyle(.secondary) }
