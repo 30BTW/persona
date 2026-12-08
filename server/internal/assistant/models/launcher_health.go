@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -235,7 +236,15 @@ type HealthRecheck struct {
 func HealthKey(machine, launcher string) string { return machine + "/" + launcher }
 
 // ChannelHealthKey is the canonical primary key for health records: (machine, channel).
-func ChannelHealthKey(machine, channel string) string { return machine + "\x00" + channel }
+// Each side is percent-escaped and joined with '|' so the key is collision-free and safe as a
+// Postgres JSONB object key (no NUL byte / \u0000 escape sequence, which triggers SQLSTATE 22P05).
+func ChannelHealthKey(machine, channel string) string {
+	return url.PathEscape(machine) + "|" + url.PathEscape(channel)
+}
+
+func legacyChannelHealthKey(machine, channel string) string {
+	return machine + "\x00" + channel
+}
 
 // healthTarget resolves a launcher name or canonical channel ID to its channel identity and protocol metadata.
 type healthTarget struct {
@@ -413,8 +422,12 @@ func normalizeNativeAuthRecord(r *LauncherHealth) bool {
 	return true
 }
 
-func healthRecordSortKey(r LauncherHealth) string {
-	return ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher)) + "\x00" + r.Launcher
+func compareHealthRecords(a, b LauncherHealth) int {
+	return cmp.Or(
+		cmp.Compare(a.Machine, b.Machine),
+		cmp.Compare(cmp.Or(a.Channel, a.Launcher), cmp.Or(b.Channel, b.Launcher)),
+		cmp.Compare(a.Launcher, b.Launcher),
+	)
 }
 
 func findEndpointIndex(eps []assistantwire.EndpointHealth, p proto.WireProtocol) int {
@@ -472,6 +485,213 @@ func (s *Component) HealthConfig(ctx context.Context) HealthConfig {
 
 // ---- what is stored ----
 
+// stripNUL removes raw NUL bytes (0x00) that Go's encoding/json marshals as \u0000 and
+// Postgres JSONB rejects with SQLSTATE 22P05, without altering literal "\u0000" text.
+func stripNUL(s string) string {
+	if !strings.ContainsRune(s, '\x00') {
+		return s
+	}
+	return strings.ReplaceAll(s, "\x00", "")
+}
+
+func hasNULMapKey[V any](m map[string]V) bool {
+	for k := range m {
+		if strings.ContainsRune(k, '\x00') {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeTransientMisses(dst, src map[string]transientHealthMiss) map[string]transientHealthMiss {
+	if len(src) == 0 {
+		return dst
+	}
+	out := maps.Clone(dst)
+	if out == nil {
+		out = make(map[string]transientHealthMiss, len(src))
+	}
+	for k, v := range src {
+		if cur, ok := out[k]; !ok || v.Count > cur.Count || (v.Count == cur.Count && v.At.After(cur.At)) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func sanitizeTransientMisses(in map[string]transientHealthMiss) (map[string]transientHealthMiss, bool) {
+	if !hasNULMapKey(in) {
+		return in, false
+	}
+	out := make(map[string]transientHealthMiss, len(in))
+	for k, v := range in {
+		cleanKey := stripNUL(k)
+		if cur, ok := out[cleanKey]; !ok || v.Count > cur.Count || (v.Count == cur.Count && v.At.After(cur.At)) {
+			out[cleanKey] = v
+		}
+	}
+	return out, true
+}
+
+func sanitizeLauncherHealth(r LauncherHealth) (LauncherHealth, bool) {
+	changed := false
+	clean := func(s string) string {
+		c := stripNUL(s)
+		if c != s {
+			changed = true
+		}
+		return c
+	}
+	r.QuotaScope = clean(r.QuotaScope)
+	r.Machine = clean(r.Machine)
+	r.Launcher = clean(r.Launcher)
+	r.Channel = clean(r.Channel)
+	r.ChannelKind = proto.ChannelKind(clean(string(r.ChannelKind)))
+	r.Agent = clean(r.Agent)
+	r.State = clean(r.State)
+	r.Kind = clean(r.Kind)
+	r.Error = clean(r.Error)
+	r.Model = clean(r.Model)
+	r.Source = clean(r.Source)
+	r.BlockedReason = clean(r.BlockedReason)
+
+	if len(r.Endpoints) > 0 {
+		var eps []assistantwire.EndpointHealth
+		for i, ep := range r.Endpoints {
+			epClean := ep
+			epClean.Protocol = proto.WireProtocol(stripNUL(string(ep.Protocol)))
+			epClean.Runtime = stripNUL(ep.Runtime)
+			epClean.Launcher = stripNUL(ep.Launcher)
+			epClean.State = assistantwire.LauncherHealthState(stripNUL(string(ep.State)))
+			epClean.Kind = assistantwire.LauncherErrorKind(stripNUL(string(ep.Kind)))
+			epClean.Error = assistantwire.LauncherErrorText(stripNUL(string(ep.Error)))
+			epClean.Model = stripNUL(ep.Model)
+			if epClean != ep {
+				if eps == nil {
+					eps = slices.Clone(r.Endpoints)
+				}
+				eps[i] = epClean
+				changed = true
+			}
+		}
+		if eps != nil {
+			r.Endpoints = eps
+		}
+	}
+
+	if r.Repair != nil {
+		rep := *r.Repair
+		rep.Action = stripNUL(rep.Action)
+		rep.Output = stripNUL(rep.Output)
+		rep.Machine = stripNUL(rep.Machine)
+		rep.SessionID = stripNUL(rep.SessionID)
+		rep.TodoID = stripNUL(rep.TodoID)
+		if rep != *r.Repair {
+			r.Repair = &rep
+			changed = true
+		}
+	}
+
+	if len(r.LimitModels) > 0 {
+		var lm []string
+		for i, m := range r.LimitModels {
+			if c := stripNUL(m); c != m {
+				if lm == nil {
+					lm = slices.Clone(r.LimitModels)
+				}
+				lm[i] = c
+				changed = true
+			}
+		}
+		if lm != nil {
+			r.LimitModels = lm
+		}
+	}
+
+	if hasNULMapKey(r.ModelCooldowns) {
+		mc := make(map[string]modelQuotaCooldown, len(r.ModelCooldowns))
+		for k, v := range r.ModelCooldowns {
+			ck := stripNUL(k)
+			if cur, ok := mc[ck]; !ok || v.CheckedAt.After(cur.CheckedAt) || (v.CheckedAt.Equal(cur.CheckedAt) && v.Failures > cur.Failures) {
+				mc[ck] = v
+			}
+		}
+		r.ModelCooldowns = mc
+		changed = true
+	}
+
+	if hasNULMapKey(r.LimitResets) {
+		lr := make(map[string]time.Time, len(r.LimitResets))
+		for k, v := range r.LimitResets {
+			ck := stripNUL(k)
+			if cur, ok := lr[ck]; !ok || v.After(cur) {
+				lr[ck] = v
+			}
+		}
+		r.LimitResets = lr
+		changed = true
+	}
+
+	return r, changed
+}
+
+func sanitizeMachineRepair(r machineRepair) (machineRepair, bool) {
+	changed := false
+	clean := func(s string) string {
+		c := stripNUL(s)
+		if c != s {
+			changed = true
+		}
+		return c
+	}
+	r.Machine = clean(r.Machine)
+	r.AgentMachine = clean(r.AgentMachine)
+	r.SessionID = clean(r.SessionID)
+	r.TodoID = clean(r.TodoID)
+	if len(r.Launchers) > 0 {
+		var ls []string
+		for i, l := range r.Launchers {
+			if c := stripNUL(l); c != l {
+				if ls == nil {
+					ls = slices.Clone(r.Launchers)
+				}
+				ls[i] = c
+				changed = true
+			}
+		}
+		if ls != nil {
+			r.Launchers = ls
+		}
+	}
+	return r, changed
+}
+
+func sanitizeAccountQuotaLimit(limit AccountQuotaLimit) (AccountQuotaLimit, bool) {
+	changed := false
+	clean := func(s string) string {
+		c := stripNUL(s)
+		if c != s {
+			changed = true
+		}
+		return c
+	}
+	limit.Machine = clean(limit.Machine)
+	limit.Scope = clean(limit.Scope)
+	limit.Launcher = clean(limit.Launcher)
+	limit.Error = clean(limit.Error)
+	return limit, changed
+}
+
+func sanitizeCountedStart(c countedStart) (countedStart, bool) {
+	m := stripNUL(c.Machine)
+	s := stripNUL(c.Session)
+	if m == c.Machine && s == c.Session {
+		return c, false
+	}
+	c.Machine, c.Session = m, s
+	return c, true
+}
+
 // HealthLoadLocked reads the records once (b.mu held).
 func (s *Component) HealthLoadLocked(ctx context.Context) {
 	b := &s.health
@@ -497,18 +717,46 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 			return // read again next time
 		}
 	}
-	migrated := false
+	migrated := hasNULMapKey(stored.TransientMisses) || hasNULMapKey(stored.SignedOut)
 	for i := range stored.Records {
 		r := stored.Records[i]
+		rawMachine := r.Machine
 		hadChannel := r.Channel != "" && r.ChannelKind != ""
 		inferStoredHealthChannel(&r)
+		rawChannel := cmp.Or(r.Channel, r.Launcher)
+		if cleaned, changed := sanitizeLauncherHealth(r); changed {
+			r = cleaned
+			migrated = true
+		}
 		if normalizeNativeAuthRecord(&r) {
 			migrated = true
 		}
-		key := ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))
-		r.TransientMisses = stored.TransientMisses[key]
+		channel := cmp.Or(r.Channel, r.Launcher)
+		key := ChannelHealthKey(r.Machine, channel)
+		legacyKey := legacyChannelHealthKey(rawMachine, rawChannel)
+		if misses, ok := stored.TransientMisses[key]; ok {
+			if cleaned, changed := sanitizeTransientMisses(misses); changed {
+				r.TransientMisses = cleaned
+				migrated = true
+			} else {
+				r.TransientMisses = misses
+			}
+		}
+		if legacyMisses, ok := stored.TransientMisses[legacyKey]; ok {
+			migrated = true
+			cleaned, _ := sanitizeTransientMisses(legacyMisses)
+			r.TransientMisses = mergeTransientMisses(r.TransientMisses, cleaned)
+		}
 		if r.State == HealthNotLoggedIn {
-			r.SignedOutAt = stored.SignedOut[key]
+			if at, ok := stored.SignedOut[key]; ok {
+				r.SignedOutAt = at
+			}
+			if legacyAt, ok := stored.SignedOut[legacyKey]; ok {
+				migrated = true
+				if legacyAt.After(r.SignedOutAt) {
+					r.SignedOutAt = legacyAt
+				}
+			}
 		}
 		if existing := b.Recs[key]; existing != nil {
 			if existing.CheckedAt.After(r.CheckedAt) {
@@ -526,15 +774,27 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 	b.QuotaLimits = make(map[AccountQuotaKey]AccountQuotaLimit, len(stored.QuotaLimits))
 	now := time.Now()
 	for _, limit := range stored.QuotaLimits {
+		if cleaned, changed := sanitizeAccountQuotaLimit(limit); changed {
+			limit = cleaned
+			migrated = true
+		}
 		if limit.Reset.After(now) {
 			b.QuotaLimits[limit.AccountQuotaKey] = limit
 		}
 	}
 	for i := range stored.Repairs {
 		r := stored.Repairs[i]
+		if cleaned, changed := sanitizeMachineRepair(r); changed {
+			r = cleaned
+			migrated = true
+		}
 		b.Repairs[r.Machine] = &r
 	}
 	for _, c := range stored.Counted {
+		if cleaned, changed := sanitizeCountedStart(c); changed {
+			c = cleaned
+			migrated = true
+		}
 		if b.Counted == nil {
 			b.Counted = map[[2]string]time.Time{}
 		}
@@ -557,26 +817,30 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 	}
 	out := HealthStore{Records: make([]LauncherHealth, 0, len(b.Recs))}
 	for _, r := range b.Recs {
-		out.Records = append(out.Records, *r)
+		rec, _ := sanitizeLauncherHealth(*r)
+		out.Records = append(out.Records, rec)
+		key := ChannelHealthKey(rec.Machine, cmp.Or(rec.Channel, rec.Launcher))
 		if len(r.TransientMisses) > 0 {
 			if out.TransientMisses == nil {
 				out.TransientMisses = make(map[string]map[string]transientHealthMiss)
 			}
-			out.TransientMisses[ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))] = r.TransientMisses
+			misses, _ := sanitizeTransientMisses(r.TransientMisses)
+			out.TransientMisses[key] = misses
 		}
-		if r.State == HealthNotLoggedIn && !r.SignedOutAt.IsZero() {
+		if rec.State == HealthNotLoggedIn && !r.SignedOutAt.IsZero() {
 			if out.SignedOut == nil {
 				out.SignedOut = make(map[string]time.Time)
 			}
-			out.SignedOut[ChannelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))] = r.SignedOutAt
+			out.SignedOut[key] = r.SignedOutAt
 		}
 	}
 	sort.Slice(out.Records, func(i, j int) bool {
-		return healthRecordSortKey(out.Records[i]) < healthRecordSortKey(out.Records[j])
+		return compareHealthRecords(out.Records[i], out.Records[j]) < 0
 	})
 	for _, limit := range b.QuotaLimits {
 		if limit.Reset.After(time.Now()) {
-			out.QuotaLimits = append(out.QuotaLimits, limit)
+			cleanLimit, _ := sanitizeAccountQuotaLimit(limit)
+			out.QuotaLimits = append(out.QuotaLimits, cleanLimit)
 		}
 	}
 	sort.Slice(out.QuotaLimits, func(i, j int) bool {
@@ -584,12 +848,14 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 		return HealthKey(a.Machine, a.Scope) < HealthKey(b.Machine, b.Scope)
 	})
 	for _, r := range b.Repairs {
-		out.Repairs = append(out.Repairs, *r)
+		cleanRep, _ := sanitizeMachineRepair(*r)
+		out.Repairs = append(out.Repairs, cleanRep)
 	}
 	sort.Slice(out.Repairs, func(i, j int) bool { return out.Repairs[i].Machine < out.Repairs[j].Machine })
 	for key, at := range b.Counted {
 		if time.Since(at) <= startFollowFor {
-			out.Counted = append(out.Counted, countedStart{Machine: key[0], Session: key[1], At: at})
+			cleanCounted, _ := sanitizeCountedStart(countedStart{Machine: key[0], Session: key[1], At: at})
+			out.Counted = append(out.Counted, cleanCounted)
 		}
 	}
 	sort.Slice(out.Counted, func(i, j int) bool {
@@ -901,7 +1167,7 @@ func (c *Component) healthRecordsFor(ctx context.Context, state, machine, channe
 	}
 	b.Mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
-		return healthRecordSortKey(out[i]) < healthRecordSortKey(out[j])
+		return compareHealthRecords(out[i], out[j]) < 0
 	})
 	return out
 }

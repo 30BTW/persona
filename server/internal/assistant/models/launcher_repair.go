@@ -65,9 +65,9 @@ func (c *Component) RepairMachine(ctx context.Context, d assistantwire.Device, c
 		rctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 		err := c.host.Call(rctx, d.ID, assistantwire.DeviceLaunchersRepair, map[string]any{"name": outdated[0], "action": LauncherRepairUpgrade}, &res)
 		cancel()
-		fixed := launcherFixed{Action: LauncherRepairUpgrade, At: time.Now().UTC(), OK: err == nil && res.OK, Output: res.Output}
+		fixed := launcherFixed{Action: LauncherRepairUpgrade, At: time.Now().UTC(), OK: err == nil && res.OK, Output: textfmt.StripTerminalEscapes(res.Output)}
 		if err != nil {
-			fixed.Output = textfmt.Clip(textfmt.OneLine(err.Error()), 400) // an older node has no launchers.repair
+			fixed.Output = textfmt.Clip(textfmt.OneLine(textfmt.StripTerminalEscapes(err.Error())), 400) // an older node has no launchers.repair
 		}
 		c.host.Logf("launcher health: %s: updated the CLI: ok=%v %s", d.ID, fixed.OK, textfmt.Clip(fixed.Output, 160))
 		for _, name := range outdated {
@@ -223,7 +223,7 @@ func (s *Component) FollowRepairs(ctx context.Context, cfg HealthConfig) {
 		}
 		said := ""
 		if found && strings.TrimSpace(c.LastText) != "" {
-			said = "; the repair agent said: " + textfmt.Clip(textfmt.OneLine(c.LastText), 300)
+			said = "; the repair agent said: " + textfmt.Clip(textfmt.OneLine(textfmt.StripTerminalEscapes(c.LastText)), 300)
 		}
 		d, ok := s.host.Device(ctx, rep.Machine)
 		if !ok || !d.Reachable {
