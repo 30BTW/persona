@@ -2,25 +2,25 @@ package hub
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 var (
-	mdFenceRe       = regexp.MustCompile("^(`{3,}|~{3,})\\s*([^\\s`]*)")
-	mdHRRe          = regexp.MustCompile(`^(?:-{3,}|\*{3,}|_{3,})$`)
-	mdHeadingRe     = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*$`)
-	mdTableSepCell  = regexp.MustCompile(`^:?-{3,}:?$`)
-	mdBlockquoteRe  = regexp.MustCompile(`^\s*>`)
-	mdULRe          = regexp.MustCompile(`^\s*[-*+]\s+(.*)$`)
-	mdOLRe          = regexp.MustCompile(`^\s*\d{1,9}[.)]\s+(.*)$`)
-	mdSVGStartRe    = regexp.MustCompile(`(?i)^<svg\b`)
-	mdSVGEndRe      = regexp.MustCompile(`(?i)</svg>\s*$`)
-	mdInlineLinkRe  = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]+\)`)
-	mdInlineCodeRe  = regexp.MustCompile("`([^`]+)`")
-	mdInlineStyleRe = regexp.MustCompile(`\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|_([^_]+)_|~~([^~]+)~~`)
+	mdFenceRe       = lazyre.New("^(`{3,}|~{3,})\\s*([^\\s`]*)")
+	mdHRRe          = lazyre.New(`^(?:-{3,}|\*{3,}|_{3,})$`)
+	mdHeadingRe     = lazyre.New(`^(#{1,6})\s+(.+?)\s*#*$`)
+	mdTableSepCell  = lazyre.New(`^:?-{3,}:?$`)
+	mdBlockquoteRe  = lazyre.New(`^\s*>`)
+	mdULRe          = lazyre.New(`^\s*[-*+]\s+(.*)$`)
+	mdOLRe          = lazyre.New(`^\s*\d{1,9}[.)]\s+(.*)$`)
+	mdSVGStartRe    = lazyre.New(`(?i)^<svg\b`)
+	mdSVGEndRe      = lazyre.New(`(?i)</svg>\s*$`)
+	mdInlineLinkRe  = lazyre.New(`!?\[([^\]]*)\]\([^)]+\)`)
+	mdInlineCodeRe  = lazyre.New("`([^`]+)`")
+	mdInlineStyleRe = lazyre.New(`\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|_([^_]+)_|~~([^~]+)~~`)
 )
 
 func splitReviewTableRow(line string) []string {

@@ -22,7 +22,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/shareproof"
 )
 
@@ -58,10 +58,10 @@ const (
 )
 
 var (
-	reviewTokenPattern      = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
-	reviewAssetIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
-	reviewSectionKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
-	reviewInviteIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	reviewTokenPattern      = lazyre.New(`^[A-Za-z0-9_-]{22,128}$`)
+	reviewAssetIDPattern    = lazyre.New(`^[A-Za-z0-9_-]{8,64}$`)
+	reviewSectionKeyPattern = lazyre.New(`^[A-Za-z0-9._:-]{1,128}$`)
+	reviewInviteIDPattern   = lazyre.New(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
 type reviewShareStore interface {
