@@ -191,6 +191,10 @@ Exercise the actual answer, its assistant attribution, origin reload and expiry,
 negative control. Bypass still permits a conservative command gate to ask about an unresolved executable expansion;
 that card's recipient is a separate decision from whether the shell command was classified.
 
+For native Codex children, test the reply at the app-server boundary too (#26078). Approval can arrive before the
+first inventory update. The same-home parent can identify the dispatch, while the original child and card occurrence
+identify the reply. An assistant-attributed resolution alone cannot prove that a routed supervisor decided it.
+
 ## A stopped Agent's row is a contract beyond the node (#17809)
 
 - `send` missing from a stopped row is what the assistant's `stoppedAgent` reads. Making stopped Codex rows sendable,

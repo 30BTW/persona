@@ -94,7 +94,7 @@ func (s *Service) questionTimeoutOwner(ctx context.Context, ix proto.Interaction
 	if src := s.inputCardSource(ix, false); src != cardAgentCardsToOwner && cardCategoryOf(src) != cardCatNone {
 		return true, true
 	}
-	if s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID) {
+	if s.openTaskSupervises(ctx, ix) {
 		return false, true // a supervised task's: its supervisor had it and did not answer
 	}
 	in := s.permissionTurnInput(ctx, ix)

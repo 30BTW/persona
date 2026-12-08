@@ -256,7 +256,7 @@ func (s *Service) internalAgentReviewExpected(ctx context.Context, ix proto.Inte
 	if cfg.Main != "" || cfg.BackgroundSupervisor != "" || len(cfg.Leaders) > 0 {
 		return true
 	}
-	return s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID)
+	return s.openTaskSupervises(ctx, ix)
 }
 
 // managerOwnedQuestion identifies question cards created by the manager's own work, review and tool-loop state

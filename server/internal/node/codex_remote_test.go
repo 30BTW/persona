@@ -630,6 +630,123 @@ func TestCodexRemoteApprovalsOnlyExplicitAndResolvedNoReply(t *testing.T) {
 	}
 }
 
+func TestCodexRemoteChildApprovalRequiresSupervisorDecision(t *testing.T) {
+	const command = "item/commandExecution/requestApproval"
+	const edit = "item/fileChange/requestApproval"
+	for _, tc := range []struct {
+		name, method, parent, answeredBy string
+		rollout, marked, allow, always   bool
+		wantParent                       bool
+		decision                         string
+	}{
+		{name: "command", method: command, parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
+			marked: true, allow: true, wantParent: true, decision: "accept"},
+		{name: "file-change", method: edit, parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
+			marked: true, wantParent: true, decision: "decline"},
+		{name: "rollout-parent", method: command, parent: "parent-managed", answeredBy: proto.AnsweredByAssistant,
+			rollout: true, marked: true, allow: true, wantParent: true, decision: "accept"},
+		{name: "unmarked", method: command, parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
+			allow: true, wantParent: true},
+		{name: "standalone", method: command, answeredBy: proto.AnsweredByAssistant, marked: true, allow: true},
+		{name: "parent-unknown", method: command, parent: "parent-managed", answeredBy: proto.AnsweredByAssistant,
+			marked: true, allow: true},
+		{name: "self-parent", method: command, parent: remoteRaw, answeredBy: proto.AnsweredByAssistant,
+			marked: true, allow: true},
+		{name: "terminal-actor", method: command, parent: remoteOther, answeredBy: proto.AnsweredByTerminal,
+			marked: true, allow: true, wantParent: true},
+		{name: "no-standing-grant", method: command, parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
+			marked: true, allow: true, always: true, wantParent: true},
+		{name: "extra-permissions", method: "item/permissions/requestApproval", parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
+			marked: true, allow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := remoteTestNode(t)
+			hub := withFakeHub(t, n)
+			home := t.TempDir()
+			if tc.rollout {
+				payload := fmt.Sprintf(`{"id":%q,"source":{"subagent":{"thread_spawn":{"parent_thread_id":%q}}}}`, remoteRaw, remoteOther)
+				writeMetaRollout(t, home, remoteRaw, payload, time.Now())
+			}
+			f, remote := connectRemoteFixture(t, n, home, "one", remoteRaw)
+			childID := n.registerCodex(home, remoteRaw, "")
+			parentID := n.registerCodex(home, remoteOther, "")
+			otherHomeParent := n.registerCodex(n.codexHome(), remoteOther, "")
+			if childID == "" || parentID == "" || parentID == otherHomeParent {
+				t.Fatalf("unusable fixture identities: child %q, same-home parent %q, other-home parent %q", childID, parentID, otherHomeParent)
+			}
+			remote.mu.Lock()
+			child := remote.threads[remoteRaw]
+			child.parent = tc.parent
+			remote.threads[remoteRaw] = child
+			remote.mu.Unlock()
+			if err := remote.join(t.Context(), childID, false); err != nil {
+				t.Fatal(err)
+			}
+			if tc.parent == "parent-managed" {
+				rows := n.codexSessions(map[string]bool{})
+				at := slices.IndexFunc(rows, func(row proto.Session) bool { return row.SessionID == childID })
+				if at < 0 || !rows[at].IsSubagent {
+					t.Fatal("app-server did not publish the managed child")
+				}
+				wantThread, wantSession := "", ""
+				if tc.rollout {
+					wantThread, wantSession = remoteOther, parentID
+				}
+				if row := rows[at]; row.ParentThreadID != wantThread || row.ParentSessionID != wantSession {
+					t.Fatalf("child parent = (%q, %q), want (%q, %q)", row.ParentThreadID, row.ParentSessionID, wantThread, wantSession)
+				}
+			}
+			observed := make(chan [2]string, 1)
+			hub.mu.Lock()
+			hub.onApproval = func(ix proto.Interaction, parent string) any {
+				observed <- [2]string{ix.SessionID, parent}
+				return struct {
+					proto.Resolution
+					SupervisorDecision bool `json:"supervisor_decision,omitempty"`
+				}{proto.Resolution{Allow: &tc.allow, AnsweredBy: tc.answeredBy, Always: tc.always}, tc.marked}
+			}
+			hub.mu.Unlock()
+			f.push(map[string]any{"id": 71, "method": tc.method, "params": map[string]any{
+				"threadId": remoteRaw, "itemId": "change-1", "command": "printf synthetic",
+			}})
+			wantParent := ""
+			if tc.wantParent {
+				wantParent = parentID
+			}
+			select {
+			case got := <-observed:
+				if got != [2]string{childID, wantParent} {
+					t.Fatalf("approval source = %q, want child %q and parent %q", got, childID, wantParent)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("manager did not receive the approval")
+			}
+			var finished bool
+			key := codexRequestKey(json.RawMessage("71"))
+			waitFor(t, "observer finishes processing the manager response", func() bool {
+				remote.mu.Lock()
+				defer remote.mu.Unlock()
+				finished = remote.finished[key]
+				return remote.asks[key] == nil
+			})
+			if tc.decision == "" {
+				if finished || f.replyCount() != 0 {
+					t.Fatal("observer answered without a live supervisor decision for a verified child")
+				}
+				return
+			}
+			waitFor(t, "app-server receives the supervisor's decision", func() bool { return f.replyCount() == 1 })
+			f.mu.Lock()
+			result := f.replies[0]
+			f.mu.Unlock()
+			var replied struct{ Decision string }
+			if err := json.Unmarshal(result.Result, &replied); err != nil || string(result.ID) != "71" || replied.Decision != tc.decision {
+				t.Fatalf("app-server reply = (%s, %s), want (71, %s)", result.ID, result.Result, tc.decision)
+			}
+		})
+	}
+}
+
 func TestCodexRemoteRequestIDsAndRestartGeneration(t *testing.T) {
 	a := remoteInteractionID("machine", "one", "generation1", remoteRaw, json.RawMessage(`7`))
 	for _, b := range []string{remoteInteractionID("machine", "two", "generation1", remoteRaw, json.RawMessage(`7`)), remoteInteractionID("machine", "one", "generation2", remoteRaw, json.RawMessage(`7`)), remoteInteractionID("machine", "one", "generation1", remoteRaw, json.RawMessage(`"7"`))} {

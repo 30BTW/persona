@@ -362,6 +362,103 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 	}
 }
 
+func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	cardSupervisionScope(t, e.s, "") // the production default
+	parent := e.agents[0]
+	child := proto.Session{SessionID: "0190abcd-0001-7000-8000-000000000001", MachineID: parent.MachineID, Agent: "codex",
+		Cwd: parent.Cwd, Status: proto.StatusBlocked, SourceKind: "codex_app_server", IsSubagent: true, ParentThreadID: "0190abcd-0000-7000-8000-000000000000",
+		ParentSessionID: parent.SessionID}
+	manual := proto.Session{SessionID: "codex-manual", MachineID: parent.MachineID, Agent: "codex", Cwd: parent.Cwd, Status: proto.StatusBlocked}
+	e.listed(parent.MachineID, append(slices.Clone(e.agents), child, manual)...)
+	if _, linked := e.s.taskOf(t.Context(), child.MachineID, child.SessionID); linked {
+		t.Fatal("the native child must be absent from the task's direct links")
+	}
+	answer := func(caller string, ix proto.Interaction, session string) error {
+		_, err := runJSON(t, e.s, caller, "interaction_answer", map[string]any{"machine": ix.MachineID, "session_id": session,
+			"interaction_id": ix.ID, "allow": true, "reason": "This is within the task scope."})
+		return err
+	}
+	ix := askPermission("ix_native_child_approval", child.SessionID)
+	ix.Agent = "codex"
+	done := e.raise(ix)
+	notice := e.noticeWith("lead1", "interaction_id="+ix.ID)
+	if !strings.Contains(notice, "session_id="+child.SessionID) || e.pushesOf(ix.ID) != 0 {
+		t.Fatalf("the approval was not held for the leader with the child's full ID: %s", notice)
+	}
+	if todo, routed := e.s.routedTo(ix.ID, "lead1", false); !routed || todo != e.todo.ID {
+		t.Fatalf("route to the leader = (%q, %v), want task %s", todo, routed, e.todo.ID)
+	}
+	if err := answer("conv2", ix, child.SessionID); err == nil {
+		t.Fatal("an unrelated conversation answered the child's approval")
+	}
+	if err := answer("lead1", ix, parent.SessionID); err == nil {
+		t.Fatal("the child card accepted the parent's session ID")
+	}
+	if err := answer("lead1", ix, child.SessionID); err != nil {
+		t.Fatalf("the direction leader could not answer the child: %v", err)
+	}
+	if res := answerOf(t, done); res.Allow == nil || !*res.Allow || res.AnsweredBy != proto.AnsweredByAssistant {
+		t.Fatalf("the child did not receive the leader's approval: %+v", res)
+	}
+	early := ix
+	early.ID, early.SessionID = "codex-early-child", "0190abcd-0002-7000-8000-000000000002"
+	raiseNative := func(ix proto.Interaction) <-chan []byte {
+		payload, _ := json.Marshal(map[string]any{"interaction": ix, "codex_parent_session_id": parent.SessionID})
+		reply := make(chan []byte, 1)
+		e.raiseWG.Add(1)
+		go func() {
+			defer e.raiseWG.Done()
+			result, _, _ := e.s.NodeRequest(e.raiseCtx, ix.MachineID, "interaction.create", payload)
+			raw, _ := json.Marshal(result)
+			reply <- raw
+		}()
+		e.noticeWith("lead1", "interaction_id="+ix.ID)
+		return reply
+	}
+	reply := raiseNative(early)
+	if err := answer("lead1", early, early.SessionID); err != nil {
+		t.Fatalf("the leader could not answer before the child was listed: %v", err)
+	}
+	select {
+	case got := <-reply:
+		if !strings.Contains(string(got), `"supervisor_decision":true`) || !strings.Contains(string(got), `"allow":true`) {
+			t.Fatalf("missing supervisor approval in node reply: %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Node did not receive the supervisor's approval")
+	}
+	assertOwner := func(ix proto.Interaction) {
+		t.Helper()
+		e.raise(ix)
+		waitFor(t, "card "+ix.ID+" shown to its owner", func() bool {
+			shown, ok := e.shown(ix.ID)
+			return ok && !shown.Delegating && !heldBySupervisor(e.s, ix.ID)
+		})
+		if err := answer("lead1", ix, ix.SessionID); err == nil {
+			t.Fatalf("the leader approved an owner card %s", ix.ID)
+		}
+	}
+	assertOwner(askPermission("ix_native_manual", manual.SessionID))
+	for _, class := range []proto.DecisionClass{proto.DecisionDirection, proto.DecisionOwnerKnows, proto.DecisionOutward,
+		proto.DecisionMoney, proto.DecisionIrreversible, proto.DecisionInPerson} {
+		owner := askPermission("ix_native_child_"+string(class), child.SessionID)
+		owner.DecisionClass = class
+		assertOwner(owner)
+	}
+	early.ID = "codex-early-child-off"
+	raiseNative(early)
+	cardSupervisionScope(t, e.s, agentCardSupervisionOff)
+	e.s.settingsChanged(t.Context())
+	waitFor(t, "unlisted child released and pushed in off", func() bool {
+		return !heldBySupervisor(e.s, early.ID) && e.pushesOf(early.ID) > 0
+	})
+	if err := answer("lead1", early, early.SessionID); err == nil {
+		t.Fatal("the leader answered an unlisted child after supervision was turned off")
+	}
+	assertOwner(askPermission("ix_native_child_off", child.SessionID))
+}
+
 // Under scope "supervised", any open supervised to-do (including direction-lead tasks) routes to its supervisor,
 // while standalone ordinary Agents with no open supervised to-do go straight to the owner.
 func TestAgentCardSupervisionScopeSupervised(t *testing.T) {

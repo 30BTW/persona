@@ -1547,6 +1547,12 @@ conversation started with `task_plan` or `agent_start`) has its cards climb its 
 card"): the scope never sends them straight to the owner. Without configured leaders, a dispatched Agent's plan still
 goes to its to-do's supervisor. A space's conversation is told by its directory (`tracks/<slug>`), as its node lists it.
 
+A native Codex child thread can use its dispatched ancestor's card route even when the child has no direct to-do
+link. Persona uses the node's same-machine parent identity, including a parent the inventory identifies by its
+runtime session ID. The leader answers with the child's full session ID and the card's interaction ID. The owner's
+six decision classes and the `off` setting keep their owner route. Sharing a working directory does not confer this
+route on a manually opened Agent.
+
 The older boolean switch (`agent_cards_to_owner` / `assistant.agent_cards_to_owner`) stays supported for rolling
 upgrades: it reads `true` only when `agent_card_supervision` is `off`, and writing `true`/`false` maps to `off`/
 `main_only`. Non-six-class ordinary Agent cards delivered directly to the owner outside the active supervision scope are

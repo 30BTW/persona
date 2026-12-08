@@ -68,16 +68,6 @@ func TestSupervisorAnswersOptionlessQuestion(t *testing.T) {
 	}
 }
 
-func TestOptionlessAnswersRejectEmptyAndMultipleTexts(t *testing.T) {
-	for _, answer := range []any{"", " \n ", []string{}, []string{"one", "two"}, 42, nil} {
-		ix := askOn("optionless", "Explain the scope", false)
-		raw, _ := json.Marshal(map[string]any{"Explain the scope": answer})
-		if got, err := interactionAnswers(ix, raw); err == nil {
-			t.Fatalf("accepted invalid text %#v: %v", answer, got)
-		}
-	}
-}
-
 func TestOptionlessAnswerDoesNotExpandUnattendedDelegation(t *testing.T) {
 	ix := askOn("text-delegate", "Explain the scope", false)
 	got := delegateResult(ix, delegateOut{Decision: "answer", Answers: map[string]json.RawMessage{"Explain the scope": json.RawMessage(`"Invent a new scope"`)}}, time.Now(), "；")

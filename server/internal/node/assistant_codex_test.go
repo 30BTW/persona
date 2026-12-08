@@ -427,6 +427,8 @@ type fakeHub struct {
 	// pushedSessions is the latest full row the node pushed for each session id (including Compaction), so tests
 	// can assert the exact state clients receive.
 	pushedSessions map[string]proto.Session
+	// onApproval observes a Codex parent hint and can supply an extended resolution.
+	onApproval func(proto.Interaction, string) any
 }
 
 // pushRow is a row's status in one sessions.changed push, and when it came.
@@ -522,13 +524,17 @@ func withFakeHub(t *testing.T, n *Node) *fakeHub {
 			return proto.TextResult("ok", false), nil
 		case "interaction.create":
 			var p struct {
-				Interaction proto.Interaction `json:"interaction"`
+				Interaction          proto.Interaction `json:"interaction"`
+				CodexParentSessionID string            `json:"codex_parent_session_id"`
 			}
 			_ = json.Unmarshal(params, &p)
 			fh.mu.Lock()
 			fh.asked = append(fh.asked, p.Interaction)
-			answer := fh.answer
+			answer, onApproval := fh.answer, fh.onApproval
 			fh.mu.Unlock()
+			if onApproval != nil {
+				return onApproval(p.Interaction, p.CodexParentSessionID), nil
+			}
 			return answer(p.Interaction), nil
 		}
 		return map[string]any{}, nil

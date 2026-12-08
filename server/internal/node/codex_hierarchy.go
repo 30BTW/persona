@@ -206,7 +206,7 @@ func (n *Node) decorateCodexSession(s *proto.Session, src codexSource, legacy st
 func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy string, projects map[string]string, pass *codexListPass) {
 	origin := codexThreadOriginIn(src, pass) // a rollout's first line, else the App's database row (#8191)
 	s.ParentThreadID = firstNonEmpty(s.ParentThreadID, origin.parent)
-	s.IsSubagent = origin.sub || s.ParentThreadID != ""
+	s.IsSubagent = s.IsSubagent || origin.sub || s.ParentThreadID != ""
 	if origin.started != nil && s.Hierarchy == nil {
 		s.Hierarchy = origin.started // shares immutable cached StartedAt + AgentIntroduced (#5120, #19545)
 	}
