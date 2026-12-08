@@ -526,20 +526,22 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			}
 			if key, group, err := s.groupGuestOf(ctx, machine, p.SessionID()); err == nil && group {
 				lark := s.larkModule()
-				if res, own := lark.GuestToolCall(ctx, key, p.SessionID(), p.Name(), p.Args()); own {
+				session := s.guestEffectiveSession(ctx, machine, p.SessionID())
+				if res, own := lark.GuestToolCall(ctx, key, session, p.Name(), p.Args()); own {
 					return mcpdedup.ClassifyResult(res)
 				}
 				done := lark.GuestToolStep(ctx, key, p.Name())
-				res := s.mcpCallWithOrigin(ctx, machine, p.SessionID(), p.Name(), p.Args(), false, p.Origin())
+				res := s.mcpCallWithOrigin(ctx, machine, session, p.Name(), p.Args(), false, p.Origin())
 				done(res.IsError)
 				return mcpdedup.ClassifyResult(res)
 			}
 			if rec, room, err := s.roomOf(ctx, machine, p.SessionID()); err == nil && room {
 				return mcpdedup.ClassifyResult(s.roomToolCall(ctx, rec, p.Name(), p.Args()))
 			}
-			res := s.mcpCallWithOrigin(ctx, machine, p.SessionID(), p.Name(), p.Args(), p.Assistant(), p.Origin())
+			session := s.guestEffectiveSession(ctx, machine, p.SessionID())
+			res := s.mcpCallWithOrigin(ctx, machine, session, p.Name(), p.Args(), p.Assistant(), p.Origin())
 			if p.Assistant() {
-				res = s.a2aAttachInTurn(ctx, p.SessionID(), res)
+				res = s.a2aAttachInTurn(ctx, session, res)
 			}
 			return mcpdedup.ClassifyResult(res)
 		})

@@ -55,6 +55,10 @@ type guestConv struct {
 	Handoff string `json:"handoff,omitempty"`
 	// Group is the chat and thread this guest answers (guestKindBotGroup), the key the module keeps.
 	Group string `json:"group,omitempty"`
+	// RuntimeSession is the live runtime-prefixed session ID adopted when a guest-isolated runtime starts under
+	// its own ID instead of the pre-registered placeholder ID. Stored on the placeholder record so MCP calls
+	// carrying the placeholder ID resolve to the live runtime session ID.
+	RuntimeSession string `json:"runtime_session,omitempty"`
 }
 
 // guestKindMeeting is a meeting's room conversation (docs/assistant/meeting-minutes.md "The room conversation").
@@ -123,19 +127,142 @@ func (s *Service) guestSetGroup(ctx context.Context, machine, id, group string, 
 	return s.guestPut(ctx, id, &guestConv{MachineID: machine, Tools: slices.Clone(tools), Kind: guestKindBotGroup, Group: group})
 }
 
-// guestDrop forgets guest id (a room deleted).
-func (s *Service) guestDrop(ctx context.Context, id string) error {
+// guestAdoptRuntime mirrors the pre-registered placeholder guest record onto the live runtime session ID
+// returned by a verified guest-isolated runtime (guest_runtime=true), and records RuntimeSession on the
+// placeholder so subsequent MCP callbacks carrying the placeholder ID resolve to runtimeID.
+//
+// It refuses to overwrite an already-registered runtimeID or rebind a placeholder that already adopted a
+// different runtime session, preventing cross-guest hijacking and orphaned runtime records.
+func (s *Service) guestAdoptRuntime(ctx context.Context, machine, placeholderID, runtimeID string) error {
+	if placeholderID == "" || runtimeID == "" {
+		return errors.New("guest runtime session id is empty")
+	}
+	if placeholderID == runtimeID {
+		return nil
+	}
 	b := &s.guests
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := s.guestsLocked(ctx); err != nil {
 		return err
 	}
-	if b.m[id] == nil {
+	orig := b.m[placeholderID]
+	if orig == nil || !s.sameMachine(orig.MachineID, machine) {
+		return fmt.Errorf("guest placeholder %s not registered on %s", short(placeholderID), machine)
+	}
+	for k, g := range b.m {
+		if k == placeholderID || g == nil {
+			continue
+		}
+		if g.RuntimeSession == runtimeID {
+			return fmt.Errorf("guest runtime session %s is already claimed by %s", short(runtimeID), short(k))
+		}
+		if g.RuntimeSession == placeholderID {
+			return fmt.Errorf("guest session %s is already an adopted runtime session", short(placeholderID))
+		}
+	}
+	if orig.RuntimeSession != "" {
+		if orig.RuntimeSession != runtimeID {
+			return fmt.Errorf("guest placeholder %s already adopted runtime session %s", short(placeholderID), short(orig.RuntimeSession))
+		}
+		if existing := b.m[runtimeID]; existing != nil {
+			if !s.sameGuestMirror(orig, existing) {
+				return fmt.Errorf("guest runtime session %s conflicts with existing guest record", short(runtimeID))
+			}
+			return nil
+		}
+	} else if _, exists := b.m[runtimeID]; exists {
+		return fmt.Errorf("guest runtime session %s is already registered", short(runtimeID))
+	}
+	now := time.Now().UTC()
+	mirrored := *orig
+	mirrored.Tools = slices.Clone(orig.Tools)
+	mirrored.At = now
+	mirrored.RuntimeSession = ""
+	prevRuntime := orig.RuntimeSession
+	prevOrigAt := orig.At
+	orig.At = now
+	orig.RuntimeSession = runtimeID
+	b.m[runtimeID] = &mirrored
+	if err := s.saveGuestsLocked(ctx); err != nil {
+		orig.RuntimeSession = prevRuntime
+		orig.At = prevOrigAt
+		delete(b.m, runtimeID)
+		return err
+	}
+	return nil
+}
+
+func (s *Service) sameGuestMirror(orig, existing *guestConv) bool {
+	return s.sameMachine(orig.MachineID, existing.MachineID) &&
+		orig.Kind == existing.Kind &&
+		orig.Recording == existing.Recording &&
+		orig.Handoff == existing.Handoff &&
+		orig.Group == existing.Group &&
+		existing.RuntimeSession == "" &&
+		slices.Equal(orig.Tools, existing.Tools)
+}
+
+// guestEffectiveSession resolves a pre-registered placeholder guest session ID to its adopted runtime session ID
+// on machine, returning session unchanged when it is already active or has no runtime adoption.
+func (s *Service) guestEffectiveSession(ctx context.Context, machine, session string) string {
+	if session == "" {
+		return ""
+	}
+	b := &s.guests
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := s.guestsLocked(ctx); err != nil {
+		return session
+	}
+	g := b.m[session]
+	if g == nil || g.RuntimeSession == "" || !s.sameMachine(g.MachineID, machine) {
+		return session
+	}
+	return g.RuntimeSession
+}
+
+// guestDrop forgets guest id (a room deleted or a failed guest start), along with any linked placeholder or
+// adopted runtime mirror so neither half is left orphaned. If persisting the updated book fails, the in-memory
+// map is rolled back so guest restrictions stay enforced.
+func (s *Service) guestDrop(ctx context.Context, id string) error {
+	if id == "" {
 		return nil
 	}
-	delete(b.m, id)
-	return s.saveGuestsLocked(ctx)
+	b := &s.guests
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := s.guestsLocked(ctx); err != nil {
+		return err
+	}
+	removed := map[string]*guestConv{}
+	remove := func(k string) {
+		if g, ok := b.m[k]; ok {
+			removed[k] = g
+			delete(b.m, k)
+		}
+	}
+	if g := b.m[id]; g != nil {
+		if g.RuntimeSession != "" {
+			remove(g.RuntimeSession)
+		}
+		remove(id)
+	}
+	for k, g := range b.m {
+		if g != nil && g.RuntimeSession == id {
+			remove(k)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	if err := s.saveGuestsLocked(ctx); err != nil {
+		for k, g := range removed {
+			b.m[k] = g
+		}
+		return err
+	}
+	return nil
 }
 
 // roomOf is the recording whose room machine's conversation session is; false when it is no room; an error when that

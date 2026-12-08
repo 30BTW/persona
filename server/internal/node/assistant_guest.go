@@ -67,6 +67,17 @@ type guestRuntimePolicy struct {
 // setup in any of its processes (guestSettingArgs).
 const guestMeeting = "meeting"
 
+// guestDefault is the canonical runtime guest_policy.kind for non-room guests (extension, group, and handoff
+// conversations) whose wire guest.kind is omitted (""). Runtimes advertising caps.guest_isolation require a non-empty
+// token kind on guest_policy and echo it back in session.attest_guest.
+const guestDefault = "guest"
+
+// guestRuntimeKind returns the non-empty kind sent in guest_policy and registered with beginGuestStart.
+// Call validateGuestRuntimePolicy before defaulting so meeting-room kind mismatches still fail closed.
+func guestRuntimeKind(kind string) string {
+	return cmp.Or(strings.TrimSpace(kind), guestDefault)
+}
+
 // guestMeetingDir is where the rooms' directories are, one per meeting, relative to the home as the hub names them.
 var guestMeetingDir = compat.StateDir + "/guest-meeting"
 

@@ -557,6 +557,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 					if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
 						return err
 					}
+					guestKind = guestRuntimeKind(guestKind)
 				}
 				cwd := guestCwd
 				if !isGuest {

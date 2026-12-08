@@ -886,11 +886,12 @@ func TestGuestRuntimeCompactionCarriesGuestPolicyAndAttestation(t *testing.T) {
 				var p map[string]any
 				_ = json.Unmarshal(raw, &p)
 				seen = p
+				gp, _ := p["guest_policy"].(map[string]any)
 				tok, _ := p["guest_token"].(string)
 				var attRes map[string]any
 				if err := fr.peer.Call(context.Background(), "session.attest_guest", map[string]any{
 					"session_id":  sid,
-					"kind":        "",
+					"kind":        gp["kind"],
 					"tools":       []string{"read_only"},
 					"guest_token": tok,
 					"worker_pid":  workerPID,
@@ -905,8 +906,257 @@ func TestGuestRuntimeCompactionCarriesGuestPolicyAndAttestation(t *testing.T) {
 		if _, err := n.startRuntimeCompactionLocked(context.Background(), conn, sid, true, false, false); err != nil {
 			t.Fatalf("non-room guest compact failed: %v", err)
 		}
-		if seen["guest_token"] == nil || seen["guest_policy"] == nil {
-			t.Fatalf("non-room guest compact omitted guest_token/guest_policy: %#v", seen)
+		gp, _ := seen["guest_policy"].(map[string]any)
+		if seen["guest_token"] == nil || gp == nil || gp["kind"] != guestDefault {
+			t.Fatalf("non-room guest compact guest_token/guest_policy = %#v, want kind=%q", seen, guestDefault)
+		}
+	})
+}
+
+func TestNonRoomGuestRuntimeDefaultsKindToGuest(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no local peer process lookup")
+	}
+
+	t.Run("empty guest.kind defaults to guest on start, send, modes, and resume while returning guest_runtime=true", func(t *testing.T) {
+		n, hub := runtimeNode(t)
+		n.dir = filepath.Join(n.home, ".persona")
+		if err := os.MkdirAll(n.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		assistantHub(hub)
+
+		var hubMu sync.Mutex
+		var mcpCalls []map[string]any
+		hub.mu.Lock()
+		prevAnswer := hub.answer
+		hub.answer = func(method string, params json.RawMessage) (any, error, bool) {
+			if method == "mcp.call" {
+				var p map[string]any
+				_ = json.Unmarshal(params, &p)
+				hubMu.Lock()
+				mcpCalls = append(mcpCalls, p)
+				hubMu.Unlock()
+				return proto.TextResult("posted", false), nil, true
+			}
+			if prevAnswer != nil {
+				return prevAnswer(method, params)
+			}
+			return map[string]any{"ok": true}, nil, true
+		}
+		hub.mu.Unlock()
+
+		fr, conn := dialBuiltinAgyForInbox(t, n, "builtin-non-room-default-kind", map[string]any{"guest_isolation": true})
+		workerPID := spawnTestWorkerChild(t)
+
+		const (
+			placeholderID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+			runtimeID     = "agy-guest-20011"
+		)
+		prepAny, err := n.assistantGuestPrepare(marshalTestJSON(t, map[string]any{
+			"dir":       ".persona/guest",
+			"claude_md": "# Guest instructions",
+		}))
+		if err != nil {
+			t.Fatalf("assistantGuestPrepare: %v", err)
+		}
+		guestCwd := prepAny.(map[string]any)["cwd"].(string)
+
+		var mu sync.Mutex
+		var startPolicy map[string]any
+		var sendPolicies []map[string]any
+		var modesPolicy map[string]any
+		fr.answer = func(method string, raw json.RawMessage) (any, error) {
+			var p map[string]any
+			_ = json.Unmarshal(raw, &p)
+			switch method {
+			case "session.start":
+				gp, _ := p["guest_policy"].(map[string]any)
+				kind, _ := gp["kind"].(string)
+				if strings.TrimSpace(kind) == "" {
+					return nil, &rpc.Error{Code: "guest_policy_error", Message: "Guest policy requires a valid kind"}
+				}
+				var tools []string
+				for _, x := range gp["tools"].([]any) {
+					tools = append(tools, x.(string))
+				}
+				mu.Lock()
+				startPolicy = gp
+				mu.Unlock()
+				var attRes map[string]any
+				if err := fr.peer.Call(context.Background(), "session.attest_guest", map[string]any{
+					"session_id":  runtimeID,
+					"kind":        kind,
+					"tools":       tools,
+					"guest_token": p["guest_token"],
+					"worker_pid":  workerPID,
+				}, &attRes); err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"session": proto.Session{
+						SessionID:      runtimeID,
+						Agent:          agyAgent,
+						Cwd:            guestCwd,
+						Status:         proto.StatusIdle,
+						PermissionMode: proto.ModeDefault,
+					},
+				}, nil
+			case "session.send":
+				gp, _ := p["guest_policy"].(map[string]any)
+				kind, _ := gp["kind"].(string)
+				if strings.TrimSpace(kind) == "" {
+					return nil, &rpc.Error{Code: "guest_policy_error", Message: "Guest policy requires a valid kind"}
+				}
+				var tools []string
+				for _, x := range gp["tools"].([]any) {
+					tools = append(tools, x.(string))
+				}
+				mu.Lock()
+				sendPolicies = append(sendPolicies, gp)
+				mu.Unlock()
+				var attRes map[string]any
+				if err := fr.peer.Call(context.Background(), "session.attest_guest", map[string]any{
+					"session_id":  runtimeID,
+					"kind":        kind,
+					"tools":       tools,
+					"guest_token": p["guest_token"],
+					"worker_pid":  workerPID,
+				}, &attRes); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true}, nil
+			case "session.modes":
+				gp, _ := p["guest_policy"].(map[string]any)
+				kind, _ := gp["kind"].(string)
+				if strings.TrimSpace(kind) == "" {
+					return nil, &rpc.Error{Code: "guest_policy_error", Message: "Guest policy requires a valid kind"}
+				}
+				var tools []string
+				for _, x := range gp["tools"].([]any) {
+					tools = append(tools, x.(string))
+				}
+				mu.Lock()
+				modesPolicy = gp
+				mu.Unlock()
+				var attRes map[string]any
+				if err := fr.peer.Call(context.Background(), "session.attest_guest", map[string]any{
+					"session_id":  runtimeID,
+					"kind":        kind,
+					"tools":       tools,
+					"guest_token": p["guest_token"],
+					"worker_pid":  workerPID,
+				}, &attRes); err != nil {
+					return nil, err
+				}
+				return map[string]any{"permission_mode": proto.ModeDefault}, nil
+			default:
+				return map[string]any{"ok": true}, nil
+			}
+		}
+
+		// Non-room guest wire payload omits guest.kind (""), matching bot_group, bot_handoff, and extension guests.
+		resRaw, err := nodeCall(t, n, "assistant.send", map[string]any{
+			"cwd":            guestCwd,
+			"text":           "Teammate question",
+			"new_session_id": placeholderID,
+			"is_main":        false,
+			"launcher":       agyAgent,
+			"guest":          map[string]any{"tools": []string{"bot_group_reply", "lark_chats"}},
+		})
+		if err != nil {
+			t.Fatalf("non-room guest assistant.send failed: %v", err)
+		}
+		var resMap map[string]any
+		if err := json.Unmarshal(resRaw, &resMap); err != nil {
+			t.Fatalf("unmarshal assistant.send result: %v", err)
+		}
+		if resMap["session_id"] != runtimeID || resMap["guest_runtime"] != true {
+			t.Fatalf("assistant.send result = %#v, want session_id=%s guest_runtime=true", resMap, runtimeID)
+		}
+		mu.Lock()
+		gotStartPolicy := startPolicy
+		gotSendCount := len(sendPolicies)
+		gotFirstSendPolicy := sendPolicies[0]
+		mu.Unlock()
+		if gotStartPolicy["kind"] != guestDefault {
+			t.Fatalf("start guest_policy.kind = %#v, want %q", gotStartPolicy["kind"], guestDefault)
+		}
+		if gotSendCount != 1 || gotFirstSendPolicy["kind"] != guestDefault {
+			t.Fatalf("first send guest_policy = %#v, want kind=%q", gotFirstSendPolicy, guestDefault)
+		}
+		st, ok := n.state.get(runtimeID)
+		if !ok || st.GuestKind != guestDefault || st.GuestRoomID != placeholderID {
+			t.Fatalf("persisted guest state = (%+v, ok=%v), want GuestKind=%q GuestRoomID=%q", st, ok, guestDefault, placeholderID)
+		}
+
+		// Follow-up resume send (even if legacy persisted state had empty GuestKind) defaults kind to "guest".
+		n.state.update(runtimeID, func(s *sessionState) bool {
+			s.GuestKind = ""
+			return true
+		})
+		if _, err := n.assistantSend(context.Background(), runtimeID, guestCwd, agyAgent, "Follow-up question", nil, proto.ModeDefault, "", modelExecution{}); err != nil {
+			t.Fatalf("follow-up guest assistantSend failed: %v", err)
+		}
+		mu.Lock()
+		gotResumeSendPolicy := sendPolicies[len(sendPolicies)-1]
+		mu.Unlock()
+		if gotResumeSendPolicy["kind"] != guestDefault {
+			t.Fatalf("resume send guest_policy.kind = %#v, want %q", gotResumeSendPolicy["kind"], guestDefault)
+		}
+
+		// session.modes on legacy empty GuestKind also defaults kind to "guest".
+		n.state.update(runtimeID, func(s *sessionState) bool {
+			s.GuestKind = ""
+			return true
+		})
+		n.runtimes.setSessions(conn, []proto.Session{{SessionID: runtimeID, Agent: agyAgent, Cwd: guestCwd, Status: proto.StatusIdle}})
+		if err := n.setModes(context.Background(), runtimeID, "", "low"); err != nil {
+			t.Fatalf("setModes on non-room guest with empty GuestKind failed: %v", err)
+		}
+		mu.Lock()
+		gotModesPolicy := modesPolicy
+		mu.Unlock()
+		if gotModesPolicy["kind"] != guestDefault {
+			t.Fatalf("setModes guest_policy.kind = %#v, want %q", gotModesPolicy["kind"], guestDefault)
+		}
+
+		// MCP callback from runtime maps runtimeID -> placeholderID for Hub resolution.
+		var callRes proto.ToolResult
+		if err := fr.peer.Call(context.Background(), "mcp.call", map[string]any{
+			"session_id": runtimeID,
+			"assistant":  true,
+			"name":       "bot_group_reply",
+			"args":       map[string]any{"text": "hi"},
+		}, &callRes); err != nil || callRes.IsError {
+			t.Fatalf("guest mcp.call failed: %+v, err=%v", callRes, err)
+		}
+		hubMu.Lock()
+		if len(mcpCalls) != 1 || mcpCalls[0]["session_id"] != placeholderID || mcpCalls[0]["guest"] != true {
+			t.Fatalf("hub mcp.calls = %#v, want session_id=%s guest=true", mcpCalls, placeholderID)
+		}
+		hubMu.Unlock()
+	})
+
+	t.Run("isRoom validation still requires guestMeeting and unknown wire guest.kind stays rejected", func(t *testing.T) {
+		n, _ := runtimeNode(t)
+		n.dir = filepath.Join(n.home, ".persona")
+		roomCwd := n.assistantDirOf(guestMeetingDir + "/44444444-5555-4666-8777-888888888888")
+		if err := n.validateGuestRuntimePolicy(true, "", []string{"meeting_lines"}, roomCwd); !errors.Is(err, errRoomRecord) {
+			t.Fatalf("validateGuestRuntimePolicy(isRoom=true, kind=\"\") = %v, want errRoomRecord", err)
+		}
+		if err := n.validateGuestRuntimePolicy(true, guestDefault, []string{"meeting_lines"}, roomCwd); !errors.Is(err, errRoomRecord) {
+			t.Fatalf("validateGuestRuntimePolicy(isRoom=true, kind=%q) = %v, want errRoomRecord", guestDefault, err)
+		}
+		if err := n.validateGuestRuntimePolicy(false, "", []string{"bot_group_reply"}, n.assistantDirOf(".persona/guest")); err != nil {
+			t.Fatalf("validateGuestRuntimePolicy(isRoom=false, kind=\"\") = %v, want nil", err)
+		}
+		if _, err := nodeCall(t, n, "assistant.send", map[string]any{
+			"cwd":   n.assistantDirOf(".persona/guest"),
+			"text":  "hi",
+			"guest": map[string]any{"tools": []string{"bot_group_reply"}, "kind": "unknown_kind"},
+		}); err == nil || !strings.Contains(err.Error(), `unknown guest kind "unknown_kind"`) {
+			t.Fatalf("assistant.send with unknown wire guest.kind = %v, want unknown guest kind error", err)
 		}
 	})
 }

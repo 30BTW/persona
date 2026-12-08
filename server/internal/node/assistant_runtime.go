@@ -289,6 +289,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, rawCwd); err != nil {
 			return "", err
 		}
+		guestKind = guestRuntimeKind(guestKind)
 		mode = proto.ModeDefault
 		public = true
 		policy = ""

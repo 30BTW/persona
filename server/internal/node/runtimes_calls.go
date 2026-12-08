@@ -706,6 +706,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
 				return nil, err, true
 			}
+			guestKind = guestRuntimeKind(guestKind)
 		}
 		if isInbox && !n.runtimeSupportsInbox(h) {
 			return nil, refusal(

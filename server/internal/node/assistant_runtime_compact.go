@@ -92,6 +92,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, resolvedCwd); err != nil {
 			return nil, err
 		}
+		guestKind = guestRuntimeKind(guestKind)
 	}
 	var cwd string
 	if isGuest {
