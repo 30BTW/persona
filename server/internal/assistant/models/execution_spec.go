@@ -24,8 +24,10 @@ var startOnly = []string{"base_url", "key", "headers", "proxy"}
 
 // BuiltinRuntimeCaps are the built-in adapters' own declarations: the protocols each runtime speaks to a gateway, how
 // it takes an effort, the efforts it takes, what a running session switches without a restart, whether a restart on
-// another channel resumes the same session and the model families it was made for. A runtime that is not here (a
-// plugin's) declares itself in assistant.execution; until it does it runs only on its own sign-in or shell launchers.
+// another channel resumes the same session and the model families it was made for. The list holds only the managed
+// adapters Persona ships (claude, omp, codex, agy). A runtime that is not here — an external runtime such as pi, or a
+// plugin's — declares itself in assistant.execution; until it does it runs only on its own sign-in or shell launchers,
+// and launcher discovery still reports the runtime name a computer has.
 //
 // LiveSwitch is what each adapter was measured to do (docs/assistant/execution-spec.md "Runtime declarations"):
 // Claude Code's stream-json takes control_request set_model (it probes the new model first and answers
@@ -44,7 +46,6 @@ func BuiltinRuntimeCaps() []proto.RuntimeCapability {
 			StartOnly: slices.Clone(startOnly), Families: []string{"gpt"}, Managed: true},
 		{Runtime: "agy", Protocols: []proto.WireProtocol{proto.ProtocolGeminiNative}, EffortVia: proto.EffortACPConfig,
 			LiveSwitch: []string{"model"}, StartOnly: slices.Clone(startOnly), Families: []string{"gemini"}, Managed: true},
-		{Runtime: "pi", Protocols: []proto.WireProtocol{proto.ProtocolAnthropicMessages, proto.ProtocolOpenAIResponses}},
 	}
 }
 

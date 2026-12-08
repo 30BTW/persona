@@ -241,8 +241,15 @@ func TestCrossFamilyBridgeAndSuffixEffort(t *testing.T) {
 	if v := d.Resolve(proto.ExecutionSpec{Channel: "ag", Model: "gemini-4-neon"}, ""); v.Spec.Runtime != "agy" {
 		t.Fatalf("resolve prefers the family's own runtime: %+v", v)
 	}
-	if v := d.Judge(proto.ExecutionSpec{Runtime: "pi", Channel: "ag"}, ""); reasonCodes(v)[0] != proto.ReasonRuntimeUnmanaged {
-		t.Fatalf("an unmanaged runtime = %+v", v)
+	// An explicitly declared runtime that is not a managed adapter is unmanaged on a managed channel: the hub does not
+	// project channel aliases for it. This uses a synthetic runtime instead of the former static built-in pi row; pi is
+	// now covered by discovery or assistant.execution (see TestBuiltinRuntimeCapsExcludeStaticPi).
+	d.Runtimes["external-shell"] = proto.RuntimeCapability{
+		Runtime:   "external-shell",
+		Protocols: []proto.WireProtocol{proto.ProtocolAnthropicMessages},
+	}
+	if v := d.Judge(proto.ExecutionSpec{Runtime: "external-shell", Channel: "ag"}, ""); reasonCodes(v)[0] != proto.ReasonRuntimeUnmanaged {
+		t.Fatalf("an explicitly declared but unmanaged runtime = %+v", v)
 	}
 }
 
@@ -298,5 +305,28 @@ func TestLegacyStoredBindingsRead(t *testing.T) {
 	v := c.View(caps)
 	if out, _ := json.Marshal(v); strings.Contains(string(out), `"bindings"`) || len(v.Aliases) != len(runs) {
 		t.Fatalf("view = %s", out)
+	}
+}
+
+// The built-in capability list declares only the managed adapters Persona ships. pi stays a supported external
+// runtime (launcher discovery, its native channel and the node pi provider path), but its wire protocols are not a
+// static hub truth: a deployment that binds pi to a managed channel declares them through assistant.execution
+// (MergeRuntimeCaps). The former static pi row made the catalog claim protocols no node reported.
+func TestBuiltinRuntimeCapsExcludeStaticPi(t *testing.T) {
+	caps := MergeRuntimeCaps(BuiltinRuntimeCaps(), nil)
+	if _, ok := caps["pi"]; ok {
+		t.Fatalf("BuiltinRuntimeCaps must not declare a static pi capability: %+v", caps["pi"])
+	}
+	for _, runtime := range []string{"claude", "omp", "codex", "agy"} {
+		c, ok := caps[runtime]
+		if !ok || !c.Managed {
+			t.Fatalf("managed built-in runtime %q missing or not marked managed: %+v", runtime, c)
+		}
+	}
+	d := ExecDecl{Runtimes: caps, Channels: map[string]proto.ChannelSupply{
+		"ag": {Name: "ag", Kind: proto.ChannelManaged, Endpoints: []proto.WireProtocol{proto.ProtocolAnthropicMessages}},
+	}}
+	if codes := reasonCodes(d.Judge(proto.ExecutionSpec{Runtime: "pi", Channel: "ag"}, "")); len(codes) == 0 || codes[0] != proto.ReasonRuntimeUnknown {
+		t.Fatalf("pi without a declaration should judge runtime_unknown, got codes %v", codes)
 	}
 }
