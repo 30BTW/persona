@@ -52,17 +52,41 @@ const (
 	maxLauncherDisplayName = 64
 )
 
+func clipLauncherText(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+func cleanLauncherModels(in []proto.AgentModel) []proto.AgentModel {
+	clip := func(s string) string { return clipLauncherText(s, maxLauncherText) }
+	models := make([]proto.AgentModel, 0, min(len(in), maxLauncherModels))
+	for _, m := range in {
+		if len(models) == maxLauncherModels {
+			break
+		}
+		if m.ID = clip(m.ID); m.ID == "" {
+			continue
+		}
+		m.Name, m.Description, m.Resolved, m.DefaultEffort = clip(m.Name), clip(m.Description), clip(m.Resolved), clip(m.DefaultEffort)
+		efforts := m.Efforts[:0:0]
+		for _, e := range m.Efforts {
+			if e != "" && validModes("", e) == nil {
+				efforts = append(efforts, e)
+			}
+		}
+		m.Efforts = efforts
+		models = append(models, m)
+	}
+	return models
+}
+
 // cleanLaunchers keeps the launchers a runtime may offer: names a launcher may have (shellcmd.NameRe, the shell's
 // rule), each once, agents that are ids, text clipped, the lists bounded. Its permission modes are Persona's once read
 // (proto.PermissionModeSet).
 func cleanLaunchers(list []runtimeLauncher) []runtimeLauncher {
-	clipTo := func(s string, n int) string {
-		if r := []rune(strings.TrimSpace(s)); len(r) > n {
-			return string(r[:n])
-		}
-		return strings.TrimSpace(s)
-	}
-	clip := func(s string) string { return clipTo(s, maxLauncherText) }
 	out := make([]runtimeLauncher, 0, len(list))
 	seen := map[string]bool{}
 	for _, l := range list {
@@ -73,30 +97,12 @@ func cleanLaunchers(list []runtimeLauncher) []runtimeLauncher {
 			continue
 		}
 		seen[l.Name] = true
-		l.Model = clip(l.Model)
-		l.DisplayName = clipTo(l.DisplayName, maxLauncherDisplayName)
+		l.Model = clipLauncherText(l.Model, maxLauncherText)
+		l.DisplayName = clipLauncherText(l.DisplayName, maxLauncherDisplayName)
 		if !shellcmd.NameRe.MatchString(l.AssistantFor) { // a launcher's name, or none
 			l.AssistantFor = ""
 		}
-		models := make([]proto.AgentModel, 0, min(len(l.Models), maxLauncherModels))
-		for _, m := range l.Models {
-			if len(models) == maxLauncherModels {
-				break
-			}
-			if m.ID = clip(m.ID); m.ID == "" {
-				continue
-			}
-			m.Name, m.Description, m.Resolved, m.DefaultEffort = clip(m.Name), clip(m.Description), clip(m.Resolved), clip(m.DefaultEffort)
-			efforts := m.Efforts[:0:0]
-			for _, e := range m.Efforts {
-				if validModes("", e) == nil {
-					efforts = append(efforts, e)
-				}
-			}
-			m.Efforts = efforts
-			models = append(models, m)
-		}
-		l.Models = models
+		l.Models = cleanLauncherModels(l.Models)
 		out = append(out, l)
 	}
 	return out
@@ -111,13 +117,10 @@ func (h *runtimeConn) launcherList() []runtimeLauncher {
 		entry := runtimeLauncher{Name: h.hello.Launcher, Model: h.hello.LauncherModel}
 		for _, l := range h.hello.Launchers {
 			if l.Name == h.hello.Launcher {
-				if l.Model != "" && entry.Model == "" {
-					entry.Model = l.Model
+				entry = l
+				if h.hello.LauncherModel != "" {
+					entry.Model = h.hello.LauncherModel
 				}
-				entry.Agent = l.Agent
-				entry.Models = l.Models
-				entry.AutoAccept = l.AutoAccept
-				entry.DisplayName, entry.PermissionModes, entry.AssistantFor = l.DisplayName, l.PermissionModes, l.AssistantFor
 				break
 			}
 		}
@@ -445,8 +448,7 @@ func (n *Node) liveRuntimeModels(ctx context.Context, h *runtimeConn, name, requ
 		return proto.LauncherModels{}, err
 	}
 	// Apply the same bounds as runtime.launchers before exposing a native response.
-	clean := cleanLaunchers([]runtimeLauncher{{Name: name, Agent: fallback.Agent, Models: out.Models}})
-	out.Agent, out.Models = fallback.Agent, clean[0].Models
+	out.Agent, out.Models = fallback.Agent, cleanLauncherModels(out.Models)
 	out.SupportsStartModel = false // only the node's native omp start can advertise this.
 	if out.Models == nil {
 		out.Models = []proto.AgentModel{}
