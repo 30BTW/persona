@@ -74,7 +74,7 @@ func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOp
 	if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {
 		return nil, rewindError(rewindBusy, "Wait for the session to become idle before rewinding.")
 	}
-	if active := n.runtimes.activeCompaction(id); active != nil && !active.silent {
+	if n.runtimes.activeCompaction(id) != nil {
 		return nil, rewindError(rewindBusy, "Wait for compaction to finish before rewinding.")
 	}
 	var st sessionState

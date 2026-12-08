@@ -201,6 +201,9 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked || s.Status == proto.StatusOffline {
 			return nil, rewindError(rewindBusy, "Wait for the session to become idle before rewinding.")
 		}
+		if n.runtimes.activeCompaction(id) != nil {
+			return nil, rewindError(rewindBusy, "Wait for compaction to finish before rewinding.")
+		}
 		cctx, cancel := context.WithTimeout(ctx, rewindTotalLimit)
 		defer cancel()
 		var res map[string]any

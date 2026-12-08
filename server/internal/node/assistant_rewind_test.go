@@ -576,3 +576,94 @@ func TestClaudeAssistantOfflineListStateRewindAndResend(t *testing.T) {
 		t.Fatalf("expected --resume-session-at a1, got %q (args=%v)", got, starts[0])
 	}
 }
+
+func TestRuntimeRewindRejectsActiveCompaction(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		assistant bool
+		silent    bool
+	}{
+		{name: "assistant silent compaction", assistant: true, silent: true},
+		{name: "assistant explicit compaction", assistant: true, silent: false},
+		{name: "non-assistant explicit compaction", assistant: false, silent: false},
+		{name: "non-assistant silent compaction", assistant: false, silent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, hub := runtimeNode(t)
+			assistantHub(hub)
+
+			hello := assistantRuntimeHello()
+			hello["runtime"], hello["agent"], hello["launcher"] = agyRuntimeID, agyAgent, agyAgent
+			caps := hello["caps"].(map[string]any)
+			caps["rewind"] = true
+			host := dialRuntime(t, n, hello)
+
+			const sid = "agy-11111111-2222-4333-8444-555555555599"
+			cwd := filepath.Join(n.home, "work")
+			if tc.assistant {
+				cwd = identity.AssistantDir(n.home)
+				n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: cwd, RuntimeAssistant: true})
+			} else {
+				n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: cwd})
+			}
+
+			host.mu.Lock()
+			host.answer = func(method string, _ json.RawMessage) (any, error) {
+				if method == "session.rewind" {
+					return map[string]any{"prompt": "hello", "restore": RestoreConversation, "code_restored": false, "input_cleared": true}, nil
+				}
+				return map[string]any{"ok": true}, nil
+			}
+			host.mu.Unlock()
+
+			_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
+				"session_id": sid,
+				"agent":      agyAgent,
+				"launcher":   agyAgent,
+				"cwd":        cwd,
+				"status":     proto.StatusIdle,
+				"capabilities": map[string]any{
+					"send":   true,
+					"rewind": true,
+				},
+			}}})
+			var conn *runtimeConn
+			waitFor(t, "runtime session listed", func() bool {
+				_, c, ok := n.runtimes.rowOf(sid)
+				if ok && c != nil {
+					conn = c
+					return true
+				}
+				return false
+			})
+
+			compaction, err := n.startRuntimeCompactionLocked(context.Background(), conn, sid, tc.assistant, tc.silent, false)
+			if err != nil {
+				t.Fatalf("startRuntimeCompactionLocked: %v", err)
+			}
+
+			opts := rewindOpts{Prompt: "hello", Occurrence: 1, Restore: RestoreConversation}
+			if _, err := n.rewind(context.Background(), sid, opts); err == nil {
+				t.Fatalf("expected rewind_busy while compaction is active (silent=%v, assistant=%v), got nil", tc.silent, tc.assistant)
+			} else {
+				var re *rpc.Error
+				if !errors.As(err, &re) || re.Code != rewindBusy {
+					t.Fatalf("rewind err = %v, want rpc code %q", err, rewindBusy)
+				}
+			}
+			if calls := host.got("session.rewind"); len(calls) != 0 {
+				t.Fatalf("session.rewind called %d times during active compaction, want 0", len(calls))
+			}
+
+			// Once compaction settles, rewind is allowed again.
+			n.runtimes.settleCompaction(conn, sid, "")
+			<-compaction.done
+			if _, err := n.rewind(context.Background(), sid, opts); err != nil {
+				t.Fatalf("rewind after compaction settled failed: %v", err)
+			}
+			if calls := host.got("session.rewind"); len(calls) != 1 {
+				t.Fatalf("session.rewind calls after settle = %d, want 1", len(calls))
+			}
+		})
+	}
+}
