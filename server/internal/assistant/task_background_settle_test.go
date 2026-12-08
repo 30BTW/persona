@@ -175,8 +175,8 @@ func listedDecorated(t *testing.T, s *Service, f *fakeHub, row proto.Session) pr
 // finished its work and its turn closed, and the command sat there. While the node has not judged it, the Agent is
 // Working and the task waits, as before. Once the node marks it stalled, the row is no longer Working and the
 // supervision sweep settles the closed turn: one receipt, one judgment, one supervision message, pending review.
-func TestStalledBackgroundShellLetsTheSweepSettleTheTurn(t *testing.T) {
-	s, f, todo := newSupervisedService(t)
+func TestStalledBackgroundShellLetsTheSweepSettleTheTurn(t *testing.T) { turnBubble(t, stalledShell) }
+func stalledShell(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	sweeps(t, s, todo.ID, 1) // the manager's sweep has run: the turns' ledger is kept from here on
 	shell := proto.BackgroundTask{ID: "b1", Kind: "shell", Description: "cmp only.json | head -2", MovedFromForeground: true,
 		StartedAt: time.Now().Add(-10 * time.Minute)}

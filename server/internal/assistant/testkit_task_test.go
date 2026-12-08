@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -938,11 +939,7 @@ func appendTestLesson(t *testing.T, e *kb.Engine, slug, id, kind, text string, a
 
 func repositoryDuplicateService(t *testing.T, links ...string) (*Service, *fakeHub, *db.DB, Todo) {
 	t.Helper()
-	database, err := db.Open(t.Context(), newDatabase(t), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(database.Close)
+	database := taskRecoveryDatabase(t) // a copy of the migrated template: these tests are about the plan, not the schema
 	s, f := newQuietServiceOn(t, database)
 	s.briefsOptional = false
 	todo, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
@@ -1405,7 +1402,7 @@ func trustFixture(t *testing.T) (*Service, *fakeHub) {
 // runtime closed the turn, its end as the transcript reader maps it (Codex's task_complete, transcript/codex.go).
 // An open turn ends on a tool call still running.
 func turnPage(turn, reply string, closed bool) []proto.Item {
-	at := time.Now().UTC()
+	at := turnStamp().UTC()
 	items := []proto.Item{{ID: turn + "-ask#0", Kind: proto.KindText, Role: "user", Text: "iPad 横屏时登录页崩溃，修好并补测试", TS: at}}
 	if reply != "" {
 		items = append(items, proto.Item{ID: turn + "-reply#0", Kind: proto.KindText, Role: "assistant", Text: reply, TS: at})
@@ -1429,7 +1426,14 @@ func turnRow(status string, rev int64, text string) proto.Session {
 		state = proto.StateUnknown
 	}
 	return proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "codex", Status: status, State: state,
-		LastText: text, Rev: rev, UpdatedAt: time.Now()}
+		LastText: text, Rev: rev, UpdatedAt: turnStamp()}
+}
+
+// turnStamp is a row's or a page's time, after the step before it: a turn stamped as the ledger began or its agent was
+// linked is one from before them. Outside a turnBubble the sleep is a short real one that yields the goroutine.
+func turnStamp() time.Time {
+	time.Sleep(time.Microsecond) // sleep-ok: in a turnBubble, returns once all its goroutines wait: steps go one at a time
+	return time.Now()
 }
 
 // nodeListed has box's node list row, and the manager hear that list (setSessions): all the manager is told of a session
@@ -1447,9 +1451,7 @@ func countTurns(t *testing.T, s *Service, todo string, hubs ...*fakeHub) (n turn
 	t.Helper()
 	n.receipts = len(recoveryReceipts(t, s, todo))
 	for _, f := range hubs {
-		f.mu.Lock()
-		n.judgments += f.judged
-		f.mu.Unlock()
+		n.judgments += judgeCalls(f)
 		n.messages += len(f.notices())
 	}
 	return n
@@ -1480,6 +1482,26 @@ func stillTurns(t *testing.T, what string, want turnCounts, s *Service, todo str
 		t.Fatalf("%s: receipts=%d judgments=%d supervision messages=%d, want %d, %d, %d", what, got.receipts, got.judgments, got.messages,
 			want.receipts, want.judgments, want.messages)
 	}
+}
+
+// turnBubble runs fn on newSupervisedService's task in a synctest bubble: waitFor's polls and stillTurns' window pass on
+// its clock, and the window ends only once nothing in the bubble can run before its end, so a late duplicate still lands
+// in it. The fake model's server starts outside (its accept loop would hold the clock); each call closes its connection.
+func turnBubble(t *testing.T, fn func(t *testing.T, s *Service, f *fakeHub, todo Todo)) {
+	f := newFakeHub()
+	f.sessions["box"], f.settings = nil, &Settings{Timezone: "Asia/Shanghai"}
+	f.fakeModel(t)
+	f.hello.Models.AI.Headers = map[string]string{"Connection": "close"} // a custom header: model errors here read "close" as "***"
+	synctest.Test(t, func(t *testing.T) {
+		s, todo := newSupervisedServiceOnHub(t, f, nil, Options{})
+		endFleetQueue(t, s)
+		fn(t, s, f, todo)
+	})
+}
+
+// runTurnBubble is turnBubble as t's subtest name.
+func runTurnBubble(t *testing.T, name string, fn func(t *testing.T, s *Service, f *fakeHub, todo Todo)) {
+	t.Run(name, func(t *testing.T) { turnBubble(t, fn) })
 }
 
 // workMark is when the manager last took a start of todo's work (zero: none).

@@ -477,8 +477,9 @@ func TestWorkerWithNobodyAboveIsCancelled(t *testing.T) {
 func TestFailedWorkerStartIsTheLeadersToHear(t *testing.T) {
 	// An unanswered start now reconciles with the machine before it fails (#6540); keep that window short here, this
 	// test is about who hears the failure, not how long reconciliation is allowed to take. The fake fails the start at
-	// once, so the start keeps its budget (#14158).
+	// once, so the start keeps its budget (#14158); the session never shows up, so two of the polls do.
 	shortTaskStartAdopt(t)
+	shorten(t, &taskStartAdoptWait, 2*taskStartAdoptPoll)
 	s, f := newQuietService(t)
 	startTaskLeader(t, s, f)
 	f.setFailStart(context.DeadlineExceeded)
