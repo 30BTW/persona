@@ -30,7 +30,7 @@ const captured = vi.hoisted(() => ({
   onSend: undefined as ((out: Outgoing) => Promise<boolean>) | undefined,
   session: { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle" } as Session | undefined,
   assistant: undefined as AssistantInfo | undefined,
-  composer: undefined as { placeholder?: string; disabled?: boolean; blocked?: { label: string }; onSendNow?: () => Promise<void>; top?: React.ReactNode } | undefined,
+  composer: undefined as { placeholder?: string; disabled?: boolean; blocked?: { label: string }; onSendNow?: () => Promise<void>; top?: React.ReactNode; trailing?: React.ReactNode } | undefined,
   // set: the hub answers the exact-session lookup (useRuntimeSession) and the page is connected
   features: [] as string[],
   // set: the computers the page knows (an Agent's computer away, #10661)
@@ -1518,17 +1518,18 @@ describe("sending in order, and with no row yet", () => {
     }
   });
 
-  it("keeps a missing chat's own title and the still-readable notice while something of it is here", async () => {
+  it("keeps cached Assistant history readable without a model picker when the hub has no session", async () => {
     captured.session = undefined;
     captured.features = [SESSIONS_LOOKUP_FEATURE];
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(json(String(input).includes("/sessions?") ? { sessions: [], remove: [], has_more: false, revision: "r", total: 0 } : {}))));
     const previous = transcript.items;
     transcript.items = [{ id: "u1", seq: 1, role: "user", kind: "text", text: "cached line", ts: "2026-11-12T09:00:00Z" }];
     try {
-      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
       await flush();
       expect(host.querySelector("[data-chat-not-found]")).toBeNull();
       expect(host.textContent).toContain(t("runtime-session.missing"));
+      expect(captured.composer?.trailing).toBeNull();
     } finally {
       transcript.items = previous;
       captured.features = [];

@@ -464,7 +464,8 @@ function AssistantModelPanelView({
   const onPick = async (config: PanelConfig) => {
     const list = isExecutionProviderId(config.provider) ? undefined : listOf(config.provider).list;
     // On a new draft, state.current is the displayed setup rather than a saved pick: picking it still pins every option.
-    const pick = pickForConfig(config, chat.session ? state.current : null);
+    const pinMainDefault = chat.isMain && chat.kept && setup.source === "default";
+    const pick = pickForConfig(config, chat.session && !pinMainDefault ? state.current : null);
     if (pick) {
       if (!(await apply(pick, config.provider))) return false;
     } else if (!chat.session || config.provider !== state.current?.provider || config.model !== state.current.model) {
