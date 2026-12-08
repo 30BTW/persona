@@ -312,7 +312,7 @@ function ParentSubtasksBody({ todo, subtasks }: { todo: Todo; subtasks: readonly
           {sorted.map((child) => <SubtaskPanelRow key={child.id} child={child} />)}
         </div>
       ) : (
-        <div className="flex flex-col items-start gap-3 rounded-card border border-line bg-surface p-4 text-[13px] text-ink-2">
+        <div className="flex flex-col items-start gap-3 rounded-card border border-line bg-surface p-4 text-meta text-ink-2">
           <span>{t("assistant-taskpanel.subtasks_empty_hint")}</span>
           <Button icon="todo" onClick={() => navigate({ name: "todos", id: todo.id, manager: todo.manager })}>
             {t("assistant-taskpanel.open_todo_detail")}
@@ -340,7 +340,7 @@ function SubtaskPanelRow({ child }: { child: Todo }) {
         {finished ? <TaskMark status="done" size={8} /> : <StatusMark state={agentRowMark(rowKey)} size="sm" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-ink">{child.title}</span>
+        <span className="block truncate text-meta font-medium text-ink">{child.title}</span>
         {subline && <span className="block truncate text-xs text-ink-2">{subline}</span>}
       </span>
       <span className={cx("shrink-0 text-xs", finished ? "text-ink-3" : agentRowTone(rowKey, task?.wait))}>

@@ -106,9 +106,9 @@ const PinnedQuickChip = lazy(() => import("./PinnedQuickChip"));
 const ClearSeenButton = lazy(() => import("./ClearSeenButton"));
 const MarkSeenDialog = memo(MarkSeenDialogContent);
 
-const TITLE_COUNT = "text-[11px] tabular-nums leading-none";
+const TITLE_COUNT = "text-submeta tabular-nums leading-none";
 const PIN_BUTTON = cx("touch-hit relative z-10 flex shrink-0 items-center justify-center gap-0.5 rounded-chip hover:bg-hover hover:text-ink-2", TITLE_ICON_TOUCH);
-const GROUPING_TEXT_BTN = "touch-hit relative z-10 flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-chip px-1 text-[11px] font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink-2";
+const GROUPING_TEXT_BTN = "touch-hit relative z-10 flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-chip px-1 text-submeta font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink-2";
 
 function PinnedAgentsButton({ onNavigate }: { onNavigate?: () => void }) {
   const hasPinned = useStore((s) => (s.pins?.sessions.length ?? 0) > 0);
@@ -967,7 +967,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         <SessionRow key={s.session_id} s={s} k={`s:${s.machine_id}/${s.session_id}`} reg={reg} hover={hover} active={activeKey === `s:${s.machine_id}/${s.session_id}`} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={go} onMenu={onRowMenu} />
       )} />
       {recent.length > 8 && (
-        <button type="button" onClick={() => setShowAllRecent((x) => !x)} className="relative z-10 w-full rounded-row px-2 py-1 text-left text-[12px] text-ink-3 hover:text-ink-2 [@media(pointer:coarse)]:min-h-11">
+        <button type="button" onClick={() => setShowAllRecent((x) => !x)} className="relative z-10 w-full rounded-row px-2 py-1 text-left text-label text-ink-3 hover:text-ink-2 [@media(pointer:coarse)]:min-h-11">
           {showAllRecent ? t("sidebar.show_less") : t("sidebar.show_more", { count: recent.length - recentShown.length })}
         </button>
       )}
@@ -1049,9 +1049,9 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
             <AgentFilterChips filters={dimFilters} onChange={setDimFilters} facets={facets} plan={searchPlan} />
             <HerdrNotices />
             {!listNote && filtered && shown.length === 0 && pinnedAgents.length === 0 && !visibleShellTrees && (
-              <div className="mt-2 flex items-center gap-2 px-2 py-1.5 text-[12px] text-ink-3">
+              <div className="mt-2 flex items-center gap-2 px-2 py-1.5 text-label text-ink-3">
                 <span className="min-w-0 flex-1 truncate">{filter !== "all" ? t("sidebar.filter_empty", { filter: AGENT_FILTERS.find((f) => f.key === filter)!.label }) : t("sidebar.no_match")}</span>
-                <button type="button" onClick={() => { choose("all"); setDimFilters(DEFAULT_DIMENSION_FILTERS); }} className="touch-hit relative z-10 shrink-0 whitespace-nowrap rounded-control px-1.5 py-0.5 text-[12px] font-medium text-accent-ink hover:bg-hover">{t("sidebar.show_all")}</button>
+                <button type="button" onClick={() => { choose("all"); setDimFilters(DEFAULT_DIMENSION_FILTERS); }} className="touch-hit relative z-10 shrink-0 whitespace-nowrap rounded-control px-1.5 py-0.5 text-label font-medium text-accent-ink hover:bg-hover">{t("sidebar.show_all")}</button>
               </div>
             )}
             {pinnedAgents.length > 0 && (
@@ -1261,13 +1261,13 @@ const InlineStatusTabs = memo(function InlineStatusTabs({
             data-filter-key={k}
             onClick={() => onChoose(k)}
             className={cx(
-              "relative z-10 flex h-7 shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-0.5 text-[12px] transition-colors",
+              "relative z-10 flex h-7 shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-0.5 text-label transition-colors",
               selected ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2",
             )}
           >
             <span>{f.label}</span>
             {countText !== undefined && (
-              <span className={cx("shrink-0 text-[11px] tabular-nums", selected ? "text-ink-2" : "text-ink-3/80")}>
+              <span className={cx("shrink-0 text-submeta tabular-nums", selected ? "text-ink-2" : "text-ink-3/80")}>
                 {countText}
               </span>
             )}
@@ -1328,7 +1328,7 @@ function AgentSection({ group, byTodo, showHost, reg, hover, activeKey, go, onRo
   const counted = group.state === "needs_you" ? group.sessions.filter((s) => s.view ? s.view.counted : true).length : Math.max(0, group.sessions.length - heldRows.length);
   const countNode = <GroupCount n={counted} label={t("sidebar.agent_count", { count: counted })} />;
   const rightNode = group.todoStatus ? (
-    <span className={cx("text-[11px] font-semibold tracking-normal normal-case", statusTone)}>
+    <span className={cx("text-submeta font-semibold tracking-normal normal-case", statusTone)}>
       {statusInfo?.label}
     </span>
   ) : heldRows.length > 0 && onClearSeen ? (

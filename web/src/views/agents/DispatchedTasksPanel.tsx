@@ -104,15 +104,15 @@ export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
                 </span>
                 <span className="min-w-0 flex-1 truncate text-ink" title={label}>{label}</span>
                 {item.needs > 0 ? (
-                  <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-attention tabular-nums">
+                  <span className="shrink-0 whitespace-nowrap text-submeta font-medium text-attention tabular-nums">
                     {t("sidebar.derived_needs", { count: item.needs })}
                   </span>
                 ) : item.working > 0 ? (
-                  <span className="shrink-0 whitespace-nowrap text-[11px] text-orange tabular-nums">
+                  <span className="shrink-0 whitespace-nowrap text-submeta text-orange tabular-nums">
                     {item.working}/{item.total}
                   </span>
                 ) : item.total > 0 ? (
-                  <span className="shrink-0 whitespace-nowrap text-[11px] text-ink-3 tabular-nums">{item.total}</span>
+                  <span className="shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums">{item.total}</span>
                 ) : null}
                 {hasPopover && <Icon name="chevronRight" size={11} stroke={2} className="shrink-0 text-ink-3/70" />}
               </a>
@@ -120,18 +120,18 @@ export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
           })}
         </div>
       ) : bucket === "active" && (model.queued.length > 0 || model.done.length > 0) ? (
-        <div className="flex items-center justify-center gap-2 px-2 py-3 text-[12px] text-ink-3">
+        <div className="flex items-center justify-center gap-2 px-2 py-3 text-label text-ink-3">
           <span>{t("sidebar.no_match")}</span>
           <button
             type="button"
             onClick={() => setBucket(model.done.length > 0 ? "done" : "queued")}
-            className="touch-hit rounded-control px-1.5 py-0.5 text-[12px] font-medium text-accent-ink hover:bg-hover"
+            className="touch-hit rounded-control px-1.5 py-0.5 text-label font-medium text-accent-ink hover:bg-hover"
           >
             {model.done.length > 0 ? t("sidebar.task_tab_done") : t("sidebar.task_tab_queued")}
           </button>
         </div>
       ) : (
-        <p className="px-2 py-3 text-center text-[12px] text-ink-3">{t("sidebar.no_match")}</p>
+        <p className="px-2 py-3 text-center text-label text-ink-3">{t("sidebar.no_match")}</p>
       )}
 
       {bucket === "done" && list.length > shown.length && (
@@ -143,7 +143,7 @@ export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
             navigate({ name: "todos" });
             onNavigate?.();
           }}
-          className="flex h-7 items-center gap-1.5 rounded-row px-2 text-[12px] text-ink-3 hover:bg-hover hover:text-ink-2"
+          className="flex h-7 items-center gap-1.5 rounded-row px-2 text-label text-ink-3 hover:bg-hover hover:text-ink-2"
         >
           <span className="min-w-0 flex-1 truncate">{t("sidebar.view_all_todos")}</span>
           <Icon name="chevronRight" size={11} stroke={2} />
