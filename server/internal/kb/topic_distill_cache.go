@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 )
 
 // distillSourceKey identifies one source across scans. A project and a chat can have the same ID.
@@ -179,12 +178,11 @@ func hashDistillSummary(raw []byte, _ error) string {
 	return summaryHash(sum)
 }
 
-// distillLogCount keeps the number of project timeline entries and the zone information settleLogLocked uses
-// to decide whether the timeline header is current.
+// distillLogCount keeps the number of project timeline entries and the header the archive's zone gives (logHeader),
+// which settleLogLocked compares to decide whether the timeline is current.
 type distillLogCount struct {
-	lines    int
-	zoneName string
-	local    bool
+	lines  int
+	header string
 }
 
 // distillLogLines reuses the scan's path stat and checks the zone so a hit can skip even the header read. On a miss
@@ -195,9 +193,8 @@ func (s *Store) distillLogLines(slug, path string, info os.FileInfo) int {
 	s.mu.Lock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	zone := s.zoneLocked()
-	zoneName, local := zone.String(), zone == time.Local
-	if saved, ok := c.match(key, info); ok && saved.zoneName == zoneName && saved.local == local {
+	header := logHeader(s.zoneLocked())
+	if saved, ok := c.match(key, info); ok && saved.header == header {
 		s.mu.Unlock()
 		return saved.lines
 	}
@@ -214,7 +211,7 @@ func (s *Store) distillLogLines(slug, path string, info os.FileInfo) int {
 	if err != nil {
 		return 0
 	}
-	count := distillLogCount{zoneName: zoneName, local: local}
+	count := distillLogCount{header: header}
 	err = scanLogFile(f, before.Size(), func([]byte) bool {
 		count.lines++
 		return true
