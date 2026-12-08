@@ -1,4 +1,4 @@
-Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work. Retry via task_retry. Rules: persona-work references/task-plan.md.
+Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work; not a required preflight. Retry via task_retry. Rules: persona-work references/task-plan.md.
 
 `wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.{{template "shared/mcp_language" .}}
 
@@ -146,7 +146,7 @@ Plan work. Main/lead, readonly, user_requested, preapproved start now; others/ow
             "type": "boolean",
             "description": "only if the latest user message asked"
           },
-          "owner_step": {"type": "string", "enum": ["money", "outward", "irreversible"], "description": "needs owner Start"},
+          "owner_step": {"type": "string", "enum": ["money", "outward", "irreversible"]},
           "why": {
             "type": "string",
             "description": "{{if eq .Lang "en"}}English reason: machine, dir, model.{{else if eq .Lang "ja"}}コンピュータ・ディレクトリ・モデルの理由（日本語）。{{else}}Chinese reason: machine, dir, model.{{end}}"
