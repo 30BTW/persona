@@ -1395,6 +1395,57 @@ public nonisolated struct TodoAskAnswer: Codable, Hashable, Sendable {
     }
 }
 
+/// What the task's Agent still runs when the owner closed the task from an app (#25811): the owner's press closes it
+/// at once, and the reply says this so the app can say it, with a way to that Agent's background tasks and an Undo.
+/// Absent when nothing runs, and from a hub before it (which asked through a permission card instead).
+public nonisolated struct TodoStillRunning: Codable, Hashable, Sendable {
+    /// The Agent's computer.
+    public var machineId: MachineID
+    /// The Agent's session.
+    public var sessionId: SessionID
+    /// The Agent's title, as its rows say it.
+    public var agent: String
+    /// What it still runs, in this order: a /loop, background work (a command or a running subagent), a monitor, a
+    /// scheduled wake. Clients word each kind.
+    public var kinds: [String]
+    /// When its scheduled wake is due, with kind wake.
+    public var wakeAt: String?
+
+    public init(machineId: MachineID = MachineID(""), sessionId: SessionID = SessionID(""), agent: String = "", kinds: [String] = [], wakeAt: String? = nil) {
+        self.machineId = machineId
+        self.sessionId = sessionId
+        self.agent = agent
+        self.kinds = kinds
+        self.wakeAt = wakeAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case machineId = "machine_id"
+        case sessionId = "session_id"
+        case agent
+        case kinds
+        case wakeAt = "wake_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.machineId = (try? c.decodeIfPresent(MachineID.self, forKey: .machineId)) ?? MachineID("")
+        self.sessionId = (try? c.decodeIfPresent(SessionID.self, forKey: .sessionId)) ?? SessionID("")
+        self.agent = (try? c.decodeIfPresent(String.self, forKey: .agent)) ?? ""
+        self.kinds = (try? c.decodeIfPresent([String].self, forKey: .kinds)) ?? []
+        self.wakeAt = try? c.decodeIfPresent(String.self, forKey: .wakeAt)
+    }
+}
+
+/// Values of TodoStillRunningKind.
+public nonisolated enum TodoStillRunningKind {
+    public static let loop = "loop"
+    public static let background = "background"
+    public static let monitor = "monitor"
+    public static let wake = "wake"
+    public static let all = ["loop", "background", "monitor", "wake"]
+}
+
 /// The answer of POST /api/v1/todos/{id}/asks/{ask}/answer (#10465): what came of the answer, and the to-do as it
 /// reads after it, so a client sets its row from one answer.
 public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
@@ -1411,17 +1462,20 @@ public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
     public var deliveryRef: String?
     /// With outcome declined: the receipt outcome undo takes.
     public var receipt: String?
+    /// When the answer passed the task and its Agent still runs something (#25811).
+    public var stillRunning: TodoStillRunning?
     /// The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do
     /// whose row lists it), read after the answer: it says whether the ask still waits, whatever the outcome; absent
     /// when it could not be read.
     public var todo: JSONValue?
 
-    public init(ask: String = "", outcome: String = "", delivered: String? = nil, deliveryRef: String? = nil, receipt: String? = nil, todo: JSONValue? = nil) {
+    public init(ask: String = "", outcome: String = "", delivered: String? = nil, deliveryRef: String? = nil, receipt: String? = nil, stillRunning: TodoStillRunning? = nil, todo: JSONValue? = nil) {
         self.ask = ask
         self.outcome = outcome
         self.delivered = delivered
         self.deliveryRef = deliveryRef
         self.receipt = receipt
+        self.stillRunning = stillRunning
         self.todo = todo
     }
 
@@ -1431,6 +1485,7 @@ public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
         case delivered
         case deliveryRef = "delivery_ref"
         case receipt
+        case stillRunning = "still_running"
         case todo
     }
 
@@ -1441,6 +1496,7 @@ public nonisolated struct TodoAskAnswered: Codable, Hashable, Sendable {
         self.delivered = try? c.decodeIfPresent(String.self, forKey: .delivered)
         self.deliveryRef = try? c.decodeIfPresent(String.self, forKey: .deliveryRef)
         self.receipt = try? c.decodeIfPresent(String.self, forKey: .receipt)
+        self.stillRunning = try? c.decodeIfPresent(TodoStillRunning.self, forKey: .stillRunning)
         self.todo = try? c.decodeIfPresent(JSONValue.self, forKey: .todo)
     }
 }

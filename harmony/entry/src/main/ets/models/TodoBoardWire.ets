@@ -4,7 +4,7 @@
 import type { PendingCard } from "./CardActionsWire";
 import type { TodoCardLink } from "./CardLinksWire";
 import type { ConversationID, MachineID, SessionID, TodoID } from "./IDsWire";
-import type { TodoSummary } from "./TodoViewWire";
+import type { TodoStillRunning, TodoSummary } from "./TodoViewWire";
 import type { TodoBlockerID, TodoPrimaryWait, TodoRepositoryID } from "./TodoWaitWire";
 
 /**
@@ -645,11 +645,13 @@ export interface TodoWriteSummary {
 
 /**
  * The optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its named base
- * revision.
+ * revision. still_running is the owner-close notice (#25811), not part of the delta.
  */
 export interface TodoWriteDelta {
   summary?: TodoWriteSummary;
   counts?: TodoBoardCounts;
   base_count_revision?: string;
   count_revision?: string;
+  /** On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811). */
+  still_running?: TodoStillRunning;
 }

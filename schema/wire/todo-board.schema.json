@@ -518,13 +518,14 @@
       }
     },
     "TodoWriteDelta": {
-      "description": "The optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its named base revision.",
+      "description": "The optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its named base revision. still_running is the owner-close notice (#25811), not part of the delta.",
       "type": "object",
       "properties": {
         "summary": {"$ref": "#/$defs/TodoWriteSummary"},
         "counts": {"$ref": "#/$defs/TodoBoardCounts"},
         "base_count_revision": {"type": "string"},
-        "count_revision": {"type": "string"}
+        "count_revision": {"type": "string"},
+        "still_running": {"$ref": "todo-view.schema.json#/$defs/TodoStillRunning", "description": "On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811)."}
       }
     }
   }

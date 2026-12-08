@@ -970,7 +970,7 @@ data class TodoWriteSummary(
 
 /**
  * The optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its named base
- * revision.
+ * revision. still_running is the owner-close notice (#25811), not part of the delta.
  */
 @Serializable
 data class TodoWriteDelta(
@@ -978,4 +978,8 @@ data class TodoWriteDelta(
     val counts: TodoBoardCounts? = null,
     @SerialName("base_count_revision") val baseCountRevision: String? = null,
     @SerialName("count_revision") val countRevision: String? = null,
+    /**
+     * On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811).
+     */
+    @SerialName("still_running") val stillRunning: TodoStillRunning? = null,
 )

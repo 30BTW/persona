@@ -83,7 +83,7 @@ func TestCoreTaskWriteRoutesRequireTheKernel(t *testing.T) {
 	}
 }
 
-func TestCoreTaskCompletionUsesTheActiveWorkConfirmation(t *testing.T) {
+func TestCoreTaskCompletionClosesAtOnceAndSaysWhatRuns(t *testing.T) {
 	st := repositorystore.New(todoTestDB(t))
 	e := newRouteEnv(t, st, false)
 	enableCoreTaskReads(t, e.s)
@@ -91,12 +91,11 @@ func TestCoreTaskCompletionUsesTheActiveWorkConfirmation(t *testing.T) {
 	agent.Loop = closeTestLoop(t, time.Now(), "cron")
 	e.d.setSessions("mac", []proto.Session{agent})
 	todo := todoNow(e.s, e.todo.ID)
-	confirmActiveTaskClose(t, e.s, todo, http.MethodPatch, "/api/v1/todos/"+todo.ID, `{"done":true}`, agent.Title, false)
-	w := confirmActiveTaskClose(t, e.s, todo, http.MethodPatch, "/api/v1/tasks/"+todo.ID, `{"done":true}`, agent.Title, true)
+	w := ownerClosesActiveTask(t, e.s, todo, http.MethodPatch, "/api/v1/tasks/"+todo.ID, `{"done":true}`, agent.Title, assistantwire.TodoStillRunningKindLoop)
 	reply := decodeTaskReply[assistantwire.TaskWriteReply](t, w).Task
 	row, err := st.GetTodo(t.Context(), todo.ID)
 	if err != nil || row.DoneAt == nil || reply.DoneAt.IsZero() || !row.DoneAt.Equal(reply.DoneAt.Truncate(time.Microsecond)) {
-		t.Fatalf("completion was not committed after confirmation: %+v, %+v (%v)", reply, row, err)
+		t.Fatalf("completion was not committed at the press: %+v, %+v (%v)", reply, row, err)
 	}
 }
 

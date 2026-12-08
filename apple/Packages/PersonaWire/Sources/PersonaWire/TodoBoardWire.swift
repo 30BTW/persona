@@ -1822,18 +1822,21 @@ public nonisolated struct TodoWriteSummary: Codable, Hashable, Sendable {
 }
 
 /// The optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its named base
-/// revision.
+/// revision. still_running is the owner-close notice (#25811), not part of the delta.
 public nonisolated struct TodoWriteDelta: Codable, Hashable, Sendable {
     public var summary: TodoWriteSummary?
     public var counts: TodoBoardCounts?
     public var baseCountRevision: String?
     public var countRevision: String?
+    /// On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811).
+    public var stillRunning: TodoStillRunning?
 
-    public init(summary: TodoWriteSummary? = nil, counts: TodoBoardCounts? = nil, baseCountRevision: String? = nil, countRevision: String? = nil) {
+    public init(summary: TodoWriteSummary? = nil, counts: TodoBoardCounts? = nil, baseCountRevision: String? = nil, countRevision: String? = nil, stillRunning: TodoStillRunning? = nil) {
         self.summary = summary
         self.counts = counts
         self.baseCountRevision = baseCountRevision
         self.countRevision = countRevision
+        self.stillRunning = stillRunning
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1841,6 +1844,7 @@ public nonisolated struct TodoWriteDelta: Codable, Hashable, Sendable {
         case counts
         case baseCountRevision = "base_count_revision"
         case countRevision = "count_revision"
+        case stillRunning = "still_running"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1849,5 +1853,6 @@ public nonisolated struct TodoWriteDelta: Codable, Hashable, Sendable {
         self.counts = try? c.decodeIfPresent(TodoBoardCounts.self, forKey: .counts)
         self.baseCountRevision = try? c.decodeIfPresent(String.self, forKey: .baseCountRevision)
         self.countRevision = try? c.decodeIfPresent(String.self, forKey: .countRevision)
+        self.stillRunning = try? c.decodeIfPresent(TodoStillRunning.self, forKey: .stillRunning)
     }
 }

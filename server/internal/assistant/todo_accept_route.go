@@ -174,7 +174,7 @@ func (s *Service) todoAcceptRoute() {
 			return
 		}
 		s.recordSecondOpinionDecisionOutcome(ctx, r.PathValue("id"), secondopinionadapt.ClassifyDecisionAcceptAction(in.Option, in.Response, preRec, in.Answers != nil), preHash)
-		reply := acceptRouteReply{OK: true}
+		reply := acceptRouteReply{OK: true, StillRunning: result.stillRunning.stillRunning()}
 		if result.delivery == "blocked" && result.undelivered != nil {
 			body := apierr.CallStatusBody(w, http.StatusLocked, result.undelivered)
 			body["recorded"], body["delivered"] = true, "none" // nothing typed; the answer kept (#25289)
@@ -183,7 +183,11 @@ func (s *Service) todoAcceptRoute() {
 		}
 		if result.delivery == "pending" {
 			reply.Delivered = "pending"
-			apierr.WriteBody(w, http.StatusAccepted, map[string]any{"ok": true, "delivered": "pending"})
+			body := map[string]any{"ok": true, "delivered": "pending"}
+			if reply.StillRunning != nil {
+				body["still_running"] = reply.StillRunning
+			}
+			apierr.WriteBody(w, http.StatusAccepted, body)
 			return
 		}
 		if result.undelivered != nil {
@@ -248,9 +252,10 @@ func decisionNotDeliveredReason(err error, l i18n.Lang) string {
 // acceptRouteReply is the accept route's answer to a decision taken. Delivered "none": it was recorded and handed to the
 // task's supervisor because no Agent could take it now, Reason saying why.
 type acceptRouteReply struct {
-	OK        bool   `json:"ok"`
-	Delivered string `json:"delivered,omitempty"` // pending: recorded, Agent delivery not confirmed
-	Reason    string `json:"reason,omitempty"`
+	OK           bool                            `json:"ok"`
+	Delivered    string                          `json:"delivered,omitempty"` // pending: recorded, Agent delivery not confirmed
+	Reason       string                          `json:"reason,omitempty"`
+	StillRunning *assistantwire.TodoStillRunning `json:"still_running,omitempty"` // what its Agent still runs (#25811)
 }
 
 const timeKeyLayout = time.RFC3339Nano

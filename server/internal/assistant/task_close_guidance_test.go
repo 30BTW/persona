@@ -122,16 +122,13 @@ func TestTaskCloseNeedsUserRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, allow := range []bool{false, true} {
-				a := askOf(s, todo.ID)
-				if a == nil {
-					t.Fatal("personal verification has no Pass round")
-				}
-				path := "/api/v1/todos/" + todo.ID + "/accept"
-				payload := fmt.Sprintf(`{"asked_at":%q}`, a.AskedAt.UTC().Format(timeKeyLayout))
-				res := confirmActiveTaskClose(t, s, todo, http.MethodPost, path, payload, row.Title, allow)
-				t.Logf("manual_decision=%t confirm=%t status=%d", answered, allow, res.Code)
+			a = askOf(s, todo.ID)
+			if a == nil {
+				t.Fatal("personal verification has no Pass round")
 			}
+			path := "/api/v1/todos/" + todo.ID + "/accept"
+			payload := fmt.Sprintf(`{"asked_at":%q}`, a.AskedAt.UTC().Format(timeKeyLayout))
+			ownerClosesActiveTask(t, s, todo, http.MethodPost, path, payload, row.Title, "loop")
 		})
 	}
 }

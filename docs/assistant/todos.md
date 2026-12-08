@@ -366,7 +366,7 @@ carry their round and outcome information.
 | Command or companion read | Body and behavior |
 | --- | --- |
 | `POST /api/v1/tasks` | Create with `title` and optional `notes` and `images`. The default item type is `task`. |
-| `PATCH /api/v1/tasks/{id}` | Edit fields such as `title`, `notes` and `done`. Completing a task with active work uses the existing owner confirmation. |
+| `PATCH /api/v1/tasks/{id}` | Edit fields such as `title`, `notes` and `done`. Completing a task whose Agent still runs something closes it at once and says so (`still_running`, "The owner's close while an Agent still runs"). |
 | `DELETE /api/v1/tasks/{id}` | Delete the task and return `{"ok":true}`. |
 | `POST /api/v1/tasks/{id}/accept`, `/done-check`, `/retry`, `/start/answer` | Use the corresponding to-do action bodies and outcomes. |
 | `POST /api/v1/tasks/{id}/decision-dismiss`, `/decision-undo-dismiss`, `/asks/{ask}/answer` | Use the corresponding to-do action bodies. Encode an ask ID as one path segment, including a slash inside a step ask. |
@@ -1307,7 +1307,7 @@ ordinary stalled-task idle limit. This does not change the closure policy for ta
 `POST /api/v1/todos/accept-verifications` accepts each task that is still a plain verification in the round the tray
 showed, exactly as its own Pass would. The hub, not the app, holds the boundary: decisions (`needs_user`,
 `outcome: "decide"`), questions, "cannot be done" conclusions, deliveries that wait on the owner's approval, tasks an
-Agent still works on (their single Accept asks a confirmation first) and dismissed rounds are skipped and stay in the
+Agent still works on (their single Pass closes them and says what still runs) and dismissed rounds are skipped and stay in the
 tray, and any conversation other than the main one is refused. A repeated press takes nothing twice.
 
 On the web, opening a personal verification shows the task goal, supervisor summary, checked criteria and available
@@ -2456,10 +2456,21 @@ Persona keeps a to-do open while a linked, live Agent is monitoring, running wor
 scheduled wake. The completion tool, closing reviews and automatic completion all check this work. A supervisor can
 add the requirement to the completion criteria and ask the Agent to wrap up. If the work is done but the owner must
 decide whether to close despite that activity, the supervising conversation uses `accepted` with `user_check: true`;
-the owner's app Pass asks for explicit confirmation. A `needs_user` answer records what to do but never releases the
-guard. A coding task leader instead escalates the decision to its supervising conversation with `needs_user`. The owner
-can also choose Complete or Pass in the app and explicitly confirm closing. Declining a completion request keeps a
-supervisor from accepting the same stretch of work before an Agent starts a new turn.
+the owner's Pass in the app closes it. A `needs_user` answer records what to do but never releases the guard. A coding
+task leader instead escalates the decision to its supervising conversation with `needs_user`. The owner can also choose
+Complete or Pass in the app. Declining a completion request (the `todo_complete` tool's card) keeps a supervisor from
+accepting the same stretch of work before an Agent starts a new turn.
+
+**The owner's close while an Agent still runs** (#25811; the owner chose it on 12-08, replacing #15416's permission card
+in the main chat and its 45-second wait). Pressing Done (`PATCH /todos|tasks/{id}` with `done: true`) or Pass
+(`POST …/{id}/accept`, or an answer that passes, `POST …/asks/{ask}/answer`) in an app is the owner's confirmation: the
+task closes at once, whatever its Agent runs. Nothing it runs is stopped; the hub withdraws only its own scheduled wake
+and work card, as for any closed task. When the Agent still runs something, the success reply carries `still_running`
+(`TodoStillRunning`, `schema/wire/todo-view.schema.json`): the Agent's machine, session and title, the kinds it runs
+(`loop`, `background`, `monitor`, `wake`, in that order) and the wake's time. The apps say it once the task closes: "Done:
+“{title}”. Agent “{agent}” is still running {things}" with **View** (that Agent's background tasks) and **Undo** (reopen).
+A model, a supervisor or an extension closing the task is still refused while the Agent runs something, and Accept all
+still skips such tasks (`active_work`), saying so.
 
 A to-do it makes is the user's own (no `origin`), except a piece of a request it will hand out ("Requests in pieces") or a to-do it opens for a Lark topic ("Opening a to-do from a topic"): work for an agent still goes through `task_plan`. In a health conversation, anything that writes asks first (`confirmOutbound`, `health.md`). The generated CLAUDE.md tells the assistant to use `todo_create` when the user says to note a to-do or to remind them of something.
 

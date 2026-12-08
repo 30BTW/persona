@@ -675,6 +675,30 @@ export interface TodoAskAnswer {
 }
 
 /**
+ * What the task's Agent still runs when the owner closed the task from an app (#25811): the owner's press closes it
+ * at once, and the reply says this so the app can say it, with a way to that Agent's background tasks and an Undo.
+ * Absent when nothing runs, and from a hub before it (which asked through a permission card instead).
+ */
+export interface TodoStillRunning {
+  /** The Agent's computer. */
+  machine_id: MachineID;
+  /** The Agent's session. */
+  session_id: SessionID;
+  /** The Agent's title, as its rows say it. */
+  agent: string;
+  /**
+   * What it still runs, in this order: a /loop, background work (a command or a running subagent), a monitor, a
+   * scheduled wake. Clients word each kind.
+   */
+  kinds: TodoStillRunningKind[];
+  /** When its scheduled wake is due, with kind wake. */
+  wake_at?: string;
+}
+
+export type TodoStillRunningKind = "loop" | "background" | "monitor" | "wake" | (string & {});
+export const TODO_STILL_RUNNING_KINDS = ["loop", "background", "monitor", "wake"] as const;
+
+/**
  * The answer of POST /api/v1/todos/{id}/asks/{ask}/answer (#10465): what came of the answer, and the to-do as it
  * reads after it, so a client sets its row from one answer.
  */
@@ -696,6 +720,8 @@ export interface TodoAskAnswered {
   delivery_ref?: string;
   /** With outcome declined: the receipt outcome undo takes. */
   receipt?: string;
+  /** When the answer passed the task and its Agent still runs something (#25811). */
+  still_running?: TodoStillRunning;
   /**
    * The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do whose
    * row lists it), read after the answer: it says whether the ask still waits, whatever the outcome; absent when it

@@ -46,37 +46,21 @@ func closeTestTodo(t *testing.T) (*fleetTest, Todo, proto.Session) {
 	return e.fleetTest, todoNow(e.s, e.todo.ID), row
 }
 
-func confirmActiveTaskClose(t *testing.T, s *Service, todo Todo, method, path, payload, agentTitle string, allow bool) *httptest.ResponseRecorder {
+// ownerClosesActiveTask presses Done or Pass from an app on a task whose Agent still runs something (#25811): the press
+// closes it at once, with no card in the main chat and no wait, and the reply says what the Agent still runs.
+func ownerClosesActiveTask(t *testing.T, s *Service, todo Todo, method, path, payload, agentTitle string, kind string) *httptest.ResponseRecorder {
 	t.Helper()
 	res := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.ServeHTTP(res, httptest.NewRequest(method, path, strings.NewReader(payload)).WithContext(t.Context()))
-	}()
-	waitFor(t, "the active-work confirmation", func() bool { return len(s.pendingQuestions()) == 1 })
-	card := s.pendingQuestions()[0]
-	if got := todoNow(s, todo.ID); got.DoneAt != nil {
-		t.Fatal("first app press closed the to-do")
+	s.ServeHTTP(res, httptest.NewRequest(method, path, strings.NewReader(payload)).WithContext(t.Context()))
+	var reply struct {
+		StillRunning *assistantwire.TodoStillRunning `json:"still_running"`
 	}
-	if card.Kind != proto.IxPermission {
-		t.Fatalf("active-work confirmation kind = %q, want %q", card.Kind, proto.IxPermission)
+	_ = json.Unmarshal(res.Body.Bytes(), &reply)
+	if res.Code >= 300 || todoNow(s, todo.ID).DoneAt == nil || len(s.pendingQuestions()) != 0 {
+		t.Fatalf("the press did not close it at once: status=%d questions=%d: %s", res.Code, len(s.pendingQuestions()), res.Body.String())
 	}
-	if !strings.Contains(card.Summary, agentTitle) {
-		t.Fatalf("confirmation does not name the Agent: %s", card.Summary)
-	}
-	raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
-	if _, err := s.Action(t.Context(), Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("confirmation did not finish the app request")
-	}
-	got := todoNow(s, todo.ID)
-	if (got.DoneAt != nil) != allow || (res.Code == http.StatusOK) != allow {
-		t.Fatalf("confirm=%t: status=%d done=%v: %s", allow, res.Code, got.DoneAt != nil, res.Body.String())
+	if r := reply.StillRunning; r == nil || r.Agent != agentTitle || len(r.Kinds) == 0 || r.Kinds[0] != kind {
+		t.Fatalf("the reply does not say what %q still runs: %s", agentTitle, res.Body.String())
 	}
 	return res
 }
@@ -205,7 +189,7 @@ func TestTaskCloseDeclineSurvivesRestartUntilAgentTurn(t *testing.T) {
 	}
 }
 
-func TestTaskCloseOwnerAppConfirmation(t *testing.T) {
+func TestTaskCloseOwnerAppPressClosesAtOnce(t *testing.T) {
 	for _, action := range []string{"complete", "pass"} {
 		t.Run(action, func(t *testing.T) {
 			ft, todo, row := closeTestTodo(t)
@@ -226,10 +210,7 @@ func TestTaskCloseOwnerAppConfirmation(t *testing.T) {
 			}
 			row.Loop = closeTestLoop(t, time.Now(), "cron")
 			ft.d.setSessions("mac", []proto.Session{row})
-			for _, allow := range []bool{false, true} {
-				res := confirmActiveTaskClose(t, s, todo, method, path, payload, row.Title, allow)
-				t.Logf("%s confirm=%v status=%d done=%v", action, allow, res.Code, todoNow(s, todo.ID).DoneAt != nil)
-			}
+			ownerClosesActiveTask(t, s, todo, method, path, payload, row.Title, assistantwire.TodoStillRunningKindLoop)
 		})
 	}
 }

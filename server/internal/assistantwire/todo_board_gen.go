@@ -631,12 +631,14 @@ type TodoWriteSummary struct {
 }
 
 // TodoWriteDelta: the optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its
-// named base revision.
+// named base revision. still_running is the owner-close notice (#25811), not part of the delta.
 type TodoWriteDelta struct {
 	Summary           *TodoWriteSummary `json:"summary,omitempty"`
 	Counts            *TodoBoardCounts  `json:"counts,omitempty"`
 	BaseCountRevision string            `json:"base_count_revision,omitempty"`
 	CountRevision     string            `json:"count_revision,omitempty"`
+	// On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811).
+	StillRunning *TodoStillRunning `json:"still_running,omitempty"`
 }
 
 // todoBoardDefs makes a value of each definition, for tests that read examples by definition name.

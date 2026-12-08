@@ -795,6 +795,34 @@ type TodoAskAnswer struct {
 	Receipt string `json:"receipt,omitempty"`
 }
 
+// TodoStillRunning: what the task's Agent still runs when the owner closed the task from an app (#25811): the owner's
+// press closes it at once, and the reply says this so the app can say it, with a way to that Agent's background tasks
+// and an Undo. Absent when nothing runs, and from a hub before it (which asked through a permission card instead).
+type TodoStillRunning struct {
+	// The Agent's computer.
+	MachineID wireids.MachineID `json:"machine_id"`
+	// The Agent's session.
+	SessionID wireids.SessionID `json:"session_id"`
+	// The Agent's title, as its rows say it.
+	Agent string `json:"agent"`
+	// What it still runs, in this order: a /loop, background work (a command or a running subagent), a monitor, a
+	// scheduled wake. Clients word each kind.
+	Kinds []string `json:"kinds"`
+	// When its scheduled wake is due, with kind wake.
+	WakeAt time.Time `json:"wake_at,omitzero"`
+}
+
+// Values of TodoStillRunningKind.
+const (
+	TodoStillRunningKindLoop       = "loop"
+	TodoStillRunningKindBackground = "background"
+	TodoStillRunningKindMonitor    = "monitor"
+	TodoStillRunningKindWake       = "wake"
+)
+
+// TodoStillRunningKinds are the values of TodoStillRunningKind, in order.
+var TodoStillRunningKinds = []string{"loop", "background", "monitor", "wake"}
+
 // TodoAskAnswered: the answer of POST /api/v1/todos/{id}/asks/{ask}/answer (#10465): what came of the answer, and the
 // to-do as it reads after it, so a client sets its row from one answer.
 type TodoAskAnswered struct {
@@ -811,6 +839,8 @@ type TodoAskAnswered struct {
 	DeliveryRef string `json:"delivery_ref,omitempty"`
 	// With outcome declined: the receipt outcome undo takes.
 	Receipt string `json:"receipt,omitempty"`
+	// When the answer passed the task and its Agent still runs something (#25811).
+	StillRunning *TodoStillRunning `json:"still_running,omitempty"`
 	// The to-do's row with its view, as GET /api/v1/todos/{id} answers it under todo (for a step's ask, the to-do whose
 	// row lists it), read after the answer: it says whether the ask still waits, whatever the outcome; absent when it
 	// could not be read.
@@ -866,6 +896,7 @@ var todoViewDefs = map[string]func() any{
 	"TodoRecap":          func() any { return new(TodoRecap) },
 	"TodoDecidePush":     func() any { return new(TodoDecidePush) },
 	"TodoAskAnswer":      func() any { return new(TodoAskAnswer) },
+	"TodoStillRunning":   func() any { return new(TodoStillRunning) },
 	"TodoAskAnswered":    func() any { return new(TodoAskAnswered) },
 	"TodoItemDetail":     func() any { return new(TodoItemDetail) },
 	"TodoCountsSections": func() any { return new(TodoCountsSections) },
