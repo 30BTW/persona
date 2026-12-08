@@ -9,13 +9,13 @@ package ownercard
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -189,8 +189,8 @@ func nonASCIIOnly(s string) string {
 	return string(b)
 }
 
-var localTerminalInputPrompt = regexp.MustCompile(`(?i)\b(?:would you like to )?send input to (?:an existing )?terminal\b(?:[ \t]+[0-9]+\b)?\??`)
-var terminalInputMarker = regexp.MustCompile(`(?i)\binput:`)
+var localTerminalInputPrompt = lazyre.New(`(?i)\b(?:would you like to )?send input to (?:an existing )?terminal\b(?:[ \t]+[0-9]+\b)?\??`)
+var terminalInputMarker = lazyre.New(`(?i)\binput:`)
 
 // stripLocalTerminalInputPrompt removes only the local input prompt, preserving the payload from Input: onward.
 // Only numeric terminal IDs are consumed, so adjacent action words cannot disappear with the prompt.
