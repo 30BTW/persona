@@ -97,17 +97,6 @@ func (s *Service) interactionRuns(ix proto.Interaction) (private, topic *channel
 	return private, topic
 }
 
-// dotJoin joins the parts that are not empty with " · ".
-func dotJoin(parts ...string) string {
-	var out []string
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return strings.Join(out, " · ")
-}
-
 // ixTask is the task ix's agent works on as the cards name it: its direction and title; "" when it works on none. same:
 // the agent's own title is the task's, so the label is the direction alone, to go before the agent. A card closing after
 // its task ended or its session moved on keeps the task it was posted for when that name is available.

@@ -287,7 +287,9 @@ func (d *autonomyTestDevices) CapacitySnapshot(context.Context) proto.CapacitySn
 	return proto.CapacitySnapshot{}
 }
 func (d *autonomyTestDevices) UsageAccounts(context.Context) []proto.UsageAccount { return nil }
-func (d *autonomyTestDevices) UsageGatewayAccounts() proto.GatewayAccounts        { return proto.GatewayAccounts{} }
+func (d *autonomyTestDevices) UsageGatewayAccounts() proto.GatewayAccounts {
+	return proto.GatewayAccounts{}
+}
 func (d *autonomyTestDevices) UsageGatewaySourceForURL(string) (string, bool)     { return "", false }
 func (d *autonomyTestDevices) GatewayRetryAt(string, string, time.Time) time.Time { return time.Time{} }
 func (d *autonomyTestDevices) Follow(context.Context, string, string, bool) error { return nil }
@@ -298,8 +300,12 @@ func (d *autonomyTestDevices) LinkRang(context.Context, string, time.Duration) b
 func (d *autonomyTestDevices) HeldMessages(string, i18n.Lang) map[string][]proto.UndeliveredMessage {
 	return nil
 }
-func (d *autonomyTestDevices) HeldRetry(context.Context, string, string) (bool, error)  { return false, nil }
-func (d *autonomyTestDevices) HeldDelete(context.Context, string, string) (bool, error) { return false, nil }
+func (d *autonomyTestDevices) HeldRetry(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func (d *autonomyTestDevices) HeldDelete(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 func (d *autonomyTestDevices) AgentTransfer(context.Context, devices.AgentTransfer) (devices.AgentTransferResult, error) {
 	return devices.AgentTransferResult{}, errors.New("unused")
 }

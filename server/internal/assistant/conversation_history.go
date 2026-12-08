@@ -1384,8 +1384,12 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 				prevHistory = h.History
 			}
 			if err := histguard.ObserveLogicalSource(ctx, prevHistory, page.History, page.endSeq(),
-				func(cctx context.Context) (histguard.ActiveLogicalState, bool) { return s.activeLogicalState(cctx, logical, machine, c.SessionID) },
-				func(cctx context.Context) error { return logical.ObserveConversationSource(cctx, machine, c.SessionID, page.History) },
+				func(cctx context.Context) (histguard.ActiveLogicalState, bool) {
+					return s.activeLogicalState(cctx, logical, machine, c.SessionID)
+				},
+				func(cctx context.Context) error {
+					return logical.ObserveConversationSource(cctx, machine, c.SessionID, page.History)
+				},
 				s.logicalChanged, func(m string, payload map[string]any) { s.logicalEmit(m, "session.items", payload) }); err != nil {
 				return err
 			}

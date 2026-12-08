@@ -148,7 +148,9 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 			return false
 		}
 		if !histguard.ProjectItemsPayload(p, page.Items, page.FromSeq, page.ToSeq, page.CommittedToSeq, a.Offset, c.History, c.ClearFloorSeq,
-			func(it proto.Item) (proto.Item, bool, error) { return a.Project(it, c.MachineID, c.SessionID, c.History) }, a.Span) {
+			func(it proto.Item) (proto.Item, bool, error) {
+				return a.Project(it, c.MachineID, c.SessionID, c.History)
+			}, a.Span) {
 			return false
 		}
 	}
@@ -236,7 +238,9 @@ func (s *Service) refreshLogicalSourceHistory(st logicalConversationStore, machi
 		ctx, cancel := context.WithTimeout(s.runCtx(), 3*time.Second)
 		defer cancel()
 		histguard.RefreshSourceHistory(ctx, hint,
-			func(c context.Context) (histguard.ActiveLogicalState, bool) { return s.activeLogicalState(c, st, machine, sid) },
+			func(c context.Context) (histguard.ActiveLogicalState, bool) {
+				return s.activeLogicalState(c, st, machine, sid)
+			},
 			func(c context.Context, m, sID string) (json.RawMessage, error) {
 				return s.logicalPhysical(readOnlyPhysical(c), m, DeviceSessionItems, map[string]any{"session_id": sID, "limit": 1, "lazy_images": true})
 			},
