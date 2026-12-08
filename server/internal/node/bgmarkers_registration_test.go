@@ -57,7 +57,7 @@ func TestBackgroundToolsHaveMarkers(t *testing.T) {
 	m := bgMatch()
 	for _, name := range names {
 		input := `{}`
-		if name == "Bash" { // only a background shell is a background task
+		if name == "Bash" || name == "PowerShell" { // only a background shell call is a background task (#25670)
 			input = `{"command":"sleep 60","run_in_background":true}`
 		}
 		line := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"` + name + `","input":` + input + `}]}}`
