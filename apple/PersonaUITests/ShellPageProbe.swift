@@ -16,6 +16,11 @@ struct ShellShown: Decodable {
     /// without it). `isMore` is what a test asks.
     private var more: Bool?
     var isMore: Bool { more == true }
+    /// The pin in front and the pins on the bar (#24480's third batch); optional for the same reason as `more`.
+    private var pin: String?
+    private var pins: [String]?
+    var pinKey: String { pin ?? "" }
+    var pinKeys: [String] { pins ?? [] }
     var moving, lingering, drawerOpen, chatRoot, workRoot: Bool
     var status: String
     var opened, folded: Int

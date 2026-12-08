@@ -39,6 +39,8 @@ import SwiftUI
     var tabBar = false {
         didSet {
             guard tabBar != oldValue else { return }
+            // The pins are places of the bar alone: the Separate layout has none to be in front.
+            if !tabBar { pinShown = nil }
             // More is a place of the strip only in this layout (`moreSlot`): the strip holds one more slot here.
             pager.setPageCount(slotCount)
             // The strip is ordered by the layout: the page in front keeps its place as the order changes under it.
@@ -47,13 +49,60 @@ import SwiftUI
     }
     /// How many pages the strip holds (Assistant, Agents and optional Messages); More is not one of them.
     private(set) var placeCount = 2
-    /// The slots the strip holds: the pages, and More after them in the Tab Bar layout.
-    var slotCount: Int { placeCount + (tabBar ? 1 : 0) }
-    /// Where More rests on the strip, after the last page; nil in the Separate layout, which has no More place
-    /// (the drawer can still show it over the strip).
-    var moreSlot: Int? { tabBar ? placeCount : nil }
-    /// The slot the strip should rest on: More's when it is in front, else the page in front (#25697).
-    private var restingSlot: Int { moreShown ? (moreSlot ?? slot(for: page)) : slot(for: page) }
+    /// The slots the strip holds: the pages, then in the Tab Bar layout the pins and More.
+    var slotCount: Int { placeCount + (tabBar ? pins.count + 1 : 0) }
+    /// Where More rests on the strip, after the last page and the pins; nil in the Separate layout, which has no More
+    /// place (the drawer can still show it over the strip).
+    var moreSlot: Int? { tabBar ? placeCount + pins.count : nil }
+    /// The slot the strip should rest on: More's or a pin's when one is in front, else the page in front (#25697).
+    private var restingSlot: Int {
+        if moreShown, let moreSlot { return moreSlot }
+        if let pinShown, let slot = pinSlot(of: pinShown) { return slot }
+        return slot(for: page)
+    }
+
+    /// The pages pinned to the bar that this phone shows (#24480's third batch, `TabPins`), by key and in order: in the
+    /// Tab Bar layout each has a slot of its own between the last page and More, so the strip pages to them in the
+    /// bar's order — Assistant · Agents · the pins · More.
+    private(set) var pins: [String] = []
+    /// The pin in front, by key; nil while a page or More is.
+    var pinShown: String?
+    /// How deep the pin in front's own stack is: 0 at its root.
+    var pinDepth = 0
+    /// Asks the pin in front to go back to its root; it watches the number (`PinnedPlace`).
+    private(set) var pinBackToRoot = 0
+
+    /// Where a pin rests on the strip; nil for one not on the bar, or in the Separate layout.
+    func pinSlot(of key: String) -> Int? {
+        guard tabBar, let index = pins.firstIndex(of: key) else { return nil }
+        return placeCount + index
+    }
+
+    /// The pin resting in `slot`, if a pin rests there.
+    func pin(atSlot slot: Int) -> String? {
+        guard tabBar, slot >= placeCount, slot < placeCount + pins.count else { return nil }
+        return pins[slot - placeCount]
+    }
+
+    /// The pins changed (pinned, unpinned, replaced, or a page came or went): the strip makes room, and what is in
+    /// front stays in front. A pin taken off while it was in front hands the front back to the page under it.
+    func setPins(_ keys: [String]) {
+        guard keys != pins else { return }
+        pins = keys
+        if let pinShown, !keys.contains(pinShown) { self.pinShown = nil }
+        pager.setPageCount(slotCount)
+        pager.slide(to: restingSlot, animated: false)
+    }
+
+    /// The pin `key` in front, sliding to its slot. Chosen again while a page it opened is in front, it goes back to its
+    /// root, as a tab bar does.
+    func showPin(_ key: String) {
+        guard let slot = pinSlot(of: key) else { return }
+        if pinShown == key, pinDepth > 0 { pinBackToRoot += 1 }
+        moreShown = false
+        pinShown = key
+        pager.slide(to: slot)
+    }
     /// How deep the More tab's own stack is: 0 at its cards, where the tab bar shows (#24480).
     var moreDepth = 0
     /// The More tab is in front (the Tab Bar layout's last place): its cards, or a page opened from them.
@@ -95,9 +144,19 @@ import SwiftUI
         assistantBuilt = page == 0
         pager.slide(to: page, animated: false)
         pager.settled = { [unowned self] slot in
-            // The slot after the last page is More (`moreSlot`), which is not a page: a drag that settles there shows
-            // it instead of selecting one (#25697).
-            if slot == moreSlot { moreShown = true } else { moreShown = false; select(self.page(atSlot: slot)) }
+            // The slots after the last page are the pins and More, which are not pages: a drag that settles on one
+            // shows it instead of selecting a page (#25697, #24480's third batch).
+            if slot == moreSlot {
+                pinShown = nil
+                moreShown = true
+            } else if let pin = pin(atSlot: slot) {
+                moreShown = false
+                pinShown = pin
+            } else {
+                moreShown = false
+                pinShown = nil
+                select(self.page(atSlot: slot))
+            }
         }
         pager.began = { [unowned self] in
             agentsBuilt = true; assistantBuilt = true
@@ -141,6 +200,7 @@ import SwiftUI
     /// The More tab (#24480): its cards over the place in front. Choosing it again, while it is in front, takes its
     /// own stack back to the cards, as a tab bar does.
     func showMore() {
+        pinShown = nil
         if moreShown, moreDepth > 0 { moreBackToRoot += 1 } else { moreShown = true }
         if let moreSlot { pager.slide(to: moreSlot) }
     }
@@ -213,8 +273,10 @@ import SwiftUI
     /// the app's tab says so. Taps that come while the strip still moves are not lost: the last one is where it ends.
     func select(_ p: Int, animated: Bool = true) {
         let p = min(max(0, p), placeCount - 1)
-        // Choosing a place leaves More, which rests on a slot of its own (#25697). Set before the slide, which reads it.
+        // Choosing a place leaves More and the pins, which rest on slots of their own (#25697). Set before the slide,
+        // which reads them.
         moreShown = false
+        pinShown = nil
         if p == 2 { messagesBuilt = true } else if p == 1 { agentsBuilt = true } else { assistantBuilt = true }
         if page != p {
             page = p

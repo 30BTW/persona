@@ -283,7 +283,7 @@ struct ShellPageSlide: ViewModifier {
         // More covers the strip (#24480): at rest its page is over them, so they take no taps and VoiceOver does not
         // read them. Without this a hidden page's rows still took the taps aimed at More's cards. While the strip
         // moves between a place and More (#25697) both are on screen, so the place is not covered then.
-        let covered = shell.moreShown && !pager.moving
+        let covered = (shell.moreShown || shell.pinShown != nil) && !pager.moving
         let shown = !covered && (pager.moving ? distance < 1 : slot == pager.page)
         let inReach = !covered && ((!pager.moving && slot == pager.page && index == shell.page)
             || (pager.restoresPageInput && slot == pager.recoveryPage))

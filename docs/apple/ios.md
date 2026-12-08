@@ -1207,12 +1207,32 @@ Merged as before, and the folded Duo keeps the side rail it was given (#4231).
   Its ✕, and switching back, put it away on that device for good; a phone whose owner picked a layout keeps it and is
   never told. Switching back leaves the phone on Separate and offers Undo in a toast. The choice is the device's
   (`app.navigation`), so no other device changes.
-- The pages pinned to the bar are the owner's, kept on the hub (`navigation`'s `tabs`,
-  `docs/protocol/protocol.md` "Navigation", #24479); pinning them is #24480's own change.
+- **Pinning** (#24480's third batch, `TabPins`): touch and hold a card of More for **Pin to Tab Bar** (or **Unpin
+  from Tab Bar** on a pinned one) and **Reorder**. The iPhone shows two pins, between Agents and More (Assistant ·
+  Agents · pins · More); a third asks which of the two it replaces — an alert with its own Cancel, never a popover
+  that hides it (`DESIGN_SYSTEM.md` 7) — and the new one takes that one's place. Touch and hold a pinned tab to take
+  it off. **The pins keep the order they were pinned in** (the list's own order, every device's), not `pages.order`:
+  reordering the pages, here or on the web's sidebar, never moves the bar (decided 2026-12-08; swapping two pins is
+  not offered yet). Reorder opens Settings › Sidebar Pages in a sheet, which drags the pages in an edit
+  mode and writes `pages.order`, the order More's cards and the web's sidebar read. A pin is a place of the strip
+  (`ShellState.pins`, each a slot between the last page and More), drawn over the strip like More
+  (`ShellView.pinOverlays`, `PinnedPlace`: the card's page as a place's root, ☰ and no Back, with a stack of its own),
+  so the strip pages to it in the bar's order and its count rests at the symbol's corner as the places' do.
+- **Where the pins are kept**: one list for every device, navigation's `tabs` (`docs/protocol/protocol.md`
+  "Navigation", #24479), read and written by `PersonaNavigationSchedules` (`NavigationClient.readTabs` / `writeTabs`,
+  `NavigationTabs`: each page once, at most eight) and held by `SidebarNavigationController.tabs`. Where the hub keeps
+  them (`navigation_tabs` in `hello.features`) its list is the one: a write carries `tabs` alone, a live `navigation`
+  frame with `tabs` reads them again, and a write that fails puts the bar back as it was. Without it the pins stay on
+  the device (`shell.tabs.pins`). The device's own pins go up **once**, and only when the hub answers that it has
+  never stored any — no `tabs` field at all, not `[]` — after which the hub's answer is adopted, so two phones never
+  take turns writing over each other. A pinned page this phone does not have (a newer version's, an extension
+  switched off) is skipped, not dropped: it keeps its place in the list, every write carries it back, and it shows
+  again where it was once the page is here.
 - Tests: `PersonaUITests/TabBarLayoutTests` (the order, each place opening, a page from More keeping the bar, the
   notice switching back), `PersonaUITests/TabBarMoreSwipeTests` (the strip paging in the bar's order — the conversation
   to Agents to More and back — More as the far end, its cards taking their own taps afterwards, a page opened from More
-  not paging),
+  not paging), `PersonaUITests/TabBarPinTests` (pin from a card's menu, the pin between Agents and More, a third pin
+  replacing one, unpin from the bar, Reorder),
   `PersonaTests/ShellStateTests` (the strip's numbers: More's slot, where a drag settles),
   `PersonaTests/SidebarLayoutRoutingTests` (which layout a width and a pick give).
   DEBUG: `-app.navigation tabs` launches in it, `-shell.tabs.noticeSeen NO` brings the notice back.

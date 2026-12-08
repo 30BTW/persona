@@ -121,7 +121,13 @@ struct ShellView: View {
             // The Tab Bar layout's last place (#24480) lies over the strip, which keeps its own state and comes back
             // as it was. An overlay, not another page of the strip: the Agents list is UIKit's, and inside the stack
             // it drew over a later sibling, so the cards took its rows' taps.
+            // The pins (#24480's third batch) the same way, each on its slot between the last page and More.
+            .overlay { pinOverlays(width: g.size.width) }
             .overlay { moreOverlay(width: g.size.width) }
+            // Which pins this phone shows, from the list and More's cards. A modifier, not a view: a view in this
+            // chain — even an empty background — stood in front of the pages for accessibility, so VoiceOver and
+            // XCUI could no longer reach the Agents rows or More's cards (#24480's third batch).
+            .onChange(of: TabPins.shownKeys(model: model), initial: true) { _, keys in shell.setPins(keys) }
             // Nothing stands in for the pages' own bars in the Tab Bar layout: each one slides with its page
             // (`ShellBarAtRest`). Drawn there, this is the old Assistant | Agents switch over a page that already has
             // the bar along its foot — two navigations at once, which is what a real phone showed (beta 343).
@@ -168,6 +174,28 @@ struct ShellView: View {
         }
     }
 
+    /// The pinned pages over the strip (#24480's third batch): each rides the drag by the distance left to its slot, as
+    /// More does, and only the one in front takes taps.
+    /// Nothing at all unless a pin is on screen — in front, or sliding through — as More's overlay: an overlay that is
+    /// there with nothing in it still stood in front of the pages for accessibility.
+    @ViewBuilder private func pinOverlays(width: CGFloat) -> some View {
+        let pager = shell.pager
+        let drawn = shell.pins.compactMap { key -> (key: String, delta: CGFloat)? in
+            guard let slot = shell.pinSlot(of: key) else { return nil }
+            let delta = CGFloat(slot) - pager.position
+            return shell.pinShown == key || (pager.moving && abs(delta) < 1) ? (key, delta) : nil
+        }
+        if !drawn.isEmpty {
+            ForEach(drawn, id: \.key) { pin in
+                let front = shell.pinShown == pin.key
+                PinnedPlaceHost(key: pin.key)
+                    .offset(x: pager.moving ? pin.delta * width : 0)
+                    .allowsHitTesting(!pager.moving && front)
+                    .accessibilityHidden(pager.moving || !front)
+            }
+        }
+    }
+
     /// The room the pages give the bar in the Tab Bar layout (#24480), out of their own height (`room`). Kept for as
     /// long as the layout is on, whatever is in front: a page pushed over a place has no bar, but it keeps the room
     /// (the owner's pick, 2026-12-08, #25538). Taking it back at the push laid the pushed page out for a height it
@@ -182,19 +210,12 @@ struct ShellView: View {
     /// pages are lists with a Back — and never while the drawer is out, since the drawer is the navigation then and
     /// the bar stood over its New Chat and its Settings (12-07). A page pushed over a place has its own way back and
     /// no bar, and keeps the room all the same (`barRoom`).
-    private var barShows: Bool { barRoom && (shell.moreShown || shell.atRoot) && !shell.drawer.isOut }
+    private var barShows: Bool { barRoom && (shell.moreShown || shell.pinShown != nil || shell.atRoot) && !shell.drawer.isOut }
 
     @ViewBuilder private var footBar: some View {
         if barShows {
-            ShellTabBar(items: tabBarItems, chosen: tabBarChosen, moreWaits: moreWaits) { item in
-                switch item {
-                case .agents: shell.leaveMore(); shell.select(1)
-                case .assistant: shell.leaveMore(); shell.select(0)
-                case .messages: shell.leaveMore(); shell.select(2)
-                case .more: shell.showMore()
-                }
-            }
-            .transition(.opacity)
+            TabBarHost(shell: shell, items: tabBarItems, chosen: tabBarChosen, moreWaits: moreWaits)
+                .transition(.opacity)
         }
     }
 
@@ -205,7 +226,9 @@ struct ShellView: View {
 
     private var tabBarItems: [ShellTabBar.Item] { ShellTabBar.Item.places(messages: MessagesPreference.shared.shows) }
 
-    private var tabBarChosen: ShellTabBar.Item {
+    /// Nil while a pin is in front: the bar marks the pin itself (`ShellTabBar.chosenPin`).
+    private var tabBarChosen: ShellTabBar.Item? {
+        if shell.pinShown != nil { return nil }
         if shell.moreShown { return .more }
         return shell.page == 1 ? .agents : shell.page == 2 ? .messages : .assistant
     }
@@ -305,6 +328,8 @@ nonisolated struct ShellShown: Encodable, Equatable {
     var room = 0.0, pageHeight = 0.0
     /// More is the place in front (the Tab Bar layout's last slot, #25697).
     var more = false
+    /// The pin in front, by key (#24480's third batch); empty while a page or More is. `pins` lists those on the bar.
+    var pin = "", pins: [String] = []
     var moving = false, lingering = false, drawerOpen = false, chatRoot = true, workRoot = true
     /// The hub's link: `none` or `link` (it floats with the toasts, `ToastWindow`), how many times it came and went.
     var status = "none"
@@ -321,9 +346,12 @@ nonisolated struct ShellShown: Encodable, Equatable {
         // its page is named here, so what a test reads is the same in either layout. `position` stays the slot, which
         // is what decides the direction of a slide.
         strip = pager.moving ? "moving"
-            : (pager.page == shell.moreSlot ? "more" : Self.name(shell.page(atSlot: pager.page)))
+            : (pager.page == shell.moreSlot ? "more"
+                : shell.pin(atSlot: pager.page).map { "pin:" + $0 } ?? Self.name(shell.page(atSlot: pager.page)))
         selected = Self.name(shell.page)
         more = shell.moreShown
+        pin = shell.pinShown ?? ""
+        pins = shell.pins
         tab = t == .chats ? "agents" : t == .assistant ? "assistant" : t.rawValue
         position = (pager.position * 100).rounded() / 100
         moving = pager.moving
@@ -411,5 +439,42 @@ private struct ShellMovingBar: View {
         }
         .shellTopBarScaled()
         .accessibilityHidden(true)
+    }
+}
+
+/// The bar with this phone's pins in it (#24480's third batch). A view of its own: the pins are More's cards, whose
+/// counts change with the stores, and reading them here keeps that from laying `ShellView` out again.
+private struct TabBarHost: View {
+    let shell: ShellState
+    let items: [ShellTabBar.Item]
+    let chosen: ShellTabBar.Item?
+    let moreWaits: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let pins = TabPins.shown(model: model).map {
+            ShellTabBar.Pin(id: $0.id, title: $0.title, symbol: $0.symbol, count: $0.needs ? $0.count : 0)
+        }
+        ShellTabBar(items: items, chosen: chosen, moreWaits: moreWaits, pins: pins, chosenPin: shell.pinShown,
+                    selectPin: { shell.showPin($0) }, unpin: { TabPins.unpin($0, model: model) }) { item in
+            switch item {
+            case .agents: shell.leaveMore(); shell.select(1)
+            case .assistant: shell.leaveMore(); shell.select(0)
+            case .messages: shell.leaveMore(); shell.select(2)
+            case .more: shell.showMore()
+            }
+        }
+    }
+}
+
+/// A pin's page, from its card (`PinnedPlace`): resolved here, so the shell only ever holds the pin's key.
+private struct PinnedPlaceHost: View {
+    let key: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let card = TabPins.shown(model: model).first(where: { $0.id == key }) {
+            PinnedPlace(card: card)
+        }
     }
 }

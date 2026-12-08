@@ -1,0 +1,164 @@
+import XCTest
+
+/// Pinning pages to the Tab Bar layout's bar (#24480's third batch, docs/apple/ios.md "Tab Bar layout"): touch and hold a
+/// card of More to pin it or reorder, a third pin asks which one it replaces, and touch and hold a pinned tab takes it
+/// off. The pins sit between Agents and More (Assistant · Agents · pins · More).
+///
+/// The flow is one test, in order, because the pins are one list kept by the hub (navigation's `tabs`, #24479) for the
+/// whole run; the class runs on a mock hub of its own (it leaves pins and read Inbox items behind).
+/// Against scripts/mock/mock_hub.py (PERSONA_MOCK_HUB), which keeps `tabs` and lists `navigation_tabs`.
+final class TabBarPinTests: XCTestCase {
+    private var app: XCUIApplication!
+    private var hub = ""
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        self.hub = hub
+    }
+
+    @MainActor private func launch(_ extra: [String] = ["-tab", "assistant"]) {
+        app = XCUIApplication()
+        let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        app.launchArguments = ["-pairURL", pair, "-dev.openChat", "", "-app.navigation", "tabs",
+                               "-shell.tabs.noticeSeen", "YES", "-probes", "YES"] + extra
+        app.launchPinned(navigation: false)
+    }
+
+    /// A page pinned before launch (the device's own pins, `shell.tabs.pins`) is on the bar from the start, between
+    /// Agents and More, and leaves the Agents list under it reachable: the pins have slots of their own on the strip and
+    /// never cover a place. Runs first, on the run's fresh mock hub, which then takes the device's pins up once.
+    @MainActor func testAPinnedPageIsOnTheBarAtLaunchAndLeavesAgentsReachable() throws {
+        launch(["-tab", "dev", "-openAgentsFresh", "YES", "-shell.tabs.pins", "(routines)"])
+        XCTAssertTrue(element("shell-tab-pin-routines").waitForExistence(timeout: 20),
+                      "the device's pin is not on the bar:\n\(app.debugDescription)")
+        XCTAssertEqual(app.shellShown?.pinKeys, ["routines"], "the shell has no slot for it:\n\(app.shellTrace)")
+        let rows = app.buttons.matching(identifier: "agents.row")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), "no Agents rows:\n\(app.debugDescription)")
+        let reachable = (0..<min(rows.count, 8)).map { rows.element(boundBy: $0) }.contains { $0.isHittable }
+        XCTAssertTrue(reachable, "a pin left no Agents row reachable:\n\(app.debugDescription)")
+    }
+
+    @MainActor private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    @MainActor private func shot(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["PERSONA_SHOTS"] else { return }
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("pins-\(name).png"))
+    }
+
+    @MainActor private func settle() { usleep(900_000) }
+
+    /// A menu or sheet item by its id, or by its name in any of the app's languages (the tests run in zh-Hans).
+    @MainActor private func item(_ id: String, _ names: [String]) -> XCUIElement {
+        let byID = element(id)
+        if byID.waitForExistence(timeout: 3) { return byID }
+        return app.buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch
+    }
+
+    @MainActor private func hold(_ id: String) {
+        let target = element(id)
+        XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(id):\n\(app.debugDescription)")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)
+        settle()
+    }
+
+    private static let pinNames = ["Pin to Tab Bar", "置顶到标签栏", "タブバーにピン留め"]
+    private static let unpinNames = ["Unpin from Tab Bar", "从标签栏取消置顶", "タブバーのピン留めを外す"]
+    private static let reorderNames = ["Reorder", "重新排序", "並べ替え"]
+
+    @MainActor private func pin(_ card: String) {
+        hold("more-card-" + card)
+        let pin = item("more-pin", Self.pinNames)
+        XCTAssertTrue(pin.exists, "no Pin to Tab Bar in \(card)'s menu:\n\(app.debugDescription)")
+        pin.tap()
+        settle()
+    }
+
+    @MainActor func testPinningUnpinningReplacingAndReordering() throws {
+        launch()
+        XCTAssertTrue(element("shell-tab-bar").waitForExistence(timeout: 20), "no tab bar:\n\(app.debugDescription)")
+        // The launch test before this one left `routines` pinned (put up from the device); start from no pins.
+        if element("shell-tab-pin-routines").waitForExistence(timeout: 5) {
+            hold("shell-tab-pin-routines")
+            item("shell-tab-unpin", Self.unpinNames).tap()
+            settle()
+        }
+        element("shell-tab-more").tap()
+        XCTAssertTrue(element("more-card-inbox").waitForExistence(timeout: 10), "More has no cards:\n\(app.debugDescription)")
+
+        // 1. The menu on a card.
+        hold("more-card-inbox")
+        shot("1-menu")
+        let pin = item("more-pin", Self.pinNames)
+        XCTAssertTrue(pin.exists, "no Pin to Tab Bar:\n\(app.debugDescription)")
+        XCTAssertTrue(item("more-reorder", Self.reorderNames).exists, "no Reorder:\n\(app.debugDescription)")
+        pin.tap()
+        settle()
+
+        // 2. The pin on the bar, between Agents and More.
+        let inbox = element("shell-tab-pin-inbox")
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10), "the pin is not on the bar:\n\(app.debugDescription)")
+        let order = ["shell-tab-assistant", "shell-tab-agents", "shell-tab-pin-inbox", "shell-tab-more"].map {
+            element($0).frame.minX
+        }
+        XCTAssertEqual(order, order.sorted(), "the pin is not between Agents and More: \(order)")
+        shot("2-pinned-one")
+        inbox.tap()
+        settle()
+        XCTAssertEqual(app.shellShown?.pinKey, "inbox", "the pin did not come to the front:\n\(app.shellTrace)")
+        shot("3-pin-in-front")
+
+        // 3. A second pin fills the bar's room.
+        element("shell-tab-more").tap()
+        settle()
+        self.pin("kb")
+        XCTAssertTrue(element("shell-tab-pin-kb").waitForExistence(timeout: 10), "the second pin is not on the bar")
+        shot("4-pinned-two")
+
+        // 4. A third asks which one it replaces; the rest stays where it was.
+        hold("more-card-routines")
+        item("more-pin", Self.pinNames).tap()
+        // An alert with its own Cancel, never a popover that hides it (DESIGN_SYSTEM.md 7).
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "no replace alert:\n\(app.debugDescription)")
+        XCTAssertTrue(alert.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消", "キャンセル"])).firstMatch.exists,
+                      "the replace prompt has no visible Cancel:\n\(app.debugDescription)")
+        // The alert lists the button's id twice (the action and its label); one match is the one to tap.
+        let byID = alert.buttons.matching(identifier: "pins-replace-inbox").firstMatch
+        let replaceInbox = byID.exists ? byID
+            : alert.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "收件箱", "Inbox")).firstMatch
+        XCTAssertTrue(replaceInbox.exists, "no Replace for the Inbox pin:\n\(app.debugDescription)")
+        shot("5-replace")
+        replaceInbox.tap()
+        settle()
+        XCTAssertTrue(element("shell-tab-pin-routines").waitForExistence(timeout: 10), "the new pin is not on the bar")
+        XCTAssertFalse(element("shell-tab-pin-inbox").exists, "the replaced pin is still on the bar")
+        XCTAssertLessThan(element("shell-tab-pin-routines").frame.minX, element("shell-tab-pin-kb").frame.minX,
+                          "the new pin did not take the replaced one's place")
+        shot("6-replaced")
+
+        // 5. Touch and hold a pinned tab to take it off.
+        hold("shell-tab-pin-kb")
+        let unpin = item("shell-tab-unpin", Self.unpinNames)
+        XCTAssertTrue(unpin.exists, "no Unpin on the pinned tab:\n\(app.debugDescription)")
+        shot("7-unpin-menu")
+        unpin.tap()
+        settle()
+        XCTAssertFalse(element("shell-tab-pin-kb").exists, "the pin is still on the bar")
+        shot("8-unpinned")
+
+        // 6. Reorder opens the pages' arrangement.
+        element("shell-tab-more").tap()
+        settle()
+        hold("more-card-inbox")
+        item("more-reorder", Self.reorderNames).tap()
+        let done = element("more-reorder-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "Reorder did not open:\n\(app.debugDescription)")
+        settle()
+        shot("9-reorder")
+        done.tap()
+    }
+}

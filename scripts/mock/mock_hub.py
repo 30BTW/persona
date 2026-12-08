@@ -71,7 +71,9 @@ def features():
                 ([] if os.environ.get("MOCK_LOOK_UPLOADS") == "off" else
                  ["look_uploads"] if os.environ.get("MOCK_LOOK_UPLOADS") == "basic" else
                  ["look_uploads", "look_uploads_states"])) + (
-                [] if os.environ.get("MOCK_TODO_IMAGES") == "off" else ["todo_images"])
+                [] if os.environ.get("MOCK_TODO_IMAGES") == "off" else ["todo_images"]) + (
+                # The default manager keeps the pages pinned to a phone's tab bar (#24479); not the hubs from before.
+                [] if os.environ.get("MOCK_NAVIGATION") in ("off", "no-overview") else ["navigation_tabs"])
     return code_intel_mock.features(text_lookup_mock.features(base))
 
 
@@ -28693,15 +28695,21 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.last_body or b"{}")
             start, pages = body.get("start"), body.get("pages")
             overview = None if os.environ.get("MOCK_NAVIGATION") == "no-overview" else body.get("overview")
+            # The pinned pages (#24479): page keys as for start, each once, at most 8; a manager from before drops them.
+            tabs = None if os.environ.get("MOCK_NAVIGATION") == "no-overview" else body.get("tabs")
+            if tabs is not None and (not isinstance(tabs, list) or len(tabs) > 8 or len(set(map(str, tabs))) != len(tabs)
+                                     or not all(isinstance(t, str) and NAVIGATION_START.fullmatch(t) for t in tabs)):
+                return self.send_json({"error": "tabs: page keys, each once, at most 8"}, 400)
             if os.environ.get("MOCK_NAVIGATION") == "no-overview" and start is None and pages is None:
                 return self.send_json({"error": "start or pages is required"}, 400)  # #9351's own words
-            if (start is None and pages is None and overview is None) or (start is not None and (not isinstance(start, str) or (start and not NAVIGATION_START.fullmatch(start)))) \
+            if (start is None and pages is None and overview is None and tabs is None) or (start is not None and (not isinstance(start, str) or (start and not NAVIGATION_START.fullmatch(start)))) \
                     or (pages is not None and not isinstance(pages, dict)) or (overview is not None and not navigation_overview_ok(overview)):
                 return self.send_json({"error": "start, pages or overview, of their shapes"}, 400)
             event = {"type": "navigation"}
             if start is not None: NAVIGATION["start"] = event["start"] = start
             if pages is not None: NAVIGATION["pages"] = event["pages"] = pages
             if overview is not None: NAVIGATION["overview"] = event["overview"] = overview
+            if tabs is not None: NAVIGATION["tabs"] = event["tabs"] = tabs
             for c in list(CLIENTS.values()):
                 try: c["send"](event)
                 except Exception: pass

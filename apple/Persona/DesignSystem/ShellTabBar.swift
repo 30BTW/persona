@@ -22,17 +22,37 @@ struct ShellTabBar: View {
         }
     }
 
+    /// A page pinned to the bar (#24480's third batch): one of More's cards, by its key.
+    struct Pin: Hashable, Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        /// What waits on the user there (a needs-you count), drawn at the symbol's corner as the places' are.
+        var count = 0
+    }
+
     let items: [Item]
-    let chosen: Item
+    /// The place in front; nil while a pin is (`chosenPin`).
+    let chosen: Item?
     /// A page under More waits on the user (its count is a needs-you one): a dot on More.
     var moreWaits = false
+    /// The pins this phone shows, between the places and More.
+    var pins: [Pin] = []
+    var chosenPin: String? = nil
+    var selectPin: (String) -> Void = { _ in }
+    /// Touch and hold on a pin takes it off the bar.
+    var unpin: (String) -> Void = { _ in }
     var select: (Item) -> Void
 
     var body: some View {
         HStack(spacing: Theme.Space.flush) {
-            ForEach(items, id: \.self) { item in
+            ForEach(items.filter { $0 != .more }, id: \.self) { item in
                 button(item)
             }
+            ForEach(pins) { pin in
+                pinButton(pin)
+            }
+            if items.contains(.more) { button(.more) }
         }
         .padding(.horizontal, Theme.Space.l)
         // The bar's own height and no more: it is drawn on the shell, whose foot already stands clear of the home
@@ -68,6 +88,40 @@ struct ShellTabBar: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityShowsLargeContentViewer { ThemedIcon(Self.symbol(item)); Text(Self.title(item)) }
         .accessibilityIdentifier("shell-tab-" + Self.id(item))
+    }
+
+    private func pinButton(_ pin: Pin) -> some View {
+        let selected = pin.id == chosenPin
+        return Button {
+            Haptics.tap()
+            selectPin(pin.id)
+        } label: {
+            ThemedIcon(pin.symbol)
+                .font(Theme.Font.heading)
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(width: Theme.Size.well, height: Theme.Size.well)
+                .overlay(alignment: .topTrailing) {
+                    if pin.count > 0 {
+                        TabBarCount(count: pin.count, label: StateName.count(.needsYou, pin.count))
+                            .tabBarBadgeSpot()
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: Theme.Size.tapTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { unpin(pin.id) } label: {
+                Label(String(localized: "shell.pins.unpin", defaultValue: "Unpin from Tab Bar",
+                             comment: "Menu item: take this page off the tab bar"), systemImage: Theme.Icon.unpin)
+            }
+            .accessibilityIdentifier("shell-tab-unpin")
+        }
+        .accessibilityLabel(pin.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { ThemedIcon(pin.symbol); Text(pin.title) }
+        .accessibilityIdentifier("shell-tab-pin-" + pin.id)
     }
 
     @ViewBuilder private func glyph(_ item: Item, selected: Bool) -> some View {

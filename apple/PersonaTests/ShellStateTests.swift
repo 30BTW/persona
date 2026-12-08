@@ -364,6 +364,66 @@ struct ShellStripOrderTests {
         #expect(shell.pager.page == 2, "and goes back to it when the bar comes back")
     }
 
+    // MARK: The pages pinned to the bar (#24480's third batch)
+
+    /// Assistant · Agents · the pins · More: each pin has a slot of its own between the last page and More.
+    @Test func thePinsLieBetweenTheLastPlaceAndMore() {
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.setPins(["inbox", "kb"])
+        #expect(shell.pinSlot(of: "inbox") == 2)
+        #expect(shell.pinSlot(of: "kb") == 3)
+        #expect(shell.moreSlot == 4, "More stays the far end")
+        #expect(shell.slotCount == 5)
+        #expect(shell.pin(atSlot: 3) == "kb")
+        #expect(shell.pin(atSlot: 1) == nil, "Agents' slot is a page's")
+        shell.tabBar = false
+        #expect(shell.slotCount == 2, "the Separate layout has no pins")
+        #expect(shell.pinSlot(of: "inbox") == nil)
+    }
+
+    /// The direction as numbers: a drag to the left off Agents settles on the first pin, and on to the next, then More.
+    @Test func aDragToTheLeftOfAgentsSettlesOnTheFirstPin() {
+        let model = AppModel()
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.attach(to: model)
+        defer { shell.detach(from: model) }
+        shell.setPins(["inbox", "kb"])
+        shell.select(1, animated: false)
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: -600)
+        #expect(shell.pinShown == "inbox", "a drag to the left off Agents goes to the first pin")
+        #expect(!shell.moreShown)
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: -600)
+        #expect(shell.pinShown == "kb")
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: -600)
+        #expect(shell.moreShown && shell.pinShown == nil, "and the last pin to More")
+        shell.pager.dragBegan()
+        shell.pager.letGo(velocity: 600)
+        #expect(shell.pinShown == "kb", "a drag to the right on More comes back to the last pin")
+    }
+
+    /// Choosing a place takes the pin out of front; a pin taken off while in front hands it back to the page under it.
+    @Test func aPinLeavesTheFrontWhenAPlaceIsChosenOrItIsUnpinned() async {
+        let shell = ShellState(pageCount: 2)
+        shell.tabBar = true
+        shell.setPins(["inbox"])
+        shell.showPin("inbox")
+        #expect(shell.pinShown == "inbox")
+        await nextMainQueueTurn()
+        #expect(shell.pager.page == 2)
+        shell.select(0, animated: false)
+        #expect(shell.pinShown == nil)
+        #expect(shell.pager.page == 0)
+        shell.showPin("inbox")
+        shell.setPins([])
+        #expect(shell.pinShown == nil, "unpinned while in front")
+        #expect(shell.moreSlot == 2, "More moves back next to Agents")
+    }
+
     /// A slide the bar asks for is animated, so the strip stands beside its target one turn of the main queue before
     /// it settles there (`ShellPager.slide`). FIFO behind that turn, rather than a timing sleep.
     private func nextMainQueueTurn() async {

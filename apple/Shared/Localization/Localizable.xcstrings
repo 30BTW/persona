@@ -196438,6 +196438,150 @@
         }
       }
     },
+    "shell.pins.pin": {
+      "comment": "Menu item: put this page on the tab bar, between Agents and More",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin to Tab Bar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブバーにピン留め"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶到标签栏"
+          }
+        }
+      }
+    },
+    "shell.pins.reorder": {
+      "comment": "Menu item: arrange the order of the pages shown in More",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reorder"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "並べ替え"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新排序"
+          }
+        }
+      }
+    },
+    "shell.pins.replace.message": {
+      "comment": "Under the replace sheet's title: the bar holds two pins; the new page (its name) takes the chosen one's place",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The tab bar holds two pinned pages. %@ takes the place of the one you choose."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブバーに置けるピン留めページは 2 つです。選んだページの場所に「%@」が入ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签栏只放得下两个置顶页面，「%@」会放到你选的那个的位置。"
+          }
+        }
+      }
+    },
+    "shell.pins.replace.one": {
+      "comment": "In the replace sheet: put the new pin where this pinned page (its name) is",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」と入れ替える"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换「%@」"
+          }
+        }
+      }
+    },
+    "shell.pins.replace.title": {
+      "comment": "Title of the sheet asking which of the two pages pinned to the tab bar a new pin replaces",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace a Pinned Page?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピン留めしたページを入れ替えますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换一个置顶的页面？"
+          }
+        }
+      }
+    },
+    "shell.pins.unpin": {
+      "comment": "Menu item: take this page off the tab bar",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin from Tab Bar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブバーのピン留めを外す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从标签栏取消置顶"
+          }
+        }
+      }
+    },
     "Showing local skill directories discovered by this CLI. Runtime-only or remote commands may not appear here. [Settings Skills]": {
       "extractionState": "manual",
       "localizations": {

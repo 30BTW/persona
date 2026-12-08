@@ -262,6 +262,8 @@ enum SidebarNavigationCatalog {
                 let data: Data
                 if let body = request.body {
                     data = try await scoped.request(request.method.rawValue, request.path, body: body, timeout: 10)
+                } else if let tabs = request.tabs {
+                    data = try await scoped.request(request.method.rawValue, request.path, body: tabs, timeout: 10)
                 } else {
                     data = try await scoped.request(request.method.rawValue, request.path, timeout: 10)
                 }
@@ -291,7 +293,9 @@ enum SidebarNavigationCatalog {
         binding = next
         isBound = true
         self.hasFullAccess = hasFullAccess
-        store = NavigationStore(client: Self.makeClient(api: api))
+        let client = Self.makeClient(api: api)
+        store = NavigationStore(client: client)
+        tabsClient = client
         snapshot = .empty
     }
 
@@ -312,6 +316,7 @@ enum SidebarNavigationCatalog {
         activeRefresh = nil
         binding = nil
         store = nil
+        tabsClient = nil
         isBound = false
         hasFullAccess = false
         snapshot = .empty
@@ -400,6 +405,8 @@ enum SidebarNavigationCatalog {
               currentBinding.group == group, currentBinding.linkID == linkID,
               let event = try? JSONDecoder().decode(NavigationEvent.self, from: data)
         else { return nil }
+        // Only a hub that keeps the pins sends them in a frame.
+        if event.invalidatesTabs { refreshTabs(hubKeepsTabs: true) }
         let gen = generation
         return Task {
             let before = self.snapshot.confirmedArrangement
@@ -407,6 +414,93 @@ enum SidebarNavigationCatalog {
             let latest = Snapshot(await store.state)
             guard self.generation == gen else { return }
             self.publish(latest, previousConfirmed: before, binding: currentBinding)
+        }
+    }
+
+    // MARK: Pinned pages (#24480's third batch, navigation's `tabs`, #24479)
+
+    /// The pages pinned to the tab bar, in order: the hub's where it keeps them (`navigation_tabs` in `hello.features`),
+    /// this device's own where it does not. The whole list, pages this app cannot show included: a device skips those
+    /// (`NavigationTabs.shown`) and writes them back where they were, so a newer version's page is never lost here.
+    private(set) var tabs = NavigationTabs.none
+    @ObservationIgnored private var tabsClient: NavigationClient?
+    /// The device's own copy is read once, when the app first binds (`loadOwnTabs`), never while this is created (P3).
+    @ObservationIgnored private var ownLoaded = false
+    /// Counts the writes: an answer, or a read, that a later write has overtaken is not adopted.
+    @ObservationIgnored private var tabsWrites = 0
+
+    /// The device's own copy (`UserDefaults`): all there is while the hub keeps no pins, and what goes up once it does.
+    nonisolated static let ownTabsKey = "shell.tabs.pins"
+    static var ownTabs: NavigationTabs {
+        NavigationTabs((UserDefaults.standard.stringArray(forKey: ownTabsKey) ?? []).map(NavigationPageID.init(rawValue:)))
+    }
+
+    private func keepOwn(_ tabs: NavigationTabs) {
+        UserDefaults.standard.set(tabs.pages.map(\.rawValue), forKey: Self.ownTabsKey)
+    }
+
+    /// The pins this device kept, before the hub has said anything: the bar shows them from the first frame.
+    func loadOwnTabs() {
+        guard !ownLoaded else { return }
+        ownLoaded = true
+        let own = Self.ownTabs
+        if tabs != own { tabs = own }
+    }
+
+    private func adoptTabs(_ kept: NavigationTabs) {
+        if tabs != kept { tabs = kept }
+        keepOwn(kept)
+    }
+
+    /// Reads the pins where the hub keeps them, and adopts them: the hub's list is the one from then on. Only when the
+    /// hub answers that it has never stored any (no `tabs` at all, not `[]`) does this device put its own up, once; then
+    /// the hub's answer is adopted as well. Two phones that both kept pins of their own can each be the one that put
+    /// them up, but neither writes over pins the hub already keeps.
+    @discardableResult
+    func refreshTabs(hubKeepsTabs: Bool) -> Task<Void, Never>? {
+        loadOwnTabs()
+        guard hubKeepsTabs, let client = tabsClient else { return nil }
+        let gen = generation
+        let writes = tabsWrites
+        return Task {
+            guard let read = try? await client.readTabs(), self.generation == gen, self.tabsWrites == writes else { return }
+            switch read {
+            case .stored(let kept):
+                self.adoptTabs(kept)
+            case .notStored:
+                let own = Self.ownTabs
+                guard !own.pages.isEmpty else { return }
+                self.tabsWrites += 1
+                let mine = self.tabsWrites
+                guard let wrote = try? await client.writeTabs(own), self.generation == gen, self.tabsWrites == mine,
+                      case .stored(let kept) = wrote
+                else { return }
+                self.adoptTabs(kept)
+            case .unavailable:
+                break
+            }
+        }
+    }
+
+    /// Pins, unpins or replaces: shown at once, kept on the device, and written to the hub where it keeps them. A write
+    /// that fails puts the pins back as they were, so the bar never shows what the hub did not take.
+    @discardableResult
+    func setTabs(_ next: NavigationTabs, hubKeepsTabs: Bool) -> Task<Void, Never>? {
+        loadOwnTabs()
+        let before = tabs
+        tabsWrites += 1
+        let mine = tabsWrites
+        adoptTabs(next)
+        guard hubKeepsTabs, let client = tabsClient else { return nil }
+        let gen = generation
+        return Task {
+            let answer = try? await client.writeTabs(next)
+            guard self.generation == gen, self.tabsWrites == mine else { return }
+            switch answer {
+            case .stored(let kept): self.adoptTabs(kept)
+            case .unavailable: break // a manager that keeps no pins: this device's own stay
+            case .notStored, nil: self.adoptTabs(before)
+            }
         }
     }
 
