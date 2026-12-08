@@ -1676,6 +1676,22 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "integrations/antigravity/test/guest-isolation.test.js": {
+      "reason": "Regression fixture: the legacy MCP server key must be denied and never unwrapped.",
+      "tokens": [
+        "jarvis"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "integrations/antigravity/test/map.test.js": {
+      "reason": "Regression fixture: the legacy MCP server key must be denied and never unwrapped.",
+      "tokens": [
+        "jarvis"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "integrations/runtime-sdk/lib/items.js": {
       "reason": "Runtime SDK content parser recognizes the legacy context block marker.",
       "tokens": [
