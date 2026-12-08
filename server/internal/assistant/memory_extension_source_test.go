@@ -19,8 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// fakeMemoryReader is the extensions' manager as the memory source reads it: out for every read, counted.
-// onRead, when set, is told the number of each read while it runs (outside f's lock).
+// fakeMemoryReader is the extensions' manager as the memory source reads it: out for every read, counted. onRead, when set, is told the number of each read while it runs (outside f's lock).
 type fakeMemoryReader struct {
 	mu     sync.Mutex
 	gen    uint64
@@ -68,9 +67,7 @@ func qaMemoryPage(entries ...wire.MemoryEntry) []wire.MemoryEntriesResult {
 	return []wire.MemoryEntriesResult{{Tagged: true, Entries: entries}}
 }
 
-// The sources' reads merged: a failed one gives nothing and makes the batch failed; an untagged one's entries are put
-// in no track (not known, the strictest rule) while the tagged one's keep theirs; an id given before is dropped; the
-// names are those of the extensions that gave entries.
+// Merge rules: failed source contributes nothing, untagged entries are unknown, duplicate ids keep the first.
 func TestMemoryExtensionMerge(t *testing.T) {
 	b, failed := memoryExtensionMerge([]extmgr.MemorySourceRead{
 		{Extension: "qa-memory", Name: "QA Memory", Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "qa: a", Status: "active", OriginSpace: "qa-plain"})},
@@ -93,8 +90,7 @@ func TestMemoryExtensionMerge(t *testing.T) {
 	}
 }
 
-// The cache reads once per minute and generation, again sooner after a read in which a source failed, and its batch
-// is what the sources answered.
+// The cache reads once per minute and generation, again sooner after a read in which a source failed, and its batch is what the sources answered.
 func TestMemoryExtensionCache(t *testing.T) {
 	if memoryExtensionCallTimeout != 10*time.Second {
 		t.Fatalf("memoryExtensionCallTimeout = %s, want 10s", memoryExtensionCallTimeout)
@@ -155,9 +151,7 @@ func TestMemoryExtensionCache(t *testing.T) {
 	}
 }
 
-// The standing context never waits: without a batch of the current generation it takes none and starts the read,
-// whose batch the next message takes. A read that ends on an older generation (an extension changed while it ran) is
-// followed by one of the current generation within the same wait, not answered with nothing.
+// Standing never waits for a cold generation; a read ending on an older generation is followed within the same wait.
 func TestMemoryExtensionCacheNoWaitAndGeneration(t *testing.T) {
 	ctx := context.Background()
 	r := &fakeMemoryReader{out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
@@ -191,9 +185,7 @@ func TestMemoryExtensionCacheNoWaitAndGeneration(t *testing.T) {
 	}
 }
 
-// The public query handler applies explicit tags to mapped extension fields. Full-term matches come first, and
-// partial multi-term matches backfill remaining budget by hit count and rank. Category matches still pass through
-// the conversation's visibility checks.
+// Explicit tags rank full matches first and backfill by hits/rank within budget; visibility still applies.
 func TestDecisionsQueryMemoryTags(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
@@ -248,8 +240,7 @@ func TestDecisionsQueryMemoryTags(t *testing.T) {
 	}
 }
 
-// decisions_query carries the memory extension's entries in its memory field: the main space's and general ones, on
-// the first page only, and none when a filter the extension's entries have no field for is asked.
+// decisions_query carries the memory extension's entries in its memory field: the main space's and general ones, on the first page only, and none when a filter the extension's entries have no field for is asked.
 func TestDecisionsQueryMemoryField(t *testing.T) {
 	ctx := context.Background()
 	s, _, st, _ := memoryAssembleService(t)
@@ -299,8 +290,7 @@ func TestDecisionsQueryMemoryField(t *testing.T) {
 	}
 }
 
-// A main-space conversation's context carries the standing section on the owner's computer, never the finance entry
-// from qa-finance, and nothing on another computer.
+// A main-space conversation's context carries the standing section on the owner's computer, never the finance entry from qa-finance, and nothing on another computer.
 func TestContextStandingMemory(t *testing.T) {
 	ctx := context.Background()
 	s, _ := memoryExtensionService(t, true)
@@ -336,8 +326,7 @@ func TestMemoryExtensionStandingOnlyStanding(t *testing.T) {
 	}
 }
 
-// The main conversation's standing context: the main space's and general standing entries, never the finance one from
-// qa-finance; nothing on a computer that is not the owner's, and nothing without a source or when it failed.
+// The main conversation's standing context: the main space's and general standing entries, never the finance one from qa-finance; nothing on a computer that is not the owner's, and nothing without a source or when it failed.
 func TestStandingMemorySection(t *testing.T) {
 	ctx := context.Background()
 	s, src := memoryExtensionService(t, true)
@@ -380,8 +369,7 @@ func TestGoldenStandingMemory(t *testing.T) {
 	}
 }
 
-// A recall returns the extension's finance entry only once the conversation carries finance, the one from an unknown
-// space never; a tag keeps the entries that name it.
+// A recall returns the extension's finance entry only once the conversation carries finance, the one from an unknown space never; a tag keeps the entries that name it.
 func TestRecallExtensionMemory(t *testing.T) {
 	ctx := context.Background()
 	s, _ := memoryExtensionService(t, true)
@@ -409,8 +397,7 @@ func TestRecallExtensionMemory(t *testing.T) {
 	}
 }
 
-// An Agent started outside a plan carries the general entries its work bears on, never a sensitive one, and only on
-// the owner's computer.
+// An Agent started outside a plan carries the general entries its work bears on, never a sensitive one, and only on the owner's computer.
 func TestAgentStartMemory(t *testing.T) {
 	ctx := context.Background()
 	s, _ := memoryExtensionService(t, true)
@@ -442,20 +429,7 @@ func TestInboxMemoryContext(t *testing.T) {
 	}
 }
 
-// The most important entries (the last) that fit the bound, in their order.
-func TestMostImportantWithin(t *testing.T) {
-	entries := memoryExtensionBatch{Entries: extQAEntries()}.assistantEntries()
-	got := mostImportantWithin(entries, len(extQAMain.Text)+len(extQAUnknown.Text))
-	if !slices.Equal(entryIDList(got), []string{extID(extQAMain), extID(extQAUnknown)}) {
-		t.Errorf("%s", entryIDList(got))
-	}
-	if got := mostImportantWithin(entries, 1); len(got) != 0 {
-		t.Errorf("%s", entryIDList(got))
-	}
-}
-
-// A targeted recall reaches the last page of a large source after it passes through mapping, the shared cache and
-// the public tool handler. The output budget is applied after the tag match, not to a prefix of the source.
+// A targeted recall reaches the last page of a large source after it passes through mapping, the shared cache and the public tool handler. The output budget is applied after the tag match, not to a prefix of the source.
 func TestDecisionsQueryMemoryBeyondFirstThousand(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
@@ -482,8 +456,7 @@ func TestDecisionsQueryMemoryBeyondFirstThousand(t *testing.T) {
 	}
 }
 
-// decisions_query ranks full-term matches first, backfills remaining budget by multi-term hit count, subject weight
-// and entry rank, skips entries that would exceed memoryRecallMax, and never leaks sensitive entries.
+// decisions_query ranks full-term matches first, backfills remaining budget by multi-term hit count, subject weight and entry rank, skips entries that would exceed memoryRecallMax, and never leaks sensitive entries.
 func TestDecisionsQueryMemoryRankedFallbackAndBudget(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
@@ -595,10 +568,7 @@ func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	}
 }
 
-// recallExtensionMemory keeps existing behavior when project is empty/whitespace; when project is non-empty, it
-// excludes non-matching scope:project:* entries, boosts matching scope:project:<project> entries by +200 in score,
-// preserves global entries unchanged, normalizes case/whitespace, ignores empty scope:project:, and handles multi-tag
-// entries without mistakenly dropping them.
+// Project recall excludes other scope:project tags, boosts matching ones and leaves global entries unchanged.
 func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 	ctx := context.Background()
 	s, _, st, _ := memoryAssembleService(t)
@@ -641,15 +611,7 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 		t.Fatalf("baseline top deploy match = %v, want qa-beta first", baseWithTag)
 	}
 
-	// 2. Non-empty project ("  AlPhA ") excludes beta and alpha-v2, boosts matching alpha entries by +200 (once per
-	// entry), preserves global and empty-scope entries unchanged, and keeps multi-tag entries matching alpha.
-	// Expected scores for tag="deploy":
-	//   qa-alpha-boost: 10 + 800 + 200 = 1010
-	//   qa-multi-tag:   10 + 780 + 200 = 990
-	//   qa-global-high: 10 + 950       = 960
-	//   qa-alpha-below: 10 + 740 + 200 = 950 (duplicate matching tags do not double-boost)
-	//   qa-empty-scope: 10 + 720       = 730
-	//   qa-global-low:  10 + 700       = 710
+	// 2. Non-empty project ("  AlPhA ") excludes beta and alpha-v2, boosts matching alpha entries by +200 (once per entry), preserves global and empty-scope entries unchanged, and keeps multi-tag entries matching alpha. Expected scores for tag="deploy": qa-alpha-boost: 10 + 800 + 200 = 1010 qa-multi-tag:   10 + 780 + 200 = 990 qa-global-high: 10 + 950       = 960 qa-alpha-below: 10 + 740 + 200 = 950 (duplicate matching tags do not double-boost) qa-empty-scope: 10 + 720       = 730 qa-global-low:  10 + 700       = 710
 	wantTagged := []string{"qa-alpha-boost", "qa-multi-tag", "qa-global-high", "qa-alpha-below", "qa-empty-scope", "qa-global-low"}
 	if got := idsOf("deploy", "  AlPhA "); !slices.Equal(got, wantTagged) {
 		t.Fatalf("tagged project recall = %v, want %v", got, wantTagged)
@@ -660,8 +622,7 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 		t.Fatalf("no-tag project recall = %v, want %v", got, wantTagged)
 	}
 
-	// 4. Multi-term fullMatch/matchedTerms still take precedence over +200 score boost, while +200 breaks ties and
-	// wins budget within memoryRecallMax when term matches are equal.
+	// 4. Multi-term fullMatch/matchedTerms still take precedence over +200 score boost, while +200 breaks ties and wins budget within memoryRecallMax when term matches are equal.
 	pageMulti := wire.MemoryEntriesResult{Tagged: true, Entries: []wire.MemoryEntry{
 		{ID: "qa-global-full", Text: "qa: deploy rollback global checklist", Subjects: []string{"scope:global"}, Rank: 500, Status: "active"},
 		{ID: "qa-alpha-partial", Text: "qa: deploy alpha pipeline", Subjects: []string{"scope:project:alpha"}, Rank: 800, Status: "active"},
@@ -672,8 +633,7 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 		t.Fatalf("multi-term project recall = %v, want %v", got, want)
 	}
 
-	// Budget packing: boosted project entry (Rank 800 -> score 1010) claims memoryRecallMax ahead of higher-rank global
-	// entry (Rank 950 -> score 960).
+	// Budget packing: boosted project entry (Rank 800 -> score 1010) claims memoryRecallMax ahead of higher-rank global entry (Rank 950 -> score 960).
 	filler := strings.Repeat("a", 2000)
 	pageBudget := wire.MemoryEntriesResult{Tagged: true, Entries: []wire.MemoryEntry{
 		{ID: "qa-global-big", Text: "qa: deploy global " + filler, Subjects: []string{"scope:global"}, Rank: 950, Status: "active"},
@@ -685,9 +645,7 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 	}
 }
 
-// End-to-end verification: proto.AssistantEntriesParams JSON omitempty, decisions_query MCP tool schema/description,
-// toolEntries, and mcpCall forward project cleanly into recallExtensionMemory without weakening
-// visibility isolation or ledger_filters handling.
+// End-to-end project forwarding through params, tool schema and mcpCall without weakening visibility.
 func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	ctx := context.Background()
 

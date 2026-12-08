@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,6 +36,10 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 		return assembled{}
 	}
 	f := assembleFor{Role: assembleHandOff, Query: strings.TrimSpace(t.Title + "\n" + t.Prompt)}
+	s.checkMemoryApplicability(ctx, &f, t.Supervisor, "worker", t.Project)
+	if f.MemoryCheck && t.TodoID != "" {
+		f.MemoryPlace = memoryapp.CurrentPlace(f.MemoryPlace[memoryapp.PlaceSystem], f.MemoryPlace[memoryapp.PlaceSpace], f.MemoryPlace[memoryapp.PlaceProject], t.TodoID)
+	}
 	if t.OwnerStarted && t.Parent == "" && len(t.MemoryTopic) > 0 {
 		f.Topic, f.TopicKnown = t.MemoryTopic, true
 	}
@@ -48,6 +53,7 @@ func (s *Service) handOffMemoryContext(ctx context.Context, t PlanTask, machine 
 	if len(a.Entries) == 0 {
 		return "", assembled{}
 	}
+	s.journalMemory(ctx, t.Supervisor, "worker", "handoff", a.Entries, t.Project, t.TodoID)
 	return s.renderMemoryEntries(ctx, a), a
 }
 

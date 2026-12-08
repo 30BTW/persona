@@ -14,5 +14,7 @@
   "merge_report_truncated": "上の内容は途中までです。ファイル全体はバックアップにあります。",
   "invalid": "タイトル、カテゴリー、内容を確認して、もう一度保存してください。",
   "changed": "編集中にこのメモリが更新されました。編集内容をコピーしてから、開き直してください。",
-  "unavailable": "Persona はこのメモリを安全に変更できませんでした。"
+  "unavailable": "Persona はこのメモリを安全に変更できませんでした。",
+  "provenance_tail": "（出典：{places}）",
+  "provenance_separator": "、"
 }

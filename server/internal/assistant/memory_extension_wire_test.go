@@ -130,7 +130,7 @@ func TestMemoryExtensionBatchOfFields(t *testing.T) {
 		t.Errorf("an unknown category: %+v, want not known", u)
 	}
 	// Its subjects bear on a task naming them (entryRelevant reads tags).
-	if !entryRelevant(b.assistantEntries()[0], "review the budget envelope this week") {
+	if !memoryapp.EntryRelevant(b.assistantEntries()[0], "review the budget envelope this week") {
 		t.Error("a task naming a subject: not relevant")
 	}
 }

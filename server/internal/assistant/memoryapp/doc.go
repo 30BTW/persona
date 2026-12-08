@@ -1,9 +1,8 @@
-// Package memoryapp decodes and validates one memory extension's memory.entries
-// wire entry (schema/extension/memory.schema.json): the schema bounds, the
-// closed enums and the optional where/who/when applicability triple. It is the
-// pure, effect-free component the assistant root package's memory assembler
-// calls; the later assembly-time applicability check (H2) builds on the same
-// decoded triple.
+// Package memoryapp owns the memory-extension entry boundary and assembly
+// rules: schema bounds, closed enums and the optional where/who/when triple,
+// pure place/role/time matching, keyword relevance, and the id-only delivery
+// journal validation/record rules. The assistant root wires its store and
+// session facts; this package performs no I/O itself.
 //
 //persona:layer library
 package memoryapp

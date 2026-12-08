@@ -352,6 +352,8 @@
   "change_memory_dreaming": "“Consolidate preferences into memory”: {before} → {after}",
   "title_memory_entity_non_main": "Entity-mentioned memory in other conversations",
   "change_memory_entity_non_main": "“Entity-mentioned memory in other conversations”: {before} → {after}. Applies from the next message; the main chat stays unchanged.",
+  "title_memory_applicability": "Memory applicability checks and delivery journal",
+  "change_memory_applicability": "“Memory applicability checks and delivery journal”: {before} → {after}. Applies from the next message; only entry ids and metadata are journaled, never entry text.",
   "title_orchestration_policy": "Task orchestration",
   "title_leader_acceptance_prompt": "Lead acceptance guidance",
   "title_auto_review_focus_prompt": "Automatic code review focus",

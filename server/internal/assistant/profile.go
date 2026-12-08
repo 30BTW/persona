@@ -270,6 +270,8 @@ type Settings struct {
 	// the default and keeps the historical main-conversation-only behavior byte-for-byte; the same switch is the
 	// one-step rollback. Read on every assembly, so a change applies from the next message.
 	MemoryEntityNonMain *bool `json:"memory_entity_non_main,omitempty"`
+	// MemoryApplicability enables H2 triple checks and the id-only delivery journal; nil/false is the unchanged default.
+	MemoryApplicability *bool `json:"memory_applicability,omitempty"`
 	// LabsSeen is the set of experiment IDs acknowledged on any client of this assistant.
 	LabsSeen []string `json:"labs_seen,omitempty"`
 	// MeetingAttendanceDefault: the role a meeting recording pre-selects on the phone (off, listener, participant;
@@ -1282,6 +1284,8 @@ type assistantView struct {
 	// MemoryEntityNonMain is in effect (the saved switch; default false): entity-mentioned memory also reaches the
 	// owner's direction leaders, space/track and ordinary non-main conversations.
 	MemoryEntityNonMain bool `json:"memory_entity_non_main"`
+	// MemoryApplicability is in effect (default false): H2 triple checks and id-only delivery journaling.
+	MemoryApplicability bool `json:"memory_applicability"`
 	// MeetingAttendanceDefault is in effect (off until changed).
 	MeetingAttendanceDefault      string   `json:"meeting_attendance_default"`
 	MeetingTranscriptionDefault   string   `json:"meeting_transcription_default"`
@@ -1434,6 +1438,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		VisualAnswersLane2B:             settings.BoolOn(v.VisualAnswersLane2B),
 		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
 		MemoryEntityNonMain:             s.memoryEntityNonMainOn(ctx),
+		MemoryApplicability:             s.memoryApplicabilityOn(ctx),
 		LabsSeen:                        append([]string{}, v.LabsSeen...),
 		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,
 		DeliveryGate:                    deliveryGateOf(v),

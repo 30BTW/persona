@@ -100,6 +100,13 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 				projectSlug, projectName := s.resolveRecallProject(ctx, session, p.Project)
 				memory = s.recallExtensionMemoryFor(ctx, session, p.Tag, projectSlug, projectName)
 			}
+			if len(memory) > 0 {
+				delivered := make([]proto.AssistantEntry, 0, len(memory))
+				for _, m := range memory {
+					delivered = append(delivered, proto.AssistantEntry{ID: proto.AssistantEntryID(m.ID), MemoryExtension: m.Extension})
+				}
+				s.journalMemory(ctx, session, "", "recall", delivered)
+			}
 		}
 		b, err := json.Marshal(struct {
 			proto.AssistantEntriesResult

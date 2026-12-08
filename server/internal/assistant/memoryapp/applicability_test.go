@@ -169,3 +169,32 @@ func TestValidateScalarRules(t *testing.T) {
 		t.Fatal("a valid entry was rejected")
 	}
 }
+
+// Reincluded is an optional third place set with the same bounds and entry-local
+// validation as places/excluded: absent or empty is compatible, 33 items or one
+// malformed item drops this entry alone.
+func TestDecodeWhereReincluded(t *testing.T) {
+	valid := wire.MemoryWhere{Mode: "unstated",
+		Reincluded: []wire.MemoryPlaceRef{{Kind: "task", ID: "qa-task-y", Name: "QA task Y"}}}
+	where, ok := whereOf(&valid)
+	if !ok || len(where.Reincluded) != 1 || where.Reincluded[0].ID != "qa-task-y" {
+		t.Fatalf("reincluded = %+v, ok %v", where, ok)
+	}
+	empty := wire.MemoryWhere{Mode: "unstated"}
+	if where, ok := whereOf(&empty); !ok || len(where.Reincluded) != 0 {
+		t.Fatalf("empty reincluded: %+v, ok %v", where, ok)
+	}
+	tooMany := wire.MemoryWhere{Mode: "unstated", Reincluded: make([]wire.MemoryPlaceRef, applicabilityPlacesMost+1)}
+	for i := range tooMany.Reincluded {
+		tooMany.Reincluded[i] = wire.MemoryPlaceRef{Kind: "project", ID: "qa-project"}
+	}
+	if _, ok := whereOf(&tooMany); ok {
+		t.Fatal("33 reincluded places were accepted")
+	}
+	badItem := wire.MemoryWhere{Mode: "unstated", Reincluded: []wire.MemoryPlaceRef{
+		{Kind: "task", ID: "qa-task-ok"}, {Kind: "continent", ID: "qa-place"},
+	}}
+	if _, ok := whereOf(&badItem); ok {
+		t.Fatal("an invalid reincluded item was accepted")
+	}
+}

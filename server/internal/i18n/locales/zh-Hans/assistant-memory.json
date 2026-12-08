@@ -14,5 +14,7 @@
   "merge_report_truncated": "上面的内容被截短了，完整文件在备份里。",
   "invalid": "请检查标题、分类和内容，再重新保存。",
   "changed": "这条记忆在编辑期间已更新。请复制你的修改，再重新打开。",
-  "unavailable": "Persona 无法安全地将此修改应用到这条记忆。"
+  "unavailable": "Persona 无法安全地将此修改应用到这条记忆。",
+  "provenance_tail": "（出自：{places}）",
+  "provenance_separator": "、"
 }

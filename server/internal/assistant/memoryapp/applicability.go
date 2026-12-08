@@ -90,14 +90,14 @@ func whereOf(in *wire.MemoryWhere) (*proto.AssistantEntryWhere, bool) {
 		return nil, true
 	}
 	mode := proto.AssistantEntryApplicabilityMode(in.Mode)
-	if !mode.Valid() || len(in.Places) > applicabilityPlacesMost || len(in.Excluded) > applicabilityPlacesMost {
+	if !mode.Valid() || len(in.Places) > applicabilityPlacesMost || len(in.Excluded) > applicabilityPlacesMost || len(in.Reincluded) > applicabilityPlacesMost {
 		return nil, false
 	}
 	out := &proto.AssistantEntryWhere{Mode: mode}
 	for _, set := range []struct {
 		src []wire.MemoryPlaceRef
 		dst *[]proto.AssistantEntryPlace
-	}{{in.Places, &out.Places}, {in.Excluded, &out.Excluded}} {
+	}{{in.Places, &out.Places}, {in.Excluded, &out.Excluded}, {in.Reincluded, &out.Reincluded}} {
 		for _, p := range set.src {
 			kind := proto.AssistantEntryPlaceKind(p.Kind)
 			if !kind.Valid() || !entryIDPattern.MatchString(p.ID.String()) || utf8.RuneCountInString(p.Name) > placeNameMost {

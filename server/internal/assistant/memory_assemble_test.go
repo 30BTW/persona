@@ -13,8 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// memEntrySource is a ledger in memory for the assembler (memoryEntrySource): the entries oldest first, filtered by
-// the personal boundary, executor and machine as the manager database does, listed newest first and paged by index.
+// memEntrySource is a ledger in memory for the assembler (memoryEntrySource): the entries oldest first, filtered by the personal boundary, executor and machine as the manager database does, listed newest first and paged by index.
 type memEntrySource struct {
 	entries []proto.AssistantEntry
 	listed  int
@@ -61,9 +60,7 @@ func (m *memEntrySource) NewestAssistantEntries(_ context.Context, p proto.Assis
 	return out, nil
 }
 
-// Fake entries, oldest first: a finance rule said in qa-finance (tagged finance, personal), a general personal entry
-// from qa-plain (its conversation tagged with none), an entry from qa-plain whose conversation was never tagged, an
-// entry from the health space, and a general entry of the main track any executor may use.
+// Fake entries, oldest first: a finance rule said in qa-finance (tagged finance, personal), a general personal entry from qa-plain (its conversation tagged with none), an entry from qa-plain whose conversation was never tagged, an entry from the health space, and a general entry of the main track any executor may use.
 var (
 	entryQAFinance = proto.AssistantEntry{ID: "entry-qa-finance", Type: "rule", Text: "qa: monthly budget totals, 记账按月汇总",
 		OriginSpace: "qa-finance", Category: []string{categoryFinance}, Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-finance-1"},
@@ -81,14 +78,12 @@ var (
 		Source: proto.AssistantEntrySource{Machine: "qa-machine", Session: "qa-main"}, Scope: proto.AssistantEntryScope{Executor: "any"}, Status: "active"}
 )
 
-// memoryAssembleService is infoUseService with the fake ledger, the owner's computer qa-machine, and the conversations
-// qa-main and qa-plain-1 tagged with no category (qa-plain-2 never tagged).
+// memoryAssembleService is infoUseService with the fake ledger, the owner's computer qa-machine, and the conversations qa-main and qa-plain-1 tagged with no category (qa-plain-2 never tagged).
 func memoryAssembleService(t *testing.T) (*Service, *fakeHub, *infoCategoryMemStore, *memEntrySource) {
 	t.Helper()
 	ctx := context.Background()
 	s, f, st := infoUseService(t)
-	// The hello lists qa-machine as the assistant's: the effective settings keep a MachineID only when it is one of
-	// hello.Assistant.Machines, so without it the owner's computer reads as "" and no start sees personal entries.
+	// The hello lists qa-machine as the assistant's: the effective settings keep a MachineID only when it is one of hello.Assistant.Machines, so without it the owner's computer reads as "" and no start sees personal entries.
 	f.mu.Lock()
 	f.hello.Assistant.MachineID = "qa-machine"
 	f.hello.Assistant.Machines = []string{"qa-machine"}
@@ -108,8 +103,7 @@ func memoryAssembleService(t *testing.T) (*Service, *fakeHub, *infoCategoryMemSt
 	return s, f, st, src
 }
 
-// With no model for info.tag a sensitive entry stays sensitive (memoryEntryUses): one from the health space carries
-// its track's health category, and one said in a conversation tagged finance before stays finance, never general.
+// With no model for info.tag a sensitive entry stays sensitive (memoryEntryUses): one from the health space carries its track's health category, and one said in a conversation tagged finance before stays finance, never general.
 func TestMemoryEntryStaysSensitiveWithoutTagging(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, src := memoryAssembleService(t)
@@ -118,8 +112,7 @@ func TestMemoryEntryStaysSensitiveWithoutTagging(t *testing.T) {
 	if u := info(entryQAHealth); !u.Known || strings.Join(u.Categories, ",") != "health" {
 		t.Errorf("health, no tagging: %+v, want health", u)
 	}
-	// The categories a conversation was tagged with before still count with no model now: an entry said in a
-	// conversation tagged finance stays finance, never general.
+	// The categories a conversation was tagged with before still count with no model now: an entry said in a conversation tagged finance stays finance, never general.
 	if err := s.tagConversation(ctx, "qa-plain-2", []string{categoryFinance}, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -129,9 +122,7 @@ func TestMemoryEntryStaysSensitiveWithoutTagging(t *testing.T) {
 	}
 }
 
-// An entry from the health space that states no track, one whose conversation cannot be told, and one that states
-// qa-plain but was said in qa-finance: none of them reaches a recall in the main conversation, whether or not
-// anything is tagged.
+// An entry from the health space that states no track, one whose conversation cannot be told, and one that states qa-plain but was said in qa-finance: none of them reaches a recall in the main conversation, whether or not anything is tagged.
 func TestMemoryEntryTrackIsItsConversations(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, _ := memoryAssembleService(t)
@@ -152,8 +143,7 @@ func TestMemoryEntryTrackIsItsConversations(t *testing.T) {
 	}
 }
 
-// Acceptance (a): a sensitive entry from another track appears 0 times in the main conversation's standing channel,
-// which carries the main track's entries and personal general ones from elsewhere; in its own track it is carried.
+// Acceptance (a): a sensitive entry from another track appears 0 times in the main conversation's standing channel, which carries the main track's entries and personal general ones from elsewhere; in its own track it is carried.
 func TestMemoryStandingNeverCarriesSensitiveFromElsewhere(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, _ := memoryAssembleService(t)
@@ -182,8 +172,7 @@ func TestMemoryStandingNeverCarriesSensitiveFromElsewhere(t *testing.T) {
 	}
 }
 
-// Acceptance (b): when the conversation's categories carry finance, a recall returns the finance entry; otherwise not.
-// An entry whose categories are not known is never recalled elsewhere.
+// Acceptance (b): when the conversation's categories carry finance, a recall returns the finance entry; otherwise not. An entry whose categories are not known is never recalled elsewhere.
 func TestMemoryRecallFollowsTheConversationsCategories(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, src := memoryAssembleService(t)
@@ -204,16 +193,13 @@ func TestMemoryRecallFollowsTheConversationsCategories(t *testing.T) {
 		t.Errorf("recall while a turn waits = %s", got)
 	}
 	s.infoTagWaiting.Set("qa-main", false)
-	// A general conversation of another track recalls its own track's entries, untagged ones included, and not the
-	// main track's entry, finance by now through its conversation.
+	// A general conversation of another track recalls its own track's entries, untagged ones included, and not the main track's entry, finance by now through its conversation.
 	if got := entryIDList(s.recallMemory(ctx, "qa-plain-1", src.entries).Entries); !slices.Equal(got, []string{"entry-qa-plain", "entry-qa-untagged"}) {
 		t.Errorf("recall in qa-plain = %s", got)
 	}
 }
 
-// Acceptance (c): a dispatched task's first message carries sensitive entries only after the owner's Start on a plan
-// whose words were tagged with every one of their categories (PlanTask.MemoryTopic); general entries go when the
-// task's words bear on them, and personal ones only to the owner's computer.
+// Acceptance (c): a dispatched task's first message carries sensitive entries only after the owner's Start on a plan whose words were tagged with every one of their categories (PlanTask.MemoryTopic); general entries go when the task's words bear on them, and personal ones only to the owner's computer.
 func TestMemoryHandOffCarriesOnlyWhatTheTaskMatches(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, _ := memoryAssembleService(t)
@@ -229,8 +215,7 @@ func TestMemoryHandOffCarriesOnlyWhatTheTaskMatches(t *testing.T) {
 		}
 	}
 
-	// No start that passed no confirmation carries a sensitive entry, whatever its text says: a plan the hub started
-	// without asking, a plan whose words were general, and a leader's worker.
+	// No start that passed no confirmation carries a sensitive entry, whatever its text says: a plan the hub started without asking, a plan whose words were general, and a leader's worker.
 	unconfirmed := task
 	unconfirmed.OwnerStarted = false
 	general := task
@@ -270,8 +255,7 @@ func TestMemoryInboxCarriesNoSensitiveEntry(t *testing.T) {
 	}
 }
 
-// decisions_query is a recall: the finance decision from qa-finance reaches the main conversation only once it
-// carries finance (scene 2), through the tool itself.
+// decisions_query is a recall: the finance decision from qa-finance reaches the main conversation only once it carries finance (scene 2), through the tool itself.
 func TestMemoryDecisionsQueryIsARecall(t *testing.T) {
 	ctx := context.Background()
 	s, _, st, _ := memoryAssembleService(t)
@@ -302,8 +286,7 @@ func TestMemoryDecisionsQueryIsARecall(t *testing.T) {
 	}
 }
 
-// entriesMemStore is the fake ledger as the manager database's entries (entriesStore) on the info categories' store,
-// for the tools that read it.
+// entriesMemStore is the fake ledger as the manager database's entries (entriesStore) on the info categories' store, for the tools that read it.
 type entriesMemStore struct {
 	*infoCategoryMemStore
 	entries []proto.AssistantEntry
@@ -333,8 +316,7 @@ func (m *entriesMemStore) AssistantEntry(_ context.Context, id string) (proto.As
 	return proto.AssistantEntry{}, db.ErrEntryNotFound
 }
 
-// The user's own extension (trust owner, such as their memory extension) reads every track's memory, qa-finance's
-// included; a third party's does not without a finance grant (scene 6).
+// The user's own extension (trust owner, such as their memory extension) reads every track's memory, qa-finance's included; a third party's does not without a finance grant (scene 6).
 func TestMemoryOwnerExtensionReadsEveryTrack(t *testing.T) {
 	ctx := context.Background()
 	st := &trustMemStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{

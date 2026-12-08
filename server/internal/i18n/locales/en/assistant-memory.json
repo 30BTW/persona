@@ -14,5 +14,7 @@
   "merge_report_truncated": "The text above is cut short; the whole file is in the backup.",
   "invalid": "Check the title, category and text, then try saving again.",
   "changed": "This memory changed while you were editing. Copy your changes, then reopen it.",
-  "unavailable": "Persona couldn't safely make that change to this memory."
+  "unavailable": "Persona couldn't safely make that change to this memory.",
+  "provenance_tail": " (from: {places})",
+  "provenance_separator": ", "
 }

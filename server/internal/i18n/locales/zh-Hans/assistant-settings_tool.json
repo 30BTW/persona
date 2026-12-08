@@ -352,6 +352,8 @@
   "change_memory_dreaming": "「自动整理偏好记忆」：{before} → {after}",
   "title_memory_entity_non_main": "其他对话的实体提及记忆",
   "change_memory_entity_non_main": "「其他对话的实体提及记忆」：{before} → {after}。从下一条消息起生效；主对话的行为保持不变。",
+  "title_memory_applicability": "记忆适用条件核对与下发记录",
+  "change_memory_applicability": "「记忆适用条件核对与下发记录」：{before} → {after}。从下一条消息起生效；后台只记录条目编号和元数据，不记录正文。",
   "title_orchestration_policy": "任务编排方式",
   "title_leader_acceptance_prompt": "专项负责人验收指引",
   "title_auto_review_focus_prompt": "自动代码审查重点",

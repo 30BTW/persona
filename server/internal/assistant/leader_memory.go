@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -72,9 +73,13 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 	if slug == "" {
 		return "", nil
 	}
+	var delivered []proto.AssistantEntry
+	defer func() { s.journalMemory(ctx, session, "leader", "leader_project", delivered, slug) }()
+	f := assembleFor{}
+	s.checkMemoryApplicability(ctx, &f, session, "leader", slug)
 	left := leaderProjectMemoryMax
 	seenNorm := map[string]bool{}
-	addLine := func(source, raw string) bool {
+	addLine := func(source, raw string, whole ...bool) bool {
 		line := oneLine(prompts.ContextBody(raw))
 		if line == "" || left <= 0 {
 			return false
@@ -84,7 +89,7 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 			return false
 		}
 		if len(line) > left {
-			if left < 32 {
+			if len(whole) > 0 && whole[0] || left < 32 {
 				return false
 			}
 			line = clipUTF8Bytes(line, left)
@@ -129,7 +134,7 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 	if checkDedup == nil {
 		checkDedup = s.standingTurnDedup(ctx, session, b)
 	}
-	visible := s.nonSensitiveExtensionEntries(ctx, session, b)
+	visible := s.nonSensitiveExtensionEntries(ctx, session, b, f)
 	type matched struct {
 		entry memoryExtensionEntry
 		order int
@@ -150,8 +155,13 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 		return cmp.Compare(y.order, x.order)
 	})
 	for _, h := range hits {
-		if addLine("project/"+slug+"/memory/"+h.entry.ID, h.entry.Text) {
+		text := h.entry.Text
+		if f.MemoryCheck {
+			text += memoryapp.ProvenanceTail(h.entry.Where, f.MemoryPlace, f.MemoryMain, f.MemoryLang)
+		}
+		if addLine("project/"+slug+"/memory/"+h.entry.ID, text, f.MemoryCheck) {
 			dedup.Add(memoryExtensionIDPrefix+h.entry.ID, normalizeMemoryLine(h.entry.Text))
+			delivered = append(delivered, proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + h.entry.ID), MemoryExtension: h.entry.Source})
 		}
 		if left == 0 {
 			break

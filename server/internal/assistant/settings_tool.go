@@ -481,6 +481,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 				return fmt.Sprint(s.memoryEntityNonMainOn(ctx)), nil
 			},
 			set: s.setMemoryEntityNonMain},
+		{Setting: settings.ManagerEntry(memoryApplicabilitySettingKey, getSet),
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(s.memoryApplicabilityOn(ctx)), nil
+			},
+			set: s.setMemoryApplicability},
 		s.trustSetting(),
 		s.urgentRulesSetting(), // urgent_call_rules.go
 	}
@@ -847,6 +852,7 @@ const (
 	todosV2DigestWindowMinutesSettingKey = "assistant.todos_v2_digest_window_minutes"
 	memoryExtensionStandingSettingKey    = "assistant.memory_extension_standing_bytes"
 	memoryEntityNonMainSettingKey        = "assistant.memory_entity_non_main"
+	memoryApplicabilitySettingKey        = "assistant.memory_applicability"
 )
 
 // memoryExtensionStandingBytesInvalid is the refusal of a standing budget that is not one of
@@ -1516,6 +1522,14 @@ func (s *Service) setMemoryEntityNonMain(ctx context.Context, v json.RawMessage)
 		return i18n.T(l, "assistant-settings_tool.change_memory_entity_non_main", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.MemoryEntityNonMain },
 		memoryEntityNonMainSettingKey+" is %v from the next message on (entity-mentioned memory also reaches the owner's direction leaders, space/track and ordinary non-main conversations; the main chat is unchanged).")
+}
+
+// setMemoryApplicability sets the H2 triple-check and delivery-journal switch; the generic bool path rejects non-booleans.
+func (s *Service) setMemoryApplicability(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setBoolSetting(ctx, v, s.memoryApplicabilityOn, memoryApplicabilitySettingKey+" is unchanged", func(l i18n.Lang, before, after string) string {
+		return i18n.T(l, "assistant-settings_tool.change_memory_applicability", i18n.Args{"before": before, "after": after})
+	}, func(v *Settings) **bool { return &v.MemoryApplicability },
+		memoryApplicabilitySettingKey+" is %v from the next message on (triple-carrying memory entries are checked against the current place, actor and time, and delivered entry ids are journaled without text).")
 }
 
 func (s *Service) setCloseEndedTerminals(ctx context.Context, v json.RawMessage) (*ownChange, error) {

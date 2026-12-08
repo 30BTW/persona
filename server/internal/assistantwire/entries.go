@@ -8,10 +8,17 @@ import (
 )
 
 const MethodAssistantEntriesList = "assistant.entries.list"
+const MethodAssistantMemoryDeliveriesList = "assistant.memory_deliveries.list"
 const EventAssistantEntriesChanged = "assistant.entries.changed"
 
 type AssistantEntriesParams = proto.AssistantEntriesParams
 type AssistantEntriesResult = proto.AssistantEntriesResult
+
+// The H2-B delivery journal query (assistant.entries.read). The extension
+// manager supplies the authenticated caller id; params never name it.
+type AssistantMemoryDeliveriesParams = proto.AssistantMemoryDeliveriesParams
+type AssistantMemoryDelivery = proto.AssistantMemoryDelivery
+type AssistantMemoryDeliveriesResult = proto.AssistantMemoryDeliveriesResult
 
 var AssistantEntriesListMethod = buswire.Method[AssistantEntriesParams, AssistantEntriesResult]{Name: MethodAssistantEntriesList}
 

@@ -732,6 +732,18 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"visibility rules are unchanged. Applies from the next message; turning it off restores main-only behavior at once.",
 			Value: "true or false (default false)",
 		},
+		"assistant.memory_applicability": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_memory_applicability"),
+			About: "off (the default): memory-extension entries are assembled exactly as before, even when they carry the optional " +
+				"where/who/when blocks, and no delivery journal is written. On: an entry with a block is checked against the current " +
+				"system/space/project/task line, the main/leader/worker/background role and its start/end dates or closed to-do event; " +
+				"a proven mismatch is left out while unknown facts fail open. The existing sensitivity, owner-personal, scene, budget " +
+				"and per-turn deduplication rules are unchanged. The same switch records the extension-local entry ids actually " +
+				"delivered, the conversation, role, space/project, scene and time for 30 days; entry text is never recorded and the " +
+				"memory lines shown to the assistant never print ids. An authorized memory extension can query its own ids and date " +
+				"range through assistant.memory_deliveries.list. Applies from the next message; off is the one-step rollback.",
+			Value: "true or false (default false)",
+		},
 	}
 })
 
@@ -823,6 +835,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.task_lessons":                        "title_task_lessons",
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",
+	"assistant.memory_applicability":                "title_memory_applicability",
 	"assistant.close_ended_terminals":               "title_close_ended_terminals",
 	"assistant.agent_card_supervision":              "title_agent_card_supervision",
 	"assistant.agent_cards_to_owner":                "title_agent_cards_to_owner",

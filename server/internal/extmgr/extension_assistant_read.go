@@ -19,7 +19,7 @@ func (ps *extensions) extensionAssistantCall(ctx context.Context, id, method str
 	switch method {
 	case assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages:
 		scope = extension.ScopeAssistantRead
-	case assistantwire.MethodAssistantEntriesList, assistantwire.MethodAssistantRulebooksList:
+	case assistantwire.MethodAssistantEntriesList, assistantwire.MethodAssistantRulebooksList, assistantwire.MethodAssistantMemoryDeliveriesList:
 		scope = extension.ScopeAssistantEntriesRead
 	case assistantwire.MethodAssistantMemory:
 		scope = extension.ScopeAssistantMemoryRead
@@ -33,7 +33,8 @@ func (ps *extensions) extensionAssistantCall(ctx context.Context, id, method str
 	if ps.h == nil {
 		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: errAssistantOffline.Error()}
 	}
-	if method == assistantwire.MethodAssistantEntriesList || method == assistantwire.MethodAssistantRulebooksList {
+	if method == assistantwire.MethodAssistantEntriesList || method == assistantwire.MethodAssistantRulebooksList ||
+		method == assistantwire.MethodAssistantMemoryDeliveriesList {
 		// The entries ledger names its reader itself (#13106). Forward both wire bodies as raw JSON.
 		var out json.RawMessage
 		if err := ps.h.kbAsk(assistantwire.WithEntriesReader(ctx, id), method, params, &out); err != nil {

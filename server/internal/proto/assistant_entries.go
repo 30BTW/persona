@@ -212,9 +212,10 @@ type AssistantEntryPlace struct {
 // value, Places the set of places the entry was said in or used at, and
 // Excluded the places the owner corrected as not applicable.
 type AssistantEntryWhere struct {
-	Mode     AssistantEntryApplicabilityMode `json:"mode"`
-	Places   []AssistantEntryPlace           `json:"places,omitempty"`
-	Excluded []AssistantEntryPlace           `json:"excluded,omitempty"`
+	Mode       AssistantEntryApplicabilityMode `json:"mode"`
+	Places     []AssistantEntryPlace           `json:"places,omitempty"`
+	Excluded   []AssistantEntryPlace           `json:"excluded,omitempty"`
+	Reincluded []AssistantEntryPlace           `json:"reincluded,omitempty"`
 }
 
 // AssistantEntryWho is the "who" applicability block: the actor roles the entry
@@ -240,6 +241,68 @@ type AssistantEntryWhen struct {
 	Mode  AssistantEntryApplicabilityMode `json:"mode"`
 	Start string                          `json:"start,omitempty"`
 	End   *AssistantEntryWhenEnd          `json:"end,omitempty"`
+}
+
+// AssistantMemoryEntryID is an extension-local memory.entries id (without the
+// hub's memory-extension: prefix). Opaque: never parsed by the hub.
+type AssistantMemoryEntryID string
+
+// AssistantMemoryConversationID is the receiving assistant conversation's
+// stable id; empty for a worker/background delivery with no such conversation.
+type AssistantMemoryConversationID string
+
+// AssistantMemoryRole is the executor role recorded for a delivery round.
+// The empty value means the current role could not be determined.
+type AssistantMemoryRole string
+
+const (
+	AssistantMemoryRoleMain       AssistantMemoryRole = "main"
+	AssistantMemoryRoleLeader     AssistantMemoryRole = "leader"
+	AssistantMemoryRoleWorker     AssistantMemoryRole = "worker"
+	AssistantMemoryRoleBackground AssistantMemoryRole = "background"
+)
+
+// Valid reports whether r is one of the four known roles (empty is the
+// explicit unknown value, not a valid named role).
+func (r AssistantMemoryRole) Valid() bool {
+	switch r {
+	case AssistantMemoryRoleMain, AssistantMemoryRoleLeader, AssistantMemoryRoleWorker, AssistantMemoryRoleBackground:
+		return true
+	}
+	return false
+}
+
+// AssistantMemoryDeliveriesParams is assistant.memory_deliveries.list: the
+// calling memory extension asks which of its own entry ids were actually
+// delivered in the time range. Since is inclusive and Until exclusive; the
+// zero Until means no upper bound.
+type AssistantMemoryDeliveriesParams struct {
+	EntryIDs []AssistantMemoryEntryID `json:"entry_ids"`
+	Since    time.Time                `json:"since"`
+	Until    time.Time                `json:"until,omitzero"`
+	Limit    int                      `json:"limit,omitempty"`
+}
+
+// AssistantMemoryDelivery is one recorded delivery round of one calling
+// extension. It carries entry ids and assembly metadata only, never entry
+// text. ConversationID is empty for a dispatched worker or background path
+// with no receiving assistant conversation; Space and Project are empty when
+// the assembly could not establish them.
+type AssistantMemoryDelivery struct {
+	DeliveredAt    time.Time                     `json:"delivered_at"`
+	EntryIDs       []AssistantMemoryEntryID      `json:"entry_ids"`
+	ConversationID AssistantMemoryConversationID `json:"conversation_id"`
+	Actor          AssistantMemoryRole           `json:"actor"`
+	Space          string                        `json:"space"`
+	Project        string                        `json:"project"`
+	Scene          string                        `json:"scene"`
+}
+
+// AssistantMemoryDeliveriesResult is the read-only answer: matching rounds
+// newest first and the journal's retention in days.
+type AssistantMemoryDeliveriesResult struct {
+	Deliveries    []AssistantMemoryDelivery `json:"deliveries"`
+	RetentionDays int                       `json:"retention_days"`
 }
 
 // AssistantEntryDecision keeps unknown reversibility distinct from an explicit no.
@@ -283,10 +346,14 @@ type AssistantEntry struct {
 	// extension entry (H1 protocol layer; schema/extension/memory.schema.json).
 	// Absent on every legacy entry, so the zero wire and every entry that does
 	// not carry the blocks encode byte-identically; the assembler does not
-	// filter or rewrite on them until the H2 assembly check.
+	// filter or rewrite on them while the H2 switch is off; memoryapp evaluates them when it is on.
 	Where *AssistantEntryWhere `json:"where,omitempty"`
 	Who   *AssistantEntryWho   `json:"who,omitempty"`
 	When  *AssistantEntryWhen  `json:"when,omitempty"`
+	// MemoryExtension is the extension id that supplied a memory-source entry.
+	// It is assembly-only provenance for the delivery journal and is never part
+	// of the ledger wire (the custom marshal and json tag both omit it).
+	MemoryExtension string `json:"-"`
 }
 
 // MarshalJSON keeps the ledger entry's original wire bytes: every field in

@@ -204,7 +204,7 @@ func TestAssistantEntryZeroWire(t *testing.T) {
 	for i := 0; i < typ.NumField(); i++ {
 		tag := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
 		opts := typ.Field(i).Tag.Get("json")
-		if strings.Contains(opts, "omitempty") {
+		if tag == "-" || strings.Contains(opts, "omitempty") {
 			continue
 		}
 		if _, ok := keys[tag]; !ok {
