@@ -61,7 +61,7 @@ const catalog = (): ModelPurpose[] => {
   const use = (id: string, parent: ModelPurpose, extra: Partial<ModelPurpose>): ModelPurpose => ({
     ...parent, id, parent: parent.id, category_id: parent.id, uses: undefined, runtimes: undefined, fields, revision: 0, inherited_from: parent.name, ...extra,
   });
-  const lark = use("lark.agent", agents, { name: "Lark /agent", launch: "headless", inherited_from: "Agents" });
+  const lark = use("lark.agent", main, { name: "Lark /agent", group: "Agents", launch: "headless", inherited_from: main.name });
   const supervise = use("assistant.supervise", main, { name: "Background supervisor", description: "Follows up the tasks Persona hands out." });
   const extension = use("extension.notes", kb, { name: "Notes extension", fields: ["provider", "model"], ...stored["extension.notes"] });
   const hubs = [main, agents, kb, triage, lark, supervise];
@@ -714,7 +714,7 @@ describe("the meeting uses' models (#7980)", () => {
   it("leaves the background supervisor, Lark /agent and the extension's purpose as they were", async () => {
     await render();
     expect(row("assistant.supervise").textContent).toContain("Follows Main chat");
-    expect(row("lark.agent").textContent).toContain(t("settings-modelconfiguration.lark_headless_inheritance"));
+    expect(row("lark.agent").textContent).toContain(t("settings-modelconfiguration.follows_conversation_defaults"));
     expect(row("extension.notes").textContent).toContain("Follows Information processing");
     await open("assistant.supervise");
     expect(button(t("settings-modelconfiguration.restore"), dialog())).toBeDefined();

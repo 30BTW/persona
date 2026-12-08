@@ -47,6 +47,22 @@ struct ModelConfigurationModelTests {
         #expect(page.inheritanceStatus(purpose) == String(localized: "Follow Agents"))
     }
 
+    @Test func currentLarkCatalogFollowsConversationDefaultsInsteadOfAgents() async throws {
+        var raw = Self.lark
+        raw = raw.replacingOccurrences(of: "\"category_id\":\"agent.new\"", with: "\"category_id\":\"assistant\"")
+        raw = raw.replacingOccurrences(of: "\"parent\":\"agent.new\"", with: "\"parent\":\"assistant\"")
+        raw = raw.replacingOccurrences(of: "\"inherited_from\":\"Agents\"", with: "\"inherited_from\":\"assistant\"")
+        let purpose = try JSON.decoder.decode(ModelPurpose.self, from: Data(raw.utf8))
+        #expect(ModelConfigurationModel.followsConversationDefaults(purpose))
+        #expect(!ModelConfigurationModel.followsAgents(purpose))
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: #"{"purpose":\#(purpose),"providers":\#(Self.providers)}"#)
+        let page = make(hub)
+        await page.load(purposeID: "lark.agent")
+        #expect(page.inheritanceStatus(purpose) == String(localized: "Follow Conversation defaults"))
+        #expect(page.followLabel == String(localized: "Follow Conversation defaults"))
+    }
+
     @Test func returningFromTheModelPickerKeepsTheCompleteIndependentDraft() async {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: Self.larkDetail)

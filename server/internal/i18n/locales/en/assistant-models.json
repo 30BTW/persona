@@ -40,7 +40,7 @@
   "desc_inbox_triage": "Sorts and summarizes what comes into the Inbox and judges its importance. The same model reads why an agent stopped and judges what the AI twin takes up. Many small calls.",
   "desc_agent_delegate": "Decides whether an agent's question is yours to answer, and answers the ones that are not. A wrong answer goes straight to the agent.",
   "desc_inbox_agent": "The AI twin's runs: an agent handles an Inbox item and drafts the reply for you to send.",
-  "desc_lark_agent": "Agents you start by sending /agent in Lark.",
+  "desc_lark_agent": "Lark requests started by the trigger prefix (default /agent) or by mentioning yourself in your own message. Empty fields follow Conversation defaults.",
   "desc_inbox_judge": "Judges whether the AI twin should take up an Inbox item.",
   "desc_agent_triage": "Reads why an agent stopped: finished, waiting on something, or needing you.",
   "desc_info_tag": "Tags what a conversation says with categories such as health or money, so it is used only where it fits.",

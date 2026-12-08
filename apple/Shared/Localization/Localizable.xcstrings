@@ -157195,29 +157195,6 @@
       },
       "extractionState": "manual"
     },
-    "Only applies to Lark /agent, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only applies to Lark /agent, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lark /agent のみに適用され、他の Agents には影響しません。空欄は Agents の設定に従います。プロバイダーを変更すると、以前のモデルと思考量がクリアされます。「Agents に従う」を選んで保存すると、個別設定を解除できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅用于飞书 /agent，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考深度。选择「跟随 Agents」并保存，即可清除独立设置。"
-          }
-        }
-      }
-    },
     "Only applies to the Inbox's AI twin, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings.": {
       "extractionState": "manual",
       "localizations": {
@@ -296659,6 +296636,75 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂不支持的记录类型（如搜索卡片或子任务事件）"
+          }
+        }
+      }
+    },
+    "Only applies to Lark /agent requests started by the trigger prefix or self-mention, not the main chat or scheduled tasks. Empty fields follow Conversation defaults. Changing the provider clears the previous model and thinking effort. Choose Follow Conversation defaults and save to clear the independent settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only applies to Lark /agent requests started by the trigger prefix or self-mention, not the main chat or scheduled tasks. Empty fields follow Conversation defaults. Changing the provider clears the previous model and thinking effort. Choose Follow Conversation defaults and save to clear the independent settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lark のトリガー接頭辞（既定は /agent）または自分へのメンションから開始した会話のみに適用され、メインチャットと定时タスクには影響しません。空欄は会話の既定値に従います。プロバイダーを変更すると、以前のモデルと思考量がクリアされます。「会話の既定値に従う」を選んで保存すると、個別設定を解除できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅用于飞书触发前缀（默认 /agent）或 @自己开启的对话，不影响主对话和定时任务。留空的字段跟随对话默认值。更换供应商会清除原来的模型和思考深度。选择「跟随对话默认值」并保存，即可清除独立设置。"
+          }
+        }
+      }
+    },
+    "Follow Conversation defaults": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Conversation defaults"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随对话默认值"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話の既定値に従う"
+          }
+        }
+      }
+    },
+    "Conversation defaults": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation defaults"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话默认值"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話の既定値"
           }
         }
       }

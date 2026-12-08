@@ -2086,6 +2086,10 @@ func (s *Service) conversationModelPurpose(ctx context.Context, machine, sid str
 	if s.isBackground(ctx, sid) {
 		return models.PurposeSupervise
 	}
+	if s.larkAgentConversation(ctx, machine, sid) &&
+		(!s.larkAgentChannelOrigin(ctx, machine, sid) || s.larkAgentOverrideSaved(ctx)) {
+		return models.PurposeLarkAgent
+	}
 	return "assistant"
 }
 

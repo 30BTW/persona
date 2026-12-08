@@ -21,8 +21,10 @@ import (
 func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	s, f, st := modelService(t)
 	ctx := context.Background()
-	inherited := ModelBinding{Provider: "launcher.claude", Model: "agents-default", Effort: "medium"}
-	setModel(t, s, "agent.new", inherited)
+	inherited := ModelBinding{Provider: "launcher.claude", Model: "conversation-default", Effort: "medium"}
+	setModel(t, s, "assistant", inherited)
+	agentsBinding := ModelBinding{Provider: "launcher.claude", Model: "agents-default", Effort: "high"}
+	setModel(t, s, "agent.new", agentsBinding)
 	legacy := models.ModelRecord{Revision: 42, Binding: ModelBinding{Provider: "launcher.retired", Model: "retired", Effort: "low"}}
 	if err := st.PutSetting(ctx, models.ModelKey(models.PurposeLarkAgent), legacy); err != nil {
 		t.Fatal(err)
@@ -32,7 +34,7 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	assertState := func(want ModelBinding, revision int64, overridden bool) {
 		t.Helper()
 		p := purposeOf(t, s, models.PurposeLarkAgent)
-		if p.Effective != want || p.Revision != revision || p.CategoryID != "agent.new" || p.Parent != "agent.new" ||
+		if p.Effective != want || p.Revision != revision || p.CategoryID != "assistant" || p.Parent != "assistant" ||
 			!slices.Equal(p.Fields, []string{"provider", "model", "effort", "permission_mode"}) {
 			t.Fatalf("purpose: %+v; want binding %+v at revision %d", p, want, revision)
 		}
@@ -67,8 +69,8 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 		if _, err := st.Setting(ctx, models.ModelKey(models.PurposeLarkAgent), &untouched); err != nil || !reflect.DeepEqual(untouched, legacy) {
 			t.Fatalf("dormant record changed: %+v %v", untouched, err)
 		}
-		if b, err := s.models().ResolveModel(ctx, "inbox.agent"); err != nil || b != inherited {
-			t.Fatalf("another Agents purpose changed: %+v %v", b, err)
+		if b, err := s.models().ResolveModel(ctx, "inbox.agent"); err != nil || b != agentsBinding {
+			t.Fatalf("the Agents twin no longer follows Agents: %+v %v", b, err)
 		}
 	}
 
@@ -96,9 +98,9 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("reset: %d %s", w.Code, w.Body.String())
 	}
-	t.Run("reset follows Agents again", func(t *testing.T) { assertState(inherited, 3, false) })
-	inherited.Model = "agents-changed"
-	setModel(t, s, "agent.new", inherited)
+	t.Run("reset follows conversation defaults again", func(t *testing.T) { assertState(inherited, 3, false) })
+	inherited.Model = "conversation-changed"
+	setModel(t, s, "assistant", inherited)
 	assertState(inherited, 3, false)
 	// The saved override survives a manager restart, without restoring the retired namespace.
 	s2 := newServiceOn(t, f, st)
@@ -205,7 +207,7 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 	}
 	f.answerNode(assistantwire.DeviceLaunchersModelCheck, nil)
 
-	// Inheriting traex or pi from agent.new surfaces clear incompatibility status (never "未验证").
+	// Inheriting traex or pi from the conversation defaults surfaces clear incompatibility status (never "未验证").
 	for _, tc := range []struct {
 		provider string
 		label    string
@@ -213,7 +215,7 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 		{"launcher.traex", "traex"},
 		{"launcher.pi", "pi"},
 	} {
-		setModel(t, s, "agent.new", ModelBinding{Provider: tc.provider})
+		setModel(t, s, "assistant", ModelBinding{Provider: tc.provider})
 		got := purposeOf(t, s, models.PurposeLarkAgent)
 		wantStatus := models.Mc(l, "status_lark_agent_incompatible", i18n.Args{"launcher": tc.label})
 		if got.Effective.Provider != tc.provider || got.Status != wantStatus || got.Status == models.ModelUnverified || !got.ProviderIncompatible {
@@ -221,7 +223,7 @@ func TestLarkAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 		}
 	}
 	// Companion agy (Assistant=true) is compatible with lark.agent and clears the status.
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy"})
+	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.agy"})
 	if got := purposeOf(t, s, models.PurposeLarkAgent); got.Status != models.ModelUnverified || got.ProviderIncompatible {
 		t.Fatalf("lark.agent inheriting companion agy status = %q incompatible=%v, want %q / false", got.Status, got.ProviderIncompatible, models.ModelUnverified)
 	}

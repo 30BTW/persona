@@ -40,7 +40,7 @@
   "desc_inbox_triage": "分拣、摘要收件箱里的新内容并判断重要性。同一个模型还判断 Agent 为什么停下、哪些事交给 AI 分身。调用多而小。",
   "desc_agent_delegate": "判断 Agent 的提问要不要你来答，不用你答的替你答。答错了会直接到 Agent 那里。",
   "desc_inbox_agent": "AI 分身的执行：由 Agent 处理收件箱里的一件事并草拟回复，等你发送。",
-  "desc_lark_agent": "你在飞书里发 /agent 启动的 Agent。",
+  "desc_lark_agent": "在飞书里用触发前缀（默认 /agent）或在本人消息里 @自己开启的对话。留空时跟随对话默认值，不影响主对话和定时任务。",
   "desc_inbox_judge": "判断收件箱里的一件事要不要交给 AI 分身处理。",
   "desc_agent_triage": "判断 Agent 为什么停下：做完了、在等别的事，还是需要你。",
   "desc_info_tag": "给对话内容标上健康、财务等类别，让它只在合适的地方被使用。",

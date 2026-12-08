@@ -456,6 +456,10 @@ func TestSixModelCategoriesCatalog(t *testing.T) {
 			if p.CategoryID != "agent.new" || p.Parent != "agent.new" || len(p.Fields) == 0 {
 				t.Fatalf("%s missing independent editor: %+v", p.ID, p)
 			}
+		} else if p.ID == models.PurposeLarkAgent {
+			if p.CategoryID != "assistant" || p.Parent != "assistant" || len(p.Fields) == 0 {
+				t.Fatalf("lark.agent must follow conversation defaults: %+v", p)
+			}
 		} else if p.ID == models.PurposeMain || p.ID == models.PurposeSupervise || p.ID == purposeMeetingRoom {
 			if p.CategoryID != "assistant" || p.Parent != "assistant" || p.Launch != "headless" || len(p.Uses) != 0 || len(p.Fields) == 0 {
 				t.Fatalf("%s missing independent editor: %+v", p.ID, p)

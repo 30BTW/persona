@@ -193,9 +193,16 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         return SessionModes.assistantModes.first { $0.id == mode }?.detail
     }
 
-    /// A use of Agents the hub lets the user set apart (Lark /agent, the Inbox's AI twin): fields of its own, following
-    /// Agents while they are empty. An older hub sends no fields for it, and it stays a read-only use of Agents.
-    static func followsAgents(_ p: ModelPurpose) -> Bool { p.parent == "agent.new" && p.hasWritableFields }
+    /// A use of Agents the hub lets the user set apart (the Inbox's AI twin): fields of its own, following Agents while
+    /// empty. Lark /agent follows Conversation defaults on a current hub; an older catalog still says agent.new and is
+    /// treated as the legacy Agents override.
+    static func followsAgents(_ p: ModelPurpose) -> Bool {
+        p.parent == "agent.new" && p.hasWritableFields && p.id != "lark.agent"
+    }
+
+    static func followsConversationDefaults(_ p: ModelPurpose) -> Bool {
+        p.id == "lark.agent" && p.parent == "assistant" && p.hasWritableFields
+    }
 
     var isAgentsOverride: Bool { purpose.map(Self.followsAgents) ?? false }
 
@@ -213,16 +220,18 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     var isMainChatOverride: Bool { purpose.map(Self.followsMainChat) ?? false }
 
     /// A use set apart from its category (Agents or Main Chat), which it follows while its own fields are empty.
-    static func followsCategory(_ p: ModelPurpose) -> Bool { followsAgents(p) || followsMainChat(p) }
+    static func followsCategory(_ p: ModelPurpose) -> Bool { followsAgents(p) || followsMainChat(p) || followsConversationDefaults(p) }
 
-    /// 「Follow Agents」 or 「Follow Main Chat」: what the shown use follows while its fields are empty; nil for a category.
+    /// What the shown use follows while its fields are empty; nil for a category.
     var followLabel: String? {
         if isMainChatOverride { return String(localized: "Follow Main Chat") }
+        if let purpose, Self.followsConversationDefaults(purpose) { return String(localized: "Follow Conversation defaults") }
         return isAgentsOverride ? String(localized: "Follow Agents") : nil
     }
 
     func inheritanceStatus(_ p: ModelPurpose) -> String {
         guard p.override.isEmpty else { return String(localized: "Separately configured") }
+        if Self.followsConversationDefaults(p) { return String(localized: "Follow Conversation defaults") }
         return Self.followsMainChat(p) ? String(localized: "Follow Main Chat") : String(localized: "Follow Agents")
     }
 

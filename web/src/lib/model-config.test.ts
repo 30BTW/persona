@@ -121,11 +121,11 @@ describe("用途配置", () => {
     expect(modelSummary(purpose, providers)).toBe("常用启动器 · main · 思考 high");
   });
   it("sets apart only the uses of Agents the hub gives fields of their own", () => {
-    for (const id of ["lark.agent", "inbox.agent"]) {
-      expect(agentsOverride({ ...purpose, id, parent: "agent.new" })).toBe(true);
-      expect(agentsOverride({ ...purpose, id, parent: "agent.new", fields: [] })).toBe(false); // an older hub: read-only
-      expect(agentsOverride({ ...purpose, id, parent: "agent.new", fields: undefined })).toBe(false);
-    }
+    expect(agentsOverride({ ...purpose, id: "inbox.agent", parent: "agent.new" })).toBe(true);
+    expect(agentsOverride({ ...purpose, id: "inbox.agent", parent: "agent.new", fields: [] })).toBe(false); // an older hub: read-only
+    expect(agentsOverride({ ...purpose, id: "inbox.agent", parent: "agent.new", fields: undefined })).toBe(false);
+    // Lark follows Conversation defaults since #25834, even when an older hub still says agent.new.
+    expect(agentsOverride({ ...purpose, id: "lark.agent", parent: "agent.new" })).toBe(false);
     expect(agentsOverride({ ...purpose, id: "agent.new" })).toBe(false); // the category itself
     expect(agentsOverride({ ...purpose, id: "inbox.judge", parent: "inbox.triage" })).toBe(false);
   });
@@ -134,7 +134,7 @@ describe("用途配置", () => {
 describe("执行形态", () => {
   it("orders by kind and launch, with extension API purposes kept under Extensions", () => {
     const chat: ModelPurpose = { ...purpose, id: "assistant", launch: "headless" };
-    const lark: ModelPurpose = { ...purpose, parent: "agent.new", launch: "headless" };
+    const lark: ModelPurpose = { ...purpose, id: "lark.agent", parent: "assistant", category_id: "assistant", launch: "headless" };
     const agents: ModelPurpose = { ...purpose, id: "agent.new", launch: "engine" };
     const api: ModelPurpose = { ...purpose, id: "kb", kind: "api" };
     const extension: ModelPurpose = { ...api, id: "extension.example", parent: "kb" };
@@ -305,7 +305,7 @@ describe("the two meeting uses (#7980)", () => {
     ...purpose, id, name: id, kind: parent.kind, launch: parent.launch, parent: parent.id, category_id: parent.id, override: {}, fields, ...extra,
   });
   const twin = use("inbox.agent", agents, { launch: "headless" });
-  const lark = use("lark.agent", agents, { launch: "headless" });
+  const lark = use("lark.agent", main, { launch: "headless", group: "Agents" });
   const supervise = use("assistant.supervise", main, { inherited_from: "主对话" });
   const room = use("meeting.room", main, { inherited_from: "主对话", provider_ids: ["strong", "api"] });
   const minutes = use("meeting.minutes", kb, { inherited_from: "信息处理" });

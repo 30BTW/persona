@@ -304,10 +304,11 @@ type preparedChannelTurn struct {
 }
 
 type channelFirstTurn struct {
-	Text   string        `json:"text"`
-	Images []proto.Image `json:"images,omitempty"`
-	Main   bool          `json:"main,omitempty"`
-	Public bool          `json:"public,omitempty"`
+	Text    string        `json:"text"`
+	Images  []proto.Image `json:"images,omitempty"`
+	Main    bool          `json:"main,omitempty"`
+	Public  bool          `json:"public,omitempty"`
+	Purpose string        `json:"purpose,omitempty"`
 	// Epoch is the connected node's receipt lifetime. An older node can be
 	// called once, but its lost reply cannot authorize another start.
 	Epoch string                       `json:"epoch,omitempty"`
@@ -353,7 +354,7 @@ func (s *Service) dispatchChannelTurn(ctx context.Context, binding threadBinding
 			ctx = context.WithValue(ctx, channelStartKey{}, channelStartAttempt{machine: run.MachineID, epoch: start.Epoch, id: start.ID})
 		}
 		sess, err := s.Start(ctx, StartParams{Text: start.Text, Images: start.Images, Main: start.Main, MachineID: run.MachineID,
-			Origin: OriginChannel, OriginRef: binding.channel, Public: start.Public})
+			Purpose: start.Purpose, Origin: OriginChannel, OriginRef: binding.channel, Public: start.Public})
 		if err != nil {
 			if start.Epoch != "" && startResultUnknown(err) && time.Since(run.Started) < channel.QueuedMost {
 				return nil, channelDeliveryRetry{err}

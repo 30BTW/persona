@@ -63,17 +63,29 @@ internal fun summaryWords(res: Resources, purpose: ModelPurpose, providers: List
 /** A use of Agents the hub lets the user set apart (Lark /agent, the AI twin): it has fields of its own and follows
  *  Agents while they are empty. Other uses of a category have no fields and stay read-only. */
 internal fun agentsOverride(purpose: ModelPurpose): Boolean =
-    purpose.parent == "agent.new" && purpose.fields.orEmpty().any {
+    purpose.parent == "agent.new" && purpose.id != "lark.agent" && purpose.fields.orEmpty().any {
+        it == "provider" || it == "model" || it == "effort" || it == "orchestrator"
+    }
+
+/** Current Lark /agent follows Conversation defaults; an older catalog still says agent.new. */
+internal fun larkFollowsConversationDefaults(purpose: ModelPurpose): Boolean =
+    purpose.id == "lark.agent" && purpose.parent == "assistant" && purpose.fields.orEmpty().any {
         it == "provider" || it == "model" || it == "effort" || it == "orchestrator"
     }
 
 /** A model-only or effort-only selection is also an explicit override, even when its provider is inherited. */
-internal fun agentsOverrideMode(res: Resources, purpose: ModelPurpose): String? =
-    if (!agentsOverride(purpose)) null else res.getString(
-        if (listOf(purpose.override.provider, purpose.override.model, purpose.override.effort).any { !it.isNullOrBlank() } ||
-            purpose.override.orchestrator?.isEmpty == false)
-            R.string.settings_src_model_agents_separate else R.string.settings_src_model_agents_follow
+internal fun agentsOverrideMode(res: Resources, purpose: ModelPurpose): String? {
+    val followsConversation = larkFollowsConversationDefaults(purpose)
+    if (!agentsOverride(purpose) && !followsConversation) return null
+    val separate = listOf(purpose.override.provider, purpose.override.model, purpose.override.effort).any { !it.isNullOrBlank() } ||
+        purpose.override.orchestrator?.isEmpty == false
+    if (followsConversation && !separate) {
+        return res.getString(R.string.settings_src_model_lark_follow_conversation)
+    }
+    return res.getString(
+        if (separate) R.string.settings_src_model_agents_separate else R.string.settings_src_model_agents_follow
     )
+}
 
 /** How many lines a purpose's row may take: three for what is in effect, and room for what it is for when the hub says so. */
 internal fun purposeSubtitleLines(purpose: ModelPurpose): Int = if (purpose.about != null) 6 else 3

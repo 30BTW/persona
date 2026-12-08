@@ -323,6 +323,9 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen, onRes
     return () => document.removeEventListener("pointerdown", close);
   }, [help]);
   const inheritance = agentsOverride(p) ? (overridden(p.override) ? agentsOverrideStatus(p.override) : t("settings-modelconfiguration.lark_headless_inheritance"))
+    : p.id === "lark.agent" && p.parent === "assistant" ? (overridden(p.override)
+      ? t("settings-modelconfiguration.separately_configured")
+      : t("settings-modelconfiguration.follows_conversation_defaults"))
     : category ? categoryStatus(p.override, category)
     : p.inherited_from ? t("settings-modelconfiguration.follows", { name: sourceName(p.inherited_from) ?? "" })
     : !p.status ? t("settings-modelconfiguration.custom") : "";
@@ -498,7 +501,9 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
   const followsAgents = !!p && agentsOverride(p);
   // a use set apart from its category (#7980): follows it by name, and goes back to it
   const category = p && !followsAgents && catalog ? followedCategory(p, catalog) : undefined;
-  const follow = followsAgents ? t("settings-modelconfiguration.follow_agents") : category ? t("settings-modelconfiguration.follow_category", { name: category.name }) : "";
+  const follow = followsAgents ? t("settings-modelconfiguration.follow_agents")
+    : p?.id === "lark.agent" && p.parent === "assistant" ? t("settings-modelconfiguration.follow_conversation_defaults")
+    : category ? t("settings-modelconfiguration.follow_category", { name: category.name }) : "";
   const onlyClaudeID = useId();
   const writable = p && (["provider", "model", "effort"] as const).some((field) => supportsField(p, field));
   // The Direct API editor (model discovery, efforts by model, draft test: #6887) is for a direct API category's own
