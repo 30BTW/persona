@@ -1,0 +1,262 @@
+package node
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// Blocked Codex home directories (#24650): parallel to claudedirs.go's blocked Claude Code config directories.
+// Matching CODEX_HOME directories are excluded from process discovery, codex_inventory persistence, hooks.json
+// installation, SQLite/rollout indexing, remote attachment and session listing. The node's own default home
+// (~/.codex / LegacyHome) is never blocked.
+
+func (n *Node) defaultCodexHomesLocked() (def, legacy string) {
+	def = canonicalCodexHome(n.codexHome(), n.home)
+	if n.codices != nil {
+		legacy = n.codices.config.LegacyHome
+	}
+	return def, legacy
+}
+
+func isDefaultCodexHome(canon, def, legacy string) bool {
+	if canon == "" {
+		return false
+	}
+	return (def != "" && sameDir(canon, def)) || (legacy != "" && sameDir(canon, legacy))
+}
+
+func (n *Node) codexDirBlockedBy(raw, canon, def, legacy string, patterns []string) bool {
+	if len(patterns) == 0 || (raw == "" && canon == "") {
+		return false
+	}
+	if canon == "" {
+		canon = canonicalCodexHome(raw, n.home)
+	}
+	if isDefaultCodexHome(canon, def, legacy) {
+		return false
+	}
+	if raw != "" && isDefaultCodexHome(canonicalCodexHome(raw, n.home), def, legacy) {
+		return false
+	}
+	homeReal := realHome(n.home)
+	if raw != "" && proto.DirPatternMatchedOn(raw, n.home, homeReal, patterns) != "" {
+		return true
+	}
+	return canon != "" && proto.DirPatternMatchedOn(canon, n.home, homeReal, patterns) != ""
+}
+
+// codexDirBlockedLocked checks whether home matches the active blocklist. Caller holds n.codices.mu.
+func (n *Node) codexDirBlockedLocked(home string) bool {
+	if n == nil || n.codices == nil || len(n.codices.blockedDirs) == 0 {
+		return false
+	}
+	def, legacy := n.defaultCodexHomesLocked()
+	return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, n.codices.blockedDirs)
+}
+
+// codexDirBlocked reports whether home matches any blocked Codex directory pattern. The default home is never blocked.
+func (n *Node) codexDirBlocked(home string) bool {
+	if n == nil || n.codices == nil {
+		return false
+	}
+	n.codices.mu.Lock()
+	patterns := slices.Clone(n.codices.blockedDirs)
+	def, legacy := n.defaultCodexHomesLocked()
+	n.codices.mu.Unlock()
+	if len(patterns) == 0 {
+		return false
+	}
+	return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, patterns)
+}
+
+// setBlockedCodexDirs applies the hub's blocked Codex directory patterns (node.configure codex_dirs_blocked),
+// immediately pruning blocked homes, servers, threads, remotes and cached rows so no further hooks or SQLite scans
+// touch them.
+func (n *Node) setBlockedCodexDirs(patterns []string) {
+	r := n.codices
+	if r == nil {
+		return
+	}
+	patterns = proto.CleanCodexDirPatterns(patterns)
+
+	var closedRemotes []*codexRemote
+	var prunedHomes []string
+	r.mu.Lock()
+	before := r.blockedDirs
+	changed := !slices.Equal(before, patterns)
+	r.blockedDirs = patterns
+	def, legacy := n.defaultCodexHomesLocked()
+	isBlocked := func(home string) bool {
+		return n.codexDirBlockedBy(home, canonicalCodexHome(home, n.home), def, legacy, patterns)
+	}
+
+	r.config.Homes = slices.DeleteFunc(r.config.Homes, func(h string) bool {
+		if isBlocked(h) {
+			prunedHomes = append(prunedHomes, h)
+			return true
+		}
+		return false
+	})
+	prunedServers := map[string]bool{}
+	r.config.Servers = slices.DeleteFunc(r.config.Servers, func(s proto.CodexServer) bool {
+		if isBlocked(s.Home) {
+			prunedServers[s.ID] = true
+			prunedHomes = append(prunedHomes, s.Home)
+			return true
+		}
+		return false
+	})
+	for sid, inst := range r.config.Joined {
+		if prunedServers[inst] {
+			delete(r.config.Joined, sid)
+		}
+	}
+	for id, src := range r.threads {
+		if isBlocked(src.home) {
+			delete(r.threads, id)
+			delete(r.lastRows, id)
+			delete(r.liveRollouts, id)
+			delete(r.liveEndpoints, id)
+			delete(r.liveCanQuit, id)
+			delete(r.desktopAsks, id)
+			delete(r.config.Joined, id)
+		}
+	}
+	for home := range r.appThreadsGen {
+		if isBlocked(home) {
+			delete(r.appThreadsGen, home)
+		}
+	}
+	for home := range r.stdioHomes {
+		if isBlocked(home) {
+			delete(r.stdioHomes, home)
+		}
+	}
+	for home := range r.desktopHomes {
+		if isBlocked(home) {
+			delete(r.desktopHomes, home)
+		}
+	}
+	for pane, home := range r.byPane {
+		if isBlocked(home) {
+			delete(r.byPane, pane)
+			delete(r.byPanePID, pane)
+			delete(r.byPanePIDStart, pane)
+		}
+	}
+	for id, c := range r.remotes {
+		if c != nil && isBlocked(c.spec.Home) {
+			closedRemotes = append(closedRemotes, c)
+			delete(r.remotes, id)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, c := range closedRemotes {
+		c.close()
+	}
+	if len(prunedHomes) > 0 {
+		codexNativeQueueCache.Lock()
+		for _, h := range prunedHomes {
+			delete(codexNativeQueueCache.byHome, h)
+		}
+		codexNativeQueueCache.Unlock()
+		r.index.mu.Lock()
+		for _, h := range prunedHomes {
+			delete(r.index.homes, h)
+			delete(r.index.probes, h)
+		}
+		r.index.mu.Unlock()
+	}
+	if changed || len(prunedHomes) > 0 || len(closedRemotes) > 0 {
+		n.notifySessionsSoon()
+		select {
+		case r.reconnect <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// listCodexDirs returns every Codex home directory the node knows of (default, active/remembered homes, and
+// running processes seen even while blocked), with blocked homes marked and never scanned.
+func (n *Node) listCodexDirs() []proto.CodexDir {
+	r := n.codices
+	if r == nil {
+		return []proto.CodexDir{}
+	}
+	r.mu.Lock()
+	def, legacy := n.defaultCodexHomesLocked()
+	patterns := slices.Clone(r.blockedDirs)
+	homes := slices.Clone(r.config.Homes)
+	found := slices.Clone(r.foundHomes)
+	running := make(map[string]int, len(r.liveHomeProcs))
+	for h, cnt := range r.liveHomeProcs {
+		running[h] = cnt
+	}
+	threadCounts := map[string]int{}
+	for _, src := range r.threads {
+		if src.home != "" {
+			threadCounts[src.home]++
+		}
+	}
+	r.mu.Unlock()
+
+	defaultHome := firstNonEmpty(legacy, def)
+	var out []proto.CodexDir
+	var seen []string
+	add := func(dir, source string, isDef bool) {
+		canon := canonicalCodexHome(dir, n.home)
+		if canon == "" || slices.Contains(seen, canon) {
+			return
+		}
+		seen = append(seen, canon)
+		blocked := !isDef && n.codexDirBlockedBy(dir, canon, def, legacy, patterns)
+		sessions := 0
+		if !blocked {
+			sessions = threadCounts[canon]
+			if sessions == 0 {
+				sessions = countCodexRolloutFiles(canon)
+			}
+		}
+		out = append(out, proto.CodexDir{
+			Path:     canon,
+			Default:  isDef,
+			Blocked:  blocked,
+			Source:   source,
+			Running:  running[canon],
+			Sessions: sessions,
+		})
+	}
+	if defaultHome != "" {
+		add(defaultHome, "default", true)
+	}
+	for _, h := range homes {
+		add(h, "found", isDefaultCodexHome(canonicalCodexHome(h, n.home), def, legacy))
+	}
+	for _, h := range found {
+		add(h, "found", isDefaultCodexHome(canonicalCodexHome(h, n.home), def, legacy))
+	}
+	if out == nil {
+		return []proto.CodexDir{}
+	}
+	return out
+}
+
+func countCodexRolloutFiles(home string) int {
+	sessDir := filepath.Join(home, "sessions")
+	if _, err := os.Stat(sessDir); err != nil {
+		return 0
+	}
+	matches, _ := filepath.Glob(filepath.Join(sessDir, "*", "*", "*", "rollout-*.jsonl*"))
+	n := 0
+	for _, p := range matches {
+		if strings.HasSuffix(p, ".jsonl") || strings.HasSuffix(p, ".jsonl.zst") {
+			n++
+		}
+	}
+	return n
+}

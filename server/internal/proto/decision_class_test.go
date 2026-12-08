@@ -66,6 +66,7 @@ func TestSettingDecisionClass(t *testing.T) {
 		{"inbox.rules.mail", "set", false, DecisionOwnerKnows},
 		{"notifications.low_distraction", "set", false, DecisionOwnerKnows},
 		{"agents.blocked_claude_dirs", "add", false, DecisionOwnerKnows},
+		{"agents.blocked_codex_dirs", "add", false, DecisionOwnerKnows},
 		{"extension.demo", "set", false, DecisionOwnerKnows},
 		{"assistant.delivery_gate", "set", false, DecisionDirection},
 		{"direction.d1.prompt", "set", false, DecisionDirection},

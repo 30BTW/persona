@@ -75,7 +75,7 @@ func (h *Hub) routes() http.Handler {
 	register(h.deviceRoutesRelayed, h.sharingRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
-		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
+		h.machineNetworkRoutes, h.machineStorageRoutes, h.codexDirsRoutes, h.nodeUpdateRelayRoutes)
 	api.HandleFunc("GET /api/v1/interactions", func(w http.ResponseWriter, r *http.Request) {
 		ixs := visibleInteractions(h.pendingInteractions(), h.requestHasElicitation(r))
 		if !h.requestHasApprovalMirrors(r) {

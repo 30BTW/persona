@@ -435,6 +435,7 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/cloud/audit
 -                    GET /api/v1/machines/{mid}/cloud/snapshots
 -                    GET /api/v1/machines/{mid}/code-intel/status
+-                    GET /api/v1/machines/{mid}/codex-dirs
 -                    GET /api/v1/machines/{mid}/codex-settings
 -                    GET /api/v1/machines/{mid}/codex/{sid}/takeover
 -                    GET /api/v1/machines/{mid}/computer
@@ -1243,6 +1244,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/machines/{mid}/clipboard
 -                    PUT /api/v1/machines/{mid}/clipboard/settings
 -                    PUT /api/v1/machines/{mid}/cloud
+-                    PUT /api/v1/machines/{mid}/codex-dirs/blocked
 -                    PUT /api/v1/machines/{mid}/codex-settings
 -                    PUT /api/v1/machines/{mid}/computer
 -                    PUT /api/v1/machines/{mid}/engine

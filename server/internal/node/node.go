@@ -1848,6 +1848,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			ClaudeConfigDirs *[]string `json:"claude_config_dirs"`
 			// ClaudeDirsBlocked: patterns of config directories kept out (claudedirs.go); nil leaves them as they are.
 			ClaudeDirsBlocked *[]string `json:"claude_dirs_blocked"`
+			// CodexDirsBlocked: patterns of CODEX_HOME directories kept out (codexdirs.go, #24650); nil leaves them as they are.
+			CodexDirsBlocked *[]string `json:"codex_dirs_blocked"`
 			// AgentDirsBlocked: patterns of working folders whose sessions are kept out (agentdirs.go, #10053); nil
 			// leaves them as they are.
 			AgentDirsBlocked *[]string `json:"agent_dirs_blocked"`
@@ -1952,11 +1954,14 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if c.ManagerFeatures != nil || c.MachineID != "" {
 			n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
 		}
-		if c.ClaudeDirs != nil || (c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil && c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil) { // partial updates leave the directories
+		if c.ClaudeDirs != nil || (c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil && c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil) { // partial updates leave the directories
 			n.setKnownClaudeDirsWithExplicit(c.ClaudeDirs, c.ClaudeConfigDirs)
 		}
 		if c.ClaudeDirsBlocked != nil {
 			n.setBlockedClaudeDirs(*c.ClaudeDirsBlocked)
+		}
+		if c.CodexDirsBlocked != nil {
+			n.setBlockedCodexDirs(*c.CodexDirsBlocked)
 		}
 		if c.Codex != nil {
 			n.configureCodex(*c.Codex)
@@ -3466,6 +3471,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return map[string]any{"settings": list}, err
 	case "claude.dirs.list": // every config directory the node knows, blocked ones too (claudedirs.go)
 		return map[string]any{"dirs": n.listClaudeDirs()}, nil
+	case "codex.dirs.list": // every Codex home directory the node knows, blocked ones marked (codexdirs.go, #24650)
+		return map[string]any{"dirs": n.listCodexDirs()}, nil
 	case "claude.settings", "claude.settings.set":
 		var a struct {
 			Key    string `json:"key"`

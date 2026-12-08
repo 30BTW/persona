@@ -77,6 +77,9 @@ func (n *Node) ensureCodexHooks(homes []string) {
 		return nil
 	}
 	for _, home := range homes {
+		if n.codexDirBlocked(home) {
+			continue
+		}
 		codexHookHomes.probe(home, time.Now().Add(codexHomeScanWait), func() []string { return install(home) })
 	}
 }

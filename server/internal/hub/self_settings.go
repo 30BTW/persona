@@ -72,7 +72,7 @@ func (s selfSetting) actions() []string {
 func (h *Hub) selfSettings() []selfSetting {
 	var out []selfSetting
 	if h.store != nil {
-		out = append(out, h.blockedClaudeDirsSetting())
+		out = append(out, h.blockedClaudeDirsSetting(), h.blockedCodexDirsSetting())
 	}
 	if h.push != nil && h.push.store != nil { // the switch lives in hub_settings
 		out = append(out, h.pushGradingSelfSetting())

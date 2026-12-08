@@ -12,30 +12,86 @@ import (
 // rule leaves collection alone and only takes them out of Agents and the assistant's view
 // (docs/protocol/protocol.md "Agent directory visibility").
 
-// ValidDirPattern: a pattern filepath.Match understands, rooted at /, ~/ (that computer's home), or starting with *
-// (a folder name or name glob anywhere in the path).
+// ValidDirPattern: a pattern filepath.Match understands (plus recursive "**" path segments), rooted at /, ~/
+// (that computer's home), or starting with * (a folder name or name glob anywhere in the path).
 func ValidDirPattern(p string) bool {
 	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, "*") {
 		return false
+	}
+	for seg := range strings.SplitSeq(filepath.ToSlash(p), "/") {
+		if seg == "**" {
+			continue
+		}
+		if _, err := filepath.Match(seg, ""); err != nil {
+			return false
+		}
 	}
 	_, err := filepath.Match(p, "")
 	return err == nil
 }
 
 // CleanDirPattern trims spaces and trailing slashes; false when nothing is left or the pattern would cover
-// everything (home, the root, or above home, however it is spelled, or a glob every folder matches: "*", "**", or
-// "/*", which matches the top folder of every path).
+// everything (home, the root, or above home, however it is spelled, or a glob every folder matches: "*", "**",
+// "/*", "/**", or "~/**").
 func CleanDirPattern(p string) (string, bool) {
 	p = strings.TrimSpace(p)
-	if blocksEverything(p) || strings.Trim(strings.TrimPrefix(filepath.Clean(p), "/"), "*") == "" {
+	clean := filepath.Clean(p)
+	if blocksEverything(p) || strings.Trim(strings.TrimPrefix(clean, "/"), "*") == "" {
+		return "", false
+	}
+	if rest, ok := strings.CutPrefix(filepath.ToSlash(clean), "~/"); ok && strings.Contains(rest, "**") && strings.Trim(rest, "/*") == "" {
 		return "", false
 	}
 	return strings.TrimRight(p, "/"), true
 }
 
+// dirGlobMatch matches candidate against pattern, supporting recursive "**" path segments (matching zero or
+// more path segments) in addition to filepath.Match syntax on individual segments.
+func dirGlobMatch(pattern, candidate string) bool {
+	pSlash := filepath.ToSlash(pattern)
+	if !strings.Contains(pSlash, "**") {
+		ok, _ := filepath.Match(pattern, candidate)
+		return ok
+	}
+	patSegs := strings.Split(pSlash, "/")
+	hasDoublestar := false
+	for _, s := range patSegs {
+		if s == "**" {
+			hasDoublestar = true
+			break
+		}
+	}
+	if !hasDoublestar {
+		ok, _ := filepath.Match(pattern, candidate)
+		return ok
+	}
+	pathSegs := strings.Split(filepath.ToSlash(candidate), "/")
+	dp := make([]bool, len(pathSegs)+1)
+	dp[0] = true
+	for _, ps := range patSegs {
+		next := make([]bool, len(pathSegs)+1)
+		if ps == "**" {
+			next[0] = dp[0]
+			for j := 1; j <= len(pathSegs); j++ {
+				next[j] = dp[j] || next[j-1]
+			}
+		} else {
+			for j := 1; j <= len(pathSegs); j++ {
+				if dp[j-1] {
+					if ok, _ := filepath.Match(ps, pathSegs[j-1]); ok {
+						next[j] = true
+					}
+				}
+			}
+		}
+		dp = next
+	}
+	return dp[len(pathSegs)]
+}
+
 // DirPatternMatchedBy is the first pattern ("" when none) that matches dir or a folder above it, as the user wrote
-// it. dir is "~/…" or absolute. A pattern is a path ("~/work"), a filepath.Match glob ("~/.automation/*") or a
-// folder name / name glob ("*workspaces*").
+// it. dir is "~/…" or absolute. A pattern is a path ("~/work"), a filepath.Match glob ("~/.automation/*",
+// "~/workspaces_*/**/codex-home") or a folder name / name glob ("*workspaces*").
 func DirPatternMatchedBy(dir, home string, patterns []string) string {
 	if dir == "" || len(patterns) == 0 {
 		return ""
@@ -44,7 +100,7 @@ func DirPatternMatchedBy(dir, home string, patterns []string) string {
 	for _, raw := range patterns {
 		p := filepath.Clean(ExpandHome(raw, home))
 		for c := d; ; {
-			if ok, _ := filepath.Match(p, c); ok {
+			if dirGlobMatch(p, c) {
 				return raw
 			}
 			if ok, _ := filepath.Match(p, filepath.Base(c)); ok {
