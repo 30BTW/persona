@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/link"
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
@@ -25,7 +26,7 @@ func (n *Node) lockBackendReceipt(workspace, stage, repo string) (*workspaceExec
 	}
 	key := taskworkspace.Hash(workspace)
 	path := filepath.Join(control, key, "receipt.json")
-	if err := workspaceNoLinks(path); err != nil {
+	if err := managedworkspace.NoLinks(path); err != nil {
 		return nil, nil, err
 	}
 	lock, err := link.LockFileHandle(filepath.Join(control, "workspace-"+key+".lock"), false)
@@ -52,7 +53,7 @@ func (n *Node) backendSessionIndex(id string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(control, "sessions", taskworkspace.Hash(id)+".json")
-	return path, workspaceNoLinks(path)
+	return path, managedworkspace.NoLinks(path)
 }
 
 // Restore directory reporting from the node's existing index, independently

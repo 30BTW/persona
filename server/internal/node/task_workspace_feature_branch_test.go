@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -189,7 +190,7 @@ func TestBackendWorkspaceCleanupKeepsFeatureBranch(t *testing.T) {
 			if tip := strings.TrimSpace(workspaceGit(t, repo.CommonDir, "rev-parse", "refs/heads/feat/example")); tip != feature {
 				t.Fatalf("feature branch tip = %q, want %q", tip, feature)
 			}
-			task, err := workspaceBranchTip(t.Context(), repo.CommonDir, "refs/heads/"+repo.TaskBranch)
+			task, err := managedworkspace.RefTip(t.Context(), repo.CommonDir, "refs/heads/"+repo.TaskBranch)
 			if err != nil {
 				t.Fatal(err)
 			}

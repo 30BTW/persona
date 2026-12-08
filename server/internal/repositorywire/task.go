@@ -593,7 +593,16 @@ const (
 	WorkspaceOriginManaged       WorkspaceOrigin = "managed"
 	WorkspaceOriginBorrowedLocal WorkspaceOrigin = "borrowed_local"
 	WorkspaceOriginLegacyPrivate WorkspaceOrigin = "legacy_private"
-	WorkspaceOriginSharedStore   WorkspaceOrigin = "shared_store" // reserved for the per-repository managed work store
+	WorkspaceOriginSharedStore   WorkspaceOrigin = "shared_store"
+)
+
+// WorkspaceSeedKind identifies how the Node obtained a checkout's frozen base.
+type WorkspaceSeedKind string
+
+const (
+	WorkspaceSeedUpstream WorkspaceSeedKind = "upstream"
+	WorkspaceSeedMirror   WorkspaceSeedKind = "mirror"
+	WorkspaceSeedLocal    WorkspaceSeedKind = "local"
 )
 
 type PreparationRepository struct {

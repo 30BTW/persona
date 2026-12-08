@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
@@ -63,8 +64,8 @@ func (n *Node) workspaceControlDir(name string) (string, error) {
 		return "", errors.New("workspace state path unavailable")
 	}
 	path := filepath.Join(state, name)
-	err = workspaceNoLinks(path)
-	if errors.Is(err, errWorkspaceSymlink) {
+	err = managedworkspace.NoLinks(path)
+	if errors.Is(err, managedworkspace.ErrSymlink) {
 		code := "path_symlink"
 		if target, err := os.Readlink(path); err == nil {
 			if !filepath.IsAbs(target) {
@@ -144,8 +145,8 @@ func (n *Node) workspacePlanPathProblem(plan *workspacenaming.Plan) *workspacena
 		if !n.workspacePathInScope(path, state) {
 			return scopeDenied(repoID)
 		}
-		switch err := workspaceNoLinks(path); {
-		case errors.Is(err, errWorkspaceSymlink):
+		switch err := managedworkspace.NoLinks(path); {
+		case errors.Is(err, managedworkspace.ErrSymlink):
 			return &workspacenaming.Problem{Code: "path_symlink", Field: field, RepoID: repoID, Severity: "error"}
 		case err != nil:
 			return scopeDenied(repoID)

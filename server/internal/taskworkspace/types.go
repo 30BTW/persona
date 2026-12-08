@@ -110,11 +110,13 @@ type Instance struct {
 	CurrentHead    string                           `json:"current_head,omitempty"`
 	// CurrentBranch is the branch the checkout had when it was last inspected:
 	// the task branch, or a feature branch an Agent switched to inside it.
-	CurrentBranch string   `json:"current_branch,omitempty"`
-	Dirty         bool     `json:"dirty"`
-	Removed       bool     `json:"removed"`
-	BranchDeleted bool     `json:"branch_deleted"`
-	Error         *Problem `json:"error,omitempty"`
+	CurrentBranch string                       `json:"current_branch,omitempty"`
+	Dirty         bool                         `json:"dirty"`
+	Removed       bool                         `json:"removed"`
+	BranchDeleted bool                         `json:"branch_deleted"`
+	Error         *Problem                     `json:"error,omitempty"`
+	SeedKind      repository.WorkspaceSeedKind `json:"seed_kind,omitempty"`
+	SeedSource    string                       `json:"seed_source,omitempty"` // Actual Git transport or local common directory.
 }
 
 // WorkspaceOrigin reads explicit provenance or derives it from a pre-origin

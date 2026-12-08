@@ -110,7 +110,7 @@ type MirrorInfo struct {
 	DefaultRef    string       `json:"default_ref,omitempty"`
 	HeadCommit    string       `json:"head_commit,omitempty"`
 	LastSyncedAt  time.Time    `json:"last_synced_at,omitzero"`
-	DiskBytes     int64        `json:"disk_bytes"`
+	DiskBytes     int64        `json:"disk_bytes"` // Measured by status. Ensure can leave it at zero.
 	Fetched       bool         `json:"fetched,omitempty"`
 	Coalesced     bool         `json:"coalesced,omitempty"`
 	SkippedReason string       `json:"skipped_reason,omitempty"`

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,9 +15,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/nwverse/persona/server/internal/link"
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -38,7 +37,7 @@ const (
 type repoMirrorFlight struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
-	force   bool
+	request repository.MirrorEnsureRequest
 	waiters int
 	info    repository.MirrorInfo
 	err     error
@@ -89,61 +88,54 @@ func (n *Node) repoMirrorRoot() (string, error) {
 	return n.workspaceControlDir("repos")
 }
 
-func (n *Node) repoMirrorPaths(repoID string) (root, mirrorDir, metaPath, lockPath, hooksDir string, err error) {
+func (n *Node) repoMirrorPaths(repoID string) (root, mirrorDir, metaPath, hooksDir string, err error) {
 	if !repository.ValidateMirrorRepoID(repoID) {
-		return "", "", "", "", "", errors.New("invalid repository id")
+		return "", "", "", "", errors.New("invalid repository id")
 	}
 	root, err = n.repoMirrorRoot()
 	if err != nil {
-		return "", "", "", "", "", err
+		return "", "", "", "", err
 	}
 	mirrorDir = filepath.Join(root, repoID+".git")
 	metaPath = filepath.Join(root, repoID+".meta.json")
-	lockPath = filepath.Join(root, repoID+".lock")
 	hooksDir = filepath.Join(root, ".hooks")
-	for _, p := range []string{mirrorDir, metaPath, lockPath, hooksDir} {
-		if workspaceNoLinks(p) != nil {
-			return "", "", "", "", "", errors.New("mirror path unavailable")
+	for _, p := range []string{mirrorDir, metaPath, hooksDir} {
+		if managedworkspace.NoLinks(p) != nil {
+			return "", "", "", "", errors.New("mirror path unavailable")
 		}
 	}
-	return root, mirrorDir, metaPath, lockPath, hooksDir, nil
+	return root, mirrorDir, metaPath, hooksDir, nil
 }
 
-// repoMirrorSourceAllowed validates CloneURL and Identity with the same rules as backend workspace preparation.
-func (n *Node) repoMirrorSourceAllowed(identity repository.Identity, cloneURL string) bool {
-	if cloneURL == "" || len(cloneURL) > 4096 || strings.ContainsFunc(cloneURL, unicode.IsControl) {
-		return false
+// lockRepository serializes mirror and managed work-store writes on this machine.
+func (n *Node) lockRepository(ctx context.Context, repoID string) (*os.File, error) {
+	if !repository.ValidateMirrorRepoID(repoID) {
+		return nil, errors.New("invalid repository id")
 	}
-	if repository.IsExtensionProvider(identity.Provider) {
-		u, err := url.Parse(identity.InstanceURL)
-		if err != nil || u.Hostname() == "" {
-			return false
+	root, err := n.repoMirrorRoot()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(root, repoID+".lock")
+	if err := managedworkspace.NoLinks(path); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return nil, err
+	}
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		f, err := link.LockFileHandle(path, false)
+		if !errors.Is(err, link.ErrLocked) {
+			return f, err
 		}
-		checked, err := repository.CheckParseAnswer(repository.ProviderInfo{ID: identity.Provider, Hosts: []string{u.Hostname()}},
-			repository.ParseAnswer{InstanceURL: identity.InstanceURL, Path: identity.Path, CanonicalURL: identity.CanonicalURL})
-		if err != nil || checked.Identity != identity {
-			return false
-		}
-	} else {
-		parsed, err := repository.Parse(identity.CanonicalURL, identity.Provider)
-		if err != nil || parsed != identity {
-			return false
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
 		}
 	}
-	local := cloneURL
-	if strings.HasPrefix(cloneURL, "file://") {
-		u, err := url.Parse(cloneURL)
-		if err != nil || u.Host != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return false
-		}
-		local = u.Path
-	}
-	if filepath.IsAbs(local) {
-		local = n.resolveHomeAlias(local)
-		return n.offLimits(local) == nil && workspaceNoLinks(local) == nil
-	}
-	_, err := repository.CloneTransport(cloneURL, identity)
-	return err == nil
+	return nil, ctx.Err()
 }
 
 func (n *Node) repoMirrorEnsureRPC(ctx context.Context, req repository.MirrorEnsureRequest) (repository.MirrorInfo, error) {
@@ -169,7 +161,7 @@ func (n *Node) ensureRepoMirror(ctx context.Context, req repository.MirrorEnsure
 	if err != nil {
 		return repository.MirrorInfo{}, errors.New("invalid ttl_seconds")
 	}
-	if !n.repoMirrorSourceAllowed(req.Identity, req.CloneURL) {
+	if !n.repositorySourceAllowed(req.Identity, req.CloneURL) {
 		return repository.MirrorInfo{}, errors.New("invalid repository source")
 	}
 
@@ -186,9 +178,9 @@ func (n *Node) ensureRepoMirror(ctx context.Context, req repository.MirrorEnsure
 			}
 		}
 		if f, exists := m.flights[repoID]; exists {
-			// If caller needs a forced fetch and the running flight is non-force, wait for the
-			// running flight to complete and then start a fresh forced flight.
-			if req.Force && !f.force {
+			// Share only a result for the same source and freshness request.
+			if req.Identity != f.request.Identity || req.CloneURL != f.request.CloneURL ||
+				req.Force && !f.request.Force || ttlSeconds < f.request.TTLSeconds && !f.request.Force {
 				done := f.done
 				m.mu.Unlock()
 				select {
@@ -200,7 +192,7 @@ func (n *Node) ensureRepoMirror(ctx context.Context, req repository.MirrorEnsure
 			}
 			f.waiters++
 			m.mu.Unlock()
-			return waitRepoMirrorFlight(ctx, m, repoID, f, true)
+			return waitRepoMirrorFlight(ctx, m, f, true)
 		}
 		if m.flights == nil {
 			m.flights = map[string]*repoMirrorFlight{}
@@ -208,10 +200,11 @@ func (n *Node) ensureRepoMirror(ctx context.Context, req repository.MirrorEnsure
 		// Bound the whole shared flight, including time queued for network Git.
 		// Individual commands get their cold or warm budgets after admission.
 		flightCtx, cancel := context.WithTimeout(context.Background(), repository.MirrorColdFetchTimeout)
+		req.TTLSeconds = ttlSeconds
 		f := &repoMirrorFlight{
 			done:    make(chan struct{}),
 			cancel:  cancel,
-			force:   req.Force,
+			request: req,
 			waiters: 1,
 		}
 		m.flights[repoID] = f
@@ -228,11 +221,11 @@ func (n *Node) ensureRepoMirror(ctx context.Context, req repository.MirrorEnsure
 			m.mu.Unlock()
 		}()
 
-		return waitRepoMirrorFlight(ctx, m, repoID, f, false)
+		return waitRepoMirrorFlight(ctx, m, f, false)
 	}
 }
 
-func waitRepoMirrorFlight(ctx context.Context, m *repoMirrorManager, repoID string, f *repoMirrorFlight, coalesced bool) (repository.MirrorInfo, error) {
+func waitRepoMirrorFlight(ctx context.Context, m *repoMirrorManager, f *repoMirrorFlight, coalesced bool) (repository.MirrorInfo, error) {
 	select {
 	case <-f.done:
 		info := f.info
@@ -252,21 +245,18 @@ func waitRepoMirrorFlight(ctx context.Context, m *repoMirrorManager, repoID stri
 }
 
 func (n *Node) runRepoMirrorEnsure(ctx context.Context, req repository.MirrorEnsureRequest, ttl time.Duration) (repository.MirrorInfo, error) {
-	root, mirrorDir, metaPath, lockPath, hooksDir, err := n.repoMirrorPaths(string(req.RepoID))
+	lockFile, err := n.lockRepository(ctx, string(req.RepoID))
 	if err != nil {
 		return repository.MirrorInfo{}, err
 	}
-	if err := os.MkdirAll(root, 0700); err != nil {
+	defer lockFile.Close()
+	root, mirrorDir, metaPath, hooksDir, err := n.repoMirrorPaths(string(req.RepoID))
+	if err != nil {
 		return repository.MirrorInfo{}, err
 	}
 	if err := os.MkdirAll(hooksDir, 0700); err != nil {
 		return repository.MirrorInfo{}, err
 	}
-	lockFile, err := link.LockFileHandle(lockPath, true)
-	if err != nil {
-		return repository.MirrorInfo{}, err
-	}
-	defer lockFile.Close()
 
 	now := n.repoMirrors.clock()
 	meta, hasMeta := readRepoMirrorMeta(metaPath)
@@ -287,7 +277,6 @@ func (n *Node) runRepoMirrorEnsure(ctx context.Context, req repository.MirrorEns
 
 	// Short-circuit within TTL when the mirror is already initialized for the same CloneURL.
 	if exists && hasMeta && !req.Force && meta.CloneURL == req.CloneURL && !meta.LastSyncedAt.IsZero() && now.Sub(meta.LastSyncedAt) < ttl {
-		diskBytes := dirDiskBytes(mirrorDir)
 		return repository.MirrorInfo{
 			RepoID:        req.RepoID,
 			Path:          mirrorDir,
@@ -296,28 +285,23 @@ func (n *Node) runRepoMirrorEnsure(ctx context.Context, req repository.MirrorEns
 			DefaultRef:    meta.DefaultRef,
 			HeadCommit:    meta.HeadCommit,
 			LastSyncedAt:  meta.LastSyncedAt,
-			DiskBytes:     diskBytes,
 			Fetched:       false,
 			SkippedReason: "ttl_fresh",
 		}, nil
 	}
 
+	git := repoMirrorGit{node: n, dir: mirrorDir, hooks: hooksDir, lock: lockFile}
 	timeout := n.repoMirrors.timeout(!exists)
+	var defaultRef, headCommit string
 	if !exists {
-		if err := os.RemoveAll(mirrorDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.RemoveAll(mirrorDir); err != nil {
 			return repository.MirrorInfo{}, err
 		}
-		if err := n.initRepoMirror(ctx, req, timeout, root, mirrorDir, hooksDir); err != nil {
-			return repository.MirrorInfo{}, err
-		}
+		defaultRef, headCommit, err = git.init(ctx, req, timeout, root)
 	} else {
-		if err := n.fetchRepoMirror(ctx, req, timeout, mirrorDir, hooksDir); err != nil {
-			return repository.MirrorInfo{}, err
-		}
+		defaultRef, headCommit, err = git.refresh(ctx, req, timeout, false)
 	}
-
-	defaultRef, headCommit := inspectRepoMirrorHead(ctx, mirrorDir)
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return repository.MirrorInfo{}, err
 	}
 	syncedAt := n.repoMirrors.clock()
@@ -333,7 +317,6 @@ func (n *Node) runRepoMirrorEnsure(ctx context.Context, req repository.MirrorEns
 	if err := workspaceWrite(metaPath, &nextMeta); err != nil {
 		return repository.MirrorInfo{}, err
 	}
-	diskBytes := dirDiskBytes(mirrorDir)
 	return repository.MirrorInfo{
 		RepoID:       req.RepoID,
 		Path:         mirrorDir,
@@ -342,115 +325,102 @@ func (n *Node) runRepoMirrorEnsure(ctx context.Context, req repository.MirrorEns
 		DefaultRef:   defaultRef,
 		HeadCommit:   headCommit,
 		LastSyncedAt: syncedAt,
-		DiskBytes:    diskBytes,
 		Fetched:      true,
 	}, nil
 }
 
-func (n *Node) initRepoMirror(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, root, mirrorDir, hooksDir string) error {
+type repoMirrorGit struct {
+	node       *Node
+	dir, hooks string
+	lock       *os.File
+}
+
+func (g repoMirrorGit) init(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, root string) (string, string, error) {
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
-	staging := filepath.Join(root, ".staging-"+hex.EncodeToString(rnd[:])+".git")
-	if err := os.Mkdir(staging, 0700); err != nil {
-		return err
+	mirrorDir := g.dir
+	g.dir = filepath.Join(root, ".staging-"+hex.EncodeToString(rnd[:])+".git")
+	if err := os.Mkdir(g.dir, 0700); err != nil {
+		return "", "", err
 	}
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.RemoveAll(staging)
-		}
-	}()
+	defer os.RemoveAll(g.dir)
 
-	defaultRef, advertised, err := n.lsRemoteDefaultHead(ctx, req, timeout, staging, hooksDir)
-	if err != nil {
-		return fmt.Errorf("mirror source unavailable: %w", err)
-	}
-	objectFormat := "sha1"
-	if len(advertised) == 64 {
-		objectFormat = "sha256"
-	}
-	if _, err := n.runLocalMirrorGit(ctx, staging, hooksDir, "init", "--bare", "--object-format="+objectFormat, "."); err != nil {
-		return errors.New("mirror init failed")
-	}
-	if _, err := n.runLocalMirrorGit(ctx, staging, hooksDir, "config", "remote.origin.url", req.CloneURL); err != nil {
-		return errors.New("mirror config failed")
-	}
-	if _, err := n.runLocalMirrorGit(ctx, staging, hooksDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"); err != nil {
-		return errors.New("mirror config failed")
-	}
-	if _, err := n.runMirrorSourceGit(ctx, req, timeout, staging, hooksDir, "fetch", "--prune", "--tags", "--no-recurse-submodules", "origin"); err != nil {
-		return err
-	}
-	if defaultRef != "" {
-		_, _ = n.runLocalMirrorGit(ctx, staging, hooksDir, "symbolic-ref", "HEAD", defaultRef)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.Rename(staging, mirrorDir); err != nil {
-		return err
-	}
-	cleanup = false
-	_ = workspaceSyncDir(root)
-	return nil
-}
-
-func (n *Node) fetchRepoMirror(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, mirrorDir, hooksDir string) error {
-	for _, sub := range []string{filepath.Join(mirrorDir, "config"), filepath.Join(mirrorDir, "objects"), filepath.Join(mirrorDir, "refs")} {
-		if workspaceNoLinks(sub) != nil {
-			return errors.New("mirror layout invalid")
-		}
-	}
-	if _, err := n.runLocalMirrorGit(ctx, mirrorDir, hooksDir, "config", "remote.origin.url", req.CloneURL); err != nil {
-		return errors.New("mirror config failed")
-	}
-	if _, err := n.runLocalMirrorGit(ctx, mirrorDir, hooksDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"); err != nil {
-		return errors.New("mirror config failed")
-	}
-	if _, err := n.runMirrorSourceGit(ctx, req, timeout, mirrorDir, hooksDir, "fetch", "--prune", "--tags", "--no-recurse-submodules", "origin"); err != nil {
-		return err
-	}
-	// If HEAD no longer resolves to a valid commit (for example the upstream default branch changed),
-	// re-discover HEAD from the remote.
-	if _, err := workspaceReadGit(ctx, mirrorDir, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
-		defaultRef, _, lsErr := n.lsRemoteDefaultHead(ctx, req, timeout, mirrorDir, hooksDir)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if lsErr == nil && defaultRef != "" {
-			_, _ = n.runLocalMirrorGit(ctx, mirrorDir, hooksDir, "symbolic-ref", "HEAD", defaultRef)
-		}
-	}
-	return nil
-}
-
-func (n *Node) lsRemoteDefaultHead(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, dir, hooksDir string) (defaultRef, advertised string, err error) {
-	listing, err := n.runMirrorSourceGit(ctx, req, timeout, dir, hooksDir, "ls-remote", "--symref", "--", req.CloneURL, "HEAD")
+	ref, commit, err := g.refresh(ctx, req, timeout, true)
 	if err != nil {
 		return "", "", err
 	}
-	for _, line := range strings.Split(listing, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == "HEAD" {
-			advertised = fields[0]
+	if err := os.Rename(g.dir, mirrorDir); err != nil {
+		return "", "", err
+	}
+	_ = workspaceSyncDir(root)
+	return ref, commit, nil
+}
+
+func (g repoMirrorGit) refresh(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, cold bool) (string, string, error) {
+	for _, part := range []string{"config", "objects", "refs"} {
+		if managedworkspace.NoLinks(filepath.Join(g.dir, part)) != nil {
+			return "", "", errors.New("mirror layout invalid")
 		}
-		if len(fields) == 3 && fields[0] == "ref:" && fields[2] == "HEAD" && strings.HasPrefix(fields[1], "refs/heads/") {
-			defaultRef = fields[1]
+	}
+	// The old default can keep resolving after the upstream renames it.
+	// Resolve the advertised branch on every refresh and pin its fetched tip.
+	ref, advertised, err := g.remoteDefaultHead(ctx, req, timeout)
+	if err != nil {
+		return "", "", err
+	}
+	if cold {
+		objectFormat := "sha1"
+		if len(advertised) == 64 {
+			objectFormat = "sha256"
 		}
+		if _, err := g.local(ctx, "init", "--bare", "--object-format="+objectFormat, "."); err != nil {
+			return "", "", errors.New("mirror init failed")
+		}
+	}
+	if _, err := g.local(ctx, "config", "remote.origin.url", req.CloneURL); err != nil {
+		return "", "", errors.New("mirror config failed")
+	}
+	if _, err := g.local(ctx, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"); err != nil {
+		return "", "", errors.New("mirror config failed")
+	}
+	if _, err := g.source(ctx, req, timeout, "fetch", "--prune", "--tags", "--no-recurse-submodules", "origin"); err != nil {
+		return "", "", err
+	}
+	if ref == "" {
+		return "", "", nil
+	}
+	commit, err := managedworkspace.ReadGit(ctx, g.dir, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", "", errors.New("mirror default ref missing after refresh")
+	}
+	if _, err := g.local(ctx, "symbolic-ref", "HEAD", ref); err != nil {
+		return "", "", errors.New("mirror default ref update failed")
+	}
+	return ref, commit, nil
+}
+
+func (g repoMirrorGit) remoteDefaultHead(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration) (defaultRef, advertised string, err error) {
+	listing, err := g.source(ctx, req, timeout, "ls-remote", "--symref", "--", req.CloneURL, "HEAD")
+	if err != nil {
+		return "", "", err
+	}
+	defaultRef, advertised = managedworkspace.ParseAdvertisement(listing, "HEAD")
+	if defaultRef == "HEAD" {
+		defaultRef = ""
 	}
 	return defaultRef, advertised, nil
 }
 
-func (n *Node) runMirrorSourceGit(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, dir, hooksDir, verb string, args ...string) (string, error) {
-	return n.remoteFetches.run(ctx, req.CloneURL, func(ctx context.Context) (string, error) {
+func (g repoMirrorGit) source(ctx context.Context, req repository.MirrorEnsureRequest, timeout time.Duration, verb string, args ...string) (string, error) {
+	return g.node.remoteFetches.run(ctx, req.CloneURL, func(ctx context.Context) (string, error) {
 		cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		if hook := n.repoMirrors.beforeFetch; hook != nil && verb == "fetch" {
+		if hook := g.node.repoMirrors.beforeFetch; hook != nil && verb == "fetch" {
 			if err := hook(cmdCtx, string(req.RepoID)); err != nil {
 				return "", err
 			}
 		}
-		out, err := n.runMirrorGit(cmdCtx, dir, hooksDir, append([]string{verb}, args...)...)
+		out, err := g.run(cmdCtx, append([]string{verb}, args...)...)
 		if err != nil {
 			if ctxErr := cmdCtx.Err(); ctxErr != nil {
 				return "", ctxErr
@@ -461,27 +431,30 @@ func (n *Node) runMirrorSourceGit(ctx context.Context, req repository.MirrorEnsu
 	})
 }
 
-func (n *Node) runLocalMirrorGit(ctx context.Context, dir, hooksDir string, args ...string) (string, error) {
+func (g repoMirrorGit) local(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, taskworkspace.GitTimeout)
 	defer cancel()
-	return n.runMirrorGit(ctx, dir, hooksDir, args...)
+	return g.run(ctx, args...)
 }
 
-func (n *Node) runMirrorGit(ctx context.Context, dir, hooksDir string, args ...string) (string, error) {
-	base := []string{"-C", dir, "--no-pager", "-c", "core.hooksPath=" + hooksDir, "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "gc.auto=0"}
+func (g repoMirrorGit) run(ctx context.Context, args ...string) (string, error) {
+	base := []string{"-C", g.dir, "--no-pager", "-c", "core.hooksPath=" + g.hooks, "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "gc.auto=0"}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 	cmd.Env = taskworkspace.GitEnv(os.Environ())
 	cmd.WaitDelay = time.Second
 	stopGitTransportOnCancel(cmd, args)
-	var out workspaceOutput
+	if g.lock != nil {
+		workspaceInheritLocks(cmd, []*os.File{g.lock})
+	}
+	var out managedworkspace.GitOutput
 	stderr := workspaceStderr{limit: workspaceStderrCaptureLimit}
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	if err != nil && n != nil {
-		n.logGitFailure("repo mirror", args, "", "", ctx.Err(), err, stderr.String())
+	if err != nil {
+		g.node.logGitFailure("repo mirror", args, "", "", ctx.Err(), err, stderr.String())
 	}
-	if out.overflow {
+	if out.Overflowed() {
 		return "", errors.New("output limit")
 	}
 	return strings.TrimSpace(out.String()), err
@@ -492,27 +465,27 @@ func isValidBareRepo(ctx context.Context, mirrorDir string) bool {
 	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return false
 	}
-	if workspaceNoLinks(mirrorDir) != nil {
+	if managedworkspace.NoLinks(mirrorDir) != nil {
 		return false
 	}
-	out, err := workspaceReadGit(ctx, mirrorDir, "rev-parse", "--is-bare-repository")
+	out, err := managedworkspace.ReadGit(ctx, mirrorDir, "rev-parse", "--is-bare-repository")
 	return err == nil && out == "true"
 }
 
 func inspectRepoMirrorHead(ctx context.Context, mirrorDir string) (defaultRef, headCommit string) {
 	readCtx, cancel := context.WithTimeout(ctx, repoMirrorReadTimeout)
 	defer cancel()
-	if sym, err := workspaceReadGit(readCtx, mirrorDir, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+	if sym, err := managedworkspace.ReadGit(readCtx, mirrorDir, "symbolic-ref", "--quiet", "HEAD"); err == nil {
 		defaultRef = sym
 	}
-	if commit, err := workspaceReadGit(readCtx, mirrorDir, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+	if commit, err := managedworkspace.ReadGit(readCtx, mirrorDir, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
 		headCommit = commit
 	}
 	return defaultRef, headCommit
 }
 
 func readRepoMirrorMeta(path string) (repoMirrorMeta, bool) {
-	if workspaceNoLinks(path) != nil {
+	if managedworkspace.NoLinks(path) != nil {
 		return repoMirrorMeta{}, false
 	}
 	raw, err := os.ReadFile(path)
@@ -588,7 +561,7 @@ func (n *Node) repoMirrorStatus(ctx context.Context, req repository.MirrorStatus
 }
 
 func (n *Node) inspectSingleRepoMirror(ctx context.Context, repoID string) (repository.MirrorInfo, error) {
-	_, mirrorDir, metaPath, _, _, err := n.repoMirrorPaths(repoID)
+	_, mirrorDir, metaPath, _, err := n.repoMirrorPaths(repoID)
 	if err != nil {
 		return repository.MirrorInfo{}, err
 	}
@@ -596,12 +569,9 @@ func (n *Node) inspectSingleRepoMirror(ctx context.Context, repoID string) (repo
 		return repository.MirrorInfo{RepoID: repository.RepositoryID(repoID), Exists: false}, nil
 	}
 	meta, hasMeta := readRepoMirrorMeta(metaPath)
-	defaultRef, headCommit := inspectRepoMirrorHead(ctx, mirrorDir)
-	if defaultRef == "" && hasMeta {
-		defaultRef = meta.DefaultRef
-	}
-	if headCommit == "" && hasMeta {
-		headCommit = meta.HeadCommit
+	defaultRef, headCommit := meta.DefaultRef, meta.HeadCommit
+	if !hasMeta {
+		defaultRef, headCommit = inspectRepoMirrorHead(ctx, mirrorDir)
 	}
 	info := repository.MirrorInfo{
 		RepoID:     repository.RepositoryID(repoID),
@@ -620,9 +590,8 @@ func (n *Node) inspectSingleRepoMirror(ctx context.Context, repoID string) (repo
 
 func (n *Node) removeRepoMirror(ctx context.Context, req repository.MirrorRemoveRequest) (repository.MirrorRemoveResponse, error) {
 	repoID := string(req.RepoID)
-	_, mirrorDir, metaPath, lockPath, _, err := n.repoMirrorPaths(repoID)
-	if err != nil {
-		return repository.MirrorRemoveResponse{}, err
+	if !repository.ValidateMirrorRepoID(repoID) {
+		return repository.MirrorRemoveResponse{}, errors.New("invalid repository id")
 	}
 	m := &n.repoMirrors
 	for {
@@ -662,21 +631,22 @@ func (n *Node) removeRepoMirror(ctx context.Context, req repository.MirrorRemove
 		break
 	}
 
-	if _, err := os.Lstat(mirrorDir); errors.Is(err, os.ErrNotExist) {
-		_ = os.Remove(metaPath)
-		_ = os.Remove(lockPath)
-		return repository.MirrorRemoveResponse{RepoID: req.RepoID, Removed: false, FreedBytes: 0}, nil
-	}
-	// Hold the OS file lock while removing so no concurrent process touches the mirror.
-	lockFile, err := link.LockFileHandle(lockPath, true)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Keep the lock file in place so another process waiting on this inode
+	// still serializes with callers that arrive after the mirror was removed.
+	lockFile, err := n.lockRepository(ctx, repoID)
+	if err != nil {
 		return repository.MirrorRemoveResponse{}, err
 	}
-	if lockFile != nil {
-		defer func() {
-			lockFile.Close()
-			_ = os.Remove(lockPath)
-		}()
+	defer lockFile.Close()
+	_, mirrorDir, metaPath, _, err := n.repoMirrorPaths(repoID)
+	if err != nil {
+		return repository.MirrorRemoveResponse{}, err
+	}
+	if _, err := os.Lstat(mirrorDir); errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(metaPath)
+		return repository.MirrorRemoveResponse{RepoID: req.RepoID}, nil
+	} else if err != nil {
+		return repository.MirrorRemoveResponse{}, err
 	}
 
 	freed := dirDiskBytes(mirrorDir)

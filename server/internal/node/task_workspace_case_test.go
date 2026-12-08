@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
@@ -49,7 +50,7 @@ func workspaceJournalAt(t *testing.T, n *Node, workspaceID string) (string, work
 
 func workspaceBranchExists(t *testing.T, common, branch string) bool {
 	t.Helper()
-	tip, err := workspaceBranchTip(t.Context(), common, "refs/heads/"+branch)
+	tip, err := managedworkspace.RefTip(t.Context(), common, "refs/heads/"+branch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,19 +98,19 @@ func TestWorkspaceSamePathOnlyRelaxesLetterCase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !workspaceSamePath(upper, upper) {
+	if !managedworkspace.SamePath(upper, upper) {
 		t.Fatal("a path is not the same as itself")
 	}
-	if workspaceSamePath(upper, other) {
+	if managedworkspace.SamePath(upper, other) {
 		t.Fatal("different directories compared the same")
 	}
 	// A link to the same directory is a different path to the layout checks.
-	if err := os.Symlink(upper, filepath.Join(dir, "WorkspaceLink")); err == nil && workspaceSamePath(upper, filepath.Join(dir, "WorkspaceLink")) {
+	if err := os.Symlink(upper, filepath.Join(dir, "WorkspaceLink")); err == nil && managedworkspace.SamePath(upper, filepath.Join(dir, "WorkspaceLink")) {
 		t.Fatal("a symbolic link compared the same as its target")
 	}
 	lower := filepath.Join(dir, "workspace")
 	if workspaceCaseInsensitive(t, dir) {
-		if !workspaceSamePath(upper, lower) || !workspaceSamePath(lower, upper) {
+		if !managedworkspace.SamePath(upper, lower) || !managedworkspace.SamePath(lower, upper) {
 			t.Fatal("two spellings of one directory compared different")
 		}
 		return
@@ -117,7 +118,7 @@ func TestWorkspaceSamePathOnlyRelaxesLetterCase(t *testing.T) {
 	if err := os.Mkdir(lower, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if workspaceSamePath(upper, lower) {
+	if managedworkspace.SamePath(upper, lower) {
 		t.Fatal("two directories on a case-sensitive volume compared the same")
 	}
 }

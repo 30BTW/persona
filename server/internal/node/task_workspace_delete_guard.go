@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
@@ -28,8 +29,14 @@ func (n *Node) guardBackendDeletion(path string) error {
 		return err
 	}
 	target := realPath(path)
+	stores := filepath.Join(control, managedworkspace.StoreDirectory)
+	if isInsideOrEqual(target, stores) || isInsideOrEqual(stores, target) {
+		if _, err := os.Lstat(stores); !errors.Is(err, os.ErrNotExist) {
+			return taskworkspace.Failure("resource_conflict", "cleanup", "", "", stores)
+		}
+	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || entry.Name() == managedworkspace.StoreDirectory {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(control, entry.Name(), "receipt.json"))

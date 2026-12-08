@@ -57,7 +57,7 @@ class RuntimePathSpec(NamedTuple):
     scope: str = "runtime"
 
 
-BACKUP_POLICY_VERSION = 3
+BACKUP_POLICY_VERSION = 4
 PREVIOUS_WEB = "web.prev/"
 # The Hub generates Manager IDs with six hex digits after m-.
 MANAGER_ID_SUFFIX = "-m-" + "[0-9a-f]" * 6 + "/"
@@ -121,6 +121,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("docker/*", "excluded", False, True, "docker_other", "Container setup and upgrade artifacts. Only the declared database password is archived here."),
     RuntimePathSpec("start-requests/", "excluded", False, False, "start_requests", "Node-owned Agent start reservations and receipts survive Hub upgrades in place."),
     RuntimePathSpec("task-workspaces/", "excluded", False, False, "task_workspaces", "Node-managed worktrees, private Git objects, and task execution state survive a Hub upgrade in place."),
+    RuntimePathSpec("task-workspaces/stores/", "excluded", False, False, "task_work_stores", "Node-managed object stores shared by task worktrees survive a Hub upgrade in place."),
     RuntimePathSpec("repos/", "excluded", False, False, "repository_mirrors", "Git mirrors owned and refreshed by the Node independently of the Hub."),
     RuntimePathSpec("runtime-packages/", "excluded", False, False, "node_runtime_packages", "Agent bridge packages installed and managed by the Node."),
     RuntimePathSpec("cache/", "excluded", False, False, "runtime_cache", "Derived images, media, downloads, and package caches can be fetched or rebuilt."),

@@ -24,6 +24,7 @@ func TestBackendWorkspaceRemovesIncompleteBareAfterFailedFetch(t *testing.T) {
 	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
 	req := taskworkspace.Request{WorkspaceID: "ws_partial", OperationID: "op_partial", Plan: workspacePlan(t, home,
 		repository.LayoutContainer, workspaceRemote(t, "main"), workspaceRemote(t, "develop"))}
+	seedLegacyWorkspace(t, n, req, nil)
 	storage := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID))
 	partial := filepath.Join(storage, "git", taskworkspace.Hash(req.Plan.Repositories[1].RepoID)+".git")
 	outside := workspaceTemp(t)
@@ -97,20 +98,15 @@ func TestBackendWorkspaceFetchFailurePreservesPreexistingBare(t *testing.T) {
 			if err := os.WriteFile(marker, []byte("existing"), 0600); err != nil {
 				t.Fatal(err)
 			}
+			identities := make(map[string]string)
 			if owned {
 				id, err := workspaceFileID(common)
 				if err != nil {
 					t.Fatal(err)
 				}
-				journal := workspaceJournal{
-					Record: taskworkspace.Record{SchemaVersion: 1, Plan: req.Plan, State: "preparing",
-						WorkspaceID: req.WorkspaceID, OperationID: req.OperationID, InputDigest: taskworkspace.InputKey(req.Plan)},
-					Identities: map[string]string{common: id},
-				}
-				if err := workspaceWrite(filepath.Join(storage, "receipt.json"), &journal); err != nil {
-					t.Fatal(err)
-				}
+				identities[common] = id
 			}
+			seedLegacyWorkspace(t, n, req, identities)
 			unownedPack := filepath.Join(common, "objects", "pack", "tmp_pack_unowned")
 			if !owned {
 				writeFile(t, unownedPack, "unowned")
@@ -336,6 +332,7 @@ func workspaceWithPackedWorktree(t *testing.T) (*Node, taskworkspace.Request, wo
 	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
 	req := taskworkspace.Request{WorkspaceID: "ws_pack", OperationID: "op_pack",
 		Plan: workspacePlan(t, home, repository.LayoutRoot, workspaceRemote(t, "main"))}
+	seedLegacyWorkspace(t, n, req, nil)
 	ready := workspaceCall(t, n, "prepare", req)
 	if ready.Error != nil || ready.State != "ready" || len(ready.Repositories) != 1 {
 		t.Fatalf("setup returned state %s, error %v", ready.State, ready.Error)

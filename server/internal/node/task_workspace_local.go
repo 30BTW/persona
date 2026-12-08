@@ -9,12 +9,20 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
 func init() { nodeRPC(taskworkspace.LocalSourceMethod, (*Node).workspaceLocalSource) }
+
+func (n *Node) repositorySourceAllowed(identity repository.Identity, cloneURL string) bool {
+	return managedworkspace.SourceAllowed(identity, cloneURL, func(path string) bool {
+		path = n.resolveHomeAlias(path)
+		return n.offLimits(path) == nil && managedworkspace.NoLinks(path) == nil
+	})
+}
 
 func (n *Node) workspaceLocalSource(ctx context.Context, raw json.RawMessage) (any, error) {
 	var in taskworkspace.LocalSourceRequest
@@ -39,11 +47,11 @@ func (n *Node) workspaceLocalSource(ctx context.Context, raw json.RawMessage) (a
 	if !hasCheckout {
 		return taskworkspace.LocalSource{}, nil
 	}
-	top, err := workspaceReadGit(ctx, cwd, "rev-parse", "--show-toplevel")
+	top, err := managedworkspace.ReadGit(ctx, cwd, "rev-parse", "--show-toplevel")
 	if err != nil || top == "" {
 		return fail(repository.LocalSourceUnavailable)
 	}
-	common, err := workspaceReadGit(ctx, cwd, "rev-parse", "--git-common-dir")
+	common, err := managedworkspace.ReadGit(ctx, cwd, "rev-parse", "--git-common-dir")
 	if err != nil || common == "" {
 		return fail(repository.LocalSourceInvalid)
 	}
@@ -55,13 +63,13 @@ func (n *Node) workspaceLocalSource(ctx context.Context, raw json.RawMessage) (a
 		return fail(repository.LocalSourceInvalid)
 	}
 	local := &repository.LocalCheckout{CommonDir: common}
-	branch, _ := workspaceReadGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
+	branch, _ := managedworkspace.ReadGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
 	if in.TaskBranch != "" {
 		if _, err := repository.NormalizeRef(repository.RequestedRef{Kind: "branch", Value: in.TaskBranch}); err != nil {
 			return fail(repository.LocalSourceInvalidRef)
 		}
 		ref := "refs/heads/" + in.TaskBranch
-		local.Commit, err = workspaceBranchTip(ctx, common, ref)
+		local.Commit, err = managedworkspace.RefTip(ctx, common, ref)
 		if err != nil {
 			return fail(repository.LocalSourceUnavailable)
 		}
@@ -77,7 +85,7 @@ func (n *Node) workspaceLocalSource(ctx context.Context, raw json.RawMessage) (a
 		}
 	}
 	if local.Commit == "" {
-		local.Commit, err = workspaceBranchTip(ctx, cwd, "HEAD^{commit}")
+		local.Commit, err = managedworkspace.RefTip(ctx, cwd, "HEAD^{commit}")
 		if err != nil {
 			return fail(repository.LocalSourceUnavailable)
 		}
@@ -123,11 +131,11 @@ func (n *Node) workspaceLocalCommonAllowed(common string) bool {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	if n.offLimitsResolved(common) != nil || workspacenaming.InPrivateState(common, state) || workspaceNoLinks(common) != nil {
+	if n.offLimitsResolved(common) != nil || workspacenaming.InPrivateState(common, state) || managedworkspace.NoLinks(common) != nil {
 		return false
 	}
 	for _, part := range []string{"config", "objects", "refs", "worktrees"} {
-		if workspaceNoLinks(filepath.Join(common, part)) != nil {
+		if managedworkspace.NoLinks(filepath.Join(common, part)) != nil {
 			return false
 		}
 	}
@@ -144,15 +152,16 @@ func (e *workspaceExecutor) localSource(ctx context.Context, r *taskworkspace.In
 	if err != nil || e.journal.LocalGitIdentity != "" && e.journal.LocalGitIdentity != id {
 		return "identity_mismatch"
 	}
-	if gitDir, err := workspaceReadGit(ctx, r.CommonDir, "rev-parse", "--git-common-dir"); err != nil ||
+	if gitDir, err := managedworkspace.ReadGit(ctx, r.CommonDir, "rev-parse", "--git-common-dir"); err != nil ||
 		gitDir != "." && filepath.Clean(gitDir) != r.CommonDir {
 		return "source_invalid"
 	}
-	if _, err := workspaceReadGit(ctx, r.CommonDir, "cat-file", "-e", local.Commit+"^{commit}"); err != nil {
+	if _, err := managedworkspace.ReadGit(ctx, r.CommonDir, "cat-file", "-e", local.Commit+"^{commit}"); err != nil {
 		return "source_missing"
 	}
 	if r.ResolvedCommit == "" {
 		e.journal.LocalGitIdentity = id
+		r.SeedKind, r.SeedSource = repository.WorkspaceSeedLocal, r.CommonDir
 		r.ResolvedRef, r.ResolvedCommit, r.State = r.Input.RequestedRef.Value, local.Commit, "source_ready"
 		if r.Input.RequestedRef.Kind == "branch" {
 			r.ResolvedRef = "refs/heads/" + strings.TrimPrefix(r.ResolvedRef, "refs/heads/")
@@ -166,7 +175,18 @@ func (e *workspaceExecutor) localSource(ctx context.Context, r *taskworkspace.In
 
 func (e *workspaceExecutor) sameGitDir(r *taskworkspace.Instance) bool {
 	if r.Input.Local == nil {
-		return e.owned(r.CommonDir)
+		switch r.WorkspaceOrigin() {
+		case repository.WorkspaceOriginLegacyPrivate:
+			return r.CommonDir == e.privateCommonDir(r.RepoID) && e.owned(r.CommonDir)
+		case repository.WorkspaceOriginSharedStore:
+			if r.CommonDir != e.sharedCommonDir(r.RepoID) || managedworkspace.NoLinks(r.CommonDir) != nil {
+				return false
+			}
+			id, err := workspaceFileID(r.CommonDir)
+			return err == nil && id == e.journal.SharedGitIdentities[r.RepoID]
+		default:
+			return false
+		}
 	}
 	if r.CommonDir != r.Input.Local.CommonDir || e.journal.LocalGitIdentity == "" || !e.n.workspaceLocalCommonAllowed(r.CommonDir) {
 		return false

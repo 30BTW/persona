@@ -99,10 +99,11 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | Path | Owner or source | Hub-version-coupled | Upgrade backup | Purpose |
 | --- | --- | --- | --- | --- |
 | `task-workspaces/` | [Node task execution](../../server/internal/node/task_workspace.go) | No | No | Node-managed worktrees, private Git objects, and task execution state survive a Hub upgrade in place. |
+| `task-workspaces/stores/` | [Node work stores](../../server/internal/node/managedworkspace/store.go) | No | No | Node-managed bare Git repositories hold the objects and branches shared by each repository's task worktrees. |
 | `artifacts/` | [Hub web publishing](../../server/internal/hub/artifacts_store.go) | No | No | Content-addressed static site blobs for published web pages survive Hub upgrades in place. |
 | `start-requests/` | [Node Agent starts](../../server/internal/node/start_idempotency.go) | No | No | Durable Agent start reservations and recent receipts owned by the Node. Hub upgrades and rollbacks leave these in place. |
 | `start-evidence/` | [Node start diagnostics](../../server/internal/node/startevidence_bundle.go) | No | No | Capped local bundles (start script, pane capture, record) kept after a failed Agent start for diagnosis; safe to delete. |
-| `repos/` | [Node Git mirrors](../../server/internal/node/repo_mirror.go) | No | No | Git mirrors owned and refreshed by the Node independently of the Hub. |
+| `repos/` | [Node Git mirrors](../../server/internal/node/repo_mirror.go) | No | No | Git mirrors and the repository locks shared with Node work stores. |
 | `runtime-packages/` | [Node Agent bridges](../../server/internal/node/opencodebridge.go) | No | No | Agent bridge packages installed and managed by the Node. |
 | `cache/` | [Hub, Manager, and Node](../../server/internal/identity/paths.go) | No | No | Derived images, media, downloads, and package caches can be fetched or rebuilt. |
 | `logs/` | [Local services](../../server/internal/node/machine_storage.go) | No | No | Local service diagnostics have their own lifecycle. |

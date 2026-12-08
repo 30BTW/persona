@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
@@ -170,7 +171,7 @@ func (n *Node) prepareScratchWorkspace(ctx context.Context, req nodeproto.Scratc
 }
 
 func checkManagedScratchContainer(path, label string) error {
-	if err := workspaceNoLinks(path); err != nil {
+	if err := managedworkspace.NoLinks(path); err != nil {
 		return refusal("scratch_path_unsafe", fmt.Sprintf("%s contains a symbolic link or invalid path", label), nil)
 	}
 	st, err := os.Lstat(path)

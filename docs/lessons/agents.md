@@ -442,6 +442,13 @@ workspace preparation on the Node as well, so waiting for a network Git slot
 and running the command share a finite budget. Start the command timeout
 after admission to keep queue time out of that smaller budget.
 
+Task worktrees on a machine share a bare work store for each remote repository (#25963).
+Fetch into that store while holding the mirror's repository lock and pin the base per operation.
+The separate store uses the real upstream as `origin`, so deleting the mirror frees its cache
+while active worktrees keep their objects and can push. Keep the lock file during deletion
+because an existing waiter may already have opened it. Temporary pack cleanup is only safe
+in an idle, exclusively owned legacy store.
+
 ## A feature branch in a task worktree is not drift (#25383)
 
 Agents follow repository rules and switch to their own branch inside the task worktree before opening a PR. Checking

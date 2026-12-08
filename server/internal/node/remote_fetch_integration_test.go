@@ -82,6 +82,10 @@ func TestRemoteFetchSharedByWorkspaceAndMirrors(t *testing.T) {
 
 	directURL := server.URL + "/example/web/"
 	direct := remoteFetchWorkspace(t, home, "direct", directURL, identity)
+	// The same transport can serve distinct repository IDs. Keep the work
+	// stores independent here so this test can exercise the network slots.
+	direct.Plan.Source.Repositories.Repositories[0].RepoID = "repo_web_direct"
+	direct.Plan = *workspacenaming.Resolve(direct.Plan.Source, direct.Plan.Node).Plan
 	directDone := make(chan error, 1)
 	workers.Go(func() { directDone <- prepareRemoteFetchWorkspace(ctx, n, direct) })
 	awaitRemoteFetch(t, ctx, directFetching)
@@ -140,7 +144,7 @@ func TestRemoteFetchSharedByWorkspaceAndMirrors(t *testing.T) {
 	awaitRemoteFetchUsers(t, ctx, &n.remoteFetches, upstream, 2)
 
 	// Both slots are occupied by real Git commands. A fresh managed mirror
-	// still supplies the private bare store, and Git creates the worktree.
+	// still supplies the managed work store, and Git creates the worktree.
 	local := remoteFetchWorkspace(t, home, "cached", upstream, identity)
 	local.MirrorRepos = []string{string(web.RepoID)}
 	if err := prepareRemoteFetchWorkspace(ctx, n, local); err != nil {

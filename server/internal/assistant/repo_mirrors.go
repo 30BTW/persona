@@ -528,7 +528,7 @@ func (s *Service) callAndRecordRepoMirrorEnsure(ctx context.Context, st repoMirr
 		LastDefaultRef:      info.DefaultRef,
 		LastError:           "",
 		DiskBytes:           info.DiskBytes,
-		HasDiskBytes:        true,
+		HasDiskBytes:        info.DiskBytes > 0,
 		ConsecutiveFailures: 0,
 		NextSyncAt:          nextSync,
 		UpdatedAt:           now,

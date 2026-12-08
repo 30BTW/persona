@@ -174,7 +174,7 @@ func TestBackendWorkspaceLaunchAndRepositoryRouting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, home, runtimeHost := piHerdrNode(t)
-			// A workspace root may not pass through a symlink (workspaceNoLinks), and macOS keeps t.TempDir() behind
+			// A workspace root may not pass through a symlink (managedworkspace.NoLinks), and macOS keeps t.TempDir() behind
 			// /var: take the home resolved, as workspaceTemp does for the other backend workspace tests.
 			home = resolved(t, home)
 			n.home, n.dir = home, filepath.Join(home, ".persona")

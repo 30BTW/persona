@@ -530,14 +530,17 @@ func TestWorkspaceControlDirectoryDiagnostics(t *testing.T) {
 				if preview.Plan == nil {
 					t.Fatal(preview)
 				}
-				req := taskworkspace.Request{WorkspaceID: "ws_control", OperationID: "op_control", Plan: *preview.Plan, MirrorRepos: []string{"web"}}
-				got := workspaceCall(t, n, "prepare", req)
+				req := taskworkspace.Request{WorkspaceID: "ws_control", OperationID: "op_control", Plan: *preview.Plan}
 				want := "base_scope_denied"
 				if target == "ordinary" {
 					want = "path_symlink"
 				}
-				if got.Error == nil || got.Error.Code != want {
-					t.Fatalf("prepare error = %v, want %s", got.Error, want)
+				for _, mirrors := range [][]string{{"web"}, nil} {
+					req.MirrorRepos = mirrors
+					got := workspaceCall(t, n, "prepare", req)
+					if got.Error == nil || got.Error.Code != want {
+						t.Fatalf("prepare with mirrors %v: error = %v, want %s", mirrors, got.Error, want)
+					}
 				}
 				if entries, err := os.ReadDir(dst); err != nil || len(entries) != 0 {
 					t.Fatalf("link target changed: %v, %v", entries, err)

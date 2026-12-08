@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -319,7 +320,7 @@ func (e *workspaceExecutor) launchMatchesWorkspace(cwd string) bool {
 		return false
 	}
 	root := e.journal.Plan.RootPath
-	if workspaceSamePath(cwd, root) {
+	if managedworkspace.SamePath(cwd, root) {
 		return true
 	}
 	return within(realPath(filepath.Clean(cwd)), realPath(root))
