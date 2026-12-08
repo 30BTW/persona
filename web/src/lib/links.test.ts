@@ -294,8 +294,13 @@ describe("where a link opens", () => {
       }
       expect(openSpy).not.toHaveBeenCalled();
 
-      // Same-origin /api/ download/media paths remain valid for <a href={linkHref(...)}>.
+      // Same-origin /api/ download/media paths and known in-app relative routes remain valid.
       expect(linkHref("/api/v1/media/1?token=t")).toBe("/api/v1/media/1?token=t");
+      expect(linkRoute("/reviews/rev_123")).toEqual({ kind: "page", path: "/reviews/rev_123" });
+      expect(linkHref("/reviews/rev_123")).toBe("/reviews/rev_123");
+      expect(opensInApp("/reviews/rev_123")).toBe(true);
+      openLink("/reviews/rev_123");
+      expect(vi.mocked(navigate).mock.calls.at(-1)).toEqual(["/reviews/rev_123"]);
       expect(linkHref("mailto:me@example.com")).toBe("mailto:me@example.com");
 
       // Valid external http(s) links open their normalized URL.

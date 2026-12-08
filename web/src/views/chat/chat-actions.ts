@@ -51,6 +51,8 @@ export interface ChatActions {
   /** A Persona conversation's side chat (lib/side-chat.ts isAside): the conversation it was asked from, whose composer
    *  "Send to main chat" puts a reply in as context. `main`: that conversation is the main chat; `title` its title. */
   parent?: { draftKey: string; main: boolean; title: string };
+  /** Opens the external static snapshot review publisher for a Markdown reply. */
+  publishReview?: (opts: { markdown: string; itemId?: string }) => void;
 }
 
 export type RewindRun = (messageId: string, text: string, restore: RewindRestore) => Promise<void>;

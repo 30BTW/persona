@@ -9,6 +9,8 @@
     "src/**/*.test.tsx",
     "public-share/**/*.test.ts",
     "public-share/**/*.test.tsx",
+    "public-review/**/*.test.ts",
+    "public-review/**/*.test.tsx",
     "src/**/*.d.ts"
   ],
   "exclude": [

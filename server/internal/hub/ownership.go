@@ -308,6 +308,56 @@ func (h *Hub) interactionOwner(id string) string {
 	return ""
 }
 
+// reviewOwnedBy checks whether manager `from` may access a review snapshot tied to `sourceMachine`.
+// Unattached snapshots (empty sourceMachine) belong only to the default manager.
+func (h *Hub) reviewOwnedBy(ctx context.Context, from, sourceMachine string) bool {
+	if from == "" {
+		return true
+	}
+	if sourceMachine == "" {
+		return from == h.defaultOwner(ctx)
+	}
+	return h.machineOwner(sourceMachine) == from
+}
+
+// reviewMachineScope returns the pre-LIMIT SQL machine filter for manager `from`:
+//   - when `restrictToAllowed` is true (non-default manager), only `allowed` known machines match;
+//   - otherwise (default manager), `excluded` known machines belonging to other managers are omitted.
+func (h *Hub) reviewMachineScope(ctx context.Context, from string) (allowed, excluded []string, restrictToAllowed bool) {
+	if from == "" {
+		return nil, nil, false
+	}
+	isDefault := from == h.defaultOwner(ctx)
+	seen := make(map[string]struct{})
+	d := &h.devices
+	d.mu.Lock()
+	entries := d.entries
+	if !d.started && h.cfg != nil {
+		entries = h.cfg.Machines
+	}
+	for _, mc := range entries {
+		seen[mc.ID] = struct{}{}
+	}
+	for mid := range d.assign {
+		seen[mid] = struct{}{}
+	}
+	for mid := range d.kept {
+		seen[mid] = struct{}{}
+	}
+	for mid := range d.transportOwners {
+		seen[mid] = struct{}{}
+	}
+	d.mu.Unlock()
+	for mid := range seen {
+		if h.machineOwner(mid) == from {
+			allowed = append(allowed, mid)
+		} else {
+			excluded = append(excluded, mid)
+		}
+	}
+	return allowed, excluded, !isDefault
+}
+
 // ---- forwarding by owner ----
 
 // ownerOf resolves the manager a request goes to.

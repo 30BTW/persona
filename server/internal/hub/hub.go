@@ -210,6 +210,7 @@ type Hub struct {
 	readonlyMu      sync.Mutex            // serializes active-cap checks on read-only session issuance (readonly_sessions.go)
 	viewLinks       viewLinkStore         // short-lived read-only view link tokens (view_links.go)
 	shareIngress    shareIngress          // anonymous admission limits; no sharing business state
+	review          reviewRuntimeState    // isolated external snapshot review rate limits & IP salt (review_shares.go)
 	artifacts       artifactsRuntimeState // published static pages runtime state (artifacts_*.go)
 	shareTurnProofs turnStartProofBook    // short-lived one-time start proofs for delegated sharing claims
 	public          publicState           // TLS identity, listener and advertised addresses (public.go)

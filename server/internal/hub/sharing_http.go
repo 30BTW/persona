@@ -130,6 +130,10 @@ func (h *Hub) centerSharing(next http.Handler) http.Handler {
 			h.forwardSharePublic(w, r)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, publicReviewPrefix) {
+			h.handlePublicReviewAPI(w, r)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -827,6 +831,15 @@ func (h *Hub) sharingDispatcher(next http.Handler) http.Handler {
 			hostOrigin = canonicalShareOrigin(u.Scheme + "://" + r.Host)
 		}
 		if origin != "" && hostOrigin == origin {
+			if strings.HasPrefix(r.URL.Path, publicReviewPrefix) {
+				reviewHeaders(w)
+				h.memberForward(h.centerSharing(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reviewNotFound(w) }))).ServeHTTP(w, r)
+				return
+			}
+			if isReviewPath(r.URL.Path) {
+				h.serveReviewSite(w, r)
+				return
+			}
 			shareHeaders(w)
 			if exactPublicShare(r) {
 				h.memberForward(h.centerSharing(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { shareNotFound(w) }))).ServeHTTP(w, r)

@@ -72,7 +72,7 @@ func (h *Hub) routes() http.Handler {
 		}
 	}
 	register(h.recoveryRoutes, h.machineRoutes, h.machineSSHRoutes, h.machineTrustRoutes, h.machineRenameRoutes, h.machineRemoveRoutes)
-	register(h.deviceRoutesRelayed, h.sharingRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
+	register(h.deviceRoutesRelayed, h.sharingRoutes, h.reviewOwnerRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
 		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
@@ -111,6 +111,7 @@ func (h *Hub) routes() http.Handler {
 	h.busRoutes(mux)
 	h.managerJoinRoutes(mux)
 	h.managerInstallRoutes(mux) // GET /i/<code>: the install script (managers_install.go)
+	h.reviewPageRoutes(mux)
 	mux.Handle("/api/", appAPI)
 	mux.Handle("/", h.adminRoutes(mux, appAPI, h.webHandler(filepath.Join(h.cfg.dir, "web"))))
 	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(h.artifactsDispatcher(h.sharingDispatcher(h.plaintextLoopbackOnly(h.linkTunnelDispatcher(jsonRouteErrors(mux))))))))
@@ -511,6 +512,9 @@ func requestLogPath(p string) (path string, hideQuery bool) {
 				return prefix + "<capability>", true
 			}
 		}
+	}
+	if strings.HasPrefix(p, reviewPagePrefix) || strings.HasPrefix(p, publicReviewPrefix) {
+		return redactReviewPath(p), true
 	}
 	if rest, ok := strings.CutPrefix(p, installScriptPath); ok {
 		code, tail, _ := strings.Cut(rest, "/")

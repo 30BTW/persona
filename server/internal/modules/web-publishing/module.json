@@ -6,6 +6,8 @@
   "title": "Web publishing",
   "feature": "module.web-publishing",
   "mcp_tools": [
-    "web_publish"
+    "web_publish",
+    "review_shares_list",
+    "review_comments_get"
   ]
 }

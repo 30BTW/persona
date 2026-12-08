@@ -140,6 +140,8 @@ type Host interface {
 	SecondOpinion() SecondOpinionPort
 	// WebPublish serves static web page drafting and confirmation (web_publish.go).
 	WebPublish() WebPublishPort
+	// ReviewShares serves read-only external snapshot review queries (review_shares.go).
+	ReviewShares() ReviewSharesPort
 }
 
 // FullDeviceRequest reports whether the hub relayed a request with full device credentials. An omitted role is

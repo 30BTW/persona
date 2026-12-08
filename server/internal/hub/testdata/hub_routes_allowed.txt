@@ -313,6 +313,25 @@ POST /api/v1/auth/browser-login/confirm
 POST /api/v1/auth/browser-login/approve
 GET /api/v1/auth/extension-loopback/{token} # same-machine loopback OAuth callback boundary, relays to manager
 
+# External static snapshot document review (hub-owned frozen snapshot & public viewer routes, review_shares.go).
+/public-review/
+/r
+/r/
+/review-assets/
+DELETE /api/v1/review-shares/{id}
+DELETE /api/v1/review-shares/{id}/invites/{invite_id}
+GET /api/v1/review-shares
+GET /api/v1/review-shares/{id}
+GET /api/v1/review-shares/{id}/assets/{asset_id}
+GET /api/v1/review-shares/{id}/invites
+PATCH /api/v1/review-shares/{id}
+PATCH /api/v1/review-shares/{id}/comments/{comment_id}/resolution
+POST /api/v1/review-shares
+POST /api/v1/review-shares/{id}/comments
+POST /api/v1/review-shares/{id}/digest
+POST /api/v1/review-shares/{id}/invites
+POST /api/v1/review-shares/{id}/seen
+
 # Web publishing: center Hub owns static site storage, separate-origin serving, human-only management, and admin kill switches.
 GET /api/v1/artifacts/config
 GET /api/v1/artifacts

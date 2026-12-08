@@ -322,6 +322,8 @@ describe("links in messages", () => {
     openPathRef(e, "mac", "/repo", "src/a.ts", 12);
     expect(e.preventDefault).toHaveBeenCalled();
     expect(getPanel()).toEqual({ kind: "file", mid: "mac", path: "/repo/src/a.ts", cwd: "/repo", line: 12 });
+    openPathRef(click(), "mac", "/repo", "src/a.ts", 12, undefined, "conv-1");
+    expect(getPanel()).toEqual({ kind: "file", mid: "mac", path: "/repo/src/a.ts", cwd: "/repo", line: 12, sid: "conv-1" });
     openPathRef(click(), "mac", "/repo", "~/notes/");
     expect(getPanel()).toMatchObject({ path: "~/notes", line: undefined });
     closePanel();

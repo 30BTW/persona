@@ -81,6 +81,26 @@ export function sendToParentActions(text: string, chat: ChatActions | null, load
   }];
 }
 
+export function publishReviewActions(
+  text: string,
+  chat: ChatActions | null,
+  load?: () => string | Promise<string>,
+  itemId?: string,
+): Action[] {
+  const publish = chat?.publishReview;
+  if (!publish || !text.trim()) return [];
+  return [{
+    key: "publish-review",
+    label: t("review-sharing.action"),
+    icon: "external",
+    onSelect: () => {
+      void Promise.resolve(load ? load() : text).catch(() => text).then((value) => {
+        publish({ markdown: value || text, itemId });
+      });
+    },
+  }];
+}
+
 /** Selection is opened from a message action, never drawn on the first screen. */
 export function SelectMessageText({ open, onClose, text, load }: { open: boolean; onClose: () => void; text: string; load?: () => Promise<string> }) {
   const [loaded, setLoaded] = useState<{ src: string; text: string } | null>(null);
@@ -361,6 +381,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
     ...useStarAction(star, text, ts, Boolean(isUser), loadStar),
     ...moreActions(itemId, chat?.fork, chat?.assistant),
     ...(isUser ? [] : sendToParentActions(text, chat, loadStar)),
+    ...(isUser ? [] : publishReviewActions(text, chat, loadStar, itemId)),
     ...rewindActions(messageId, rewindText, rewind && { block: rewindBlock, code: rewind.code, assistant: rewind.assistant ?? chat?.assistant, allowImageOnly: Boolean(imageOnly && rewind.editInPlace), run: rewind.run }),
     ...(isUser && chat?.canCompose && !chat?.viewingHistory ? savePromptActions(text) : []),
     ...deleteActions(onDelete),
@@ -405,7 +426,7 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
   const starActions = useStarAction(star, text, ts, false, loadStar);
   const parentActions = sendToParentActions(text, chat, copy);
   const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...(sideReadAction ? [sideReadAction] : []), ...parentActions,
-    ...(chat?.promoteSideQuestion ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork" as const, onSelect: chat.promoteSideQuestion }] : []), ...starActions];
+    ...(chat?.promoteSideQuestion ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork" as const, onSelect: chat.promoteSideQuestion }] : []), ...publishReviewActions(text, chat, copy, itemId), ...starActions];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);

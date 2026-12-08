@@ -6,6 +6,7 @@ import { fileDownloadURL } from "../lib/api";
 import { isImagePath, isMachineRef, resolveRef } from "../lib/files";
 import { htmlFileViewPath, isHtmlFilePath } from "../lib/machine-route";
 import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
+import { useReviewSourceContext } from "./review-source-context";
 import { codePathRef, findPathRefs, splitAtRefs, uniquePaths, type PathRef } from "../lib/path-refs";
 import { pathStat, usePathLinks } from "../lib/path-presence";
 import { FileImagePreview } from "../views/chat/FileImagePreview";
@@ -40,17 +41,25 @@ export function prefixGlyph(children: ReactNode, glyph: ReactNode): ReactNode {
 }
 
 /** Activates the app's preview; ⌘ / Ctrl / middle click is the browser's (the raw file). */
-export function openPathRef(e: React.MouseEvent, mid: string, cwd: string | undefined, path: string, line?: number, readOnly?: boolean, open: (file: FilePanel) => void = openPanel) {
+export function openPathRef(e: React.MouseEvent, mid: string, cwd: string | undefined, path: string, line?: number, readOnly?: boolean, sid?: string, open: (file: FilePanel) => void = openPanel) {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  open({ kind: "file", mid, path: resolveRef(cwd ?? "", path) || path, cwd, line, ...(readOnly ? { readOnly: true } : {}) });
+  open({ kind: "file", mid, path: resolveRef(cwd ?? "", path) || path, cwd, line, ...(sid ? { sid } : {}), ...(readOnly ? { readOnly: true } : {}) });
 }
 
-export function MachinePathLink({ mid, cwd, path, line, readOnly, title, detected, children }: {
+/** Where a path link points for the browser itself (HTML files open in the sandboxed tab viewer; other files inline-download). */
+export function pathHref(mid: string, cwd: string | undefined, path: string, line?: number) {
+  const resolved = resolveRef(cwd ?? "", path) || path;
+  if (!line && isHtmlFilePath(resolved)) return htmlFileViewPath(mid, resolved);
+  return fileDownloadURL(mid, resolved, cwd, { inline: true });
+}
+
+export function MachinePathLink({ mid, cwd, path, line, sid, readOnly, title, detected, children }: {
   mid: string;
   cwd?: string;
   path: string;
   line?: number;
+  sid?: string;
   readOnly?: boolean;
   title?: string;
   detected?: boolean;
@@ -72,7 +81,7 @@ export function MachinePathLink({ mid, cwd, path, line, readOnly, title, detecte
         rel="noreferrer noopener"
         aria-label={detected ? title : undefined}
         className={showGlyph ? "path-link" : undefined}
-        onClick={html ? undefined : (e) => openPathRef(e, mid, cwd, path, line, readOnly, (file) => {
+        onClick={html ? undefined : (e) => openPathRef(e, mid, cwd, path, line, readOnly, sid, (file) => {
           const kind = pathStat(mid, cwd ?? "", statPath)?.kind;
           if (isImagePath(file.path) && (!kind || kind === "file")) setPreview(file);
           else openPanel(file);
@@ -102,6 +111,7 @@ export type PathTextProps = { text: string | (string | ReactElement)[]; mid?: st
 /** Plain text with verified paths linked, including the text on both sides of inline references. */
 export const PathText = memo(function PathText({ text, mid, cwd, readOnly }: PathTextProps) {
   const inheritedReadOnly = useReadOnlyFile();
+  const sourceCtx = useReviewSourceContext();
   const ro = Boolean(readOnly || inheritedReadOnly);
   const entries = useMemo(() => (typeof text === "string" ? [text] : text).map((part) =>
     typeof part === "string" ? { part, refs: mid ? findPathRefs(part) : [] } : part), [text, mid]);
@@ -123,6 +133,7 @@ export const PathText = memo(function PathText({ text, mid, cwd, readOnly }: Pat
             cwd={cwd}
             path={ref.path}
             line={ref.line}
+            sid={sourceCtx.assistant ? sourceCtx.sid : undefined}
             readOnly={ro || undefined}
             title={source.slice(ref.start, ref.end)}
             detected

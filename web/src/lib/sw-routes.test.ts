@@ -25,7 +25,7 @@ describe("service worker routes", () => {
   });
 
   it("passes public navigation and every standalone asset through without a shell or cache lookup", () => {
-    for (const p of ["/share", "/share/" + "A".repeat(64), "/share-assets", "/share-assets/viewer-hash.js", "/share-assets/viewer-hash.css", "/public-share/index.html", "/api/public/agent-shares/" + "A".repeat(64)]) {
+    for (const p of ["/share", "/share/" + "A".repeat(64), "/share-assets", "/share-assets/viewer-hash.js", "/share-assets/viewer-hash.css", "/public-share/index.html", "/api/public/agent-shares/" + "A".repeat(64), "/r", "/r/" + "A".repeat(43), "/review-assets", "/review-assets/main-hash.js", "/public-review/index.html", "/api/public/reviews/" + "A".repeat(43)]) {
       expect(at(p)).toBe("pass"); expect(at(p, "navigate")).toBe("pass");
     }
   });

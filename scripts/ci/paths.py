@@ -39,7 +39,7 @@ _WILDCARD = re.compile(r"[*?\[{$]")
 # TypeScript configs, package.json, package-lock.json, the global setup in web/scripts, public/, e2e/), a change to
 # a web/src module the Vite configs import, and a change to anything the vitest setup files reach (_setup_reach).
 WEB_FULL_SUITE = ("web/src/lib/store.ts", "web/src/lib/api.ts", "web/src/ui/atoms.tsx", "web/src/i18n/*")
-WEB_CONFIGS = ("web/vite.config.ts", "web/vite.public.config.ts")
+WEB_CONFIGS = ("web/vite.config.ts", "web/vite.public.config.ts", "web/vite.review.config.ts")
 _CONFIG_IMPORT = re.compile(r"""from\s+["'](\./src/[^"']+)["']""")
 # A config's test.setupFiles and test.globalSetup: one path or a list, relative to web/.
 _SETUP_OPTION = re.compile(r"""\b(?:setupFiles|globalSetup)\s*:\s*(\[[^\]]*\]|["'][^"']*["'])""")
@@ -90,7 +90,7 @@ def _web_files(root):
         prefix = Path(directory).relative_to(root).as_posix()
         for name in sorted(names):
             path = f"{prefix}/{name}"
-            if _WEB_CODE.search(name) and (_WEB_TEST.search(name) or path.startswith(("web/src/", "web/public-share/"))):
+            if _WEB_CODE.search(name) and (_WEB_TEST.search(name) or path.startswith(("web/src/", "web/public-share/", "web/public-review/"))):
                 yield path
 
 

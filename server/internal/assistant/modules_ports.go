@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
+	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
@@ -41,13 +42,12 @@ func (s *Service) modulePorts() modapi.Ports {
 		Schedule: s.schedule(),
 		Feed:     briefFeedPort{s: s},
 		Delivery: briefDeliveryPort{s: s},
-		DayRecap: s.knowledge,
-		Prompts:  briefPromptPort{},
-
+		DayRecap: s.knowledge, Prompts: briefPromptPort{},
 		WeeklyReview:    weeklyReviewPort{s: s},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
 		SecondOpinion:   secondopinionadapt.NewPort(secondOpinionHost{s: s}),
 		WebPublish:      webpublishadapt.NewPort(webPublishHost{viewsHost: viewsHost{s, s, s, s}}),
+		ReviewShares:    reviews.NewPort(s.appCall),
 	}
 }
 

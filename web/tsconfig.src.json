@@ -15,8 +15,10 @@
   "include": [
     "src",
     "public-share",
+    "public-review",
     "vite.config.ts",
     "vite.public.config.ts",
+    "vite.review.config.ts",
     "compat-bootstrap.ts",
     "core-only.ts",
     "hold-lazy-imports.ts",

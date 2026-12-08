@@ -321,8 +321,8 @@ describe("client and admin catalogs", () => {
 });
 
 describe("code", () => {
-  // The independent viewer is a real resource consumer too, but never imports the authenticated translator.
-  const files = [...sourceFiles(SRC), ...sourceFiles(join(SRC, "..", "public-share"))];
+  // The independent viewers are real resource consumers too, but never import the authenticated translator.
+  const files = [...sourceFiles(SRC), ...sourceFiles(join(SRC, "..", "public-share")), ...sourceFiles(join(SRC, "..", "public-review"))];
   const scans = new Map(files.map((f) => [relative(SRC, f), scan(f)]));
   const sourceCatalog = CATALOGS[SOURCE_LANG];
   const texts = ({ key, vars }: Scan["keys"][number]) => {

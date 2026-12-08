@@ -16,7 +16,7 @@ var inboxReadOnlyTools = map[string]bool{
 	"kb_search": true, "kb_list": true, "kb_get": true, "kb_update": true, "kb_history_status": true,
 	"machines_list": true, "agents_list": true, "agent_read": true,
 	"conversations_list": true, "conversation_read": true, "view_get": true, "task_scope": true,
-	"repositories_list": true, "repository_get": true, "todo_repositories_get": true, "todo_list": true, "todo_get": true,
+	"repositories_list": true, "repository_get": true, "review_shares_list": true, "review_comments_get": true, "todo_repositories_get": true, "todo_list": true, "todo_get": true,
 	"list_followups": true, "list_places": true, "model_profiles_list": true, "model_profile_get": true,
 }
 

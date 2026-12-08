@@ -381,6 +381,14 @@ func (k *Kernel) WebPublish() modapi.WebPublishPort {
 	return k.ports.WebPublish
 }
 
+// ReviewShares returns the wired ReviewSharesPort when available.
+func (k *Kernel) ReviewShares() modapi.ReviewSharesPort {
+	if k == nil {
+		return nil
+	}
+	return k.ports.ReviewShares
+}
+
 // BackgroundJobs are the loaded modules' loops in registration order.
 func (k *Kernel) BackgroundJobs() []modapi.BackgroundJob {
 	if k == nil {
@@ -424,6 +432,7 @@ func (h *host) WeeklyReview() modapi.WeeklyReviewPort {
 func (h *host) OwnerUtterances() modapi.OwnerUtterancePort { return h.ports.OwnerUtterances }
 func (h *host) SecondOpinion() modapi.SecondOpinionPort    { return h.ports.SecondOpinion }
 func (h *host) WebPublish() modapi.WebPublishPort          { return h.ports.WebPublish }
+func (h *host) ReviewShares() modapi.ReviewSharesPort      { return h.ports.ReviewShares }
 
 func (h *host) AddSetting(s modapi.Setting) error {
 	switch {

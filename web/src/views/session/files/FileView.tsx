@@ -52,6 +52,12 @@ import { formatNumber, t } from "../../../i18n";
 import { snapshotRevision } from "../../../lib/text-digest";
 import { findMarkdownRange, revealMarkdownRange } from "./markdown-anchor";
 import { keepSource, keepSpot, keptSource, keptSpot, type Spot } from "../../../lib/panel-memory";
+import { lazyOverlay } from "../../LazyOverlay";
+import { defaultReviewTitle } from "../../../sharing/review-assets";
+import { matchReviewSnapshotForFile, useReviewSnapshots } from "../../../sharing/review-unread";
+import { FileExternalReviewsBanner } from "./FileExternalReviewsBanner";
+
+const ReviewShareDialog = lazyOverlay(() => import("../../../sharing/ReviewShareDialog").then((m) => m.default));
 
 const LazyArchiveView = lazy(() => import("./ArchiveView").then((m) => ({ default: m.ArchiveView })));
 
@@ -280,7 +286,13 @@ export function FileView({
   const canPreviewArchive = hubHas(features, FILE_ARCHIVE_FEATURE);
   const isArchive = Boolean(f && kind === "binary" && isArchiveFile(f.name, f.mime));
   const [editing, setEditing] = useState(false);
+  const [reviewDialog, setReviewDialog] = useState<{ mode: "publish" } | { mode: "manage"; reviewId: string } | null>(null);
   const machineName = useStore((s) => s.machines.find((m) => m.id === mid)?.name);
+  const reviewSnapshots = useReviewSnapshots();
+
+  useEffect(() => {
+    setReviewDialog(null);
+  }, [mid, path]);
 
   // JSON is indented from the whole text: read the rest first (as the app does), up to a cap.
   const cap = kind === "notebook" ? MAX_NOTEBOOK : kind === "html" ? MAX_HTML : MAX_JSON;
@@ -350,6 +362,15 @@ export function FileView({
   const name = f?.name || fileName(path);
   const full = f?.path || path;
   const comment = !readOnly && f && commentKey(mid, sid) ? { path: full, mid, sid, cwd } : undefined;
+  const canPublishReview = !readOnly && kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0 && !doc.changed && !doc.missing && !doc.error;
+  const markdownTitle = kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0
+    ? defaultReviewTitle(doc.text, name)
+    : name;
+  const matchedReview = useMemo(
+    () => (!readOnly && kind === "markdown" ? matchReviewSnapshotForFile(reviewSnapshots, { mid, path: full, markdownTitle }) : null),
+    [readOnly, kind, reviewSnapshots, mid, full, markdownTitle],
+  );
+  const matchedUnread = Math.max(0, Number(matchedReview?.unread_comment_count) || 0);
   const where = kind === "directory" ? shortPath(full) : shortPath(dirName(full)) || full; // the name is the title
   // the Preview / Source switch, as this kind of file names its two views
   const views: [Mode, string][] | null =
@@ -372,6 +393,25 @@ export function FileView({
       key: "edit",
       node: <IconButton icon="pencil" label={problem ?? t("files-editor.edit")} onClick={() => setEditing(true)} disabled={problem !== null || doc.changed} />,
       menu: [{ key: "edit", label: t("files-editor.edit"), detail: problem ?? undefined, icon: "pencil" as const, disabled: problem !== null || doc.changed, onSelect: () => setEditing(true) }],
+    }] : []),
+    ...(matchedReview ? [{
+      key: "review-comments",
+      node: (
+        <Button
+          size="sm"
+          tone={matchedUnread > 0 ? "primary" : "secondary"}
+          icon="chat"
+          onClick={() => setReviewDialog({ mode: "manage", reviewId: matchedReview.id })}
+        >
+          {t("review-sharing.file_comments_action", { count: matchedReview.comment_count })}
+        </Button>
+      ),
+      menu: [{ key: "review-comments", label: t("review-sharing.file_comments_action", { count: matchedReview.comment_count }), icon: "chat" as const, onSelect: () => setReviewDialog({ mode: "manage", reviewId: matchedReview.id }) }],
+    }] : []),
+    ...(canPublishReview ? [{
+      key: "publish-review",
+      node: <IconButton icon="external" label={t("review-sharing.action")} onClick={() => setReviewDialog({ mode: "publish" })} />,
+      menu: [{ key: "publish-review", label: t("review-sharing.action"), icon: "external" as const, onSelect: () => setReviewDialog({ mode: "publish" }) }],
     }] : []),
     ...(!readOnly && onShowInFolder && kind !== "directory" ? [{
       key: "folder",
@@ -515,6 +555,14 @@ export function FileView({
         <PanelHeader icon={kind === "directory" ? "folder" : kind === "image" ? "image" : isArchive ? "archive" : "read"} title={name} subtitle={where} leading={leading} actions={actions} onClose={onClose} />
       )}
       <div className="flex min-h-0 flex-1 flex-col" key={path}>
+        {kind === "markdown" && matchedReview && matchedReview.comment_count > 0 && (
+          <div className="mx-auto w-full max-w-[760px] px-5 pt-4 sm:px-7 shrink-0">
+            <FileExternalReviewsBanner
+              review={matchedReview}
+              onManage={() => setReviewDialog({ mode: "manage", reviewId: matchedReview.id })}
+            />
+          </div>
+        )}
         {doc.pageError && !doc.changed && (kind !== "sheet" || mode === "source") && <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-xs text-ink-2">
           <span className="min-w-0 flex-1">{t("session-files-fileview.more_failed", { error: doc.pageError })}</span>
           <Button icon="retry" busy={doc.loadingMore} onClick={() => { if (wantAll) void all(cap).catch(() => {}); else void doc.more(); }}>{t("session-files-fileview.retry")}</Button>
@@ -522,6 +570,26 @@ export function FileView({
         {markdown && f && kind !== "markdown" && <MarkdownJumpNotice />}
         {body}
       </div>
+      {reviewDialog && f && (
+        <ReviewShareDialog
+          key={`${mid}/${sid ?? ""}/${full}/${reviewDialog.mode === "manage" ? reviewDialog.reviewId : "publish"}`}
+          draft={
+            reviewDialog.mode === "publish"
+              ? {
+                  markdown: doc.text,
+                  mid,
+                  sid,
+                  cwd: dirName(full) || cwd,
+                  itemId: full,
+                  defaultTitle: name,
+                  ...(matchedReview && matchedReview.source_item_id === full ? { supersedesSnapshotId: matchedReview.id } : {}),
+                }
+              : undefined
+          }
+          initialReviewId={reviewDialog.mode === "manage" ? reviewDialog.reviewId : undefined}
+          onClose={() => setReviewDialog(null)}
+        />
+      )}
     </>
   );
 }

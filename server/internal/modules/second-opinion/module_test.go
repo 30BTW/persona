@@ -64,6 +64,7 @@ func (h *fakeHost) AddBackgroundJob(string, func(context.Context) error) error {
 func (h *fakeHost) Tasks() modapi.TaskPort                                     { return nil }
 func (h *fakeHost) Todos() modapi.TodoPort                                     { return nil }
 func (h *fakeHost) WebPublish() modapi.WebPublishPort                          { return nil }
+func (h *fakeHost) ReviewShares() modapi.ReviewSharesPort                      { return nil }
 func (h *fakeHost) Inbox() modapi.InboxPort                                    { return nil }
 func (h *fakeHost) Later() modapi.LaterPort                                    { return nil }
 func (h *fakeHost) Schedule() modapi.SchedulePort                              { return nil }

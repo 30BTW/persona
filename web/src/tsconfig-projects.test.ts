@@ -21,7 +21,7 @@ const walk = (dir: string): string[] =>
     const p = `${dir}/${e.name}`;
     return e.isDirectory() ? walk(p) : /\.tsx?$/.test(e.name) ? [p] : [];
   });
-const all = [...walk("src"), ...walk("public-share")];
+const all = [...walk("src"), ...walk("public-share"), ...walk("public-review")];
 const handwritten = all.filter((f) => f.endsWith(".d.ts"));
 const ours = all.filter((f) => !f.endsWith(".d.ts"));
 const solution = parse("tsconfig.json");

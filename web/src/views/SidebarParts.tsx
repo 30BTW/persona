@@ -29,6 +29,7 @@ import { mountAgentRowSource, useStore, type State } from "../lib/store";
 import { connPhase } from "../lib/connection";
 import { useStarredCount } from "../lib/starred-summary";
 import { useArtifactsEnabled } from "../lib/artifacts-availability";
+import { useReviewsUnread } from "../sharing/review-unread";
 import { useWorkspaceBoardSetting } from "../lib/workspace-board-setting";
 import type { Session } from "../lib/types";
 import type { MenuItem } from "../ui/atoms";
@@ -148,6 +149,8 @@ export function useNavPages() {
   const stars = useStarredCount(useStore((s) => s.features.includes("starred_messages")));
   const artifactsEnabled = useArtifactsEnabled();
   const messagesHome = useMessagesHome();
+  const reviewsUnread = useReviewsUnread();
+  const reviewsBadgeTitle = reviewsUnread ? t("review-sharing.unread_badge_title", { count: reviewsUnread }) : undefined;
   const split = useTodosSplit();
   const tasksBadgeLabel = todosBadge ? t("sidebar.tasks_badge_title", { count: todosBadge }) : undefined;
 
@@ -165,6 +168,17 @@ export function useNavPages() {
     routines: { k: "routines", to: { name: "routines" }, icon: "clock", label: t("sidebar.nav_routines"), short: t("sidebar.nav_routines_short") },
     kb: { k: "kb", to: { name: "kb" }, icon: "book", label: t("sidebar.nav_kb"), short: t("sidebar.nav_kb_short") },
     machines: { k: "machines", to: { name: "machines" }, icon: "machine", label: t("sidebar.nav_machines"), short: t("sidebar.nav_machines_short"), hint: total ? `${online}/${total}` : undefined, title: total ? t("sidebar.computers_online", { online, total, count: total }) : undefined },
+    "review-center": {
+      k: "review-center",
+      to: { name: "review-center" },
+      icon: "read",
+      label: t("review-sharing.nav_title"),
+      short: t("review-sharing.nav_title"),
+      badge: reviewsUnread || undefined,
+      badgeTone: "attention",
+      badgeLabel: reviewsBadgeTitle,
+      title: reviewsBadgeTitle,
+    },
     published: artifactsEnabled === true && { k: "published", to: { name: "published" }, icon: "web", label: t("sidebar.nav_published"), short: t("sidebar.nav_published_short") },
     terminal: false, // History belongs to Agents, not the general Pages grid (#10240).
     settings: { k: "settings", to: { name: "settings" }, icon: "gear", label: t("sidebar.nav_settings") },
@@ -184,7 +198,7 @@ export function useNavPages() {
           return tint({ k: key, to: pageRoute(u.extension, u.id), icon: navIcon(u.icon), ...(u.nav_icon_url ? { navIconUrl: u.nav_icon_url, manager: shown } : {}), label: u.title, badge: u.badge?.text || undefined, badgeTone: BADGE_TONE[toneOf(u.badge?.tone)], badgeLabel: u.badge?.text, title: u.badge?.text ? `${extensionTitle} · ${u.badge.text}` : extensionTitle, group: u.group }, colorOf(u.icon_color));
         })
       : []),
-    ...(page[k] ? [tint(page[k], k === "terminal" || k === "starred" || k === "published" ? undefined : BUILTIN_PAGE_COLORS[k])] : []),
+    ...(page[k] ? [tint(page[k], k === "terminal" || k === "starred" || k === "review-center" || k === "published" ? undefined : BUILTIN_PAGE_COLORS[k])] : []),
     ...modulePages.filter((m) => m.after === k).map((m) => tint({ k: m.key, to: parse(m.path), icon: m.icon, label: m.label(), short: m.short?.(), ...(split && m.key === PERSONAL_TODOS_PAGE && { top: true }) }, m.color)),
   ]);
 

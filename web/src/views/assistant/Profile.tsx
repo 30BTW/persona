@@ -19,6 +19,7 @@ import { PersonaPicker } from "./PersonaPicker";
 import { t } from "../../i18n";
 import { stateName } from "../../lib/state-labels";
 import { useScopedMachines } from "../../lib/current-assistant";
+import { useReviewsUnread } from "../../sharing/review-unread";
 
 // Loaded only on its first open, so the rename dialog stays out of the first-screen bundle.
 const RenameAssistantDialog = lazyDialog(() => import("./RenameAssistantDialog").then((m) => m.RenameAssistantDialog));
@@ -55,6 +56,7 @@ export function Profile({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // "" (no computer yet) is not a name: "Runs on" then says there is none rather than leaving a gap
   const machineName = machine?.name || assistant?.machine_id || (assistant ? "" : t("assistant-profile.hub_machine"));
   const next = tasks ? upcoming(tasks, 3) : [];
+  const reviewsUnread = useReviewsUnread();
   const reach = [{ text: own.length ? t("assistant-profile.reach_machines", { machines: own.map((m) => m.name).join(t("assistant-profile.list_separator")) }) : t("assistant-profile.reach_hub_computers"), icon: "machine" as IconName }, ...REACH];
 
   return (
@@ -96,6 +98,26 @@ export function Profile({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               ))}
             </Group>
           )}
+
+          <Group title={t("review-sharing.nav_title")}>
+            <button
+              type="button"
+              onClick={() => navigate({ name: "review-center" })}
+              className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-field text-ink-3">
+                <Icon name="read" size={14} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium text-ink">{t("review-sharing.nav_title")}</span>
+                <span className="block truncate text-[11.5px] text-ink-3">{t("review-sharing.assistant_entry_desc")}</span>
+              </span>
+              {reviewsUnread > 0 && (
+                <Pill tone="accent">{t("review-sharing.unread_comments", { count: reviewsUnread })}</Pill>
+              )}
+              <Icon name="chevronRight" size={14} className="shrink-0 text-ink-3" />
+            </button>
+          </Group>
 
           <Group title={t("assistant-profile.avatar")} footer={t("assistant-profile.avatar_footer")}>
             <PersonaPicker />

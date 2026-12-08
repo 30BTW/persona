@@ -192,6 +192,7 @@ func (h *fakeHost) WeeklyReview() modapi.WeeklyReviewPort      { return h.port }
 func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort { return nil }
 func (h *fakeHost) SecondOpinion() modapi.SecondOpinionPort    { return nil }
 func (h *fakeHost) WebPublish() modapi.WebPublishPort          { return nil }
+func (h *fakeHost) ReviewShares() modapi.ReviewSharesPort      { return nil }
 
 func (p *fakePort) read() error {
 	p.mu.Lock()

@@ -55,6 +55,9 @@ type notifyRequest struct {
 	// categoryOff is set by alertCategory when the named category's contribution switch is off; deliverNotify folds
 	// it into the existing muted check so a muted category takes the same {sent:false, reason:"muted"} path.
 	categoryOff bool
+
+	// link is an internal in-app path carried on hub-originated notifications (e.g. /reviews/<id>).
+	link string
 }
 
 // notifyCategoryIDPattern is the notification category id rule, the same slug as the manifest's
@@ -195,6 +198,9 @@ func notifyPayload(r notifyRequest, machine, extID string) map[string]any {
 		aps["mutable-content"] = 1
 	}
 	payload := map[string]any{"aps": aps, "machine_id": r.MachineID, "session_id": r.SessionID}
+	if r.link != "" {
+		payload["link"] = r.link
+	}
 	if extID != "" {
 		extNotif := map[string]any{"extension": extID}
 		if r.Category != "" {
@@ -322,6 +328,9 @@ func (m *Machine) scriptNotify(params json.RawMessage) (any, error) {
 // < > & (escaped six bytes each in JSON), would otherwise be refused and the notification lost.
 func fitBody(in notifyRequest, machine string) string {
 	fits := func(body string) bool {
+		if utf8.RuneCountInString(body) > notifyBodyMost {
+			return false
+		}
 		in.Body = body
 		raw, _ := json.Marshal(notifyPayload(in, machine, ""))
 		return len(raw) <= notifyPayloadMost

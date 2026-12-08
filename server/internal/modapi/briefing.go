@@ -32,6 +32,8 @@ type Ports struct {
 	SecondOpinion SecondOpinionPort
 	// WebPublish is the web-publishing module's port (web_publish.go).
 	WebPublish WebPublishPort
+	// ReviewShares serves read-only external snapshot review queries (review_shares.go).
+	ReviewShares ReviewSharesPort
 }
 
 // TaskPort reads task/board/direction/metric state and weekly setup suggestions from the core.

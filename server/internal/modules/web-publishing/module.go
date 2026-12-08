@@ -1,4 +1,5 @@
-// Package webpublishing serves the web_publish MCP drafting tool via modapi.WebPublishPort.
+// Package webpublishing serves the web_publish MCP drafting tool via modapi.WebPublishPort
+// and read-only external review snapshot inspection tools via modapi.ReviewSharesPort.
 //
 //persona:layer library
 package webpublishing
@@ -13,7 +14,7 @@ import (
 //go:embed module.json
 var manifest []byte
 
-// Module contributes the web_publish assistant tool.
+// Module contributes the web_publish and external review inspection assistant tools.
 type Module struct{}
 
 // Info returns the module's embedded manifest.
@@ -25,13 +26,19 @@ func (Module) Info() modapi.Info {
 	return info
 }
 
-// Register wires the web_publish MCP tool against Host.WebPublish().
+// Register wires the module MCP tools against Host ports.
 func (Module) Register(h modapi.Host) error {
-	s := service{port: h.WebPublish(), logf: h.Logf}
-	return h.AddMCPTool(s.mcpTool())
+	s := service{port: h.WebPublish(), reviews: h.ReviewShares(), logf: h.Logf}
+	for _, tool := range []modapi.MCPTool{s.mcpTool(), s.reviewSharesListTool(), s.reviewCommentsGetTool()} {
+		if err := h.AddMCPTool(tool); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type service struct {
-	port modapi.WebPublishPort
-	logf func(string, ...any)
+	port    modapi.WebPublishPort
+	reviews modapi.ReviewSharesPort
+	logf    func(string, ...any)
 }

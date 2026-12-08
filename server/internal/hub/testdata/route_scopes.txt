@@ -50,6 +50,10 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    /api/v1/subscriptions/
 -                    /api/v1/text-lookup
 -                    /api/v1/text-lookup/
+-                    /public-review/
+-                    /r
+-                    /r/
+-                    /review-assets/
 -                    DELETE /api/v1/admin/devices/{credential_id}/owner
 -                    DELETE /api/v1/admin/devices/{id}
 -                    DELETE /api/v1/admin/extensions/{id}
@@ -130,6 +134,8 @@ push.grading         DELETE /api/v1/push/grading/layer
 -                    DELETE /api/v1/push/web/{device}
 -                    DELETE /api/v1/recordings/{id}
 -                    DELETE /api/v1/recordings/{id}/photos/{n}
+-                    DELETE /api/v1/review-shares/{id}
+-                    DELETE /api/v1/review-shares/{id}/invites/{invite_id}
 -                    DELETE /api/v1/sessions/{mid}/{sid}
 -                    DELETE /api/v1/sessions/{mid}/{sid}/held/{msg}
 -                    DELETE /api/v1/subscriptions/{id}
@@ -553,6 +559,10 @@ notify               GET /api/v1/push/stats/daily
 -                    GET /api/v1/recordings/{id}/photos/{n}
 -                    GET /api/v1/remote-image
 -                    GET /api/v1/resources
+-                    GET /api/v1/review-shares
+-                    GET /api/v1/review-shares/{id}
+-                    GET /api/v1/review-shares/{id}/assets/{asset_id}
+-                    GET /api/v1/review-shares/{id}/invites
 agents.read          GET /api/v1/saved-agent-searches
 agents.read          GET /api/v1/sessions
 agents.archive_idle  GET /api/v1/sessions/archive-idle/audit
@@ -658,6 +668,8 @@ inbox.write          PATCH /api/v1/inbox/policies/{id}
 -                    PATCH /api/v1/managers/{id}
 -                    PATCH /api/v1/model-config/purposes/{id}
 -                    PATCH /api/v1/modules/personal-todos/items/{id}
+-                    PATCH /api/v1/review-shares/{id}
+-                    PATCH /api/v1/review-shares/{id}/comments/{comment_id}/resolution
 todos.write          PATCH /api/v1/tasks/{id}
 -                    PATCH /api/v1/tasks/{id}/decisions/{did}
 -                    PATCH /api/v1/tasks/{id}/links
@@ -1035,6 +1047,11 @@ push.grading         POST /api/v1/push/grading/preview
 -                    POST /api/v1/recordings/{id}/speakers
 -                    POST /api/v1/recordings/{id}/stop
 -                    POST /api/v1/resources/{action}
+-                    POST /api/v1/review-shares
+-                    POST /api/v1/review-shares/{id}/comments
+-                    POST /api/v1/review-shares/{id}/digest
+-                    POST /api/v1/review-shares/{id}/invites
+-                    POST /api/v1/review-shares/{id}/seen
 -                    POST /api/v1/saved-agent-searches
 agents.control       POST /api/v1/sessions
 -                    POST /api/v1/sessions/{mid}/{sid}/agent-messages

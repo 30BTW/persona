@@ -67,6 +67,7 @@ export type Route =
   // `id` the shell shown ("pane:<pane>"). Without them, the computer and the shell this browser used last.
   | { name: "shell"; mid?: string; id?: string }
   | { name: "settings" }
+  | { name: "review-center"; id?: string }
   | { name: "agents"; id?: string }
   // the phone's "Agents" page (#1996): the sidebar's Agents block on a page of its own, next to the assistant
   | { name: "agent-list" }
@@ -125,6 +126,13 @@ function parseAuthorizeHash(hash: string): Route | null {
   return authorizeBrowserRoute(q >= 0 ? raw.slice(q + 1) : "");
 }
 
+function legacyReviewCenterRoute(p: readonly string[]): Route | null {
+  if (p[0] === "reviews" && (!p[1] || !/^\d{4}-W\d{2}$/i.test(p[1]))) {
+    return p[1] ? { name: "review-center", id: p[1] } : { name: "review-center" };
+  }
+  return null;
+}
+
 export function parse(path: string, search = "", hash = ""): Route {
   // a malformed escape must still route: parse runs outside every error boundary
   const p = path.split("/").filter(Boolean).map(decodeURIComponentSafe);
@@ -152,6 +160,11 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
   if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
   if (p[0] === "history") return p[1] ? { name: "history", origin: p[1] } : { name: "history" };
+  if (p[0] === "review-center") return p[1] ? { name: "review-center", id: p[1] } : { name: "review-center" };
+  // External Review Center owns `/review-center/...` plus legacy `/reviews` and `/reviews/<snapshot_id>`, while the
+  // weekly-review module owns ISO-week paths (`/reviews/YYYY-WNN/...`). Handled via helper so `reviews` stays out of CORE_PATHS.
+  const legacyReview = legacyReviewCenterRoute(p);
+  if (legacyReview) return legacyReview;
   const moduleQuery = new URLSearchParams(search);
   const trackAt = moduleQuery.get("at") ?? undefined;
   const module = moduleRouteAt(p, moduleQuery.get("manager") ?? undefined);
@@ -356,6 +369,8 @@ export function routePath(r: Route): string {
       return `/extension/${encodeURIComponent(r.extension)}/${encodeURIComponent(r.ui)}${r.state ? `?state=${encodeURIComponent(r.state)}` : ""}`;
     case "subscriptions":
       return "/subscriptions";
+    case "review-center":
+      return r.id ? `/review-center/${encodeURIComponent(r.id)}` : "/review-center";
     case "lark-oauth":
       return "/lark-oauth";
     case "authorize-browser":
