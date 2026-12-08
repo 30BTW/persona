@@ -39,13 +39,16 @@ beforeAll(async () => {
 });
 
 // a precise pointer on a wide screen unless a test changes that (lib/viewport.ts keeps one list per query, so the
-// switches are read live)
+// switches are read live). The latest pointer press decides over the queries and outlives a test (#25719), so each
+// test starts from a mouse press; a test about a touch screen presses with touch.
 let fine = true;
 let narrow = false;
+const pointer = (pointerType: "mouse" | "touch") => act(() => void window.dispatchEvent(new PointerEvent("pointerdown", { pointerType })));
 beforeEach(() => {
   fine = true;
   narrow = false;
   vi.stubGlobal("matchMedia", (q: string) => ({ get matches() { return q === "(max-width: 1023px)" ? narrow : q.includes("fine") && fine; }, media: q, addEventListener() {}, removeEventListener() {} }));
+  pointer("mouse");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   Element.prototype.scrollIntoView ??= () => {};
   api.mockClear();
@@ -223,6 +226,7 @@ describe("the + (#5324)", () => {
 
   it("on a touch screen alone, takes the keyboard down and leaves the search box for a tap", async () => {
     fine = false;
+    pointer("touch");
     render();
     act(() => box().focus());
     click(plus());

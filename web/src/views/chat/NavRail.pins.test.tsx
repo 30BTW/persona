@@ -8,8 +8,10 @@ import { buildNavRailSlots } from "../../lib/nav-rail-highlights";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
-  g.matchMedia = () => ({
-    matches: true,
+  // a desktop: a precise pointer, the primary one not coarse (before any press a coarse primary pointer means a touch
+  // screen, #25719)
+  g.matchMedia = (query: string) => ({
+    matches: query !== "(pointer: coarse)",
     addEventListener() {},
     removeEventListener() {},
   });
