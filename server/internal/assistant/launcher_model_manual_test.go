@@ -106,3 +106,34 @@ func TestAGYManualQuotaDoesNotClaimOldRuntimeQueriedQuota(t *testing.T) {
 		t.Fatal("a real health success was discarded")
 	}
 }
+
+func TestAGYManualQuotaAcceptsNonNativeWrapperWithoutNativeQuotaRefreshed(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	wrapper := proto.Launcher{Name: "agy-work", Agent: "agy", Source: "path"}
+	f.launcherList = append(f.launcherList, agyRuntimeLauncher, wrapper)
+	f.checks["l4/agy"] = proto.LauncherCheck{QuotaRefreshed: true, OK: true, Agent: "agy", Model: "carbon"}
+	f.checks["l4/agy-work"] = proto.LauncherCheck{QuotaRefreshed: false, OK: true, Agent: "agy", Model: "carbon"}
+
+	records, err := s.models().ManualAGYQuota(t.Context(), "l4", "")
+	if err != nil {
+		t.Fatalf("ManualAGYQuota with wrapper launcher failed: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("ManualAGYQuota returned %d records, want 2", len(records))
+	}
+	if h := healthState(s, "l4", "agy-work"); h.State != models.HealthOK {
+		t.Fatalf("wrapper health not recorded: %+v", h)
+	}
+
+	// Single-launcher Check quota on the wrapper itself also succeeds after debounce expires.
+	s.models().HealthState().Mu.Lock()
+	s.models().HealthState().ManualQuota[models.HealthKey("l4", "agy-work")].At = time.Now().Add(-31 * time.Second)
+	s.models().HealthState().Mu.Unlock()
+	single, err := s.models().ManualAGYQuota(t.Context(), "l4", "agy-work")
+	if err != nil {
+		t.Fatalf("single-wrapper ManualAGYQuota failed: %v", err)
+	}
+	if len(single) != 1 || single[0].State != models.HealthOK {
+		t.Fatalf("unexpected single-wrapper result: %+v", single)
+	}
+}

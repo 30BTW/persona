@@ -121,7 +121,9 @@ func (c *Component) runManualAGYQuota(ctx context.Context, machine, launcher str
 			return i18n.Err("assistant-start.manual_quota_failed")
 		}
 	}
-	if !quotaReadable {
+	// Only the built-in native "agy" launcher reports quota through the companion's runtime:agy stream;
+	// non-native wrappers (polled independently as agy-launcher:<name>) and managed channels do not set quotaRefreshed.
+	if launcher == "agy" && !quotaReadable {
 		return i18n.Err("assistant-start.manual_quota_unreadable")
 	}
 	return nil
