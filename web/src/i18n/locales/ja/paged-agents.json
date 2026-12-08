@@ -14,7 +14,7 @@
   "account": "アカウント",
   "provider": "プロバイダー",
   "all_providers": "すべてのプロバイダー",
-  "count": "{count} 件のセッション",
+  "count_other": "{count} 件のセッション",
   "invalid_page": "ハブから無効なセッションページが返されました。",
   "inconsistent_delta": "ハブから整合性のないセッション更新が返されました。",
   "repeated_cursor": "ハブから同じセッション更新カーソルが繰り返し返されました。",

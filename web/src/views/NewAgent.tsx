@@ -858,6 +858,15 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const { agyModes, claudeModes, providerModes } = launcherPermissionKinds(agent, listEntry, nativeOmp);
   const claudeModeOptions = agyModes ? PERMISSION_MODES.filter((m) => agyModes.includes(m.id)) : PERMISSION_MODES;
   const effectiveClaudeMode = agyModes && mode && !agyModes.includes(mode) ? "" : mode;
+  const resolvedDefaultPermissionMode = (!explicitRoute ? (followed?.permission_mode || listEntry?.default_permission_mode) : listEntry?.default_permission_mode) || "";
+  const resolvedClaudeDefault = resolvedDefaultPermissionMode && (!agyModes || agyModes.includes(resolvedDefaultPermissionMode)) ? resolvedDefaultPermissionMode : "";
+  const resolvedClaudeMode = effectiveClaudeMode || resolvedClaudeDefault;
+  const resolvedProviderDefault = providerModes
+    ? (resolvedDefaultPermissionMode && resolvedDefaultPermissionMode !== "default" && providerModes.includes(resolvedDefaultPermissionMode) ? resolvedDefaultPermissionMode : "")
+    : "";
+  const resolvedProviderMode = providerModes
+    ? (providerMode && providerMode !== "default" && providerModes.includes(providerMode) ? providerMode : resolvedProviderDefault)
+    : "";
   // Codex CLI can omit the first message when prompt_optional is advertised. The App needs one to expose its new chat.
   const codex = agent === "codex";
   const needsFirst = codex && (desktopStart || listEntry?.prompt_optional !== true);
@@ -1394,7 +1403,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     !desktopScratch && cwd.trim() ? shortPath(cwd) : "",
     inWorktree && worktreeOffered && !desktopScratch ? wtBranch.trim() || t("newagent.worktree") : "",
     runCount > 1 ? t("newagent.advanced_runs", { count: runCount }) : "",
-    claudeModes ? (effectiveClaudeMode ? modeTitle(effectiveClaudeMode) : "") : providerModes && providerMode ? listedModeOption(providerMode).title : "",
+    claudeModes ? (resolvedClaudeMode ? modeTitle(resolvedClaudeMode) : "") : providerModes && resolvedProviderMode ? listedModeOption(resolvedProviderMode).title : "",
     advancedEffort ? effortTitle(advancedEffort) : "",
   ].filter(Boolean).join(" · ");
 
@@ -1947,15 +1956,28 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
           {claudeModes && (
             <Field label={t("newagent.permission_mode")}>
               <div role="radiogroup" aria-label={t("newagent.permission_mode")} className="flex flex-wrap gap-1.5">
-                <Choice radio selected={effectiveClaudeMode === ""} onClick={() => chooseMode("")}>{t("newagent.follow_launcher")}</Choice>
+                <Choice radio selected={effectiveClaudeMode === ""} onClick={() => chooseMode("")}>
+                  {resolvedClaudeDefault ? t("newagent.follow_launcher_mode", { mode: modeTitle(resolvedClaudeDefault) }) : t("newagent.follow_launcher")}
+                </Choice>
                 {claudeModeOptions.map((m) => (
                   <Choice key={m.id} radio selected={effectiveClaudeMode === m.id} onClick={() => chooseMode(m.id)} title={m.detail}>
                     {m.title}
                   </Choice>
                 ))}
               </div>
-              <p className={cx("mt-1.5 text-[11.5px]", effectiveClaudeMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
-                {effectiveClaudeMode === BYPASS_MODE ? BYPASS_WARNING : claudeModeOptions.find((m) => m.id === effectiveClaudeMode)?.detail ?? t("newagent.permission_mode_hint")}
+              <p className={cx("mt-1.5 text-[11.5px]", resolvedClaudeMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
+                {effectiveClaudeMode === BYPASS_MODE
+                  ? BYPASS_WARNING
+                  : effectiveClaudeMode
+                    ? claudeModeOptions.find((m) => m.id === effectiveClaudeMode)?.detail ?? t("newagent.permission_mode_hint")
+                    : resolvedClaudeDefault
+                      ? t("newagent.permission_mode_resolved", {
+                        mode: modeTitle(resolvedClaudeDefault),
+                        detail: resolvedClaudeDefault === BYPASS_MODE
+                          ? BYPASS_WARNING
+                          : claudeModeOptions.find((m) => m.id === resolvedClaudeDefault)?.detail ?? t("newagent.permission_mode_hint"),
+                      })
+                      : t("newagent.permission_mode_hint")}
               </p>
             </Field>
           )}
@@ -1965,15 +1987,24 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
           {providerModes && providerModes.some((m) => m !== "default") && (
             <Field label={t("newagent.permission_mode")}>
               <div role="radiogroup" aria-label={t("newagent.permission_mode")} data-testid="new-agent-provider-modes" className="flex flex-wrap gap-1.5">
-                <Choice radio selected={providerMode === "" || providerMode === "default" || !providerModes.includes(providerMode)} onClick={() => chooseProviderMode("")}>{t("newagent.follow_launcher")}</Choice>
+                <Choice radio selected={providerMode === "" || providerMode === "default" || !providerModes.includes(providerMode)} onClick={() => chooseProviderMode("")}>
+                  {t("newagent.follow_launcher")}
+                </Choice>
                 {providerModes.filter((id) => id !== "default").map(listedModeOption).map((m) => (
                   <Choice key={m.id} radio selected={providerMode === m.id} onClick={() => chooseProviderMode(m.id)} title={m.detail}>
                     {m.title}
                   </Choice>
                 ))}
               </div>
-              <p className={cx("mt-1.5 text-submeta", providerMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
-                {providerMode === BYPASS_MODE ? BYPASS_WARNING : t("newagent.provider_mode_hint")}
+              <p className={cx("mt-1.5 text-submeta", resolvedProviderMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
+                {resolvedProviderMode === BYPASS_MODE
+                  ? BYPASS_WARNING
+                  : !providerMode && resolvedProviderDefault
+                    ? t("newagent.permission_mode_resolved", {
+                      mode: listedModeOption(resolvedProviderDefault).title,
+                      detail: listedModeOption(resolvedProviderDefault).detail || t("newagent.provider_mode_hint"),
+                    })
+                    : t("newagent.provider_mode_hint")}
               </p>
             </Field>
           )}

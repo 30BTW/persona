@@ -756,6 +756,16 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   }, [conversation]);
   const clearerReview = useSyncExternalStore(subscribeReviewReportLab, reviewReportLab, () => false);
   const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t(clearerReview ? "assistant-tasks.tray_review_assistant" : "assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished"), wrapup: t("assistant-tasks.tray_wrapup"), summary: t("assistant-tasks.tray_summary") };
+  const tips: Record<AssistantTray, string> = {
+    needs: t("assistant-tasks.tray_tip_needs"),
+    running: t("assistant-tasks.tray_tip_running"),
+    verify: t("assistant-tasks.tray_tip_verify"),
+    parked: t("assistant-tasks.tray_tip_parked"),
+    review: t("assistant-tasks.tray_tip_review"),
+    finished: t("assistant-tasks.tray_tip_finished"),
+    wrapup: t("assistant-tasks.tray_tip_wrapup"),
+    summary: t("assistant-tasks.tray_tip_summary"),
+  };
   // Parked is a peer, not folded inside In progress; keep an emptied tray reachable until it closes. To verify
   // (`user_check`) sits beside In progress as a calm non-attention entry while present. Finished comes last, as what
   // just finished comes after the unfinished work on the To-dos page (#10922).
@@ -797,14 +807,16 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
             data-tray-entry={key}
             aria-expanded={open}
             aria-controls={open ? trayId : undefined}
+            title={tips[key]}
+            aria-description={tips[key]}
             onClick={() => setTray(open ? null : key)}
             // the open entry is the selected segment of the site's segmented control (the raised surface and its
             // hairline, #24551); what waits on you stands out by its mark and its count, on the same field as the rest
-            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" || key === "summary" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover",
+            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-inset/80 text-ink-3 shadow-hairline hover:bg-hover hover:text-ink-2" : key === "verify" || key === "review" || key === "parked" || key === "finished" || key === "summary" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover",
               fresh && !open && "shadow-ring-new")}
           >
             {/* In progress is the sidebar's Working mark (shape and color), so the same state reads the same in both */}
-            {key === "running" && !quiet ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}
+            {key === "running" && !quiet ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3 opacity-40" : TRAY_DOT[key])} />}
             <span>{labels[key]}</span>
             {counts[key] > 0 && <span data-tray-entry-count className={cx("tabular-nums", key === "needs" ? "font-semibold text-status-needs-ink" : "text-ink-2")}>{counts[key]}</span>}
             {fresh && <span data-summary-new className="size-1.5 shrink-0 rounded-full bg-accent"><span className="sr-only">{t("assistant-tasks.summary_new")}</span></span>}

@@ -14,6 +14,7 @@ export interface SessionReviewOption {
 export interface SessionReviewStatus {
   running: boolean;
   has_changes: boolean;
+  not_git_repo?: boolean;
   started_at?: string;
   default_launcher?: string;
   default_model?: string;

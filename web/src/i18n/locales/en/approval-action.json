@@ -11,6 +11,8 @@
   "action_delete_files": "Delete files or folders",
   "action_move_files": "Move or rename files",
   "action_file_access": "Change file access or ownership",
+  "action_run_tests": "Run tests or checks",
+  "action_elevated_command": "Run a command with administrator privileges",
   "action_display_text": "Display text",
   "action_change_directory": "Change the working folder",
   "action_remote_command": "Connect to another computer to run a command or transfer files",

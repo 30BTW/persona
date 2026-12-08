@@ -322,6 +322,21 @@ describe("the explicit session-review menu entry", { timeout: 30_000 }, () => {
     const picker = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
       .find((item) => item.textContent?.includes(reviewText("review_with")));
     expect(picker).toBeUndefined();
+    if (failStatus) {
+      const primary = reviewItem()!;
+      expect(primary.textContent).not.toContain("unavailable");
+      expect(primary.textContent).not.toContain(reviewText("failed").split("{")[0]);
+    }
+  });
+
+  it("shows a calm Git repository requirement instead of a start error when not_git_repo is true", async () => {
+    reviewStatus = { running: false, has_changes: false, not_git_repo: true };
+    await open();
+    await openMenu();
+    const item = await settledReviewItem();
+    expect(item.disabled).toBe(true);
+    expect(item.textContent).toContain(reviewText("not_git"));
+    expect(item.textContent).not.toContain(reviewText("failed").split("{")[0]);
   });
 
   it("shows the hub's localized refusal instead of replacing it with a generic error", async () => {
@@ -350,6 +365,7 @@ describe("session-review web strings", () => {
       "busy",
       "running",
       "no_change",
+      "not_git",
       "checking",
       "starting",
       "requested",

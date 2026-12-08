@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -188,6 +189,89 @@ func modeFlags(mode, effort string) string {
 		b.WriteString(" --effort " + effort)
 	}
 	return b.String()
+}
+
+const autoModeServerEnv = "CLAUDE_CODE_AUTO_MODE_SERVER"
+
+// claudeGatewayDefaultMode returns proto.ModeDefault when a fresh Claude Code start with no explicit permission mode
+// talks to a non-Anthropic gateway without a configured auto-mode classifier server and without a non-auto
+// permissions.defaultMode. Newer Claude Code releases otherwise default to auto mode, where every tool call fails with
+// no classifier verdict behind a model gateway.
+func (n *Node) claudeGatewayDefaultMode(ctx context.Context, launcher, cwd, configDir string, managed proto.ManagedLauncher, managedHere bool) string {
+	var args []string
+	var ownSettings string
+	var endpoint string
+	var autoServer string
+	var p Probe
+	if configDir == "" {
+		if dir := n.claudeStartDir.Load(); dir != nil && *dir != "" {
+			configDir = proto.ExpandHome(*dir, n.home)
+		}
+	}
+	if managedHere {
+		if managed.AgentType() != "claude" {
+			return ""
+		}
+		args = managed.Args
+		if argsPermissionMode(args) != "" {
+			return ""
+		}
+		endpoint = managedBaseURL(managed)
+		if anthropicEndpoint(endpoint) {
+			return ""
+		}
+		ownSettings = settingsArg(args)
+		if configDir == "" {
+			configDir = managedSettingsEnv(managed)["CLAUDE_CONFIG_DIR"]
+		}
+		if configDir == "" && n.home != "" {
+			configDir = filepath.Join(n.home, ".claude")
+		}
+		envHasAutoServer := false
+		for _, kv := range launcherEnvVars(managed.Env) {
+			if kv[0] == autoModeServerEnv {
+				autoServer, envHasAutoServer = strings.TrimSpace(kv[1]), true
+			}
+		}
+		if !envHasAutoServer {
+			autoServer = claudeEffectiveEnv(Probe{}, ownSettings, configDir, cwd, n.home, autoModeServerEnv)
+		}
+	} else {
+		if launcher != "" && launcher != "claude" {
+			if agent := launcherAgentType(launcher); agent != "" && agent != "claude" {
+				return ""
+			}
+			if probed, err := n.keptProbe(ctx, launcher); err == nil {
+				p = probed
+				args = p.Args
+				ownSettings = settingsArg(args)
+				if configDir == "" {
+					configDir = p.Env["CLAUDE_CONFIG_DIR"]
+				}
+			}
+		}
+		if argsPermissionMode(args) != "" {
+			return ""
+		}
+		if configDir == "" {
+			configDir = os.Getenv("CLAUDE_CONFIG_DIR")
+		}
+		if configDir == "" && n.home != "" {
+			configDir = filepath.Join(n.home, ".claude")
+		}
+		endpoint, _ = claudeEndpoint(p, ownSettings, configDir, cwd, n.home)
+		if anthropicEndpoint(endpoint) {
+			return ""
+		}
+		autoServer = claudeEffectiveEnv(p, ownSettings, configDir, cwd, n.home, autoModeServerEnv)
+	}
+	if strings.TrimSpace(autoServer) != "" {
+		return ""
+	}
+	if cfgMode := claudeSettingsDefaultMode(args, cwd, configDir, n.home); cfgMode != "" && cfgMode != "auto" {
+		return ""
+	}
+	return proto.ModeDefault
 }
 
 // setAutoDegraded records whether session id degraded from an explicit "auto" request into bypassPermissions.

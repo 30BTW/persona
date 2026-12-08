@@ -266,6 +266,18 @@ func claudeEndpoint(p Probe, own, configDir, cwd, home string) (endpoint string,
 	return base, ownToolSearch
 }
 
+// claudeEffectiveEnv reads key using the same precedence as claudeEndpoint (settings env layers over launcher env and
+// shell env). Returns "" when unset.
+func claudeEffectiveEnv(p Probe, own, configDir, cwd, home, key string) string {
+	layers, shell := claudeEnvLayers(p, own, configDir, cwd, home)
+	for _, layer := range layers {
+		if v, ok := layer[key]; ok {
+			return v
+		}
+	}
+	return shell[key]
+}
+
 func claudeEnvLayers(p Probe, own, configDir, cwd, home string) ([]map[string]string, map[string]string) {
 	read := func(arg string) map[string]string {
 		if arg == "" {

@@ -11,6 +11,8 @@
   "action_delete_files": "删除文件或文件夹",
   "action_move_files": "移动或重命名文件",
   "action_file_access": "更改文件权限或所有者",
+  "action_run_tests": "运行测试或检查",
+  "action_elevated_command": "以管理员权限运行命令",
   "action_display_text": "显示文本",
   "action_change_directory": "切换工作目录",
   "action_remote_command": "连接另一台电脑以运行命令或传输文件",

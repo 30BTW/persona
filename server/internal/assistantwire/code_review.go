@@ -196,6 +196,7 @@ type SessionReviewStartResponse struct {
 type SessionReviewStateResponse struct {
 	Running         bool                  `json:"running"`
 	HasChanges      bool                  `json:"has_changes"`
+	NotGitRepo      bool                  `json:"not_git_repo,omitempty"`
 	StartedAt       string                `json:"started_at"`
 	DefaultLauncher string                `json:"default_launcher,omitempty"`
 	DefaultModel    string                `json:"default_model,omitempty"`

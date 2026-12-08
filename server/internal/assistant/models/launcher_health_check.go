@@ -776,7 +776,8 @@ func (c *Component) HealthLines(ctx context.Context, machine string) string {
 // Persona-managed provider's own name replaces (launcher_auto_name).
 type LauncherWithHealth struct {
 	assistantwire.ConfiguredLauncher
-	Health *launcherHealthView `json:"health,omitempty"`
+	Health                *launcherHealthView `json:"health,omitempty"`
+	DefaultPermissionMode string              `json:"default_permission_mode,omitempty"`
 }
 
 type launcherHealthView struct {

@@ -173,6 +173,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       title={title}
       subtitle={subtitleParts.join(" · ")}
       subtitleRole="status"
+      subtitleTone={review.impact ? "attention" : undefined}
       previewWhenTitleHidden={gated?.script}
       cardKeys={keys}
       tapGuard={tapGuard}

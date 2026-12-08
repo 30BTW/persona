@@ -164,7 +164,7 @@ const KIND_TONE: Record<CardKind["tone"], string> = { needs: "text-status-needs-
  * Hand back stays in a question's header (#23385) wherever the hub offers it (`card.actions`, else `no_hand_back`), and under the
  * body on the other kinds. `viewSource`: the card's own way to the conversation it came from, outside To decide.
  */
-export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
+export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; subtitleTone?: "attention"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
   const marks = useContext(CardMarks);
   const sending = useContext(SendingAnswer);
   const from = useContext(AskedFrom);
@@ -197,7 +197,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
   // the task a card in To decide is for: its header's source (#23279)
   const source = decision?.source;
   const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss);
-  const handBackHint = handBackInHeader ? t("chat-interactions.hand_back_hint") : undefined;
+  const handBackHint = onDismiss ? t("chat-interactions.hand_back_hint") : undefined;
   // Hand back leaves the request to the computer's terminal.
   const handBack = onDismiss && (
     <button
@@ -210,9 +210,9 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
       aria-description={handBackHint}
       className={handBackInHeader
         ? "touch-hit inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 text-[length:var(--chat-secondary)] leading-snug whitespace-nowrap text-ink-3 enabled:hover:bg-hover enabled:hover:text-ink-2 disabled:opacity-40"
-        : "touch-hit -ml-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40"}
+        : "touch-hit inline-flex items-center gap-1.5 rounded-control bg-field px-2.5 py-1 text-label font-medium whitespace-nowrap text-ink-2 shadow-btn transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40"}
     >
-      {handBackInHeader && <Icon name="monitor" size={14} className="shrink-0" />}
+      <Icon name="monitor" size={handBackInHeader ? 14 : 13} className="shrink-0" />
       {t("chat-interactions.hand_back")}
     </button>
   );
@@ -297,8 +297,9 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
                   {marks}
                 </div>
                 {subtitle && (
-                  <p role={subtitleRole} className="mt-0.5 pl-3.5 text-label leading-snug text-ink-2">
-                    {subtitle}
+                  <p role={subtitleRole} className={cx("mt-0.5 pl-3.5 text-label leading-snug", subtitleTone === "attention" ? "flex items-start gap-1.5 font-medium text-attention" : "text-ink-2")}>
+                    {subtitleTone === "attention" && <Icon name="warning" size={13} className="mt-0.5 shrink-0" />}
+                    <span>{subtitle}</span>
                   </p>
                 )}
               </>

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -30,6 +31,25 @@ func IsNotGitRepoErr(err error) bool {
 	}
 	var re *rpc.Error
 	return errors.As(err, &re) && re.Code == proto.CodeNotGit
+}
+
+// FillSessionReviewState populates out.HasChanges and out.NotGitRepo for a session review probe.
+// Missing working directories and proto.CodeNotGit refusals are normal non-Git states, not errors.
+func FillSessionReviewState(out *assistantwire.SessionReviewStateResponse, cwd string, load func(string) (*proto.GitReview, string, error)) error {
+	if cwd == "" {
+		out.HasChanges, out.NotGitRepo = false, true
+		return nil
+	}
+	rev, _, err := load(cwd)
+	if err != nil {
+		if IsNotGitRepoErr(err) {
+			out.HasChanges, out.NotGitRepo = false, true
+			return nil
+		}
+		return err
+	}
+	out.HasChanges = len(rev.Files) > 0 || rev.Truncated
+	return nil
 }
 
 // IsNoFolderErr reports whether err is proto.CodeNoFolder.

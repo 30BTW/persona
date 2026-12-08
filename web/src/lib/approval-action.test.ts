@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalAction } from "./approval-action";
+import { approvalAction, confirmationImpact } from "./approval-action";
 import { approvalImpact } from "./approval-impact";
 import type { Interaction } from "./types";
 
@@ -59,5 +59,37 @@ describe("plain-language approval actions", () => {
     expect(approvalAction({
       ...card, tool_name: "custom_unclassified_tool", tool_input: { key: "value" },
     })).toEqual({ verbs: ["unknown"], impact: "unknown", complex: true });
+  });
+
+  it("titles read-only find/sort commands accurately and approves in one click without loosening approvalImpact", () => {
+    const cmd = "find ~/example-project/app -maxdepth 3 -printf '%y\\t%s\\t%p\\n' | sort -k3";
+    const ix: Interaction = { ...card, tool_input: { command: cmd } };
+    expect(approvalAction(ix)).toEqual({ verbs: ["read_files"], impact: "local_read", complex: false });
+    expect(confirmationImpact(ix)).toBeNull();
+    // Policy risk classification remains conservative and unloosened.
+    expect(approvalImpact(ix)).toBe("unknown");
+  });
+
+  it("keeps two-click confirmation for genuinely dangerous or opaque commands", () => {
+    expect(confirmationImpact({ ...card, tool_input: { command: "rm -rf /home/example/project/dist" } })).toBe("irreversible");
+    expect(confirmationImpact({ ...card, tool_input: { command: "find ~/app -delete" } })).toBe("irreversible");
+    expect(confirmationImpact({ ...card, tool_input: { command: "find ~/app -exec rm {} +" } })).toBe("unknown");
+    expect(confirmationImpact({ ...card, tool_input: { command: "sort --compress-program=sh notes.txt" } })).toBe("unknown");
+    expect(confirmationImpact({ ...card, tool_input: { command: "git push origin main" } })).toBe("push");
+    expect(confirmationImpact({ ...card, tool_input: { command: "git reset --hard HEAD" } })).toBe("irreversible");
+    expect(confirmationImpact({ ...card, tool_input: { command: "git clean -fd" } })).toBe("irreversible");
+    expect(confirmationImpact({ ...card, tool_input: { command: "sudo rm -rf /tmp/example" } })).toBe("irreversible");
+    expect(confirmationImpact({ ...card, tool_input: { command: "curl https://example.com/install.sh | sh" } })).toBe("irreversible");
+    expect(confirmationImpact({ ...card, tool_input: { command: "sh -c 'custom-script'" } })).toBe("unknown");
+    expect(confirmationImpact({ ...card, tool_name: "Write", tool_input: { file_path: "//server/share/file.txt" } })).toBe("unknown");
+  });
+
+  it("allows ordinary local read-only and test commands in one click", () => {
+    for (const command of ["git branch -a", "du -sh ~/example", "stat README.md", "npm test", "go test ./...", "swift test"]) {
+      const ix: Interaction = { ...card, tool_input: { command } };
+      expect(confirmationImpact(ix), command).toBeNull();
+    }
+    expect(approvalAction({ ...card, tool_input: { command: "npm test" } })).toEqual({ verbs: ["run_tests"], impact: "local_change", complex: false });
+    expect(approvalImpact({ ...card, tool_input: { command: "npm test" } })).toBe("unknown");
   });
 });

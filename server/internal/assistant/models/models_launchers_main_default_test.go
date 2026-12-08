@@ -126,3 +126,79 @@ func TestMachineLaunchersMainDefaultOnlyForAssistant(t *testing.T) {
 		})
 	}
 }
+
+type launcherDefaultPermHost struct {
+	*launcherDefaultsHost
+	claudeDefaultMode string
+}
+
+func (h *launcherDefaultPermHost) Call(ctx context.Context, device string, method string, params, out any) error {
+	if method == assistantwire.DeviceClaudeSettings {
+		raw, _ := json.Marshal(map[string]any{
+			"settings": []map[string]any{
+				{"key": proto.ClaudeDefaultModeSetting, "value": h.claudeDefaultMode},
+			},
+		})
+		return json.Unmarshal(raw, out)
+	}
+	return h.launcherDefaultsHost.Call(ctx, device, method, params, out)
+}
+
+func TestMachineLaunchersDefaultPermissionMode(t *testing.T) {
+	t.Run("gateway defaults to ask-each-time and direct follows machine settings", func(t *testing.T) {
+		h := &launcherDefaultPermHost{
+			launcherDefaultsHost: &launcherDefaultsHost{launcherInventoryHost: newLauncherInventoryHost()},
+			claudeDefaultMode:    "auto",
+		}
+		h.device.ExternalInventory = false
+		c := New(h)
+		c.models.Zshrc = map[string][]proto.Launcher{
+			"server": {
+				{Name: "gw-managed", Source: "persona", Agent: "claude", BaseURL: "https://gateway.example.com"},
+				{Name: "gw-shell", Source: "zshrc", Agent: "claude", BaseURL: "https://gateway.example.com"},
+				{Name: "direct-claude", Source: "builtin", Agent: "claude"},
+			},
+		}
+		stored := []StoredLauncher{
+			{ManagedLauncher: proto.ManagedLauncher{Name: "gw-managed", BaseURL: "https://gateway.example.com"}},
+		}
+		shown := []LauncherWithHealth{
+			{ConfiguredLauncher: assistantwire.ConfiguredLauncher{Launcher: proto.Launcher{Name: "gw-managed", Source: "persona"}, AgentType: "claude"}},
+			{ConfiguredLauncher: assistantwire.ConfiguredLauncher{Launcher: proto.Launcher{Name: "gw-shell", Source: "zshrc", BaseURL: "https://gateway.example.com"}, AgentType: "claude"}},
+			{ConfiguredLauncher: assistantwire.ConfiguredLauncher{Launcher: proto.Launcher{Name: "direct-claude", Source: "builtin"}, AgentType: "claude"}},
+		}
+		c.populateDefaultPermissionModes(t.Context(), "server", true, shown, stored)
+		if shown[0].DefaultPermissionMode != proto.ModeDefault {
+			t.Fatalf("gw-managed default_permission_mode = %q, want %q", shown[0].DefaultPermissionMode, proto.ModeDefault)
+		}
+		if shown[1].DefaultPermissionMode != proto.ModeDefault {
+			t.Fatalf("gw-shell default_permission_mode = %q, want %q", shown[1].DefaultPermissionMode, proto.ModeDefault)
+		}
+		if shown[2].DefaultPermissionMode != "auto" {
+			t.Fatalf("direct-claude default_permission_mode = %q, want auto", shown[2].DefaultPermissionMode)
+		}
+	})
+
+	t.Run("gateway honors non-auto machine settings and explicit launcher flags", func(t *testing.T) {
+		h := &launcherDefaultPermHost{
+			launcherDefaultsHost: &launcherDefaultsHost{launcherInventoryHost: newLauncherInventoryHost()},
+			claudeDefaultMode:    "acceptEdits",
+		}
+		c := New(h)
+		stored := []StoredLauncher{
+			{ManagedLauncher: proto.ManagedLauncher{Name: "gw-managed", BaseURL: "https://gateway.example.com"}},
+			{ManagedLauncher: proto.ManagedLauncher{Name: "gw-plan", BaseURL: "https://gateway.example.com", Args: []string{"--permission-mode", proto.ModePlan}}},
+		}
+		shown := []LauncherWithHealth{
+			{ConfiguredLauncher: assistantwire.ConfiguredLauncher{Launcher: proto.Launcher{Name: "gw-managed", Source: "persona"}, AgentType: "claude"}},
+			{ConfiguredLauncher: assistantwire.ConfiguredLauncher{Launcher: proto.Launcher{Name: "gw-plan", Source: "persona"}, AgentType: "claude"}},
+		}
+		c.populateDefaultPermissionModes(t.Context(), "server", true, shown, stored)
+		if shown[0].DefaultPermissionMode != "acceptEdits" {
+			t.Fatalf("gw-managed default_permission_mode = %q, want acceptEdits", shown[0].DefaultPermissionMode)
+		}
+		if shown[1].DefaultPermissionMode != proto.ModePlan {
+			t.Fatalf("gw-plan default_permission_mode = %q, want %q", shown[1].DefaultPermissionMode, proto.ModePlan)
+		}
+	})
+}

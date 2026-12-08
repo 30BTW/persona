@@ -518,12 +518,10 @@ func (s *Service) sessionReviewState(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteJSON(w, out)
 		return
 	}
-	rev, _, err := s.reviewChange(ctx, m.ID, cmp.Or(c.WorkspaceCwd, c.Cwd))
-	if err != nil {
+	if err := codereview.FillSessionReviewState(&out, cmp.Or(c.WorkspaceCwd, c.Cwd), func(dir string) (*proto.GitReview, string, error) { return s.reviewChange(ctx, m.ID, dir) }); err != nil {
 		apierr.Call(w, err)
 		return
 	}
-	out.HasChanges = len(rev.Files) > 0 || rev.Truncated
 	apierr.WriteJSON(w, out)
 }
 

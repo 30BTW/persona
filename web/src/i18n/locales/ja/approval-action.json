@@ -11,6 +11,8 @@
   "action_delete_files": "ファイルやフォルダを削除",
   "action_move_files": "ファイルを移動または名前変更",
   "action_file_access": "ファイルのアクセス権や所有者を変更",
+  "action_run_tests": "テストまたはチェックを実行",
+  "action_elevated_command": "管理者権限でコマンドを実行",
   "action_display_text": "テキストを表示",
   "action_change_directory": "作業フォルダを変更",
   "action_remote_command": "別のコンピュータに接続してコマンドを実行またはファイルを転送",

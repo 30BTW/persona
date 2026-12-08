@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { errorText } from "../../lib/api";
+import { ApiError, errorText } from "../../lib/api";
 import { stateOf } from "../../lib/format";
 import { isSessionReview, SESSION_REVIEW_FEATURE } from "../../lib/types";
 import { hubHas, useStore } from "../../lib/store";
@@ -21,12 +21,18 @@ type ReviewKey =
   | "busy"
   | "running"
   | "no_change"
+  | "not_git"
   | "checking"
   | "starting"
   | "requested"
   | "failed";
 function reviewT(key: ReviewKey, vars?: { error: string }): string {
   return t(`chat-session-review.${key}`, vars);
+}
+
+function isNotGitError(error: unknown): boolean {
+  if (error instanceof ApiError && error.code === "not_git") return true;
+  return /not a git repository/i.test(errorText(error));
 }
 
 /** Loads the explicit session-review menu item only when ⋯ opens, keeping its API and words off the first screen. */
@@ -39,7 +45,7 @@ export function SessionReviewMenuItem({ session, busy: starting, ix: interaction
   const enabled = useStore((s) => hubHas(s.features, SESSION_REVIEW_FEATURE)) && Boolean(session);
   const [status, setStatus] = useState<SessionReviewStatus>();
   const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string>();
+  const [checkFailed, setCheckFailed] = useState(false);
   const [startingReview, setStartingReview] = useState(false);
   const inFlight = useRef(false);
   const mid = session?.machine_id ?? "";
@@ -48,12 +54,17 @@ export function SessionReviewMenuItem({ session, busy: starting, ix: interaction
     if (!enabled) return;
     let live = true;
     setStatus(undefined);
-    setError(undefined);
+    setCheckFailed(false);
     setChecking(true);
     void loadSessionReview(mid, sid).then((next) => {
       if (live) setStatus(next);
     }).catch((e: unknown) => {
-      if (live) setError(errorText(e));
+      if (!live) return;
+      if (isNotGitError(e)) {
+        setStatus({ running: false, has_changes: false, not_git_repo: true });
+      } else {
+        setCheckFailed(true);
+      }
     }).finally(() => {
       if (live) setChecking(false);
     });
@@ -67,10 +78,10 @@ export function SessionReviewMenuItem({ session, busy: starting, ix: interaction
   const detail = startingReview ? reviewT("starting")
     : sourceBusy ? reviewT("busy")
     : checking ? reviewT("checking")
-    : error ? reviewT("failed", { error })
-    : !status ? reviewT("checking")
-    : status.running ? reviewT("running")
-    : !status.has_changes ? reviewT("no_change") : undefined;
+    : status?.not_git_repo ? reviewT("not_git")
+    : status?.running ? reviewT("running")
+    : status && !status.has_changes ? reviewT("no_change")
+    : !status && !checkFailed ? reviewT("checking") : undefined;
   const disabled = Boolean(detail);
   const start = useCallback(async (opts?: SessionReviewStartOptions) => {
     if (inFlight.current || disabled) return;

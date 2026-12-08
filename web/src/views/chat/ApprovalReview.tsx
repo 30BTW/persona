@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { confirmationEnabled, useApprovalConfirmation } from "../../lib/approval-confirmation";
-import { approvalImpact, type ApprovalImpact } from "../../lib/approval-impact";
+import { confirmationImpact } from "../../lib/approval-action";
+import type { ApprovalImpact } from "../../lib/approval-impact";
 import { cardTapKey } from "../../lib/card-tap-key";
 import type { Interaction } from "../../lib/types";
 import { Icon } from "../../ui/icons";
@@ -10,7 +11,7 @@ import { Icon } from "../../ui/icons";
 // and switching sender on an outbound approval card must invalidate any open confirmation immediately.
 export function useApprovalReview(ix: Interaction, selectedSender?: string) {
   const enabled = useApprovalConfirmation();
-  const impact = enabled ? approvalImpact(ix) : null;
+  const impact = enabled ? confirmationImpact(ix) : null;
   const [pending, setPending] = useState<{ key: string; choice: string } | null>(null);
   const currentKey = JSON.stringify([
     ix.id, ix.created_at, cardTapKey(ix), ix.cwd, ix.always_keys, ix.summary, ix.editable_text, ix.outward_write,
@@ -23,7 +24,7 @@ export function useApprovalReview(ix: Interaction, selectedSender?: string) {
     if (pending && pending.key !== currentKey) setPending(null);
   }, [pending, currentKey]);
   const request = (answer: string) => {
-    if (!confirmationEnabled() || !approvalImpact(ix)) return false;
+    if (!confirmationEnabled() || !confirmationImpact(ix)) return false;
     setPending({ key: currentKey, choice: answer });
     return true;
   };

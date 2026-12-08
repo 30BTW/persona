@@ -88,7 +88,7 @@ describe("a waiting card cut off below the dock's box", () => {
     say("p_1", true);
     const line = card("p_1").querySelector<HTMLButtonElement>("[data-card-answers]")!;
     expect(line.closest("[data-card-actions]")).not.toBeNull();
-    const title = t("approval-action.sentence", { actions: t("approval-action.action_unknown") });
+    const title = t("approval-action.sentence", { actions: t("approval-action.action_run_tests") });
     expect(line.textContent).toBe(`${title} · swift test`);
     // a pointer reads the whole of it, however much the line truncates
     expect(line.title).toBe(line.textContent);

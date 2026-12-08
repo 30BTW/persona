@@ -53,7 +53,8 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
   // a session that lists its own modes (#8261) always runs in one of them: no mode reported is its own approval
   const listed = assistant ? undefined : listedModesOf(session);
   const mode = listed ? listedModeNow(session, listed) : session.permission_mode;
-  const danger = mode === BYPASS_MODE;
+  const bypass = mode === BYPASS_MODE;
+  const needsAction = Boolean(session.bypass_pending);
   // `/permissions` opens the menu with every mode, Plan mode included (#6476); the chip's own click without it
   const [all, setAll] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -73,6 +74,7 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
   // the assistant's box says only what is not as usual: at the default mode the chip is its symbol, the words its name
   // and tooltip; any other mode (or one waiting to apply) shows its words, as before
   const quiet = Boolean(assistant) && !session.bypass_pending && (mode ?? "default") === "default";
+  const chipIcon: IconName = (own && mode === "default") || (bypass && !needsAction) ? LISTED_DEFAULT_ICON : pickerIcon(mode);
   return (
     <>
       <button
@@ -92,16 +94,23 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
           menu.open(e);
         }}
         className={cx(
-          // as the model pill: no frame at rest, the capsule on hover and while the menu is open
+          // as the model pill: no frame at rest, the capsule on hover and while the menu is open; Full access stays a
+          // calm neutral badge with an explanatory tooltip, reserving red for pending action.
           "touch-hit flex h-[30px] min-w-0 max-w-full shrink items-center gap-1 rounded-full border border-transparent px-2.5 text-[13px] leading-none whitespace-nowrap transition-colors duration-150",
           "hover:border-line-strong hover:bg-hover aria-expanded:border-line-strong aria-expanded:bg-hover focus-visible:rounded-full!",
           // a very narrow box keeps the symbol (the words stay its accessible name and tooltip), as cindy's icon-only chip
           "@max-[300px]/composer:px-2",
           quiet && "px-2",
-          danger ? "text-red" : mode === "auto" ? "text-mode-acts" : "text-ink",
+          needsAction
+            ? "text-red"
+            : bypass
+              ? "border-line/60 bg-field text-ink-2 hover:text-ink"
+              : mode === "auto"
+                ? "text-mode-acts"
+                : "text-ink",
         )}
       >
-        <Icon name={own && mode === "default" ? LISTED_DEFAULT_ICON : pickerIcon(mode)} size={14} stroke={2} className="shrink-0" />
+        <Icon name={chipIcon} size={14} stroke={2} className="shrink-0" />
         {!quiet && <span className="min-w-0 truncate @max-[300px]/composer:hidden">{label}</span>}
         {!quiet && <Icon name="chevron" size={14} stroke={2} className="shrink-0 @max-[300px]/composer:hidden" />}
       </button>
