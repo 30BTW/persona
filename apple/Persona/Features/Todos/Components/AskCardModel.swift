@@ -14,6 +14,13 @@ nonisolated enum TodoAnswerMark: Equatable, Sendable {
     case later
     /// An answer of it is on its way (Don't handle): its buttons wait.
     case busy
+    /// The hub recorded this device's answer before its Agent has it (#25289): on its way.
+    case onItsWay
+    /// The hub recorded it and no Agent could take it: the supervisor passes it on.
+    case recorded
+    /// A blocked round (#25490): the answer kept (an option's label), refused by the Agent's computer before anything was
+    /// typed. The round takes it again (Send again, #25534), or Don't handle hands it to the supervisor.
+    case notReached(String)
 }
 
 /// What a To-dos row offers at its foot for its most urgent ask (#10465; DESIGN_SYSTEM 3.4 "To-dos list", the row;
@@ -92,7 +99,9 @@ nonisolated enum TodoRowAnswersLogic {
         switch ask.kind {
         case OwnerAskKind.decision where safe:
             let labels = (ask.options ?? []).map(\.label)
-            if let recommend = ask.recommendedOption {
+            if ask.delivery == "blocked" {
+                // its kept answer, again, from its card: no OK on the recommendation (#25534)
+            } else if let recommend = ask.recommendedOption {
                 out.primary = .ok(option: recommend)
                 out.okWidth = TodoRowAnswers.width(TodoRowAnswers.okLong(recommend))
             }
@@ -207,8 +216,12 @@ final class AskCardModel {
         case .elsewhere?, .alreadyHandled?: return .elsewhere
         case .unsure?: return .unsure
         case .busy?: return .busy
+        case .onItsWay?: return .onItsWay
+        case .recorded?: return .recorded
+        case .notReached(let option)?: return .notReached(option)
         case .sentBack?, nil: break
         }
+        if ask.delivery == "blocked", let chosen = ask.chosen, !chosen.isEmpty { return .notReached(chosen) }
         let key = DecisionAnswers.key(todo: target, round: round, group: group)
         if busy.contains(key) { return .busy }
         return later.contains(key) ? .later : nil
@@ -235,6 +248,15 @@ final class AskCardModel {
                                           label: String(localized: "You chose \(option) [To-dos Answers]"), step: ask.step)
         if let key = key(ask, todo.id) { later.remove(key) }
         await deps.answers.answer(answer, todo: todo.id, group: group, arm: arm)
+    }
+
+    /// Send again on a blocked round (#25490): its kept answer answers it once more (#25534), held as any answer.
+    func sendAgain(_ option: String, of ask: OwnerAsk, todo: TodoItem) async {
+        guard let group = deps.group() else { return }
+        let answer = TodoOutbox.AskAnswer(ask: ask.id, kind: OwnerAskKind.decision, round: ask.round, option: option,
+                                          label: String(localized: "You chose \(option) [To-dos Answers]"), step: ask.step)
+        if let key = key(ask, todo.id) { later.remove(key) }
+        await deps.answers.answer(answer, todo: todo.id, group: group)
     }
 
     /// Retry on a start that failed: started again once its Undo window ends.
@@ -288,6 +310,12 @@ final class AskCardModel {
             deps.store.countsSource.answered(ask.id, of: todo.id)
             deps.store.reload(api: api)
             Haptics.success()
+            if ask.delivery == "blocked" {
+                // A blocked round's kept answer went to the supervisor instead (#25534): nothing to undo.
+                deps.toast(Toast(String(localized: "Recorded. It couldn't reach the Agent, so the supervisor will pass it on [To-dos Answers]"),
+                                 style: .success))
+                return
+            }
             let receipt = answer.receipt ?? ""
             deps.toast(Toast(String(localized: "Won't handle. The to-do stays open. [To-dos Answers]"), style: .success,
                              action: receipt.isEmpty ? nil : Toast.Action(title: String(localized: "Undo")) { [weak self] in

@@ -45,6 +45,15 @@ struct TodoListRow: View {
                             AskChosenLine(text: String(localized: "Answered elsewhere [To-dos Answers]"), elsewhere: true)
                         case .unsure?:
                             AskChosenLine(text: String(localized: "Not sure your answer went through [To-dos Answers]"), elsewhere: true)
+                        case .onItsWay?:
+                            AskChosenLine(text: String(localized: "Choice recorded. Delivering it to the Agent… [To-dos Answers]"))
+                        case .recorded?:
+                            AskChosenLine(text: String(localized: "Recorded. It couldn't reach the Agent, so the supervisor will pass it on [To-dos Answers]"))
+                        case .notReached(let option)?:
+                            Text("Recorded “\(option)”, but it didn't reach the Agent [To-dos Answers]")
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(Theme.cautionText)
+                                .lineLimit(2)
                         default:
                             if let said = c.said {
                                 lineTwo(said, mark: c.mark, unsaved: c.unsaved, markDone: c.offersMarkDone(row.search),
@@ -121,8 +130,8 @@ struct TodoListRow: View {
     /// Whether the answers' line is drawn: not once the answer was given here (line 2 says so).
     static func answersShown(_ answers: TodoRowAnswers) -> Bool {
         switch answers.mark {
-        case .chosen?, .elsewhere?, .unsure?: false
-        case .later?, .busy?, nil: answers.primary != nil || answers.options
+        case .chosen?, .elsewhere?, .unsure?, .onItsWay?, .recorded?: false
+        case .later?, .busy?, .notReached?, nil: answers.primary != nil || answers.options
         }
     }
 

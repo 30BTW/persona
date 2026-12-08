@@ -35,6 +35,8 @@ nonisolated enum TodoNotThere {
 /// route's own codes, which means the route is not there, so the answer goes through today's routes instead.
 nonisolated enum TodoAskRefusal {
     static let stale = "ask_stale"
+    /// 409 on a blocked round (#25534): only its recorded answer can be sent again; the hub's message names it.
+    static let answerRecorded = "answer_recorded"
     static let notFound = "ask_not_found"
 
     /// The route is not there: 405, or a 404 that names neither the to-do nor the ask.

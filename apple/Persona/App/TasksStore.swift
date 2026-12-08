@@ -702,6 +702,7 @@ final class TasksStore {
     /// offers Undo for a few seconds. 409: the round moved on, so the list is read again.
     @discardableResult
     func dismissDecision(_ todo: TodoItem, api injected: APIClient? = nil) async -> Bool {
+        if let ask = todo.ask, ask.keptAnswer != nil { return await handBlockedAnswer(todo, ask: ask, api: injected) }
         guard let round = todo.decisionReview?.reviewAt, let key = Self.decisionKey(todo), !busyDecisions.contains(todo.id),
               let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else { return false }
         busyDecisions.insert(todo.id)
@@ -719,6 +720,32 @@ final class TasksStore {
                             action: receipt.isEmpty ? nil : Toast.Action(title: String(localized: "Undo")) { [weak self] in
                                 Task { await self?.undoDecisionDismissal(todo, receipt: receipt, api: api, expectedGeneration: ticket) }
                             }, duration: Theme.Motion.draftUndo))
+            return true
+        } catch {
+            guard generation == ticket else { return false }
+            showToast(Toast(String(localized: "Couldn't dismiss: \(error.localizedDescription)"), style: .error))
+            if let e = error as? APIError, e.status == 409 { reloadTodos(api: injected) }
+            return false
+        }
+    }
+
+    /// Don't handle on a blocked round (#25490): the asks route's decline hands its kept answer to the to-do's supervisor
+    /// to pass on (#25534), and the round leaves the asks. Not a dismissal: nothing to undo.
+    private func handBlockedAnswer(_ todo: TodoItem, ask: TodoAsk, api injected: APIClient?) async -> Bool {
+        guard !busyDecisions.contains(todo.id),
+              let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else { return false }
+        let listed = todoStore.askID(todo: todo.id, round: ask.askedAt)
+        busyDecisions.insert(todo.id)
+        let ticket = generation
+        defer { if generation == ticket { busyDecisions.remove(todo.id) } }
+        do {
+            _ = try await api.answerAsk(todo: todo.id, ask: listed.isEmpty ? "todo:decision@\(ask.askedAt)" : listed,
+                                        TodoAskAnswer(outcome: "decline"), opID: UUID())
+            guard generation == ticket else { return false }
+            reloadTodos(api: injected)
+            Haptics.success()
+            showToast(Toast(String(localized: "Recorded. It couldn't reach the Agent, so the supervisor will pass it on [To-dos Answers]"),
+                            style: .success))
             return true
         } catch {
             guard generation == ticket else { return false }

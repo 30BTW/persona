@@ -4818,10 +4818,11 @@ final class AppModel {
             #endif
             _ = (id, state)
         case .sendReceipt(let receipt):
-            if let state = sendReceipts.received(receipt),
-               receipt.key.kind == .message,
-               case .session(let machineID, let sessionID) = receipt.target,
-               let id = UUID(uuidString: receipt.key.id) {
+            guard let state = sendReceipts.received(receipt) else { break }
+            if receipt.key.kind == .todo {
+                // A to-do answer's final receipt settles its row while it was on its way (#25289).
+                DecisionAnswers.shared.received(receipt.key, state)
+            } else if case .session(let machineID, let sessionID) = receipt.target, let id = UUID(uuidString: receipt.key.id) {
                 existingChat(SessionKey(group: receipt.key.group, machineID: machineID, sessionID: sessionID))?
                     .receiveSendReceipt(id, state: state)
             }

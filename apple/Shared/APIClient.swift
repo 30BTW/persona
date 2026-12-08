@@ -169,6 +169,8 @@ nonisolated struct APIError: LocalizedError, Sendable {
     static func fields(in data: Data) -> [String: String] {
         guard case .object(let obj)? = try? JSON.decoder.decode(JSONValue.self, from: data) else { return [:] }
         var out = obj.compactMapValues { $0.string }
+        // An answer the manager kept though the Agent's computer refused it (#25289): `recorded: true`, as a string here.
+        if case .bool(true)? = obj["recorded"] { out["recorded"] = "true" }
         for key in ["user_message", "machine_name"] {
             if case .string(let raw)? = obj[key] {
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

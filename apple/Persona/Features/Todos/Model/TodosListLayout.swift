@@ -585,6 +585,9 @@ nonisolated enum TodoRowContentLogic {
         case .chosen(let label, _)?: parts.append(label)
         case .elsewhere?: parts.append(words("Answered elsewhere [To-dos Answers]"))
         case .unsure?: parts.append(words("Not sure your answer went through [To-dos Answers]"))
+        case .onItsWay?: parts.append(words("Choice recorded. Delivering it to the Agent… [To-dos Answers]"))
+        case .recorded?: parts.append(words("Recorded. It couldn't reach the Agent, so the supervisor will pass it on [To-dos Answers]"))
+        case .notReached(let option)?: parts.append(words("Recorded “\(option)”, but it didn't reach the Agent [To-dos Answers]"))
         default: if let said = c.said { parts.append(said.spoken(separator: separator)) }
         }
         return ((parts + tail).joined(separator: separator),

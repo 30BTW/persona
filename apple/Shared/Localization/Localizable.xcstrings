@@ -43067,6 +43067,29 @@
       },
       "extractionState": "manual"
     },
+    "Choice recorded. Delivering it to the Agent… [To-dos Answers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choice recorded. Delivering it to the Agent…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択を記録しました。Agent に届けています…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择已记录，正在送到 Agent…"
+          }
+        }
+      }
+    },
     "CLI Engine [Settings Skills]": {
       "extractionState": "manual",
       "localizations": {
@@ -102212,6 +102235,29 @@
       },
       "extractionState": "manual"
     },
+    "Hide it here for now; nothing is sent [Decision Menu]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide it here for now; nothing is sent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここではいったん隠します。何も送りません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先在这里藏起来，什么都不发"
+          }
+        }
+      }
+    },
     "HTML Card": {
       "shouldTranslate": false,
       "localizations": {
@@ -115385,6 +115431,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "继续录"
+          }
+        }
+      }
+    },
+    "Keep the task open and choose nothing; you can undo it [Decision Menu]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the task open and choose nothing; you can undo it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクは開いたまま、どれも選びません。元に戻せます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务保持开着，不选任何选项；可以撤销"
           }
         }
       }
@@ -178944,6 +179013,52 @@
       },
       "extractionState": "manual"
     },
+    "Recorded “%@”, but it didn't reach the Agent [To-dos Answers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded “%@”, but it didn't reach the Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を記録しましたが、届いていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已记下「%@」，没送到"
+          }
+        }
+      }
+    },
+    "Recorded. It couldn't reach the Agent, so the supervisor will pass it on [To-dos Answers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded. It couldn't reach the Agent, so the supervisor will pass it on"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録しました。Agent に届かなかったため、監督役が引き継いで伝えます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已记录。没能送到 Agent，将由督办接手转交"
+          }
+        }
+      }
+    },
     "Reference [Settings Repositories]": {
       "extractionState": "manual",
       "localizations": {
@@ -195146,6 +195261,52 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Send %@ again for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send %1$@ again for %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%2$@」に「%1$@」をもう一度送信"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为「%2$@」重新发送「%1$@」"
+          }
+        }
+      }
+    },
+    "Send again [To-dos Answers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度送信"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新发送"
+          }
+        }
+      }
     },
     "SF Mono (System)": {
       "localizations": {
@@ -237754,6 +237915,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "The supervisor passes on “%@” instead; this can't be undone [Decision Menu]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The supervisor passes on “%@” instead; this can't be undone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代わりに監督役が「%@」を引き継いで伝えます。元に戻せません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改由督办接手转交「%@」；不能撤销"
+          }
+        }
+      }
     },
     "The switch result is unconfirmed. Retrying uses the same request; it will not start another switch. %@": {
       "extractionState": "manual",
@@ -293355,6 +293539,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "%2$@ 上的「%1$@」只在这一次运行中拿到："
+          }
+        }
+      }
+    },
+    "“%@” reached the Agent [To-dos Answers]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” reached the Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を Agent に届けました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」已送到 Agent"
           }
         }
       }

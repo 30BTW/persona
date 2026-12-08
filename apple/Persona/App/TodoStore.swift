@@ -1043,24 +1043,25 @@ final class TodoStore {
     /// `answered`: told as the hub answers, before the row is put in its place, with the new to-do's id and how many reads
     /// had begun: the outbox keeps it on disk as answered (never sent again), and lets it go once a later read lands.
     func write(_ write: TodoOutbox.Write, todo id: String, manager stamp: String?, opID: UUID,
-               answered: @MainActor (TodoOutbox.Answer) -> Void = { _ in }, api injected: APIClient? = nil) async throws -> String? {
+               answered: @MainActor (TodoOutbox.Answer) -> Void = { _ in }, api injected: APIClient? = nil) async throws -> TodoWritten {
         let owner = byID[id]?.manager ?? stamp
         guard let api = (injected ?? AppModel.shared.api)?.manager(managers.naming(owner)) else {
             throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]"))
         }
         let targetGeneration = generation
         var created: String?
+        var delivered: String?
         switch write {
         case .done(let done):
             let res = try await stamped(api.setTodoDone(id: id, done: done, opID: opID), as: owner)
             answered(.init(read: readsBegun))
-            guard generation == targetGeneration else { return nil }
+            guard generation == targetGeneration else { return TodoWritten(delivered: delivered) }
             replace(res)
         case .someday(let on):
             let res = try await stamped(on ? api.setSomeday(id: id, until: nil, opID: opID) : api.clearSomeday(id: id, opID: opID),
                                         as: owner)
             answered(.init(read: readsBegun))
-            guard generation == targetGeneration else { return nil }
+            guard generation == targetGeneration else { return TodoWritten(delivered: delivered) }
             replace(res)
         case .delete:
             do {
@@ -1069,7 +1070,7 @@ final class TodoStore {
                 // Gone already (deleted on another device, or a repeat whose first answer was lost): what this one asked for.
             }
             answered(.init(read: readsBegun))
-            guard generation == targetGeneration else { return nil }
+            guard generation == targetGeneration else { return TodoWritten(delivered: delivered) }
             mutationRevision += 1
             apply(todos.filter { $0.id != id })
         case .create(let title, let notes, let dueAt, let dueDate, let project):
@@ -1077,16 +1078,16 @@ final class TodoStore {
                                                        opID: opID), as: stamp)
             // Before its row is put in: the one recount that follows sees the hub's row and no longer the drawn one.
             answered(.init(created: res.id, read: readsBegun))
-            guard generation == targetGeneration else { return res.id }
+            guard generation == targetGeneration else { return TodoWritten(created: res.id) }
             created = res.id
             replace(res)
         case .answer(let a):
-            try await answer(a, todo: id, opID: opID, api: api)
+            delivered = try await answer(a, todo: id, opID: opID, api: api)
             answered(.init(read: readsBegun))
-            guard generation == targetGeneration else { return nil }
+            guard generation == targetGeneration else { return TodoWritten(delivered: delivered) }
         }
         await confirmWrite(api: api)
-        return created
+        return TodoWritten(created: created, delivered: delivered)
     }
 
     /// An answer to one of to-do `id`'s own asks (#10465; proposal 3.7): through the asks route while the hub lists
@@ -1094,23 +1095,26 @@ final class TodoStore {
     /// older version answers the asks route 404 or 405 without the route's codes (`TodoAskRefusal.routeMissing`): today's
     /// routes then, which take no op id. A step's ask lifted onto its parent's row goes to the asks route on the parent,
     /// which names it, and to today's routes on the step itself. The view that shows it comes with the read after it.
-    private func answer(_ a: TodoOutbox.AskAnswer, todo id: String, opID: UUID, api: APIClient) async throws {
+    /// Returns the asks route's `delivered` (#25289): "pending" while the answer is recorded and on its way to the Agent,
+    /// "none" when the supervisor has it instead; nil from today's routes, which say neither.
+    @discardableResult
+    private func answer(_ a: TodoOutbox.AskAnswer, todo id: String, opID: UUID, api: APIClient) async throws -> String? {
         if v1.features().asks, !a.ask.isEmpty {
             do {
-                _ = try await api.answerAsk(todo: id, ask: a.ask, a.body, opID: opID)
-                return
+                return try await api.answerAsk(todo: id, ask: a.ask, a.body, opID: opID).delivered
             } catch where TodoAskRefusal.routeMissing(error) {}
         }
         let target = a.step ?? id
         if a.kind == OwnerAskKind.retry {
             _ = try await api.retryTodo(target)
-            return
+            return nil
         }
         guard let round = a.round else {
             // No round to answer by (an ask from a newer manager the accept route cannot name): nothing went.
             throw APIError(status: 409, message: String(localized: "Already handled"), fields: ["code": TodoAskRefusal.stale])
         }
         try await api.acceptTodo(target, askedAt: round, option: a.option, response: a.response)
+        return nil
     }
 
     /// A fixed answer from the Needs You tray ("You Decide", …) to to-do `id`'s decision asked at `round`, which is not
