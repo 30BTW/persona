@@ -29,8 +29,12 @@ import { setConversationTopicsBarShown } from "../../lib/conversation-topics-bar
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { PHONE, useMedia } from "../../lib/viewport";
-import { Button, cx, Dialog, Spinner, toast } from "../../ui/atoms";
+import { Button, cx, Spinner, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { lazyDialog } from "../LazyOverlay";
+
+// the resolve note (#21118) only opens on a click: its chunk, and its words, load then
+const ResolveDialog = lazyDialog(() => import("./ConversationTopicsResolveDialog").then((m) => m.default));
 
 export interface ConversationTopicsBarProps {
   sid: string;
@@ -119,6 +123,10 @@ export default function ConversationTopicsBar({
   // resolved row with an empty resolution (400 conversation_topics_invalid, #21118).
   const [resolveTarget, setResolveTarget] = useState<ConversationTopic | null>(null);
   const [resolveNote, setResolveNote] = useState("");
+  // the open drawer offers Resolve: its note dialog's chunk loads then, so the first click draws it at once
+  useEffect(() => {
+    if (open) void ResolveDialog.preload().catch(() => {});
+  }, [open]);
 
   const toggleRef = useRef<HTMLButtonElement>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
@@ -713,50 +721,15 @@ export default function ConversationTopicsBar({
         </div>
       )}
 
-      <Dialog
+      <ResolveDialog
         open={resolveTarget !== null}
         onClose={closeResolveDialog}
-        title={t("conversation-topics.resolve_dialog_title")}
-        width={460}
-        footer={
-          <>
-            <Button size="sm" tone="quiet" onClick={closeResolveDialog} testId="topics-resolve-cancel">
-              {t("conversation-topics.add_cancel")}
-            </Button>
-            <Button
-              size="sm"
-              tone="primary"
-              busy={mutatingId === resolveTarget?.id}
-              disabled={!resolveNote.trim()}
-              onClick={() => void handleResolveNoteConfirm()}
-              testId="topics-resolve-confirm"
-            >
-              {t("conversation-topics.action_resolve")}
-            </Button>
-          </>
-        }
-      >
-        <div data-testid="topics-resolve-dialog" className="flex flex-col gap-2">
-          <p className="text-sm font-medium text-ink">{resolveTarget?.title}</p>
-          <label className="flex flex-col gap-1 text-xs text-ink-2">
-            <span>{t("conversation-topics.resolve_note_label")}</span>
-            <textarea
-              data-testid="topics-resolve-note"
-              value={resolveNote}
-              onChange={(e) => setResolveNote(e.target.value)}
-              rows={3}
-              maxLength={240}
-              autoFocus
-              placeholder={t("conversation-topics.resolve_note_placeholder")}
-              aria-label={t("conversation-topics.resolve_note_label")}
-              className="w-full resize-y rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
-            />
-          </label>
-          {!resolveNote.trim() && (
-            <p className="text-submeta leading-relaxed text-ink-3">{t("conversation-topics.resolve_note_required")}</p>
-          )}
-        </div>
-      </Dialog>
+        topicTitle={resolveTarget?.title}
+        note={resolveNote}
+        onNoteChange={setResolveNote}
+        busy={resolveTarget !== null && mutatingId === resolveTarget.id}
+        onConfirm={() => void handleResolveNoteConfirm()}
+      />
     </section>
   );
 }
