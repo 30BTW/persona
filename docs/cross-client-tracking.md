@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [agent-communication-grants](#agent-communication-grants) | `P1` | `api-migration` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [assistant-view-v15](#assistant-view-v15) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
 | [settings-v2](#settings-v2) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
@@ -50,6 +51,26 @@
 | [extension-hosted-connectors](#extension-hosted-connectors) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 
 ## Item profiles
+
+### agent-communication-grants
+
+**Title:** Owner-confirmed scoped Agent communication · **Priority:** `P1` · **Kind:** `api-migration`
+
+1. **Client changes** (`api-migration`):
+   - Show the default-off communication switch and complete grant scope with revocation on Settings, task and Agent surfaces.
+   - Reuse the existing owner-only permission card for one complete grant approval.
+2. **Impact**: Native clients can answer the existing permission card but do not yet expose the new setting or scoped grant panel.
+3. **Rollout**: Default off; exact-session grants enforce recipient, identity, deadline, task completion and revocation on the server. Delivery remains Draft pending owner acceptance and supervised deployment.
+4. **Client status**:
+   - **Server** (`experiment`): Built-in default-off enforcement and auditable send/read through identity-aware connectors; topic is descriptive rather than semantic content classification.
+   - **Web** (`experiment`): Default-off switch in outward-message settings; task details and Agent session information show exact scope and owner-confirmed revocation. Local full-app light/dark desktop/phone verification uses synthetic APIs; deployed transport acceptance remains pending.
+   - **iOS** (`gap`): Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
+   - **Android** (`gap`): Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
+   - **Harmony** (`gap`): Dedicated switch and scoped grant panel are pending.
+5. **Exit bar**: Owner accepts the scoped workflow after deployment and mobile settings and revocation surfaces match the server contract.
+6. **Evidence**:
+   - Issues: [#22464](https://github.com/nwverse/persona/issues/22464)
+   - Paths: `server/internal/assistant/agent_communication.go`, `server/internal/assistant/agent_communication_test.go`, `web/src/views/settings/OutboundMessages.tsx`, `web/src/views/settings/StandingAuthorizations.tsx`
 
 ### assistant-view-v15
 

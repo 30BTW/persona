@@ -38,6 +38,7 @@ import type { MenuItem } from "../../ui/menu-model";
 import { RepositoryMark } from "../../ui/RepositoryMark";
 import { TodoStageBar } from "../TodoStageBar";
 import "./task-detail.css";
+import { AgentCommunicationScopes } from "../settings/AgentCommunicationScopes";
 import {
   acceptTask,
   addTaskGate,
@@ -2193,6 +2194,8 @@ export function TaskDetailView({
                 )}
               </section>
             )}
+
+            <AgentCommunicationScopes key={`${owner}:${task.manager || effectiveManager}:${task.id}`} manager={task.manager || effectiveManager} todoId={task.id} />
 
             {/* Tier 2: External Sources & Deliverables (typed by GitHub/GitLab repo cards vs Feishu/Docs/Web) */}
             {hasExternalSources && (

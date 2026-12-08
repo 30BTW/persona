@@ -13,6 +13,7 @@
   "schedule_routine": "Scheduled task",
   "schedule_followup": "Scheduled follow-up",
   "agent_send": "Message to an agent",
+  "agent_communication": "Agent communication",
   "agent_start": "New agent",
   "task_plan": "Task plan",
   "agent_interrupt": "Agent interruption",

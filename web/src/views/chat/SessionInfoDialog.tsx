@@ -11,6 +11,8 @@ import { formatTokens } from "../../lib/tokens";
 import type { ArchiveSource, Session } from "../../lib/types";
 import { Button, copyText, cx, Dialog, Loading } from "../../ui/atoms";
 import { t } from "../../i18n";
+import { defaultManager } from "../../lib/manager-choice";
+import { AgentCommunicationScopes } from "../settings/AgentCommunicationScopes";
 import { AlwaysPermissions } from "./AlwaysPermissions";
 import { DelegatedHistory } from "./Delegated";
 
@@ -245,6 +247,8 @@ function SessionInfoDialogView({
         {open && !session.assistant && (
           renderDelegated ? renderDelegated(session) : <DelegatedHistory key={`${session.machine_id}/${session.session_id}`} session={session} />
         )}
+        {open && !session.assistant && <AgentCommunicationScopes key={`${session.machine_id}/${session.session_id}/${session.manager || defaultManager()}`}
+          manager={session.manager || defaultManager()} machineId={session.machine_id} sessionId={session.session_id} />}
         {groups.map((g) => {
           const rows = g.rows.filter(([, v]) => v);
           if (!rows.length) return null;

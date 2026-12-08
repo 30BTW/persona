@@ -60,6 +60,21 @@ func TestDecideFoldingFullCoverageOverBudgetFolds(t *testing.T) {
 	}
 }
 
+func TestDecideFoldingKeepsAgentCommunicationDirect(t *testing.T) {
+	names := namesWithExtras(Core(SceneAgent), "todo_repositories_get", "inbox_move")
+	plan := Decide(NewInput(SceneAgent, names, WithFolding(true), WithSizes(sizesMap(names, 5000))))
+	if !plan.Fold() {
+		t.Fatal("fixture should fold")
+	}
+	i := slices.Index(names, "agent_communication")
+	if i < 0 {
+		t.Fatal("fixture missing agent_communication")
+	}
+	if plan.DeferAt(i) {
+		t.Fatal("agent_communication must stay in the card-free Agent core in a folded scene")
+	}
+}
+
 // TestDecideFoldingS2NeverEagerEvenWithAllSwitches: the hard invariant — an S2 tool is never direct in a folding
 // plan even when TaskKernel/SettingsV2/PageRoutine/Leader overrides are all on and a declaration callback is absent.
 func TestDecideFoldingS2NeverEagerEvenWithAllSwitches(t *testing.T) {

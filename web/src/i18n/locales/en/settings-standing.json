@@ -35,5 +35,14 @@
   "action_delete": "Delete data",
   "action_spend": "Spend money",
   "condition_ci_green": "All checks pass",
-  "condition_no_conflicts": "No merge conflicts"
+  "condition_no_conflicts": "No merge conflicts",
+  "delegation_session": "Agent session",
+  "delegation_task": "Task",
+  "delegation_topic": "Topic",
+  "delegation_recipients": "Recipients",
+  "delegation_expires": "Expires",
+  "delegation_groups": "Group messages allowed",
+  "delegation_everyone": "Everyone mentions allowed",
+  "delegation_description": "Communication scopes authorized in the main chat. Revoke a scope here to stop future use.",
+  "delegation_empty": "No communication scopes match this task or Agent."
 }

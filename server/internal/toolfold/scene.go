@@ -74,11 +74,14 @@ var (
 // measure 25,575 en compact bytes there (the design's 20,357 was measured at the older f674b2ed base; the growth
 // is upstream task_plan/task_review schema content, not a change to the core list). The cap still blocks growth.
 const (
-	MainCoreBudget        = 40 * 1024
-	LeaderCoreBudget      = 60 * 1024
-	OrdinaryCoreBudget    = 18 * 1024
-	SpaceCoreBudget       = 18 * 1024
-	AgentCoreBudget       = 12 * 1024
+	MainCoreBudget     = 40 * 1024
+	LeaderCoreBudget   = 60 * 1024
+	OrdinaryCoreBudget = 18 * 1024
+	SpaceCoreBudget    = 18 * 1024
+	// agent_communication joins the card-free Agent core (#22464). Its real definition measures 12,859 B at this
+	// head; the 13 KiB Agent cap is the explicitly approved one-off exception for this addition, not a raise for
+	// the other scenes. The matching Agent and AgentLeader review-bound exceptions are pinned in core_budget_test.go.
+	AgentCoreBudget       = 13 * 1024
 	AgentLeaderCoreBudget = 28 * 1024
 )
 

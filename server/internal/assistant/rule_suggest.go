@@ -973,7 +973,7 @@ func ruleCovered(grants StandingAuthorizations, machineID, directory, action str
 // ruleMessageCovered: a standing authorization in grants already covers message scope m.
 func ruleMessageCovered(grants StandingAuthorizations, m MessageAuthorization) bool {
 	return slices.ContainsFunc(grants.Authorizations, func(g StandingAuthorization) bool {
-		return g.Messages != nil && g.ID != "" && !g.GrantedAt.IsZero() && checkStandingGrant(g) == nil &&
+		return g.Messages != nil && g.Messages.Delegation == nil && g.ID != "" && !g.GrantedAt.IsZero() && checkStandingGrant(g) == nil &&
 			g.Messages.Channel == m.Channel && g.Messages.Scenario == m.Scenario &&
 			g.Messages.Identity == m.Identity && (g.Messages.Target == "" || g.Messages.Target == m.Target)
 	})

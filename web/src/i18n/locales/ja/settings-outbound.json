@@ -32,5 +32,7 @@
   "authorized_send": "継続的な許可で自動送信",
   "delivery_pending": "配信結果は未確認",
   "revocation": "今後の自動送信",
-  "revoke_only": "いつでも許可を取り消せます。送信済みのメッセージは取り消されません。"
+  "revoke_only": "いつでも許可を取り消せます。送信済みのメッセージは取り消されません。",
+  "agent_communication": "Agent による連絡",
+  "agent_communication_hint": "メインチャットで許可した範囲内で Agent が代理で連絡できます。初期設定はオフです。変更にはスマートフォンでの確認が1回必要です。"
 }

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { TodoDirectionPicker } from "../../../components/TodoDirectionPicker";
 import { TodoParentPicker } from "../../../components/TodoParentPicker";
 import { t } from "../../../i18n";
+import { AgentCommunicationScopes } from "../../../views/settings/AgentCommunicationScopes";
 import { api, credentialOwner, enc, errorText } from "../../../lib/api";
 import { useFeed } from "../../../lib/feed";
 import { retryKey, retryTask } from "../../../lib/feed-actions";
@@ -1183,6 +1184,7 @@ export function TodoDetail({
           <TaskBriefHistory todo={todo} onOpenTodo={onOpenTodo} />
         </Suspense>
       )}
+      <AgentCommunicationScopes key={`${owner}:${todo.manager ?? defaultManager()}:${todo.id}`} manager={todo.manager ?? defaultManager()} todoId={todo.id} />
       <LatestReport todo={todo} />
       {/* Local boundary so the timeline's on-demand chunk never suspends the route-level page fallback while the
           detail is already open. */}

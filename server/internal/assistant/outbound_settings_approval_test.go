@@ -3,27 +3,13 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func answerOutboundSettingsCard(s *Service, id string, owner bool, answer string) *httptest.ResponseRecorder {
-	ctx := context.Background()
-	if owner {
-		ctx = devicewire.WithOwnerAnswer(ctx)
-	}
-	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/interactions/"+id+"/resolve", strings.NewReader(answer))
-	w := httptest.NewRecorder()
-	s.fleetHandler(s).ServeHTTP(w, r)
-	return w
-}
 
 func TestOutboundOwnerApprovalCardShowsScopeAndDoesNotSelfApprove(t *testing.T) {
 	database := taskRecoveryDatabase(t)

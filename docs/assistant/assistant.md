@@ -3722,3 +3722,46 @@ those tests. No gateway changes or deployment are part of this feature.
 
 Provider references: [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
 and [manual thinking constraints](https://platform.claude.com/docs/en/build-with-claude/extended-thinking).
+
+## Scoped Agent communication grants
+
+Who this serves: owners delegating an ongoing conversation to one coding Agent. The built-in
+`assistant.agent_communication` setting defaults to **false**. Enabling it does not create a grant.
+
+A standing message grant may carry `messages.delegation`: exact `machine_id` and `session_id`, optional
+`todo_id`, nonempty exact `recipients`, a one-sentence `topic`, `expires_at` within the next 24 hours,
+`allow_groups` and `allow_everyone` (both false by default). The message scope supplies `channel`,
+`identity` (`user` or `bot`), `scenario: assistant_message` and the reserved legacy `target: agent_communication`.
+That non-`oc_` value is rejected by older builds, which would otherwise interpret an empty target as every chat in
+the channel; it is not a destination. Recipients come only from `delegation.recipients`. The outer grant
+allows only reversible `send`, with no computer/directory actions or unverified conditions. Existing grant IDs
+cannot be edited; changed scope receives a new ID and requires another owner approval.
+
+Only the main conversation may propose the complete scope through `persona_settings`. Alternatively,
+`agent_send.communication_scope` creates a durable phone permission card for that exact Agent and returns
+`pending_owner_approval` without dispatching. After the owner confirms, retry `agent_send` without the scope,
+optionally naming `communication_authorization_id`. An Agent cannot approve that card or issue itself a grant.
+
+`agent_communication` lists the caller's active grants, sends a scoped message, or reads the newest page of
+messages since approval. The authenticated caller supplies its identity; arguments cannot impersonate another
+session. Every operation checks the default-off switch, grant existence, exact session, deadline, recipient
+and optional task completion. When `todo_id` is present, the exact session must still be actively attached to that
+same task; detaching or reassigning the Agent ends usability even if the task remains open. Unknown grants,
+revocation, expiry and out-of-scope recipients fail with a reason;
+there is no fallback to per-message confirmation. Reads verify the destination, strip quoted history and other
+chat metadata, and recheck revocation and current conversation privacy policy before returning data. Groups and everyone mentions need explicit permission; unknown chat types fail closed.
+
+Sending uses the existing identity-aware connector prepare/send protocol, visibility and privacy checks,
+idempotency claim and durable sent-as-user audit. Every attempt is recorded before transport, with authorization,
+Agent, recipient, identity, content and outcome; database time records when it happened. Audit failure prevents
+delivery. Authorization is rechecked after audit persistence immediately before transport, and after visibility
+queries immediately before returning read results. Final authorization checks and delivery serialize with revocation. The topic describes the owner's
+purpose; it is not a semantic classifier or a guarantee that arbitrary model text stays on topic. The grant
+exposes only message sending and reading, never spending, deletion or approval actions.
+
+Web Settings reuses Outward messages and Standing authorizations. Task details expose matching grants under
+Agent communication; an Agent's Session info exposes grants for its exact manager, computer and session. The
+scope lists recipients, topic, identity, deadline and group/everyone permission, with the existing confirmation
+before revocation. The switch stays off until the owner confirms and the effective setting is read back. The existing phone permission card confirms the complete scope. Other native settings
+surfaces do not yet have the new toggle or scope panel; the phone can still answer the existing approval card.
+Tests use fake recipients and transports; local test evidence does not establish deployed delivery.

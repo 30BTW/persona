@@ -1,6 +1,6 @@
 //go:build !assistant_shard || assistant_inbox
 
-package assistant
+package translatesegment
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 // segView is a block as a test reads it.
 type segView struct{ kind, source, masked string }
 
-func segViews(r segReply) []segView {
+func segViews(r Reply) []segView {
 	out := make([]segView, len(r.blocks))
 	for i, b := range r.blocks {
 		out[i] = segView{b.kind, b.source, b.masked}
@@ -21,7 +21,7 @@ func segViews(r segReply) []segView {
 	return out
 }
 
-func sources(r segReply) []string {
+func sources(r Reply) []string {
 	out := make([]string, len(r.blocks))
 	for i, b := range r.blocks {
 		out[i] = b.source
@@ -35,7 +35,7 @@ func TestSegmentsRebuildTheReplyExactly(t *testing.T) {
 	for name, md := range segCorpus {
 		t.Run(name, func(t *testing.T) {
 			for _, target := range []string{"zh-Hans", "en", "ja"} {
-				r := segmentReply(md, target)
+				r := SegmentReply(md, target)
 				if got := r.whole(); got != md {
 					t.Fatalf("%s: rebuilt reply differs\n got: %q\nwant: %q", target, got, md)
 				}
@@ -76,24 +76,24 @@ var segCorpus = map[string]string{
 
 // The blocks of a reply: each kind in reading order; code, math, HTML and rules never.
 func TestSegmentsAreTheReadableBlocks(t *testing.T) {
-	r := segmentReply(segCorpus["rich"], "zh-Hans")
+	r := SegmentReply(segCorpus["rich"], "zh-Hans")
 	got := segViews(r)
 	want := []segView{
-		{segHeading, "Install the app", "Install the app"},
-		{segParagraph, "Run `npm install` first, then open [the guide](https://example.com/guide \"Guide\").", "Run ⟦1⟧ first, then open [the guide]⟦2⟧."},
-		{segItem, "First item with **bold**", "First item with **bold**"},
-		{segItem, "Second item", "Second item"},
-		{segItem, "Nested item with *emphasis*", "Nested item with *emphasis*"},
-		{segItem, "Numbered step", "Numbered step"},
-		{segQuote, "A quoted line\n> continues here\nand lazily here", "A quoted line\ncontinues here\nand lazily here"},
-		{segCell, "Name", "Name"},
-		{segCell, "Value", "Value"},
-		{segCell, "Build", "Build"},
-		{segCell, "passed \\| green", "passed \\| green"},
-		{segCell, "Tests", "Tests"},
-		{segCell, "`a", "`a"}, // GitHub splits a row at a | inside backticks too: "`a" is a cell as drawn
-		{segHeading, "Setext heading", "Setext heading"},
-		{segParagraph, "The end.", "The end."},
+		{Heading, "Install the app", "Install the app"},
+		{Paragraph, "Run `npm install` first, then open [the guide](https://example.com/guide \"Guide\").", "Run ⟦1⟧ first, then open [the guide]⟦2⟧."},
+		{Item, "First item with **bold**", "First item with **bold**"},
+		{Item, "Second item", "Second item"},
+		{Item, "Nested item with *emphasis*", "Nested item with *emphasis*"},
+		{Item, "Numbered step", "Numbered step"},
+		{Quote, "A quoted line\n> continues here\nand lazily here", "A quoted line\ncontinues here\nand lazily here"},
+		{Cell, "Name", "Name"},
+		{Cell, "Value", "Value"},
+		{Cell, "Build", "Build"},
+		{Cell, "passed \\| green", "passed \\| green"},
+		{Cell, "Tests", "Tests"},
+		{Cell, "`a", "`a"}, // GitHub splits a row at a | inside backticks too: "`a" is a cell as drawn
+		{Heading, "Setext heading", "Setext heading"},
+		{Paragraph, "The end.", "The end."},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("blocks:\n got: %q\nwant: %q", got, want)
@@ -138,8 +138,8 @@ func TestSegMaskProtectsCodeMathAndAddresses(t *testing.T) {
 			t.Errorf("segMask(%q)\n got %q %q\nwant %q %q", c.in, masked, spans, c.masked, c.spans)
 			continue
 		}
-		if back := segRestore(masked, spans); back != c.in {
-			t.Errorf("segRestore(segMask(%q)) = %q", c.in, back)
+		if back := Restore(masked, spans); back != c.in {
+			t.Errorf("Restore(segMask(%q)) = %q", c.in, back)
 		}
 	}
 }
@@ -147,17 +147,17 @@ func TestSegMaskProtectsCodeMathAndAddresses(t *testing.T) {
 // A translation's marks come back as the spans, in the order the model put them; an unknown mark goes.
 func TestSegRestore(t *testing.T) {
 	spans := []string{"`npm i`", "(https://x.example)"}
-	if got := segRestore("先运行 ⟦1⟧，再看[指南]⟦2⟧⟦9⟧。", spans); got != "先运行 `npm i`，再看[指南](https://x.example)。" {
+	if got := Restore("先运行 ⟦1⟧，再看[指南]⟦2⟧⟦9⟧。", spans); got != "先运行 `npm i`，再看[指南](https://x.example)。" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 // Pieces of a streamed translation are shown as they come, a mark cut between two pieces held until it is whole.
 func TestSegRestorerHoldsAMarkCutBetweenPieces(t *testing.T) {
-	r := &segRestorer{spans: []string{"`a`", "`b`"}}
+	r := NewRestorer([]string{"`a`", "`b`"})
 	var shown []string
 	for _, piece := range []string{"运行 ⟦", "1", "⟧ 然后⟦2⟧", " 最后 ⟦", "x 与 ⟦12"} {
-		shown = append(shown, r.add(piece))
+		shown = append(shown, r.Add(piece))
 	}
 	shown = append(shown, r.flush())
 	want := []string{"运行 ", "", "`a` 然后`b`", " 最后 ", "⟦x 与 ", "⟦12"}
@@ -195,17 +195,17 @@ func TestSegWorthTranslating(t *testing.T) {
 	}
 }
 
-// Blocks already in the target language stay in the literal text around the others: an all-Chinese reply asks the
+// blocks already in the target language stay in the literal text around the others: an all-Chinese reply asks the
 // model nothing for Chinese, and a mixed one only for its English block.
 func TestSegmentsSkipBlocksAlreadyInTheTarget(t *testing.T) {
-	r := segmentReply(segCorpus["cjk"], "zh-Hans")
+	r := SegmentReply(segCorpus["cjk"], "zh-Hans")
 	if got := sources(r); !slices.Equal(got, []string{"Second item in English"}) {
 		t.Fatalf("blocks %q, want only the English item", got)
 	}
 	if r.whole() != segCorpus["cjk"] {
 		t.Fatal("rebuilt reply differs")
 	}
-	en := segmentReply("## Installation\n\nThis is the reply you asked for, and it is in English.\n\n- Done", "en")
+	en := SegmentReply("## Installation\n\nThis is the reply you asked for, and it is in English.\n\n- Done", "en")
 	if len(en.blocks) != 0 {
 		t.Fatalf("an English reply for an English reader: blocks %q", sources(en))
 	}
@@ -213,7 +213,7 @@ func TestSegmentsSkipBlocksAlreadyInTheTarget(t *testing.T) {
 
 // A translation's later lines continue the block's container: a quote keeps its marks, a list item its indentation.
 func TestSegContinuesTheContainer(t *testing.T) {
-	r := segmentReply("- > Quoted in an item\n1. Numbered item text\n\n> > Deep quote text", "zh-Hans")
+	r := SegmentReply("- > Quoted in an item\n1. Numbered item text\n\n> > Deep quote text", "zh-Hans")
 	got := []string{}
 	for _, b := range r.blocks {
 		got = append(got, b.cont)
@@ -230,51 +230,51 @@ func TestSegContinuesTheContainer(t *testing.T) {
 // What the model gave back is kept as one block: on one line for a heading or a cell, a cell's pipes escaped, spans
 // it dropped put back at the end (a link's address alone is not), nothing usable as "".
 func TestSegFinish(t *testing.T) {
-	para := segBlock{kind: segParagraph, masked: "Run ⟦1⟧ and [see]⟦2⟧", spans: []string{"`x`", "(https://e.example)"}}
-	cell := segBlock{kind: segCell, masked: "a or b"}
-	head := segBlock{kind: segHeading, masked: "Title"}
+	para := Block{kind: Paragraph, masked: "Run ⟦1⟧ and [see]⟦2⟧", spans: []string{"`x`", "(https://e.example)"}}
+	cell := Block{kind: Cell, masked: "a or b"}
+	head := Block{kind: Heading, masked: "Title"}
 	cases := []struct {
-		b        segBlock
+		b        Block
 		in, want string
 	}{
 		{para, "  运行 ⟦1⟧ 并[查看]⟦2⟧  ", "运行 ⟦1⟧ 并[查看]⟦2⟧"},
 		{para, "运行并查看", "运行并查看 ⟦1⟧"},
-		{segBlock{kind: segParagraph, masked: "One\ntwo"}, "第一段\n\n\n第二段", "第一段\n第二段"},
+		{Block{kind: Paragraph, masked: "One\ntwo"}, "第一段\n\n\n第二段", "第一段\n第二段"},
 		{cell, "a | b\n或", "a \\| b 或"},
 		{cell, "已转义 \\| 不变", "已转义 \\| 不变"},
 		{head, "标题\n续", "标题 续"},
 		{para, " \n ", ""},
 	}
 	for _, c := range cases {
-		if got := segFinish(c.b, c.in); got != c.want {
-			t.Errorf("segFinish(%s, %q) = %q, want %q", c.b.kind, c.in, got, c.want)
+		if got := Finish(c.b.kind, c.b.masked, c.b.spans, c.in); got != c.want {
+			t.Errorf("Finish(%s, %q) = %q, want %q", c.b.kind, c.in, got, c.want)
 		}
 	}
-	if !segSame(segBlock{masked: "Same  text\nhere"}, "Same text here") || segSame(segBlock{masked: "a"}, "b") {
-		t.Fatal("segSame")
+	if !Same("Same  text\nhere", "Same text here") || Same("a", "b") {
+		t.Fatal("Same")
 	}
 }
 
 // Nested lists, task lists and paragraphs inside items are each a block; the task box stays in the literal text, and
 // a quote inside an item is the nearest container's kind.
 func TestSegmentsOfLists(t *testing.T) {
-	r := segmentReply(segCorpus["lists"], "zh-Hans")
+	r := SegmentReply(segCorpus["lists"], "zh-Hans")
 	want := []string{"One", "Two", "Second paragraph of two.", "Deep **nested** item", "quoted in a list", "Three", "a task to do", "a task done"}
 	if got := sources(r); !slices.Equal(got, want) {
 		t.Fatalf("blocks %q, want %q", got, want)
 	}
-	if r.blocks[4].kind != segQuote || r.blocks[4].cont != "     > " {
+	if r.blocks[4].kind != Quote || r.blocks[4].cont != "     > " {
 		t.Fatalf("a quote inside an item is a quote, continued inside both: %s %q", r.blocks[4].kind, r.blocks[4].cont)
 	}
 }
 
 // Formulas on their own stay out; inline ones are masked; currency is text.
 func TestSegmentsOfMath(t *testing.T) {
-	r := segmentReply(segCorpus["math"], "zh-Hans")
+	r := SegmentReply(segCorpus["math"], "zh-Hans")
 	got := segViews(r)
 	want := []segView{
-		{segParagraph, "The formula $E = mc^2$ holds, and \\(a+b\\) too.", "The formula ⟦1⟧ holds, and ⟦2⟧ too."},
-		{segParagraph, "It costs $5 and $10.", "It costs $5 and $10."},
+		{Paragraph, "The formula $E = mc^2$ holds, and \\(a+b\\) too.", "The formula ⟦1⟧ holds, and ⟦2⟧ too."},
+		{Paragraph, "It costs $5 and $10.", "It costs $5 and $10."},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("blocks:\n got %q\nwant %q", got, want)
@@ -289,7 +289,7 @@ func TestSegmentsOfALongReply(t *testing.T) {
 	}
 	md := b.String()
 	start := time.Now()
-	r := segmentReply(md, "zh-Hans")
+	r := SegmentReply(md, "zh-Hans")
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("took %s", took)
 	}

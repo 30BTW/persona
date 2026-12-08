@@ -220,7 +220,7 @@
   },
   {
     "name": "schedule_followup",
-    "description": "Wake later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset message hops (\u003c=1/10m). `at`: RFC3339 or 30m/2h/1d. Repeats: `every` (5m-7d, once, never chain) or 5-field `cron` in the user's zone (\u003e=5m; aliases; 0/7=Sun, day OR; check next runs). `until` is never a bare clock time.\n\nInherits Main launcher/model/effort unless overridden (overrides need their own chat); permission mode stays the user's. `fresh_each_run: true` starts a new chat per run with state note.\n\nRecurring supervised-to-do work takes `todo_id` (don't guess; omit keeps, \"\" clears; one-shots refuse). From run 2 progress = new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds the ask only while `waiting_kind=external` (quota queue, stock, remote build), max 72h. Recurring paths (`every`, `cron`, promoting a one-off, editing a repeating task) run directly only on an explicit owner request this turn (`user_requested: true`, server-verified); other calls (inferred/unattended/cross-turn) show a phone confirmation card (75s, pending); one-offs need no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Wake later with `prompt` (`new_conversation: true` opens own chat). Wakes reset hops \u003c=1/10m. `at`: RFC3339 or 30m/2h/1d. Repeat: `every` (5m-7d, once, never chain) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, day OR; check next runs). `until`: never bare clock time.\n\nInherits Main launcher/model/effort (overrides need own chat); keeps permission mode. `fresh_each_run: true` uses new chat per run with state note.\n\nRecurring supervised work takes `todo_id` (omit keeps, \"\" clears; one-shots refuse). From run 2 progress = new answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds only while `waiting_kind=external` (quota/stock/remote build, \u003c=72h). Recurring paths (`every`/`cron`/promoting one-off/recurring edit) run directly only on explicit owner request this turn (`user_requested: true`, server-verified); otherwise phone card (75s, pending); one-offs need no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -304,7 +304,7 @@
             "every",
             "asked"
           ],
-          "description": "asked = watches only (recurring default); every = push each run (one-shot default; pass for briefings). Omit keeps"
+          "description": "asked = watches only (recurring default); every = push each run (one-shot default); omit keeps"
         },
         "inbox": {
           "type": "string",
@@ -315,9 +315,18 @@
           ],
           "description": "off (default)/worthy/every"
         },
+        "inbox_source": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "label (\"\"=Scheduled Tasks; omit=keep)"
+        },
+        "inbox_folder": {
+          "type": "string",
+          "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+        },
         "delivery": {
           "type": "object",
-          "description": "Feishu thread anchor for the result (ids from context); omit for DM.",
+          "description": "Feishu thread anchor for result (ids from context); omit=DM",
           "required": [
             "channel",
             "chat_id",
@@ -336,7 +345,7 @@
             },
             "thread_id": {
               "type": "string",
-              "description": "omt_ thread or root om_ message"
+              "description": "omt_ thread or om_ root"
             }
           }
         },
@@ -353,11 +362,11 @@
         },
         "launcher": {
           "type": "string",
-          "description": "own launcher; empty=Main, omit keeps"
+          "description": "own launcher; \"\"=Main, omit=keep"
         },
         "model": {
           "type": "string",
-          "description": "model id; empty=default, omit keeps"
+          "description": "model id; \"\"=default, omit=keep"
         },
         "effort": {
           "type": "string",
@@ -375,7 +384,7 @@
   },
   {
     "name": "schedule_routine",
-    "description": "Create a routine, or pass `id` from list_followups to edit. Use `time` (+ optional `weekdays`) or 5-field `cron` in the user's zone (\u003e=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort unless set (or `tier`); permission mode stays the user's. `fresh_each_run: true` starts a new chat per run with a state note. `todo_id` links a supervised to-do (omit keeps; \"\" clears; progress from run 2, stalls ask). `page_id` refreshes a dashboard page (1/page, immutable, \u003e=60m; no push/inbox/report/todo_id; draft-held until Keep, data-only once kept). Create/edit runs directly only on an explicit owner request this turn (`user_requested: true`, server-verified); inferred/unattended/cross-turn calls show a phone card (75s, pending); pure pause (`enabled: false` alone) and `delete_routine` need no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Create/edit (`id` from list_followups) routine. `time` (+`weekdays`) or 5-field `cron` in user's zone (\u003e=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`); keeps permission mode. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (\"\"=clear; checks progress from run 2, asks on stalls). `page_id`: dashboard page (1/page, immutable, \u003e=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit runs directly only on explicit owner request this turn (`user_requested: true`, server-verified); else phone card (75s, pending); pause (`enabled: false` alone) and `delete_routine` need no card.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -433,7 +442,7 @@
             "every",
             "asked"
           ],
-          "description": "asked = watches only (default); every = push each run (briefings/reports pass explicitly)"
+          "description": "asked = watches only (default); every = push each run"
         },
         "inbox": {
           "type": "string",
@@ -444,12 +453,21 @@
           ],
           "description": "off (default)/worthy/every"
         },
+        "inbox_source": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "label (\"\"=Scheduled Tasks; omit=keep)"
+        },
+        "inbox_folder": {
+          "type": "string",
+          "description": "folder, e.g. Work/Briefs (\"\"=default; omit=keep)"
+        },
         "delivery": {
           "type": [
             "object",
             "null"
           ],
-          "description": "Feishu thread anchor for run results (ids from context); omit for DM.",
+          "description": "Feishu thread anchor for results (ids from context); omit=DM",
           "required": [
             "channel",
             "chat_id",
@@ -468,7 +486,7 @@
             },
             "thread_id": {
               "type": "string",
-              "description": "omt_ thread or root om_ message"
+              "description": "omt_ thread or om_ root"
             }
           }
         },
@@ -757,7 +775,7 @@
   },
   {
     "name": "agent_send",
-    "description": "Send the user's request; busy Agents may queue it. Resume stopped Agents with resume and resume_why, including unknown stops; user/exit stops need the owner's Resume. Give task unless it has your open task. Full contexts compact first. Use agent_start for unrelated work; ask_user if unsure. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.\n\nFor dialog_open, retry with dismiss_notice only when Enter alone closes the notice. For permissions and pickers, tell the user or use interaction_answer.\n\nGive task for new work, with done_when in text. Your task keeps its title and updates criteria; a changed scope restarts user_check. Other titles or owners are refused. Failed sends create no task. Omit task for replies; blank fields are omitted. Same-feature follow-ups use this Agent, not a new task.\n\nUse `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own open to-do with `todo_id` (never `task`).\n\n`wait_seconds` observes up to 50s after dispatch. `Inline observation` JSON: `completed` (this input's `reply`), `question` (pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, known input/session ids. It never answers questions, accepts tasks, resends or cancels work. Normal supervision via `task_review` applies. Older nodes may time out rather than return an unrelated reply.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Send the user's request; busy Agents may queue it. Resume stopped Agents with resume and resume_why, including unknown stops; user/exit stops need the owner's Resume. Give task unless it has your open task. Full contexts compact first. Use agent_start for unrelated work; ask_user if unsure. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.\n\nFor dialog_open, retry with dismiss_notice only when Enter alone closes the notice. For permissions and pickers, tell the user or use interaction_answer.\n\nGive task for new work, with done_when in text. Your task keeps its title and updates criteria; a changed scope restarts user_check. Other titles or owners are refused. Failed sends create no task. Omit task for replies; blank fields are omitted. Same-feature follow-ups use this Agent, not a new task.\n\nUse `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own open to-do with `todo_id` (never `task`).\n\n`wait_seconds` waits up to 50s. JSON: `completed` (`reply`), `question` (`interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`; it never answers, accepts tasks, resends or cancels. `task_review` applies; older nodes may time out.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -766,6 +784,13 @@
         "text"
       ],
       "properties": {
+        "communication_scope": {
+          "type": "object",
+          "description": "Main-only approval request; no dispatch"
+        },
+        "communication_authorization_id": {
+          "type": "string"
+        },
         "wait_seconds": {
           "type": "integer",
           "minimum": 0,
@@ -1798,7 +1823,7 @@
   },
   {
     "name": "inbox_post",
-    "description": "Put this conversation into the user's Inbox as a row that opens it, so a result is not missed behind a quiet unread dot. Call it only when the user explicitly asked for it (for example \"tell me if there is anything worth a look\", \"send me the briefing every time\") or when the scheduled task you are running is set to put findings in the Inbox. Never decide on your own to interrupt the user: an ordinary reply, a run with nothing new, or something merely interesting does not go there. `title` is a short name for the row (the task's name or what was found), `summary` one or two sentences saying what to look at, `tier` is `action` when the user has to do something and `fyi` (the default) when it is worth knowing, and `reason` names the request or task setting that makes this post (the user can read it on the row). Calling it again for this conversation soon after updates the same row instead of adding another. It does not push to the phone: use notify_user for that when the user asked for a push.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Post this conversation to the user's Inbox (opens it). Call only when the user explicitly asked (e.g. \"tell me if worth a look\", \"send briefing every time\") or the scheduled task enables Inbox posting—never on your own for ordinary replies or no-op runs. `title`: short row name; `summary`: 1-2 sentences on what to check; `tier`: `action` (user acts) or `fyi` (default); `reason`: authorizing request/task setting (shown on row). Re-calling soon updates the row. Does not push to phone (use notify_user).\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1822,6 +1847,11 @@
         },
         "reason": {
           "type": "string"
+        },
+        "source_label": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Source label (inherits task label if omitted)"
         }
       }
     },
@@ -3113,7 +3143,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse live Agents via agent_send. Writable: done_when; readonly: goal. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. An explicit repository URL or path takes precedence. Non-repository tasks need no lookup (not a mandatory dispatch preflight). Retry failed starts via task_retry. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse via agent_send. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. Explicit repo URL/path wins; skip lookup for non-repo work. Retry via task_retry. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3447,7 +3477,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "確認可能な完了条件（日本語）。書き込みタスクは必須。"
+                "description": "検証可能な完了条件（日本語）。 Required for guided writes; model-led may omit (review against prompt)."
               },
               "goal": {
                 "type": "string",
@@ -3599,7 +3629,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review done_when; user_check: Pass. Confirm findings. Uncovered: needs_user/deferred_scope+follow_up_todo_id. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first. 計画や提案なら、実装用の子タスクを作るか、判断カードでオーナーに確認。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Review done_when and findings. Uncovered scope: needs_user or deferred_scope. Waits: evidence.wake_on/.watch; else timer. Non-main: accept/cancel. Internal date delay: owner consent first. 計画や提案なら、実装用の子タスクを作るか、判断カードでオーナーに確認。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3675,19 +3705,16 @@
                     }
                   },
                   "needs_user_todo_id": {
-                    "type": "string",
-                    "description": "needs_user"
+                    "type": "string"
                   },
                   "wait_target": {
                     "type": "string"
                   },
                   "done_evidence": {
-                    "type": "string",
-                    "description": "proof"
+                    "type": "string"
                   },
                   "owner_drop_decision_id": {
-                    "type": "string",
-                    "description": "drop id"
+                    "type": "string"
                   }
                 }
               }
@@ -3701,8 +3728,7 @@
             "substantive_new",
             "repeated_error",
             "low_roi_edge"
-          ],
-          "description": "rework kind"
+          ]
         },
         "checks": {
           "type": "array",
@@ -3725,8 +3751,7 @@
                 "type": "boolean"
               },
               "evidence": {
-                "type": "string",
-                "description": "proof"
+                "type": "string"
               },
               "artifacts": {
                 "type": "array",
@@ -3849,8 +3874,7 @@
             "priority",
             "acceptance",
             "only_owner_knows"
-          ],
-          "description": "owner reason"
+          ]
         },
         "options": {
           "type": "array",
@@ -3868,8 +3892,7 @@
               },
               "leads_to": {
                 "type": "string",
-                "maxLength": 80,
-                "description": "effect"
+                "maxLength": 80
               },
               "follow_up_message": {
                 "type": "object",
@@ -3926,8 +3949,7 @@
           "maxItems": 6,
           "items": {
             "type": "string"
-          },
-          "description": "extra work"
+          }
         },
         "withdraw_needs_user": {
           "type": "boolean",
@@ -3939,15 +3961,14 @@
         },
         "deferred_scope": {
           "type": "string",
-          "maxLength": 600
+          "maxLength": 600,
+          "description": "Accepted only. Without follow_up_todo_id: keep an open needs_user decision if user_check is false; else guided rejects, model-led advises."
         },
         "follow_up_todo_id": {
-          "type": "string",
-          "description": "deferred follow-up"
+          "type": "string"
         },
         "reversible": {
-          "type": "boolean",
-          "description": "recommend undoable"
+          "type": "boolean"
         },
         "evidence": {
           "type": "object",
@@ -3992,8 +4013,7 @@
             },
             "interaction_id": {
               "type": "string",
-              "maxLength": 200,
-              "description": "request id"
+              "maxLength": 200
             },
             "pr_event": {
               "type": "string",
@@ -4096,8 +4116,7 @@
                 },
                 "url": {
                   "type": "string",
-                  "maxLength": 2000,
-                  "description": "URL"
+                  "maxLength": 2000
                 },
                 "sender": {
                   "type": "string",
@@ -4105,8 +4124,7 @@
                 },
                 "sent_at": {
                   "type": "string",
-                  "format": "date-time",
-                  "description": "sent time"
+                  "format": "date-time"
                 },
                 "request": {
                   "type": "string",
@@ -4191,15 +4209,13 @@
                   "type": "string"
                 },
                 "person_open_id": {
-                  "type": "string",
-                  "description": "person"
+                  "type": "string"
                 },
                 "chat_id": {
                   "type": "string"
                 },
                 "thread_id": {
-                  "type": "string",
-                  "description": "topic id"
+                  "type": "string"
                 },
                 "request_message_id": {
                   "type": "string"
@@ -5025,6 +5041,9 @@
         },
         "direction_id": {
           "type": "string"
+        },
+        "transfer_supervision": {
+          "type": "boolean"
         },
         "conversation_id": {
           "type": "string",
@@ -5955,6 +5974,56 @@
     },
     "defer_loading": true,
     "work_guide_tool": true
+  },
+  {
+    "name": "review_shares_list",
+    "description": "List external static snapshot review shares created on this hub (read-only metadata wrapped as untrusted external data).",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_machine": {
+          "type": "string",
+          "description": "Optional machine id filter."
+        },
+        "source_session": {
+          "type": "string",
+          "description": "Optional assistant or coding session id filter."
+        },
+        "include_revoked": {
+          "type": "boolean",
+          "description": "Include revoked review shares (default false)."
+        }
+      }
+    },
+    "defer_loading": true
+  },
+  {
+    "name": "review_comments_get",
+    "description": "Read external reviewer comments, quote anchors, and activity events for a snapshot review share by id (read-only, wrapped as untrusted external data).",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Review snapshot share id."
+        },
+        "section_key": {
+          "type": "string",
+          "description": "Optional heading section_key filter."
+        },
+        "include_comments": {
+          "type": "boolean",
+          "description": "Include comment bodies and quotes (default true)."
+        }
+      }
+    },
+    "defer_loading": true
   },
   {
     "name": "file_transfer",

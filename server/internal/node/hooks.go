@@ -448,7 +448,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
 			sid = n.taskCodexCaller(req.CodexThreadID)
 		}
-		verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
+		verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
 		// A runtime's assistant conversation names its own session: a process of another conversation's worker does
 		// not get to act as this one (todo_create filed under the wrong chat). Check req.SessionID as well because
 		// mcpAssistantOf locks known runtime workers to their own attested session_id.
@@ -1497,7 +1497,7 @@ func isOnePasswordReadTool(name string) bool {
 var callerTools = slices.Concat(assistantwire.AgentToolNames, assistantwire.A2AToolNames, onePasswordReadTools, []string{
 	"resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel",
 	"dispatch_start", "dispatch_read", "task_plan", "task_review", "task_spawn", "secret_store", "file_transfer",
-	assistantwire.KBAgentSearch, assistantwire.KBAgentRead, assistantwire.ExpandEventTool, assistantwire.ArtifactToolName,
+	assistantwire.KBAgentSearch, assistantwire.KBAgentRead, assistantwire.ExpandEventTool, assistantwire.AgentCommunicationTool, assistantwire.ArtifactToolName,
 })
 
 // mcpCaller is the session an MCP call of tool name goes to the hub with: the one it names, else, for an agent's

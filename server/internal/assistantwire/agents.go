@@ -238,7 +238,11 @@ const WorkCardTool = "persona_triage"
 // command line of the Claude Agents it starts (--allowedTools), the Paseo bridge for the Agents it creates
 // (integrations/paseo/lib/map.js OWN_TOOLS). Not the phone's tools, the connectors' or dispatch_start / dispatch_read:
 // they act outside Persona, or start and read an Agent on another computer, and still ask.
-var AgentOwnTools = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual", "task_plan", "task_review"}
+// AgentCommunicationTool is the outbound exception: every call is bounded by a live owner-confirmed grant on the manager.
+var AgentOwnTools = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual", "task_plan", "task_review", AgentCommunicationTool}
+
+// AgentCommunicationTool uses only the owner-confirmed messaging scope of the verified calling Agent.
+const AgentCommunicationTool = "agent_communication"
 
 // ExpandEventTool reads a payload delivered to the node-verified Persona session.
 const ExpandEventTool = "expand_event"

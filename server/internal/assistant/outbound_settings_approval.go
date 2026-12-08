@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -25,11 +26,12 @@ var errOutboundSettingsChanged = i18n.Err("assistant-outbound.settings_changed")
 var errOutboundOwnerAnswer = i18n.Err("assistant-standing_authorizations.full_access")
 
 type outboundSettingsProposal struct {
-	Identity string                `json:"identity,omitempty"`
-	Privacy  string                `json:"privacy,omitempty"`
-	Before   string                `json:"before,omitempty"`
-	Revision int64                 `json:"revision"`
-	Scope    *MessageAuthorization `json:"scope,omitempty"`
+	AgentCommunication *bool                 `json:"agent_communication,omitempty"`
+	Identity           string                `json:"identity,omitempty"`
+	Privacy            string                `json:"privacy,omitempty"`
+	Before             string                `json:"before,omitempty"`
+	Revision           int64                 `json:"revision"`
+	Scope              *MessageAuthorization `json:"scope,omitempty"`
 }
 
 type outboundSettingsStore interface {
@@ -64,7 +66,12 @@ func (s *Service) outboundMessageRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
 			return
 		}
-		result := map[string]string{"identity": identity}
+		enabled, err := s.agentCommunicationEnabled(r.Context())
+		if err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		result := map[string]any{"identity": identity, "agent_communication": enabled}
 		if privacy, err := s.outboundPrivacyMode(r.Context()); err == nil {
 			result["privacy"] = privacy
 		}
@@ -88,16 +95,17 @@ func (s *Service) outboundMessageRoutes() {
 		}
 		// Before is captured by the manager; it is never supplied by the client.
 		var in struct {
-			Identity string                `json:"identity"`
-			Privacy  string                `json:"privacy"`
-			Revision int64                 `json:"revision"`
-			Scope    *MessageAuthorization `json:"scope"`
+			AgentCommunication *bool                 `json:"agent_communication"`
+			Identity           string                `json:"identity"`
+			Privacy            string                `json:"privacy"`
+			Revision           int64                 `json:"revision"`
+			Scope              *MessageAuthorization `json:"scope"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		ix, err := s.createOutboundSettingsCard(r.Context(), outboundSettingsProposal{Identity: in.Identity, Privacy: in.Privacy, Revision: in.Revision, Scope: in.Scope})
+		ix, err := s.createOutboundSettingsCard(r.Context(), outboundSettingsProposal{AgentCommunication: in.AgentCommunication, Identity: in.Identity, Privacy: in.Privacy, Revision: in.Revision, Scope: in.Scope})
 		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errStandingConflict) {
@@ -128,7 +136,18 @@ func (s *Service) createOutboundSettingsCard(ctx context.Context, proposal outbo
 	now, lang := time.Now().UTC(), s.lang(ctx)
 	var summary string
 	var decisionClass proto.DecisionClass
-	if proposal.Privacy != "" {
+	if proposal.AgentCommunication != nil {
+		if proposal.Privacy != "" || proposal.Scope != nil || proposal.Identity != "" {
+			return ix, errors.New("only one setting may change")
+		}
+		before, err := s.agentCommunicationEnabled(ctx)
+		if err != nil || before == *proposal.AgentCommunication {
+			return ix, err
+		}
+		proposal.Before = fmt.Sprint(before)
+		summary = i18n.T(lang, "assistant-agent_communication.setting_change", i18n.Args{"enabled": fmt.Sprint(*proposal.AgentCommunication)})
+		decisionClass = proto.DecisionOutward
+	} else if proposal.Privacy != "" {
 		if proposal.Scope != nil || proposal.Identity != "" || !validOutboundPrivacyMode(proposal.Privacy) {
 			return ix, errors.New("invalid outbound privacy setting proposal")
 		}
@@ -225,7 +244,10 @@ func (s *Service) resolveOutboundSettingsCard(ctx context.Context, id string, r 
 		if err := json.Unmarshal(ix.ToolInput, &proposal); err != nil {
 			return err
 		}
-		if proposal.Privacy != "" {
+		if proposal.AgentCommunication != nil {
+			before := proposal.Before == "true"
+			change = &db.ApprovedSetting{Key: agentCommunicationKey, BeforeBoolean: &before, Value: *proposal.AgentCommunication}
+		} else if proposal.Privacy != "" {
 			if !validOutboundPrivacyMode(proposal.Privacy) || !validOutboundPrivacyMode(proposal.Before) {
 				return errOutboundOwnerAnswer
 			}

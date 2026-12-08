@@ -32,5 +32,7 @@
   "authorized_send": "长期授权自动发送",
   "delivery_pending": "尚未核实投递结果",
   "revocation": "后续自动发送",
-  "revoke_only": "可随时撤销授权，但已发出的消息不会被撤回。"
+  "revoke_only": "可随时撤销授权，但已发出的消息不会被撤回。",
+  "agent_communication": "Agent 代我沟通",
+  "agent_communication_hint": "允许 Agent 在主对话授权的范围内代你沟通。默认关闭，更改需要在手机上确认一次。"
 }

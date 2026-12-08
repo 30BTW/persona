@@ -612,7 +612,7 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			// worker can never spoof another pane or Codex thread via request parameters. Non-A2A agent
 			// callerTools (task_plan, todo_decisions, …) stay unrouted here so they hit the assistant
 			// refusal below (#12096) instead of borrowing a forged pane.
-			if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || req.Name == assistantwire.ArtifactToolName || strings.HasPrefix(req.Name, "resource_") {
+			if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || req.Name == assistantwire.ArtifactToolName || strings.HasPrefix(req.Name, "resource_") {
 				session, assistant = n.a2aCaller(ctx, c, req, "")
 				if session == "" {
 					return proto.ErrorResult(proto.ToolErrorUnavailable, verifiedSessionRequiredMsg(req.Name), 0)
@@ -623,7 +623,7 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			}
 		} else {
 			session = n.cliAgentCaller(req)
-			if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || req.Name == assistantwire.ArtifactToolName || strings.HasPrefix(req.Name, "resource_") {
+			if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || req.Name == assistantwire.ArtifactToolName || strings.HasPrefix(req.Name, "resource_") {
 				claimed := req.SessionID
 				if claimed == "" && req.CodexThreadID != "" {
 					claimed = session

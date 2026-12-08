@@ -1,4 +1,4 @@
-package assistant
+package translatesegment
 
 import (
 	"slices"
@@ -20,24 +20,24 @@ import (
 // math blocks, HTML blocks and thematic breaks are never sent to the model, nor are blocks without words or blocks
 // already in the target language. Inside a block, what must come back byte for byte (inline code, inline math, link
 // and image addresses, autolinks and bare web addresses, inline HTML, footnote marks) is replaced by a numbered mark
-// ⟦n⟧ before the model reads it and put back afterwards (segMask, segRestore).
+// ⟦n⟧ before the model reads it and put back afterwards (segMask, Restore).
 //
 // The clients rebuild both displays from the blocks: every block's prefix (the reply's literal text before it: list
 // markers, code blocks, skipped blocks) and source, then the suffix, give the reply back exactly; a block's
 // translation in place of its source gives the translated reply. A translation's later lines start with the block's
 // cont, so they stay in its quote or list item. The segmentation lives here so every client shows the same blocks.
 
-// The kinds of block (segBlock.kind): what the clients may style differently.
+// The kinds of block (Block.kind): what the clients may style differently.
 const (
-	segHeading   = "heading"
-	segParagraph = "paragraph"
-	segItem      = "item"  // the text of a list item
-	segQuote     = "quote" // a paragraph in a block quote
-	segCell      = "cell"  // a table cell: one line, a | in it escaped
+	Heading   = "heading"
+	Paragraph = "paragraph"
+	Item      = "item"  // the text of a list item
+	Quote     = "quote" // a paragraph in a block quote
+	Cell      = "cell"  // a table cell: one line, a | in it escaped
 )
 
-// segBlock is one block of a reply, translated on its own.
-type segBlock struct {
+// Block is one block of a reply, translated on its own.
+type Block struct {
 	id     string
 	kind   string
 	prefix string   // the reply's text between the block before it (or the start) and this one
@@ -47,14 +47,24 @@ type segBlock struct {
 	spans  []string // the protected spans, ⟦1⟧'s first
 }
 
-// segReply is a reply split for translation: its blocks in order, and the text after the last one.
-type segReply struct {
-	blocks []segBlock
+// Reply is a reply split for translation: its blocks in order, and the text after the last one.
+type Reply struct {
+	blocks []Block
 	suffix string
 }
 
+func (b Block) ID() string      { return b.id }
+func (b Block) Kind() string    { return b.kind }
+func (b Block) Prefix() string  { return b.prefix }
+func (b Block) Source() string  { return b.source }
+func (b Block) Cont() string    { return b.cont }
+func (b Block) Masked() string  { return b.masked }
+func (b Block) Spans() []string { return b.spans }
+func (r Reply) Blocks() []Block { return r.blocks }
+func (r Reply) Suffix() string  { return r.suffix }
+
 // whole is the reply the blocks were cut from (the invariant the clients rely on).
-func (r segReply) whole() string {
+func (r Reply) whole() string {
 	var b strings.Builder
 	for _, k := range r.blocks {
 		b.WriteString(k.prefix)
@@ -75,8 +85,8 @@ type segCandidate struct {
 	clean      string
 }
 
-// segmentReply splits text for translation into target.
-func segmentReply(text, target string) segReply {
+// SegmentReply splits text for translation into target.
+func SegmentReply(text, target string) Reply {
 	src := []byte(text)
 	var found []segCandidate
 	_ = ast.Walk(segParser.Parse(textReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -103,13 +113,13 @@ func segmentReply(text, target string) segReply {
 		}
 		docLatin = latinLanguage(all.String())
 	}
-	var out segReply
+	var out Reply
 	at := 0
 	for _, c := range found {
 		if c.start < at || c.end <= c.start { // never overlapping or out of order: such a block stays as it is
 			continue
 		}
-		if c.kind == segParagraph || c.kind == segQuote || c.kind == segItem {
+		if c.kind == Paragraph || c.kind == Quote || c.kind == Item {
 			if segDisplayMath(c.clean) {
 				continue
 			}
@@ -118,7 +128,7 @@ func segmentReply(text, target string) segReply {
 		if !segWorthTranslating(segUnmasked(masked), target, docLatin) {
 			continue
 		}
-		out.blocks = append(out.blocks, segBlock{
+		out.blocks = append(out.blocks, Block{
 			id:     strconv.Itoa(len(out.blocks) + 1),
 			kind:   c.kind,
 			prefix: text[at:c.start],
@@ -179,19 +189,19 @@ func segLeaf(src []byte, n ast.Node) (segCandidate, bool) {
 func segKindOf(n ast.Node) string {
 	switch n.Kind() {
 	case ast.KindHeading:
-		return segHeading
+		return Heading
 	case extast.KindTableCell:
-		return segCell
+		return Cell
 	}
 	for p := n.Parent(); p != nil; p = p.Parent() {
 		switch p.Kind() {
 		case ast.KindListItem:
-			return segItem
+			return Item
 		case ast.KindBlockquote:
-			return segQuote
+			return Quote
 		}
 	}
-	return segParagraph
+	return Paragraph
 }
 
 // segDisplayMath: the paragraph is a formula on its own ($$ … $$ or \[ … \]), drawn by the math renderer.
@@ -461,10 +471,10 @@ func bareURLEnd(s string) int {
 // segUnmasked is masked without its marks: the words the language check reads.
 func segUnmasked(masked string) string { return segMarkInOut.ReplaceAllString(masked, " ") }
 
-// segRestore puts the protected spans back in place of their marks; a mark for no span is dropped.
+// Restore puts the protected spans back in place of their marks; a mark for no span is dropped.
 // A block without spans has nothing to put back: a mark in it is its own text (segMask leaves a text holding mark
 // characters as it is).
-func segRestore(masked string, spans []string) string {
+func Restore(masked string, spans []string) string {
 	if len(spans) == 0 || !strings.Contains(masked, segMarkOpen) {
 		return masked
 	}
@@ -477,14 +487,17 @@ func segRestore(masked string, spans []string) string {
 	})
 }
 
-// segRestorer puts spans back in a translation that comes in pieces: a mark cut between two pieces waits for the rest.
-type segRestorer struct {
+// Restorer puts spans back in a translation that comes in pieces: a mark cut between two pieces waits for the rest.
+type Restorer struct {
 	spans []string
 	held  string
 }
 
-// add takes the next piece and returns what can be shown of it now.
-func (r *segRestorer) add(piece string) string {
+// NewRestorer holds a streamed translation's split protected-span marks.
+func NewRestorer(spans []string) *Restorer { return &Restorer{spans: spans} }
+
+// Add takes the next piece and returns what can be shown of it now.
+func (r *Restorer) Add(piece string) string {
 	if len(r.spans) == 0 {
 		return piece
 	}
@@ -496,24 +509,24 @@ func (r *segRestorer) add(piece string) string {
 			r.held, s = s[i:], s[:i]
 		}
 	}
-	return segRestore(s, r.spans)
+	return Restore(s, r.spans)
 }
 
 // flush returns what is held at the end.
-func (r *segRestorer) flush() string {
+func (r *Restorer) flush() string {
 	s := r.held
 	r.held = ""
 	return s
 }
 
-// segFinish is a block's whole translation (with marks) as it is kept and shown: on its lines (a heading or a cell on
+// Finish is a block's whole translation (with marks) as it is kept and shown: on its lines (a heading or a cell on
 // one), a | in a cell escaped, a span the model left out put back at its end, "" when nothing usable came back.
-func segFinish(b segBlock, translated string) string {
+func Finish(kind, masked string, spans []string, translated string) string {
 	t := strings.TrimSpace(strings.ReplaceAll(translated, "\r\n", "\n"))
 	for strings.Contains(t, "\n\n") { // one block stays one block
 		t = strings.ReplaceAll(t, "\n\n", "\n")
 	}
-	if b.kind == segHeading || b.kind == segCell {
+	if kind == Heading || kind == Cell {
 		t = strings.Join(strings.Fields(strings.ReplaceAll(t, "\n", " ")), " ")
 	}
 	if t == "" {
@@ -524,13 +537,13 @@ func segFinish(b segBlock, translated string) string {
 		n, _ := strconv.Atoi(m[1])
 		have[n] = true
 	}
-	for i, span := range b.spans {
+	for i, span := range spans {
 		if have[i+1] || strings.HasPrefix(span, "(") || strings.HasPrefix(span, "[") {
 			continue // a link's address alone means nothing at the end: the link's text stays without it
 		}
 		t += " " + segMark(i+1)
 	}
-	if b.kind == segCell {
+	if kind == Cell {
 		t = escapeCellPipes(t)
 	}
 	return t
@@ -553,10 +566,10 @@ func escapeCellPipes(t string) string {
 	return b.String()
 }
 
-// segSame: the model gave the block back as it was (already in the target language): its source stays.
-func segSame(b segBlock, finished string) bool {
+// Same: the model gave the block back as it was (already in the target language): its source stays.
+func Same(masked, finished string) bool {
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	return norm(finished) == norm(b.masked)
+	return norm(finished) == norm(masked)
 }
 
 // ── which language a block is in ────────────────────────

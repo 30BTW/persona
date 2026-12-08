@@ -25,6 +25,11 @@ func ManagerEntry(key string, actions []string) assistantwire.Setting {
 
 var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 	return map[string]assistantwire.Setting{
+		"assistant.agent_communication": {
+			Title: "Agent communication",
+			About: "allow owner-confirmed, exact-session communication grants; disabled by default; no purchase, delete or approval actions",
+			Value: "true or false (default false)",
+		},
 		"assistant.outbound_privacy": {
 			Title: "Outbound privacy screening",
 			About: "how Persona checks content before using an existing external send authorization",

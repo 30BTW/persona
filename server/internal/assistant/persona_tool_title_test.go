@@ -36,6 +36,9 @@ func TestPersonaToolTitle(t *testing.T) {
 		{i18n.En, "mcp__plugin_persona__todo_decisions", `{}`, "The task's decisions"},
 		{i18n.ZhHans, "mcp__persona__dispatch_start", `{}`, "交给另一台电脑"},
 		{i18n.En, "mcp__persona__agent_start", `{}`, "New agent"},
+		{i18n.En, "mcp__persona__agent_communication", `{"action":"send"}`, "Agent communication"},
+		{i18n.ZhHans, "mcp__persona__agent_communication", `{"action":"send"}`, "Agent 代我沟通"},
+		{i18n.Ja, legacy + "agent_communication", `{"action":"send"}`, "エージェントによる代理連絡"},
 		// The phone's and mail tools as the chat's rows name them; any other of Persona's by its words.
 		{i18n.En, "mcp__persona__phone_contacts_search", `{}`, "iPhone · contacts search"},
 		{i18n.ZhHans, "mcp__persona__mail_send", `{}`, "邮件 · send"},

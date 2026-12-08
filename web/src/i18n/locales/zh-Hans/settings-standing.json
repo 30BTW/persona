@@ -35,5 +35,14 @@
   "action_delete": "删除数据",
   "action_spend": "支付费用",
   "condition_ci_green": "所有检查通过",
-  "condition_no_conflicts": "无合并冲突"
+  "condition_no_conflicts": "无合并冲突",
+  "delegation_session": "Agent 会话",
+  "delegation_task": "任务",
+  "delegation_topic": "主题",
+  "delegation_recipients": "收件人",
+  "delegation_expires": "到期时间",
+  "delegation_groups": "允许群消息",
+  "delegation_everyone": "允许提及所有人",
+  "delegation_description": "主对话中授予的沟通范围。可在此撤销，停止后续使用。",
+  "delegation_empty": "此任务或 Agent 没有匹配的沟通授权。"
 }

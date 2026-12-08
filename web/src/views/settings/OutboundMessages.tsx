@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { Button, Loading } from "../../ui/atoms";
+import { Button, Loading, Switch } from "../../ui/atoms";
 import { Group, SettingsHint, settingsInputClass } from "./SettingsParts";
 
 type Identity = "bot" | "user";
@@ -10,12 +10,13 @@ const privacyModes = ["rules_and_model", "rules_only", "model_only"] as const;
 type Privacy = typeof privacyModes[number];
 type Scope = { channel: "larkcli"; target: string; scenario: "inbox_reply" | "assistant_message"; identity: Identity };
 type Registry = { revision: number; authorizations: { id: string; messages?: Scope }[] };
-type OutboundState = { identity: Identity; privacy?: Privacy; approval_id?: string };
-type Change = { identity: Identity } | { privacy: Privacy } | { revision: number; scope: Scope };
+type OutboundState = { identity: Identity; privacy?: Privacy; agent_communication?: boolean; approval_id?: string };
+type Change = { agent_communication: boolean } | { identity: Identity } | { privacy: Privacy } | { revision: number; scope: Scope };
 type Approval = { approval_id?: string; status: "pending" | "approved" | "declined" | "failed" | "unchanged" };
 const path = "/assistant/outbound-messages";
 
 export function OutboundMessages({ manager, changed }: { manager: string; changed: () => void }) {
+  const [agentCommunication, setAgentCommunication] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [choice, setChoice] = useState<Identity>("bot");
   const [privacy, setPrivacy] = useState<Privacy | null>(null);
@@ -41,6 +42,7 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
         if (!["bot", "user"].includes(current.identity) || !Array.isArray(grants.authorizations)) throw new Error("Invalid settings");
         setIdentity(current.identity);
         setChoice(current.identity);
+        setAgentCommunication(current.agent_communication === true);
         setPrivacy(current.privacy ?? null);
         setPrivacyChoice(current.privacy ?? "rules_and_model");
         setRegistry(grants);
@@ -69,6 +71,7 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
           if (controller.signal.aborted) return;
           setIdentity(current.identity);
           setChoice(current.identity);
+          setAgentCommunication(current.agent_communication === true);
           setPrivacy(current.privacy ?? null);
           setPrivacyChoice(current.privacy ?? "rules_and_model");
           setRegistry(grants);
@@ -129,6 +132,15 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
           </select>
         </label>
         <Button className="min-h-11" disabled={busy || !identity || identity === choice} onClick={() => void request({ identity: choice })}>{t("settings-outbound.save_identity")}</Button>
+      </div>
+      <div className="space-y-3 p-4">
+        <div className="flex min-h-11 items-center justify-between gap-3 text-meta text-ink">
+          <span>{t("settings-outbound.agent_communication")}</span>
+          <Switch on={agentCommunication} label={t("settings-outbound.agent_communication")}
+            disabled={busy || !identity || !registry} describedBy="outbound-agent-hint"
+            onChange={on => void request({ agent_communication: on })} />
+        </div>
+        <p id="outbound-agent-hint" className="text-meta text-ink-3">{t("settings-outbound.agent_communication_hint")}</p>
       </div>
       {privacy && <div className="space-y-3 p-4">
         <label className="block space-y-2 text-meta text-ink">

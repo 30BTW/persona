@@ -171,6 +171,11 @@ func (s *Service) ownModuleSetting(key, cardKey, applied string) ownSetting {
 
 func (s *Service) allOwnSettings() []ownSetting {
 	getSet := []string{"get", "set"}
+	communicationSetting := ownSetting{Setting: settings.ManagerEntry(agentCommunicationKey, getSet),
+		get: func(ctx context.Context) (string, error) {
+			v, err := s.agentCommunicationEnabled(ctx)
+			return fmt.Sprint(v), err
+		}, set: s.setAgentCommunication}
 	settings := []ownSetting{
 		{Setting: settings.ManagerEntry(outboundPrivacyKey, getSet),
 			get: s.outboundPrivacyMode, set: s.setOutboundPrivacy,
@@ -484,7 +489,8 @@ func (s *Service) allOwnSettings() []ownSetting {
 		s.trustSetting(),
 		s.urgentRulesSetting(), // urgent_call_rules.go
 	}
-	return append(settings, s.idleAutoRotateSettings(getSet)...)
+	settings = append(settings, s.idleAutoRotateSettings(getSet)...)
+	return append(settings, communicationSetting)
 }
 
 func (s *Service) managedOwnSettings(ctx context.Context) []ownSetting {
@@ -502,7 +508,7 @@ func (s *Service) lookupManagedOwnSetting(ctx context.Context, key string) (ownS
 }
 
 func (s *Service) checkPersonaSettingLocation(ctx context.Context, call ToolCall, a personaSettingsInput) error {
-	if a.Key == standingAuthorizationsKey && a.Action == "set" && (call.SessionID == "" || call.SessionID != s.settings(ctx).Main || call.MachineID != s.settings(ctx).MachineID) {
+	if (a.Key == standingAuthorizationsKey || a.Key == agentCommunicationKey) && a.Action == "set" && (call.SessionID == "" || call.SessionID != s.settings(ctx).Main || call.MachineID != s.settings(ctx).MachineID) {
 		return errors.New("only the main conversation may change standing authorizations")
 	}
 	if _, ok := directionPromptSettingID(a.Key); ok && a.Action == "set" && (call.SessionID == "" || call.SessionID != s.settings(ctx).Main) {

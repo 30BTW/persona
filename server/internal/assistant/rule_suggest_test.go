@@ -740,16 +740,26 @@ func TestRuleSuggestBotMessageSendThreeApprovalsAndAlways(t *testing.T) {
 		}
 	}
 
+	// A narrow Agent delegation must not make this general group rule look already covered.
+	now := time.Now().UTC()
+	delegation := StandingAuthorization{ID: "sa_delegation", Actions: []string{"send"}, Conditions: []string{}, Quote: "owner scope", Source: "owner", GrantedAt: now, Reversible: true,
+		Messages: &MessageAuthorization{Channel: "larkcli", Target: agentCommunicationLegacyTarget, Scenario: "assistant_message", Identity: "bot", Delegation: &agentCommunicationScope{
+			MachineID: "server", SessionID: "agent-session", Recipients: []string{"oc_exact"}, Topic: "example", ExpiresAt: now.Add(time.Hour),
+		}}}
+	if err := s.store().PutSetting(ctx, standingAuthorizationsKey, StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{delegation}}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Full device Always creates a valid message-scoped bot standing authorization.
 	w := ruleRequest(s, roleFull, "/api/v1/assistant/rule-suggestions/"+id+"/always")
 	if w.Code != http.StatusOK {
 		t.Fatalf("always: %d %s", w.Code, w.Body)
 	}
 	list, err := s.standingAuthorizations(ctx)
-	if err != nil || list.Revision != 1 || len(list.Authorizations) != 1 {
+	if err != nil || list.Revision != 2 || len(list.Authorizations) != 2 {
 		t.Fatalf("registry: %+v %v", list, err)
 	}
-	g := list.Authorizations[0]
+	g := list.Authorizations[1]
 	if g.ID == "" || g.GrantedAt.IsZero() || !g.Reversible || g.Messages == nil ||
 		g.Messages.Channel != "larkcli" || g.Messages.Target != target ||
 		g.Messages.Scenario != "assistant_message" || g.Messages.Identity != "bot" {

@@ -1,5 +1,38 @@
 schema_version: 1
 items:
+  - id: agent-communication-grants
+    title: Owner-confirmed scoped Agent communication
+    priority: P1
+    kind: api-migration
+    client_changes:
+      - Show the default-off communication switch and complete grant scope with revocation on Settings, task and Agent surfaces.
+      - Reuse the existing owner-only permission card for one complete grant approval.
+    impact: Native clients can answer the existing permission card but do not yet expose the new setting or scoped grant panel.
+    rollout: Default off; exact-session grants enforce recipient, identity, deadline, task completion and revocation on the server. Delivery remains Draft pending owner acceptance and supervised deployment.
+    clients:
+      server:
+        status: experiment
+        note: Built-in default-off enforcement and auditable send/read through identity-aware connectors; topic is descriptive rather than semantic content classification.
+      web:
+        status: experiment
+        note: Default-off switch in outward-message settings; task details and Agent session information show exact scope and owner-confirmed revocation. Local full-app light/dark desktop/phone verification uses synthetic APIs; deployed transport acceptance remains pending.
+      ios:
+        status: gap
+        note: Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
+      android:
+        status: gap
+        note: Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
+      harmony:
+        status: gap
+        note: Dedicated switch and scoped grant panel are pending.
+    exit_bar: Owner accepts the scoped workflow after deployment and mobile settings and revocation surfaces match the server contract.
+    evidence:
+      issues: [22464]
+      paths:
+        - server/internal/assistant/agent_communication.go
+        - server/internal/assistant/agent_communication_test.go
+        - web/src/views/settings/OutboundMessages.tsx
+        - web/src/views/settings/StandingAuthorizations.tsx
   - id: assistant-view-v15
     title: UI v15 visual answers contract
     priority: P2

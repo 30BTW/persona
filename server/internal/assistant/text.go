@@ -32,6 +32,14 @@ var (
 	toolDisplayName = textfmt.ToolDisplayName
 )
 
+// cmpOr is s, or fallback when s is blank.
+func cmpOr(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return s
+}
+
 const (
 	defaultTranscriptBytes = 9000
 	minTranscriptBytes     = 256

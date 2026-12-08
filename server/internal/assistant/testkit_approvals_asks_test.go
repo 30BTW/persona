@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -27,6 +28,17 @@ import (
 // Test helpers of the approvals_asks tests that tests in other files also use. A testkit_*_test.go file
 // holds helpers only (no Test, Benchmark, Fuzz or Example functions) and carries no shard
 // build tag, so every shard build of this package compiles it.
+
+func answerOutboundSettingsCard(s *Service, id string, owner bool, answer string) *httptest.ResponseRecorder {
+	ctx := context.Background()
+	if owner {
+		ctx = devicewire.WithOwnerAnswer(ctx)
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/interactions/"+id+"/resolve", strings.NewReader(answer))
+	w := httptest.NewRecorder()
+	s.fleetHandler(s).ServeHTTP(w, r)
+	return w
+}
 
 type preparedTestResult struct {
 	out approvalops.Outcome
