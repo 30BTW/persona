@@ -289,6 +289,7 @@ type Node struct {
 	paneSeen            map[string]time.Time              // claude pane without a host session id -> first seen (zero: there when node started)
 	modes               map[string]sessionModes           // session id -> mode / effort set from the app (modes.go)
 	heldSends           heldSendLog                       // messages outside Claudes held, by session (heldsend.go)
+	heldScans           heldScanCache                     // memoized transcript-take verdicts for held records (held_scan_cache.go)
 	terms               map[string]*termStream            // session id -> its terminal streaming to the hub (terminal.go)
 	fulls               map[string]*fullClient            // client id -> a full herdr client running for the web (fullclient.go)
 	focus               focusState                        // focus sync for the full views (focus.go)

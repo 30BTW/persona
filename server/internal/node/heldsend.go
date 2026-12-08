@@ -128,6 +128,18 @@ func (l *heldSendLog) hasRecords(id string) bool {
 	return len(l.sent[id]) > 0
 }
 
+// recordKeys returns the occurrence identity keys of the session's current records (for pruning the transcript
+// scan cache to live records).
+func (l *heldSendLog) recordKeys(id string) map[string]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make(map[string]bool, len(l.sent[id]))
+	for _, h := range l.sent[id] {
+		out[heldRecordKey(h)] = true
+	}
+	return out
+}
+
 // hasConfirmed reports whether session id has a live kept send whose Persona-signed "Held peer message" notice was
 // seen at send time. It is the evidence that the pane-less read-only held card (#25972) exists, so the session row
 // advertises the card-settling capability the clients' answer gates require (the card's only action is hand-back;
@@ -174,8 +186,12 @@ func (l *heldSendLog) reconcile(id string, now time.Time, take func(heldSend) bo
 		}
 	}
 	if len(live) == 0 {
+		// Every record in the snapshot is past the keep window. Prune the CURRENT slice under the lock instead of
+		// replacing it with nil: a concurrent add() may have appended a fresh record after the snapshot was taken
+		// (list rebuilds and sends run on separate goroutines), and an unconditional clear would delete it and its
+		// card/capability around the 24h expiry (#26506 ARK P2).
 		l.mu.Lock()
-		l.sent[id] = nil
+		l.sent[id] = slices.DeleteFunc(l.sent[id], func(h heldSend) bool { return now.Sub(h.at) > heldSendKeep })
 		l.mu.Unlock()
 		return
 	}
