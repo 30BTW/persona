@@ -113,7 +113,7 @@ export function useFileDoc(mid: string, path: string, cwd?: string): FileDoc {
   // Each identity/reload owns its pages and callbacks. An old all()/more() must never borrow a new document.
   const s = useMemo(() => ({
     mid, path, cwd, reloads,
-    gen: 0, active: true, file: null as FileContent | null, pages: [] as string[], next: 0,
+    gen: 0, active: true, ac: null as AbortController | null, file: null as FileContent | null, pages: [] as string[], next: 0,
     pending: null as Promise<boolean> | null, complete: false, revision: "", changed: false, error: "", missing: false, pageError: "",
   }), [mid, path, cwd, reloads]);
 
@@ -121,6 +121,7 @@ export function useFileDoc(mid: string, path: string, cwd?: string): FileDoc {
     const gen = ++s.gen;
     s.active = true;
     const ac = new AbortController();
+    s.ac = ac;
     api<FileContent>(fileURL(s.mid, s.path, s.cwd), { signal: ac.signal })
       .then((f) => {
         if (!s.active || gen !== s.gen) return;
@@ -141,17 +142,23 @@ export function useFileDoc(mid: string, path: string, cwd?: string): FileDoc {
           bump();
         }
       });
-    return () => { s.active = false; ++s.gen; ac.abort(); };
+    return () => {
+      s.active = false;
+      ++s.gen;
+      ac.abort();
+      if (s.ac === ac) s.ac = null;
+    };
   }, [s]);
 
   const more = useCallback(async () => {
     if (!s.active || !s.file || s.changed || s.next <= 0 || s.pending) return false;
     const gen = s.gen;
     const offset = s.next;
+    const signal = s.ac?.signal;
     s.pageError = "";
     s.pending = (async () => {
       try {
-        const f = await api<FileContent>(fileURL(s.mid, s.path, s.cwd, offset));
+        const f = await api<FileContent>(fileURL(s.mid, s.path, s.cwd, offset), signal ? { signal } : undefined);
         if (!s.active || gen !== s.gen) return false;
         // Compare every known revision, including across legacy pages without one. Missing metadata is not proof
         // of equality: accept it for compatibility, but do not label the combined text with a verified revision.
@@ -170,7 +177,7 @@ export function useFileDoc(mid: string, path: string, cwd?: string): FileDoc {
         s.complete = next <= 0;
         return true;
       } catch (e) {
-        if (s.active && gen === s.gen) s.pageError = errorText(e);
+        if (!isAbort(e) && s.active && gen === s.gen) s.pageError = errorText(e);
         return false;
       } finally {
         if (s.active && gen === s.gen) {
@@ -212,6 +219,8 @@ export function useFileDoc(mid: string, path: string, cwd?: string): FileDoc {
   const reload = useCallback(() => {
     s.active = false; // retire even a response delivered before React commits the reload
     ++s.gen;
+    s.ac?.abort();
+    s.ac = null;
     setReloads((n) => n + 1);
   }, [s]);
   const text = useMemo(() => s.pages.join(""), [s.pages]);
@@ -279,30 +288,42 @@ export function FileView({
   // Where the file was asked for: a path the conversation gave relative is in its folder.
   const askedAt = !cwd || /^[/~]/.test(path) || WINDOWS_PATH.test(path) ? path : joinPath(cwd, path);
   // Preview or Source as last chosen for this file, kept in this browser (lib/panel-memory.ts, #25359); a line asked for is
-  // in the source, an anchor in the preview
-  const [mode, setShownMode] = useState<Mode>(() => (line ? "source" : markdown ? "rendered" : keptSource(mid, askedAt) ? "source" : "rendered"));
+  // in the source, an anchor in the preview. Scoped to the navigation target so reusing FileView across prop updates resyncs immediately.
+  const markdownKey = markdown ? `${markdown.path}\0${markdown.block.join(",")}\0${markdown.offset}\0${markdown.exact}\0${markdown.prefix}\0${markdown.suffix}` : "";
+  const modeTarget = `${mid}\0${askedAt}\0${line ?? ""}\0${markdownKey}`;
+  const defaultMode: Mode = line ? "source" : markdown ? "rendered" : keptSource(mid, askedAt) ? "source" : "rendered";
+  const [modeState, setModeState] = useState<{ target: string; mode: Mode }>(() => ({ target: modeTarget, mode: defaultMode }));
+  const mode: Mode = modeState.target === modeTarget ? modeState.mode : defaultMode;
   const setMode = (m: Mode) => {
-    setShownMode(m);
+    setModeState({ target: modeTarget, mode: m });
     keepSource(mid, askedAt, m === "source");
   };
   const keep = { mid, path: askedAt, view: mode };
   useEffect(() => {
     if (doc.missing) onMissing?.();
   }, [doc.missing, onMissing]);
-  const [saving, setSaving] = useState(false);
+  const fileScope = `${mid}\0${cwd ?? ""}\0${path}`;
+  const [savingScope, setSavingScope] = useState<string | null>(null);
+  const saving = savingScope === fileScope;
+  const downloadGen = useRef(0);
+  useEffect(() => () => { downloadGen.current += 1; }, [fileScope]);
   const features = useStore((s) => s.features);
   // Edit (#5829): text files up to 1 MB read whole, where the hub writes files
   const canWrite = !readOnly && hubHas(features, FILE_WRITE_FEATURE);
   const canPreviewArchive = hubHas(features, FILE_ARCHIVE_FEATURE);
   const isArchive = Boolean(f && kind === "binary" && isArchiveFile(f.name, f.mime));
-  const [editing, setEditing] = useState(false);
-  const [reviewDialog, setReviewDialog] = useState<{ mode: "publish" } | { mode: "manage"; reviewId: string } | null>(null);
+  const [editingState, setEditingState] = useState<{ scope: string; open: boolean }>({ scope: fileScope, open: false });
+  const editing = !readOnly && editingState.scope === fileScope && editingState.open;
+  const setEditing = (open: boolean) => setEditingState({ scope: fileScope, open });
+  const [reviewDialogState, setReviewDialogState] = useState<{
+    scope: string;
+    value: { mode: "publish" } | { mode: "manage"; reviewId: string } | null;
+  }>({ scope: fileScope, value: null });
+  const reviewDialog = reviewDialogState.scope === fileScope ? reviewDialogState.value : null;
+  const setReviewDialog = (value: { mode: "publish" } | { mode: "manage"; reviewId: string } | null) =>
+    setReviewDialogState({ scope: fileScope, value });
   const machineName = useStore((s) => s.machines.find((m) => m.id === mid)?.name);
   const reviewSnapshots = useReviewSnapshots();
-
-  useEffect(() => {
-    setReviewDialog(null);
-  }, [mid, path]);
 
   // JSON is indented from the whole text: read the rest first (as the app does), up to a cap.
   const cap = kind === "notebook" ? MAX_NOTEBOOK : kind === "html" ? MAX_HTML : MAX_JSON;
@@ -333,7 +354,7 @@ export function FileView({
   }, [kind, doc.next, doc.text]);
 
   const download = async () => {
-    if (!f || doc.changed) return;
+    if (!f || doc.changed || saving) return;
     // A paged text file goes through file/download too: the pages read here may stop at a cap or a failed page, which
     // would save a truncated copy. Only a node that sends `revision` with stream=1 is known to serve file.chunk (both
     // are newer than paging); an older one would answer 409 node_outdated, so it keeps the Blob of the pages read.
@@ -348,12 +369,15 @@ export function FileView({
       a.remove();
       return;
     }
-    setSaving(true);
+    const gen = ++downloadGen.current;
+    const scope = fileScope;
+    setSavingScope(scope);
     try {
       const blob =
         typeof f.data === "string"
           ? new Blob([base64Bytes(f.data)], { type: f.mime || "application/octet-stream" })
           : new Blob([await doc.all()], { type: `${f.mime || "text/plain"};charset=utf-8` });
+      if (downloadGen.current !== gen) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -363,9 +387,9 @@ export function FileView({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (e) {
-      if (!isAbort(e)) toast(t("session-files-fileview.download_failed", { error: errorText(e) }), "error");
+      if (downloadGen.current === gen && !isAbort(e)) toast(t("session-files-fileview.download_failed", { error: errorText(e) }), "error");
     } finally {
-      setSaving(false);
+      if (downloadGen.current === gen) setSavingScope((cur) => (cur === scope ? null : cur));
     }
   };
 
@@ -573,7 +597,7 @@ export function FileView({
       ) : (
         <PanelHeader icon={kind === "directory" ? "folder" : kind === "image" ? "image" : isArchive ? "archive" : "read"} title={name} subtitle={where} leading={leading} titleButton={headerTitleButton} actions={actions} onClose={onClose} />
       )}
-      <div className="flex min-h-0 flex-1 flex-col" key={path}>
+      <div className="flex min-h-0 flex-1 flex-col" key={fileScope}>
         {kind === "markdown" && matchedReview && matchedReview.comment_count > 0 && (
           <div className="mx-auto w-full max-w-[760px] px-5 pt-4 sm:px-7 shrink-0">
             <FileExternalReviewsBanner
