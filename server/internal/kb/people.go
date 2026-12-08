@@ -92,7 +92,8 @@ func (e *Engine) WritePersonSummary(pid string) {
 		b.WriteString("## 项目\n")
 		for _, slug := range p.Projects {
 			if pr, ok := e.Store.Project(slug); ok {
-				fmt.Fprintf(&b, "- %s（projects/%s）%s\n", pr.Name, pr.Slug, prefixed(" — ", pr.OneLine))
+				// Keep progress on the project so each compression does not rewrite every member's summary.
+				fmt.Fprintf(&b, "- %s（projects/%s）\n", pr.Name, pr.Slug)
 			}
 		}
 		b.WriteString("\n")
