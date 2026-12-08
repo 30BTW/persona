@@ -48,6 +48,8 @@ apple/Packages/PersonaCore/Sources/Serde/** linguist-generated=true
 harmony/entry/src/main/ets/core/rustcore/Wire.ts linguist-generated=true
 # scripts/gen/deno_adapter.sh
 server/internal/extension/denohost/adapter.mjs linguist-generated=true
+# scripts/gen/page_runtime.mjs
+server/internal/pageruntime/runtime.min.js linguist-generated=true
 # integrations/antigravity/scripts/build.mjs (cd integrations/antigravity && npm run build)
 integrations/antigravity/lib/cold-history.js linguist-generated=true
 integrations/antigravity/lib/errors.js linguist-generated=true

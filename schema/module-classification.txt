@@ -432,6 +432,7 @@ go server/internal/operations/recovery core
 go server/internal/osproc core
 go server/internal/osproc/osproctest core
 go server/internal/outboxcli core
+go server/internal/pageruntime core
 go server/internal/passwordpake core
 go server/internal/pgdocker core
 go server/internal/pinneddial core
