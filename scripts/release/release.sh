@@ -27,6 +27,9 @@ fi
 _env=$(python3 scripts/persona_config.py env) || exit $?
 eval "$_env"; unset _env
 python3 scripts/persona_config.py xcconfig
+# A TestFlight / App Store build must name the push relay, or a phone that installs it makes every hub without its own
+# APNs key drop its relay and stop pushing (#25892): stop before the archive, and check the archived App below.
+python3 scripts/release/check_push_relay.py config
 native/app-core/scripts/build-apple.sh
 echo "Building with $(xcodebuild -version | head -1) (config \"xcode\" picks another, docs/operations/config.md)"
 # No private values in what is about to ship from this tree (CLAUDE.md).
@@ -72,6 +75,7 @@ python3 scripts/release/check_bundle_strings.py "$APP"
 if [ -d "$WATCH" ]; then python3 scripts/release/check_bundle_strings.py "$WATCH"; fi
 # Anyone with the TestFlight public link can install the build: no hub address, host, email or path of this person in it.
 python3 scripts/release/check_bundle_privacy.py "$APP"
+python3 scripts/release/check_push_relay.py bundle "$APP"
 # Siri / Shortcuts only see the intents if their metadata was extracted at build time.
 [ -f "$APP/Metadata.appintents/extract.actionsdata" ] || { echo "missing AppIntents metadata in $APP"; exit 1; }
 # Release must not contain the DEBUG-only simulator switches (apple/Persona/App/PersonaApp.swift and the pages they open),

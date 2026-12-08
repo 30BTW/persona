@@ -50,6 +50,17 @@ while retaining every existing path; pass each printed path as one argument, not
 spaces cannot select another identity. Never fall back to an ad-hoc, Debug or alternate certificate. Verify the formal
 archive **and** export, then entitlements, and keep TestFlight processing as a separate result.
 
+## A hosted release config must carry every value the local one did (2026-12-08, #25892)
+
+The first TestFlight build archived by the hosted iOS release workflow shipped an empty `PersonaPushRelay`:
+`ci_release_config.py apple` builds the config from protected values and had no `app.push_relay`, which the local
+config of every earlier release carried. Nothing failed. The archive, export, upload and TestFlight processing all
+passed, and the phones that installed it told their hubs they had no relay, so the hubs dropped it and background
+pushes stopped. An empty build setting is a valid build setting. When a release moves to another source of
+configuration, check every value the App reads from Info.plist against the old build (`plutil -p` on both
+archives), and give each value the App cannot work without a release check that fails on empty
+(`scripts/release/check_push_relay.py`), not only a key in the generated config.
+
 ## What a development build redid with nothing changed (2026-11-19, #10713)
 
 `scripts/app/sim.sh` rebuilt more than the change it was run for (`docs/operations/testing.md`, "Development builds"):

@@ -163,6 +163,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('security list-keychains -d user | grep -F "$PERSONA_SIGNING_KEYCHAIN"', script)
         self.assertNotIn('security list-keychains -d user -s "$PERSONA_SIGNING_KEYCHAIN" $existing', script)
 
+    def test_both_apple_release_jobs_pass_the_push_relay_to_the_release_config(self):
+        # The hosted TestFlight build shipped an empty PersonaPushRelay because no protected value reached
+        # ci_release_config.py (#25892); release.sh refuses one, so a job that drops it fails before the archive.
+        for name, job in (("release-pr", self.pr["jobs"]["apple"]),
+                          ("ios-release", self.ios_release["jobs"]["ios-testflight-release"])):
+            with self.subTest(workflow=name):
+                self.assertEqual(job["environment"], "persona-release")
+                prepare = next(step for step in job["steps"]
+                               if "ci_release_config.py apple" in step.get("run", ""))
+                self.assertEqual(prepare["env"]["PERSONA_PUSH_RELAY"], "${{ secrets.PERSONA_PUSH_RELAY }}")
+                self.assertNotIn("PERSONA_RELEASE_WITHOUT_PUSH_RELAY", str(job))
+
     def test_apple_archive_stages_exact_source_and_resolved_input(self):
         text = PR.read_text()
         for required in ('scripts/ci/apple_release_source.py', '--source "$GITHUB_WORKSPACE"',
@@ -682,7 +694,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                         "'PERSONA_APPLE_APP_ID': '1', 'PERSONA_APPLE_TEAM_ID': 'T', "
                         "'PERSONA_APP_BUNDLE_ID': 'org.example.app', "
                         "'PERSONA_TESTFLIGHT_FEEDBACK_EMAIL': 'me@example.com', "
-                        "'PERSONA_TESTFLIGHT_EXTERNAL_JSON': '{}'}); "
+                        "'PERSONA_TESTFLIGHT_EXTERNAL_JSON': '{}', "
+                        "'PERSONA_PUSH_RELAY': 'https://relay.example.com/relay'}); "
                         "cfg = json.loads(cfg_path.read_text()); "
                         "assert cfg['xcode'] == ''; "
                         "os.environ['DEVELOPER_DIR'] = '/Applications/Xcode_27.2.app/Contents/Developer'; "

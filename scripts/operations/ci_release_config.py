@@ -17,6 +17,9 @@ import re
 import stat
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+import check_push_relay  # noqa: E402  (the one rule for a release's push relay address)
+
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
@@ -109,13 +112,19 @@ def prepare_apple(directory, env):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]+", bundle_id):
         raise ConfigurationError("Apple bundle ID is invalid")
     repository = validate_repository(required("GITHUB_REPOSITORY", env))
+    # A TestFlight build without the relay stops every hub without its own APNs key from pushing to the phones that
+    # install it (#25892). Public in the shipped Info.plist, but kept out of the repository like the other values.
+    relay = required("PERSONA_PUSH_RELAY", env).strip().rstrip("/")
+    why = check_push_relay.problem(relay)
+    if why:
+        raise ConfigurationError("protected release environment PERSONA_PUSH_RELAY " + why)
     external = json.loads(required("PERSONA_TESTFLIGHT_EXTERNAL_JSON", env))
     if not isinstance(external, dict):
         raise ConfigurationError("TestFlight external configuration must be a JSON object")
     key = directory / "AuthKey.p8"
     write_private(key, api_key)
     config = {
-        "app": {"bundle_id": bundle_id, "team_id": required("PERSONA_APPLE_TEAM_ID", env)},
+        "app": {"bundle_id": bundle_id, "team_id": required("PERSONA_APPLE_TEAM_ID", env), "push_relay": relay},
         "app_store": {
             "key_id": required("PERSONA_APPLE_API_KEY_ID", env),
             "issuer_id": required("PERSONA_APPLE_API_ISSUER", env),

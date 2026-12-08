@@ -342,6 +342,14 @@ TABLE = (
         (("scripts/release/check_swift_conformances.py", "scripts/release/release.sh"),
          ("scripts/release/test_check_swift_conformances.py",)),
     ),
+    # A release names the push relay (#25892): ci_release_config.py imports the rule, release.sh runs a staged copy of
+    # it, and the release workflow test builds the Apple config through it.
+    (
+        (("scripts/release/check_push_relay.py",),
+         ("scripts/release/test_check_push_relay.py", "scripts/operations/test_ci_release_config.py",
+          "scripts/release/test_release_debug_guard.py", "scripts/ci/test_release_pr_workflow.py")),
+        (("scripts/operations/ci_release_config.py",), ("scripts/ci/test_release_pr_workflow.py",)),
+    ),
     # test_docker_entrypoint.py also reads the root Dockerfile.
     (
         (("deploy/docker/*", "docs/operations/docker.md", "Dockerfile"), ("scripts/test/test_docker_entrypoint.py",)),
