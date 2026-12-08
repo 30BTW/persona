@@ -103,6 +103,61 @@ func inconsistentContinuationPreservesVisibleDataAndRequiresFreshFirstPage(conti
     #expect(store.list.value?.rows.map(\.id.rawValue) == ["closed"])
 }
 
+/// The managers' search (#24893): the first page read again with `q` and no validator, the next pages with the same
+/// words, and "" reading the list whole again.
+@MainActor
+@Test func searchReadsTheListAgainAndPagesWithTheSameWords() async throws {
+    let hub = StubHub([
+        taskPage([coreRow("item-1")], cursor: "next"),
+        taskPage([coreRow("found")], cursor: "found-2"),
+        taskPage([coreRow("found-more")], cursor: nil),
+        taskPage([coreRow("item-1")], cursor: nil),
+    ])
+    let store = CoreTasksStore(client: CoreTasksClient(transport: hub.transport), scope: .manager(primary), filter: .active)
+    await store.send(.refresh)
+    await store.send(.setSearch("  release "))
+    await store.send(.setSearch("release"))
+    await store.send(.loadNextPage)
+    #expect(store.search == "release")
+    #expect(store.list.value?.rows.map(\.id.rawValue) == ["found", "found-more"])
+    #expect(store.list.value?.counts.open == 42)
+    await store.send(.setSearch(""))
+    let requests = await hub.requests
+    #expect(try requests.map(requestQuery) == [
+        ["filter": "active", "limit": "50"],
+        ["filter": "active", "limit": "50", "q": "release"],
+        ["filter": "active", "limit": "50", "cursor": "found-2", "q": "release"],
+        ["filter": "active", "limit": "50"],
+    ])
+    #expect(requests[1].value(forHTTPHeaderField: "If-None-Match") == nil)
+    #expect(requests[3].value(forHTTPHeaderField: "If-None-Match") == nil)
+    #expect(store.list.value?.rows.map(\.id.rawValue) == ["item-1"])
+}
+
+/// A search the hub refused (409 task_search_unavailable, a manager that cannot search): the list read whole again,
+/// the search marked refused until the words are cleared.
+@MainActor
+@Test func refusedSearchReadsTheListWholeAndWaitsForTheWordsToClear() async throws {
+    let hub = StubHub([
+        taskPage([coreRow("item-1")], cursor: nil),
+        StubResponse(status: 409, json: #"{"code":"task_search_unavailable","error":"…"}"#),
+        taskPage([coreRow("item-1"), coreRow("item-2")], cursor: nil),
+    ])
+    let store = CoreTasksStore(client: CoreTasksClient(transport: hub.transport), scope: .all, filter: .active)
+    await store.send(.refresh)
+    await store.send(.setSearch("release"))
+    #expect(store.searchRefused)
+    #expect(store.search.isEmpty)
+    #expect(store.list.value?.rows.map(\.id.rawValue) == ["item-1", "item-2"])
+    await store.send(.setSearch(""))
+    #expect(!store.searchRefused)
+    #expect(try await hub.requests.map(requestQuery) == [
+        ["filter": "active", "limit": "50"],
+        ["filter": "active", "limit": "50", "q": "release"],
+        ["filter": "active", "limit": "50"],
+    ])
+}
+
 @MainActor
 @Test func closingCoreDetailAndResettingPersonalListDiscardLateReplies() async throws {
     let coreHub = PausedHub()

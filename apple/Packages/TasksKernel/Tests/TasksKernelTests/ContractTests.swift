@@ -48,6 +48,30 @@ import Testing
     #expect(live.personalTodos(for: TaskManagerID("away")) == .offline)
 }
 
+/// The managers' search (#24893) is the roster's to say, per manager and for a merged read every online one's; never
+/// the hello's, which an older hub may fill from a newer default manager.
+@Test func searchFollowsTheRosterEntriesNotTheHello() throws {
+    let hello: Set<String> = ["tasks_contracts_v1", "tasks_search_v1"]
+    #expect(!TasksDiscovery(helloFeatures: hello).searches(.all))
+    let roster = try JSONDecoder().decode(TaskManagerRoster.self, from: Data("""
+    {"default":"primary","managers":[
+        {"id":"primary","online":true,"tasks_contracts_v1":true,"tasks_search_v1":true},
+        {"id":"secondary","online":true,"tasks_contracts_v1":true},
+        {"id":"away","online":false,"tasks_search_v1":true}
+    ]}
+    """.utf8))
+    let mixed = TasksDiscovery(helloFeatures: hello, roster: roster)
+    #expect(mixed.searches(.manager(primary)))
+    #expect(!mixed.searches(.manager(secondary)))
+    #expect(!mixed.searches(.manager(TaskManagerID("away"))))
+    #expect(!mixed.searches(.all))
+    let alone = try JSONDecoder().decode(TaskManagerRoster.self, from: Data("""
+    {"default":"primary","managers":[{"id":"primary","online":true,"tasks_contracts_v1":true,"tasks_search_v1":true},
+        {"id":"away","online":false}]}
+    """.utf8))
+    #expect(TasksDiscovery(roster: alone).searches(.all))
+}
+
 @Test func readsRosterAndManagerScopedLabsWithoutSendingUnsupportedCAS() async throws {
     let hub = StubHub([
         StubResponse(json: #"{"default":"primary","managers":[{"id":"primary","online":true}]}"#),

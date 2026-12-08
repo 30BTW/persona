@@ -28,6 +28,9 @@ final class TasksKernelSession {
     private(set) var isFallbackToLegacy = false
 
     private(set) var coreStore: CoreTasksStore? = nil
+    /// Whether the Tasks list is searched on the managers (#24893, `TasksDiscovery.searches`); otherwise the page searches
+    /// the rows it has loaded.
+    var coreSearches: Bool { discovery?.searches(activeScope) ?? false }
     private(set) var personalStore: PersonalTodosStore? = nil
 
     private(set) var coreTimeline: TaskLoadState<CoreTaskTimeline> = .idle

@@ -8,12 +8,20 @@ The task that waits on you ("Confirm the release date") is in the to-do ledger t
 /api/v1/todos carries the hub's ask (a decision, Friday recommended) in its view, and it has decisions on GET
 /api/v1/todos/{id}/decisions (#24893 D1, the iPhone's task page). Answering it (POST /api/v1/todos/{id}/asks/{ask}/answer
 or the task route) takes the ask away; MOCK_CORE_TASKS_ANSWER=pending answers 200 with delivered "pending" (recorded,
-delivery not yet confirmed), =refused 423 input_draft with recorded true (recorded, not delivered, may be sent again)."""
+delivery not yet confirmed), =refused 423 input_draft with recorded true (recorded, not delivered, may be sent again).
+
+The list takes `q` (#24893): the tasks whose title or notes hold the words, the counts kept whole, and the hello and
+the roster say tasks_search_v1. MOCK_CORE_TASKS_SEARCH=off leaves the feature out, as a hub whose managers cannot
+search (the clients then search the rows they have loaded); =refuse keeps it in the roster but answers a read with q
+409 task_search_unavailable, as the hub does when a manager that cannot search connected after the roster was read."""
 import os
 from datetime import datetime, timedelta, timezone
 
 MODE = os.environ.get("MOCK_CORE_TASKS", "")
 ANSWER = os.environ.get("MOCK_CORE_TASKS_ANSWER", "")
+SEARCH = os.environ.get("MOCK_CORE_TASKS_SEARCH", "") != "off"
+REFUSE = os.environ.get("MOCK_CORE_TASKS_SEARCH", "") == "refuse"
+NOTES = "A made-up task for screenshots."
 ASK_TODO = "todo_demo_ask"
 
 
@@ -43,16 +51,21 @@ def _tasks():
 
 def register(d):
     d.help("MOCK_CORE_TASKS=1  Core Task reads with idle tasks that say why (#24266); =old: the same tasks, no idle; "
-           "the waiting task's ask and decisions in the to-do ledger (#24893); MOCK_CORE_TASKS_ANSWER=pending|refused: how answering it ends")
+           "the waiting task's ask and decisions in the to-do ledger (#24893); MOCK_CORE_TASKS_ANSWER=pending|refused: how answering it ends; "
+           "MOCK_CORE_TASKS_SEARCH=off: no tasks_search_v1, the list ignores q; =refuse: listed, but q answers 409 (#24893)")
     if not MODE:
         return
 
     d.feature("tasks_contracts_v1", "tasks_write_routes_v1")
+    if SEARCH:
+        d.feature("tasks_search_v1")
 
     def flag_managers():
         for m in d.hub.MANAGERS["list"]:
             m["tasks_contracts_v1"] = True
             m["tasks_write_routes_v1"] = True
+            if SEARCH:
+                m["tasks_search_v1"] = True
 
     flag_managers()
     d.on_reset(flag_managers)
@@ -67,13 +80,19 @@ def register(d):
         shown = [t for t in rows if f in ("", "active") and t["phase"] not in ("done", "cancelled")
                  or f == "needs_you" and t["phase"] == "needs_you"
                  or f == "closed" and t["phase"] in ("done", "cancelled")]
+        words = (req.query.get("q") or [""])[0].strip().lower()
+        if REFUSE and words:
+            return h.send_json({"error": "This assistant can't search all its tasks yet, so only the tasks loaded so far are searched.",
+                                "code": "task_search_unavailable"}, 409)
+        if SEARCH and words:
+            shown = [t for t in shown if words in t["title"].lower() or words in NOTES.lower()]
         h.send_json({"tasks": shown, "counts": counts(rows)})
 
     def detail(h, req):
         t = next((x for x in _tasks() if x["id"] == req.match["id"]), None)
         if t is None:
             return h.send_json({"error": "task not found", "code": "task_not_found"}, 404)
-        task = dict(t, notes="A made-up task for screenshots.", created_at=_at(28 * 24), done_at=None, quiet=False, agents=[])
+        task = dict(t, notes=NOTES, created_at=_at(28 * 24), done_at=None, quiet=False, agents=[])
         h.send_json({"task": task, "criteria": [], "rounds": [], "decisions": []})
 
     ask = {"id": "ask_release_day", "kind": "decision", "home": "todo", "round": "r1",

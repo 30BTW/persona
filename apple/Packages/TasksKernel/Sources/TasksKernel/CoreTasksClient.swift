@@ -32,10 +32,13 @@ public actor CoreTasksClient {
         filter: CoreTaskFilter = .all,
         limit: Int? = nil,
         cursor: TaskPageCursor? = nil,
+        search: String? = nil,
         ifNoneMatch: String? = nil
     ) async throws -> ConditionalTaskRead<TaskList> {
         var query: [URLQueryItem] = []
         if filter != .all { query.append(.init(name: "filter", value: filter.rawValue)) }
+        // The words the manager keeps tasks by (#24893); only where `TasksDiscovery.searches` says it takes them.
+        if let search, !search.isEmpty { query.append(.init(name: "q", value: search)) }
         if let limit { query.append(.init(name: "limit", value: String(limit))) }
         if let cursor { query.append(.init(name: "cursor", value: cursor.rawValue)) }
         let response = try await transport.request(

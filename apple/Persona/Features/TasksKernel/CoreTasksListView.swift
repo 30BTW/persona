@@ -11,6 +11,8 @@ struct CoreTasksListView: View {
     let session: TasksKernelSession
     let openDetail: (TaskAddress) -> Void
     @Binding var showCreate: Bool
+    /// The list's search (#24893): kept on this page only, never saved, gone when the page goes.
+    @State private var query = ""
 
     private var showManagerBadge: Bool {
         if case .all = store.scope {
@@ -26,7 +28,26 @@ struct CoreTasksListView: View {
                 .padding(.vertical, Theme.Space.s)
 
             content
+                .pageSearchable(text: $query, placement: TodoListView.searchPlacement,
+                                prompt: String(localized: "Search Tasks [Tasks Kernel]"))
         }
+        // The managers search the whole list once typing pauses; "" (and a page opened again) reads it whole. A search
+        // the hub refused stays on the loaded rows until the words are cleared.
+        .task(id: session.coreSearches ? TodoSearch.words(query) : "") {
+            let words = session.coreSearches ? TodoSearch.words(query) : ""
+            if words.isEmpty {
+                if !store.search.isEmpty || store.searchRefused { await store.send(.setSearch("")) }
+                return
+            }
+            guard !store.searchRefused, words != store.search else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await store.send(.setSearch(words))
+        }
+        #if DEBUG
+        // `-searchTasks <words>`: the list opens searched (screenshots).
+        .onAppear { if let words = UserDefaults.standard.string(forKey: "searchTasks") { query = words } }
+        #endif
         .sheet(isPresented: $showCreate) {
             CoreTaskComposerSheet(session: session) { createdAddress in
                 openDetail(createdAddress)
@@ -90,7 +111,11 @@ struct CoreTasksListView: View {
     }
 
     private func taskList(_ list: CoreTasksStore.List, error: (any Error)?, loadingMore: Bool) -> some View {
-        List {
+        // Searched on the managers, the rows are their answer; on an older hub, the titles of the rows loaded so far.
+        let words = TodoSearch.words(query)
+        let localSearch = !(session.coreSearches && !store.searchRefused) && !words.isEmpty
+        let rows = localSearch ? list.rows.filter { $0.title.rawValue.localizedStandardContains(words) } : list.rows
+        return List {
             if list.requiresRefresh {
                 Section {
                     NoticeBanner(
@@ -146,7 +171,15 @@ struct CoreTasksListView: View {
                 }
             }
 
-            if list.rows.isEmpty {
+            if rows.isEmpty, !words.isEmpty {
+                Section {
+                    searchEmptyState(words: words, loaded: localSearch ? list.rows.count : nil, canLoadMore: list.canLoadMore)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Theme.Space.xl)
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("tasksKernel.core.searchEmpty")
+                }
+            } else if rows.isEmpty {
                 Section {
                     EmptyStateView(
                         symbol: emptySymbol,
@@ -163,7 +196,7 @@ struct CoreTasksListView: View {
                 }
             } else {
                 Section {
-                    ForEach(list.rows, id: \.taskAddress) { row in
+                    ForEach(rows, id: \.taskAddress) { row in
                         Button {
                             Haptics.tap()
                             openDetail(row.taskAddress)
@@ -176,6 +209,14 @@ struct CoreTasksListView: View {
                         .buttonStyle(.plain)
                         .themedRow()
                         .accessibilityIdentifier("tasksKernel.core.row.\(row.id.rawValue)")
+                    }
+                } footer: {
+                    if localSearch {
+                        // This hub cannot search its managers: say what was searched (Load More below reads on).
+                        Text("Only the titles of tasks loaded so far were searched (\(list.rows.count)). [Tasks Kernel]")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("tasksKernel.core.searchLoadedOnly")
                     }
                 }
 
@@ -220,6 +261,32 @@ struct CoreTasksListView: View {
             Spacer()
         }
         .padding(.vertical, Theme.Space.s)
+    }
+
+    private func loadMore() {
+        Task { await store.send(.loadNextPage) }
+    }
+
+    /// Nothing found: what was searched, then Clear Search; on an older hub, only the rows loaded so far (`loaded`),
+    /// with Load More while there are more.
+    private func searchEmptyState(words: String, loaded: Int?, canLoadMore: Bool) -> some View {
+        let clear = (title: String(localized: "Clear Search"), run: { query = "" })
+        let filter = TasksKernelFormat.filterTitle(store.filter)
+        if let loaded {
+            return EmptyStateView(
+                symbol: Theme.Icon.search,
+                title: String(localized: "No Results for “\(words)”"),
+                message: String(localized: "Only the titles of tasks loaded so far in \(filter) were searched (\(loaded)). [Tasks Kernel]"),
+                action: canLoadMore ? (title: String(localized: "Load More [Tasks Kernel]"), run: loadMore) : clear,
+                secondaryAction: canLoadMore ? clear : nil
+            )
+        }
+        return EmptyStateView(
+            symbol: Theme.Icon.search,
+            title: String(localized: "No Results for “\(words)”"),
+            message: String(localized: "Searched the titles and notes of every task in \(filter). [Tasks Kernel]"),
+            action: clear
+        )
     }
 
     private var emptySymbol: String {

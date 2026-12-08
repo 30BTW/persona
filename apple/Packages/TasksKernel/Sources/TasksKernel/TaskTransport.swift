@@ -100,4 +100,10 @@ public enum TaskRequestError: Error, Equatable, Sendable {
         if case .http(404, "task_not_found", _) = self { return true }
         return false
     }
+
+    /// The hub would not pass a search on (#24893): a manager it would ask does not search. Search the rows loaded.
+    public var isSearchUnavailable: Bool {
+        if case .http(409, "task_search_unavailable", _) = self { return true }
+        return false
+    }
 }

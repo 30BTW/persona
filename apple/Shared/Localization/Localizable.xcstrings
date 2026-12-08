@@ -199598,6 +199598,98 @@
         }
       }
     },
+    "Search Tasks [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクを検索"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索任务"
+          }
+        }
+      }
+    },
+    "Only the titles of tasks loaded so far were searched (%lld). [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the titles of tasks loaded so far were searched (%lld)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み込み済みのタスクのタイトルだけを検索しました（%lld 件）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只搜了已加载任务的标题（%lld 个）。"
+          }
+        }
+      }
+    },
+    "Only the titles of tasks loaded so far in %@ were searched (%lld). [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the titles of tasks loaded so far in %1$@ were searched (%2$lld)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」で読み込み済みのタスクのタイトルだけを検索しました（%2$lld 件）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只搜了「%1$@」里已加载任务的标题（%2$lld 个）。"
+          }
+        }
+      }
+    },
+    "Searched the titles and notes of every task in %@. [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searched the titles and notes of every task in %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のすべてのタスクのタイトルとメモを検索しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜了「%@」里所有任务的标题和备注。"
+          }
+        }
+      }
+    },
     "Search Personal To-dos [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
