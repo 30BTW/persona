@@ -43,9 +43,11 @@ class PhoneToolRegistryTest {
         assertTrue(registry.all.any { it.name == "phone_workout_detail" })
         assertTrue(registry.all.all { it.inputSchema["type"]?.jsonPrimitive?.content == "object" })
         foreground = false
-        assertFalse(registry.enabledSpecs().any {
-            it.name == "phone_clipboard_get" || it.name == "phone_location_current" || it.name == "phone_call_start"
-        })
+        // In the background foreground-only tools stay registered, as on iOS: the hub keeps them and a call is
+        // refused with "open Persona, then retry" instead of the model being told the tool does not exist.
+        assertEquals(23, registry.enabledSpecs().size)
+        assertTrue(listOf("phone_clipboard_get", "phone_location_current", "phone_call_start")
+            .all { name -> registry.enabledSpecs().any { it.name == name } })
         val background = registry.call(PhoneToolCall("background", "phone_clipboard_get", buildJsonObject {}))
         assertTrue(background.isError)
         assertTrue(text(background).contains("open on screen"))
@@ -118,7 +120,7 @@ class PhoneToolRegistryTest {
 
         sourceEnabled = true
         foreground = false
-        assertTrue(registry.enabledSpecs().isEmpty())
+        assertEquals(listOf("phone_call_start"), registry.enabledSpecs().map { it.name })
         val background = registry.call(call("background"))
         assertTrue(background.isError)
         assertTrue(text(background).contains("open on screen"))

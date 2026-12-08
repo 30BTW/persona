@@ -61,6 +61,7 @@ import org.robolectric.shadows.ShadowApplication
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
 import persona.android.PersonaApp
+import persona.android.assist.AssistOverlayPresence
 import persona.android.data.PairingStore
 import persona.core.contracts.Hello
 import persona.core.contracts.HubScope
@@ -140,6 +141,42 @@ class ConnectionRuntimeStartupTest {
             assertEquals("test-hub", runtime.activeCredentials()?.hubId)
         } finally {
             if (!released && restoreLock.isLocked) restoreLock.unlock()
+            runtime.groups.value.forEach { it.close() }
+            runtime.dataStore.close()
+        }
+    }
+
+    /** #26114: the digital assistant overlay stops the app; while it is open the connection keeps the live cadence. */
+    @Test fun theAssistantOverlayKeepsTheLiveCadenceAlongsideTheCapsule() = runBlocking<Unit> {
+        val runtime = ConnectionRuntime(app)
+        try {
+            assertFalse(runtime.liveCadence)
+            runtime.setAssistAttention(true)
+            assertTrue(runtime.liveCadence)
+            runtime.setCapsuleAttention(true)
+            runtime.setAssistAttention(false)
+            assertTrue("the capsule still holds the live cadence", runtime.liveCadence)
+            runtime.setCapsuleAttention(false)
+            assertFalse(runtime.liveCadence)
+        } finally { runtime.dataStore.close() }
+    }
+
+    /** #26114: start() follows the overlay presence that PersonaVoiceInteractionSession reports. */
+    @Test fun startFollowsTheAssistantOverlayPresence() = runBlocking<Unit> {
+        val runtime = ConnectionRuntime(app)
+        val token = Int.MAX_VALUE
+        try {
+            runtime.start()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(runtime.liveCadence)
+            AssistOverlayPresence.shown(token)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(runtime.liveCadence)
+            AssistOverlayPresence.hidden(token)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(runtime.liveCadence)
+        } finally {
+            AssistOverlayPresence.hidden(token)
             runtime.groups.value.forEach { it.close() }
             runtime.dataStore.close()
         }

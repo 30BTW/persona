@@ -19,9 +19,12 @@ class PhoneToolSettings(context: Context, scope: HubScope, coroutineScope: Corou
     private val store = PreferenceDataStoreFactory.create(scope = coroutineScope) {
         File(context.filesDir, "hub-data/${scope.path}/phone-tools.preferences_pb")
     }
-    val enabled: StateFlow<Set<PhoneSource>> = store.data.map { values ->
+    /** The stored choice; it emits only once DataStore has read the file, never a placeholder empty set. */
+    internal val stored: Flow<Set<PhoneSource>> = store.data.map { values ->
         PhoneSource.entries.filter { values[booleanPreferencesKey(it.name)] == true }.toSet()
-    }.stateIn(coroutineScope, SharingStarted.Eagerly, emptySet())
+    }
+    /** [stored] for synchronous reads; empty until the file has been read. */
+    val enabled: StateFlow<Set<PhoneSource>> = stored.stateIn(coroutineScope, SharingStarted.Eagerly, emptySet())
     suspend fun setEnabled(source: PhoneSource, enabled: Boolean) {
         store.edit { it[booleanPreferencesKey(source.name)] = enabled }
     }

@@ -211,6 +211,9 @@ class AppServices @Inject constructor(
                                 phone?.setForeground(it.isAtLeast(Lifecycle.State.STARTED))
                             }
                         }
+                        // The assistant overlay stops MainActivity while the user talks to Persona in it: foreground-only
+                        // tools may run there, but confirmations still follow the activities alone (PhoneToolsRuntime).
+                        launch { persona.android.assist.AssistOverlayPresence.visible.collect { phone?.setOverlayForeground(it) } }
                         launch { HubService.runningState.collect { phone?.setResidentConnection(it) } }
                         awaitCancellation()
                     }

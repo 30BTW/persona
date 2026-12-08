@@ -14,7 +14,7 @@ hub 把各台手机同名的工具合并成一份定义（`server/internal/hub/h
 
 - 参数照 iOS 读：数字超出范围夹到范围内，不是数字的当没传、用默认值；多余参数忽略；字符串去掉首尾空白，空的当没传（剪贴板写入除外，空字符串就是清空）。必填项由各工具自己检查，缺了回「参数错误 / Invalid argument: title is required」这样的句子。
 - 返回结构和 iOS 一样：通讯录 `{query, count, results:[{id, name, nickname, company, job_title, phones[{label, number}], emails[{label, email}], birthday}]}`（没结果带英文 `note`，空查询按通讯录自己的顺序取前几个）；日程 `{start, end, count, truncated, events:[{id, title, start, end, all_day, calendar, location, notes 前 300 字, attendees[{name, role, status, is_current_user}]}]}`，`query` 同时查标题、地点和备注；照片 `{count, access: full|limited, assets:[{id, created, type, width, height, favorite, subtypes:["screenshot"], duration_seconds}]}`（没结果带 `note`，不传 `days` 不限时间）；取图是一段文字（`id, created, width, height, returned_width, returned_height, bytes`）加一个 `{"type":"image","data":…,"mime_type":"image/jpeg"}`；设备信息、剪贴板、通知、定位的键名也照 iOS（Android 用 `android_version` / `sdk` 代替 `ios_version`，定位多带 `provider` 和坐标系说明）。空字段不输出。时间一律是带偏移、到秒的 ISO 8601；只给日期或不带偏移的时间按手机时区读。
-- 和 iOS 不同、有意保留的：剪贴板和定位只在 App 在前台时声明和执行（Android 后台读不到剪贴板）；视频取图返回预览帧（iOS 报错）；没有可写日历时建一个本地的 Persona 日历（iOS 报错）。
+- Deliberate differences from iOS: the clipboard and location tools run only while Persona is on screen, in the app or in the digital assistant overlay (Android cannot read the clipboard in the background); like iOS they stay registered in the background and a call there is refused with "open Persona, then retry" (#26114). Video frames return a preview frame (iOS fails); with no writable calendar a local Persona calendar is created (iOS fails).
 - Only Deny (or dismissing the dialog) returns the iOS sentence `The user declined on the phone.` (#1875). `PhoneConfirmations.confirm` says how a confirmation ended (`PhoneConfirmation`): a confirmation that couldn't be shown (in the background with notifications off), one withdrawn when the tools close and one whose notification was swiped away (ended at once, #3861) each get their own result, never the decline. Other failures are bilingual as on iOS, with the settings path "Persona › Settings › Connectors › This phone".
 - `register_phone` 的 `device_name` 是「厂商 型号」；调用里 `args` 缺省或为 null 当成空对象。
 
@@ -52,7 +52,7 @@ App 已依赖 `:platform:phonetools`；`AppServices` 按配对及同一 device_i
 
 ## Calling tool (English, 2026-11-21)
 
-`phone_call_start` has the exact exported iOS description, parameters and required fields. Its Calls source is off by default, needs no Android permission and is offered only in the foreground. Every execution needs one existing confirmation; denial, a disabled source or a background phone starts no intent.
+`phone_call_start` has the exact exported iOS description, parameters and required fields. Its Calls source is off by default, needs no Android permission and runs only in the foreground (it stays registered in the background and refuses there, #26114). Every execution needs one existing confirmation; denial, a disabled source or a background phone starts no intent.
 
 - Android accepts `kind: phone` (the default) with the same number validation and normalization as iOS. Blank, alphabetic, short and multiple-number input fails before confirmation. `facetime` and `facetime_audio` fail cleanly as unsupported, including email addresses.
 - After Allow, the tool starts `ACTION_DIAL` with a normalized `tel:` URI and `FLAG_ACTIVITY_NEW_TASK`. It never uses `ACTION_CALL` or requests `CALL_PHONE`. The result is `handed_to_android`, not a claim that the call connected.

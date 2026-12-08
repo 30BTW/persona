@@ -73,6 +73,8 @@ class PersonaVoiceInteractionSession(context: Context) : VoiceInteractionSession
     private val uiContext: Context by lazy { AppLanguages.wrap(context) }
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lifecycleOwner = AssistSessionLifecycleOwner(fallbackOnBackPressed = ::dismissOverlay)
+    /** This session's entry in [AssistOverlayPresence]; unique per instance so an old session cannot clear a new one. */
+    private val presenceToken = nextPresenceToken.incrementAndGet()
 
     private lateinit var bridge: AssistHubBridge
     private lateinit var controller: AssistOverlayController
@@ -206,6 +208,8 @@ class PersonaVoiceInteractionSession(context: Context) : VoiceInteractionSession
             frame.post { configureOverlayWindow(window?.window) }
         }
         lifecycleOwner.onShow()
+        // Visible over an unlocked phone: phone tools may run and the connection keeps its live cadence.
+        if (locked) AssistOverlayPresence.hidden(presenceToken) else AssistOverlayPresence.shown(presenceToken)
         if (::bridge.isInitialized && ::controller.isInitialized) {
             if (!locked) bridge.start()
             controller.beginSession(
@@ -280,6 +284,7 @@ class PersonaVoiceInteractionSession(context: Context) : VoiceInteractionSession
 
     override fun onHide() {
         Log.i(ASSIST_LOG_TAG, "onHide")
+        AssistOverlayPresence.hidden(presenceToken)
         hideKeyboard()
         if (::controller.isInitialized) controller.endSession()
         if (::bridge.isInitialized) bridge.stop()
@@ -289,6 +294,7 @@ class PersonaVoiceInteractionSession(context: Context) : VoiceInteractionSession
 
     override fun onDestroy() {
         Log.i(ASSIST_LOG_TAG, "onDestroy")
+        AssistOverlayPresence.hidden(presenceToken)
         hideKeyboard()
         if (::controller.isInitialized) controller.endSession()
         if (::bridge.isInitialized) bridge.stop()
@@ -396,6 +402,7 @@ class PersonaVoiceInteractionSession(context: Context) : VoiceInteractionSession
     companion object {
         private const val SECURE_ASSIST_SCREENSHOT_ENABLED = "assist_screenshot_enabled"
         private const val SECURE_ASSIST_STRUCTURE_ENABLED = "assist_structure_enabled"
+        private val nextPresenceToken = java.util.concurrent.atomic.AtomicInteger()
     }
 }
 

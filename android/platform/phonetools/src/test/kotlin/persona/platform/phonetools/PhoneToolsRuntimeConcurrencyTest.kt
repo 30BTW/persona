@@ -336,4 +336,57 @@ class PhoneToolsRuntimeConcurrencyTest {
         rt.close()
         scope.cancel()
     }
+
+    /**
+     * #26114: the digital assistant overlay stops MainActivity. While it is open over an unlocked screen,
+     * foreground-only tools run; confirmations still go to a notification (the overlay hosts no confirmation
+     * dialog), and closing the overlay interrupts a foreground-only call that is still running.
+     */
+    @Test fun theAssistantOverlayRunsForegroundOnlyToolsButConfirmationsStayNotifications() = runTest {
+        val transport = FakeTransport()
+        val connection = FakeConnection()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val locationGate = CompletableDeferred<Unit>()
+        val rt = runtime(scope, transport, connection) { name, _ ->
+            if (name == "phone_location_current") locationGate.await()
+            PhoneToolResult.text("ok")
+        }
+        enableAllSources(rt)
+        rt.setForeground(false)
+        rt.setOverlayForeground(true)
+        advanceUntilIdle()
+        assertFalse("confirmations follow the activities alone", rt.confirmations.showsInApp)
+        assertTrue(transport.registered.last().any { it.name == "phone_clipboard_get" })
+
+        val empty = buildJsonObject {}
+        transport.incoming.send(PhoneToolCall("overlay-read", "phone_clipboard_get", empty))
+        advanceUntilIdle()
+        assertEquals("ok", text(transport.sent.single { it.first == "overlay-read" }.second))
+
+        // Closing the overlay mid-call interrupts it, as leaving the app does.
+        transport.incoming.send(PhoneToolCall("overlay-location", "phone_location_current", empty))
+        runCurrent()
+        rt.setOverlayForeground(false)
+        advanceUntilIdle()
+        val interrupted = transport.sent.single { it.first == "overlay-location" }.second
+        assertTrue(interrupted.isError)
+        assertTrue(text(interrupted).contains("left the screen"))
+
+        // In the background a foreground-only call is refused, not unknown: the tool is still registered.
+        transport.incoming.send(PhoneToolCall("background-read", "phone_clipboard_get", empty))
+        advanceUntilIdle()
+        val refused = transport.sent.single { it.first == "background-read" }.second
+        assertTrue(refused.isError)
+        assertTrue(text(refused).contains("open on screen"))
+        assertTrue(transport.registered.last().any { it.name == "phone_clipboard_get" })
+
+        // Back in the app, confirmations show in-app again.
+        rt.setForeground(true)
+        assertTrue(rt.confirmations.showsInApp)
+        rt.close()
+        scope.cancel()
+    }
+
+    private fun text(result: PhoneToolResult) =
+        ((result.content.single() as JsonObject).getValue("text") as kotlinx.serialization.json.JsonPrimitive).content
 }

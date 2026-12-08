@@ -88,9 +88,16 @@ class PhoneToolRegistry(
     internal val writesInFlight: StateFlow<Set<String>> = _writesInFlight
 
     val all: List<PhoneToolSpec> get() = PhoneToolCatalog.all.map { it.spec }
-    fun enabledSpecs(): List<PhoneToolSpec> = PhoneToolCatalog.all.filter(::usable).map { it.spec }
-    private fun usable(tool: ToolDefinition) = available() && tool.source in enabled() &&
-        (!tool.foregroundOnly || foreground()) && permitted(tool.spec.name, tool.source)
+    /**
+     * The tools announced to the hub in `register_phone`, which the hub keeps as this phone's tool table. Like iOS,
+     * foreground-only tools stay announced while Persona is in the background: a call then gets
+     * [PhoneToolText.needsForeground] ("open Persona, then retry") instead of the hub forgetting the tool, which the
+     * model would read as switched off or not permitted. [sources] defaults to the current enabled set.
+     */
+    fun enabledSpecs(sources: Set<PhoneSource> = enabled()): List<PhoneToolSpec> =
+        if (!available()) emptyList() else PhoneToolCatalog.all.filter { usable(it, sources) }.map { it.spec }
+    private fun usable(tool: ToolDefinition, sources: Set<PhoneSource>) =
+        tool.source in sources && permitted(tool.spec.name, tool.source)
 
     suspend fun call(call: PhoneToolCall): PhoneToolResult {
         return when (val begin = gate.begin(call.callId)) {
@@ -314,6 +321,12 @@ internal object PhoneToolText {
     fun needsForeground() = PhoneToolResult.text(
         "安卓只允许打开着的 Persona 使用这项数据 / Android only allows this while Persona is open on screen: " +  // i18n-ignore: tool result for the model
             "ask the user to open Persona, then retry.", true)
+
+    /** Android refused location although the permission is granted: it allows it only while Persona is on screen. */
+    fun locationRefusedHere() = PhoneToolResult.text(
+        "安卓此刻拒绝了 Persona 的定位请求（权限已允许，但 Persona 不在屏幕上时安卓可能不给定位） / Android refused " +  // i18n-ignore: tool result for the model
+            "location to Persona just now although the permission is granted; Android may allow it only while Persona " +
+            "is open on screen: ask the user to open Persona, then retry.", true)
 
     fun interrupted() = PhoneToolResult.text(
         "手机工具已关闭或 Persona 已进入后台 / The tool was turned off or Persona left the screen before it finished.", true)  // i18n-ignore: tool result for the model
