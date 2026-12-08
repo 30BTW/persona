@@ -306,6 +306,9 @@ struct ShellStripOrderTests {
         #expect(shell.pager.page == 2, "More rests to the right of the Assistant page, as the bar reads")
         shell.leaveMore()
         #expect(!shell.moreShown)
+        // The same turn again: whether this slide settles at once depends on the strip still moving, and the first
+        // slide's animation may already have come to rest by now (#25901).
+        await nextMainQueueTurn()
         #expect(shell.pager.page == 1, "and comes off it back to the place the strip was on")
     }
 
