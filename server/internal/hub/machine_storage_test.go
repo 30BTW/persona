@@ -30,6 +30,8 @@ func callStorageRoute(h *Hub, role, method, path, body string) *httptest.Respons
 		h.getMachineStorageHotspots(w, r)
 	case method == http.MethodPost && path == "storage/cleanup":
 		h.postMachineStorageCleanup(w, r)
+	case path == "storage/git" || path == "storage/reclaim":
+		h.forwardMachineGitStorage()(w, r)
 	}
 	return w
 }
@@ -42,10 +44,30 @@ func TestMachineStorageRoutesNeedFullDevice(t *testing.T) {
 			{http.MethodGet, "storage", ""},
 			{http.MethodGet, "storage/hotspots", ""},
 			{http.MethodPost, "storage/cleanup", `{"targets":["pip-cache"],"dry_run":true}`},
+			{http.MethodGet, "storage/git", ""},
+			{http.MethodPost, "storage/reclaim", `{"dry_run":true}`},
 		} {
 			if w := callStorageRoute(h, role, tc[0], tc[1], tc[2]); w.Code != http.StatusForbidden {
 				t.Errorf("%s %s with role %s = %d, want 403", tc[0], tc[1], role, w.Code)
 			}
+		}
+	}
+	if got := tn.await(t, 0); len(got) != 0 {
+		t.Fatalf("node heard refused requests: %q", got)
+	}
+}
+
+func TestMachineStorageReclaimRejectsCategoryConfirmation(t *testing.T) {
+	tn := newTermNode(t)
+	for _, body := range []string{
+		`{"targets":["git-worktrees-prune"],"confirm":true}`,
+		`{"confirm":true,"dry_run":true}`,
+		`{"dry_run":true,"mirror_action":"forgotten"}`,
+		`{"confirm":true,"selections":[{"resource_id":"managed_worktrees","preview_token":"value"}]}`,
+	} {
+		w := callStorageRoute(tn.hub, roleFull, http.MethodPost, "storage/reclaim", body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_storage_selection") {
+			t.Errorf("POST reclaim %s = %d %s", body, w.Code, w.Body)
 		}
 	}
 	if got := tn.await(t, 0); len(got) != 0 {

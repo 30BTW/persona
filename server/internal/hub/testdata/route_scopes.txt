@@ -503,6 +503,7 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/services/logs
 machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/machines/{mid}/storage
+-                    GET /api/v1/machines/{mid}/storage/git
 -                    GET /api/v1/machines/{mid}/storage/hotspots
 -                    GET /api/v1/machines/{mid}/storage/usage
 -                    GET /api/v1/machines/{mid}/toolchain
@@ -996,6 +997,7 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/machines/{mid}/spaces/close
 -                    POST /api/v1/machines/{mid}/spaces/{wid}/rename
 -                    POST /api/v1/machines/{mid}/storage/cleanup
+-                    POST /api/v1/machines/{mid}/storage/reclaim
 -                    POST /api/v1/machines/{mid}/storage/trash
 -                    POST /api/v1/machines/{mid}/storage/trash/purge
 -                    POST /api/v1/machines/{mid}/storage/trash/undo

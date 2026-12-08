@@ -452,7 +452,7 @@ func (c *Component) ensure(ctx context.Context, machineID, repoID string, ttlSec
 	return *updated, info, nil
 }
 
-func (c *Component) remove(ctx context.Context, machineID, repoID string, outcome repositorywire.RepoMirrorRemovalOutcome) (repositorywire.MirrorRemoveResponse, error) {
+func (c *Component) remove(ctx context.Context, machineID, repoID string, outcome repositorywire.RepoMirrorRemovalOutcome, expected ...storageMirrorExpectation) (repositorywire.MirrorRemoveResponse, error) {
 	st, err := c.repoMirrorStore()
 	if err != nil {
 		return repositorywire.MirrorRemoveResponse{}, err
@@ -467,14 +467,33 @@ func (c *Component) remove(ctx context.Context, machineID, repoID string, outcom
 		if d, ok := c.host.Device(ctx, machineID); !ok || !d.Online && !d.Reachable {
 			return repositorywire.MirrorRemoveResponse{}, repoMirrorProblem{code: "node_unavailable"}
 		}
+		method := repositorywire.MethodRepoMirrorRemove
+		var request any = repositorywire.MirrorRemoveRequest{RepoID: repositorywire.RepositoryID(repoID)}
+		if len(expected) != 0 {
+			rec, err := st.RepoMirror(ctx, machineID, repoID)
+			if err != nil {
+				return res, repoMirrorProblem{code: "store"}
+			}
+			var version time.Time
+			if rec != nil {
+				version = rec.UpdatedAt
+			}
+			if !version.Equal(expected[0].updatedAt) {
+				return res, repoMirrorProblem{code: "resource_changed"}
+			}
+			method, request = repositorywire.MethodRepoMirrorRemoveConfirmed, expected[0].target
+		}
 		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err = c.host.Call(callCtx, machineID, repositorywire.MethodRepoMirrorRemove, repositorywire.MirrorRemoveRequest{RepoID: repositorywire.RepositoryID(repoID)}, &res)
+		err = c.host.Call(callCtx, machineID, method, request, &res)
 		cancel()
 		if isUnknownMirrorMethodError(err) {
 			return repositorywire.MirrorRemoveResponse{}, repoMirrorProblem{code: "unsupported"}
 		}
 		if err != nil || res.RepoID != repositorywire.RepositoryID(repoID) {
 			return repositorywire.MirrorRemoveResponse{}, repoMirrorProblem{code: "remove_failed"}
+		}
+		if len(expected) != 0 && (!res.Removed || res.SkipReason != "") {
+			return res, nil
 		}
 		// Finish saving the removal after the Node confirms it, even if the
 		// device that requested it has disconnected.
@@ -488,7 +507,7 @@ func (c *Component) remove(ctx context.Context, machineID, repoID string, outcom
 		err = st.DeleteRepoMirror(ctx, machineID, repoID)
 	}
 	if err != nil {
-		return repositorywire.MirrorRemoveResponse{}, repoMirrorProblem{code: "store"}
+		return res, repoMirrorProblem{code: "store"}
 	}
 	return res, nil
 }

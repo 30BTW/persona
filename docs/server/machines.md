@@ -674,6 +674,50 @@ rules alone, for the extension manager to ask before an offload. An extension ca
 the generic `disk_offload` extension point. The whole contract (the tree, the rules, the routes, the extension point
 and what the apps draw) is [machine-usage-map.md](machine-usage-map.md).
 
+## Managed Git storage
+
+Machine Storage can show what a task checked out and what its computer keeps for Git. The Node reads its protected
+workspace receipts, Git registrations and mirror status. The machine's Manager joins the task title and close time,
+operation state and mirror settings. The Hub relays both routes for full devices. An offline computer can still show its
+saved mirror settings. Its live inventory is unavailable and supplies no confirmations.
+
+The inventory lists `managed_worktrees`, `workspace_object_stores` and `repo_mirrors`. Members of a multi-repository
+checkout share an operation ID and workspace path. Checkout sizes exclude the separate Git object stores. Each physical
+common directory appears once, including shared stores and private stores left after an older checkout was removed.
+`active_worktrees` counts present linked checkouts in Git's registrations. Each mirror has its own registration count,
+so tasks using the same repository through a local work store do not hold the mirror open. `retained_refs`,
+`retained_objects` and `mirror_presence` report `present` or `absent` when the Node can observe them.
+
+Sizes are estimates of apparent file bytes. Each section lists at most 96 items and each size walk has a time and entry
+budget. `partial` means the report could not enumerate or size everything. `size_partial` identifies individual size
+estimates that are lower bounds. An unowned checkout discovered through Git registration is visible without a confirmation.
+
+1. `POST …/storage/reclaim` with `dry_run:true` returns the inventory with a `preview_token` for each eligible item.
+   Preview mirrors with `mirror_action:"cache_deleted"` to remove the cache and allow it to be rebuilt, or with
+   `mirror_action:"disabled"` to remove it and persist a disabled setting. The default is cache removal.
+2. Send `confirm:true` and up to 24 `selections`, each with its `resource_id` and opaque `preview_token`. The token
+   expires after ten minutes or a Manager restart. It binds the machine, action, Node identity, size estimate and
+   relevant Git or task version. A changed or invalid token returns 409 `storage_preview_changed`.
+3. Each outcome reports `removed`, the preview's `estimated_bytes` and `size_partial` flag, an optional `skip_reason`
+   and `freed_bytes`. A checkout outcome reports `object_store_presence` as `present` when its common directory was
+   retained. The measured increase in free space includes other filesystem changes during the removal. The result
+   is zero when free space does not increase and null when it cannot be measured. A hard link can keep the file's blocks
+   in use after a removal. When the last checkout also releases its empty workspace container, that removal and its measurement
+   are reported separately.
+
+A selected checkout must belong to the same task closure and workspace revision. It must meet the configured grace
+period when automatic cleanup is enabled. Turning automatic cleanup off still allows explicit cleanup of a closed
+task. In the existing workspace locks the Node checks the checkout identity, Git checkout and HEAD, delivery evidence,
+and whether Git, an Agent, terminal or process is using it. Files outside the registered checkouts block reclaim for
+that workspace. The Node preserves branches and records each removed member before proceeding. A later refusal can
+leave other members available for a fresh preview. Empty, owned object stores are eligible after Git reports no linked
+registrations, refs or objects and the directory contains only Git's
+administrative files. Mirror removal uses the repository's existing removal lock and configuration service.
+
+These routes coexist with the normal hotspot and cache cleanup routes. The legacy `git-worktrees-prune` action still
+runs Git's metadata prune. Each new destructive Node method has its own name, so an older Node cannot ignore a
+confirmation field and fall back to wider removal.
+
 ## Cloud host operations
 
 Many computers are rented instances at a cloud vendor or a hosting panel. An extension that speaks for such a vendor

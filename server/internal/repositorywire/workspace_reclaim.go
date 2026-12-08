@@ -35,10 +35,15 @@ func (p WorkspaceMergeProof) Valid() bool {
 type WorkspaceReclaimClaim struct {
 	Attempt    int64  `json:"attempt"`
 	PriorState string `json:"prior_state"`
+	// An explicit claim stores its attempt as a negative value. Older Nodes
+	// reject it on the automatic method even if an old Manager discards Selected.
+	Selected  []StorageTarget `json:"selected,omitempty"`
+	StartedAt time.Time       `json:"started_at,omitzero"`
 }
 
 type WorkspaceReclaimRequest struct {
 	Attempt int64                 `json:"attempt"`
 	Abort   bool                  `json:"abort,omitempty"`
 	Merges  []WorkspaceMergeProof `json:"delivery_merges,omitempty"`
+	Targets []StorageTarget       `json:"targets,omitempty"`
 }

@@ -18,6 +18,12 @@ func StorePath(control, repoID string) string {
 	return filepath.Join(control, StoreDirectory, repoID+".git")
 }
 
+// HasStoreIdentity recognizes the Node's own shared store configuration.
+func HasStoreIdentity(ctx context.Context, path string) bool {
+	id, err := ReadGit(ctx, path, "config", "--local", "--get", storeIdentityKey)
+	return err == nil && len(id) == 64 && strings.Trim(id, "0123456789abcdef") == ""
+}
+
 // OpenStore initializes or reopens a machine-owned bare store under its repository
 // lock. It publishes the configured Git directory before any fetch so interrupted
 // transfers leave objects in the same store for the next attempt.

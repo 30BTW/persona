@@ -152,15 +152,22 @@ func (c Component) ReclaimClosed(ctx context.Context, now time.Time) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := c.reclaimClosed(ctx, st, candidate, window); err != nil {
+		if err := c.reclaimClosed(ctx, st, candidate, window, now); err != nil {
 			r, _ := candidate.Snapshot()
 			c.host.Logf("closed workspace %s retained: %v", r.OperationID, err)
 		}
 	}
 }
 
-func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate taskworkspace.ReclaimCandidate, window taskworkspace.ReclaimWindow) error {
+func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate taskworkspace.ReclaimCandidate, window taskworkspace.ReclaimWindow, now time.Time) error {
 	r, closedAt := candidate.Snapshot()
+	if r.ReclaimClaim != nil && r.ReclaimClaim.Attempt < 0 {
+		if now.Sub(r.ReclaimClaim.StartedAt) < 2*time.Minute || !c.storageNodeReachable(ctx, r.Plan.Source.MachineID) {
+			return nil
+		}
+		_, err := c.finishSelectedStorage(ctx, st, candidate, nil, true)
+		return err
+	}
 	abort := !window.Includes(closedAt)
 	if abort && r.ReclaimClaim == nil {
 		return nil

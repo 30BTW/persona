@@ -156,26 +156,28 @@ type Launch struct {
 }
 type Record struct {
 	// IdleChecked acknowledges the strict inspection request on this reply only.
-	IdleChecked         bool                 `json:"idle_checked,omitempty"`
-	Launch              *Launch              `json:"launch,omitempty"`
-	SchemaVersion       int                  `json:"schema_version"`
-	WorkspaceID         string               `json:"workspace_id"`
-	OperationID         string               `json:"operation_id"`
-	NodeOperationID     string               `json:"node_operation_id,omitempty"`
-	PreviousOperationID string               `json:"previous_operation_id,omitempty"`
-	Plan                workspacenaming.Plan `json:"plan"`
-	InputDigest         string               `json:"input_digest"`
-	State               string               `json:"state"`
-	Repositories        []Instance           `json:"repositories"`
-	Revision            int64                `json:"revision"`
-	Error               *Problem             `json:"error,omitempty"`
-	Cleanup             *CleanupResult       `json:"cleanup,omitempty"`
-	Uses                []string             `json:"uses"`
-	ReclaimClaim        *ReclaimClaim        `json:"reclaim_claim,omitempty"`   // Manager only
-	ReclaimAttempt      int64                `json:"reclaim_attempt,omitempty"` // Node acknowledgement
-	ReclaimError        *Problem             `json:"reclaim_error,omitempty"`
-	DeliveryMerges      []MergeProof         `json:"delivery_merges,omitempty"` // Manager only
-	MergeProbes         []string             `json:"merge_probes,omitempty"`    // Manager only
+	IdleChecked         bool                         `json:"idle_checked,omitempty"`
+	Launch              *Launch                      `json:"launch,omitempty"`
+	SchemaVersion       int                          `json:"schema_version"`
+	WorkspaceID         string                       `json:"workspace_id"`
+	OperationID         string                       `json:"operation_id"`
+	NodeOperationID     string                       `json:"node_operation_id,omitempty"`
+	PreviousOperationID string                       `json:"previous_operation_id,omitempty"`
+	Plan                workspacenaming.Plan         `json:"plan"`
+	InputDigest         string                       `json:"input_digest"`
+	State               string                       `json:"state"`
+	Repositories        []Instance                   `json:"repositories"`
+	Revision            int64                        `json:"revision"`
+	Error               *Problem                     `json:"error,omitempty"`
+	Cleanup             *CleanupResult               `json:"cleanup,omitempty"`
+	Uses                []string                     `json:"uses"`
+	ReclaimClaim        *ReclaimClaim                `json:"reclaim_claim,omitempty"`   // Manager only
+	ReclaimAttempt      int64                        `json:"reclaim_attempt,omitempty"` // Node acknowledgement
+	ReclaimError        *Problem                     `json:"reclaim_error,omitempty"`
+	StoragePreview      []repository.StorageResource `json:"storage_preview,omitempty"`  // Node reply only
+	StorageRemovals     []repository.StorageRemoval  `json:"storage_removals,omitempty"` // Node reply only
+	DeliveryMerges      []MergeProof                 `json:"delivery_merges,omitempty"`  // Manager only
+	MergeProbes         []string                     `json:"merge_probes,omitempty"`     // Manager only
 	// MirrorSyncResults are observations for this prepare RPC. They do not
 	// become part of the Node receipt or the Manager's workspace ledger.
 	MirrorSyncResults []repository.MirrorInfo `json:"mirror_sync_results,omitempty"`

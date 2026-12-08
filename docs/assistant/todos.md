@@ -1063,27 +1063,17 @@ Agents linked to no task (user-created, `agent_start`, inspection sessions such 
 
 **Idle Agents stop too** (`assistant/tasks_idle.go`, #2784): in the same minute loop, an Agent Persona started (including a stopped one a message resumed, `agent_send` or the chat) that has been still for `idle_close_hours` (assistant setting, default 12, `0` turns it off, `GET`/`PUT /api/v1/assistant`) is stopped like a finished task's, by the same checks and the same guarded `session.stop_if_idle` call with cause `idle`. With `close_ended_terminals` on, that call can close its terminal tab too (`close_terminal`); with it off the tab stays. The idle time counts from the later of its last activity and when the hub first saw it running, so a freshly resumed Agent is not stopped at once. The hub keeps that clock in memory: its first list of a computer after it starts counts from each running Agent's own last activity, so a hub restart does not start the clock again; only an Agent that starts running after that counts from when it is seen. Besides the "Do not stop" list above, it is left running when its work state is blocked (on the user, another Agent, CI or a deploy) or has a wake due, and when it belongs to an open task, unless that task itself has had no update for three times the idle time (stalled or never accepted). Transcripts and launch state stay (the terminal too unless `close_ended_terminals` closed it); it is read-only from then on, and the user's Resume, or the assistant's explicit resume, brings it back.
 
-Closed tasks keep their prepared backend workspace for seven days after completion. The manager then checks
-hourly for idle, clean workspaces. It keeps the task branch and its commits. A dirty worktree, extra files in a
-container, a live session, an unavailable node, or an uncertain launch receipt keeps the checkout for a later pass.
-Reopening a task before cleanup starts cancels its eligibility.
+Closed tasks keep their managed workspaces for the configured retention period. A fresh installation uses 24 hours.
+An explicit older setting of zero keeps automatic cleanup off. The Manager checks for eligible closures hourly and
+can run a pass sooner when a task closes or its delivery is recorded (`assistant/managedworkspace/reclaim.go`).
+The pass considers closures since the policy was activated. Reopening before the Manager claims the workspace
+cancels its eligibility.
 
-**Closed tasks' own worktrees** (#23208, `assistant/closedtasks/closedtasks.go`, `node/worktree_reclaim.go`): a task with
-a new workspace that is not a backend workspace gets a plain checkout of its own, on the branch `task/<to-do id>`, in
-the node's checkouts folder, and nothing removed it after the task closed. With `assistant.closed_worktree_ttl_hours`
-in `manager.json` (off by default; for example `72`), the same hourly pass asks the computer of each folder an Agent of
-a task closed (done or cancelled) at least that many hours ago worked in to reclaim it (`worktree.reclaim`). A folder
-an Agent of an open to-do works in, or under, is never asked about. The node removes the worktree only when all of
-these hold, checked right before removal: it is the top of a linked worktree Persona made, on the task's own branch;
-`git status` is empty (nothing modified, staged or untracked; ignored files don't count) and no merge, rebase,
-cherry-pick, revert or bisect is under way; the worktree is not locked; every commit of HEAD is on a remote-tracking
-branch (a repository without remotes keeps its worktrees); no Agent runs in it and no process has its working
-directory in it (`lsof` on macOS, `/proc` on Linux; on other systems, or when the listing fails, it stays). Then
-`git worktree remove` without force (the branch stays, so `git worktree add` brings the checkout back) and
-`git worktree prune`. Every outcome is logged by the manager (`task <id>: reclaimed its worktree …` or `… kept for
-now: <reason>`) and the node (`worktree <path>: …`). A refusal that can change (changes, unpushed commits, a process)
-is asked again next hour; one that cannot (not the task's own worktree, a node without the method) is not asked again
-while the manager runs. A worktree on a branch the task was given explicitly is never reclaimed.
+The Node removes each checkout through Git without force. It checks the receipt, current HEAD and delivery evidence,
+the working files, and whether a session, terminal or process is still using the workspace. Branches and their
+object stores stay available after checkout removal. A checkout with only an old path and branch name has no Manager
+operation to claim. [Managed Git storage](../server/machines.md#managed-git-storage) shows the retained resources and
+offers an explicit preview and confirmation for eligible items.
 
 **`/exit` from the assistant**: `agent_send` with only `/exit` or `/quit` stops a running Agent as `session.stop` does (its tab stays, holding the shell) instead of typing it in; to an Agent that is not running it does nothing, so a stopped Agent is not resumed in a new tab only to quit there.
 
@@ -3103,9 +3093,9 @@ source lookup or fetch is recorded as `source_fetch_timeout` in its receipt.
   - `repo.mirror.status`: reports one mirror or lists all mirrors with
     `default_ref`, `head_commit`, `last_synced_at` and recursive `disk_bytes`.
   - `repo.mirror.remove`: waits for any in-flight sync on that repository,
-    safely deletes `<repo_id>.git` and its metadata/lock under
+    safely deletes `<repo_id>.git` and its metadata under
     `~/.persona/repos/`, and reports `freed_bytes`.
-- **Manager persistence & opt-in periodic sync (`server/internal/assistant/repositorystore/repo_mirrors.go`, `server/internal/assistant/repo_mirrors.go`)**:
+- **Manager persistence & opt-in periodic sync (`server/internal/assistant/repositorystore/repo_mirrors.go`, `server/internal/assistant/repomirrors/repomirrors.go`)**:
   - Per-`(machine, repo_id)` mirror settings and sync status live in
     Manager-owned table `repo_mirrors` (migration
     `20261122172523_repo_mirrors.sql`, keeping Hub thin).

@@ -11,7 +11,8 @@ import (
 
 // RegisterRoutes connects the existing Core workspace endpoints to their lifecycle component.
 func (c Component) RegisterRoutes(handle func(string, http.HandlerFunc), readBody func(http.ResponseWriter, *http.Request, any) bool,
-	readIntent func(http.ResponseWriter, *http.Request) (NamingRequest, bool), writeError func(http.ResponseWriter, error)) {
+	readIntent func(http.ResponseWriter, *http.Request) (NamingRequest, bool), writeError func(http.ResponseWriter, error), mirrors storageMirrors) {
+	c.registerStorageRoutes(handle, mirrors)
 	handle("GET /api/v1/todos/{id}/backend-workspace", func(w http.ResponseWriter, r *http.Request) {
 		record, err := c.TaskWorkspace(r.Context(), r.PathValue("id"), "")
 		if err != nil {

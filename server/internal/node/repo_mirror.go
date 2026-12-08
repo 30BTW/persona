@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +25,7 @@ func init() {
 	nodeRPC(repository.MethodRepoMirrorEnsure, (*Node).repoMirrorEnsureRPC)
 	nodeRPC(repository.MethodRepoMirrorStatus, (*Node).repoMirrorStatusRPC)
 	nodeRPC(repository.MethodRepoMirrorRemove, (*Node).repoMirrorRemoveRPC)
+	nodeRPC(repository.MethodRepoMirrorRemoveConfirmed, (*Node).repoMirrorRemoveConfirmedRPC)
 }
 
 const (
@@ -148,6 +148,15 @@ func (n *Node) repoMirrorStatusRPC(ctx context.Context, req repository.MirrorSta
 
 func (n *Node) repoMirrorRemoveRPC(ctx context.Context, req repository.MirrorRemoveRequest) (repository.MirrorRemoveResponse, error) {
 	return n.removeRepoMirror(ctx, req)
+}
+
+func (n *Node) repoMirrorRemoveConfirmedRPC(ctx context.Context, target repository.StorageTarget) (repository.MirrorRemoveResponse, error) {
+	if target.Kind != repository.StorageRepoMirror || target.PhysicalIdentity == "" || target.ExpectedVersion == "" {
+		return repository.MirrorRemoveResponse{}, errors.New("mirror confirmation identity is required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	return n.removeRepoMirror(ctx, repository.MirrorRemoveRequest{RepoID: target.RepoID}, target)
 }
 
 // ensureRepoMirror ensures ~/.persona/repos/<repo_id>.git exists and is synced within TTL.
@@ -528,24 +537,13 @@ func (n *Node) repoMirrorStatus(ctx context.Context, req repository.MirrorStatus
 	if err != nil {
 		return repository.MirrorStatusResponse{}, err
 	}
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return repository.MirrorStatusResponse{Mirrors: []repository.MirrorInfo{}}, nil
-	}
-	if err != nil {
-		return repository.MirrorStatusResponse{}, err
+	ids, partial := storageRepoEntries(root, -1)
+	if partial {
+		return repository.MirrorStatusResponse{}, errors.New("mirror directory unavailable")
 	}
 	mirrors := make([]repository.MirrorInfo, 0)
 	var total int64
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".git") || strings.HasPrefix(name, ".") {
-			continue
-		}
-		repoID := strings.TrimSuffix(name, ".git")
-		if !repository.ValidateMirrorRepoID(repoID) {
-			continue
-		}
+	for _, repoID := range ids {
 		info, err := n.inspectSingleRepoMirror(ctx, repoID)
 		if err != nil || !info.Exists {
 			continue
@@ -553,7 +551,6 @@ func (n *Node) repoMirrorStatus(ctx context.Context, req repository.MirrorStatus
 		mirrors = append(mirrors, info)
 		total += info.DiskBytes
 	}
-	slices.SortFunc(mirrors, func(a, b repository.MirrorInfo) int { return strings.Compare(string(a.RepoID), string(b.RepoID)) })
 	return repository.MirrorStatusResponse{
 		Mirrors:        mirrors,
 		TotalDiskBytes: total,
@@ -561,12 +558,20 @@ func (n *Node) repoMirrorStatus(ctx context.Context, req repository.MirrorStatus
 }
 
 func (n *Node) inspectSingleRepoMirror(ctx context.Context, repoID string) (repository.MirrorInfo, error) {
+	info, _, err := n.repoMirrorInfo(ctx, repoID)
+	if info.Exists {
+		info.DiskBytes = dirDiskBytes(info.Path)
+	}
+	return info, err
+}
+
+func (n *Node) repoMirrorInfo(ctx context.Context, repoID string) (repository.MirrorInfo, repoMirrorMeta, error) {
 	_, mirrorDir, metaPath, _, err := n.repoMirrorPaths(repoID)
 	if err != nil {
-		return repository.MirrorInfo{}, err
+		return repository.MirrorInfo{}, repoMirrorMeta{}, err
 	}
 	if !isValidBareRepo(ctx, mirrorDir) {
-		return repository.MirrorInfo{RepoID: repository.RepositoryID(repoID), Exists: false}, nil
+		return repository.MirrorInfo{RepoID: repository.RepositoryID(repoID), Exists: false}, repoMirrorMeta{}, nil
 	}
 	meta, hasMeta := readRepoMirrorMeta(metaPath)
 	defaultRef, headCommit := meta.DefaultRef, meta.HeadCommit
@@ -580,15 +585,14 @@ func (n *Node) inspectSingleRepoMirror(ctx context.Context, repoID string) (repo
 		CloneURL:   meta.CloneURL,
 		DefaultRef: defaultRef,
 		HeadCommit: headCommit,
-		DiskBytes:  dirDiskBytes(mirrorDir),
 	}
 	if hasMeta && !meta.LastSyncedAt.IsZero() {
 		info.LastSyncedAt = meta.LastSyncedAt
 	}
-	return info, nil
+	return info, meta, nil
 }
 
-func (n *Node) removeRepoMirror(ctx context.Context, req repository.MirrorRemoveRequest) (repository.MirrorRemoveResponse, error) {
+func (n *Node) removeRepoMirror(ctx context.Context, req repository.MirrorRemoveRequest, expected ...repository.StorageTarget) (repository.MirrorRemoveResponse, error) {
 	repoID := string(req.RepoID)
 	if !repository.ValidateMirrorRepoID(repoID) {
 		return repository.MirrorRemoveResponse{}, errors.New("invalid repository id")
@@ -642,21 +646,48 @@ func (n *Node) removeRepoMirror(ctx context.Context, req repository.MirrorRemove
 	if err != nil {
 		return repository.MirrorRemoveResponse{}, err
 	}
+	if len(expected) != 0 {
+		item := n.inspectStorageMirror(ctx, repoID)
+		if item.SkipReason != "" {
+			return repository.MirrorRemoveResponse{RepoID: req.RepoID, SkipReason: item.SkipReason}, nil
+		}
+		if item.StorageTarget != expected[0] || ctx.Err() != nil {
+			return repository.MirrorRemoveResponse{RepoID: req.RepoID, SkipReason: "resource_changed"}, nil
+		}
+	}
 	if _, err := os.Lstat(mirrorDir); errors.Is(err, os.ErrNotExist) {
+		if len(expected) != 0 {
+			return repository.MirrorRemoveResponse{RepoID: req.RepoID, SkipReason: "missing"}, nil
+		}
 		_ = os.Remove(metaPath)
 		return repository.MirrorRemoveResponse{RepoID: req.RepoID}, nil
 	} else if err != nil {
 		return repository.MirrorRemoveResponse{}, err
 	}
 
-	freed := dirDiskBytes(mirrorDir)
-	if err := os.RemoveAll(mirrorDir); err != nil {
+	var freed, before int64
+	var measured bool
+	if len(expected) == 0 {
+		freed = dirDiskBytes(mirrorDir)
+	} else {
+		before, measured = workspaceFreeBytes(filepath.Dir(mirrorDir))
+	}
+	parent, err := os.OpenRoot(filepath.Dir(mirrorDir))
+	if err != nil {
+		return repository.MirrorRemoveResponse{}, err
+	}
+	defer parent.Close()
+	if len(expected) != 0 && storagePhysicalIdentity(mirrorDir) != expected[0].PhysicalIdentity {
+		return repository.MirrorRemoveResponse{RepoID: req.RepoID, SkipReason: "resource_changed"}, nil
+	}
+	if err := parent.RemoveAll(filepath.Base(mirrorDir)); err != nil {
 		return repository.MirrorRemoveResponse{}, err
 	}
 	_ = os.Remove(metaPath)
 	return repository.MirrorRemoveResponse{
-		RepoID:     req.RepoID,
-		Removed:    true,
-		FreedBytes: freed,
+		RepoID:             req.RepoID,
+		Removed:            true,
+		FreedBytes:         freed,
+		MeasuredFreedBytes: storageFreedBytes(filepath.Dir(mirrorDir), before, measured),
 	}, nil
 }

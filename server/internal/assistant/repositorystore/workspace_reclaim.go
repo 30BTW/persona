@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
@@ -71,6 +72,17 @@ func lockReclaimCandidate(ctx context.Context, tx pgx.Tx, candidate taskworkspac
 // ClaimWorkspaceReclaim serializes with reopening and use admission on the
 // todo row. The transaction ends before the Manager calls the Node.
 func (d *Store) ClaimWorkspaceReclaim(ctx context.Context, candidate taskworkspace.ReclaimCandidate, window taskworkspace.ReclaimWindow) (*taskworkspace.Record, []taskworkspace.MergeProof, error) {
+	return d.claimWorkspaceReclaim(ctx, candidate, window, nil, 0, time.Time{})
+}
+
+func (d *Store) ClaimSelectedWorkspaceReclaim(ctx context.Context, candidate taskworkspace.ReclaimCandidate, window taskworkspace.ReclaimWindow, selected []repositorywire.StorageTarget, reopenEpoch int64, now time.Time) (*taskworkspace.Record, []taskworkspace.MergeProof, error) {
+	if len(selected) == 0 {
+		return nil, nil, workspaceProblem("invalid_input", "")
+	}
+	return d.claimWorkspaceReclaim(ctx, candidate, window, selected, reopenEpoch, now)
+}
+
+func (d *Store) claimWorkspaceReclaim(ctx context.Context, candidate taskworkspace.ReclaimCandidate, window taskworkspace.ReclaimWindow, selected []repositorywire.StorageTarget, reopenEpoch int64, now time.Time) (*taskworkspace.Record, []taskworkspace.MergeProof, error) {
 	var claimed *taskworkspace.Record
 	var merges []taskworkspace.MergeProof
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {
@@ -79,11 +91,23 @@ func (d *Store) ClaimWorkspaceReclaim(ctx context.Context, candidate taskworkspa
 			return err
 		}
 		_, closedAt := candidate.Snapshot()
-		if !window.Includes(closedAt) || len(r.Uses) != 0 || r.NodeOperationID != "" && r.NodeOperationID != r.OperationID {
+		eligible := window.Includes(closedAt)
+		if selected != nil {
+			var currentEpoch int64
+			if err := tx.QueryRow(ctx, `SELECT reopen_epoch FROM todos WHERE id=$1`, r.Plan.Source.TodoID).Scan(&currentEpoch); err != nil {
+				return err
+			}
+			eligible = currentEpoch == reopenEpoch && !closedAt.After(window.Cutoff) && r.ReclaimClaim == nil
+		}
+		if !eligible || len(r.Uses) != 0 || r.NodeOperationID != "" && r.NodeOperationID != r.OperationID {
 			return workspaceProblem("not_ready", r.OperationID)
 		}
+		if r.ReclaimClaim != nil && r.ReclaimClaim.Attempt < 0 {
+			return workspaceProblem("operation_busy", r.OperationID)
+		}
 		var setting taskworkspace.RetentionSetting
-		if err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1 FOR SHARE`, taskworkspace.RetentionSettingKey).Scan(&setting); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1 FOR SHARE`, taskworkspace.RetentionSettingKey).Scan(&setting); err != nil &&
+			!(selected != nil && errors.Is(err, pgx.ErrNoRows)) {
 			return err
 		}
 		if setting.Override != window.Setting.Override || !setting.Since.Equal(window.Setting.Since) {
@@ -91,12 +115,21 @@ func (d *Store) ClaimWorkspaceReclaim(ctx context.Context, candidate taskworkspa
 		}
 		switch r.State {
 		case "ready", "cancelled", "failed", "cleaning":
+		case "removed":
+			if selected == nil {
+				return workspaceProblem("not_ready", r.OperationID)
+			}
 		default:
 			return workspaceProblem("not_ready", r.OperationID)
 		}
 		if r.ReclaimClaim == nil {
 			r.Revision++
 			r.ReclaimClaim = &taskworkspace.ReclaimClaim{Attempt: r.Revision, PriorState: r.State}
+			if selected != nil {
+				r.ReclaimClaim.Attempt = -r.Revision
+				r.ReclaimClaim.Selected = selected
+				r.ReclaimClaim.StartedAt = now
+			}
 			r.State = "cleaning"
 			if err := writeTaskWorkspace(ctx, tx, r); err != nil {
 				return err
@@ -118,7 +151,7 @@ func (d *Store) SaveWorkspaceReclaim(ctx context.Context, candidate taskworkspac
 			return err
 		}
 		r.ReclaimError = reply.Error
-		if r.ReclaimClaim != nil && reply.ReclaimAttempt == r.ReclaimClaim.Attempt &&
+		if r.ReclaimClaim != nil && reply.ReclaimAttempt == taskworkspace.ClaimAttempt(*r) &&
 			reply.OperationID == r.OperationID && reply.NodeOperationID == r.OperationID && reply.WorkspaceID == r.WorkspaceID &&
 			reply.InputDigest == r.InputDigest && reply.Plan.Digest == r.Plan.Digest {
 			r.State = r.ReclaimClaim.PriorState

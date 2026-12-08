@@ -115,7 +115,7 @@ func (s *Service) taskWorkspaceRoutes() {
 		var in namingRequest
 		ok := namingBody(w, r, &in)
 		return in.intent(), ok
-	}, backendWorkspaceError)
+	}, backendWorkspaceError, s.repoMirrors())
 }
 
 func (s *Service) toolTodoWorkspace(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {

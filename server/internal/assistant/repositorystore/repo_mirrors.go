@@ -46,6 +46,14 @@ func (d *Store) RepoMirror(ctx context.Context, machineID, repoID string) (*repo
 
 // ListRepoMirrors returns mirror records filtered by optional machineID and/or repoID.
 func (d *Store) ListRepoMirrors(ctx context.Context, machineID, repoID string) ([]repository.RepoMirrorRecord, error) {
+	return d.listRepoMirrors(ctx, machineID, repoID, 0)
+}
+
+func (d *Store) ListStorageRepoMirrors(ctx context.Context, machineID string, limit int) ([]repository.RepoMirrorRecord, error) {
+	return d.listRepoMirrors(ctx, machineID, "", limit)
+}
+
+func (d *Store) listRepoMirrors(ctx context.Context, machineID, repoID string, limit int) ([]repository.RepoMirrorRecord, error) {
 	var clauses []string
 	var args []any
 	if machineID != "" {
@@ -61,6 +69,10 @@ func (d *Store) ListRepoMirrors(ctx context.Context, machineID, repoID string) (
 		query += ` WHERE ` + strings.Join(clauses, " AND ")
 	}
 	query += ` ORDER BY machine_id ASC, repo_id ASC`
+	if limit > 0 {
+		args = append(args, limit)
+		query += ` LIMIT $` + itoa(len(args))
+	}
 	out := []repository.RepoMirrorRecord{}
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, query, args...)
