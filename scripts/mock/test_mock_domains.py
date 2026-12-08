@@ -153,6 +153,34 @@ class RegistryTests(unittest.TestCase):
         self.assertNotIn("deliver", nokeys["held"])
         self.assertEqual(held.HELD["held"]["from"], "发布指挥")  # each card a copy: the template keeps its sender
 
+    def test_link_press_mock_items(self):
+        """MOCK_LINK_PRESS (#26211): the two messages that end the main conversation, as mock_hub.py appended them."""
+        import types
+        import link_press_mock as press
+        hub = types.SimpleNamespace(it=lambda role, kind, ts_min, **kw: dict(role=role, kind=kind, ts_min=ts_min, **kw))
+        user, reply = press.items(hub)
+        self.assertEqual((user["role"], user["kind"], user["ts_min"]), ("user", "text", 2))
+        self.assertEqual(user["text"], "帮我看看 example.com 和 www.example.org/team 这两个")
+        self.assertEqual((reply["role"], reply["kind"], reply["ts_min"]), ("assistant", "text", 1))
+        self.assertIn("[官方文档](https://docs.example.com/guide/install?lang=zh-Hans&from=chat#macos)", reply["text"])
+        self.assertIn("https://data.example.org/exports/2026/12/weekly-report-final-v3.csv", reply["text"])
+        self.assertIn("[example.com/account](https://account-example.example.net/login?next=%2Fsettings)", reply["text"])
+
+    def test_assistant_archived_mock_sessions(self):
+        """MOCK_ASSISTANT_ARCHIVED=<n> (#25970): n archived chats with the ids, titles and ages mock_hub.py gave them."""
+        import types
+        import assistant_archived_mock as archived
+        hub = types.SimpleNamespace(assistant_sess=lambda sid, title, minutes, last: dict(
+            session_id=sid, title=title, minutes=minutes, last_text=last))
+        out = archived.sessions(hub, 2)
+        self.assertEqual([s["session_id"] for s in out],
+                         ["b2e4d6f8-0000-4000-8000-000000000500", "b2e4d6f8-0000-4000-8000-000000000501"])
+        self.assertEqual([s["title"] for s in out], ["旧话题 1", "旧话题 2"])
+        self.assertEqual([s["minutes"] for s in out], [60 * 24 * 10, 60 * 24 * 11])
+        self.assertEqual({s["last_text"] for s in out}, {"已经处理好了。"})
+        self.assertTrue(all(s["archived"] for s in out))
+        self.assertEqual(archived.sessions(hub, 0), [])
+
     def test_extension_map_mock_serves_page_card_downgrade_and_tool_views(self):
         import extension_map_mock
 
@@ -455,6 +483,8 @@ class RegistryTests(unittest.TestCase):
 # goldens): mock_hub.py then has the domain a second time, the module's routes answer first, the old copy's state goes
 # its own way, and nothing fails. A domain that moves out of mock_hub.py lists its names here.
 MOVED = {
+    "link_press_mock": ("#26211", ()),  # MOCK_LINK_PRESS: its help line stays out of mock_hub.py
+    "assistant_archived_mock": ("#25970", ()),  # MOCK_ASSISTANT_ARCHIVED: its help line stays out of mock_hub.py
     "screen_held_mock": ("#25941", ("_held_screen", "_held_after", "_held_card")),  # MOCK_SCREEN_HELD
     "quiet_run_mock": ("#21047", ()),  # MOCK_QUIET_RUN: its help line stays out of mock_hub.py
     "health_intake_mock": ("#13176", ("HEALTH_INTAKE_ENABLED", "HEALTH_INTAKE_LOCK", "HEALTH_INTAKE_ENTRIES",

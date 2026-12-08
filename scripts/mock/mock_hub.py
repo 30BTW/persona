@@ -2479,12 +2479,6 @@ if os.environ.get("MOCK_ASSISTANT_WORKING") == "1":
         if _s["session_id"] == ASK1:
             _s.update(status="working", state="working", state_since=ago(minutes=1), seen_at=None)
 
-# MOCK_ASSISTANT_ARCHIVED=<n> (#25970): n archived Persona chats, so the drawer's and All Chats' Archived show a count.
-for _n in range(int(os.environ.get("MOCK_ASSISTANT_ARCHIVED") or 0)):
-    _s = assistant_sess("b2e4d6f8-0000-4000-8000-%012d" % (500 + _n), "旧话题 %d" % (_n + 1), 60 * 24 * (10 + _n), "已经处理好了。")
-    _s.update(archived=True)
-    ASSISTANT.append(_s)
-
 
 def mock_png(w=96, h=64):
     """A made-up picture (a two-tone gradient) as base64 PNG, for photos the mock hands back."""
@@ -18904,19 +18898,6 @@ if os.environ.get("MOCK_LINKS") == "1":
     # in the app, where picked text goes to Persona ("Give to Persona").
     MAIL_MESSAGES[501]["html"] += '<p>议程放在 <a href="https://example.org/agenda">example.org/agenda</a>。</p>'
     KB_DETAIL[("projects", "weather-app")]["summary"] += "\n- **设计稿**：[小组件设计稿 v3](https://example.com/design/widgets)"
-
-
-# MOCK_LINK_PRESS=1: links to press and hold in Persona's main conversation: a message of yours with a bare domain and
-# a www. link, then a reply whose link words are not its address, a long bare address, and words that read as one
-# domain while the link goes to another. Synthetic text, reserved example domains only.
-if os.environ.get("MOCK_LINK_PRESS") == "1":
-    ITEMS[ASK1] = ITEMS[ASK1] + [
-        it("user", "text", 2, text="帮我看看 example.com 和 www.example.org/team 这两个"),
-        it("assistant", "text", 1, text=(
-            "看过了，整理在这里：\n\n"
-            "- 安装步骤在 [官方文档](https://docs.example.com/guide/install?lang=zh-Hans&from=chat#macos) 里。\n"
-            "- 原始数据：https://data.example.org/exports/2026/12/weekly-report-final-v3.csv\n"
-            "- 账号设置在 [example.com/account](https://account-example.example.net/login?next=%2Fsettings) 。"))]
 
 
 # MOCK_LINK_SCHEMES=1: a fresh reply in the first Agent conversation with a link of every kind the link sheet handles
