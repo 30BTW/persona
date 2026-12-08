@@ -103,7 +103,7 @@ func OrchestrationPolicyAppliedSummary(policy string) string {
 
 // AutopullIdleAppliedSummary describes the applied autopull_idle_directions change returned to persona_settings callers.
 func AutopullIdleAppliedSummary(key string, next bool) string {
-	return key + " is " + boolWord(next) + " (active only when " + OrchestrationPolicyKey + " is " + OrchestrationModelLed + " or " + OrchestrationAutonomous + ")"
+	return key + " is " + boolWord(next) + " (active only when " + OrchestrationPolicyKey + " is " + OrchestrationModelLed + " or " + OrchestrationAutonomous + " and auto_supervision_mode is all or outcomes)"
 }
 
 // AutopullReplenishAppliedSummary describes the applied autopull_replenish_idle_directions change returned to persona_settings callers.

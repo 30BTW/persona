@@ -74,6 +74,19 @@ func CategoryBlocked(categoryID string) bool {
 	return false
 }
 
+// SupervisionAllowsIdle reports whether auto_supervision_mode permits opt-in
+// ready-todo idle-direction autopull ("all" or "outcomes"). "off" and unknown
+// values fail closed.
+func SupervisionAllowsIdle(mode string) bool {
+	return mode == "all" || mode == "outcomes"
+}
+
+// SupervisionAllowsReplenish reports whether auto_supervision_mode permits opt-in
+// proactive low-watermark repository replenishment (strictly "all").
+func SupervisionAllowsReplenish(mode string) bool {
+	return mode == "all"
+}
+
 // boundTarget represents one real code directory or explicit catalog repository bound to a direction.
 type boundTarget struct {
 	machine string

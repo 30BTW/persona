@@ -235,3 +235,25 @@ func TestQuotaClockSkewAGYAndThroughputBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisionAllowsIdleAndReplenish(t *testing.T) {
+	for _, tc := range []struct {
+		mode          string
+		wantIdle      bool
+		wantReplenish bool
+	}{
+		{"all", true, true},
+		{"outcomes", true, false},
+		{"off", false, false},
+		{"", false, false},
+		{"ALL", false, false},
+		{"unknown", false, false},
+	} {
+		if got := SupervisionAllowsIdle(tc.mode); got != tc.wantIdle {
+			t.Errorf("SupervisionAllowsIdle(%q) = %v, want %v", tc.mode, got, tc.wantIdle)
+		}
+		if got := SupervisionAllowsReplenish(tc.mode); got != tc.wantReplenish {
+			t.Errorf("SupervisionAllowsReplenish(%q) = %v, want %v", tc.mode, got, tc.wantReplenish)
+		}
+	}
+}

@@ -142,11 +142,19 @@ func TestBuildModelLedBundlePreviewPreservesAutonomousCurrentPolicy(t *testing.T
 
 func TestAutopullAppliedSummariesAlignWithAutonomous(t *testing.T) {
 	idle := AutopullIdleAppliedSummary("assistant.autopull_idle_directions", true)
-	if !strings.Contains(idle, "model_led or autonomous") {
-		t.Fatalf("AutopullIdleAppliedSummary = %q, want model_led or autonomous", idle)
+	if !strings.Contains(idle, "model_led or autonomous") || !strings.Contains(idle, "auto_supervision_mode is all or outcomes") {
+		t.Fatalf("AutopullIdleAppliedSummary = %q, want model_led or autonomous and auto_supervision_mode is all or outcomes", idle)
 	}
 	rep := AutopullReplenishAppliedSummary("assistant.autopull_replenish_idle_directions", true, "all", "assistant.autopull_idle_directions")
-	if !strings.Contains(rep, "model_led or autonomous") {
-		t.Fatalf("AutopullReplenishAppliedSummary = %q, want model_led or autonomous", rep)
+	if !strings.Contains(rep, "model_led or autonomous") || !strings.Contains(rep, "auto_supervision_mode is all,") {
+		t.Fatalf("AutopullReplenishAppliedSummary = %q, want model_led or autonomous and auto_supervision_mode is all", rep)
+	}
+	idleAbout := ManagerEntry("assistant.autopull_idle_directions", nil).About
+	if !strings.Contains(idleAbout, "model_led or autonomous") || !strings.Contains(idleAbout, "auto_supervision_mode is all or outcomes") {
+		t.Fatalf("catalog autopull_idle_directions.About = %q", idleAbout)
+	}
+	repAbout := ManagerEntry("assistant.autopull_replenish_idle_directions", nil).About
+	if !strings.Contains(repAbout, "model_led or autonomous") || !strings.Contains(repAbout, "auto_supervision_mode is all,") {
+		t.Fatalf("catalog autopull_replenish_idle_directions.About = %q", repAbout)
 	}
 }

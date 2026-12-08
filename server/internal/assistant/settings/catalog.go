@@ -192,7 +192,8 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.autopull_idle_directions": {
 			Title: "Idle direction autopull",
-			About: "off by default (false). Active only when assistant.orchestration_policy is model_led or autonomous: periodically scans " +
+			About: "off by default (false). Active only when assistant.orchestration_policy is model_led or autonomous and " +
+				"auto_supervision_mode is all or outcomes: periodically scans " +
 				"active directions with open capacity and quietly wakes idle direction leaders that have unattended-eligible " +
 				"ready to-dos. Skips during usage-limit cooldowns or when execution nodes lack headroom, stays quiet during " +
 				"todos_v2_quiet_hours, and never bypasses P0 owner-approval gates",

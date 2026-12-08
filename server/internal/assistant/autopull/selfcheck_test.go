@@ -64,4 +64,27 @@ func TestBuildDirectionRowAndPredictOutcome(t *testing.T) {
 	if rowOff.LastOutcome != assistantwire.SelfCheckAutopullDisabled {
 		t.Fatalf("disabled mode outcome = %q, want disabled", rowOff.LastOutcome)
 	}
+
+	// outcomes mode: activeMode=true with replenishActive=false predicts ready-todo sweeps
+	// normally, while falling through to no_ready_todos / all_rest_or_external instead of replenish.
+	outcomesReady := BuildDirectionRow(
+		NewDirectionStatusInput("lead1", "Alpha", now).
+			WithInventory(0, 1, 1, 1, 0, false).
+			WithRepoAndQuality(1, QualityState{effectiveCooldown: 24 * time.Hour}).
+			WithMode(true, true, false, true).
+			WithHealth(true, false, true, true, true, "", false, nil),
+	)
+	if outcomesReady.LastOutcome != assistantwire.SelfCheckAutopullNotYetSwept {
+		t.Fatalf("outcomes ready outcome = %q, want not_yet_swept", outcomesReady.LastOutcome)
+	}
+	outcomesEmpty := BuildDirectionRow(
+		NewDirectionStatusInput("lead1", "Alpha", now).
+			WithInventory(0, 1, 0, 0, 0, false).
+			WithRepoAndQuality(1, QualityState{effectiveCooldown: 24 * time.Hour}).
+			WithMode(true, true, false, true).
+			WithHealth(true, false, true, true, true, "", false, nil),
+	)
+	if outcomesEmpty.LastOutcome != assistantwire.SelfCheckAutopullNoReadyTodos {
+		t.Fatalf("outcomes empty repo-bound outcome = %q, want no_ready_todos", outcomesEmpty.LastOutcome)
+	}
 }

@@ -157,10 +157,10 @@ type Settings struct {
 	SentinelRecovery *bool `json:"sentinel_recovery,omitempty"`
 	// SentinelRecoveryMaxNudges caps the automatic resume nudges per recovery episode (default 2, clamped to [1,3]).
 	SentinelRecoveryMaxNudges *int `json:"sentinel_recovery_max_nudges,omitempty"`
-	// AutopullIdleDirections is opt-in (nil/false by default): only when
-	// orchestration_policy is "model_led" or "autonomous" and this flag is true, Persona periodically
-	// scans active directions with open capacity and quietly wakes idle direction
-	// leaders that have unattended-eligible ready to-dos.
+	// AutopullIdleDirections is opt-in (nil/false by default): active when
+	// orchestration_policy is "model_led" or "autonomous", auto_supervision_mode is
+	// "all" or "outcomes", and this flag is true; periodically wakes idle direction
+	// leaders with open capacity and unattended-eligible ready to-dos.
 	AutopullIdleDirections *bool `json:"autopull_idle_directions,omitempty"`
 	// AutopullReplenishIdleDirections is opt-in (nil/false by default): only when
 	// orchestration_policy is "model_led" or "autonomous", auto_supervision_mode == "all",
