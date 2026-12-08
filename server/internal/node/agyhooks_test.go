@@ -146,6 +146,71 @@ func TestAgyHookReportValidation(t *testing.T) {
 	}
 }
 
+func TestAgyHookReportAcceptsMultiAccountDataRoot(t *testing.T) {
+	row := agyRow("w1:p1", "")
+	n := agyNode(t, map[string][]host.Agent{host.Herdr: {row}})
+	altRoot := filepath.Join(t.TempDir(), "account-work", ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(filepath.Join(altRoot, "brain", hookConvA), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unverifiedRoot := filepath.Join(t.TempDir(), "no-brain-dir")
+	if err := os.MkdirAll(unverifiedRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	origPaneRoots := agyPaneRoots
+	scans := 0
+	agyPaneRoots = func(_ *Node, _ context.Context, pane string) []string {
+		if pane != "w1:p1" {
+			return nil
+		}
+		scans++
+		return []string{altRoot, unverifiedRoot}
+	}
+	t.Cleanup(func() { agyPaneRoots = origPaneRoots })
+
+	altTranscript := filepath.Join(altRoot, "brain", hookConvA, ".system_generated", "logs", "transcript.jsonl")
+	first, _ := json.Marshal(nodeclient.AgyReport{
+		Event:          "PreInvocation",
+		Conversation:   hookConvA,
+		TranscriptPath: altTranscript,
+	})
+	if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: first}); r["ok"] != true {
+		t.Fatalf("multi-account hook report was refused: %+v", r)
+	}
+	if scans != 1 {
+		t.Fatalf("agyPaneRoots scans = %d, want 1", scans)
+	}
+	if got := n.agyRootKnownFor(hookConvA); got != altRoot {
+		t.Fatalf("agyRootKnownFor(%s) = %q, want %q", hookConvA, got, altRoot)
+	}
+
+	// Second hook uses cached extra root without rescanning pane processes.
+	second, _ := json.Marshal(nodeclient.AgyReport{
+		Event:          "Stop",
+		Conversation:   hookConvA,
+		TranscriptPath: altTranscript,
+	})
+	if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: second}); r["ok"] != true {
+		t.Fatalf("second multi-account hook report was refused: %+v", r)
+	}
+	if scans != 1 {
+		t.Fatalf("second hook unexpectedly rescanned pane processes: scans = %d", scans)
+	}
+
+	// Outside paths, traversals, and roots lacking a brain directory remain rejected.
+	for name, badPath := range map[string]string{
+		"outside":         "/etc/passwd",
+		"alt traversal":   filepath.Join(altRoot, "..", "outside"),
+		"unverified root": filepath.Join(unverifiedRoot, "transcript.jsonl"),
+	} {
+		b, _ := json.Marshal(nodeclient.AgyReport{Event: "Stop", Conversation: hookConvA, TranscriptPath: badPath})
+		if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: b}); r["ok"] != false {
+			t.Errorf("%s (%q): unexpectedly accepted", name, badPath)
+		}
+	}
+}
+
 func TestAgyHookReportOnlyForAgyRows(t *testing.T) {
 	row := host.Agent{Agent: "claude", PaneID: "w1:p1"}
 	n := agyNode(t, map[string][]host.Agent{host.Herdr: {row}})

@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,9 +31,10 @@ const agyRootsScanTimeout = 5 * time.Second
 
 // agyRootsState is what the node knows of the other data directories.
 type agyRootsState struct {
-	mu      sync.Mutex
-	extra   []string
-	scanned time.Time
+	mu          sync.Mutex
+	extra       []string
+	scanned     time.Time
+	paneScanned map[string]time.Time
 }
 
 // agyRootOfPID is the agy data directory pid's environment names ("" when it names none); tests stand in for it.
@@ -184,6 +186,98 @@ func (n *Node) agyScanRoots() bool {
 	}
 	n.agyRoots.mu.Unlock()
 	return true
+}
+
+// agyScanPaneRoots reads the data directories of the processes under pane, at most once per agyRootsRescan per pane,
+// and records any newly discovered valid directories (holding a brain subdirectory) in n.agyRoots.extra.
+// The caller must not hold n.mu.
+func (n *Node) agyScanPaneRoots(pane string) bool {
+	if pane == "" {
+		return false
+	}
+	now := agyRootsNow()
+	n.agyRoots.mu.Lock()
+	if last, ok := n.agyRoots.paneScanned[pane]; ok && now.Sub(last) < agyRootsRescan {
+		n.agyRoots.mu.Unlock()
+		return false
+	}
+	if n.agyRoots.paneScanned == nil {
+		n.agyRoots.paneScanned = map[string]time.Time{}
+	} else if len(n.agyRoots.paneScanned) >= 64 {
+		maps.DeleteFunc(n.agyRoots.paneScanned, func(_ string, at time.Time) bool {
+			return now.Sub(at) >= agyRootsRescan
+		})
+		if len(n.agyRoots.paneScanned) >= 64 {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, at := range n.agyRoots.paneScanned {
+				if oldestKey == "" || at.Before(oldestAt) {
+					oldestKey, oldestAt = k, at
+				}
+			}
+			delete(n.agyRoots.paneScanned, oldestKey)
+		}
+	}
+	n.agyRoots.paneScanned[pane] = now
+	known := slices.Clone(n.agyRoots.extra)
+	n.agyRoots.mu.Unlock()
+
+	def := filepath.Clean(n.agyDataRoot())
+	ctx, cancel := context.WithTimeout(context.Background(), agyRootsScanTimeout)
+	defer cancel()
+	var found []string
+	for _, root := range agyPaneRoots(n, ctx, pane) {
+		root = filepath.Clean(root)
+		if !filepath.IsAbs(root) || root == def || slices.Contains(known, root) || slices.Contains(found, root) {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(root, "brain")); err != nil || !st.IsDir() {
+			continue
+		}
+		found = append(found, root)
+	}
+	if len(found) == 0 {
+		return false
+	}
+	n.agyRoots.mu.Lock()
+	for _, root := range found {
+		if !slices.Contains(n.agyRoots.extra, root) {
+			n.agyRoots.extra = append(n.agyRoots.extra, root)
+		}
+	}
+	n.agyRoots.mu.Unlock()
+	return true
+}
+
+// agyValidTranscriptPath reports whether path is empty or lies inside agy's default data directory or a verified
+// multi-account data directory discovered for pane. The caller must not hold n.mu.
+func (n *Node) agyValidTranscriptPath(pane, path string) bool {
+	if path == "" {
+		return true
+	}
+	if pathUnder(n.agyDataRoot(), path) {
+		return true
+	}
+	n.agyRoots.mu.Lock()
+	known := slices.Clone(n.agyRoots.extra)
+	n.agyRoots.mu.Unlock()
+	for _, root := range known {
+		if pathUnder(root, path) {
+			return true
+		}
+	}
+	if !n.agyScanPaneRoots(pane) {
+		return false
+	}
+	n.agyRoots.mu.Lock()
+	known = slices.Clone(n.agyRoots.extra)
+	n.agyRoots.mu.Unlock()
+	for _, root := range known {
+		if pathUnder(root, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // readAgyPaneRoots are the data directories named by the processes under pane (its engine's process and their
