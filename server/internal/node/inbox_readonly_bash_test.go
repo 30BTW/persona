@@ -1527,3 +1527,87 @@ func TestInboxReadOnlyBashFlagParsingHardening(t *testing.T) {
 		})
 	}
 }
+
+func TestInboxReadOnlyBashJQEnvFilterFalsePositives(t *testing.T) {
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	cleanDir := filepath.Join(f.home, "workspace", "jq-fp")
+	if err := os.MkdirAll(cleanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	safeJSON := filepath.Join(cleanDir, "data.json")
+	if err := os.WriteFile(safeJSON, []byte(`{"env":"prod","items":[{"type":"env","name":"a"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.n.procs[testThread].cwd = cleanDir
+
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"string equality with env", `jq '.items[] | select(.type == "env")' ` + safeJSON},
+		{"bracket string key env", `jq '.["env"]' ` + safeJSON},
+		{"dot field access env", `jq '.env' ` + safeJSON},
+		{"nested dot field access env", `jq '.items[0].env' ` + safeJSON},
+		{"digit-ending field before .env", `jq '.v1.env' ` + safeJSON},
+		{"object literal key env", `jq '{env: .env, count: (.items | length)}' ` + safeJSON},
+		{"second object literal key env", `jq '{name: .items[0].name, env: .env}' ` + safeJSON},
+		{"object shorthand {env} reads .env", `jq '{env}' ` + safeJSON},
+		{"object shorthand {name, env} reads .env", `jq '{name, env}' ` + safeJSON},
+		{"object key import", `jq '{import: .env}' ` + safeJSON},
+		{"string containing import quote", `jq 'select(.env != "import \"foo\"")' ` + safeJSON},
+		{"lowercase arg variable $env", `jq --arg env prod 'select(.env == $env)' ` + safeJSON},
+		{"string interpolation with safe $env and string env", `jq --arg env prod '"\($env)-\("env")"' ` + safeJSON},
+		{"nested object key inside interpolation", `jq '"\({env: .env})"' ` + safeJSON},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec != "allow" {
+				t.Fatalf("benign jq cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
+			}
+		})
+	}
+
+	rejected := []struct {
+		name string
+		cmd  string
+	}{
+		{"bare env builtin", `jq 'env' ` + safeJSON},
+		{"env field read", `jq 'env.HOME' ` + safeJSON},
+		{"$ENV variable", `jq '$ENV' ` + safeJSON},
+		{"$ENV field read", `jq '$ENV.HOME' ` + safeJSON},
+		{"object shorthand {$ENV}", `jq '{$ENV}' ` + safeJSON},
+		{"object value env", `jq '{a: env}' ` + safeJSON},
+		{"dynamic object key (env)", `jq '{(env): 1}' ` + safeJSON},
+		{"array slice env:2", `jq '.[env:2]' ` + safeJSON},
+		{"interpolated env inside string", `jq '"\(env.HOME)"' ` + safeJSON},
+		{"interpolated $ENV inside string", `jq '"\($ENV.HOME)"' ` + safeJSON},
+		{"interpolated {$ENV} shorthand", `jq '"\({$ENV})"' ` + safeJSON},
+		{"nested interpolation env", `jq '"\("\(\(env))")"' ` + safeJSON},
+		{"jq 1.8 multiline backslash comment desync", "jq -n '(1\n# \\\n\"\\(\n) | env # \"\n# \\\n)'"},
+		{"string backslash before newline fail-closed", "jq '\"a\\\n\"' " + safeJSON},
+		{"import directive", `jq 'import "mod" as m; .' ` + safeJSON},
+		{"include directive", `jq 'include "mod"; .' ` + safeJSON},
+		{"comment newline env", "jq '# comment\nenv' " + safeJSON},
+		{"juxtaposed 0env", `jq '0env' ` + safeJSON},
+		{"recursive descent ..env", `jq '..env' ` + safeJSON},
+		{"unclosed string fail-closed", `jq '"env' ` + safeJSON},
+		{"bare CR inside comment fail-closed", "jq '# comment\renv' " + safeJSON},
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec == "allow" {
+				t.Fatalf("unsafe jq cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
+			}
+		})
+	}
+}
