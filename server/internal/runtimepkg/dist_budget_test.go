@@ -333,7 +333,12 @@ func TestDistBudget(t *testing.T) {
 	// and serializing >16 MiB parses in `antigravity/lib/map.js`, incrementally caching cold `brain/` candidate stats,
 	// coalescing `summaryStamp` stats, and stopping `summary_behind` flip-flops in
 	// `antigravity/lib/{runtime,summary-db,cold-history}.js` adds 3,637 B (459,859 B -> 463,496 B, measured with Go 1.27.1).
-	const budget = 463_496
+	// Refreshing `invokedSubagents` on successful post-restart `send_message` (and `@children` broadcast, including
+	// partial delivery failure tails) wakes to verified direct child subagents tracked chronologically (with
+	// `pendingSends` promotion) across single/batch `invoke_subagent` receipts, `manage_subagents(list/kill/kill_all)`
+	// (including headered, spilled `output.txt` overflow preview, and truncated list outputs), and server restart
+	// notices (`antigravity/lib/{background,runtime}.js`) adds 1,068 B (463,496 B -> 464,564 B, measured with Go 1.27.1).
+	const budget = 464_564
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -707,3 +707,412 @@ test('AGY manage_subagents reconciles agent tasks without affecting shell, monit
     assert.deepEqual(ended, [])
   }
 })
+
+test('AGY send_message refreshes invokedSubagents only for verified direct children across restarts and kills', () => {
+  const child1 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1'
+  const child2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2'
+  const child3 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee3'
+  const parentOrPeer = '99999999-8888-4777-8666-555555555555'
+  const t0 = '2026-06-01T10:00:00Z'
+  const t1 = '2026-06-01T10:01:00Z'
+  const tRestart = '2026-06-01T10:05:00Z'
+  const tList = '2026-06-01T10:06:00Z'
+  const tSend = '2026-06-01T10:06:05Z'
+  const tKill = '2026-06-01T10:07:00Z'
+  const tAfterKill = '2026-06-01T10:08:00Z'
+
+  const plannerStep = (step_index, created_at, tool_calls, extra = {}) => ({
+    step_index, type: 'PLANNER_RESPONSE', created_at, tool_calls, ...extra,
+  })
+  const genericStep = (step_index, created_at, content, extra = {}) => ({
+    step_index, type: 'GENERIC', status: 'DONE', created_at, content, ...extra,
+  })
+  const invokeReceipt = (step_index, created_at, childId) => genericStep(
+    step_index, created_at,
+    `Created At: ${created_at}\nCompleted At: ${created_at}\nCreated the following subagent:\n${JSON.stringify({ conversationId: childId })}`,
+  )
+  const sendReceipt = (step_index, created_at, recipientId, extra = {}) => genericStep(
+    step_index, created_at,
+    `Created At: ${created_at}\nCompleted At: ${created_at}\nMessage sent to "${recipientId}".`,
+    extra,
+  )
+  const restartStep = (step_index, created_at) => systemMessage(
+    step_index, created_at,
+    `<SYSTEM_MESSAGE>\n[Message] timestamp=${created_at} sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>`,
+  )
+
+  // 1) Post-restart manage_subagents(list) with real AGY header + send_message refreshes invokedSubagents.
+  //    Listing alone does not mark subagents active; only send_message refreshes the target child.
+  {
+    const dupHeader = `Created At: ${tList}\nCompleted At: ${tList}\nCreated At: ${tList}\nCompleted At: ${tList}\nOutput:\n`
+    const listOutput = `${dupHeader}You have 2 active subagent(s):\n${JSON.stringify([
+      { conversationId: child1, state: 'waiting', lastMessage: `Saw {"conversationId": "${parentOrPeer}"}` },
+      { conversationId: child2.toUpperCase(), state: 'waiting' },
+      { conversationId: conversation, state: 'working' },
+    ], null, 2)}`
+    const listedOnly = extractBackground([
+      restartStep(0, tRestart),
+      plannerStep(1, tList, [{ name: 'manage_subagents', args: { Action: JSON.stringify('list') } }]),
+      genericStep(2, tList, listOutput),
+    ], conversation)
+    assert.deepEqual([...listedOnly.invokedSubagents.entries()], [], 'listing alone must not populate invokedSubagents')
+
+    const woken = extractBackground([
+      restartStep(0, tRestart),
+      plannerStep(1, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(2, tList, listOutput),
+      plannerStep(3, tSend, [
+        { name: 'send_message', args: { Recipient: JSON.stringify(child2), Message: 'Resume task.' } },
+        { name: 'send_message', args: { Recipient: parentOrPeer, Message: 'Should be ignored.' } },
+        { name: 'send_message', args: { Recipient: conversation, Message: 'Self must be ignored.' } },
+      ]),
+      sendReceipt(4, tSend, child2),
+      sendReceipt(5, tSend, parentOrPeer),
+      sendReceipt(6, tSend, conversation),
+    ], conversation)
+    assert.deepEqual([...woken.invokedSubagents.entries()], [[child2, tSend]])
+  }
+
+  // 2) Clean JSON array manage_subagents(list) AND truncated/middle-elided list output (never throws, ignores escaped strings).
+  {
+    const cleanArray = JSON.stringify([{ conversationId: child1, state: 'idle' }])
+    const cleanRes = extractBackground([
+      plannerStep(0, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(1, tList, cleanArray),
+      plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'Continue.' } }]),
+      genericStep(3, tSend, `Created At: ${tSend}\nCompleted At: ${tSend}\nOutput:\nMessage sent to "${child1}".`),
+    ], conversation)
+    assert.deepEqual([...cleanRes.invokedSubagents.entries()], [[child1, tSend]])
+
+    const bareRes = extractBackground([
+      plannerStep(0, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(1, tList, cleanArray),
+      plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'Continue bare.' } }]),
+      genericStep(3, tSend, `Message sent to "${child1}"`),
+    ], conversation)
+    assert.deepEqual([...bareRes.invokedSubagents.entries()], [[child1, tSend]])
+
+    const truncatedList = `You have 3 active subagent(s):\n[\n  {"conversationId":"${child1}","prompt":"quoted \\"conversationId\\": \\"${parentOrPeer}\\""},\n  <truncated 4096 bytes>\n  {"conversationId":"${child3}","state":"waiting"}\n]`
+    const truncRes = extractBackground([
+      plannerStep(0, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(1, tList, truncatedList, { truncated_fields: ['content'] }),
+      plannerStep(2, tSend, [
+        { name: 'send_message', args: { Recipient: child1, Message: 'Wake 1' } },
+        { name: 'send_message', args: { Recipient: child3, Message: 'Wake 3' } },
+        { name: 'send_message', args: { Recipient: parentOrPeer, Message: 'Must ignore escaped uuid' } },
+      ]),
+      sendReceipt(3, tSend, child1),
+      sendReceipt(4, tSend, child3),
+      sendReceipt(5, tSend, parentOrPeer),
+    ], conversation)
+    assert.deepEqual([...truncRes.invokedSubagents.entries()], [[child1, tSend], [child3, tSend]])
+  }
+
+  // 3) Pre-restart invoke_subagent -> serverRestartNotice -> post-restart send_message (without manage_subagents(list)).
+  {
+    const beforePostSend = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      plannerStep(2, t1, [{ name: 'send_message', args: { Recipient: child1, Message: 'Pre-restart ping' } }]),
+      sendReceipt(3, t1, child1),
+      restartStep(4, tRestart),
+    ], conversation)
+    assert.deepEqual([...beforePostSend.invokedSubagents.entries()], [], 'pre-restart invoke and send_message must clear on restart')
+
+    const afterPostSend = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      restartStep(2, tRestart),
+      plannerStep(3, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'Post-restart wake' } }]),
+      sendReceipt(4, tSend, child1),
+    ], conversation)
+    assert.deepEqual([...afterPostSend.invokedSubagents.entries()], [[child1, tSend]])
+  }
+
+  // 4) Unknown/peer/self UUIDs and failed/errored/mismatched send_message calls never populate or refresh invokedSubagents.
+  {
+    const rejectedCases = [
+      { name: 'unknown recipient', args: { Recipient: parentOrPeer, Message: 'hi' }, step: sendReceipt(4, tSend, parentOrPeer) },
+      { name: 'self recipient', args: { Recipient: conversation, Message: 'hi' }, step: sendReceipt(4, tSend, conversation) },
+      { name: 'ERROR status', args: { Recipient: child1, Message: 'hi' }, step: sendReceipt(4, tSend, child1, { status: 'ERROR' }) },
+      { name: 'step.error set', args: { Recipient: child1, Message: 'hi' }, step: sendReceipt(4, tSend, child1, { error: 'failed to send' }) },
+      { name: 'error text in DONE result', args: { Recipient: child1, Message: 'hi' }, step: genericStep(4, tSend, `Error: subagent "${child1}" not found`) },
+      { name: 'recipient mismatch', args: { Recipient: child1, Message: 'hi' }, step: sendReceipt(4, tSend, child2) },
+      { name: 'truncated send_message content', args: { Recipient: child1, Message: 'hi' }, step: sendReceipt(4, tSend, child1, { truncated_fields: ['content'] }) },
+      { name: 'truncated planner tool_calls', args: { Recipient: child1, Message: 'hi' }, plannerExtra: { truncated_fields: ['tool_calls'] }, step: sendReceipt(4, tSend, child1) },
+      { name: 'backdated result timestamp', args: { Recipient: child1, Message: 'hi' }, step: sendReceipt(4, tRestart, child1) },
+    ]
+    for (const tc of rejectedCases) {
+      const res = extractBackground([
+        plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+        invokeReceipt(1, t0, child1),
+        restartStep(2, tRestart),
+        plannerStep(3, tSend, [{ name: 'send_message', args: tc.args }], tc.plannerExtra),
+        tc.step,
+      ], conversation)
+      assert.deepEqual([...res.invokedSubagents.entries()], [], `${tc.name}: must not refresh invokedSubagents`)
+    }
+  }
+
+  // 5) manage_subagents(kill) and kill_all remove killed children from BOTH invokedSubagents and knownSubagents.
+  {
+    const killedOne = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }, { name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      invokeReceipt(2, t0, child2),
+      plannerStep(3, tSend, [
+        { name: 'send_message', args: { Recipient: child1, Message: 'go 1' } },
+        { name: 'send_message', args: { Recipient: child2, Message: 'go 2' } },
+      ]),
+      sendReceipt(4, tSend, child1),
+      sendReceipt(5, tSend, child2),
+      plannerStep(6, tKill, [{ name: 'manage_subagents', args: { Action: 'kill', ConversationIds: [child1] } }]),
+      genericStep(7, tKill, 'Successfully killed 1 subagent(s).'),
+      // Messaging a killed child without re-listing/re-invoking must not re-add it.
+      plannerStep(8, tAfterKill, [{ name: 'send_message', args: { Recipient: child1, Message: 'stale wake' } }]),
+      sendReceipt(9, tAfterKill, child1),
+    ], conversation)
+    assert.deepEqual([...killedOne.invokedSubagents.entries()], [[child2, tSend]])
+
+    const killedAll = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'go' } }]),
+      sendReceipt(3, tSend, child1),
+      plannerStep(4, tKill, [{ name: 'manage_subagents', args: { Action: 'kill_all' } }]),
+      genericStep(5, tKill, 'Successfully killed 1 subagent(s).'),
+      plannerStep(6, tAfterKill, [{ name: 'send_message', args: { Recipient: child1, Message: 'after kill_all' } }]),
+      sendReceipt(7, tAfterKill, child1),
+    ], conversation)
+    assert.deepEqual([...killedAll.invokedSubagents.entries()], [])
+  }
+
+  // 6) Same-timestamp chronological order: parallel [list, send] works; send then kill clears; late-exported send before kill clears.
+  {
+    const parallelListSend = extractBackground([
+      plannerStep(0, tSend, [
+        { name: 'manage_subagents', args: { Action: 'list' } },
+        { name: 'send_message', args: { Recipient: child1, Message: 'wake' } },
+      ]),
+      genericStep(1, tSend, `You have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }])}`),
+      sendReceipt(2, tSend, child1),
+    ], conversation)
+    assert.deepEqual([...parallelListSend.invokedSubagents.entries()], [[child1, tSend]])
+
+    const lateSendBeforeKill = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'wake' } }]),
+      plannerStep(4, tKill, [{ name: 'manage_subagents', args: { Action: 'kill', ConversationIds: [child1] } }]),
+      genericStep(5, tKill, 'Successfully killed 1 subagent(s).'),
+      sendReceipt(3, tSend, child1),
+    ], conversation)
+    assert.deepEqual([...lateSendBeforeKill.invokedSubagents.entries()], [])
+
+    // Non-truncated empty_list clears active invokedSubagents while preserving knownSubagents.
+    const emptyListThenSend = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      plannerStep(2, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(3, tList, `You have 0 active subagent(s):\n[]`),
+    ], conversation)
+    assert.deepEqual([...emptyListThenSend.invokedSubagents.entries()], [])
+
+    const revivedAfterEmptyList = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      invokeReceipt(1, t0, child1),
+      plannerStep(2, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(3, tList, `You have 0 active subagent(s):\n[]`),
+      plannerStep(4, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'revive' } }]),
+      sendReceipt(5, tSend, child1),
+    ], conversation)
+    assert.deepEqual([...revivedAfterEmptyList.invokedSubagents.entries()], [[child1, tSend]])
+  }
+
+  // 7) [P0] Real spilled output.txt overflow previews (no truncated_fields, with and without inner Created At header)
+  //    must populate knownSubagents and never misclassify as empty_list.
+  {
+    const previewWithInnerHeader = [
+      "The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/output.txt.",
+      '',
+      'Here is a preview with the middle of the output truncated:',
+      `Created At: ${tList}`,
+      `Completed At: ${tList}`,
+      'You have 3 active subagent(s):',
+      `[{"conversationId":"${child1}","state":"waiting"},`,
+      '<truncated 4096 bytes from the middle of the output>',
+      `{"conversationId":"${child3}","state":"idle"}]`,
+    ].join('\n')
+    const previewWithoutInnerHeader = [
+      "The tool's output was truncated (65536 bytes, 800 lines). Full output saved to file:///tmp/output2.txt.",
+      '',
+      'You have 2 active subagent(s):',
+      `[{"conversationId":"${child2}","state":"waiting"}, <truncated 2048 bytes>]`,
+    ].join('\n')
+    const overflowWithHeader = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      {
+        step_index: 1, type: 'GENERIC', status: 'RUNNING', created_at: t0,
+        content: `Created At: ${t0}\nTool is running as a background task with task id: ${conversation}/task-1\nTask Description: Subagent ${child1}`,
+      },
+      plannerStep(2, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(3, tList, previewWithInnerHeader),
+      plannerStep(4, tSend, [
+        { name: 'send_message', args: { Recipient: child1, Message: 'wake 1' } },
+        { name: 'send_message', args: { Recipient: child3, Message: 'wake 3' } },
+      ]),
+      sendReceipt(5, tSend, child1),
+      sendReceipt(6, tSend, child3),
+    ], conversation)
+    assert.equal(overflowWithHeader.running.length, 1, 'overflow preview must never trigger empty_list')
+    assert.deepEqual([...overflowWithHeader.invokedSubagents.entries()], [[child1, tSend], [child3, tSend]])
+
+    const overflowWithoutHeader = extractBackground([
+      restartStep(0, tRestart),
+      plannerStep(1, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(2, tList, previewWithoutInnerHeader),
+      plannerStep(3, tSend, [{ name: 'send_message', args: { Recipient: child2, Message: 'wake 2' } }]),
+      sendReceipt(4, tSend, child2),
+    ], conversation)
+    assert.deepEqual([...overflowWithoutHeader.invokedSubagents.entries()], [[child2, tSend]])
+  }
+
+  // 8) [P1-1] invoke_subagent receipts with trailing notification sentence and batch Created the following [N] subagents:.
+  {
+    const singleWithFooter = `Created At: ${t0}\nCompleted At: ${t0}\nCreated the following subagent:\n${JSON.stringify({
+      conversationId: child1, logAbsoluteUri: 'file:///tmp/log', workspaceUris: [],
+    }, null, 2)}\nThe subagent will send you a message when it has completed its task.`
+    const batchCountWithFooter = `Created At: ${t0}\nCompleted At: ${t0}\nCreated the following 2 subagents:\n${JSON.stringify([
+      { conversationId: child1, logAbsoluteUri: 'file:///tmp/1', workspaceUris: [] },
+      { conversationId: child2, logAbsoluteUri: 'file:///tmp/2', workspaceUris: [] },
+      { conversationId: conversation, logAbsoluteUri: 'file:///tmp/self', workspaceUris: [] },
+    ], null, 2)}\n\nThe subagents will send you a message when they have completed their tasks.`
+    const batchNoCountWithFooter = `Created the following subagents:\n${JSON.stringify([
+      { conversationId: child3 },
+    ])}\nThe subagents will send you a message when they have completed.`
+
+    const singleAfterRestart = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      genericStep(1, t0, singleWithFooter),
+      restartStep(2, tRestart),
+      plannerStep(3, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'resume' } }]),
+      sendReceipt(4, tSend, child1),
+    ], conversation)
+    assert.deepEqual([...singleAfterRestart.invokedSubagents.entries()], [[child1, tSend]])
+
+    const batchRes = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }, { name: 'invoke_subagent' }]),
+      genericStep(1, t0, batchCountWithFooter),
+      genericStep(2, t0, batchNoCountWithFooter),
+    ], conversation)
+    assert.deepEqual([...batchRes.invokedSubagents.entries()], [[child1, t0], [child2, t0], [child3, t0]])
+  }
+
+  // 9) [P1-2] pendingSends promotes parallel [send, list] and sequential send -> list, but never resurrects across restart/kill/empty_list.
+  {
+    const parallelSendList = extractBackground([
+      plannerStep(0, tSend, [
+        { name: 'send_message', args: { Recipient: child1, Message: 'wake' } },
+        { name: 'manage_subagents', args: { Action: 'list' } },
+      ]),
+      sendReceipt(1, tSend, child1),
+      genericStep(2, tSend, `You have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }])}`),
+    ], conversation)
+    assert.deepEqual([...parallelSendList.invokedSubagents.entries()], [[child1, tSend]])
+
+    const seqSendThenList = extractBackground([
+      plannerStep(0, tSend, [{ name: 'send_message', args: { Recipient: child1, Message: 'wake' } }]),
+      sendReceipt(1, tSend, child1),
+      plannerStep(2, tKill, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(3, tKill, `You have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }])}`),
+    ], conversation)
+    assert.deepEqual([...seqSendThenList.invokedSubagents.entries()], [[child1, tSend]])
+
+    const sendThenRestartThenList = extractBackground([
+      plannerStep(0, t1, [{ name: 'send_message', args: { Recipient: child1, Message: 'pre-restart' } }]),
+      sendReceipt(1, t1, child1),
+      restartStep(2, tRestart),
+      plannerStep(3, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(4, tList, `You have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }])}`),
+    ], conversation)
+    assert.deepEqual([...sendThenRestartThenList.invokedSubagents.entries()], [], 'pre-restart pendingSend must never resurrect on later list')
+
+    const sendThenKillThenList = extractBackground([
+      plannerStep(0, t1, [{ name: 'send_message', args: { Recipient: child1, Message: 'before-kill' } }]),
+      sendReceipt(1, t1, child1),
+      plannerStep(2, tKill, [{ name: 'manage_subagents', args: { Action: 'kill', ConversationIds: [child1] } }]),
+      genericStep(3, tKill, 'Successfully killed 1 subagent(s).'),
+      plannerStep(4, tAfterKill, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(5, tAfterKill, `You have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }])}`),
+    ], conversation)
+    assert.deepEqual([...sendThenKillThenList.invokedSubagents.entries()], [], 'killed pendingSend must never resurrect on later list')
+  }
+
+  // 10) [P2-1] Non-header [ERROR] payload injection must fail closed (both bare and inside overflow preview).
+  {
+    const errPayload = `[ERROR] failed inspecting peer {"conversationId":"${parentOrPeer}"}`
+    const errOverflow = `The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/err.txt.\n\nHere is a preview with the middle of the output truncated:\n${errPayload}`
+    for (const content of [errPayload, errOverflow]) {
+      const res = extractBackground([
+        plannerStep(0, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+        genericStep(1, tList, content),
+        plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: parentOrPeer, Message: 'wake' } }]),
+        sendReceipt(3, tSend, parentOrPeer),
+      ], conversation)
+      assert.deepEqual([...res.invokedSubagents.entries()], [], '[ERROR] list output must never register knownSubagents')
+    }
+  }
+
+  // 11) [P2-3] send_message(Recipient="@children") broadcast wakes verified children and rejects failed/zero/unknown broadcasts.
+  {
+    const broadcastOk = extractBackground([
+      plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+      genericStep(1, t0, `Created the following 2 subagents:\n${JSON.stringify([{ conversationId: child1 }, { conversationId: child2 }])}\nThe subagents will send you a message when they have completed.`),
+      restartStep(2, tRestart),
+      plannerStep(3, tSend, [{ name: 'send_message', args: { Recipient: JSON.stringify('@children'), Message: 'Resume all.' } }]),
+      genericStep(4, tSend, `Created At: ${tSend}\nCompleted At: ${tSend}\nMessage sent to 2 subagents: ${child1}, ${child2}, ${parentOrPeer}, ${conversation}.`),
+    ], conversation)
+    assert.deepEqual([...broadcastOk.invokedSubagents.entries()], [[child1, tSend], [child2, tSend]])
+
+    const broadcastPartial = extractBackground([
+      plannerStep(0, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(1, tList, `You have 2 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }, { conversationId: child2 }])}`),
+      plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: '@children', Message: 'Resume.' } }]),
+      genericStep(3, tSend, `Message sent to 1 of 2 subagents: ${child1}.`),
+    ], conversation)
+    assert.deepEqual([...broadcastPartial.invokedSubagents.entries()], [[child1, tSend]])
+
+    const broadcastPartialWithFailureTail = extractBackground([
+      plannerStep(0, tList, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(1, tList, `You have 2 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }, { conversationId: child2 }])}`),
+      plannerStep(2, tSend, [{ name: 'send_message', args: { Recipient: '@children', Message: 'Resume.' } }]),
+      genericStep(3, tSend, `Message sent to 1 of 2 subagents: ${child1}. Failed to deliver to "${child2}": subagent stopped.`),
+    ], conversation)
+    assert.deepEqual([...broadcastPartialWithFailureTail.invokedSubagents.entries()], [[child1, tSend]], 'partial @children delivery must refresh only succeeded child and ignore failed delivery tail')
+
+    const broadcastThenList = extractBackground([
+      plannerStep(0, tSend, [{ name: 'send_message', args: { Recipient: '@children', Message: 'Resume.' } }]),
+      genericStep(1, tSend, `Message sent to 1 subagent: ${child1}.`),
+      plannerStep(2, tKill, [{ name: 'manage_subagents', args: { Action: 'list' } }]),
+      genericStep(3, tKill, `You have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child1 }])}`),
+    ], conversation)
+    assert.deepEqual([...broadcastThenList.invokedSubagents.entries()], [[child1, tSend]])
+
+    for (const [label, step] of [
+      ['zero subagents', genericStep(4, tSend, 'Message sent to 0 subagents.')],
+      ['zero of N subagents', genericStep(4, tSend, `Message sent to 0 of 2 subagents: ${child1}.`)],
+      ['error message', genericStep(4, tSend, 'No active subagents to message.')],
+      ['ERROR status', genericStep(4, tSend, `Message sent to 1 subagent: ${child1}.`, { status: 'ERROR' })],
+      ['truncated content', genericStep(4, tSend, `Message sent to 1 subagent: ${child1}.`, { truncated_fields: ['content'] })],
+    ]) {
+      const res = extractBackground([
+        plannerStep(0, t0, [{ name: 'invoke_subagent' }]),
+        invokeReceipt(1, t0, child1),
+        restartStep(2, tRestart),
+        plannerStep(3, tSend, [{ name: 'send_message', args: { Recipient: '@children', Message: 'Resume.' } }]),
+        step,
+      ], conversation)
+      assert.deepEqual([...res.invokedSubagents.entries()], [], `@children ${label} must not refresh invokedSubagents`)
+    }
+  }
+})

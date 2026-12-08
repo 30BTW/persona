@@ -714,8 +714,8 @@ const MAX_LISTED_INC_STATES = 256;
 const MAX_LISTED_INC_BYTES = 16 * 1024 * 1024;
 let listedIncBytes = 0;
 
-const BG_TOOL_NAMES = new Set(["manage_task", "manage_subagents", "schedule", "run_workflow", "invoke_subagent"]);
-const BG_PENDING_TOOL_NAMES = new Set(["manage_task", "manage_subagents", "invoke_subagent"]);
+const BG_TOOL_NAMES = new Set(["manage_task", "manage_subagents", "schedule", "run_workflow", "invoke_subagent", "send_message"]);
+const BG_PENDING_TOOL_NAMES = new Set(["manage_task", "manage_subagents", "invoke_subagent", "send_message"]);
 
 function incTierOf(rawId) {
   return watchedRawIds.has(rawId) || hasLiveWork(toPersonaId(rawId)) ? 2 : 0;
