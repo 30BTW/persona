@@ -106,7 +106,11 @@ func runHereOn(t *testing.T, fg []any, procs map[int]proc) (inputs []string, fil
 	_, err = n.runAgentInPane(context.Background(), "w1:p2", cursorAgent)
 	for _, c := range f.calls() {
 		if c.Method == "pane.send_input" {
-			inputs = append(inputs, str(c.Params["text"]))
+			typed := c.Typed // a scripted start's line; the fake hands its Params the start file's command (#25656)
+			if typed == "" {
+				typed = str(c.Params["text"])
+			}
+			inputs = append(inputs, typed)
 		}
 	}
 	closesNothing(t, f)
