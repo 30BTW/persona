@@ -8,11 +8,13 @@ final class SettingsNavigationUITests: XCTestCase {
         super.tearDown()
     }
 
+    /// Each hub's scripts/mock/mock_hub.py flags: the reason a missing hub skips with, and what a run that starts the
+    /// mocks itself (the nightly UI run) reads. Several assistants by default; MOCK_MANAGERS=1 is the hub's own only.
+    private static let hubFlags = ["PERSONA_SETTINGS_HUB": "", "PERSONA_SETTINGS_SINGLE_HUB": "MOCK_MANAGERS=1"]
+
     @MainActor private func launch(_ extra: [String] = [], hubKey: String = "PERSONA_SETTINGS_HUB",
                                    language: (String, String) = ("zh-Hans", "zh_CN")) throws -> XCUIApplication {
-        guard let hub = ProcessInfo.processInfo.environment[hubKey] else {
-            throw XCTSkip("Needs an isolated mock hub in \(hubKey)")
-        }
+        let hub = try UITestHub.url(hubKey, flags: Self.hubFlags[hubKey] ?? "")
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         let app = XCUIApplication()
         app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-dev.openChat", "",

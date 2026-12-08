@@ -19,9 +19,7 @@ final class PendingCardsTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        guard ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] != nil else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_AGENTS=1 (PERSONA_MOCK_HUB)")
-        }
+        _ = try UITestHub.url("PERSONA_MOCK_HUB", flags: "MOCK_AGENTS=1")
     }
 
     private func launch(chat: String, _ extra: [String] = []) {
@@ -324,7 +322,7 @@ final class PendingCardsTests: XCTestCase {
     }
 
     func testDraggingLongQuestionDoesNotPick() throws {
-        let hub = try XCTUnwrap(ProcessInfo.processInfo.environment["PERSONA_SWIPE_HUB"])
+        let hub = try UITestHub.url("PERSONA_SWIPE_HUB", flags: "MOCK_AGENTS=1 MOCK_ASK_LONG=swipe")
         launchMainQuestion(hubKey: "PERSONA_SWIPE_HUB")
         let question = app.staticTexts["短拖动也不要替我选"].firstMatch
         XCTAssertTrue(question.waitForExistence(timeout: 20), "no single-select question")
@@ -348,7 +346,7 @@ final class PendingCardsTests: XCTestCase {
     ///   PORT=18798 MOCK_AGENTS=1 MOCK_ASK_LONG=swipe python3 scripts/mock/mock_hub.py &
     ///   TEST_RUNNER_PERSONA_SENDING_HUB=http://127.0.0.1:18798 xcodebuild test … -only-testing:PersonaUITests/PendingCardsTests/testQuestionShowsSendingAndFailure
     func testQuestionShowsSendingAndFailure() throws {
-        let hub = try XCTUnwrap(ProcessInfo.processInfo.environment["PERSONA_SENDING_HUB"])
+        let hub = try UITestHub.url("PERSONA_SENDING_HUB", flags: "MOCK_AGENTS=1 MOCK_ASK_LONG=swipe")
         func mode(_ m: String) { _ = try? Data(contentsOf: URL(string: hub + "/mock/resolve-mode?mode=\(m)")!) }
         defer { mode("ok") }
         // A stock simulator asks about notifications on the first launch: not allowing keeps the card in view.
@@ -391,7 +389,7 @@ final class PendingCardsTests: XCTestCase {
     }
 
     func testLongReviewActionsAreVisibleWithoutScrolling() throws {
-        let hub = try XCTUnwrap(ProcessInfo.processInfo.environment["PERSONA_REVIEW_HUB"])
+        let hub = try UITestHub.url("PERSONA_REVIEW_HUB", flags: "MOCK_AGENTS=1 MOCK_ASK_LONG=review")
         for scheme in ["light", "dark", "largest"] {
             launchMainQuestion(scheme == "largest" ? nil : scheme, hubKey: "PERSONA_REVIEW_HUB", largestText: scheme == "largest")
             let before = resolutionCount("ix_ask_long", hub: hub)
@@ -436,7 +434,7 @@ final class PendingCardsTests: XCTestCase {
     /// `MOCK_ASK_LONG=review` (six questions of one option each), as `testLongReviewActionsAreVisibleWithoutScrolling`:
     ///   PORT=18799 MOCK_AGENTS=1 MOCK_ASK_LONG=review python3 scripts/mock/mock_hub.py &   (PERSONA_REVIEW_HUB)
     func testAnotherTapWithinThePauseStepsNoFurther() throws {
-        _ = try XCTUnwrap(ProcessInfo.processInfo.environment["PERSONA_REVIEW_HUB"])
+        _ = try UITestHub.url("PERSONA_REVIEW_HUB", flags: "MOCK_AGENTS=1 MOCK_ASK_LONG=review")
         let pause: TimeInterval = 10
         launchMainQuestion(hubKey: "PERSONA_REVIEW_HUB", extra: ["-showQuestionStepPause", "\(Int(pause * 1000))"])
         func option(_ n: Int) -> XCUIElement {

@@ -74,18 +74,15 @@ final class KeepTappedRowTests: XCTestCase {
 
     private func launchPersona() throws {
         let env = ProcessInfo.processInfo.environment
-        guard let hub = env["PERSONA_FOLDS_HUB"] ?? env["PERSONA_MOCK_HUB"] else {
-            throw XCTSkip("needs MOCK_LONG_ASSISTANT=1 MOCK_FOLD_DELAY=2 (PERSONA_FOLDS_HUB)")
-        }
+        let hub = try env["PERSONA_FOLDS_HUB"] ?? env["PERSONA_MOCK_HUB"]
+            ?? UITestHub.url("PERSONA_FOLDS_HUB", flags: "MOCK_LONG_ASSISTANT=1 MOCK_FOLD_DELAY=2")
         app = XCUIApplication()
         launch(["-pairURL", pair(hub), "-dev.openChat", "", "-app.tab", "assistant", "-tab", "assistant", "-openAssistant", Self.main],
                page: "assistant")
     }
 
     private func launchAgent() throws {
-        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
-            throw XCTSkip("needs MOCK_LONG_HISTORY=1 MOCK_AGENTS=1 (PERSONA_MOCK_HUB)")
-        }
+        let hub = try UITestHub.url("PERSONA_MOCK_HUB", flags: "MOCK_LONG_HISTORY=1 MOCK_AGENTS=1")
         app = XCUIApplication()
         launch(["-pairURL", pair(hub), "-openChatsFresh", "YES", "-app.tab", "chats", "-tab", "dev", "-dev.openChat", Self.widget],
                page: "agents")
@@ -93,9 +90,7 @@ final class KeepTappedRowTests: XCTestCase {
 
     /// An Agent's chat with a work line in every turn (`MOCK_TOOL_TURN=1`), the turns before the running one finished.
     private func launchAgentTurns() throws {
-        guard let hub = ProcessInfo.processInfo.environment["PERSONA_TOOL_TURN_HUB"] else {
-            throw XCTSkip("needs MOCK_TOOL_TURN=1 (PERSONA_TOOL_TURN_HUB)")
-        }
+        let hub = try UITestHub.url("PERSONA_TOOL_TURN_HUB", flags: "MOCK_TOOL_TURN=1")
         app = XCUIApplication()
         launch(["-pairURL", pair(hub), "-openChatsFresh", "YES", "-app.tab", "chats", "-tab", "dev", "-dev.openChat", Self.toolTurn],
                page: "agents")

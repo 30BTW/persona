@@ -33,9 +33,16 @@ final class QuestionCardFoldTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Each hub's scripts/mock/mock_hub.py flags (the class comment): the reason a missing hub skips with, and what a run
+    /// that starts the mocks itself (the nightly UI run) reads.
+    private static let hubFlags = ["PERSONA_CARD_HUB": "MOCK_AGENTS=1 MOCK_ASK_LONG=source MOCK_CARD_SOURCE=1",
+                                   "PERSONA_CARD2_HUB": "MOCK_AGENTS=1 MOCK_ASK_LONG=source2 MOCK_CARD_SOURCE=1",
+                                   "PERSONA_TASK_HUB": "MOCK_AGENTS=1 MOCK_TASKS=1 MOCK_CARD_SOURCE=1",
+                                   "PERSONA_BOTH_HUB": "MOCK_AGENTS=1 MOCK_TASKS=1 MOCK_ASK_LONG=source MOCK_CARD_SOURCE=1",
+                                   "PERSONA_BOTH_LONG_HUB": "MOCK_AGENTS=1 MOCK_TASKS=1 MOCK_ASK_LONG=source MOCK_CARD_SOURCE=1 MOCK_TASK_ASK_LONG=1"]
+
     private func hub(_ name: String) throws -> String {
-        guard let hub = ProcessInfo.processInfo.environment[name] else { throw XCTSkip("needs \(name) (see the class comment)") }
-        return hub
+        try UITestHub.url(name, flags: Self.hubFlags[name] ?? "")
     }
 
     /// `keepHeight`: the card height the user chose last stays (`CardHeight`); otherwise each launch starts from the default.

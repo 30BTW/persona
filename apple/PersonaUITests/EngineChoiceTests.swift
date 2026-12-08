@@ -7,9 +7,7 @@ final class EngineChoiceTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        guard let value = ProcessInfo.processInfo.environment["PERSONA_ENGINE_HUB"] else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_ENGINE_HUB)")
-        }
+        let value = try UITestHub.url("PERSONA_ENGINE_HUB")
         hub = value
         _ = try Data(contentsOf: URL(string: hub + "/mock/reset")!)
     }
@@ -195,9 +193,7 @@ final class EngineChoiceTests: XCTestCase {
     }
 
     @MainActor func testPairingFailureStaysOnTheStep() throws {
-        guard let errorHub = ProcessInfo.processInfo.environment["PERSONA_ENGINE_ERROR_HUB"] else {
-            throw XCTSkip("needs MOCK_ENGINE_ERROR=1 hub")
-        }
+        let errorHub = try UITestHub.url("PERSONA_ENGINE_ERROR_HUB", flags: "MOCK_ENGINE_ERROR=1")
         hub = errorHub
         app = XCUIApplication()
         app.launchArguments = ["-openWelcome", "YES", "-pairURL", ""]

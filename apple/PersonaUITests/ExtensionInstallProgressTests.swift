@@ -9,10 +9,13 @@ import XCTest
 final class ExtensionInstallProgressTests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
+    /// Each hub's scripts/mock/mock_hub.py flags (the class comment): the reason a missing hub skips with, and what a run
+    /// that starts the mocks itself (the nightly UI run) reads.
+    private static let hubFlags = ["PERSONA_EXTENSIONS_OPS_HUB": "MOCK_EXTENSIONS=1 MOCK_EXTENSION_OPS=fail",
+                                   "PERSONA_EXTENSIONS_OLD_HUB": "MOCK_EXTENSIONS=1 MOCK_EXTENSION_INSTALL_DELAY=4"]
+
     @MainActor private func launch(hub key: String = "PERSONA_EXTENSIONS_OPS_HUB") throws -> XCUIApplication {
-        guard let hub = env[key] else {
-            throw XCTSkip("needs mock_hub.py with MOCK_EXTENSIONS=1 and MOCK_EXTENSION_OPS=fail (\(key))")
-        }
+        let hub = try UITestHub.url(key, flags: Self.hubFlags[key] ?? "")
         addUIInterruptionMonitor(withDescription: "notifications") { alert in
             for label in ["允许", "Allow"] where alert.buttons[label].exists { alert.buttons[label].tap(); return true }
             return false

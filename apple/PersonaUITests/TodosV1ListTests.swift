@@ -73,7 +73,7 @@ final class TodosV1ListTests: XCTestCase {
     }
 
     @MainActor func testOneNumberEverywhere() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         launch(hub)
         XCTAssertTrue(element("todos.v1").waitForExistence(timeout: 60), "no V1 list:\n\(app.debugDescription)")
         let header = element("todos.section.needs_you")
@@ -102,9 +102,7 @@ final class TodosV1ListTests: XCTestCase {
     }
 
     @MainActor func testAHelloThatComesLateNeverSwapsThePageUp() throws {
-        guard let hub = env["PERSONA_TODOS_LATE_HUB"] else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_TODO_VIEW=late (PERSONA_TODOS_LATE_HUB)")
-        }
+        let hub = try UITestHub.url("PERSONA_TODOS_LATE_HUB", flags: "MOCK_TODO_VIEW=late")
         // The mock's hellos from the start of their sequence, as a fresh mock's, also after an earlier run against it; no
         // app of an earlier run connected to start it early.
         XCUIApplication().terminate()
@@ -153,7 +151,7 @@ final class TodosV1ListTests: XCTestCase {
     /// still at the foot; Someday stays folded at the end. The mock's other to-dos are deleted for it and put back after
     /// (`/mock/reset`).
     @MainActor func testTheCalmListHasNoFilter() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
         let call = { (method: String, path: String) in try self.mock(base, method, path) }
         defer { _ = try? call("GET", "mock/reset") }
@@ -185,7 +183,7 @@ final class TodosV1ListTests: XCTestCase {
     /// none of the cell's own, and their ticks 16 pt inside the card. The list reads a row's insets only from its outermost
     /// view, and rows that set them inside their cell were 20 to 30 pt taller and, on iOS 18 and 27, 20 pt inside.
     @MainActor func testTheRowsAreCompact() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         launch(hub, ["-todos.v1.byProject", "NO", "-todos.v1.sort", "suggested"], layout: "separate")
         XCTAssertTrue(element("todos.v1").waitForExistence(timeout: 60), "no V1 list:\n\(app.debugDescription)")
         // Two rows one under the other in Working: from the first's tick to the second's is the first's cell.
@@ -247,7 +245,7 @@ final class TodosV1ListTests: XCTestCase {
     /// the words; + opens New To-Do. Launched in English only because the system's search controls (its ⌕, Cancel and
     /// ×) carry no identifier and are found by their words; what the test checks of ours is by identifier.
     @MainActor func testTheFilterSearchAndNewToDo() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         // The arrangement as the list starts, whatever an earlier run left on the device.
         launch(hub, ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-todos.v1.byProject", "NO", "-todos.v1.sort", "suggested"],
                layout: "separate")
@@ -349,7 +347,7 @@ final class TodosV1ListTests: XCTestCase {
     /// (docs/lessons/ios.md, a push from an active search). Launched in English only because the system's search
     /// controls carry no identifier and are found by their words; what the test checks of ours is by identifier.
     @MainActor func testTheSearchFindsClosedToDosAndBackKeepsTheWords() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
         defer { _ = try? mock(base, "GET", "mock/reset") }
         _ = try mock(base, "PUT", "api/v1/todos/t08/seen") // seen: Done, no longer Just finished
@@ -601,7 +599,7 @@ final class TodosV1ListTests: XCTestCase {
     /// The list is put back where it rested when its page is made again (another place in between), and stays where it
     /// is when a to-do pushed over it pops.
     @MainActor func testTheListStaysWhereItRested() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         launch(hub, layout: "separate")
         XCTAssertTrue(element("todos.v1").waitForExistence(timeout: 60), "no V1 list:\n\(app.debugDescription)")
         _ = element("todos.row.t01").waitForExistence(timeout: 20)
@@ -723,7 +721,7 @@ final class TodosV1ListTests: XCTestCase {
 
     /// The tick is drawn at once and Undo sends nothing; left alone, the to-do closes on the hub after the window.
     @MainActor func testTickAndUndo() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
         defer { _ = try? mock(base, "GET", "mock/reset") }
         openList(hub, showing: "t11")
@@ -746,7 +744,7 @@ final class TodosV1ListTests: XCTestCase {
 
     /// Someday from the trailing swipe: the row leaves for the Someday fold at once, and the hub has it after the window.
     @MainActor func testSwipeSomeday() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
         defer { _ = try? mock(base, "GET", "mock/reset") }
         openList(hub, showing: "t11")
@@ -763,7 +761,7 @@ final class TodosV1ListTests: XCTestCase {
     /// Delete… asks first, naming the to-do; the row goes at once, Undo brings it back and nothing is deleted; left
     /// alone, the hub deletes it after the window.
     @MainActor func testDeleteAndUndo() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         let base = try XCTUnwrap(URL(string: hub))
         defer { _ = try? mock(base, "GET", "mock/reset") }
         openList(hub, showing: "t11")
@@ -793,7 +791,7 @@ final class TodosV1ListTests: XCTestCase {
     /// Offline, the list's own line says the hub is out of reach, and the shell's pill does not say it again over the
     /// list (docs/apple/shell.md "Said once").
     @MainActor func testOfflineIsSaidOnce() throws {
-        guard let hub = env["PERSONA_TODOS_HUB"] else { throw XCTSkip("needs MOCK_TODO_VIEW=1 (PERSONA_TODOS_HUB)") }
+        let hub = try UITestHub.url("PERSONA_TODOS_HUB", flags: "MOCK_TODO_VIEW=1")
         launch(hub, ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-simulateOffline", "YES"], layout: "separate")
         XCTAssertTrue(element("todos.offline").waitForExistence(timeout: 30), "no offline line:\n\(app.debugDescription)")
         sleep(2) // the pill would have come by now
