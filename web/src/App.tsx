@@ -252,6 +252,40 @@ export function App() {
     };
   }, []);
 
+  // A token link pasted into the address bar of the already-open sign-in page changes only the fragment (UX review
+  // D7): the module-scope takeToken ran once at load and nothing reloads. Take the token on hashchange too, wipe it
+  // from the address bar before the exchange (it must not stay in the URL, history or a copied address), and run the
+  // same join as a link opened at load.
+  const addressJoinInFlight = useRef(false);
+  const joinAddressToken = useCallback(async (href: string) => {
+    const taken = takeToken(href);
+    if (!taken?.token || addressJoinInFlight.current) return;
+    addressJoinInFlight.current = true;
+    window.history.replaceState(window.history.state, "", taken.rest);
+    setLinkError("");
+    setJoining(true);
+    try {
+      await openLinkedToken(taken.token);
+      setAuthed(true);
+    } catch (err) {
+      const msg = errorText(err);
+      const invalid = (err instanceof ApiError && (err.status === 401 || err.status === 403)) || msg === "invalid token";
+      setLinkError(invalid ? t("app.link_token_invalid") : msg);
+      setAuthed(Boolean(getToken())); // still signed in from before: stay in
+    } finally {
+      addressJoinInFlight.current = false;
+      setJoining(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      void joinAddressToken(window.location.href);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [joinAddressToken]);
+
   useEffect(() => {
     handleUnauthorized(() => {
       const wasTemporary = isTemporaryViewSession();

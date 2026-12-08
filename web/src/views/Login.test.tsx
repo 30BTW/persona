@@ -147,6 +147,85 @@ describe("Login", () => {
     type(link, "https://hub.example/#token=jp_abd");
     expect(alert("link")).toBe("");
   });
+
+  it("blocks a plain word as a malformed link before any request (G3)", async () => {
+    const onDone = vi.fn();
+    act(() => root.render(<Login onDone={onDone} />));
+    const field = input(t("login.link_placeholder"));
+    type(field, "hello");
+    await submit(field);
+    expect(fake.pair).not.toHaveBeenCalled();
+    expect(alert("link")).toBe(t("login.err_link_format"));
+    expect(onDone).not.toHaveBeenCalled();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("tells a foreign https URL without a token apart from a rejected sign-in link (G3)", async () => {
+    act(() => root.render(<Login onDone={() => {}} />));
+    const field = input(t("login.link_placeholder"));
+    type(field, "https://example.com/some/page");
+    await submit(field);
+    expect(fake.pair).not.toHaveBeenCalled();
+    expect(alert("link")).toBe(t("login.err_link_not_persona"));
+  });
+
+  it("uses the distinct invalid/used message when the hub rejects a well-formed link (G3)", async () => {
+    fake.pair.mockRejectedValueOnce(new ApiError(401, "Unauthorized", {}));
+    act(() => root.render(<Login onDone={() => {}} />));
+    const field = input(t("login.link_placeholder"));
+    type(field, "https://hub.example.com/#token=jp_used");
+    await submit(field);
+    expect(fake.pair).toHaveBeenCalledTimes(1);
+    expect(alert("link")).toBe(t("login.invalid_link"));
+  });
+
+  it("shows the hub's name and host under the title (D3)", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      String(url).includes("/auth/password/state")
+        ? new Response(
+            JSON.stringify({ enabled: false, hub_id: "hub-1", hub_name: "Home Hub", suite: "opaque-ristretto255-sha512-argon2id-v1" }),
+            { headers: { "Content-Type": "application/json" } },
+          )
+        : new Response("{}", { headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      act(() => root.render(<Login onDone={() => {}} />));
+      await act(async () => {
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      });
+      const title = host.querySelector("#login-title")!;
+      const identity = title.nextElementSibling!;
+      expect(identity.textContent).toContain("Home Hub");
+      expect(identity.textContent).toContain("localhost");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lists the three current platform paths in Help and shares the Apple/Android paths with the QR hint (D1)", async () => {
+    act(() => root.render(<Login onDone={() => {}} />));
+    const helpToggle = host.querySelector<HTMLButtonElement>('button[aria-controls="login-help"]')!;
+    act(() => helpToggle.click());
+    const help = host.querySelector<HTMLElement>("#login-help")!;
+    expect(help.hidden).toBe(false);
+    expect(help.textContent).toContain(t("login.path_web_devices"));
+    expect(help.textContent).toContain(t("login.path_apple_devices"));
+    expect(help.textContent).toContain(t("login.path_android_devices"));
+    expect(help.textContent).toContain(t("login.platform_apple"));
+    // the key panel no longer prints commands or file paths (G1)
+    const keyToggle = host.querySelector<HTMLButtonElement>('button[aria-controls="login-advanced"]')!;
+    act(() => keyToggle.click());
+    const key = host.querySelector<HTMLElement>("#login-advanced")!;
+    expect(key.textContent).toContain(t("login.master_how"));
+    expect(key.textContent).not.toContain("personad hub pair");
+    expect(key.textContent).not.toContain("hub.json");
+    // the key panel offers the plain path to the help steps
+    const toHelp = [...key.querySelectorAll("button")].find((b) => b.textContent?.includes(t("login.get_link")))!;
+    act(() => toHelp.click());
+    expect(help.hidden).toBe(false);
+    expect(key.hidden).toBe(true);
+  });
 });
 
 describe("scanning a code with Persona on a phone (#10291)", () => {

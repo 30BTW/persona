@@ -154,7 +154,10 @@ describe("BrowserLoginQRView", () => {
       );
     });
     expect(host.querySelector("[data-custom-qr]")?.getAttribute("data-rows")).toBe("10,01");
-    expect(host.textContent).toContain(t("login.qr_hint"));
+    // the default hint renders the shared per-platform path nodes (the qr_hint template's placeholders are filled)
+    expect(host.textContent).toContain(t("login.path_apple_devices"));
+    expect(host.textContent).toContain(t("login.path_android_devices"));
+    expect(host.textContent).not.toContain("{apple}");
 
     await act(async () => {
       root.render(
