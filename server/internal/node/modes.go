@@ -482,12 +482,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 			if effortRestart && !p.needsRestartFor(mode) {
 				n.noteModes(id, mode, effort)
 				n.persistModes(id, mode, effort, true)
-				p.mu.Lock()
-				active := p.busy || len(p.tasks) > 0
-				p.mu.Unlock()
-				if !active {
-					n.stopAssistant(id)
-				}
+				n.stopIdleForModeRestart(id, p)
 				n.notifySessions()
 				markChanged()
 				return nil // an active one restarts with it at the next idle message
@@ -498,23 +493,15 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 				n.noteModes(id, mode, "")
 				n.persistModes(id, mode, "", true)
 				p.mu.Lock()
-				active := p.busy || len(p.tasks) > 0
 				tui := p.tui && p.tuiNote == ""
 				p.mu.Unlock()
-				if active && tui {
+				stopped, replaced := n.stopIdleForModeRestart(id, p)
+				if stopped || replaced || tui {
 					n.noteModes(id, "", effort)
 					n.persistModes(id, "", effort)
 					n.notifySessions()
 					markChanged()
-					return nil // both wait for the restart at the next idle message
-				}
-				if !active {
-					n.stopAssistant(id)
-					n.noteModes(id, "", effort)
-					n.persistModes(id, "", effort)
-					n.notifySessions()
-					markChanged()
-					return nil
+					return nil // an active or replaced process restarts with it at the next idle message
 				}
 				mode = "" // Keep the active turn; the next idle message restarts it in bypass mode.
 			}
@@ -1363,6 +1350,27 @@ func (n *Node) syncAssistantModes(ctx context.Context, p *assistantProc) error {
 	}
 	p.mu.Unlock()
 	return n.setAssistantModes(ctx, p, mode, effort)
+}
+
+// stopIdleForModeRestart stops p only if no operation holds assistantLife and p is still the registered, idle process
+// for id. It reports whether p was stopped and whether n.procs[id] already moved on from p.
+func (n *Node) stopIdleForModeRestart(id string, p *assistantProc) (stopped, replaced bool) {
+	unlock, ok := n.assistantLife.tryLock(id)
+	if !ok {
+		n.mu.Lock()
+		replaced = n.procs[id] != p
+		n.mu.Unlock()
+		return false, replaced
+	}
+	defer unlock()
+	if n.stopIdleAssistant(id, p) {
+		n.forgetCacheWarm(id)
+		return true, false
+	}
+	n.mu.Lock()
+	replaced = n.procs[id] != p
+	n.mu.Unlock()
+	return false, replaced
 }
 
 // applyAssistantModes is setAssistantModes for a change made in the app: the list goes out with it at once.

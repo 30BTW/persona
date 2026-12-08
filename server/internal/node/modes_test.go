@@ -625,3 +625,177 @@ func (w *ackControlWriter) Write(b []byte) (int, error) {
 	}
 	return n, err
 }
+
+// Mode and interactive-effort restarts in updateModes must never stop a Claude assistant process that is compacting,
+// holds queued/unacknowledged input, has a pending control request, active recovery, in-flight hook, or assistantLife
+// lock, nor stop a replacement process installed concurrently before the stop runs.
+func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+
+	activeCases := []struct {
+		name string
+		set  func(n *Node, p *assistantProc) func()
+	}{
+		{name: "idle compaction", set: func(_ *Node, p *assistantProc) func() {
+			p.compacting = true
+			return func() {}
+		}},
+		{name: "manual compaction", set: func(_ *Node, p *assistantProc) func() {
+			p.manual = true
+			return func() {}
+		}},
+		{name: "queued input", set: func(_ *Node, p *assistantProc) func() {
+			p.written = []assistantInput{{at: time.Now(), queued: true}}
+			return func() {}
+		}},
+		{name: "unacknowledged input", set: func(_ *Node, p *assistantProc) func() {
+			p.lifecycle = true
+			p.written = []assistantInput{{at: time.Now()}}
+			return func() {}
+		}},
+		{name: "pending control", set: func(_ *Node, p *assistantProc) func() {
+			p.controls = map[string]chan assistantControlResponse{"req-1": make(chan assistantControlResponse, 1)}
+			return func() {}
+		}},
+		{name: "active recovery", set: func(n *Node, p *assistantProc) func() {
+			n.mu.Lock()
+			n.recoveries = map[string]*assistantTurnRecovery{id: {proc: p}}
+			n.mu.Unlock()
+			return func() {}
+		}},
+		{name: "active hook flight", set: func(n *Node, _ *assistantProc) func() {
+			return n.hookFlights.enter(id)
+		}},
+		{name: "assistantLife held", set: func(n *Node, _ *assistantProc) func() {
+			return n.assistantLife.lock(id)
+		}},
+	}
+
+	for _, tc := range activeCases {
+		t.Run("bypass restart keeps "+tc.name, func(t *testing.T) {
+			n := assistantNode(t)
+			n.modes = map[string]sessionModes{}
+			n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
+			p, sink := fakeAssistant(n, id, "default")
+			cleanup := tc.set(n, p)
+			defer cleanup()
+
+			if err := n.setModes(context.Background(), id, proto.ModeBypass, ""); err != nil {
+				t.Fatalf("setModes: %v", err)
+			}
+			n.mu.Lock()
+			kept := n.procs[id] == p
+			n.mu.Unlock()
+			if !kept || sink.closed {
+				t.Fatalf("process was stopped during %s: kept=%v closed=%v", tc.name, kept, sink.closed)
+			}
+			if st, _ := n.state.get(id); st.AppMode != proto.ModeBypass {
+				t.Fatalf("AppMode=%q, want %q", st.AppMode, proto.ModeBypass)
+			}
+		})
+	}
+
+	for _, tc := range activeCases {
+		t.Run("interactive effort restart keeps "+tc.name, func(t *testing.T) {
+			n := assistantNode(t)
+			n.modes = map[string]sessionModes{}
+			n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
+			p, sink := fakeAssistant(n, id, proto.ModeBypass)
+			p.tui = true
+			p.effort = "low"
+			cleanup := tc.set(n, p)
+			defer cleanup()
+
+			if err := n.setModes(context.Background(), id, "", "high"); err != nil {
+				t.Fatalf("setModes: %v", err)
+			}
+			n.mu.Lock()
+			kept := n.procs[id] == p
+			n.mu.Unlock()
+			if !kept || sink.closed {
+				t.Fatalf("interactive process was stopped during %s: kept=%v closed=%v", tc.name, kept, sink.closed)
+			}
+			if st, _ := n.state.get(id); st.AppEffort != "high" {
+				t.Fatalf("AppEffort=%q, want high", st.AppEffort)
+			}
+		})
+	}
+
+	t.Run("bypass restart does not kill concurrently replaced process", func(t *testing.T) {
+		n := assistantNode(t)
+		n.modes = map[string]sessionModes{}
+		n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
+		oldProc, oldSink := fakeAssistant(n, id, "default")
+		replacement, replSink := fakeAssistant(n, id, "default")
+		// Restore oldProc as registered, then swap to replacement inside persistModes right before the stop step.
+		n.mu.Lock()
+		n.procs[id] = oldProc
+		n.mu.Unlock()
+		swapped := false
+		n.state.persist = func(_ string, v sessionState) {
+			if !swapped && v.AppMode == proto.ModeBypass {
+				swapped = true
+				n.mu.Lock()
+				n.procs[id] = replacement
+				n.mu.Unlock()
+			}
+		}
+
+		if err := n.setModes(context.Background(), id, proto.ModeBypass, "high"); err != nil {
+			t.Fatalf("setModes: %v", err)
+		}
+		if !swapped {
+			t.Fatal("persist hook did not swap process")
+		}
+		n.mu.Lock()
+		got := n.procs[id]
+		n.mu.Unlock()
+		if got != replacement || replSink.closed {
+			t.Fatalf("replacement process was killed: got=%p want=%p closed=%v", got, replacement, replSink.closed)
+		}
+		if oldSink.closed || strings.Contains(oldSink.String(), "apply_flag_settings") {
+			t.Fatalf("stale old process was touched after replacement: closed=%v written=%q", oldSink.closed, oldSink.String())
+		}
+		if st, _ := n.state.get(id); st.AppMode != proto.ModeBypass || st.AppEffort != "high" {
+			t.Fatalf("persisted state=%+v, want AppMode=%q AppEffort=high", st, proto.ModeBypass)
+		}
+	})
+
+	t.Run("interactive effort restart does not kill concurrently replaced process", func(t *testing.T) {
+		n := assistantNode(t)
+		n.modes = map[string]sessionModes{}
+		n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
+		oldProc, oldSink := fakeAssistant(n, id, proto.ModeBypass)
+		oldProc.tui = true
+		oldProc.effort = "low"
+		replacement, replSink := fakeAssistant(n, id, proto.ModeBypass)
+		n.mu.Lock()
+		n.procs[id] = oldProc
+		n.mu.Unlock()
+		swapped := false
+		n.state.persist = func(_ string, v sessionState) {
+			if !swapped && v.AppEffort == "high" {
+				swapped = true
+				n.mu.Lock()
+				n.procs[id] = replacement
+				n.mu.Unlock()
+			}
+		}
+
+		if err := n.setModes(context.Background(), id, "", "high"); err != nil {
+			t.Fatalf("setModes: %v", err)
+		}
+		if !swapped {
+			t.Fatal("persist hook did not swap process")
+		}
+		n.mu.Lock()
+		got := n.procs[id]
+		n.mu.Unlock()
+		if got != replacement || replSink.closed || oldSink.closed {
+			t.Fatalf("replacement killed or old touched: got=%p want=%p replClosed=%v oldClosed=%v", got, replacement, replSink.closed, oldSink.closed)
+		}
+		if st, _ := n.state.get(id); st.AppEffort != "high" {
+			t.Fatalf("persisted AppEffort=%q, want high", st.AppEffort)
+		}
+	})
+}
