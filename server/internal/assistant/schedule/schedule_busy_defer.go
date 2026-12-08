@@ -1,0 +1,354 @@
+package schedule
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
+)
+
+// errScheduledBusyDeferred marks a runTaskTracked call whose send was refused with a confirmed-undelivered busy
+// contract. The caller (dispatchClaimedScheduledRun) owns the durable release and re-arm; no run is recorded and no
+// failure notice is sent on this path.
+var errScheduledBusyDeferred = errors.New("scheduled dispatch busy deferred")
+
+// skipOwnSessionBusy preserves the existing semantics for a recurring task whose own dedicated conversation
+// (RunSessionID) is still on its previous round or waiting on the user: record one RunSkipped(ErrTaskBusy) so the
+// task does not stack a second run in the same conversation, and tell the waiting owner once. A manual "Run now"
+// is answered busy_wait in the app and does not push.
+func (c *Component) skipOwnSessionBusy(ctx context.Context, t Task, run ScheduleRun, m assistantwire.Device, manual bool) (proto.Session, error) {
+	c.host.Logf("task %s: its conversation %s is still on the last run; skipped", t.ID, textfmt.Short(t.RunSessionID))
+	run.MachineID, run.SessionID = t.RunMachineID, t.RunSessionID
+	err := c.SkipRun(run, ErrTaskBusy)
+	if !manual {
+		c.TellWaitingSkip(ctx, t, m)
+	}
+	return proto.Session{}, err
+}
+
+// busyHoldPoll is how soon RunDue re-checks a source conversation held for an active turn when no idle edge wakes
+// the loop earlier. The SessionsUpdated idle edge makes the wake immediate.
+const busyHoldPoll = 10 * time.Second
+
+// busyWake is a one-shot idle-edge signal for one busy-deferred dispatch waiting on a target conversation.
+type busyWake struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+func newBusyWake() *busyWake { return &busyWake{ch: make(chan struct{})} }
+
+func (w *busyWake) signal() { w.once.Do(func() { close(w.ch) }) }
+
+// sessionWorking reports whether a session row currently has a turn starting or running. StateWorking covers the
+// manager-derived state (including background work); StatusWorking/Starting are the node's live signals.
+func sessionWorking(s proto.Session) bool {
+	return s.Status == proto.StatusWorking || s.State == proto.StateWorking || s.Starting
+}
+
+func (c *Component) busyRetryDelayFor(attempt int) time.Duration {
+	if c.busyRetryDelay != nil {
+		return c.busyRetryDelay(attempt)
+	}
+	return scheduledrun.BusyRetryDelay(attempt)
+}
+
+func (c *Component) busyBudgetFor(repeat string, everyMinutes int) time.Duration {
+	if c.busyBudget != nil {
+		return c.busyBudget(repeat, everyMinutes)
+	}
+	return scheduledrun.BusyWaitBudget(repeat, everyMinutes)
+}
+
+// SessionsUpdated is the session-list idle edge, called by the root next to drainRelays whenever a machine's session
+// list arrives. It wakes RunDue for source tasks held on a working conversation and releases the early-wake channels
+// of busy-deferred dispatches whose target is no longer working. It is a Component method on purpose: it adds no
+// method to schedule.Host (the Host width ratchet stays at its baseline).
+func (c *Component) SessionsUpdated(machine string, list []proto.Session) {
+	idle := map[[2]string]bool{}
+	for i := range list {
+		s := &list[i]
+		if !sessionWorking(*s) && s.SessionID != "" {
+			idle[[2]string{machine, s.SessionID}] = true
+		}
+	}
+	if len(idle) == 0 {
+		return
+	}
+	woke := false
+	c.busyMu.Lock()
+	for key := range idle {
+		for w := range c.busyWaiters[key] {
+			w.signal()
+			woke = true
+		}
+		if len(c.busyHeld[key]) > 0 {
+			woke = true
+		}
+	}
+	c.busyMu.Unlock()
+	if woke {
+		c.WakeSchedule()
+	}
+}
+
+// runDueBusyHold keeps a due source-conversation task unconsumed while its target session is starting or running a
+// turn. It returns true when RunDue must skip the task this turn: Enabled is not consumed, At is not advanced and no
+// ScheduleRun or dispatch wait is written, so each task has at most one pending occurrence. One-off holds are bounded
+// by BusyWaitBudget so a stuck conversation reaches the durable defer/terminal-alert path; recurring source tasks
+// hold until idle and settle through the existing cadence / dailyCatchUp semantics.
+func (c *Component) runDueBusyHold(ctx context.Context, t *Task, now time.Time, held map[string]time.Time) bool {
+	if !t.ContinuesSource() || t.SessionID == "" {
+		return false
+	}
+	sess, ok := c.host.Session(ctx, t.MachineID, t.SessionID)
+	if !ok || !sessionWorking(sess) {
+		c.clearBusyHold(t.ID)
+		return false
+	}
+	key := [2]string{t.MachineID, t.SessionID}
+	if t.Repeat == RepeatOnce {
+		c.busyMu.Lock()
+		since, known := c.busyHoldSince[t.ID]
+		if !known {
+			since = now
+			if c.busyHoldSince == nil {
+				c.busyHoldSince = map[string]time.Time{}
+			}
+			c.busyHoldSince[t.ID] = now
+		}
+		over := now.Sub(since) >= c.busyBudgetFor(t.Repeat, t.EveryMinutes)
+		c.busyMu.Unlock()
+		if over {
+			c.clearBusyHold(t.ID)
+			return false
+		}
+	}
+	held[t.ID] = now.Add(busyHoldPoll)
+	c.addBusyHold(key, t.ID)
+	return true
+}
+
+func (c *Component) addBusyHold(key [2]string, taskID string) {
+	c.busyMu.Lock()
+	defer c.busyMu.Unlock()
+	if c.busyHeld == nil {
+		c.busyHeld = map[[2]string]map[string]struct{}{}
+	}
+	set := c.busyHeld[key]
+	if set == nil {
+		set = map[string]struct{}{}
+		c.busyHeld[key] = set
+	}
+	set[taskID] = struct{}{}
+}
+
+// clearBusyHold forgets a task's RunDue hold start and its registration on every target key.
+func (c *Component) clearBusyHold(taskID string) {
+	c.busyMu.Lock()
+	defer c.busyMu.Unlock()
+	delete(c.busyHoldSince, taskID)
+	for key, set := range c.busyHeld {
+		delete(set, taskID)
+		if len(set) == 0 {
+			delete(c.busyHeld, key)
+		}
+	}
+}
+
+func (c *Component) registerBusyWaiter(key [2]string) *busyWake {
+	w := newBusyWake()
+	c.busyMu.Lock()
+	defer c.busyMu.Unlock()
+	if c.busyWaiters == nil {
+		c.busyWaiters = map[[2]string]map[*busyWake]struct{}{}
+	}
+	set := c.busyWaiters[key]
+	if set == nil {
+		set = map[*busyWake]struct{}{}
+		c.busyWaiters[key] = set
+	}
+	set[w] = struct{}{}
+	return w
+}
+
+func (c *Component) unregisterBusyWaiter(key [2]string, w *busyWake) {
+	c.busyMu.Lock()
+	defer c.busyMu.Unlock()
+	if set := c.busyWaiters[key]; set != nil {
+		delete(set, w)
+		if len(set) == 0 {
+			delete(c.busyWaiters, key)
+		}
+	}
+}
+
+// markBusy records the confirmed busy refusal on the in-flight dispatch tracker.
+func (tr *scheduledDispatchTracker) markBusy(err error, machine, session string) {
+	tr.busyDeferred = true
+	tr.busyErr = err
+	tr.busyMachine = machine
+	tr.busySession = session
+}
+
+// scheduledDispatchOnceID returns the stable node idempotency key for a scheduled send. A claimed dispatch carries
+// the occurrence's persisted due/startedAt, which stays identical across busy backoff retries and manager restart
+// recovery (the restored run's wall-clock `now` is not the occurrence identity). Direct RunTask calls without a
+// tracker derive the key from the call's due/now.
+func scheduledDispatchOnceID(dispatch *scheduledDispatchTracker, t Task, due, now time.Time) string {
+	if dispatch != nil && dispatch.onceID != "" {
+		return dispatch.onceID
+	}
+	return scheduledrun.DispatchOnceID(t.ID, due, now)
+}
+
+// deferBusyScheduledDispatch settles a claimed DelayedScheduledDispatch whose send came back as a confirmed
+// undelivered busy refusal. Inside the budget it releases the CAS claim back to pending with the bounded backoff and
+// the updated BusySince/BusyAttempts, then arms a retry that the session-idle edge can wake early. At budget
+// exhaustion it records a terminal outcome (one-off RunFailed with DeliveryUnknown=false plus the failure alert;
+// recurring RunSkipped(ErrTaskBusy) plus TellWaitingSkip) and removes the wait.
+func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w DelayedWait, token string, cause error, machine, session string) {
+	d := w.Dispatch
+	if d == nil {
+		return
+	}
+	now := c.scheduleNow().UTC()
+	busySince := cmp.Or(d.BusySince, now)
+	attempts := d.BusyAttempts + 1
+	if now.Sub(busySince) >= c.busyBudgetFor(cur.Repeat, cur.EveryMinutes) {
+		c.settleBusyBudgetExhausted(ctx, cur, w, token, cause, now)
+		return
+	}
+	nextAt := now.Add(c.busyRetryDelayFor(d.BusyAttempts))
+	updated, ok, err := c.releaseBusyDispatchForRetry(ctx, w.ID, token, nextAt, busySince, attempts)
+	if err != nil {
+		c.host.Logf("release busy scheduled dispatch %s: %v", w.ID, err)
+		return
+	}
+	if !ok {
+		return // the claim was fenced or recovered by another incarnation
+	}
+	key := [2]string{machine, session}
+	wake := c.registerBusyWaiter(key)
+	c.sched.startInflight()
+	go func() {
+		defer c.sched.endInflight()
+		c.runBusyDeferredRetry(c.host.RunCtx(), updated, cur, key, wake)
+	}()
+}
+
+// releaseBusyDispatchForRetry returns the claimed dispatch to the unclaimed pending state with its next probe time
+// and the accumulated busy bookkeeping in one CAS document update.
+func (c *Component) releaseBusyDispatchForRetry(ctx context.Context, id, token string, nextAt, busySince time.Time, attempts int) (DelayedWait, bool, error) {
+	var updated DelayedWait
+	released := false
+	err := c.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
+		for i := range doc.Waits {
+			w := &doc.Waits[i]
+			if w.ID != id || w.Claim != token || w.Unknown {
+				continue
+			}
+			w.Claim = ""
+			w.At = nextAt.UTC()
+			if w.Dispatch != nil {
+				w.Dispatch.BusySince = busySince.UTC()
+				w.Dispatch.BusyAttempts = attempts
+			}
+			updated = *w
+			released = true
+			return true, nil
+		}
+		return false, nil
+	})
+	return updated, released, err
+}
+
+// runBusyDeferredRetry waits for the backoff deadline or the target's idle edge, claims the released wait, and runs
+// the same claimed-dispatch path again. A manager restart instead recovers the persisted unclaimed wait through
+// RestoreDelayedWaits.
+func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, cur Task, key [2]string, wake *busyWake) {
+	defer c.unregisterBusyWaiter(key, wake)
+	timer := time.NewTimer(time.Until(w.At))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-wake.ch:
+	case <-timer.C:
+	}
+	if ctx.Err() != nil || c.host.IsStopping() {
+		return
+	}
+	token := randomHex(16)
+	claimNow := c.scheduleNow().UTC()
+	if w.At.After(claimNow) {
+		// The persisted deadline is the backoff fence; an early idle wake claims at that fence rather than waiting
+		// for the wall-clock delay.
+		claimNow = w.At
+	}
+	claimed, ok, err := c.ClaimDelayedWait(ctx, w.ID, token, claimNow)
+	if err != nil {
+		c.host.Logf("claim busy retry %s: %v", w.ID, err)
+		return
+	}
+	if !ok {
+		return
+	}
+	c.dispatchClaimedScheduledRun(cur, claimed, token, false)
+}
+
+// settleBusyBudgetExhausted writes the terminal outcome for an occurrence that stayed busy beyond its budget and
+// removes its delayed dispatch. The one-off path alerts explicitly (never silently disappears); the recurring path
+// keeps the existing busy-skip semantics and tells the waiting owner once.
+func (c *Component) settleBusyBudgetExhausted(ctx context.Context, cur Task, w DelayedWait, token string, cause error, now time.Time) {
+	d := w.Dispatch
+	if cur.Repeat == RepeatOnce {
+		run := ScheduleRun{
+			ID:              "run_" + w.ID,
+			Kind:            cur.Kind(),
+			RefID:           cur.ID,
+			Title:           cur.Label(),
+			Due:             d.Due,
+			At:              now,
+			Status:          RunFailed,
+			Error:           cause.Error(),
+			DeliveryUnknown: false, // the busy refusal proved nothing was delivered
+			Of:              d.StartedAt,
+			MachineID:       cur.MachineID,
+			SessionID:       cur.SessionID,
+		}
+		id, _ := c.recordRunResult(run)
+		run.ID = id
+		if cur.PageID != "" {
+			c.host.PageStatusChanged(cur.PageID)
+		} else {
+			c.OneOffFailed(ctx, cur, run)
+		}
+	} else {
+		run := ScheduleRun{
+			ID:        "run_" + w.ID,
+			Kind:      cur.Kind(),
+			RefID:     cur.ID,
+			Title:     cur.Label(),
+			Due:       d.Due,
+			At:        now,
+			Status:    RunSkipped,
+			Of:        d.StartedAt,
+			MachineID: cur.MachineID,
+			SessionID: cur.SessionID,
+		}
+		c.SkipRun(run, ErrTaskBusy)
+		if m, ok := c.host.Device(ctx, cur.MachineID); ok {
+			c.TellWaitingSkip(ctx, cur, m)
+		}
+	}
+	if err := c.CompleteDelayedWait(context.Background(), w.ID, token); err != nil {
+		c.host.Logf("finish exhausted busy dispatch %s: %v", w.ID, err)
+	}
+}

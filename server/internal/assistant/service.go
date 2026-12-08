@@ -1676,9 +1676,10 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	if s.retractConfirmedStartUnknowns(ctx, d.Sessions) {
 		s.drainRelays(d.MachineID, d.Sessions)
 	}
-	s.undeliveredSeen(d)                      // kept owner messages go once their conversation runs again (undelivered.go)
-	s.viewsComp().ViewActionsSeen(d)          // pending card actions retry once their conversation settles (views/view_actions.go)
-	s.originsChanged(d.MachineID, d.Sessions) // conversations from before origins were noted (origins.go)
+	s.schedule().SessionsUpdated(d.MachineID, d.Sessions) // session idle edge: wake busy-held schedules and busy-deferred retries
+	s.undeliveredSeen(d)                                  // kept owner messages go once their conversation runs again (undelivered.go)
+	s.viewsComp().ViewActionsSeen(d)                      // pending card actions retry once their conversation settles (views/view_actions.go)
+	s.originsChanged(d.MachineID, d.Sessions)             // conversations from before origins were noted (origins.go)
 	// The conversations' spaces, before what may tell an extension of a to-do (conversation_space.go).
 	s.conversationSpacesListed(d.MachineID, d.Sessions)
 	s.todosSessionsChanged(ctx, d)

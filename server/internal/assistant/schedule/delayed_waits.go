@@ -19,6 +19,9 @@ const (
 	DelayedScheduledDispatch delayedWaitKind = "scheduled_run_dispatch"
 	DelayedReceiptRecheck    delayedWaitKind = "task_receipt_recheck"
 	DelayedFanoutWake        delayedWaitKind = "conversation_fanout_wake"
+	// DelayedOneOffRetry is the single confirmed-not-started retry of a one-off task (oneOffNotStarted), persisted
+	// so a manager restart does not lose the follow-up's only second chance.
+	DelayedOneOffRetry delayedWaitKind = "scheduled_oneoff_retry"
 )
 
 type DelayedWait struct {
@@ -31,6 +34,7 @@ type DelayedWait struct {
 	Dispatch *ScheduledRunDispatch `json:"dispatch,omitempty"`
 	Receipt  *receiptRecheck       `json:"receipt,omitempty"`
 	Fanout   *fanoutWake           `json:"fanout,omitempty"`
+	OneOff   *oneOffRetryWait      `json:"oneoff_retry,omitempty"`
 	// Replace is local-only: persistence superseded an older binding, so its earlier map entry must not block this timer.
 	Replace bool `json:"-"`
 }
@@ -710,6 +714,23 @@ func (s *Component) RestoreDelayedWaits(ctx context.Context) bool {
 				s.delayedRestored[w.ID] = true
 				s.host.ArmFanoutWake(w, true)
 			}
+		case DelayedOneOffRetry:
+			if w.OneOff == nil {
+				continue
+			}
+			if w.Claim != "" {
+				// A crash after the claim but before/during the retry: return the claim to pending so the retry
+				// runs again; RetryStillDue suppresses it if the retried run already landed.
+				if _, err := s.releaseDelayedWait(ctx, w.ID, w.Claim, time.Now()); err != nil {
+					s.logf("release claimed one-off retry %s: %v", w.ID, err)
+					restored = false
+					continue
+				}
+				w.Claim = ""
+				w.At = time.Now()
+			}
+			s.delayedRestored[w.ID] = true
+			go s.RunOneOffRetry(ctx, w)
 		}
 	}
 	if restored {

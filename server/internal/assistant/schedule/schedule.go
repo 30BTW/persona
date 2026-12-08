@@ -2576,6 +2576,11 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 			held[t.ID] = now.Add(scheduleIdle)
 			continue
 		}
+		// A source conversation already running a turn (or starting one) holds the due task without consuming
+		// Enabled or advancing At; SessionsUpdated wakes this loop the moment the session goes idle.
+		if c.runDueBusyHold(ctx, t, now, held) {
+			continue
+		}
 		// End time reached: turn it off and record a skip. Do not run, and do not move At.
 		if t.Repeat != RepeatOnce && !t.Until.IsZero() && !now.Before(t.Until) {
 			reason := i18n.T(c.host.Lang(ctx), "assistant-schedule.until")
@@ -3030,6 +3035,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			// then) it moved the main conversation onto another one (plain claude, not logged in there) for good (#1518).
 			params, err := c.taskSourceParams(ctx, t, c.host.DirectionTaskPrompt(ctx, t, due, now, loc, manual, kb), sourceCwd, c.host.Lang(ctx))
 			if err == nil {
+				params["once_id"] = scheduledDispatchOnceID(dispatch, t, due, now)
 				if err := c.host.ValidateTaskSelections(ctx, t.MachineID, t.SessionID, params, t.PromptSelections); err != nil {
 					return c.failTaskRun(ctx, t, run, err, false)
 				}
@@ -3046,6 +3052,12 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 				// Offline/no-device and capability-gate errors are pre-dispatch; gone is a resume-only preflight refusal.
 				// A lost RPC answer or closed link says nothing about whether the turn already started.
 				unsent = TaskSourceDefinitelyUnsent(err, t.SessionID)
+				if err != nil && !manual && dispatch.busyDeferrable && scheduledrun.IsBusyRefusal(err) {
+					// Confirmed undelivered busy/retirement refusal (including a legacy node's bare sentinel):
+					// release the durable dispatch claim and defer with backoff instead of failing the follow-up.
+					dispatch.markBusy(err, m.ID, t.SessionID)
+					return proto.Session{}, errScheduledBusyDeferred
+				}
 			}
 			if err == nil {
 				run.MachineID, run.SessionID = t.MachineID, t.SessionID
@@ -3113,13 +3125,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			run.ConversationReason = "execution_changed"
 			c.host.Logf("task %s: the assistant moved off %s, its conversation %s stays there; starting a new one", t.ID, t.RunMachineID, textfmt.Short(t.RunSessionID))
 		case t.Repeat != RepeatOnce && c.SessionBusy(ctx, m.ID, t.RunSessionID):
-			c.host.Logf("task %s: its conversation %s is still on the last run; skipped", t.ID, textfmt.Short(t.RunSessionID))
-			run.MachineID, run.SessionID = t.RunMachineID, t.RunSessionID
-			err := c.SkipRun(run, ErrTaskBusy)
-			if !manual { // Run now is answered busy_wait in the app
-				c.TellWaitingSkip(ctx, t, m)
-			}
-			return proto.Session{}, err
+			return c.skipOwnSessionBusy(ctx, t, run, m, manual)
 		case fresh || clean:
 			// Keep the prior session for busy detection, then start a new one below.
 		default:
@@ -3128,6 +3134,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			resumed.LegacyCompatible = ex.LegacyCompatible && (t.RunExecution == nil || t.RunExecution.LegacyCompatible) &&
 				c.host.TaskOwnOrigin(ctx, t) && !c.MayBeMain(ctx, t.RunSessionID)
 			params := TaskResumeParams(t, TaskPrompt(t, due, now, loc, manual, kb, true), resumed)
+			params["once_id"] = scheduledDispatchOnceID(dispatch, t, due, now)
 			err := c.host.Models().FinishModel(ctx, "task."+t.ID, params, assistantwire.ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort})
 			preparationFailed := err != nil // no task text has been sent while building the model parameters
 			if err == nil {
@@ -3146,6 +3153,12 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 				c.host.Logf("task %s ran %s after its time (its conversation %s)", t.ID, lateness(due, time.Now()), textfmt.Short(t.RunSessionID))
 				startRun(&m)
 				return proto.Session{MachineID: t.RunMachineID, SessionID: t.RunSessionID}, nil
+			}
+			if err != nil && !manual && dispatch.busyDeferrable && scheduledrun.IsBusyRefusal(err) {
+				// TOCTOU between the SessionBusy cache check and the resume: the runner was retiring or the slot
+				// collided. Defer durably like the source branch instead of reporting RunFailed.
+				dispatch.markBusy(err, m.ID, t.RunSessionID)
+				return proto.Session{}, errScheduledBusyDeferred
 			}
 			if !taskConversationUnavailable(err, t.RunSessionID) {
 				return c.failTaskRun(ctx, t, run, err, !preparationFailed && c.host.SendUnknown(err))
@@ -3315,20 +3328,9 @@ func (c *Component) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRu
 	if c.host.RunRetry() > 0 {
 		delay = c.host.RunRetry()
 	}
-	go func() {
-		time.Sleep(delay)
-		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		cur, ok := c.RetryStillDue(cctx, t.ID, run)
-		cancel()
-		if !ok || c.host.IsStopping() {
-			return
-		}
-		c.sched.startInflight()
-		defer c.sched.endInflight()
-		if _, err := c.RunTask(cur, time.Now(), time.Now(), false, true); err != nil {
-			c.host.Logf("task %s retry: %v", t.ID, err)
-		}
-	}()
+	// With a store the single retry is a persisted delayed wait so a manager restart does not lose the one-off's
+	// only second chance; without a store (unit tests / store-less runs) keep the in-memory delayed goroutine.
+	c.scheduleOneOffNotStartedRetry(t, run, delay)
 }
 
 // SessionBusy: the conversation is on a foreground turn, or it stopped waiting for the user on something it raised

@@ -17,28 +17,23 @@ import (
 // main conversation and leader conversations alike; they are the manager's, and the queue (assistant.relay) keeps
 // its shape.
 //
-// The owner-turn gate (#6394) gives the owner's input priority for the round it starts. The gate ends when a session
-// list shows the conversation stopped after showing it working, and on safety limits when the list says nothing.
+// The owner-turn gate (#6394) gives the owner's input priority for the round it starts; it ends when a session list
+// shows the conversation stopped after working, or on its safety limits when the list says nothing.
 
 var (
 	// ownerPresentFor is how long after the owner's last message in a conversation nothing from the system is
 	// delivered to it.
 	ownerPresentFor = 2 * time.Minute
-	// relayRankMaxWait bounds priority overtaking among eligible messages. New automatic input must not
-	// consume every idle boundary ahead of an older ordinary relay.
+	// relayRankMaxWait bounds priority overtaking so new automatic input cannot consume every idle boundary ahead of an older relay.
 	relayRankMaxWait = 5 * time.Minute
-	// relayDecisionMax is the longest a message that waits on a decision is held for a present owner, counted from
-	// when it queued: the time a card stays on one rung (askHoldFor).
+	// relayDecisionMax is the longest a decision-waiting message is held for a present owner, from when it queued (askHoldFor).
 	relayDecisionMax = 5 * time.Minute
-	// relaySupervisionMax is the longest a non-decision supervision digest (such as completed task reports or reviews)
-	// is held for a continuously active owner, counted from when it queued: once reached, it delivers as one merged
-	// summary in the next gap between owner turns instead of starving indefinitely while the owner keeps chatting.
+	// relaySupervisionMax caps how long a non-decision supervision digest (completed reports, reviews) is held for a
+	// continuously active owner; once reached it delivers as one merged summary in the next owner-turn gap.
 	relaySupervisionMax = 10 * time.Minute
-	// ownerTurnStartWait is the safety limit for an owner-turn gate whose round no session list ever shows working
-	// (a send the node refused, a conversation the list dropped): it releases anyway so the queue cannot stick.
+	// ownerTurnStartWait is the safety cap for an owner-turn gate no session list shows working (refused send, dropped list).
 	ownerTurnStartWait = time.Minute
-	// ownerTurnMax is the hard cap for a gate whose round a list keeps showing working without an end (a reconnect
-	// back to the same turn, a stuck node). The owner speaking again refreshes it.
+	// ownerTurnMax is the hard cap for a gate whose round stays working without an end (reconnect, stuck node); a new owner message refreshes it.
 	ownerTurnMax = 30 * time.Minute
 )
 
@@ -61,9 +56,8 @@ func (msg relayMsg) rankIn(lead bool) int {
 }
 
 // waitsOnDecision: somebody waits on what the conversation decides about the signal, so a present owner holds the
-// supervision message no longer than relayDecisionMax. Narrower than immediate (custodyClass, #22427), which is how
-// soon it goes out: work handed back with its result (it looks finished, its Agent reported it done, a retry started
-// it, a reply batch settled) goes at once, yet nobody waits on an answer; work that stopped without one does wait.
+// supervision message at most relayDecisionMax. Narrower than immediate (custodyClass, #22427): finished work handed
+// back with its result goes at once, while work that stopped without an answer waits.
 func (g superviseSignal) waitsOnDecision() bool {
 	switch g.Kind {
 	case sigReview, sigStarted, sigAgentSendReplies:
@@ -102,10 +96,9 @@ func (msg relayMsg) queuedAs(old relayMsg) relayMsg {
 	return msg
 }
 
-// replacing is msg taking queued message old's place at now. It has waited since old was queued (queuedAs), so a
-// message replaced again and again still comes to the end of its hold and its queue wait is the whole wait. One that
-// only now waits on a decision counts its relayDecisionMax from now: it starts with the decision, not with the
-// ordinary message it merged into.
+// replacing is msg taking queued message old's place at now; it has waited since old queued (queuedAs), so repeated
+// replacement keeps the whole queue wait. A message that only now waits on a decision counts relayDecisionMax from
+// now (the decision starts it, not the ordinary message it merged into).
 func (msg relayMsg) replacing(old relayMsg, now time.Time) relayMsg {
 	msg = msg.queuedAs(old)
 	msg.DecisionAt = time.Time{}
@@ -343,7 +336,8 @@ func (b *relayBook) ownerRoundsSeenLocked(list []proto.Session, now time.Time) {
 	}
 }
 
-// ownersPresent is when the owner last spoke in each conversation they are present in at now.
+// ownersPresent is when the owner last spoke in each conversation they are present in at now: the 2-minute spoke
+// window, plus an owner-turn gate still within its hard cap (the user's round keeps running after the spoke ages out).
 func (s *Service) ownersPresent(now time.Time) map[string]time.Time {
 	b := &s.relays
 	b.mu.Lock()
@@ -355,6 +349,11 @@ func (s *Service) ownersPresent(now time.Time) map[string]time.Time {
 	for id, spoke := range b.st.Spoke {
 		if now.Sub(spoke) < ownerPresentFor {
 			present[id] = spoke
+		}
+	}
+	for id, turn := range b.ownerTurns {
+		if now.Sub(turn.at) < ownerTurnMax && turn.at.After(present[id]) {
+			present[id] = turn.at
 		}
 	}
 	return present

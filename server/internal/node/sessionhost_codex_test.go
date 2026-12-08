@@ -143,7 +143,7 @@ func TestCodexRestoreRefusesForeignAdapterState(t *testing.T) {
 			if _, err := (codexRunner{agent: runnerRuntimeCodex}).restore(context.Background(), nil, e, nil); err == nil {
 				t.Fatal("restored")
 			}
-			if _, owned := ownedRunners.Load(string(e.Conv)); owned {
+			if runnerSlots.owner(string(e.Conv)) != nil {
 				t.Fatal("a refused restore took the runner")
 			}
 		})

@@ -880,10 +880,12 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	if rec.Conv != id {
 		return nil, errors.New("adapter state names another conversation")
 	}
-	if _, taken := ownedRunners.LoadOrStore(id, struct{}{}); taken {
-		return nil, errors.New("runner conversation already owned")
+	dataDir := n.dir
+	runner := &runnerProcess{conv: id, runtime: entry.Runtime, ends: runnerproto.Endpoints{CacheBase: rec.CacheBase}}
+	if err := runnerSlots.acquireRunnerSlot(ctx, id, runner); err != nil {
+		return nil, err
 	}
-	release := func() { ownedRunners.Delete(id) }
+	release := func() { runnerSlots.release(id, runner) }
 	cleanup := release
 	releaseGates := func() {}
 	if rec.Gate {
@@ -907,9 +909,8 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	client, meta := s.client, s.meta
 	// Inputs go on numbered above what the runner already wrote to the CLI, whichever node wrote them.
 	runnerInputs.Restore(entry.Conv, max(entry.InSeq, client.InSeq()))
-	dataDir := n.dir
-	runner := &runnerProcess{conv: id, runtime: entry.Runtime, cleanup: cleanup, ends: runnerproto.Endpoints{CacheBase: rec.CacheBase},
-		retire: func() { retireRunnerRecord(dataDir, id) }}
+	runner.cleanup = cleanup
+	runner.retire = func() { retireRunnerRecord(dataDir, id) }
 	if rec.Gate {
 		runner.ends.GateBase = "adopted" // the forwarder lives in the runner; only "has a gate" matters here
 	}

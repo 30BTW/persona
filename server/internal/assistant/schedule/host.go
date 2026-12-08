@@ -315,6 +315,18 @@ type Component struct {
 	failureNoticeNow func() time.Time
 	// turnPoll is how often a run's watcher reads its turn (0: TurnPollInterval; tests shorten it).
 	turnPoll time.Duration
+
+	// Busy-defer edge machinery (schedule_busy_defer.go): busyWaiters holds the early-wake channels of durable
+	// busy-deferred dispatches keyed by machine NUL conversation; busyHeld tracks the RunDue pre-dispatch holds for
+	// the same keys; busyHoldSince records when each one-off hold started for its budget. All are in-memory only;
+	// the durable authority is assistant.delayed_waits.
+	busyMu        sync.Mutex
+	busyWaiters   map[[2]string]map[*busyWake]struct{}
+	busyHeld      map[[2]string]map[string]struct{}
+	busyHoldSince map[string]time.Time
+	// busyRetryDelay and busyBudget override the pure scheduledrun policies in tests; nil uses the production ladder.
+	busyRetryDelay func(attempt int) time.Duration
+	busyBudget     func(repeat string, everyMinutes int) time.Duration
 }
 
 // New is the schedule component on h, its books empty as the Service's were.

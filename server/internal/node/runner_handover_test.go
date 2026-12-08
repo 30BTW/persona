@@ -173,7 +173,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if err != nil || tx.ID != "u1" || !tx.Exited || tx.Outcomes[id] != "handed_over" || !slices.Equal(tx.Runners, []string{id}) {
 		t.Fatalf("transaction %+v (%v)", tx, err)
 	}
-	if _, owned := ownedRunners.Load(id); owned {
+	if runnerSlots.owner(id) != nil {
 		t.Fatal("the exited image still owns the runner")
 	}
 	store := handover.NewStore(runnerHandoverStoreDir(dir))

@@ -47,6 +47,12 @@ type ScheduledRunDispatch struct {
 	QuietOK         bool      `json:"quiet_ok,omitempty"`
 	StateRunKey     string    `json:"state_run_key,omitempty"`
 	StateRevision   uint64    `json:"state_revision,omitempty"`
+
+	// BusySince is when the current busy-defer window started (the first confirmed busy refusal of this occurrence);
+	// BusyAttempts counts the busy re-probes. Both are additive optional JSON fields: older managers ignore them and
+	// there is no DB migration (the dispatch document lives in the settings CAS store).
+	BusySince    time.Time `json:"busy_since,omitzero"`
+	BusyAttempts int       `json:"busy_attempts,omitempty"`
 }
 
 func (d *ScheduledRunDispatch) SetWatching(run ScheduleRun, machineName, promptRunID string, quietOK bool, stateRunKey string, stateRevision uint64) {
@@ -78,6 +84,19 @@ type scheduledDispatchTracker struct {
 	token    string
 	watching bool
 	baseline scheduledrun.Baseline
+	// onceID is the deterministic node idempotency key for this occurrence, derived from the persisted dispatch's
+	// due/startedAt so busy retries and a manager restart redeliver under the same key. Empty for direct RunTask
+	// calls, which derive the key from their due/now arguments.
+	onceID string
+	// busyDeferrable marks the DelayedScheduledDispatch path (dispatchClaimedScheduledRun); the usage-limit retry
+	// tracker has its own recovery and must not take the busy-defer branch.
+	busyDeferrable bool
+	// busyDeferred is set when the send ended in a confirmed-undelivered busy refusal; the remaining fields carry
+	// the refusal and its target for the durable release/re-arm.
+	busyDeferred bool
+	busyErr      error
+	busyMachine  string
+	busySession  string
 }
 
 // scheduledDispatchPlan is the outcome of validating an unclaimed pending dispatch against live schedule state.
@@ -334,8 +353,19 @@ func (s *Component) dispatchClaimedScheduledRun(cur Task, w DelayedWait, token s
 			runNow = now
 		}
 	}
-	tracker := &scheduledDispatchTracker{waitID: w.ID, token: token}
+	tracker := &scheduledDispatchTracker{
+		waitID:         w.ID,
+		token:          token,
+		busyDeferrable: true,
+		onceID:         scheduledrun.DispatchOnceID(d.TaskID, d.Due, d.StartedAt),
+	}
 	_, _ = s.runTaskTracked(cur, d.Due, runNow, false, false, tracker)
+	if tracker.busyDeferred {
+		// The claim is released back to pending with busy backoff (or the occurrence is settled at budget); the
+		// wait must NOT be completed here.
+		s.deferBusyScheduledDispatch(context.Background(), cur, w, token, tracker.busyErr, tracker.busyMachine, tracker.busySession)
+		return
+	}
 	if !tracker.watching {
 		if err := s.CompleteDelayedWait(context.Background(), w.ID, token); err != nil {
 			s.logf("finish scheduled dispatch %s: %v", w.ID, err)

@@ -267,7 +267,7 @@ func TestAssistantRunnerReclaimsWhatAnEarlierNodeLeft(t *testing.T) {
 					t.Fatal("a second launch reclaimed a runner this process owns")
 				}
 				// The node process that launched it is gone: nothing of this process owns the runner any more.
-				ownedRunners.Delete(id)
+				runnerSlots.release(id, p.runner)
 			} else {
 				leaveOwnerlessRunnerNames(t, dir, id)
 			}

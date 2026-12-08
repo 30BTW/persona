@@ -498,7 +498,9 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	n.cancelAssistantRecovery(id)
 	n.stopAssistantProcessAndForgetTasks(id)
 	stopAndWait([]*assistantProc{p})
-	waitRunnerRetiredForRestart(p)
+	// The runner slot retirement is no longer waited on by a per-call-site helper: the owner stop-and-send's next
+	// spawn reaches runnerSlots.acquireRunnerSlot, which waits bounded for this retiring runner's slot release and
+	// returns a structured busy refusal only on a genuine live collision.
 	n.notifySessionsSoon()
 	lang := i18n.From(ctx)
 	out := make([]string, 0, len(stopped))
