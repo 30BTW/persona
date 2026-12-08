@@ -34,6 +34,8 @@ import (
 //	history/STOP                   there: nothing is read until a person resumes (kb_history_resume, or deleting it)
 //	history/log-YYYY-MM-DD.jsonl   one line per call: time, method, a keyed hash of the chat, duration, result
 //	history/log.key                the key of those hashes (0600)
+//	history/media-staging/         fetched page images kept across an aborted page's resume (#26616); bounded and
+//	                               TTL-pruned, rebuildable from the source, excluded from backups like attachments/
 //
 // And before every run, a backup of the data directory beside it (<parent>/kb-backups/), at most three kept.
 
@@ -328,7 +330,7 @@ func backupKB(data string, now time.Time) (string, error) {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		if d.IsDir() && (d.Name() == "attachments" || slash == kb.SearchIndexDir) {
+		if d.IsDir() && (d.Name() == "attachments" || d.Name() == mediaStagingDirName || slash == kb.SearchIndexDir) {
 			return filepath.SkipDir
 		}
 		if slash == ".lock" || slash == historyDirName+"/"+historyLockName {

@@ -1088,6 +1088,7 @@ func TestHistoryBackups(t *testing.T) {
 		".lock":                                  "",
 		"history/run.lock":                       "{}",
 		"history/plan-x.json":                    "{}",
+		"history/media-staging/abc123":           `{"mime":"image/png","data":"cG5n"}`,
 		kb.SearchIndexDir + "/manifest.json":     "{}",
 		kb.SearchIndexDir + "/seg-1.idx":         "idx",
 	} {
@@ -1149,7 +1150,7 @@ func TestHistoryBackups(t *testing.T) {
 	}
 	for _, f := range files {
 		if strings.Contains(f, "attachments") || strings.Contains(f, ".pcm") || strings.HasSuffix(f, ".lock") ||
-			strings.Contains(f, "/"+kb.SearchIndexDir) {
+			strings.Contains(f, "/"+kb.SearchIndexDir) || strings.Contains(f, "media-staging") {
 			t.Fatalf("archived %s", f)
 		}
 	}

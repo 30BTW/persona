@@ -333,6 +333,7 @@ func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, 
 	}
 	facts := chatFacts(d.source, w.chat)
 	opt := kb.HistoryWrite{Mode: historyMode(w.need), Chat: &facts}
+	writeOK := false
 	// Judge the batch with the same per-source history view the plan and the windows used: when the source has an
 	// independent History[source].Messages rule set, WriteHistory must not fall back to the daily selection (which
 	// could store or attribute the window messages differently).
@@ -341,7 +342,15 @@ func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, 
 		opt.Selection = &view
 	}
 	if d.info.Media {
-		opt.Download = d.download(ctx, w)
+		page := newMediaStagingPage(d.data, d.source, w.chat.ID)
+		opt.Download = d.download(ctx, w, page)
+		// The page's day files are merged only when WriteHistory returns nil; an aborted download returns
+		// ErrDownloadAborted and keeps the staging entries for the resume.
+		defer func() {
+			if writeOK {
+				page.commit()
+			}
+		}()
 	}
 	if len(nearMine) > 0 {
 		opt.NearMine = func(m kb.SourceMessage) bool { return nearMine[historyKey(m)] }
@@ -350,6 +359,7 @@ func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, 
 		opt.NearMention = func(m kb.SourceMessage) bool { return nearMention[historyKey(m)] }
 	}
 	added, err := historyWriteKB(e, ctx, d.kbChat(w), msgs, opt)
+	writeOK = err == nil
 	if errors.Is(err, kb.ErrDownloadAborted) {
 		if h := d.takeHalt(); h != nil {
 			return 0, h
@@ -448,8 +458,13 @@ func historyFrom(msgs []kb.SourceMessage, cut time.Time) []kb.SourceMessage {
 // already (the page read again after a stop) is not asked for again. A transient error pauses and asks for the same
 // image again. A stop (a timeout, an unknown error, the gate during the wait, a pause that ran out) aborts the page's
 // write (kb.ErrDownloadAborted): the halt is acted on once WriteHistory returns, and the page is read again later.
-func (d *historyDriver) download(ctx context.Context, w historyWork) kb.DownloadFunc {
+//
+// page records the references this page touches and owns the staging lifecycle: fetched bytes are persisted in the
+// on-disk media-staging cache so an aborted page's images survive into the resume (and a driver/process restart),
+// and the entries are released once the page's day files are written.
+func (d *historyDriver) download(ctx context.Context, w historyWork, page *mediaStagingPage) kb.DownloadFunc {
 	filing := w.chat.FiledAs
+	_ = pruneMediaStaging(d.data, d.now())
 	abort := func(err error) error {
 		d.halted = err
 		return kb.ErrDownloadAborted
@@ -459,7 +474,16 @@ func (d *historyDriver) download(ctx context.Context, w historyWork) kb.Download
 			return kb.ErrDownloadAborted
 		}
 		if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			page.add(ref)
 			return nil
+		}
+		// #26616: a previous attempt of this same page (possibly in another process) may already have fetched this
+		// reference and staged its bytes before a later image aborted the page write. Reuse those bytes instead of
+		// asking the source again; they still pass saveHistoryImage's validation and the Engine's content-addressed
+		// placement, which deduplicates the blob in attachments/by-hash.
+		if staged, ok := loadMediaStaging(d.data, filing, w.chat.ID, ref); ok {
+			page.add(ref)
+			return saveHistoryImage(staged, dst)
 		}
 		for {
 			var m connectorwire.Media
@@ -491,6 +515,14 @@ func (d *historyDriver) download(ctx context.Context, w historyWork) kb.Download
 				return c.err
 			}
 			saveErr := saveHistoryImage(m, dst)
+			if saveErr == nil {
+				page.add(ref)
+				// Persist the fetched bytes before the page write can abort on a later image: the resume (or a
+				// restarted driver) reuses them via the staging cache instead of re-reading the source (#26616).
+				if stageErr := storeMediaStaging(d.data, filing, w.chat.ID, ref, m, d.now()); stageErr != nil {
+					d.logf("kbhistory: stage media %s: %v", ref, stageErr)
+				}
+			}
 			if err := d.after(ctx, c); err != nil {
 				d.halted = err // after the image is saved: the next one aborts, or the page is written and the run ends
 			}

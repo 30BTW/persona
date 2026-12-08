@@ -225,6 +225,7 @@ Exclusions are case-insensitive. Directory paths are relative to the configured 
     STOP                    # There: nothing is read until a person resumes
     log-YYYY-MM-DD.jsonl    # One line per call, no contents
     log.key                 # The key of the log's chat hashes
+    media-staging/          # Fetched page images kept across an aborted page's resume (#26616); bounded, TTL-pruned, rebuildable, excluded from backups
   .search/                  # The search index ("Search index" below): worked out from the files above, never searched itself
     manifest.json           # Which of the files below make up the index, and what it was built with
     seg-<n>.idx             # Segments: of each file read, its path, mtime, size and keys
