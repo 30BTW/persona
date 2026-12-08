@@ -29,7 +29,7 @@ import { setConversationTopicsBarShown } from "../../lib/conversation-topics-bar
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { PHONE, useMedia } from "../../lib/viewport";
-import { Button, cx, Spinner, toast } from "../../ui/atoms";
+import { Button, cx, Dialog, Spinner, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 
 export interface ConversationTopicsBarProps {
@@ -115,6 +115,10 @@ export default function ConversationTopicsBar({
   const [addResolution, setAddResolution] = useState("");
   const [adding, setAdding] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  // One-click resolve of a topic that has no conclusion yet must collect a nonblank resolution: the server rejects a
+  // resolved row with an empty resolution (400 conversation_topics_invalid, #21118).
+  const [resolveTarget, setResolveTarget] = useState<ConversationTopic | null>(null);
+  const [resolveNote, setResolveNote] = useState("");
 
   const toggleRef = useRef<HTMLButtonElement>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
@@ -255,7 +259,7 @@ export default function ConversationTopicsBar({
     toast(errorText(e), "error");
   }, [loadBoard]);
 
-  const handleStatusChange = useCallback(async (topic: ConversationTopic, nextStatus: ConversationTopicStatus) => {
+  const patchTopicStatus = useCallback(async (topic: ConversationTopic, nextStatus: ConversationTopicStatus, resolution?: string) => {
     const board = boardRef.current;
     if (!board || mutatingId) return;
     setMutatingId(topic.id);
@@ -263,16 +267,57 @@ export default function ConversationTopicsBar({
       const updated = await patchConversationTopic(
         sid,
         topic.id,
-        { expected_version: board.version, status: nextStatus },
+        {
+          expected_version: board.version,
+          status: nextStatus,
+          // A resolved row must carry a nonblank conclusion; the server validates this and rejects an empty one (#21118).
+          ...(resolution !== undefined ? { resolution } : {}),
+        },
         { manager },
       );
       applyRead(updated, { fromMutation: true });
+      return true;
     } catch (e) {
       handleMutationError(e);
+      return false;
     } finally {
       if (mountedRef.current) setMutatingId(null);
     }
   }, [sid, manager, mutatingId, applyRead, handleMutationError]);
+
+  const handleStatusChange = useCallback(async (topic: ConversationTopic, nextStatus: ConversationTopicStatus) => {
+    await patchTopicStatus(topic, nextStatus);
+  }, [patchTopicStatus]);
+
+  // The row's one-click Resolve action: a topic that already has a conclusion (e.g. a reopened one) keeps and resends
+  // it; a bare pending topic opens the note dialog so the PATCH never hits the server's resolved-needs-resolution 400.
+  const handleResolveRequest = useCallback((topic: ConversationTopic) => {
+    const existing = topic.resolution?.trim();
+    if (existing) {
+      void patchTopicStatus(topic, "resolved", existing);
+      return;
+    }
+    setResolveNote("");
+    setResolveTarget(topic);
+  }, [patchTopicStatus]);
+
+  const handleResolveNoteConfirm = useCallback(async () => {
+    const topic = resolveTarget;
+    const note = resolveNote.trim();
+    if (!topic || !note || mutatingId) return;
+    const ok = await patchTopicStatus(topic, "resolved", note);
+    // Keep the dialog open on failure so the owner can correct the note or retry; the error is toasted by the handler.
+    if (ok && mountedRef.current) {
+      setResolveTarget(null);
+      setResolveNote("");
+    }
+  }, [resolveTarget, resolveNote, mutatingId, patchTopicStatus]);
+
+  const closeResolveDialog = useCallback(() => {
+    if (mutatingId) return;
+    setResolveTarget(null);
+    setResolveNote("");
+  }, [mutatingId]);
 
   const handleRestore = useCallback(async (topicId: string) => {
     const board = boardRef.current;
@@ -319,8 +364,12 @@ export default function ConversationTopicsBar({
   const handleAddSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
     const title = addTitle.trim();
+    const resolution = addResolution.trim();
     const board = boardRef.current;
     if (!title || adding) return;
+    // A resolved topic needs a nonblank conclusion on the server contract (#21118); the submit button is disabled
+    // until the note is present, and this guard keeps programmatic submits honest.
+    if (addStatus === "resolved" && !resolution) return;
     setAdding(true);
     try {
       const updated = await addConversationTopic(
@@ -329,7 +378,7 @@ export default function ConversationTopicsBar({
           expected_version: board?.version ?? 0,
           title,
           status: addStatus,
-          resolution: addStatus === "resolved" && addResolution.trim() ? addResolution.trim() : undefined,
+          resolution: addStatus === "resolved" ? resolution : undefined,
         },
         { manager },
       );
@@ -348,6 +397,10 @@ export default function ConversationTopicsBar({
 
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== "Escape" || !open) return;
+    // The resolve-note Dialog is portaled above the drawer and owns Escape through the overlay stack's
+    // useEscapeClose. The drawer's section handler must not stop the event (which would starve the window
+    // handler) and collapse the drawer while the dialog is open (#21132 ARK P2).
+    if (resolveTarget) return;
     const target = e.target as HTMLElement | null;
     if (addOpen && target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
       e.stopPropagation();
@@ -357,7 +410,7 @@ export default function ConversationTopicsBar({
     e.stopPropagation();
     setOpen(false);
     toggleRef.current?.focus();
-  }, [open, addOpen]);
+  }, [open, addOpen, resolveTarget]);
 
   const handleJump = useCallback((e: MouseEvent<HTMLAnchorElement>, topic: ConversationTopic) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -591,7 +644,7 @@ export default function ConversationTopicsBar({
                     <Button size="sm" tone="quiet" type="button" onClick={() => setAddOpen(false)}>
                       {t("conversation-topics.add_cancel")}
                     </Button>
-                    <Button size="sm" tone="primary" type="submit" busy={adding} disabled={!addTitle.trim()} testId="topics-add-submit">
+                    <Button size="sm" tone="primary" type="submit" busy={adding} disabled={!addTitle.trim() || (addStatus === "resolved" && !addResolution.trim())} testId="topics-add-submit">
                       {t("conversation-topics.add_submit")}
                     </Button>
                   </div>
@@ -615,7 +668,7 @@ export default function ConversationTopicsBar({
                     manager={manager}
                     onJump={handleJump}
                     onOpenTodo={onOpenTodo}
-                    onResolve={(topic) => void handleStatusChange(topic, "resolved")}
+                    onResolve={handleResolveRequest}
                     onReopen={(topic) => void handleStatusChange(topic, "needs_action")}
                     onDelete={(topic) => void handleDelete(topic)}
                   />
@@ -632,7 +685,7 @@ export default function ConversationTopicsBar({
                     manager={manager}
                     onJump={handleJump}
                     onOpenTodo={onOpenTodo}
-                    onResolve={(topic) => void handleStatusChange(topic, "resolved")}
+                    onResolve={handleResolveRequest}
                     onReopen={(topic) => void handleStatusChange(topic, "needs_action")}
                     onDelete={(topic) => void handleDelete(topic)}
                   />
@@ -649,7 +702,7 @@ export default function ConversationTopicsBar({
                     manager={manager}
                     onJump={handleJump}
                     onOpenTodo={onOpenTodo}
-                    onResolve={(topic) => void handleStatusChange(topic, "resolved")}
+                    onResolve={handleResolveRequest}
                     onReopen={(topic) => void handleStatusChange(topic, "needs_action")}
                     onDelete={(topic) => void handleDelete(topic)}
                   />
@@ -659,6 +712,51 @@ export default function ConversationTopicsBar({
           </div>
         </div>
       )}
+
+      <Dialog
+        open={resolveTarget !== null}
+        onClose={closeResolveDialog}
+        title={t("conversation-topics.resolve_dialog_title")}
+        width={460}
+        footer={
+          <>
+            <Button size="sm" tone="quiet" onClick={closeResolveDialog} testId="topics-resolve-cancel">
+              {t("conversation-topics.add_cancel")}
+            </Button>
+            <Button
+              size="sm"
+              tone="primary"
+              busy={mutatingId === resolveTarget?.id}
+              disabled={!resolveNote.trim()}
+              onClick={() => void handleResolveNoteConfirm()}
+              testId="topics-resolve-confirm"
+            >
+              {t("conversation-topics.action_resolve")}
+            </Button>
+          </>
+        }
+      >
+        <div data-testid="topics-resolve-dialog" className="flex flex-col gap-2">
+          <p className="text-sm font-medium text-ink">{resolveTarget?.title}</p>
+          <label className="flex flex-col gap-1 text-xs text-ink-2">
+            <span>{t("conversation-topics.resolve_note_label")}</span>
+            <textarea
+              data-testid="topics-resolve-note"
+              value={resolveNote}
+              onChange={(e) => setResolveNote(e.target.value)}
+              rows={3}
+              maxLength={240}
+              autoFocus
+              placeholder={t("conversation-topics.resolve_note_placeholder")}
+              aria-label={t("conversation-topics.resolve_note_label")}
+              className="w-full resize-y rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+            />
+          </label>
+          {!resolveNote.trim() && (
+            <p className="text-submeta leading-relaxed text-ink-3">{t("conversation-topics.resolve_note_required")}</p>
+          )}
+        </div>
+      </Dialog>
     </section>
   );
 }
