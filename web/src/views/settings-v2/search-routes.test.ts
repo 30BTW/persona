@@ -68,7 +68,8 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["labs", { category: "labs" }, [
     "labs", "todo-detail-layout-lab", "verify-drawer-lab", "review-report-lab", "configuration-assistant-todos-v2-todos_v2",
     "configuration-assistant-tasks-kernel-tasks_kernel", "configuration-assistant-timeline-highlights-timeline_highlights",
-    "configuration-assistant-agents-highlights-agents_highlights", "configuration-terminal-renderer",
+    "configuration-assistant-agents-highlights-agents_highlights",
+    "configuration-assistant-worktree-build-cache-worktree_build_cache", "configuration-terminal-renderer",
     "configuration-sidebar-derived-nav-derived_nav",
   ]],
   ["devices", { category: "devices" }, ["devices", "browser-extension"]],
