@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -647,8 +648,11 @@ func TestTaskAnsweredAndRouted(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("route: %d %s", w.Code, w.Body)
 	}
+	// The owner's words reach the Agent with the conversation as their source (#26561), so its computer does not
+	// report them as the owner typing there.
 	_, sends := tn.calls()
-	if len(sends) != 1 || sends[0]["session_id"] != "s1" || sends[0]["text"] != "第 5 条也改了" {
+	if want := prompts.MessageSourceText("第 5 条也改了", prompts.SentSource("conv1", "第 5 条也改了")); len(sends) != 1 ||
+		sends[0]["session_id"] != "s1" || sends[0]["text"] != want {
 		t.Fatalf("session.send = %+v", sends)
 	}
 	// Another conversation cannot reach this task.
