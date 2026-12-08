@@ -365,11 +365,58 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 		if r.Machine != d.ID {
 			continue
 		}
-		keep := slices.Contains(listed, r.Launcher)
-		if !keep && len(r.Endpoints) > 0 {
-			keep = slices.ContainsFunc(r.Endpoints, func(ep assistantwire.EndpointHealth) bool { return slices.Contains(listed, ep.Launcher) })
+		if len(r.Endpoints) > 0 {
+			var kept, dropped []assistantwire.EndpointHealth
+			for _, ep := range r.Endpoints {
+				name := ep.Launcher
+				if name == "" && len(r.Endpoints) == 1 {
+					name = r.Launcher
+				}
+				if name != "" && slices.Contains(listed, name) {
+					kept = append(kept, ep)
+				} else {
+					dropped = append(dropped, ep)
+				}
+			}
+			if len(kept) == 0 {
+				delete(b.Recs, key)
+				delete(b.RecheckAt, key)
+				delete(b.RecheckAt, HealthKey(d.ID, r.Launcher))
+				for _, ep := range dropped {
+					if ep.Launcher != "" {
+						delete(b.RecheckAt, HealthKey(d.ID, ep.Launcher))
+					}
+				}
+				removed = true
+				continue
+			}
+			if len(dropped) > 0 {
+				r.Endpoints = kept
+				if len(r.TransientMisses) > 0 {
+					r.TransientMisses = maps.Clone(r.TransientMisses)
+				}
+				for _, ep := range dropped {
+					if ep.Launcher != "" {
+						delete(b.RecheckAt, HealthKey(d.ID, ep.Launcher))
+						delete(r.TransientMisses, ep.Launcher)
+					}
+				}
+				if len(r.TransientMisses) == 0 {
+					r.TransientMisses = nil
+				}
+				if !slices.ContainsFunc(kept, func(ep assistantwire.EndpointHealth) bool {
+					return ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit)
+				}) {
+					r.ResetsAt, r.LimitModels, r.LimitResets = nil, nil, nil
+				}
+				aggregateEndpoints(r, cmp.Or(kept[0].Launcher, r.Launcher))
+				b.rev++
+				r.Rev = b.rev
+				removed = true
+			}
+			continue
 		}
-		if !keep {
+		if !slices.Contains(listed, r.Launcher) {
 			delete(b.Recs, key)
 			delete(b.RecheckAt, key)
 			delete(b.RecheckAt, HealthKey(d.ID, r.Launcher))
