@@ -29,6 +29,13 @@ func (s *batchAssistantStore) PutSettings(ctx context.Context, values map[string
 
 func setupModelPolicyHub(t *testing.T) (*Hub, http.Handler, *atomic.Int32) {
 	t.Helper()
+	// No ~/.zshrc launchers: plain claude alone, as a node with Claude Code installed lists it (node
+	// mergeLaunchers), plus the managed channels. An empty answer would be no list (assistant LaunchersHere).
+	return setupModelPolicyHubWithLaunchers(t, []any{map[string]any{"name": "claude", "display_name": "Claude Code"}})
+}
+
+func setupModelPolicyHubWithLaunchers(t *testing.T, nodeLaunchers []any) (*Hub, http.Handler, *atomic.Int32) {
+	t.Helper()
 	h := newTestHub(t)
 	h.store = &batchAssistantStore{assistantStore: &assistantStore{memStore: newMemStore(), cfg: assistant.Settings{MachineID: "box"}}}
 	m := newMachine(h, MachineConfig{ID: "box", Name: "Work Box"})
@@ -43,9 +50,7 @@ func setupModelPolicyHub(t *testing.T) (*Hub, http.Handler, *atomic.Int32) {
 	nodePeer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case "launchers.list":
-			// No ~/.zshrc launchers: plain claude alone, as a node with Claude Code installed lists it (node
-			// mergeLaunchers), plus the managed channels. An empty answer would be no list (assistant LaunchersHere).
-			return map[string]any{"launchers": []any{map[string]any{"name": "claude", "display_name": "Claude Code"}}}, nil
+			return map[string]any{"launchers": nodeLaunchers}, nil
 		case "launchers.models":
 			var req struct {
 				Name string `json:"name"`
@@ -247,6 +252,41 @@ func TestStartModelPolicyAndLauncherRefusals(t *testing.T) {
 			t.Fatalf("continuation missing launcher = %d %v", code, out)
 		}
 	})
+}
+
+func TestEmptyLauncherListDoesNotBlockStartsButEnforcesFixedCatalog(t *testing.T) {
+	h, mux, starts := setupModelPolicyHubWithLaunchers(t, []any{})
+
+	// Right after a hub restart, a node may answer an empty launcher list before reporting its shell catalog.
+	// Explicit launchers are not refused on an empty list, while fixed-channel catalogs still enforce model_not_offered.
+	code, out := call(t, mux, http.MethodPost, "/api/v1/sessions", h.cfg.Token,
+		`{"machine_id":"box","launcher":"gateway","prompt":"hello"}`)
+	if code != http.StatusOK && code != http.StatusCreated {
+		t.Fatalf("POST /sessions with empty launcher list = %d %v, want success", code, out)
+	}
+	code, out = call(t, mux, http.MethodPost, "/api/v1/assistant/conversations", h.cfg.Token,
+		`{"purpose":"lark.agent","machine_id":"box","launcher":"gateway","prompt":"hello"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST /assistant/conversations with empty launcher list = %d %v, want 200", code, out)
+	}
+
+	before := starts.Load()
+	code, out = call(t, mux, http.MethodPost, "/api/v1/assistant/conversations", h.cfg.Token,
+		`{"purpose":"lark.agent","machine_id":"box","launcher":"synth-fixed-claude","model":"synth-missing","prompt":"hello"}`)
+	if code != http.StatusConflict || out["code"] != proto.CodeModelNotOffered {
+		t.Fatalf("assistant start fixed unlisted with empty launcher list = %d %v", code, out)
+	}
+	if avail := stringSlice(out["available_models"]); !slices.Equal(avail, []string{"synth-alpha", "synth-beta"}) {
+		t.Fatalf("available_models = %v, want [synth-alpha synth-beta]", avail)
+	}
+	code, out = call(t, mux, http.MethodPost, "/api/v1/sessions", h.cfg.Token,
+		`{"machine_id":"box","launcher":"synth-fixed-claude","model":"synth-missing","prompt":"hello"}`)
+	if code != http.StatusConflict || out["code"] != proto.CodeModelNotOffered {
+		t.Fatalf("direct session fixed unlisted with empty launcher list = %d %v", code, out)
+	}
+	if starts.Load() != before {
+		t.Fatalf("node start RPC must not run when fixed-channel model is refused")
+	}
 }
 
 func stringSlice(v any) []string {

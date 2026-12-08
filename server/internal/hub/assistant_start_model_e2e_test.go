@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -312,6 +313,25 @@ func TestAssistantStartModelPersistsAcrossFollowUpsAndRefusesRemovedModel(t *tes
 	if p := lastSent(); p["launcher"] != "synth-fixed-claude" || p["model"] != "synth-gamma" || p["effort"] != "high" {
 		t.Fatalf("default conversation stopped following lark.agent: %v", p)
 	}
+
+	// 9. When a follow-up message on a default-opened lark.agent conversation explicitly names a model, that model
+	// persists for subsequent model-less follow-ups.
+	code, out = call(t, mux, http.MethodPost, "/api/v1/sessions/box/"+defSID+"/messages", h.cfg.Token,
+		`{"text":"explicit model on default lark conv","model":"synth-alpha","effort":"low"}`)
+	if code != http.StatusOK {
+		t.Fatalf("default conv explicit model = %d %v", code, out)
+	}
+	if p := lastSent(); p["launcher"] != "synth-fixed-claude" || p["model"] != "synth-alpha" || p["effort"] != "low" {
+		t.Fatalf("default conv explicit model params = %v", p)
+	}
+	code, out = call(t, mux, http.MethodPost, "/api/v1/sessions/box/"+defSID+"/messages", h.cfg.Token,
+		`{"text":"follow-up after explicit model on default lark conv"}`)
+	if code != http.StatusOK {
+		t.Fatalf("default conv model-less after switch = %d %v", code, out)
+	}
+	if p := lastSent(); p["launcher"] != "synth-fixed-claude" || p["model"] != "synth-alpha" || p["effort"] != "low" {
+		t.Fatalf("default conv did not keep explicit follow-up model: %v", p)
+	}
 }
 
 func TestAssistantStartModelEndToEndWithRealNodeAndFakeClaude(t *testing.T) {
@@ -598,5 +618,77 @@ done
 	}
 	if got := strings.Count(readFile("stdin.jsonl"), `"subtype":"set_model"`); got != setModelAfterTurn3 {
 		t.Fatalf("turn 4 triggered unexpected set_model (%d -> %d): %s", setModelAfterTurn3, got, readFile("stdin.jsonl"))
+	}
+}
+
+func TestUnpickedMainAndTaskKeepFollowingAssistantSetting(t *testing.T) {
+	h := newTestHub(t)
+	h.store = &assistantStore{memStore: newMemStore(), cfg: assistant.Settings{MachineID: "box", Launcher: "ccc", Main: "main-1"}}
+	m := newMachine(h, MachineConfig{ID: "box", Name: "box"})
+	h.byID["box"] = m
+	h.machines = append(h.machines, m)
+
+	hubIn, nodeOut := io.Pipe()
+	nodeIn, hubOut := io.Pipe()
+	hubPeer, nodePeer := rpc.New("h", hubOut), rpc.New("n", nodeOut)
+	var mu sync.Mutex
+	var got map[string]any
+	nodePeer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		switch method {
+		case "session.send":
+			mu.Lock()
+			got = map[string]any{}
+			_ = json.Unmarshal(params, &got)
+			mu.Unlock()
+		case "launchers.list":
+			return map[string]any{"launchers": []any{map[string]any{"name": "other"}, map[string]any{"name": "ccc"}}}, nil
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); _ = hubOut.Close(); _ = nodeOut.Close() })
+	go func() { _ = hubPeer.Serve(ctx, hubIn) }()
+	go func() { _ = nodePeer.Serve(ctx, nodeIn) }()
+
+	m.mu.Lock()
+	m.peer, m.online = hubPeer, true
+	m.info.Home = "/home/u"
+	m.sessions = []proto.Session{
+		{SessionID: "main-1", Launcher: "ccc", Assistant: true, Cwd: "/home/u/.persona/assistant"},
+		{SessionID: "daily-4", Launcher: "ccc", Assistant: true, Cwd: "/home/u/.persona/assistant"},
+	}
+	m.mu.Unlock()
+	seedTasks(t, h, schedule.Task{ID: "r", Title: "Daily", Repeat: "daily", Time: "09:00", Enabled: true, RunMachineID: "box", RunSessionID: "daily-4"})
+	if err := h.store.PutSetting(context.Background(), "execution.discovered_opt_in", map[string]any{
+		"version":     1,
+		"initialized": true,
+		"enabled": []map[string]any{
+			{"machine": "box", "launcher": "other", "enabled": true},
+			{"machine": "box", "launcher": "ccc", "enabled": true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	connectAssistant(t, h)
+	mux := h.routes()
+
+	for _, tc := range []struct{ sid, body, wantLauncher, wantModel string }{
+		{"main-1", `{"text":"hi","launcher":"other"}`, "other", ""},
+		{"main-1", `{"text":"plain after launcher"}`, "ccc", ""},
+		{"main-1", `{"text":"hi","model":"m3"}`, "ccc", "m3"},
+		{"main-1", `{"text":"plain after model"}`, "ccc", ""},
+		{"daily-4", `{"text":"hi","launcher":"other"}`, "other", ""},
+		{"daily-4", `{"text":"plain task after launcher"}`, "ccc", ""},
+	} {
+		if code, out := call(t, mux, http.MethodPost, "/api/v1/sessions/box/"+tc.sid+"/messages", h.cfg.Token, tc.body); code != http.StatusOK {
+			t.Fatalf("%s %s: %d %v", tc.sid, tc.body, code, out)
+		}
+		mu.Lock()
+		l, _ := got["launcher"].(string)
+		model, _ := got["model"].(string)
+		mu.Unlock()
+		if l != tc.wantLauncher || model != tc.wantModel {
+			t.Errorf("%s %s: launcher=%q model=%q, want (%q, %q)", tc.sid, tc.body, l, model, tc.wantLauncher, tc.wantModel)
+		}
 	}
 }
