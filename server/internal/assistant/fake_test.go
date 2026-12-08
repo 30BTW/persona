@@ -1327,9 +1327,7 @@ func (m *memStore) OutsideDirections(_ context.Context) (map[string]db.OutsideDi
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]db.OutsideDirection, len(m.outside))
-	for id, ref := range m.outside {
-		out[id] = ref
-	}
+	maps.Copy(out, m.outside)
 	return out, nil
 }
 
@@ -1406,11 +1404,7 @@ func (noPlans) FeedConversations(context.Context, []string, []string) (map[strin
 func testLogf(t testing.TB) func(string, ...any) {
 	var mu sync.Mutex
 	done := false
-	t.Cleanup(func() {
-		mu.Lock()
-		done = true
-		mu.Unlock()
-	})
+	t.Cleanup(func() { mu.Lock(); done = true; mu.Unlock() })
 	return func(format string, args ...any) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1422,23 +1416,14 @@ func testLogf(t testing.TB) func(string, ...any) {
 
 func newTestService(t *testing.T, f *fakeHub) *Service {
 	t.Helper()
-	st := &memStore{}
-	return withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
+	return newServiceOn(t, f, &memStore{})
 }
 
 // newKBService is newTestService with a knowledge base in a directory of its own (kb.go), on as the hub says (its
 // hello's kb section, the defaults unless the test set one).
 func newKBService(t *testing.T, f *fakeHub) *Service {
 	t.Helper()
-	st := &memStore{}
-	f.mu.Lock()
-	if f.hello.KB == nil {
-		f.hello.KB = &KBSettings{}
-	}
-	f.mu.Unlock()
-	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}}))
-	t.Cleanup(s.knowledge.End)
-	return s
+	return newKBServiceOn(t, f, &memStore{})
 }
 
 // newKBServiceOn is newKBService with st as its database.
@@ -1489,9 +1474,7 @@ func newServiceOnOpts(t testing.TB, f *fakeHub, st Store, opts Options) *Service
 	if database, ok := st.(*db.DB); ok {
 		st = repositorystore.New(database)
 	}
-	if opts.Hub == nil {
-		opts.Hub = f
-	}
+	opts.Hub = cmp.Or(opts.Hub, Hub(f))
 	if opts.Store == nil && st != nil {
 		opts.Store = func() Store { return st }
 	}
@@ -1504,7 +1487,18 @@ func newServiceOnOpts(t testing.TB, f *fakeHub, st Store, opts Options) *Service
 // withSettings saves f.settings as s's own (none: s keeps what it has), and gives the hub's hello the fake model.
 func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	t.Helper()
-	t.Cleanup(func() { s.stopReceiptRechecks(); s.waitInboxTaskTerminal() })
+	t.Cleanup(func() { s.stopReceiptRechecks(); s.waitInboxTaskTerminal(); todosFlush.Delete(s) })
+	s.tpush.mu.Lock()
+	if s.tpush.after == nil { // todosPushSoon's own time.AfterFunc(d, send); a cleanup's todosTold sends it sooner
+		last := new(sync.Map) // under 0, the push still settling: todosPushSoon arms one at a time
+		todosFlush.Store(s, last)
+		s.tpush.after = func(d time.Duration, send func()) {
+			run := sync.OnceFunc(send) // once: at d, or from todosTold if sooner
+			last.Store(0, run)
+			time.AfterFunc(d, run)
+		}
+	}
+	s.tpush.mu.Unlock()
 	s.handoffs = newFailingHandoffStore(nil, nil, nil)
 	installTestTrackKinds(s)
 	f.fakeModel(t)
@@ -1932,11 +1926,16 @@ func setModel(t *testing.T, s *Service, purpose string, b ModelBinding) {
 	}
 }
 
-// todosTold waits (real time) until no {"type":"todos"} waits for the rest of its write (todosPushSoon): the events
-// the apps were sent so far include every to-do change made so far.
+var todosFlush sync.Map // *Service -> *sync.Map: its {"type":"todos"} push still settling (withSettings)
+
+// todosTold waits until no {"type":"todos"} waits for the rest of its write (todosPushSoon), in real time in a test; in
+// a cleanup it sends the one still settling at once. The events the apps were sent include every to-do change so far.
 func todosTold(t testing.TB, s *Service) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(2 * time.Millisecond) { // sleep-ok: waits for the settle timer
+		if last, ok := todosFlush.Load(s); ok && t.Context().Err() != nil { // a cleanup's: t.Context() ends before them
+			last.(*sync.Map).Range(func(k, run any) bool { last.(*sync.Map).Delete(k); go run.(func())(); return true }) // not here: the 5 s below bounds a stuck send
+		}
 		s.tpush.mu.Lock()
 		n := s.tpush.sending
 		s.tpush.mu.Unlock()
