@@ -7,7 +7,7 @@ import { t } from "../../i18n";
 import { SIDEBAR_DEFAULT } from "../../lib/layout";
 import { MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { reset } from "../../lib/store";
+import { applyCompleteSessions, reset } from "../../lib/store";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
   resetTasksRailCollapsedForTest,
@@ -2550,5 +2550,105 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     await flush();
     const doneBar = host.querySelector<HTMLElement>('[data-testid="task-detail-stage-bar"]')!;
     expect(doneBar.querySelector('li[data-stage="done"]')?.getAttribute("data-state")).toBe("done");
+  });
+
+  it("folds finished unreleased sessions under past sessions with Ended pill instead of Active", async () => {
+    applyCompleteSessions([
+      {
+        manager: "team-mgr",
+        machine_id: "mac-studio",
+        session_id: "sess_running",
+        title: "Running worker",
+        cwd: "/repo",
+        status: "working",
+        state: "working",
+      },
+      {
+        manager: "team-mgr",
+        machine_id: "mac-studio",
+        session_id: "sess_asking",
+        title: "Asking worker",
+        cwd: "/repo",
+        status: "blocked",
+        state: "needs_you",
+      },
+      {
+        manager: "team-mgr",
+        machine_id: "mac-studio",
+        session_id: "sess_finished",
+        title: "Finished worker",
+        cwd: "/repo",
+        status: "done",
+        state: "idle",
+      },
+    ]);
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/timeline")) return json({ events: [] });
+      if (url.endsWith("/repositories") || url.includes("/external-bindings") || url.includes("/assistant")) {
+        return json({ repositories: [], bindings: [], communications: [] });
+      }
+      return json({
+        ...makeRichDetail({
+          id: "todo_agent_states",
+          title: "Check agent status split",
+          agents: [
+            {
+              machine_id: "mac-studio",
+              session_id: "sess_running",
+              linked_at: "2026-12-01T09:00:00Z",
+              title: "Running worker",
+              agent: "claude",
+            },
+            {
+              machine_id: "mac-studio",
+              session_id: "sess_asking",
+              linked_at: "2026-12-01T08:30:00Z",
+              title: "Asking worker",
+              agent: "claude",
+            },
+            {
+              machine_id: "mac-studio",
+              session_id: "sess_finished",
+              linked_at: "2026-12-01T08:00:00Z",
+              title: "Finished worker",
+              agent: "claude",
+            },
+            {
+              machine_id: "mac-studio",
+              session_id: "sess_released",
+              linked_at: "2026-12-01T07:00:00Z",
+              released_at: "2026-12-01T07:30:00Z",
+              title: "Released worker",
+              agent: "codex",
+            },
+          ],
+        }),
+        links: [],
+        gates: [],
+      });
+    });
+
+    act(() => root.render(<TaskDetailView taskId="todo_agent_states" manager="team-mgr" />));
+    await flush();
+
+    const activeRows = [...host.querySelectorAll<HTMLElement>('[data-testid="task-agents-active-list"] [data-testid="task-agent-row"]')];
+    expect(activeRows).toHaveLength(2);
+    expect(activeRows[0].textContent).toContain("Running worker");
+    expect(activeRows[0].textContent).toContain(t("tasks-core.agent_active"));
+    expect(activeRows[1].textContent).toContain("Asking worker");
+    expect(activeRows[1].textContent).toContain(t("tasks-core.phase_needs_you"));
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="task-agents-history-toggle"]')!;
+    expect(toggle.textContent).toContain("2");
+    act(() => toggle.click());
+    await flush();
+
+    const historyRows = [...host.querySelectorAll<HTMLElement>('[data-testid="task-agents-history-list"] [data-testid="task-agent-row"]')];
+    expect(historyRows).toHaveLength(2);
+    expect(historyRows[0].textContent).toContain("Finished worker");
+    expect(historyRows[0].textContent).toContain(t("tasks-core.agent_ended"));
+    expect(historyRows[1].textContent).toContain("Released worker");
+    expect(historyRows[1].textContent).toContain(t("tasks-core.agent_released"));
   });
 });

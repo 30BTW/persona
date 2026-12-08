@@ -185,6 +185,7 @@
   "agent_unbind": "解除",
   "agent_unlinked": "Agent の関連付けを解除しました",
   "agent_released": "終了済み",
+  "agent_ended": "終了",
   "agent_active": "稼働中",
   "section_external_run": "外部実行状態",
   "external_run_edit": "外部実行を紐づけ",

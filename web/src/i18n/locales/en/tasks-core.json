@@ -188,6 +188,7 @@
   "agent_unbind": "Unlink",
   "agent_unlinked": "Agent unlinked",
   "agent_released": "Released",
+  "agent_ended": "Ended",
   "agent_active": "Active",
   "section_external_run": "External run",
   "external_run_edit": "Bind external run",

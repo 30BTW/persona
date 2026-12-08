@@ -27,7 +27,8 @@ import { href, navigate, onLinkClick } from "../../lib/router";
 import { composing } from "../../lib/send-history";
 import { todoStageIndex } from "../../lib/todo-stage";
 import { useStore } from "../../lib/store";
-import { askOptions, askTake, openAsk, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
+import { useTodoLookup } from "../../lib/todo-owner-needs";
+import { askOptions, askTake, openAsk, todoAgentState, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
 import { HandoverDialog } from "../../features/todos/dialogs/lazy-dialogs";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { AttachmentTray } from "../../ui/AttachmentTray";
@@ -505,6 +506,7 @@ export function TaskDetailView({
 }: TaskDetailViewProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const roster = useRoster();
+  const agentLookup = useTodoLookup();
   const effectiveManager = requestedManager?.trim() || defaultManager();
   const cached = getCachedTaskDetail(effectiveManager, taskId);
   const menu = useMenu();
@@ -1385,15 +1387,80 @@ export function TaskDetailView({
     return items;
   }, [canWrite, task, busyAction, runDoneCheck, toggleQuiet, reload]);
 
-  const activeAgents = useMemo(
-    () => (task?.agents ?? []).filter((ag) => !ag.released_at && !ag.dismissed_at),
-    [task?.agents],
+  const { activeAgents, historyAgents } = useMemo(() => {
+    const active: Array<{ agent: TodoAgent; state: "working" | "needs_you" }> = [];
+    const history: Array<{ agent: TodoAgent; pillKey: "agent_released" | "agent_ended" }> = [];
+    for (const ag of task?.agents ?? []) {
+      if (ag.released_at || ag.dismissed_at) {
+        history.push({ agent: ag, pillKey: "agent_released" });
+        continue;
+      }
+      const session = agentLookup(ag.machine_id, ag.session_id);
+      if (session) {
+        const st = todoAgentState(ag, session, agentLookup);
+        if (st === "working" || st === "needs_you") active.push({ agent: ag, state: st });
+        else history.push({ agent: ag, pillKey: "agent_ended" });
+      } else if (task?.done_at) {
+        history.push({ agent: ag, pillKey: "agent_ended" });
+      } else {
+        active.push({ agent: ag, state: "working" });
+      }
+    }
+    return { activeAgents: active, historyAgents: history };
+  }, [task?.agents, task?.done_at, agentLookup]);
+  const primaryActiveAgent = activeAgents[0]?.agent;
+
+  const renderLinkedAgentRow = (
+    ag: TodoAgent,
+    { active, pillTone, pillLabel }: { active: boolean; pillTone: "green" | "amber" | "muted"; pillLabel: string },
+  ) => (
+    <li
+      key={`${ag.machine_id}/${ag.session_id}`}
+      className="task-detail-agent-row"
+      data-testid="task-agent-row"
+      data-agent-active={active ? "true" : "false"}
+    >
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <Icon name="agent" size={14} className={cx("shrink-0", active ? "text-ink-2" : "text-ink-3")} />
+        <span className={cx("truncate text-meta font-medium", active ? "text-ink" : "text-ink-2")}>
+          {ag.title?.trim() || ag.session_id}
+        </span>
+        <span className="tasks-core-pill" data-tone={pillTone}>
+          {pillLabel}
+        </span>
+        <span className="truncate text-submeta text-ink-3">
+          {[ag.machine_id, ag.agent, ago(ag.linked_at)].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          tone={active ? "secondary" : "quiet"}
+          size="sm"
+          icon="arrowUpRight"
+          onClick={() => openAgentSession(ag)}
+        >
+          {t("tasks-core.agent_open")}
+        </Button>
+        {canWrite && (
+          <Button
+            tone="quiet"
+            size="sm"
+            busy={busyAction === `ub:${ag.machine_id}/${ag.session_id}`}
+            onClick={() =>
+              void runAction(`ub:${ag.machine_id}/${ag.session_id}`, async () => {
+                await unbindTaskAgent(task!.id, ag.machine_id, ag.session_id, targetManager);
+                toast(t("tasks-core.agent_unlinked"), "ok");
+                onMutated?.();
+                reload();
+              })
+            }
+          >
+            {t("tasks-core.agent_unbind")}
+          </Button>
+        )}
+      </div>
+    </li>
   );
-  const historyAgents = useMemo(
-    () => (task?.agents ?? []).filter((ag) => Boolean(ag.released_at || ag.dismissed_at)),
-    [task?.agents],
-  );
-  const primaryActiveAgent = activeAgents[0];
 
   const externalSources = useMemo(
     () => partitionExternalSources(detail?.links ?? [], boundRepositories, externalBindings),
@@ -2836,54 +2903,13 @@ export function TaskDetailView({
 
                 {activeAgents.length > 0 && (
                   <ul className="flex flex-col gap-1.5" data-testid="task-agents-active-list">
-                    {activeAgents.map((ag) => (
-                      <li
-                        key={`${ag.machine_id}/${ag.session_id}`}
-                        className="task-detail-agent-row"
-                        data-testid="task-agent-row"
-                        data-agent-active="true"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <Icon name="agent" size={14} className="shrink-0 text-ink-2" />
-                          <span className="truncate text-meta font-medium text-ink">
-                            {ag.title?.trim() || ag.session_id}
-                          </span>
-                          <span className="tasks-core-pill" data-tone="green">
-                            {t("tasks-core.agent_active")}
-                          </span>
-                          <span className="truncate text-submeta text-ink-3">
-                            {[ag.machine_id, ag.agent, ago(ag.linked_at)].filter(Boolean).join(" · ")}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            tone="secondary"
-                            size="sm"
-                            icon="arrowUpRight"
-                            onClick={() => openAgentSession(ag)}
-                          >
-                            {t("tasks-core.agent_open")}
-                          </Button>
-                          {canWrite && (
-                            <Button
-                              tone="quiet"
-                              size="sm"
-                              busy={busyAction === `ub:${ag.machine_id}/${ag.session_id}`}
-                              onClick={() =>
-                                void runAction(`ub:${ag.machine_id}/${ag.session_id}`, async () => {
-                                  await unbindTaskAgent(task.id, ag.machine_id, ag.session_id, targetManager);
-                                  toast(t("tasks-core.agent_unlinked"), "ok");
-                                  onMutated?.();
-                                  reload();
-                                })
-                              }
-                            >
-                              {t("tasks-core.agent_unbind")}
-                            </Button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
+                    {activeAgents.map(({ agent: ag, state }) =>
+                      renderLinkedAgentRow(ag, {
+                        active: true,
+                        pillTone: state === "needs_you" ? "amber" : "green",
+                        pillLabel: state === "needs_you" ? t("tasks-core.phase_needs_you") : t("tasks-core.agent_active"),
+                      }),
+                    )}
                   </ul>
                 )}
 
@@ -2910,54 +2936,13 @@ export function TaskDetailView({
                     </button>
                     {historyAgentsExpanded && (
                       <ul className="flex flex-col gap-1.5" data-testid="task-agents-history-list">
-                        {historyAgents.map((ag) => (
-                          <li
-                            key={`${ag.machine_id}/${ag.session_id}`}
-                            className="task-detail-agent-row"
-                            data-testid="task-agent-row"
-                            data-agent-active="false"
-                          >
-                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <Icon name="agent" size={14} className="shrink-0 text-ink-3" />
-                              <span className="truncate text-meta font-medium text-ink-2">
-                                {ag.title?.trim() || ag.session_id}
-                              </span>
-                              <span className="tasks-core-pill" data-tone="muted">
-                                {t("tasks-core.agent_released")}
-                              </span>
-                              <span className="truncate text-submeta text-ink-3">
-                                {[ag.machine_id, ag.agent, ago(ag.linked_at)].filter(Boolean).join(" · ")}
-                              </span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <Button
-                                tone="quiet"
-                                size="sm"
-                                icon="arrowUpRight"
-                                onClick={() => openAgentSession(ag)}
-                              >
-                                {t("tasks-core.agent_open")}
-                              </Button>
-                              {canWrite && (
-                                <Button
-                                  tone="quiet"
-                                  size="sm"
-                                  busy={busyAction === `ub:${ag.machine_id}/${ag.session_id}`}
-                                  onClick={() =>
-                                    void runAction(`ub:${ag.machine_id}/${ag.session_id}`, async () => {
-                                      await unbindTaskAgent(task.id, ag.machine_id, ag.session_id, targetManager);
-                                      toast(t("tasks-core.agent_unlinked"), "ok");
-                                      onMutated?.();
-                                      reload();
-                                    })
-                                  }
-                                >
-                                  {t("tasks-core.agent_unbind")}
-                                </Button>
-                              )}
-                            </div>
-                          </li>
-                        ))}
+                        {historyAgents.map(({ agent: ag, pillKey }) =>
+                          renderLinkedAgentRow(ag, {
+                            active: false,
+                            pillTone: "muted",
+                            pillLabel: t(`tasks-core.${pillKey}`),
+                          }),
+                        )}
                       </ul>
                     )}
                   </div>
