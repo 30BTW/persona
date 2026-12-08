@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -165,7 +166,7 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 	if !ok {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.fleet.judgeWait, 5*time.Second))
 	defer cancel()
 	_, guest, err := s.guestOf(ctx, ix.MachineID, ix.SessionID)
 	if err != nil || guest {

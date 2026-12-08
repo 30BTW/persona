@@ -86,11 +86,10 @@ type fleetBook struct {
 	// handoffPush: hand-off card id -> where the hub said its push went (secret_handoff.go), so an expired hand-off
 	// can say whether the user's devices could have been alerted.
 	handoffPush map[string]handoffPushOutcome
-	// upgradeEvery / upgradeFor override screenUpgradeEvery / screenUpgradeFor (0: those; upgradeScreenCard). Tests
-	// shorten them on their own Service before any session list comes, so an upgrade loop another test left running
-	// never reads what this one writes (#4554).
-	upgradeEvery, upgradeFor time.Duration
-	proposalRetry            time.Duration  // overrides reconcileOwnerProposalClaim's 200 ms between tries (0: that), as above
+	// Tests shorten these overrides on their own Service before any session list or card comes, so an upgrade loop or a
+	// card's route another test left running never reads what this one writes (#4554).
+	upgradeEvery, upgradeFor time.Duration  // override screenUpgradeEvery / screenUpgradeFor (0: those; upgradeScreenCard)
+	proposalRetry, judgeWait time.Duration  // override reconcileOwnerProposalClaim's 200 ms between tries and approveStandingInteraction's 5 s (0: those)
 	upgrades                 sync.WaitGroup // active screen-upgrade loops; database-backed fixtures wait during teardown
 	completionRuns           sync.WaitGroup // delayed turn completions already running when a fixture tears down
 	resolvedRuns             sync.WaitGroup // answered cards' hooks still running (interactionResolvedSoon)

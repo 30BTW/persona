@@ -132,6 +132,7 @@ func (m *standingTimeoutModel) JSON(ctx context.Context, _, _ string, _ any) err
 func TestStandingAuthorizationSlowJudgeReturnsManualCard(t *testing.T) {
 	database := taskRecoveryDatabase(t)
 	e := newRouteEnv(t, database, false)
+	e.s.fleet.judgeWait = time.Second // not the 5 s: what counts is that the card goes on once the route's time is up
 	t.Cleanup(func() { settleService(t, e.s) })
 	saveDispatchAuthorizations(t, database, routeStandingGrant())
 	m := &standingTimeoutModel{}
@@ -144,7 +145,7 @@ func TestStandingAuthorizationSlowJudgeReturnsManualCard(t *testing.T) {
 	start := time.Now()
 	e.s.announce(ix)
 	elapsed := time.Since(start)
-	if m.calls != 1 || elapsed > 8*time.Second {
+	if m.calls != 1 || elapsed > e.s.fleet.judgeWait+3*time.Second {
 		t.Fatalf("slow judge blocked manual routing: calls=%d elapsed=%s", m.calls, elapsed)
 	}
 	t.Logf("Slow judge returned to manual routing after %s", elapsed)
