@@ -1,0 +1,228 @@
+package startops
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// OpIDHeader is the client operation id header forwarded by the hub on POST /api/v1/assistant/conversations.
+const OpIDHeader = "X-Persona-Op-Id"
+
+const (
+	maxOriginDeviceLen = 128
+	roleExtension      = "extension"
+	originUser         = "user"
+	originExtension    = "extension"
+	originLarkAgent    = "lark_agent"
+	purposeLarkAgent   = "lark.agent"
+)
+
+var uuidPattern = lazyre.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// NormalizeOpID trims, validates UUID syntax, and lowercases raw into a canonical StartOpID.
+func NormalizeOpID(raw string) (proto.StartOpID, bool) {
+	id := strings.TrimSpace(raw)
+	if !uuidPattern.MatchString(id) {
+		return "", false
+	}
+	return proto.StartOpID(strings.ToLower(id)), true
+}
+
+// CallerOf derives the hub-authenticated caller scope for POST /api/v1/assistant/conversations so distinct extensions
+// and paired devices cannot collide on or read each other's op_id receipts.
+func CallerOf(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if r.Header.Get(assistantwire.RoleHeader) == roleExtension {
+		return "ext:" + strings.TrimSpace(r.Header.Get(assistantwire.ExtensionHeader))
+	}
+	if dev := sanitizeDeviceID(r.Header.Get(assistantwire.DeviceIDHeader)); dev != "" {
+		return "dev:" + dev
+	}
+	return ""
+}
+
+// RequestOrigin returns the conversation origin and ref for POST /api/v1/assistant/conversations from hub headers.
+func RequestOrigin(r *http.Request, purpose string) (origin, ref string) {
+	if r.Header.Get(assistantwire.RoleHeader) != roleExtension {
+		return originUser, ""
+	}
+	ext := r.Header.Get(assistantwire.ExtensionHeader)
+	if purpose == purposeLarkAgent {
+		return originLarkAgent, ext
+	}
+	return originExtension, ext
+}
+
+// RequestOpener returns the extension ID whose token opened a conversation, or "" for non-extension callers.
+func RequestOpener(r *http.Request) string {
+	if r.Header.Get(assistantwire.RoleHeader) != roleExtension {
+		return ""
+	}
+	return r.Header.Get(assistantwire.ExtensionHeader)
+}
+
+// OriginDevice returns the sanitized hub-authenticated paired device ID for non-guest, non-extension starts.
+func OriginDevice(r *http.Request, guest bool) string {
+	if guest || r.Header.Get(assistantwire.RoleHeader) == roleExtension {
+		return ""
+	}
+	return sanitizeDeviceID(r.Header.Get(assistantwire.DeviceIDHeader))
+}
+
+func sanitizeDeviceID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > maxOriginDeviceLen {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c >= 0x7f {
+			return ""
+		}
+	}
+	return s
+}
+
+// Digest returns a stable SHA-256 hex digest over payload's JSON encoding.
+func Digest(payload any) (string, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// ValidateStart checks the request validation rules on POST /api/v1/assistant/conversations.
+func ValidateStart(model, space, machineID string, main, hasGuest bool, orch *proto.OrchestratorConfig,
+	checkModel func(string) error, hasDevice func(string) bool) error {
+	if checkModel != nil {
+		if err := checkModel(model); err != nil {
+			return err
+		}
+	}
+	if err := orch.Validate(); err != nil {
+		return err
+	}
+	if space != "" && main {
+		return errors.New("a space has no main conversation")
+	}
+	if machineID != "" && hasDevice != nil && !hasDevice(machineID) {
+		return errors.New("no machine " + strconv.Quote(machineID))
+	}
+	if hasGuest && (main || space != "") {
+		return errors.New("a guest conversation is neither the main one nor in a space")
+	}
+	return nil
+}
+
+// ReconcileNodeStart queries start.status(opID) on machine via callStatus and, when the node confirms the conversation
+// started, builds the reconciled session, invokes finalize to complete idempotent manager bookkeeping, and encodes the
+// 200 OK response via buildResponse.
+func ReconcileNodeStart(
+	ctx context.Context,
+	lang i18n.Lang,
+	machine string,
+	opID proto.StartOpID,
+	space, origin, originRef, openedBy string,
+	callStatus func(ctx context.Context, machine string, params proto.StartStatusParams, out *proto.StartStatus) error,
+	lookup func(ctx context.Context, machine, sid string) (proto.Session, bool),
+	finalize func(ctx context.Context, sess proto.Session),
+	buildResponse func(sess proto.Session) any,
+) (Outcome, bool) {
+	if machine == "" {
+		return Outcome{}, false
+	}
+	var st proto.StartStatus
+	if err := callStatus(ctx, machine, proto.StartStatusParams{OpID: opID}, &st); err != nil {
+		return Outcome{}, false
+	}
+	if st.State == proto.StartStatusPending {
+		return Unknown(0, nil), true
+	}
+	if st.State != proto.StartStatusStarted || st.SessionID == "" {
+		return Outcome{}, false
+	}
+	existing, hasExisting := lookup(ctx, machine, st.SessionID.String())
+	sess := ReconciledSession(machine, st.SessionID.String(), space, origin, originRef, openedBy, existing, hasExisting)
+	if finalize != nil {
+		finalize(ctx, sess)
+	}
+	return EncodeResult(lang, buildResponse(sess), 0, nil, false), true
+}
+
+// ReconciledSession builds the proto.Session returned when start.status(op_id) confirms a session already started on
+// machine, preserving any richer session metadata already known to the manager.
+func ReconciledSession(machine, sid, space, origin, originRef, openedBy string, existing proto.Session, hasExisting bool) proto.Session {
+	sess := existing
+	if !hasExisting {
+		sess = proto.Session{
+			Status:           proto.StatusWorking,
+			State:            proto.StateWorking,
+			StartedByPersona: true,
+			UpdatedAt:        time.Now().UTC(),
+		}
+	}
+	sess.MachineID, sess.SessionID, sess.Assistant, sess.Space = machine, sid, true, space
+	sess.Origin, sess.OriginRef, sess.OpenedBy = origin, originRef, openedBy
+	return sess
+}
+
+// EncodeResult writes either explicitStatus/err, apierr.Call(err), or JSON value into an isolated capture writer and
+// classifies the resulting HTTP response into Done, Retryable, Unknown, or Failed.
+func EncodeResult(lang i18n.Lang, value any, explicitStatus int, err error, uncertain bool) Outcome {
+	status, body := CaptureResponse(lang, func(cw http.ResponseWriter) {
+		switch {
+		case err != nil && explicitStatus > 0:
+			apierr.Write(cw, explicitStatus, err)
+		case err != nil:
+			apierr.Call(cw, err)
+		default:
+			apierr.WriteJSON(cw, value)
+		}
+	})
+	return ClassifyHTTP(status, body, uncertain)
+}
+
+// CaptureResponse runs write against an isolated ResponseWriter carrying lang and returns the captured status and body.
+func CaptureResponse(lang i18n.Lang, write func(http.ResponseWriter)) (int, []byte) {
+	cw := &captureWriter{header: make(http.Header), lang: lang}
+	write(cw)
+	cw.WriteHeader(http.StatusOK)
+	return cw.status, bytes.Clone(cw.body.Bytes())
+}
+
+type captureWriter struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+	lang   i18n.Lang
+}
+
+func (w *captureWriter) Header() http.Header { return w.header }
+func (w *captureWriter) Lang() i18n.Lang     { return w.lang }
+func (w *captureWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+func (w *captureWriter) Write(b []byte) (int, error) {
+	w.WriteHeader(http.StatusOK)
+	return w.body.Write(b)
+}

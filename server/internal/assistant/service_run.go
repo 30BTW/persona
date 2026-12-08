@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
+	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -32,6 +33,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.recoverHeldTodoWork(recoverCtx)
 	cancel()
 	s.fleet.mcpOps.Start(ctx, mcpdedup.StoreOf(s.store()), s.logf)
+	s.main.startOps.Start(ctx, startops.StoreOf(s.store()), s.logf)
 	if !s.schedule().RestoreDelayedWaits(ctx) {
 		go s.schedule().DelayedWaitsRecoveryLoop(ctx) // usage-limit retries, pending dispatches and task receipt rechecks left by the previous manager
 	}

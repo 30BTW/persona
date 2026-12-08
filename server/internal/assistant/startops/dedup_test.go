@@ -1,0 +1,500 @@
+package startops
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newFakeClock(start time.Time) *fakeClock {
+	return &fakeClock{now: start.UTC()}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func samplePayload(prompt string) map[string]any {
+	return map[string]any{"prompt": prompt, "purpose": "lark.agent", "report_tasks": true}
+}
+
+func startReq(opID, role, ext, dev string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations", nil)
+	if opID != "" {
+		r.Header.Set(OpIDHeader, opID)
+	}
+	if role != "" {
+		r.Header.Set(assistantwire.RoleHeader, role)
+	}
+	if ext != "" {
+		r.Header.Set(assistantwire.ExtensionHeader, ext)
+	}
+	if dev != "" {
+		r.Header.Set(assistantwire.DeviceIDHeader, dev)
+	}
+	return r
+}
+
+func TestDetachedExecutionSurvivesBusDropAndReconcilesOnRetry(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	d := New()
+	const opID = "00000000-0000-4000-8000-000000023538"
+	const body = `{"session":{"machine_id":"m1","session_id":"sess-23538"},"launcher_note":"ok"}`
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var runs atomic.Int32
+
+	// First request drops mid-flight (simulating hub-manager bus disconnect).
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	done1 := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		r := startReq(opID, "extension", "lark", "").WithContext(ctx1)
+		d.ServeStart(ctx1, st, w, r, samplePayload("deploy check"), 5*time.Second, func(execCtx context.Context, _ i18n.Lang, gotOp proto.StartOpID) Outcome {
+			if gotOp != opID {
+				t.Errorf("got opID %q, want %q", gotOp, opID)
+			}
+			if runs.Add(1) == 1 {
+				close(started)
+				select {
+				case <-release:
+				case <-execCtx.Done():
+					t.Errorf("execCtx was cancelled on bus drop: %v", execCtx.Err())
+				}
+			}
+			return Done(http.StatusOK, []byte(body))
+		})
+		done1 <- w.Code
+	}()
+
+	<-started
+	cancel1()
+	if code := <-done1; code != http.StatusBadGateway {
+		t.Fatalf("dropped request status = %d, want 502", code)
+	}
+
+	// Retry 1 arrives while the detached start is still running: coalesces onto in-flight start.
+	done2 := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		r := startReq(opID, "extension", "lark", "")
+		d.ServeStart(t.Context(), st, w, r, samplePayload("deploy check"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+			runs.Add(1)
+			return Done(http.StatusOK, []byte(`{"session":{"session_id":"duplicate"}}`))
+		})
+		done2 <- w
+	}()
+
+	close(release)
+	w2 := <-done2
+	if w2.Code != http.StatusOK || w2.Body.String() != body {
+		t.Fatalf("in-flight retry = %d %s, want 200 %s", w2.Code, w2.Body.String(), body)
+	}
+
+	// Retry 2 arrives after completion (even on a fresh Deduper backed by the same durable store, simulating restart).
+	dRestarted := New()
+	w3 := httptest.NewRecorder()
+	dRestarted.ServeStart(t.Context(), st, w3, startReq(opID, "extension", "lark", ""), samplePayload("deploy check"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		runs.Add(1)
+		return Done(http.StatusOK, []byte(`{"session":{"session_id":"duplicate2"}}`))
+	})
+	if w3.Code != http.StatusOK || w3.Body.String() != body {
+		t.Fatalf("post-restart retry = %d %s, want 200 %s", w3.Code, w3.Body.String(), body)
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("start executed %d times, want 1", got)
+	}
+}
+
+func TestConcurrentSameOpIDSingleFlightZeroDuplicates(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	d := New()
+	const opID = "11111111-1111-4111-8111-111111111111"
+	const workers = 16
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var runs atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	results := make([]string, workers)
+	codes := make([]int, workers)
+
+	for i := range workers {
+		go func(idx int) {
+			defer wg.Done()
+			w := httptest.NewRecorder()
+			d.ServeStart(t.Context(), st, w, startReq(opID, "full", "", "dev_phone"), samplePayload("hi"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+				if runs.Add(1) == 1 {
+					close(started)
+					<-release
+				}
+				return Done(http.StatusOK, []byte(`{"session":{"session_id":"s-single"}}`))
+			})
+			codes[idx] = w.Code
+			results[idx] = w.Body.String()
+		}(i)
+	}
+
+	<-started
+	close(release)
+	wg.Wait()
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("executed %d times across %d concurrent callers, want 1", got, workers)
+	}
+	for i := range workers {
+		if codes[i] != http.StatusOK || results[i] != `{"session":{"session_id":"s-single"}}` {
+			t.Fatalf("worker %d = %d %s", i, codes[i], results[i])
+		}
+	}
+}
+
+func TestCallerAndDigestConflictReturns409OpIDReused(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	d := New()
+	const opID = "22222222-2222-4222-8222-222222222222"
+
+	w1 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w1, startReq(opID, "extension", "lark", ""), samplePayload("first"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		return Done(http.StatusOK, []byte(`{"session":{"session_id":"s1"}}`))
+	})
+	if w1.Code != http.StatusOK {
+		t.Fatalf("first = %d %s", w1.Code, w1.Body.String())
+	}
+
+	// Same caller, different payload -> 409 op_id_reused.
+	w2 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w2, startReq(opID, "extension", "lark", ""), samplePayload("second"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		t.Fatal("must not run on digest mismatch")
+		return Outcome{}
+	})
+	var body2 map[string]any
+	_ = json.Unmarshal(w2.Body.Bytes(), &body2)
+	if w2.Code != http.StatusConflict || body2["code"] != codeOpIDReused {
+		t.Fatalf("digest mismatch = %d %v", w2.Code, body2)
+	}
+
+	// Different extension, same payload -> 409 op_id_reused.
+	w3 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w3, startReq(opID, "extension", "slack", ""), samplePayload("first"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		t.Fatal("must not run on caller mismatch")
+		return Outcome{}
+	})
+	var body3 map[string]any
+	_ = json.Unmarshal(w3.Body.Bytes(), &body3)
+	if w3.Code != http.StatusConflict || body3["code"] != codeOpIDReused {
+		t.Fatalf("caller mismatch = %d %v", w3.Code, body3)
+	}
+}
+
+func TestRetryableFailureForgetsReceiptWhileDefiniteAndUnknownStayRecorded(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	d := New()
+
+	// 1. Pre-start retryable failure (503 node_unreachable, delivered: none, retryable: true) releases receipt.
+	const retryOp = "33333333-3333-4333-8333-333333333333"
+	var retryRuns atomic.Int32
+	w1 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w1, startReq(retryOp, "extension", "lark", ""), samplePayload("retry"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		retryRuns.Add(1)
+		return ClassifyHTTP(http.StatusServiceUnavailable, []byte(`{"code":"node_unreachable","delivered":"none","retryable":true}`), false)
+	})
+	if w1.Code != http.StatusServiceUnavailable {
+		t.Fatalf("retryable first = %d %s", w1.Code, w1.Body.String())
+	}
+	w2 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w2, startReq(retryOp, "extension", "lark", ""), samplePayload("retry"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		retryRuns.Add(1)
+		return Done(http.StatusOK, []byte(`{"session":{"session_id":"s-recovered"}}`))
+	})
+	if w2.Code != http.StatusOK || retryRuns.Load() != 2 {
+		t.Fatalf("retry after node_unreachable = %d %s runs=%d", w2.Code, w2.Body.String(), retryRuns.Load())
+	}
+
+	// 2. Definite non-retryable failure (409 conversation_busy) stays recorded and replays verbatim.
+	const busyOp = "44444444-4444-4444-8444-444444444444"
+	var busyRuns atomic.Int32
+	for range 2 {
+		w := httptest.NewRecorder()
+		d.ServeStart(t.Context(), st, w, startReq(busyOp, "extension", "lark", ""), samplePayload("busy"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+			busyRuns.Add(1)
+			return ClassifyHTTP(http.StatusConflict, []byte(`{"code":"conversation_busy","delivered":"none","retryable":false}`), false)
+		})
+		if w.Code != http.StatusConflict {
+			t.Fatalf("busy = %d %s", w.Code, w.Body.String())
+		}
+	}
+	if busyRuns.Load() != 1 {
+		t.Fatalf("definite failure ran %d times, want 1", busyRuns.Load())
+	}
+
+	// 3. Uncertain outcome stays unknown and never starts a second conversation.
+	const unknownOp = "55555555-5555-4555-8555-555555555555"
+	var unknownRuns atomic.Int32
+	for range 2 {
+		w := httptest.NewRecorder()
+		d.ServeStart(t.Context(), st, w, startReq(unknownOp, "extension", "lark", ""), samplePayload("uncertain"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+			unknownRuns.Add(1)
+			return ClassifyHTTP(http.StatusBadGateway, []byte(`{"code":"timeout","delivered":"unknown","retryable":false}`), true)
+		})
+		if w.Code != http.StatusBadGateway {
+			t.Fatalf("uncertain = %d %s", w.Code, w.Body.String())
+		}
+	}
+	if unknownRuns.Load() != 1 {
+		t.Fatalf("uncertain outcome ran %d times, want 1", unknownRuns.Load())
+	}
+}
+
+type pollHookStore struct {
+	*MemStore
+	onRead func(opID proto.StartOpID)
+}
+
+func (s *pollHookStore) AssistantStartOp(ctx context.Context, opID proto.StartOpID) (*db.AssistantStartOp, error) {
+	if s.onRead != nil {
+		s.onRead(opID)
+	}
+	return s.MemStore.AssistantStartOp(ctx, opID)
+}
+
+func TestSlotSwitchLateFinishGraceAndExpiry(t *testing.T) {
+	clk := newFakeClock(time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC))
+	sharedDB := NewMemStore(clk.Now, 64)
+	d := New(WithClock(clk.Now), WithPollInterval(5*time.Millisecond), WithLateFinishGrace(200*time.Millisecond), WithWaitTimeout(time.Second))
+
+	const opLate proto.StartOpID = "66666666-6666-4666-8666-666666666666"
+	payload := samplePayload("slot switch")
+	digest, err := Digest(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Slot 1 claimed the start and Slot 2 ran startup recovery while Slot 1 is still draining.
+	if _, claimed, err := sharedDB.BeginAssistantStartOp(t.Context(), db.AssistantStartOp{
+		OpID: opLate, Caller: "ext:lark", Digest: digest,
+	}); err != nil || !claimed {
+		t.Fatalf("seed claim: claimed=%v err=%v", claimed, err)
+	}
+	if err := sharedDB.RecoverAssistantStartOps(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Slot 1 writes its completed outcome once Slot 2 begins polling inside the grace window.
+	var finishedOnce sync.Once
+	hookedDB := &pollHookStore{
+		MemStore: sharedDB,
+		onRead: func(id proto.StartOpID) {
+			if id == opLate {
+				finishedOnce.Do(func() {
+					raw, _ := json.Marshal(storedResult{Status: http.StatusOK, Body: []byte(`{"session":{"session_id":"s-slot1"}}`)})
+					_ = sharedDB.FinishAssistantStartOp(context.Background(), opLate, db.AssistantStartOpDone, raw)
+				})
+			}
+		},
+	}
+
+	w := httptest.NewRecorder()
+	d.ServeStart(t.Context(), hookedDB, w, startReq(opLate.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		t.Fatal("slot 2 must wait for slot 1 instead of executing twice")
+		return Outcome{}
+	})
+	if w.Code != http.StatusOK || w.Body.String() != `{"session":{"session_id":"s-slot1"}}` {
+		t.Fatalf("slot 2 reply = %d %s", w.Code, w.Body.String())
+	}
+
+	// Past late-finish grace with no result written: returns send_in_doubt without executing twice.
+	const opLost proto.StartOpID = "77777777-7777-4777-8777-777777777777"
+	if _, claimed, err := sharedDB.BeginAssistantStartOp(t.Context(), db.AssistantStartOp{
+		OpID: opLost, Caller: "ext:lark", Digest: digest,
+	}); err != nil || !claimed {
+		t.Fatalf("seed lost claim: claimed=%v err=%v", claimed, err)
+	}
+	if err := sharedDB.RecoverAssistantStartOps(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Minute)
+	wLost := httptest.NewRecorder()
+	d.ServeStart(t.Context(), sharedDB, wLost, startReq(opLost.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		t.Fatal("must not re-execute crashed op past grace")
+		return Outcome{}
+	})
+	var lostBody map[string]any
+	_ = json.Unmarshal(wLost.Body.Bytes(), &lostBody)
+	if wLost.Code != http.StatusBadGateway || lostBody["code"] != codeSendInDoubt || lostBody["delivered"] != "unknown" {
+		t.Fatalf("past grace = %d %v", wLost.Code, lostBody)
+	}
+
+	// Past 30-day retention: opLate can be reclaimed cleanly.
+	clk.Advance(DefaultRetention + time.Hour)
+	var reclaimed atomic.Int32
+	wReclaim := httptest.NewRecorder()
+	d.ServeStart(t.Context(), sharedDB, wReclaim, startReq(opLate.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		reclaimed.Add(1)
+		return Done(http.StatusOK, []byte(`{"session":{"session_id":"s-new"}}`))
+	})
+	if wReclaim.Code != http.StatusOK || reclaimed.Load() != 1 {
+		t.Fatalf("expired reclaim = %d %s runs=%d", wReclaim.Code, wReclaim.Body.String(), reclaimed.Load())
+	}
+}
+
+func TestNoHeaderInvalidUUIDAndPanicHandling(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	d := New()
+
+	// Without X-Persona-Op-Id, every request executes directly.
+	var runs atomic.Int32
+	for range 2 {
+		w := httptest.NewRecorder()
+		d.ServeStart(t.Context(), st, w, startReq("", "full", "", "dev_1"), samplePayload("plain"), 5*time.Second, func(_ context.Context, _ i18n.Lang, op proto.StartOpID) Outcome {
+			if op != "" {
+				t.Errorf("expected empty op, got %q", op)
+			}
+			runs.Add(1)
+			return Done(http.StatusOK, []byte(`{"session":{"session_id":"s"}}`))
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("no header = %d", w.Code)
+		}
+	}
+	if runs.Load() != 2 {
+		t.Fatalf("no header runs = %d, want 2", runs.Load())
+	}
+
+	// Invalid UUID header returns 400.
+	wBad := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, wBad, startReq("not-a-uuid", "full", "", "dev_1"), samplePayload("bad"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		t.Fatal("must not execute invalid UUID")
+		return Outcome{}
+	})
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid UUID = %d %s", wBad.Code, wBad.Body.String())
+	}
+
+	// Panic inside run does not deadlock and finalizes receipt as unknown.
+	const panicOp proto.StartOpID = "88888888-8888-4888-8888-888888888888"
+	wPanic := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, wPanic, startReq(panicOp.String(), "extension", "lark", ""), samplePayload("panic"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		panic(errors.New("boom"))
+	})
+	if wPanic.Code != http.StatusBadGateway {
+		t.Fatalf("panic status = %d %s", wPanic.Code, wPanic.Body.String())
+	}
+	op, err := st.AssistantStartOp(t.Context(), panicOp)
+	if err != nil || op == nil || op.State != db.AssistantStartOpUnknown {
+		t.Fatalf("panic receipt = %+v err=%v", op, err)
+	}
+}
+
+func TestUnknownReceiptReconcilesViaNodeStartStatus(t *testing.T) {
+	st := NewMemStore(nil, 64)
+	d := New()
+	const opID proto.StartOpID = "99999999-9999-4999-8999-999999999999"
+	payload := samplePayload("mid-flight drop")
+
+	var runs atomic.Int32
+	// First attempt fails with uncertain node disconnect (stored as unknown).
+	w1 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w1, startReq(opID.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		runs.Add(1)
+		return ClassifyHTTP(http.StatusBadGateway, []byte(`{"code":"node_unreachable","delivered":"unknown"}`), true)
+	})
+	if w1.Code != http.StatusBadGateway {
+		t.Fatalf("first = %d %s", w1.Code, w1.Body.String())
+	}
+
+	// Retry 1: node reports start.status == pending -> returns 502 assistant_in_doubt so hub permits another retry.
+	nodeState := proto.StartStatusPending
+	var finalizeCount atomic.Int32
+	reconcile := func(ctx context.Context, lang i18n.Lang, id proto.StartOpID) (Outcome, bool) {
+		return ReconcileNodeStart(ctx, lang, "m1", id, "", "lark_agent", "lark", "lark",
+			func(_ context.Context, _ string, p proto.StartStatusParams, out *proto.StartStatus) error {
+				if p.OpID != opID {
+					t.Errorf("start.status op_id = %q, want %q", p.OpID, opID)
+				}
+				*out = proto.StartStatus{State: nodeState}
+				if nodeState == proto.StartStatusStarted {
+					out.SessionID = "sess-reconciled-99"
+				}
+				return nil
+			},
+			func(context.Context, string, string) (proto.Session, bool) { return proto.Session{}, false },
+			func(_ context.Context, sess proto.Session) {
+				finalizeCount.Add(1)
+				if sess.SessionID != "sess-reconciled-99" || sess.MachineID != "m1" || sess.OpenedBy != "lark" {
+					t.Errorf("reconciled session = %+v", sess)
+				}
+			},
+			func(sess proto.Session) any { return map[string]any{"session": sess} },
+		)
+	}
+
+	w2 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w2, startReq(opID.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		runs.Add(1)
+		return Outcome{}
+	}, reconcile)
+	var b2 map[string]any
+	_ = json.Unmarshal(w2.Body.Bytes(), &b2)
+	if w2.Code != http.StatusBadGateway || b2["code"] != assistantwire.CodeAssistantInDoubt {
+		t.Fatalf("while node pending = %d %v", w2.Code, b2)
+	}
+
+	// Retry 2: node reports start.status == started -> promotes receipt to done and returns 200 OK with session.
+	nodeState = proto.StartStatusStarted
+	w3 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w3, startReq(opID.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		runs.Add(1)
+		return Outcome{}
+	}, reconcile)
+	var b3 map[string]any
+	_ = json.Unmarshal(w3.Body.Bytes(), &b3)
+	sess3, _ := b3["session"].(map[string]any)
+	if w3.Code != http.StatusOK || sess3["session_id"] != "sess-reconciled-99" {
+		t.Fatalf("reconciled = %d %v", w3.Code, b3)
+	}
+	if finalizeCount.Load() != 1 {
+		t.Fatalf("finalizeCount = %d, want 1", finalizeCount.Load())
+	}
+
+	// Retry 3: now persisted as done -> replays directly without calling reconcile or run again.
+	w4 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, w4, startReq(opID.String(), "extension", "lark", ""), payload, 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		runs.Add(1)
+		return Outcome{}
+	}, func(context.Context, i18n.Lang, proto.StartOpID) (Outcome, bool) {
+		t.Fatal("reconcile must not run after receipt is done")
+		return Outcome{}, false
+	})
+	if w4.Code != http.StatusOK || w4.Body.String() != w3.Body.String() {
+		t.Fatalf("cached replay = %d %s", w4.Code, w4.Body.String())
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("runs = %d, want 1", runs.Load())
+	}
+}

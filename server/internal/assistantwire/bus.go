@@ -114,6 +114,10 @@ const (
 	// which acknowledges it before the first turn (#6240). The hub lists the feature only for the default manager and
 	// refuses an explicit tier sent to a manager that does not name this capability.
 	CapabilityAssistantStartServiceTier = "assistant_start_service_tier"
+	// CapabilityAssistantStartOpID: the manager deduplicates POST /api/v1/assistant/conversations by X-Persona-Op-Id
+	// across the receipt lifetime, so the hub can release assistant_in_doubt for assistant_start and let retries
+	// reconcile to the original started conversation without starting a second one (#23538).
+	CapabilityAssistantStartOpID = "assistant_start_op_id"
 	// CapabilityHTTPBodyStream: the manager takes MethodHTTPStreamed, a forwarded request whose body comes on a relay
 	// stream of its own instead of inside the bus message (#6574). The hub sends a large body that way only to a
 	// manager that names it; any other gets MethodHTTP as before.

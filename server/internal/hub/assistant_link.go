@@ -184,8 +184,9 @@ var storedTerminalTexts = []string{
 // whose answer was lost asks again with the same X-Persona-Op-Id and gets the first answer instead of a second
 // conversation. An accepted start finishes even if the caller went away. Offline nothing reached the assistant, and
 // answered that its node got nothing (node_unreachable, delivered "none") nothing started, so no receipt is kept (the
-// same op id tries again once they are back, clientOpRetry); cut off on the way it may have started
-// (assistant_in_doubt, kept as unknown).
+// same op id tries again once they are back, clientOpRetry). Cut off on the way (assistant_in_doubt), a capable
+// manager deduplicates POST /api/v1/assistant/conversations by X-Persona-Op-Id (#23538), so no receipt is kept and the
+// same op id reconciles on retry; an older manager without CapabilityAssistantStartOpID keeps the receipt as unknown.
 func (h *Hub) startConversationOnce() http.HandlerFunc {
 	receipt := h.withClientOp("assistant_start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Persona-Op-Id") != "" {
@@ -214,6 +215,9 @@ func (h *Hub) startConversationOnce() http.HandlerFunc {
 		}
 		if !h.checkAssistantStartServiceTier(w, r, id) {
 			return
+		}
+		if h.archiveManagerHas(id, assistantwire.CapabilityAssistantStartOpID) == http.StatusOK {
+			r = withAssistantStartOpID(r)
 		}
 		receipt(w, r)
 	}
@@ -295,16 +299,16 @@ func (h *Hub) pushGradingForHello(ctx context.Context, id string) (bool, *assist
 		reasons = []string{}
 	}
 	return true, &assistantwire.PushGradingCards{
-		SupervisorHold:  cfg.Cards.SupervisorHold,
-		EscalateReasons: reasons,
-		HoldConclusions: cfg.Cards.HoldConclusions,
-		HoldAcceptance:  cfg.Cards.HoldAcceptance,
-		DecisionLevel:   cfg.Cards.DecisionLevel,
-		ReportLevel:     cfg.Cards.ReportLevel,
-	}, &assistantwire.PushGradingSnapshot{
-		Effective: wirePushGradingEffective(cfg),
-		Base:      wirePushGradingEffective(baseCfg),
-	}
+			SupervisorHold:  cfg.Cards.SupervisorHold,
+			EscalateReasons: reasons,
+			HoldConclusions: cfg.Cards.HoldConclusions,
+			HoldAcceptance:  cfg.Cards.HoldAcceptance,
+			DecisionLevel:   cfg.Cards.DecisionLevel,
+			ReportLevel:     cfg.Cards.ReportLevel,
+		}, &assistantwire.PushGradingSnapshot{
+			Effective: wirePushGradingEffective(cfg),
+			Base:      wirePushGradingEffective(baseCfg),
+		}
 }
 
 // deviceCallFrom answers device.call from manager from: the machines it lists are its own (the others' are in "others":

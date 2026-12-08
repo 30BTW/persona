@@ -221,6 +221,9 @@ type StartParams struct {
 	// OriginDeviceID is the hub-authenticated paired device ID that opened this conversation, set from
 	// DeviceIDHeader on POST /api/v1/assistant/conversations; never over the bus.
 	OriginDeviceID wireids.DeviceID `json:"-"`
+	// StartOpID is the normalized X-Persona-Op-Id for a new conversation start (#23538), forwarded to the node's
+	// assistant.send as op_id so beginStartOp guards against duplicate launches across restarts; never over the bus.
+	StartOpID proto.StartOpID `json:"-"`
 }
 
 // StartResult carries the conversation started for the hub.

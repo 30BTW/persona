@@ -182,12 +182,13 @@ type clientOpForgetter interface {
 // manager is offline before anything reaches a node. A conversation's start, an approval question and an inbox hand-off also let go the
 // manager's answer that their node got nothing (#13360: delivered "none" and retryable, apierr.Body's for ErrOffline,
 // a start's 503 node_unreachable): nothing was started or sent, and what the manager did before the node's call makes
-// nothing twice. An inbox reply or hand-off and an approval question cut off on the way to the manager
-// (assistant_in_doubt) keep none either: the manager's send id has it sent once (extmgr inbox_reply.go sendInboxOnce,
-// session.send_once). Everything else stays recorded: a refusal that is not retryable (inbox_item_done,
-// conversation_busy), delivery that may have happened ("unknown", "yes"), an inbox reply's refusal by its source
-// (replayed as it is), a choice (the manager claims the card before its node is called), and a meeting's or a to-do's
-// answer, which their apps take as final for that op id (meeting_receipts.go, todo_receipts.go).
+// nothing twice. A conversation's start (when the manager advertises CapabilityAssistantStartOpID, #23538), an inbox
+// reply or hand-off, and an approval question cut off on the way to the manager (assistant_in_doubt) keep none either:
+// the manager deduplicates them by op id / send id (startops, extmgr inbox_reply.go sendInboxOnce, session.send_once).
+// Everything else stays recorded: a refusal that is not retryable (inbox_item_done, conversation_busy), delivery that
+// may have happened ("unknown", "yes"), an inbox reply's refusal by its source (replayed as it is), a choice (the
+// manager claims the card before its node is called), and a meeting's or a to-do's answer, which their apps take as
+// final for that op id (meeting_receipts.go, todo_receipts.go).
 func clientOpRetry(kind string, body []byte) bool {
 	var res struct {
 		Code      string `json:"code"`
@@ -202,14 +203,40 @@ func clientOpRetry(kind string, body []byte) bool {
 		return offline || res.Code == assistantwire.CodeTaskContractsUnavailable
 	case "choose", "message", meetingJustMeOp, meetingFollowupOp, todoRouteOp:
 		return offline
-	case "assistant_start", "modes":
+	case "modes":
 		return offline || gotNothing
-	case "clarify", "inbox_handoff":
+	case "assistant_start", "clarify", "inbox_handoff":
 		return offline || inDoubt || gotNothing
 	case "inbox_reply":
 		return offline || inDoubt
 	}
 	return false
+}
+
+type assistantStartOpIDKey struct{}
+
+func withAssistantStartOpID(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), assistantStartOpIDKey{}, true))
+}
+
+func assistantStartOpIDSupported(ctx context.Context) bool {
+	ok, _ := ctx.Value(assistantStartOpIDKey{}).(bool)
+	return ok
+}
+
+func clientOpRetryFor(ctx context.Context, kind string, body []byte) bool {
+	if !clientOpRetry(kind, body) {
+		return false
+	}
+	if kind == "assistant_start" && !assistantStartOpIDSupported(ctx) {
+		var res struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(body, &res) == nil && res.Code == assistantwire.CodeAssistantInDoubt {
+			return false
+		}
+	}
+	return true
 }
 
 // clientOpStoredKey carries a *bool that executeClientOp sets once it has stored the operation's receipt (or let it
@@ -242,7 +269,7 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 	}
 	result, _ = json.Marshal(saved)
 	var err error
-	if f, ok := h.store.(clientOpForgetter); ok && clientOpRetry(kind, saved.Body) {
+	if f, ok := h.store.(clientOpForgetter); ok && clientOpRetryFor(r.Context(), kind, saved.Body) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err = f.ForgetClientOp(ctx, id)
 		cancel()

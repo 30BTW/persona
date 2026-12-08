@@ -235,7 +235,7 @@ func TestClientOpRetryNodeGotNothing(t *testing.T) {
 	bodies := []string{offline, inDoubt, gotNothing, reconnecting, askNothing, itemDone, busy, sourceFailed, mayHave, typed, noDelivered,
 		noRetryable, retryText, started, notJSON, ``}
 	released := map[string][]string{
-		"assistant_start":   {offline, gotNothing, reconnecting, askNothing, sourceFailed},
+		"assistant_start":   {offline, inDoubt, gotNothing, reconnecting, askNothing, sourceFailed},
 		"modes":             {offline, gotNothing, reconnecting, askNothing, sourceFailed},
 		"clarify":           {offline, inDoubt, gotNothing, reconnecting, askNothing, sourceFailed},
 		"inbox_handoff":     {offline, inDoubt, gotNothing, reconnecting, askNothing, sourceFailed},
