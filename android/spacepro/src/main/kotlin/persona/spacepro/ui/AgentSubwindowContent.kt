@@ -106,6 +106,7 @@ fun CompanionSubwindowContent(
     onMarkPlanRead: (String) -> Unit,
     onResolveInteraction: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)? = null,
     onToggleSessionReviewPicker: ((SessionKey) -> Unit)? = null,
     onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
     onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
@@ -194,6 +195,7 @@ fun CompanionSubwindowContent(
                 onMarkPlanRead = onMarkPlanRead,
                 onResolveInteraction = onResolveInteraction,
                 onRetryItems = onRetryItems,
+                onLoadChatImage = onLoadChatImage,
                 onRefreshSessionReview = onRefreshSessionReview,
                 onStartSessionReview = onStartSessionReview,
                 onCloseSessionReviewPicker = onCloseSessionReviewPicker,
@@ -230,6 +232,7 @@ private fun ColumnScope.AgentInspectorSubwindow(
     onMarkPlanRead: (String) -> Unit,
     onResolveInteraction: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)? = null,
     onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
     onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
     onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
@@ -298,6 +301,7 @@ private fun ColumnScope.AgentInspectorSubwindow(
                         onSendQuickPrompt = onSendQuickPrompt,
                         onToggleToolGroup = onToggleToolGroup,
                         onRetryItems = onRetryItems,
+                        onLoadChatImage = onLoadChatImage,
                         photoActions = photoActions,
                     )
                 } else {

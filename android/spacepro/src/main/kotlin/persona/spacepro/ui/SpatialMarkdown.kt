@@ -3,18 +3,24 @@ package persona.spacepro.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -28,14 +34,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
@@ -44,6 +55,15 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.delay
 import persona.spacepro.R
+import java.net.URI
+
+enum class SpatialTableAlignment { Left, Center, Right }
+
+data class SpatialMarkdownLink(
+    val label: String,
+    val url: String,
+    val host: String,
+)
 
 /** Parsed block elements for calm, scannable spatial typography in PICO OS 6 chat timelines. */
 sealed interface SpatialMarkdownBlock {
@@ -53,14 +73,140 @@ sealed interface SpatialMarkdownBlock {
     data class OrderedList(val items: List<Pair<String, String>>) : SpatialMarkdownBlock
     data class BlockQuote(val text: String) : SpatialMarkdownBlock
     data class CodeBlock(val language: String, val code: String) : SpatialMarkdownBlock
+    data object HorizontalRule : SpatialMarkdownBlock
+    data class Table(
+        val headers: List<String>,
+        val alignments: List<SpatialTableAlignment>,
+        val rows: List<List<String>>,
+    ) : SpatialMarkdownBlock
 }
 
-/** Pure Kotlin Markdown parser (no Android/Compose dependencies) for deterministic JVM tests. */
+/**
+ * Strictly validates external Markdown link URLs so untrusted agent/tool output can never dispatch
+ * `javascript:`, `file:`, `intent:`, `content:`, `data:`, or control-character URIs.
+ */
+object SpatialLinkSanitizer {
+    fun sanitizeExternalUrl(raw: String): String? {
+        val candidate = raw.trim()
+        if (candidate.isEmpty() || candidate.length > 2048) return null
+        if (candidate.any { it.isISOControl() || it.isWhitespace() }) return null
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.trim().orEmpty()
+        if (host.isEmpty()) return null
+        return candidate
+    }
+
+    fun hostOf(url: String): String =
+        runCatching { URI(url).host?.removePrefix("www.").orEmpty() }.getOrDefault("")
+
+    /** Extracts unique safe `[label](url)` links in document order for 1-pinch-friendly spatial link chips. */
+    fun extractLinks(text: String): List<SpatialMarkdownLink> {
+        if (!text.contains("](")) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<SpatialMarkdownLink>()
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            if (text[i] == '[') {
+                val closeBracket = text.indexOf(']', startIndex = i + 1)
+                val closeParen = if (closeBracket > i + 1 && closeBracket + 1 < n && text[closeBracket + 1] == '(') {
+                    text.indexOf(')', startIndex = closeBracket + 2)
+                } else {
+                    -1
+                }
+                if (closeParen > closeBracket + 2) {
+                    val label = text.substring(i + 1, closeBracket).trim()
+                    val rawUrl = text.substring(closeBracket + 2, closeParen)
+                    val safeUrl = sanitizeExternalUrl(rawUrl)
+                    if (safeUrl != null && seen.add(safeUrl)) {
+                        val host = hostOf(safeUrl)
+                        result += SpatialMarkdownLink(
+                            label = label.ifEmpty { host.ifEmpty { safeUrl } },
+                            url = safeUrl,
+                            host = host,
+                        )
+                    }
+                    i = closeParen + 1
+                    continue
+                }
+            }
+            i++
+        }
+        return result
+    }
+}
+
+/**
+ * Splits long parsed Markdown replies into bounded chunks so `LazyColumn` virtualizes long agent
+ * reports across multiple list items without stalling a frame during scroll.
+ */
+object SpatialMarkdownChunker {
+    const val DEFAULT_MAX_BLOCKS = 8
+    const val DEFAULT_MAX_CHARS = 2_400
+
+    fun estimateBlockChars(block: SpatialMarkdownBlock): Int = when (block) {
+        is SpatialMarkdownBlock.Heading -> block.text.length + 16
+        is SpatialMarkdownBlock.Paragraph -> block.text.length
+        is SpatialMarkdownBlock.BulletList -> block.items.sumOf { it.length + 4 }
+        is SpatialMarkdownBlock.OrderedList -> block.items.sumOf { it.first.length + it.second.length + 4 }
+        is SpatialMarkdownBlock.BlockQuote -> block.text.length + 16
+        is SpatialMarkdownBlock.CodeBlock -> block.code.length + 48
+        SpatialMarkdownBlock.HorizontalRule -> 16
+        is SpatialMarkdownBlock.Table -> {
+            block.headers.sumOf { it.length + 4 } +
+                block.rows.sumOf { row -> row.sumOf { it.length + 4 } } + 64
+        }
+    }
+
+    fun chunk(
+        blocks: List<SpatialMarkdownBlock>,
+        maxBlocksPerChunk: Int = DEFAULT_MAX_BLOCKS,
+        maxCharsPerChunk: Int = DEFAULT_MAX_CHARS,
+    ): List<List<SpatialMarkdownBlock>> {
+        if (blocks.isEmpty()) return emptyList()
+        val blockCap = maxBlocksPerChunk.coerceAtLeast(1)
+        val charCap = maxCharsPerChunk.coerceAtLeast(1)
+        val chunks = mutableListOf<List<SpatialMarkdownBlock>>()
+        var current = mutableListOf<SpatialMarkdownBlock>()
+        var currentChars = 0
+        for (block in blocks) {
+            val weight = estimateBlockChars(block)
+            if (current.isNotEmpty() && (current.size >= blockCap || currentChars + weight > charCap)) {
+                chunks += current
+                current = mutableListOf()
+                currentChars = 0
+            }
+            current += block
+            currentChars += weight
+        }
+        if (current.isNotEmpty()) chunks += current
+        return chunks
+    }
+}
+
+/** Pure Kotlin Markdown parser (no Android/Compose dependencies) with bounded LRU memoization. */
 object SpatialMarkdownParser {
     private val headingRegex = Regex("^(#{1,4})\\s+(.+)$")
     private val bulletRegex = Regex("^[-*•]\\s+(.+)$")
     private val orderedRegex = Regex("^(\\d+[.)])\\s+(.+)$")
     private val fenceRegex = Regex("^```([A-Za-z0-9_+.#-]*).*$")
+    private val hrRegex = Regex("^([-*_])(?:\\s*\\1){2,}$")
+    private val tableAlignCellRegex = Regex("^:?-{3,}:?$")
+
+    private val parsedCache = BoundedMemoryLru<String, List<SpatialMarkdownBlock>>(
+        maxEntries = 256,
+        maxBytes = 4L * 1024L * 1024L,
+    )
+
+    fun parseCached(raw: String): List<SpatialMarkdownBlock> {
+        if (raw.isBlank()) return emptyList()
+        parsedCache.get(raw)?.let { return it }
+        val parsed = parse(raw)
+        parsedCache.put(raw, parsed, (raw.length.toLong() * 2L).coerceAtLeast(32L))
+        return parsed
+    }
 
     fun parse(raw: String): List<SpatialMarkdownBlock> {
         if (raw.isBlank()) return emptyList()
@@ -87,6 +233,30 @@ object SpatialMarkdownParser {
                 }
                 if (i < lines.size) i++ // skip closing fence
                 blocks += SpatialMarkdownBlock.CodeBlock(lang, codeLines.joinToString("\n"))
+                continue
+            }
+
+            if (hrRegex.matches(trimmed)) {
+                blocks += SpatialMarkdownBlock.HorizontalRule
+                i++
+                continue
+            }
+
+            if (i + 1 < lines.size && isTableStart(trimmed, lines[i + 1].trim())) {
+                val headers = splitTableRow(trimmed)
+                val alignments = parseTableAlignments(lines[i + 1].trim(), headers.size)
+                i += 2
+                val rows = mutableListOf<List<String>>()
+                while (i < lines.size) {
+                    val rowTrimmed = lines[i].trim()
+                    if (rowTrimmed.isEmpty() || !rowTrimmed.contains('|') || fenceRegex.matches(rowTrimmed)) break
+                    val rawCells = splitTableRow(rowTrimmed)
+                    if (rawCells.isEmpty()) break
+                    val normalized = List(headers.size) { col -> rawCells.getOrNull(col).orEmpty() }
+                    rows += normalized
+                    i++
+                }
+                blocks += SpatialMarkdownBlock.Table(headers, alignments, rows)
                 continue
             }
 
@@ -141,10 +311,12 @@ object SpatialMarkdownParser {
                 if (
                     cur.isEmpty() ||
                     fenceRegex.matches(cur) ||
+                    hrRegex.matches(cur) ||
                     headingRegex.matches(cur) ||
                     cur.startsWith(">") ||
                     bulletRegex.matches(cur) ||
-                    orderedRegex.matches(cur)
+                    orderedRegex.matches(cur) ||
+                    (i + 1 < lines.size && isTableStart(cur, lines[i + 1].trim()))
                 ) {
                     break
                 }
@@ -156,6 +328,34 @@ object SpatialMarkdownParser {
             }
         }
         return blocks
+    }
+
+    private fun isTableStart(headerLine: String, separatorLine: String): Boolean {
+        if (!headerLine.contains('|') || !separatorLine.contains('|')) return false
+        val headers = splitTableRow(headerLine)
+        val sepCells = splitTableRow(separatorLine)
+        if (headers.size < 2 || sepCells.size != headers.size) return false
+        return sepCells.all { tableAlignCellRegex.matches(it) }
+    }
+
+    private fun splitTableRow(line: String): List<String> {
+        val stripped = line.trim().removePrefix("|").removeSuffix("|")
+        if (stripped.isBlank()) return emptyList()
+        return stripped.split('|').map { it.trim() }
+    }
+
+    private fun parseTableAlignments(separatorLine: String, count: Int): List<SpatialTableAlignment> {
+        val cells = splitTableRow(separatorLine)
+        return List(count) { idx ->
+            val cell = cells.getOrNull(idx).orEmpty()
+            val left = cell.startsWith(":")
+            val right = cell.endsWith(":")
+            when {
+                left && right -> SpatialTableAlignment.Center
+                right -> SpatialTableAlignment.Right
+                else -> SpatialTableAlignment.Left
+            }
+        }
     }
 }
 
@@ -229,17 +429,20 @@ internal fun formatSpatialInlineMarkdown(
                 }
                 if (closeParen > closeBracket + 2) {
                     val label = text.substring(i + 1, closeBracket)
+                    val safeUrl = SpatialLinkSanitizer.sanitizeExternalUrl(text.substring(closeBracket + 2, closeParen))
                     val startIdx = length
                     append(label)
-                    addStyle(
-                        SpanStyle(
-                            color = linkInk,
-                            fontWeight = FontWeight.SemiBold,
-                            textDecoration = TextDecoration.Underline,
-                        ),
-                        startIdx,
-                        length,
-                    )
+                    if (safeUrl != null) {
+                        addStyle(
+                            SpanStyle(
+                                color = linkInk,
+                                fontWeight = FontWeight.SemiBold,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                            startIdx,
+                            length,
+                        )
+                    }
                     i = closeParen + 1
                 } else {
                     append(text[i])
@@ -256,17 +459,22 @@ internal fun formatSpatialInlineMarkdown(
 
 private sealed interface FormattedMarkdownBlock {
     data class Heading(val level: Int, val text: AnnotatedString) : FormattedMarkdownBlock
-    data class Paragraph(val text: AnnotatedString) : FormattedMarkdownBlock
-    data class BulletList(val items: List<AnnotatedString>) : FormattedMarkdownBlock
-    data class OrderedList(val items: List<Pair<String, AnnotatedString>>) : FormattedMarkdownBlock
-    data class BlockQuote(val text: AnnotatedString) : FormattedMarkdownBlock
+    data class Paragraph(val text: AnnotatedString, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
+    data class BulletList(val items: List<AnnotatedString>, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
+    data class OrderedList(val items: List<Pair<String, AnnotatedString>>, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
+    data class BlockQuote(val text: AnnotatedString, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
     data class CodeBlock(val language: String, val code: String) : FormattedMarkdownBlock
+    data object HorizontalRule : FormattedMarkdownBlock
+    data class Table(
+        val headers: List<AnnotatedString>,
+        val alignments: List<SpatialTableAlignment>,
+        val rows: List<List<AnnotatedString>>,
+    ) : FormattedMarkdownBlock
 }
 
 /**
  * Spatial Markdown renderer built natively for PICO Spatial Compose 6.3.4:
- * memoizes both block parsing and inline `AnnotatedString` styling per `(markdown, palette)`
- * so typing or streaming never re-parses visible messages on every recomposition.
+ * memoizes both block parsing and inline `AnnotatedString` styling per `(markdown, palette)`.
  */
 @Composable
 fun SpatialMarkdownText(
@@ -274,23 +482,56 @@ fun SpatialMarkdownText(
     modifier: Modifier = Modifier,
     textColor: Color = PicoTheme.colorScheme.labelPrimary,
 ) {
+    val blocks = remember(markdown) { SpatialMarkdownParser.parseCached(markdown) }
+    if (blocks.isEmpty()) {
+        Text(text = markdown, style = spatialBodyStyle(), color = textColor, modifier = modifier)
+        return
+    }
+    SpatialMarkdownBlocks(
+        blocks = blocks,
+        modifier = modifier,
+        textColor = textColor,
+    )
+}
+
+/** Renders a pre-parsed slice of [SpatialMarkdownBlock]s (used directly by virtualized chunked chat rows). */
+@Composable
+fun SpatialMarkdownBlocks(
+    blocks: List<SpatialMarkdownBlock>,
+    modifier: Modifier = Modifier,
+    textColor: Color = PicoTheme.colorScheme.labelPrimary,
+) {
     val palette = LocalSpatialPalette.current
-    val formatted = remember(markdown, palette.inlineCodeBg, palette.inlineCodeInk, palette.accent) {
-        SpatialMarkdownParser.parse(markdown).map { block ->
+    val formatted = remember(blocks, palette.inlineCodeBg, palette.inlineCodeInk, palette.accent) {
+        blocks.map { block ->
             fun inline(s: String) = formatSpatialInlineMarkdown(s, palette.inlineCodeBg, palette.inlineCodeInk, palette.accent)
             when (block) {
                 is SpatialMarkdownBlock.Heading -> FormattedMarkdownBlock.Heading(block.level, inline(block.text))
-                is SpatialMarkdownBlock.Paragraph -> FormattedMarkdownBlock.Paragraph(inline(block.text))
-                is SpatialMarkdownBlock.BulletList -> FormattedMarkdownBlock.BulletList(block.items.map(::inline))
-                is SpatialMarkdownBlock.OrderedList -> FormattedMarkdownBlock.OrderedList(block.items.map { it.first to inline(it.second) })
-                is SpatialMarkdownBlock.BlockQuote -> FormattedMarkdownBlock.BlockQuote(inline(block.text))
+                is SpatialMarkdownBlock.Paragraph -> FormattedMarkdownBlock.Paragraph(
+                    text = inline(block.text),
+                    links = SpatialLinkSanitizer.extractLinks(block.text),
+                )
+                is SpatialMarkdownBlock.BulletList -> FormattedMarkdownBlock.BulletList(
+                    items = block.items.map(::inline),
+                    links = block.items.flatMap(SpatialLinkSanitizer::extractLinks).distinctBy(SpatialMarkdownLink::url),
+                )
+                is SpatialMarkdownBlock.OrderedList -> FormattedMarkdownBlock.OrderedList(
+                    items = block.items.map { it.first to inline(it.second) },
+                    links = block.items.flatMap { SpatialLinkSanitizer.extractLinks(it.second) }.distinctBy(SpatialMarkdownLink::url),
+                )
+                is SpatialMarkdownBlock.BlockQuote -> FormattedMarkdownBlock.BlockQuote(
+                    text = inline(block.text),
+                    links = SpatialLinkSanitizer.extractLinks(block.text),
+                )
                 is SpatialMarkdownBlock.CodeBlock -> FormattedMarkdownBlock.CodeBlock(block.language, block.code)
+                SpatialMarkdownBlock.HorizontalRule -> FormattedMarkdownBlock.HorizontalRule
+                is SpatialMarkdownBlock.Table -> FormattedMarkdownBlock.Table(
+                    headers = block.headers.map(::inline),
+                    alignments = block.alignments,
+                    rows = block.rows.map { row -> row.map(::inline) },
+                )
             }
         }
-    }
-    if (formatted.isEmpty()) {
-        Text(text = markdown, style = spatialBodyStyle(), color = textColor, modifier = modifier)
-        return
     }
 
     Column(
@@ -309,7 +550,10 @@ fun SpatialMarkdownText(
                 }
 
                 is FormattedMarkdownBlock.Paragraph -> {
-                    Text(text = block.text, style = spatialBodyStyle(), color = textColor)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = block.text, style = spatialBodyStyle(), color = textColor)
+                        if (block.links.isNotEmpty()) SpatialExternalLinkChips(block.links)
+                    }
                 }
 
                 is FormattedMarkdownBlock.BulletList -> {
@@ -323,6 +567,7 @@ fun SpatialMarkdownText(
                                 Text(text = item, style = spatialBodyStyle(), color = textColor, modifier = Modifier.weight(1f))
                             }
                         }
+                        if (block.links.isNotEmpty()) SpatialExternalLinkChips(block.links)
                     }
                 }
 
@@ -337,36 +582,176 @@ fun SpatialMarkdownText(
                                 Text(text = item, style = spatialBodyStyle(), color = textColor, modifier = Modifier.weight(1f))
                             }
                         }
+                        if (block.links.isNotEmpty()) SpatialExternalLinkChips(block.links)
                     }
                 }
 
                 is FormattedMarkdownBlock.BlockQuote -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(SpatialTokens.ControlRadius))
-                            .background(palette.quoteBg)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Box(
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
                             modifier = Modifier
-                                .width(3.dp)
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(SpatialTokens.PillRadius))
-                                .background(palette.accent),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(text = block.text, style = spatialBodyStyle(), color = PicoTheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f))
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(SpatialTokens.ControlRadius))
+                                .background(palette.quoteBg)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(SpatialTokens.PillRadius))
+                                    .background(palette.accent),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(text = block.text, style = spatialBodyStyle(), color = PicoTheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f))
+                        }
+                        if (block.links.isNotEmpty()) SpatialExternalLinkChips(block.links)
                     }
                 }
 
                 is FormattedMarkdownBlock.CodeBlock -> {
                     SpatialCodeCard(language = block.language, code = block.code)
                 }
+
+                FormattedMarkdownBlock.HorizontalRule -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .height(1.dp)
+                            .background(palette.subtleBorder),
+                    )
+                }
+
+                is FormattedMarkdownBlock.Table -> {
+                    SpatialMarkdownTable(block = block, textColor = textColor)
+                }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpatialExternalLinkChips(links: List<SpatialMarkdownLink>) {
+    val palette = LocalSpatialPalette.current
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val confirmHaptic = rememberSpatialConfirmHaptic()
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        links.take(4).forEach { link ->
+            val desc = stringResource(R.string.spacepro_open_link_desc, link.label)
+            val chipLabel = if (link.host.isNotBlank() && !link.label.contains(link.host, ignoreCase = true)) {
+                "${link.label} · ${link.host}"
+            } else {
+                link.label
+            }
+            Button(
+                onClick = {
+                    val safe = SpatialLinkSanitizer.sanitizeExternalUrl(link.url) ?: return@Button
+                    confirmHaptic()
+                    val opened = runCatching {
+                        uriHandler.openUri(safe)
+                        true
+                    }.getOrDefault(false)
+                    if (!opened) {
+                        val _ = runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(safe)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                },
+                size = ButtonDefaults.Regular,
+                modifier = Modifier
+                    .spatialCompactHitTarget()
+                    .semantics { contentDescription = desc },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.controlFill,
+                    contentColor = palette.accent,
+                ),
+            ) {
+                Text(
+                    text = chipLabel,
+                    style = spatialMetaStyle().copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpatialMarkdownTable(
+    block: FormattedMarkdownBlock.Table,
+    textColor: Color,
+) {
+    val palette = LocalSpatialPalette.current
+    val shape = RoundedCornerShape(SpatialTokens.ControlRadius)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.codeCardBg)
+            .border(1.dp, palette.subtleBorder, shape)
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.codeHeaderBg)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                block.headers.forEachIndexed { idx, cell ->
+                    Text(
+                        text = cell,
+                        style = spatialMetaStyle().copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.primaryInk,
+                        textAlign = tableAlignToCompose(block.alignments.getOrNull(idx)),
+                        modifier = Modifier.widthIn(min = 108.dp, max = 260.dp),
+                    )
+                }
+            }
+            block.rows.forEachIndexed { rowIdx, row ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(palette.subtleBorder),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (rowIdx % 2 == 1) palette.readingInset else Color.Transparent)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    row.forEachIndexed { colIdx, cell ->
+                        Text(
+                            text = cell,
+                            style = spatialMetaStyle(),
+                            color = textColor,
+                            textAlign = tableAlignToCompose(block.alignments.getOrNull(colIdx)),
+                            modifier = Modifier.widthIn(min = 108.dp, max = 260.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun tableAlignToCompose(align: SpatialTableAlignment?): TextAlign = when (align) {
+    SpatialTableAlignment.Center -> TextAlign.Center
+    SpatialTableAlignment.Right -> TextAlign.End
+    else -> TextAlign.Start
 }
 
 @Composable

@@ -222,6 +222,7 @@ fun HubParityWebPane(
     destination: HubWebDestination,
     state: SpatialUiState,
     onOpenConnectionSettings: () -> Unit,
+    onOpenNativeView: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSpatialPalette.current
@@ -290,6 +291,23 @@ fun HubParityWebPane(
                 color = palette.unreadDot,
                 size = 8.dp,
             )
+            if (onOpenNativeView != null) {
+                Button(
+                    onClick = onOpenNativeView,
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.controlFill,
+                        contentColor = palette.primaryInk,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.spacepro_workbench_native_view),
+                        style = spatialMetaStyle(),
+                        maxLines = 1,
+                    )
+                }
+            }
             SpatialSecondaryIconButton(
                 onClick = { reloadNonce++ },
                 modifier = Modifier.spatialCompactHitTarget(),

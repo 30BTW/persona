@@ -650,6 +650,8 @@ class SpaceProPropertyAndInvariantTest {
                     is SpatialMarkdownBlock.Paragraph -> assertTrue(block.text.isNotBlank())
                     is SpatialMarkdownBlock.BlockQuote -> assertTrue(block.text.isNotBlank())
                     is SpatialMarkdownBlock.CodeBlock -> Unit // empty fenced code blocks are valid
+                    SpatialMarkdownBlock.HorizontalRule -> Unit
+                    is SpatialMarkdownBlock.Table -> assertTrue(block.headers.size >= 2)
                 }
             }
         }

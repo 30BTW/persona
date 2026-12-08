@@ -1,6 +1,7 @@
 package persona.spacepro.state
 
 import persona.core.contracts.AgentState
+import persona.core.contracts.ImagePayload
 import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.Machine
@@ -289,6 +290,8 @@ sealed interface TranscriptRow {
         val timestamp: String? = null,
         val optimisticStatus: OptimisticStatus? = null,
         val imageCount: Int = 0,
+        val imageItemIds: List<String> = emptyList(),
+        val inlineImagePayloads: Map<String, ImagePayload> = emptyMap(),
     ) : TranscriptRow
 
     data class ToolGroupRow(
@@ -347,9 +350,14 @@ data class SpatialUiState(
     val activeRemoteScreenMachineId: String? = null,
     val hubWebAccess: HubWebAccess? = null,
     val activeWebDestination: HubWebDestination? = null,
+    val forceWebParity: Boolean = false,
     val localHubProbe: LocalHubProbeState = LocalHubProbeState(),
     val autoPairingInProgress: Boolean = false,
     val startingQuickAgent: Boolean = false,
+    val creatingAssistantChat: Boolean = false,
+    val mutatingInboxIds: Set<String> = emptySet(),
+    val mutatingTodoIds: Set<String> = emptySet(),
+    val creatingTodo: Boolean = false,
     val hubParity: HubParitySnapshot = HubParitySnapshot(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
@@ -548,16 +556,39 @@ internal fun buildAgentTree(
         )
 }
 
-private fun userPhotoCount(sorted: List<Item>, index: Int, raw: String): Int {
+private fun Item.isRenderableImage(): Boolean {
+    val payload = image ?: return false
+    return kind == "image" && (payload.data.isNotBlank() || payload.lazy == true)
+}
+
+private data class AttachedUserPhotos(
+    val count: Int,
+    val imageItemIds: List<String>,
+    val payloads: Map<String, ImagePayload>,
+    val absorbedIndices: List<Int>,
+)
+
+private fun collectAttachedUserPhotos(sorted: List<Item>, index: Int, raw: String): AttachedUserPhotos {
     val paths = PhotoMessage.echoedPaths(raw)
-    if (paths.isNotEmpty() || !PhotoMessage.hasImageBlock(raw)) return paths.size
+    if (paths.isEmpty() && !PhotoMessage.hasImageBlock(raw)) {
+        return AttachedUserPhotos(0, emptyList(), emptyMap(), emptyList())
+    }
     fun isUserImage(i: Int) = sorted.getOrNull(i)?.let { it.role == "user" && it.kind == "image" } == true
-    var count = 0
+    val indices = mutableListOf<Int>()
     var before = index - 1
-    while (isUserImage(before)) { count++; before-- }
+    while (isUserImage(before)) { indices += before; before-- }
+    indices.reverse()
     var after = index + 1
-    while (isUserImage(after)) { count++; after++ }
-    return count
+    while (isUserImage(after)) { indices += after; after++ }
+
+    val renderableItems = indices.mapNotNull { idx -> sorted[idx].takeIf { it.isRenderableImage() } }
+    val count = if (paths.isNotEmpty()) paths.size else indices.size
+    return AttachedUserPhotos(
+        count = count,
+        imageItemIds = renderableItems.map { it.id },
+        payloads = renderableItems.mapNotNull { item -> item.image?.let { item.id to it } }.toMap(),
+        absorbedIndices = indices,
+    )
 }
 
 private fun isSeqSorted(items: List<Item>): Boolean {
@@ -586,6 +617,19 @@ fun projectTranscriptRows(
     }
 
     val sorted = if (isSeqSorted(items)) items else items.sortedBy { it.seq }
+    val attachedPhotosByTextIndex = HashMap<Int, AttachedUserPhotos>()
+    val absorbedImageIndices = HashSet<Int>()
+    for (index in sorted.indices) {
+        val item = sorted[index]
+        if (item.role == "user" && item.kind == "text") {
+            val attached = collectAttachedUserPhotos(sorted, index, item.text.orEmpty())
+            if (attached.count > 0 || attached.absorbedIndices.isNotEmpty()) {
+                attachedPhotosByTextIndex[index] = attached
+                absorbedImageIndices.addAll(attached.absorbedIndices)
+            }
+        }
+    }
+
     for (index in sorted.indices) {
         val item = sorted[index]
         when (item.kind) {
@@ -616,7 +660,8 @@ fun projectTranscriptRows(
                 val raw = item.text.orEmpty()
                 val shown = if (isUser && item.kind == "text") PhotoMessage.shown(raw) else null
                 val body = (shown?.text ?: raw).trim()
-                val imageCount = if (isUser && item.kind == "text") userPhotoCount(sorted, index, raw) else 0
+                val attached = attachedPhotosByTextIndex[index]
+                val imageCount = attached?.count ?: 0
                 if (body.isEmpty() && imageCount == 0) continue
                 flushTools()
                 rows += TranscriptRow.MessageRow(
@@ -625,6 +670,22 @@ fun projectTranscriptRows(
                     text = body,
                     timestamp = item.ts,
                     imageCount = imageCount,
+                    imageItemIds = attached?.imageItemIds.orEmpty(),
+                    inlineImagePayloads = attached?.payloads.orEmpty(),
+                )
+            }
+            "image" -> {
+                if (index in absorbedImageIndices || !item.isRenderableImage()) continue
+                val payload = item.image ?: continue
+                flushTools()
+                rows += TranscriptRow.MessageRow(
+                    stableId = item.id,
+                    isUser = item.role == "user",
+                    text = "",
+                    timestamp = item.ts,
+                    imageCount = 1,
+                    imageItemIds = listOf(item.id),
+                    inlineImagePayloads = mapOf(item.id to payload),
                 )
             }
             else -> Unit

@@ -410,11 +410,13 @@ internal fun Modifier.spatialControlFocus(radius: Dp = SpatialTokens.ControlRadi
 internal fun SpatialSecondaryIconButton(
     onClick: () -> Unit,
     modifier: Modifier,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
     IconButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.spatialControlFocus(SpatialTokens.PillRadius),
         colors = IconButtonDefaults.iconButtonColors(
             containerColor = palette.controlFill,

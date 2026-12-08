@@ -258,14 +258,44 @@ private fun CockpitContent(
 
                             MainContentSlot.WebParity -> {
                                 val dest = state.activeWebDestination ?: HubWebDestination.Inbox
-                                HubParityWebPane(
-                                    destination = dest,
-                                    state = state,
-                                    onOpenConnectionSettings = {
-                                        controller.openHubWebDestination(null)
-                                        controller.openSettings(SettingsSection.Connection)
-                                    },
-                                )
+                                if (!state.forceWebParity && dest in NativeSpatialWorkbenchDestinations) {
+                                    SpatialWorkbenchPane(
+                                        destination = dest,
+                                        state = state,
+                                        onRefresh = controller::refreshHubParity,
+                                        onOpenWebView = { controller.openHubWebDestination(dest, forceWeb = true) },
+                                        onToggleInboxDone = controller::setInboxItemDone,
+                                        onCreateTodo = controller::createTodo,
+                                        onToggleTodoDone = controller::setTodoDone,
+                                        onRetryTodo = controller::retryTodoTask,
+                                        onOpenAgentSession = { key ->
+                                            controller.openHubWebDestination(null)
+                                            controller.openAgentInSubwindow(key, SubwindowTab.Chat)
+                                        },
+                                        onOpenComputerSessions = { machineId ->
+                                            controller.openHubWebDestination(null)
+                                            controller.selectPrimaryDestination(PrimaryDestination.Agents)
+                                            controller.selectMachineFilter(machineId)
+                                        },
+                                        onOpenRemoteScreen = { machine -> controller.openRemoteScreenWindow(context, machine) },
+                                        onStartQuickAgentOnMachine = { machineId ->
+                                            controller.openHubWebDestination(null)
+                                            controller.startQuickAgentSession(machineId = machineId)
+                                        },
+                                    )
+                                } else {
+                                    HubParityWebPane(
+                                        destination = dest,
+                                        state = state,
+                                        onOpenNativeView = if (dest in NativeSpatialWorkbenchDestinations) {
+                                            { controller.openHubWebDestination(dest, forceWeb = false) }
+                                        } else null,
+                                        onOpenConnectionSettings = {
+                                            controller.openHubWebDestination(null)
+                                            controller.openSettings(SettingsSection.Connection)
+                                        },
+                                    )
+                                }
                             }
 
                             MainContentSlot.Assistant -> AssistantPane(
@@ -279,6 +309,7 @@ private fun CockpitContent(
                                 onSendQuickPrompt = controller::sendQuickPrompt,
                                 onToggleToolGroup = controller::toggleToolGroupExpanded,
                                 onRetryItems = controller::retrySessionItems,
+                                onLoadChatImage = controller::loadChatImage,
                                 photoActions = photoActions,
                             )
 
@@ -401,6 +432,7 @@ private fun CockpitDetail(
         onMarkPlanRead = controller::markPlanReviewed,
         onResolveInteraction = controller::resolveInteraction,
         onRetryItems = controller::retrySessionItems,
+        onLoadChatImage = controller::loadChatImage,
         onToggleSessionReviewPicker = controller::toggleSessionReviewPicker,
         onRefreshSessionReview = controller::refreshSessionReview,
         onStartSessionReview = controller::startSessionReview,
@@ -483,9 +515,28 @@ private fun CockpitContextPane(
                     }
                 }
                 val sessions = state.assistantSessions
-                if (sessions.isNotEmpty()) {
+                if (sessions.isNotEmpty() || state.workspaceMode != WorkspaceMode.Unpaired) {
                     item(key = "assistant-header") {
-                        SidebarSectionHeader(text = stringResource(R.string.spacepro_recent_chats))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            SidebarSectionHeader(text = stringResource(R.string.spacepro_recent_chats))
+                            SpatialSecondaryIconButton(
+                                onClick = controller::createNewAssistantChat,
+                                enabled = !state.creatingAssistantChat,
+                                modifier = Modifier.spatialCompactHitTarget(),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_spacepro_add),
+                                    contentDescription = stringResource(
+                                        if (state.creatingAssistantChat) R.string.spacepro_creating_chat else R.string.spacepro_new_chat,
+                                    ),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                     items(sessions.take(6), key = { "asst-${it.key.path}" }) { session ->
                         val isMain = session.sessionId == state.mainAssistantSessionId
@@ -703,7 +754,7 @@ private fun SidebarSectionHeader(text: String) {
     )
 }
 
-private fun workspaceBadgeMeta(state: SpatialUiState, destination: HubWebDestination): String? = when (destination) {
+internal fun workspaceBadgeMeta(state: SpatialUiState, destination: HubWebDestination): String? = when (destination) {
     HubWebDestination.Inbox -> state.hubParity.openInboxCount.takeIf { it > 0 }?.toString()
     HubWebDestination.Todos -> state.hubParity.openTodosCount.takeIf { it > 0 }?.toString()
     HubWebDestination.TokenUsage -> state.hubParity.tokenUsage.todayTokens.takeIf { it > 0L }?.let(::formatCompactTokens)
@@ -713,7 +764,7 @@ private fun workspaceBadgeMeta(state: SpatialUiState, destination: HubWebDestina
 }
 
 @Composable
-private fun CountPill(
+internal fun CountPill(
     count: Int,
     accent: androidx.compose.ui.graphics.Color,
 ) {

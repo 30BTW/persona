@@ -6,8 +6,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
@@ -60,8 +70,11 @@ import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import persona.core.contracts.ImagePayload
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.domain.sort.canSend
@@ -101,6 +114,7 @@ fun AssistantPane(
     onSendQuickPrompt: (SessionKey, String) -> Unit = onSendMessage,
     onToggleToolGroup: (String) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)? = null,
     photoActions: PhotoComposerActions? = null,
 ) {
     val activeSession = state.activeAssistantSession
@@ -128,6 +142,7 @@ fun AssistantPane(
         onSendQuickPrompt = onSendQuickPrompt,
         onToggleToolGroup = onToggleToolGroup,
         onRetryItems = onRetryItems,
+        onLoadChatImage = onLoadChatImage,
         photoActions = photoActions,
     )
 }
@@ -214,6 +229,7 @@ fun ConversationPane(
     onSendQuickPrompt: (SessionKey, String) -> Unit = onSendMessage,
     onToggleToolGroup: (String) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)? = null,
     photoActions: PhotoComposerActions? = null,
 ) {
     val palette = LocalSpatialPalette.current
@@ -221,6 +237,8 @@ fun ConversationPane(
     val itemsLoad = state.itemsLoadBySession[session.key]
     val optimistic = state.optimisticMessages[session.key].orEmpty()
     val rows = remember(rawItems, optimistic) { projectTranscriptRows(rawItems, optimistic) }
+    val timelineItems = remember(rows) { flattenTimelineItems(rows) }
+    var lightboxBitmap by remember(session.key) { mutableStateOf<ImageBitmap?>(null) }
     val draft = state.drafts[session.key].orEmpty()
     val photos = state.pendingPhotos[session.key].orEmpty()
     val photosSending = state.sendingPhotos[session.key].orEmpty().size
@@ -236,114 +254,133 @@ fun ConversationPane(
     val dictatingHere = state.activeDictationSessionKey == session.key
     val listState = rememberLazyListState()
 
-    LaunchedEffect(session.key, rows.size) {
-        if (rows.isNotEmpty()) {
-            listState.animateScrollToItem(rows.lastIndex)
+    LaunchedEffect(session.key, timelineItems.size) {
+        if (timelineItems.isNotEmpty()) {
+            listState.animateScrollToItem(timelineItems.lastIndex)
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-    ) {
-        val showsItemsError = itemsLoad != null && itemsLoad.errorKind != null && (rawItems.isEmpty() || !itemsLoad.anchored)
-        if (showsItemsError) {
-            SpatialItemsLoadErrorBanner(
-                loadState = itemsLoad,
-                onRetry = { onRetryItems?.invoke(session.key) },
-            )
-        }
-        if (rows.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (!showsItemsError) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-                    ) {
-                        SessionMark(R.drawable.ic_lucide_messages_square)
-                        Text(speaker, style = spatialTitleStyle(), color = PicoTheme.colorScheme.labelPrimary)
-                        Text(
-                            stringResource(if (session.canSend) R.string.spacepro_empty_chat else R.string.spacepro_no_messages),
-                            style = spatialBodyStyle(),
-                            color = PicoTheme.colorScheme.labelSecondary,
-                        )
-                        if (session.assistant && session.canSend) {
-                            val quickPrompts = listOf(
-                                stringResource(R.string.spacepro_quick_prompt_brief),
-                                stringResource(R.string.spacepro_quick_prompt_pending),
-                                stringResource(R.string.spacepro_quick_prompt_agents),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+        ) {
+            val showsItemsError = itemsLoad != null && itemsLoad.errorKind != null && (rawItems.isEmpty() || !itemsLoad.anchored)
+            if (showsItemsError) {
+                SpatialItemsLoadErrorBanner(
+                    loadState = itemsLoad,
+                    onRetry = { onRetryItems?.invoke(session.key) },
+                )
+            }
+            if (timelineItems.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!showsItemsError) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+                        ) {
+                            SessionMark(R.drawable.ic_lucide_messages_square)
+                            Text(speaker, style = spatialTitleStyle(), color = PicoTheme.colorScheme.labelPrimary)
+                            Text(
+                                stringResource(if (session.canSend) R.string.spacepro_empty_chat else R.string.spacepro_no_messages),
+                                style = spatialBodyStyle(),
+                                color = PicoTheme.colorScheme.labelSecondary,
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                quickPrompts.forEach { prompt ->
-                                    Button(
-                                        onClick = { onSendQuickPrompt(session.key, prompt) },
-                                        size = ButtonDefaults.Regular,
-                                        modifier = Modifier.spatialCompactHitTarget(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = palette.controlFill,
-                                            contentColor = palette.primaryInk,
-                                        ),
-                                    ) {
-                                        Text(prompt, style = spatialMetaStyle(), maxLines = 1)
+                            if (session.assistant && session.canSend) {
+                                val quickPrompts = listOf(
+                                    stringResource(R.string.spacepro_quick_prompt_brief),
+                                    stringResource(R.string.spacepro_quick_prompt_pending),
+                                    stringResource(R.string.spacepro_quick_prompt_agents),
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    quickPrompts.forEach { prompt ->
+                                        Button(
+                                            onClick = { onSendQuickPrompt(session.key, prompt) },
+                                            size = ButtonDefaults.Regular,
+                                            modifier = Modifier.spatialCompactHitTarget(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = palette.controlFill,
+                                                contentColor = palette.primaryInk,
+                                            ),
+                                        ) {
+                                            Text(prompt, style = spatialMetaStyle(), maxLines = 1)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-            ) {
-                items(rows, key = { it.stableId }) { row ->
-                    when (row) {
-                        is TranscriptRow.MessageRow -> ChatBubbleRow(row)
-                        is TranscriptRow.ToolGroupRow -> CollapsedToolsRow(
-                            row = row,
-                            expanded = row.stableId in state.expandedToolGroups,
-                            onToggle = { onToggleToolGroup(row.stableId) },
-                        )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    items(timelineItems, key = { it.key }) { item ->
+                        val topGap = if (item.continuesPrevious) 0.dp else SpatialTokens.GapMin
+                        Box(modifier = Modifier.fillMaxWidth().padding(top = topGap)) {
+                            when (item) {
+                                is TimelineListItem.MessageSlice -> ChatBubbleRow(
+                                    sessionKey = session.key,
+                                    row = item.row,
+                                    blocks = item.blocks,
+                                    isFirstChunk = item.chunkIndex == 0,
+                                    isLastChunk = item.chunkIndex == item.totalChunks - 1,
+                                    onLoadChatImage = onLoadChatImage,
+                                    onOpenLightbox = { bitmap -> lightboxBitmap = bitmap },
+                                )
+                                is TimelineListItem.ToolGroup -> CollapsedToolsRow(
+                                    row = item.row,
+                                    expanded = item.row.stableId in state.expandedToolGroups,
+                                    onToggle = { onToggleToolGroup(item.row.stableId) },
+                                )
+                            }
+                        }
                     }
                 }
             }
+
+            if (session.canSend) {
+                SessionComposer(
+                    sessionKey = session.key,
+                    value = draft,
+                    placeholder = composerPlaceholder,
+                    recipient = speaker,
+                    isAssistant = session.assistant,
+                    computerName = computerName?.takeUnless { session.assistant },
+                    dictating = dictatingHere,
+                    voiceStatus = state.voiceState.status,
+                    voiceMeterFlow = voiceMeterFlow,
+                    onStartDictation = onStartDictation,
+                    onStopDictation = onStopDictation,
+                    onCancelDictation = onCancelDictation,
+                    sendGate = sendGate,
+                    photos = photos.takeIf { photoActions != null }.orEmpty(),
+                    onAttachPhoto = camera?.let { actions -> { actions.onAttach(session.key) } },
+                    onRemovePhoto = { id -> if (photoActions != null) photoActions.onRemove(session.key, id) },
+                    onRetryPhoto = { id -> if (photoActions != null) photoActions.onRetry(session.key, id) },
+                    onChange = { onUpdateDraft(session.key, it) },
+                    onSend = { onSendMessage(session.key, draft) },
+                )
+            } else {
+                Text(stringResource(R.string.spacepro_read_only_session), style = spatialMetaStyle(),
+                    color = PicoTheme.colorScheme.labelSecondary, modifier = Modifier.padding(SpatialTokens.GapMin))
+            }
         }
 
-        if (session.canSend) {
-            SessionComposer(
-                sessionKey = session.key,
-                value = draft,
-                placeholder = composerPlaceholder,
-                recipient = speaker,
-                isAssistant = session.assistant,
-                computerName = computerName?.takeUnless { session.assistant },
-                dictating = dictatingHere,
-                voiceStatus = state.voiceState.status,
-                voiceMeterFlow = voiceMeterFlow,
-                onStartDictation = onStartDictation,
-                onStopDictation = onStopDictation,
-                onCancelDictation = onCancelDictation,
-                sendGate = sendGate,
-                photos = photos.takeIf { photoActions != null }.orEmpty(),
-                onAttachPhoto = camera?.let { actions -> { actions.onAttach(session.key) } },
-                onRemovePhoto = { id -> if (photoActions != null) photoActions.onRemove(session.key, id) },
-                onRetryPhoto = { id -> if (photoActions != null) photoActions.onRetry(session.key, id) },
-                onChange = { onUpdateDraft(session.key, it) },
-                onSend = { onSendMessage(session.key, draft) },
+        lightboxBitmap?.let { bitmap ->
+            SpatialImageLightbox(
+                bitmap = bitmap,
+                onDismiss = { lightboxBitmap = null },
             )
-        } else {
-            Text(stringResource(R.string.spacepro_read_only_session), style = spatialMetaStyle(),
-                color = PicoTheme.colorScheme.labelSecondary, modifier = Modifier.padding(SpatialTokens.GapMin))
         }
     }
 }
@@ -538,11 +575,72 @@ private fun SessionComposer(
     }
 }
 
+private sealed interface TimelineListItem {
+    val key: String
+    val continuesPrevious: Boolean
+
+    data class MessageSlice(
+        val row: TranscriptRow.MessageRow,
+        val blocks: List<SpatialMarkdownBlock>?,
+        val chunkIndex: Int,
+        val totalChunks: Int,
+    ) : TimelineListItem {
+        override val key: String = if (totalChunks <= 1) row.stableId else "${row.stableId}#chunk$chunkIndex"
+        override val continuesPrevious: Boolean = chunkIndex > 0
+    }
+
+    data class ToolGroup(val row: TranscriptRow.ToolGroupRow) : TimelineListItem {
+        override val key: String = row.stableId
+        override val continuesPrevious: Boolean = false
+    }
+}
+
+private fun flattenTimelineItems(rows: List<TranscriptRow>): List<TimelineListItem> {
+    if (rows.isEmpty()) return emptyList()
+    val out = ArrayList<TimelineListItem>(rows.size)
+    for (row in rows) {
+        when (row) {
+            is TranscriptRow.ToolGroupRow -> out += TimelineListItem.ToolGroup(row)
+            is TranscriptRow.MessageRow -> {
+                if (row.isUser || row.text.isBlank()) {
+                    out += TimelineListItem.MessageSlice(row, blocks = null, chunkIndex = 0, totalChunks = 1)
+                } else {
+                    val parsed = SpatialMarkdownParser.parseCached(row.text)
+                    val chunks = SpatialMarkdownChunker.chunk(parsed)
+                    if (chunks.size <= 1) {
+                        out += TimelineListItem.MessageSlice(row, blocks = chunks.firstOrNull(), chunkIndex = 0, totalChunks = 1)
+                    } else {
+                        chunks.forEachIndexed { idx, slice ->
+                            out += TimelineListItem.MessageSlice(row, blocks = slice, chunkIndex = idx, totalChunks = chunks.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return out
+}
+
 @Composable
-private fun ChatBubbleRow(row: TranscriptRow.MessageRow) {
+private fun ChatBubbleRow(
+    sessionKey: SessionKey,
+    row: TranscriptRow.MessageRow,
+    blocks: List<SpatialMarkdownBlock>?,
+    isFirstChunk: Boolean,
+    isLastChunk: Boolean,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)?,
+    onOpenLightbox: (ImageBitmap) -> Unit,
+) {
     val palette = LocalSpatialPalette.current
     val alignment = if (row.isUser) Alignment.End else Alignment.Start
     val surfaceColor = if (row.isUser) palette.userBubbleSurface else palette.assistantCardSurface
+    val radius = SpatialTokens.CardRadius
+    val bubbleShape = RoundedCornerShape(
+        topStart = if (isFirstChunk) radius else 0.dp,
+        topEnd = if (isFirstChunk) radius else 0.dp,
+        bottomStart = if (isLastChunk) radius else 0.dp,
+        bottomEnd = if (isLastChunk) radius else 0.dp,
+    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -551,9 +649,14 @@ private fun ChatBubbleRow(row: TranscriptRow.MessageRow) {
         Column(
             modifier = Modifier
                 .widthIn(max = if (row.isUser) 660.dp else 760.dp)
-                .clip(RoundedCornerShape(SpatialTokens.CardRadius))
+                .clip(bubbleShape)
                 .background(surfaceColor)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (isFirstChunk) 14.dp else 6.dp,
+                    bottom = if (isLastChunk) 14.dp else 6.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (row.text.isNotEmpty()) {
@@ -563,6 +666,11 @@ private fun ChatBubbleRow(row: TranscriptRow.MessageRow) {
                         style = spatialBodyStyle(),
                         color = PicoTheme.colorScheme.labelPrimary,
                     )
+                } else if (!blocks.isNullOrEmpty()) {
+                    SpatialMarkdownBlocks(
+                        blocks = blocks,
+                        textColor = PicoTheme.colorScheme.labelPrimary,
+                    )
                 } else {
                     SpatialMarkdownText(
                         markdown = row.text,
@@ -570,32 +678,248 @@ private fun ChatBubbleRow(row: TranscriptRow.MessageRow) {
                     )
                 }
             }
-            if (row.imageCount > 0) {
+            if (isLastChunk && row.imageItemIds.isNotEmpty()) {
+                SpatialChatImageStrip(
+                    sessionKey = sessionKey,
+                    imageItemIds = row.imageItemIds,
+                    inlinePayloads = row.inlineImagePayloads,
+                    onLoadChatImage = onLoadChatImage,
+                    onOpenLightbox = onOpenLightbox,
+                )
+            } else if (isLastChunk && row.imageCount > 0) {
                 Text(
                     text = pluralStringResource(R.plurals.spacepro_photo_count, row.imageCount, row.imageCount),
                     style = spatialMetaStyle(),
                     color = PicoTheme.colorScheme.labelSecondary,
                 )
             }
-            row.optimisticStatus?.let { status ->
-                val statusRes = when (status) {
-                    OptimisticStatus.Processing -> R.string.spacepro_processing
-                    OptimisticStatus.Held -> R.string.spacepro_held
-                    OptimisticStatus.Delivered -> R.string.spacepro_delivered
-                    OptimisticStatus.Failed -> R.string.spacepro_failed_to_send
+            if (isLastChunk) {
+                row.optimisticStatus?.let { status ->
+                    val statusRes = when (status) {
+                        OptimisticStatus.Processing -> R.string.spacepro_processing
+                        OptimisticStatus.Held -> R.string.spacepro_held
+                        OptimisticStatus.Delivered -> R.string.spacepro_delivered
+                        OptimisticStatus.Failed -> R.string.spacepro_failed_to_send
+                    }
+                    val statusColor = when (status) {
+                        OptimisticStatus.Processing -> palette.workingText
+                        OptimisticStatus.Held -> palette.needsYouText
+                        OptimisticStatus.Delivered -> PicoTheme.colorScheme.labelTertiary
+                        OptimisticStatus.Failed -> palette.dangerAccent
+                    }
+                    Text(
+                        text = stringResource(statusRes),
+                        style = spatialMetaStyle(),
+                        color = statusColor,
+                    )
                 }
-                val statusColor = when (status) {
-                    OptimisticStatus.Processing -> palette.workingText
-                    OptimisticStatus.Held -> palette.needsYouText
-                    OptimisticStatus.Delivered -> PicoTheme.colorScheme.labelTertiary
-                    OptimisticStatus.Failed -> palette.dangerAccent
-                }
-                Text(
-                    text = stringResource(statusRes),
-                    style = spatialMetaStyle(),
-                    color = statusColor,
-                )
             }
+        }
+    }
+}
+
+@Composable
+private fun SpatialChatImageStrip(
+    sessionKey: SessionKey,
+    imageItemIds: List<String>,
+    inlinePayloads: Map<String, ImagePayload>,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)?,
+    onOpenLightbox: (ImageBitmap) -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(imageItemIds, key = { it }) { itemId ->
+            SpatialChatImageThumbnail(
+                sessionKey = sessionKey,
+                itemId = itemId,
+                inlinePayload = inlinePayloads[itemId],
+                onLoadChatImage = onLoadChatImage,
+                onOpenLightbox = onOpenLightbox,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpatialChatImageThumbnail(
+    sessionKey: SessionKey,
+    itemId: String,
+    inlinePayload: ImagePayload?,
+    onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)?,
+    onOpenLightbox: (ImageBitmap) -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    val previewDesc = stringResource(R.string.spacepro_image_preview_desc)
+    var bitmap by remember(sessionKey, itemId) { mutableStateOf(SpatialImageCache.peek(sessionKey, itemId)) }
+    var failed by remember(sessionKey, itemId) { mutableStateOf(false) }
+    var retryNonce by remember(sessionKey, itemId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(sessionKey, itemId, inlinePayload, retryNonce) {
+        if (bitmap != null) return@LaunchedEffect
+        failed = false
+        val decoded = withContext(Dispatchers.IO) {
+            SpatialImageCache.peek(sessionKey, itemId)
+                ?: SpatialImageCache.decodeInlinePayload(sessionKey, itemId, inlinePayload)
+                ?: onLoadChatImage?.invoke(sessionKey, itemId)?.let { bytes ->
+                    SpatialImageCache.decodeAndCache(sessionKey, itemId, bytes)
+                }
+        }
+        if (decoded != null) {
+            bitmap = decoded
+        } else {
+            failed = true
+        }
+    }
+
+    val shape = RoundedCornerShape(SpatialTokens.ControlRadius)
+    val loaded = bitmap
+    if (loaded != null) {
+        Box(
+            modifier = Modifier
+                .widthIn(min = 140.dp, max = 300.dp)
+                .heightIn(min = 100.dp, max = 210.dp)
+                .clip(shape)
+                .border(1.dp, palette.subtleBorder, shape)
+                .spatialControlFocus(SpatialTokens.ControlRadius)
+                .spatialHoverEffect()
+                .clickable(role = Role.Button) { onOpenLightbox(loaded) }
+                .semantics { contentDescription = previewDesc },
+        ) {
+            Image(
+                bitmap = loaded,
+                contentDescription = previewDesc,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    } else if (failed) {
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(palette.readingInset)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.spacepro_image_failed),
+                style = spatialMetaStyle(),
+                color = PicoTheme.colorScheme.labelSecondary,
+            )
+            if (onLoadChatImage != null) {
+                Button(
+                    onClick = { retryNonce++ },
+                    size = ButtonDefaults.Small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.controlFill,
+                        contentColor = palette.primaryInk,
+                    ),
+                ) {
+                    Text(stringResource(R.string.spacepro_retry), style = spatialMetaStyle(), maxLines = 1)
+                }
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .widthIn(min = 160.dp)
+                .heightIn(min = 96.dp)
+                .clip(shape)
+                .background(palette.readingInset)
+                .padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.spacepro_image_loading),
+                style = spatialMetaStyle(),
+                color = PicoTheme.colorScheme.labelSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpatialImageLightbox(
+    bitmap: ImageBitmap,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
+    val secondaryColors = ButtonDefaults.buttonColors(
+        containerColor = palette.controlFill,
+        contentColor = palette.primaryInk,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+            .adaptiveGlassSurface(
+                fill = palette.floatingGlass,
+                rim = palette.rimLight,
+                radius = SpatialTokens.CardRadius,
+            )
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+        ) {
+            Text(
+                text = "${(zoom * 100).toInt()}%",
+                style = spatialMetaStyle(),
+                color = PicoTheme.colorScheme.labelSecondary,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f) },
+                enabled = zoom > 1f,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialCompactHitTarget(),
+                colors = secondaryColors,
+            ) { Text(stringResource(R.string.spacepro_image_zoom_out), style = spatialMetaStyle(), maxLines = 1) }
+            Button(
+                onClick = { zoom = 1f },
+                enabled = zoom != 1f,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialCompactHitTarget(),
+                colors = secondaryColors,
+            ) { Text(stringResource(R.string.spacepro_image_zoom_reset), style = spatialMetaStyle(), maxLines = 1) }
+            Button(
+                onClick = { zoom = (zoom + 0.5f).coerceAtMost(2.5f) },
+                enabled = zoom < 2.5f,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialCompactHitTarget(),
+                colors = secondaryColors,
+            ) { Text(stringResource(R.string.spacepro_image_zoom_in), style = spatialMetaStyle(), maxLines = 1) }
+            Button(
+                onClick = onDismiss,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialHitTarget(),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
+            ) { Text(stringResource(R.string.spacepro_close), style = spatialBodyStyle(), maxLines = 1) }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(SpatialTokens.ControlRadius))
+                .background(palette.canvasSurface)
+                .horizontalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = stringResource(R.string.spacepro_image_preview_desc),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(scaleX = zoom, scaleY = zoom),
+            )
         }
     }
 }

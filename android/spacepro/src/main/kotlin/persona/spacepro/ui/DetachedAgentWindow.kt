@@ -221,6 +221,7 @@ fun DetachedAgentWindow(
                         onSendQuickPrompt = controller::sendQuickPrompt,
                         onToggleToolGroup = controller::toggleToolGroupExpanded,
                         onRetryItems = controller::retrySessionItems,
+                        onLoadChatImage = controller::loadChatImage,
                         photoActions = photoActions,
                     )
                 }
