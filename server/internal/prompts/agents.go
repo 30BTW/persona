@@ -282,6 +282,9 @@ type DispatchTask struct {
 	From        string // the calling agent's tab / title, "" when it is not known
 	FromMachine string // the calling agent's computer, by name
 	Prompt      string
+	// Autonomous: the owner chose the autonomous orchestration tier, so the agent finishes the task instead of
+	// stopping to ask before pushes, releases and messages; false keeps the original text.
+	Autonomous bool
 }
 
 func RenderDispatchTask(t DispatchTask) string { return render("agents/dispatch_task", t) }
@@ -319,8 +322,12 @@ type TaskLeader struct {
 // can hand direct workers to task_plan and how their reports reach it.
 func RenderTaskLeader(l TaskLeader) string { return render("agents/task_leader", l) }
 
-// RenderTaskWorker is what follows the prompt of a worker a task leader handed out (agents/task_worker).
-func RenderTaskWorker() string { return render("agents/task_worker", struct{}{}) }
+// RenderTaskWorker is what follows the prompt of a worker a task leader handed out (agents/task_worker). autonomous:
+// the owner chose the autonomous orchestration tier, so the worker reports blockers to its leader instead of stopping
+// to ask the user before pushes, releases and messages; false keeps the original text.
+func RenderTaskWorker(autonomous bool) string {
+	return render("agents/task_worker", struct{ Autonomous bool }{autonomous})
+}
 
 // RenderTaskFiles is the hand-over rule every task's prompt carries (agents/task_files, #10511): a file the user
 // should get is named by its absolute path, never pasted as text. It is always asked for, unlike the closeout form,

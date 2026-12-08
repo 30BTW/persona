@@ -1,6 +1,6 @@
 # Repository bindings and issue or PR links
 
-Use the owner's URL or full path to identify a repository. Search `repositories_list` when ambiguous. Saving it to the Assistant's catalog with `repository_add` requires owner approval. Resolve the checkout path separately.
+Use the owner's URL or full path to identify a repository. Search `repositories_list` when ambiguous. Saving it to the Assistant's catalog with `repository_add` requires owner approval, which the `autonomous` orchestration tier grants cardless with an audit entry. Resolve the checkout path separately.
 
 For a requested offline save, use `save_mode: "reference"` with an HTTPS or Git SSH repository root. Use `agent_check_url` only for a credential-free link to your check. Report the returned `repo_id` and verification status.
 

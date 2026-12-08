@@ -641,7 +641,7 @@ func TestTaskLeaderMessages(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"handed to you by the leader", "report_to_supervisor", "cannot hand it on", "stop and ask the user"} {
-		if !strings.Contains(prompts.RenderTaskWorker(), want) {
+		if !strings.Contains(prompts.RenderTaskWorker(false), want) {
 			t.Errorf("the worker's brief lacks %q", want)
 		}
 	}

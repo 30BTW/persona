@@ -250,7 +250,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		}
 		s.finishDispatchA2A(sctx, tracker, started, attempted, startErr)
 	}()
-	from := prompts.DispatchTask{Prompt: a.Prompt}
+	from := prompts.DispatchTask{Prompt: a.Prompt, Autonomous: s.autonomousOrchestration(ctx)}
 	if fm, ok := s.machineByName(ctx, machine); ok {
 		from.FromMachine = fm.Name
 	}
