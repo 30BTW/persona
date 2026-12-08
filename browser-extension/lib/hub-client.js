@@ -210,25 +210,51 @@ function mainTarget(info) {
 export async function listAnnotationDestinations({ hubUrl, token, fetchFn = fetch, timeoutMs = REQUEST_TIMEOUT_MS }) {
   const { base, headers } = deliveryAuth(hubUrl, token);
   const options = { headers, fetchFn, timeoutMs };
-  const [info, sessions] = await Promise.all([
+  // Read display metadata opportunistically so older hubs can still list destinations.
+  const optional = (path) => fetchJson(base + path, options).catch(() => ({}));
+  const [info, sessions, pins, machines] = await Promise.all([
     fetchJson(`${base}/api/v1/assistant`, options),
     fetchJson(`${base}/api/v1/sessions`, options),
+    optional("/api/v1/pins"),
+    optional("/api/v1/machines"),
   ]);
   const main = mainTarget(info);
-  const conversations = new Map((info.conversations || []).map((row) => [JSON.stringify([row.machine_id, row.session_id]), row]));
+  const routeKey = (machine, session) => JSON.stringify([machine, session]);
+  const conversations = new Map((info.conversations || []).map((row) => [routeKey(row.machine_id, row.session_id), row]));
+  const directions = new Set(info.leaders || []);
+  const pinnedSessions = new Set(pins.sessions || []);
+  const machineNames = new Map((machines.machines || []).map((row) => [row.id, row.name]));
+  const background = routeKey(info.background_supervisor_machine_id || info.machine_id, info.background_supervisor);
   const seen = new Set();
-  return (Array.isArray(sessions) ? sessions : sessions.sessions || []).flatMap((row) => {
+  const targets = (Array.isArray(sessions) ? sessions : sessions.sessions || []).flatMap((row) => {
     const { machine_id: machineId, session_id: sessionId } = row;
     if (!isRouteId(machineId) || !isRouteId(sessionId) || row.archived || row.starting || row.awaiting_first_message || row.deleted || row.hidden_by_directory ||
         row.read_only_reason || row.capabilities?.send === false || !["idle", "working", "blocked", "done"].includes(row.status) ||
         machineId === main.machineId && sessionId === main.sessionId) return [];
-    const key = JSON.stringify([machineId, sessionId]);
+    const key = routeKey(machineId, sessionId);
     const conversation = conversations.get(key);
     if (seen.has(key) || conversation?.archived) return [];
     seen.add(key);
-    return [{ machineId, sessionId, label: conversation?.title || row.title || sessionId, hubUrl: base,
-      kind: conversation || row.assistant ? "conversation" : "agent" }];
+    const kind = conversation || row.assistant ? "conversation" : "agent";
+    const pinned = row.pinned === true || conversation?.pinned === true || pinnedSessions.has(`${machineId}/${sessionId}`);
+    const direction = kind === "conversation" && directions.has(sessionId);
+    const origin = conversation?.origin || row.origin || "";
+    const automated = kind === "conversation" && (key === background || row.automated === true ||
+      conversation?.automated === true || !["", "user", "channel"].includes(origin));
+    const updatedAt = [row.updated_at, conversation?.updated_at].find((value) => typeof value === "string" && Date.parse(value) > 0) || "";
+    return [{
+      machineId, sessionId, hubUrl: base, kind, pinned, direction, origin, automated, updatedAt,
+      label: conversation?.title || row.title || "",
+      group: pinned || direction ? "pinned" : kind === "conversation" ? "recent" : "agents",
+      status: row.status,
+      state: row.state || conversation?.state || "",
+      machineName: machineNames.get(machineId) || row.machine_name || "",
+      spaceName: row.space_name || conversation?.space_name || "",
+    }];
   });
+  const groups = ["pinned", "recent", "agents"];
+  return targets.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group) ||
+    (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
 }
 
 /** Freeze the request while it is still safe to read main, before any POST. */

@@ -5900,6 +5900,18 @@ it automatically upgrades to the reusable `SearchableSelect` (`web/src/ui/Search
   trigger, `Escape` or outside pointer interaction to dismiss without mutating the value, `bg-accent-tint` /
   `text-accent-ink` + check mark on the active selection, and a localized empty state when nothing matches.
 
+## Browser annotation destination picker (#26054)
+
+The toolbar popup, annotation editors and draft bar use the same searchable control for people sending a note from a web
+page. It follows the Web searchable select's focused search field, bounded listbox, selected check and Escape behavior.
+The extension's isolated pages use a dependency-free implementation with the Warm light and default dark Web tokens,
+including the inset field, semantic status dots, concentric corners and overlay shadow.
+
+Main conversation is the default. Pinned sessions and directions come first, then recent conversations and active coding
+agents, newest first in each group. Automatic conversations older than a week stay in search unless they are pinned,
+selected, working or need attention. Search matches titles, group names, computers and spaces. Opening the list refreshes
+the options while keeping the current selection visible.
+
 ## Native sidebar space conversations
 
 Audience: everyday Assistant users organizing conversations by space. Each active space from the tracks API has an

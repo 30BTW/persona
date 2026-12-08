@@ -306,6 +306,51 @@
   "draftMain": {
     "message": "メイン会話"
   },
+  "destinationPinned": {
+    "message": "ピン留め"
+  },
+  "destinationRecent": {
+    "message": "最近の会話"
+  },
+  "destinationAgents": {
+    "message": "アクティブなコーディングエージェント"
+  },
+  "destinationAutomated": {
+    "message": "自動処理と定期タスクの会話"
+  },
+  "destinationUntitled": {
+    "message": "無題"
+  },
+  "destinationSearch": {
+    "message": "会話を検索"
+  },
+  "destinationClearSearch": {
+    "message": "検索をクリア"
+  },
+  "destinationLoading": {
+    "message": "会話を更新中…"
+  },
+  "destinationNoMatches": {
+    "message": "一致する会話がありません"
+  },
+  "destinationNeedsYou": {
+    "message": "対応が必要"
+  },
+  "destinationWorking": {
+    "message": "処理中"
+  },
+  "destinationUnread": {
+    "message": "未読"
+  },
+  "destinationIdle": {
+    "message": "待機中"
+  },
+  "destinationDone": {
+    "message": "完了"
+  },
+  "destinationOffline": {
+    "message": "オフライン"
+  },
   "draftTitle": {
     "message": "注釈の下書き"
   },

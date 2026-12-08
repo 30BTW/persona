@@ -45,6 +45,7 @@ test("destination list has exactly advertised live targets, keyed by both IDs", 
   const fetchFn = async (url, { method }) => {
     assert.equal(method, "GET");
     if (url.endsWith("/assistant")) return response({ main: "main", main_machine_id: "box", conversations: [pick("box", "same", { title: "Conversation" })] });
+    if (url.endsWith("/pins") || url.endsWith("/machines")) return response({}, 404);
     assert.ok(url.endsWith("/sessions"));
     return response({ sessions: [pick("box", "main"), pick("box", "same", { assistant: true }),
       pick("other", "same", { agent: "claude", capabilities: { send: true } }),

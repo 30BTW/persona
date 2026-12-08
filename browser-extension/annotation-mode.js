@@ -32,40 +32,39 @@
   }
 
   const CSS = `
-  :host{all:initial}
-  .veil{position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:rgba(17,24,39,.06);pointer-events:none}
+  :host{all:initial;color:var(--ext-ink);font:13px/1.45 var(--ext-font)}
+  .veil{position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:color-mix(in srgb,var(--ext-ink) 6%,transparent);pointer-events:none}
   .veil.passthrough{background:transparent}
   .bar,.composer{pointer-events:auto}
-  .hit{position:fixed;z-index:2147483646;pointer-events:none;border:2px solid #3b82f6;background:rgba(59,130,246,.14);border-radius:4px}
-  .hit.picked{border-color:#7c3aed;background:rgba(124,58,237,.16)}
-  .pick-box{position:fixed;z-index:2147483646;pointer-events:none;border:2px solid #7c3aed;background:rgba(124,58,237,.12);border-radius:4px}
+  .hit,.pick-box,.region{position:fixed;z-index:2147483646;pointer-events:none;border:var(--ext-focus);
+       background:color-mix(in srgb,var(--ext-accent) 14%,transparent);border-radius:var(--ext-radius-chip)}
+  .hit.picked,.pick-box{border-color:var(--ext-ai);background:color-mix(in srgb,var(--ext-ai) 16%,transparent)}
+  .region{border-style:dashed}
   .badge{position:fixed;z-index:2147483647;pointer-events:none;max-width:70vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-       background:#2563eb;color:#fff;font:600 11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;padding:2px 7px;border-radius:6px;
-       box-shadow:0 2px 8px rgba(0,0,0,.25)}
-  .region{position:fixed;z-index:2147483646;pointer-events:none;border:2px dashed #2563eb;background:rgba(37,99,235,.16)}
+       background:var(--ext-action);color:var(--ext-action-text);font:600 11.5px/1.4 var(--ext-mono);
+       padding:2px 7px;border-radius:var(--ext-radius-chip);box-shadow:var(--ext-shadow-raised)}
+  .bar,.composer{background:var(--ext-surface);border:var(--ext-border);box-shadow:var(--ext-shadow-overlay)}
   .bar{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;gap:8px;align-items:center;
-       max-width:calc(100vw - 24px);background:#111827;color:#fff;font:500 13px/1.3 system-ui,sans-serif;padding:8px 12px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
-  .bar .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .bar button{border:0;border-radius:999px;padding:5px 12px;font:600 12.5px system-ui;cursor:pointer;white-space:nowrap}
-  .bar .primary{background:#fff;color:#111827}.bar .ghost{background:rgba(255,255,255,.16);color:#fff}
-  .bar .mode-on{background:#3b82f6;color:#fff}
-  .bar .count{background:#7c3aed;color:#fff;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:700;white-space:nowrap}
-  .composer{position:fixed;z-index:2147483647;width:min(360px,calc(100vw - 24px));background:#fff;color:#111827;border:1px solid rgba(0,0,0,.14);
-       border-radius:14px;box-shadow:0 16px 44px rgba(0,0,0,.28);padding:12px;display:flex;flex-direction:column;gap:9px;font:13px/1.45 system-ui,sans-serif}
+       max-width:calc(100vw - 24px);padding:6px 10px;border-radius:var(--ext-radius-pill)}
+  .bar .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ext-ink-2)}
+  .bar button,.row button{min-height:30px;padding:0 12px;border:var(--ext-border);border-radius:var(--ext-radius-control);
+       background:var(--ext-inset);color:inherit;font:500 13px var(--ext-font);cursor:pointer;white-space:nowrap}
+  .bar button{border-radius:var(--ext-radius-pill)}
+  .bar button:hover,.row button:hover:not(:disabled){background:var(--ext-hover)}
+  .bar .mode-on,.row .send{background:var(--ext-action);color:var(--ext-action-text);border-color:transparent}
+  .bar .mode-on:hover,.row .send:hover:not(:disabled){background:var(--ext-action-hover)}
+  .bar .count{background:var(--ext-accent-tint);color:var(--ext-accent-ink);border-radius:var(--ext-radius-pill);
+       padding:2px 8px;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .composer{position:fixed;z-index:2147483647;width:min(360px,calc(100vw - 24px));
+       border-radius:var(--ext-radius-card);padding:12px;display:flex;flex-direction:column;gap:9px}
   .composer h4{margin:0;font-size:13.5px;font-weight:700}
-  .composer img{width:100%;max-height:190px;object-fit:contain;border-radius:9px;border:1px solid rgba(0,0,0,.1);background:#f5f5f7}
-  .composer textarea{width:100%;min-height:64px;resize:vertical;border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:8px 10px;font:inherit;outline:none}
-  .meta{font-size:11.5px;color:#52525b;max-height:64px;overflow:auto;word-break:break-all}
+  .composer img{width:100%;max-height:190px;object-fit:contain;border-radius:var(--ext-radius-control);border:var(--ext-border);background:var(--ext-inset)}
+  .composer textarea{width:100%;min-height:64px;resize:vertical;border:var(--ext-border);border-radius:var(--ext-radius-control);
+       padding:8px 10px;font:inherit;color:inherit;background:var(--ext-field)}
+  .meta{font-size:11.5px;color:var(--ext-ink-2);max-height:64px;overflow:auto;overflow-wrap:anywhere}
   .row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-  .composer select{font:inherit;color:inherit;max-width:100%}
-  @media (prefers-color-scheme: dark) {
-    .composer,.composer textarea,.row button {background:Canvas;color:CanvasText;border-color:GrayText;color-scheme:dark}
-    .row .send {background:Highlight;color:HighlightText;border-color:Highlight}
-    .composer .meta {color:GrayText}
-  }
-  .row button{height:30px;padding:0 13px;border-radius:8px;border:1px solid rgba(0,0,0,.16);background:#fff;cursor:pointer;font-weight:600}
-  .row .send{background:#111827;color:#fff;border-color:#111827}
-  .err{color:#b91c1c;font-size:12px}
+  .row button:disabled{opacity:.55;cursor:default}
+  .err{color:var(--ext-danger);font-size:12px}
   `;
 
   function ensureHost() {
@@ -73,9 +72,7 @@
     host = document.createElement("div");
     host.id = "persona-annotation-host";
     shadow = host.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = CSS;
-    shadow.appendChild(style);
+    globalThis.PersonaExtensionTheme.apply(shadow, CSS + globalThis.PersonaDestinationPicker.css);
     (document.documentElement || document.body).appendChild(host);
   }
 
@@ -270,9 +267,10 @@
   }
 
   function eventInsideComposer(e) {
-    // Key events from the open shadow-DOM textarea are retargeted to `host` at the
-    // document listener, so inspect the composed path rather than e.target.
-    return e.composedPath?.().some((n) => n?.matches?.("textarea,input,[contenteditable='true']")) || isTyping(e.target);
+    // Let the editor and its picker keep their keys after the event is retargeted to the shadow host.
+    const path = e.composedPath?.() || [];
+    return path.includes(shadow?.querySelector(".composer")) ||
+      path.some((n) => n?.matches?.("textarea,input,[contenteditable='true']")) || isTyping(e.target);
   }
 
   function onKeyDown(e) {
@@ -575,7 +573,8 @@
     });
     async function submit() {
       if (sendBtn.disabled || location.href !== capturedUrl) return;
-      sendBtn.disabled = addBtn.disabled = destination.list.disabled = ta.disabled = true;
+      destination.setDisabled(true);
+      sendBtn.disabled = addBtn.disabled = ta.disabled = true;
       err.hidden = true;
       const note = ta.value;
       const picked = drafts.destination();
@@ -594,7 +593,9 @@
       } else {
         sendBtn.disabled = false;
         sendBtn.textContent = i18n("popoverRetry", "Retry");
-        addBtn.disabled = destination.list.disabled = ta.disabled = sender.locked();
+        const locked = sender.locked();
+        destination.setDisabled(locked);
+        addBtn.disabled = ta.disabled = locked;
         error(res?.error || i18n("annotationSendFailed", "Couldn't send annotation"));
       }
     }

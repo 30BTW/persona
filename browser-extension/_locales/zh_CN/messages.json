@@ -306,6 +306,51 @@
   "draftMain": {
     "message": "主对话"
   },
+  "destinationPinned": {
+    "message": "置顶会话"
+  },
+  "destinationRecent": {
+    "message": "最近对话"
+  },
+  "destinationAgents": {
+    "message": "活跃编程智能体"
+  },
+  "destinationAutomated": {
+    "message": "自动化和定时任务对话"
+  },
+  "destinationUntitled": {
+    "message": "未命名"
+  },
+  "destinationSearch": {
+    "message": "搜索会话"
+  },
+  "destinationClearSearch": {
+    "message": "清空搜索"
+  },
+  "destinationLoading": {
+    "message": "正在刷新会话…"
+  },
+  "destinationNoMatches": {
+    "message": "没有匹配的会话"
+  },
+  "destinationNeedsYou": {
+    "message": "待你处理"
+  },
+  "destinationWorking": {
+    "message": "处理中"
+  },
+  "destinationUnread": {
+    "message": "未读"
+  },
+  "destinationIdle": {
+    "message": "空闲"
+  },
+  "destinationDone": {
+    "message": "已完成"
+  },
+  "destinationOffline": {
+    "message": "离线"
+  },
   "draftTitle": {
     "message": "批注草稿"
   },

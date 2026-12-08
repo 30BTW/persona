@@ -6,6 +6,7 @@ import {
   confirmBrowserLogin,
   createClientMsgId,
   HubRequestError,
+  listAnnotationDestinations,
   normalizeHubUrl,
   pollBrowserLogin,
   resolveOpId,
@@ -20,6 +21,67 @@ function jsonResponse(body, status = 200) {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+test("annotation destinations use Hub directions, pins, machine names and activity to order sendable rows", async () => {
+  const row = (session_id, day, extra = {}) => ({
+    machine_id: "computer", session_id, title: session_id, status: "idle",
+    updated_at: `2026-11-${day}T12:00:00Z`, ...extra,
+  });
+  const direction = row("direction", "02", { assistant: true });
+  const routine = row("routine", "01", { assistant: true, state: "unread" });
+  const fetchFn = async (url, options) => {
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, "Bearer fixture-token");
+    const path = new URL(url).pathname;
+    if (path === "/api/v1/assistant") return jsonResponse({
+      machine_id: "computer", main: "main", leaders: ["direction"],
+      conversations: [{ ...direction, title: "Team direction" }, { ...routine, origin: "task" }],
+    });
+    if (path === "/api/v1/pins") return jsonResponse({ sessions: ["computer/pinned-agent"] });
+    if (path === "/api/v1/machines") return jsonResponse({ machines: [{ id: "computer", name: "Studio PC" }] });
+    assert.equal(path, "/api/v1/sessions");
+    return jsonResponse({ sessions: [
+      row("older-agent", "05"), routine, direction,
+      row("pinned-chat", "03", { pinned: true, assistant: true }),
+      row("newer-agent", "06"), row("main", "04", { assistant: true }),
+      row("recent", "06", { assistant: true, origin: "user", status: "working" }),
+      row("pinned-agent", "04", { status: "blocked", state: "needs_you", space_name: "Website" }),
+    ] });
+  };
+  const targets = await listAnnotationDestinations({ hubUrl: "https://persona.example.com/", token: "fixture-token", fetchFn });
+  assert.deepEqual(targets.map(({ group, sessionId }) => [group, sessionId]), [
+    ["pinned", "pinned-agent"], ["pinned", "pinned-chat"], ["pinned", "direction"],
+    ["recent", "recent"], ["recent", "routine"], ["agents", "newer-agent"], ["agents", "older-agent"],
+  ]);
+  assert.deepEqual(targets[0], {
+    hubUrl: "https://persona.example.com", machineId: "computer", sessionId: "pinned-agent",
+    label: "pinned-agent", kind: "agent", pinned: true, direction: false,
+    group: "pinned", status: "blocked", state: "needs_you", origin: "", automated: false,
+    machineName: "Studio PC", spaceName: "Website", updatedAt: "2026-11-04T12:00:00Z",
+  });
+  assert.equal(targets[2].direction, true);
+  assert.equal(targets[2].label, "Team direction");
+  assert.equal(targets[3].automated, false);
+  assert.equal(targets[4].origin, "task");
+  assert.equal(targets[4].automated, true);
+});
+
+test("legacy destination reads survive absent metadata and identify the background conversation by route", async () => {
+  const fetchFn = async (url) => {
+    if (url.endsWith("/assistant")) return jsonResponse({
+      machine_id: "default", background_supervisor: "background", background_supervisor_machine_id: "other",
+    });
+    if (url.endsWith("/sessions")) return jsonResponse(["default", "other"].map((machine_id) => ({
+      machine_id, session_id: "background", title: "Background", assistant: true, status: "idle",
+      updated_at: "0001-01-01T00:00:00Z",
+    })));
+    return jsonResponse({ error: "unavailable" }, 403);
+  };
+  const targets = await listAnnotationDestinations({ hubUrl: "https://persona.example.com", token: "fixture-token", fetchFn });
+  assert.deepEqual(targets.map(({ machineId, automated, updatedAt, machineName }) => [machineId, automated, updatedAt, machineName]), [
+    ["default", false, "", ""], ["other", true, "", ""],
+  ]);
+});
 
 test("normalizeHubUrl validates http/https and strips trailing slash", () => {
   assert.equal(normalizeHubUrl("https://persona.example.com/"), "https://persona.example.com");

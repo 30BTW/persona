@@ -58,6 +58,8 @@
         "lib/compatibility.js",
         "lib/annotation-logic.js",
         "lib/hotkeys.js",
+        "lib/extension-theme.js",
+        "lib/destination-picker.js",
         "lib/draft-queue.js",
         "annotation-mode.js",
         "content.js"

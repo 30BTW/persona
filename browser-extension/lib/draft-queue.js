@@ -2,7 +2,6 @@
 (() => {
   const limit = 20;
   const text = (key, args) => chrome.i18n.getMessage(key, args) || key;
-  const keyOf = (target) => target ? JSON.stringify([target.hubUrl, target.machineId, target.sessionId]) : "";
 
   function queue() {
     let next = 0, items = [], undo = null;
@@ -63,46 +62,24 @@
   }
 
   function destinationControl() {
-    const section = document.createElement("div");
-    const label = document.createElement("label");
-    label.textContent = text("draftSendTo") + " ";
-    const list = document.createElement("select");
-    const status = document.createElement("span");
-    status.setAttribute("role", "status");
-    label.append(list);
-    section.append(label, status);
-    let choices = [];
-    const render = () => {
-      const retained = destination && !choices.some((item) => keyOf(item) === keyOf(destination)) ? [destination] : [];
-      list.replaceChildren(new Option(text("draftMain"), ""), ...[...choices, ...retained].map((item) =>
-        new Option(item.label, keyOf(item))));
-      list.value = keyOf(destination);
+    const picker = globalThis.PersonaDestinationPicker.create({
+      text,
+      locale: chrome.i18n.getUILanguage(),
+      selected: destination,
+      loadTargets: () => request({ type: "persona.listDestinations" }),
+      onSelect(target) {
+        setDestination(target);
+        return { ok: true, target: destination };
+      },
+    });
+    listeners.add(picker.setSelected);
+    return {
+      ...picker,
+      dispose() {
+        listeners.delete(picker.setSelected);
+        picker.dispose();
+      },
     };
-    list.addEventListener("change", (event) => {
-      if (!event.isTrusted) { render(); return; }
-      if (list.value === "") setDestination(null);
-      else {
-        const picked = choices.find((item) => keyOf(item) === list.value);
-        if (picked) setDestination(picked);
-      }
-    });
-    let loaded = false;
-    list.addEventListener("focus", async () => {
-      if (loaded) return;
-      loaded = true;
-      const response = await request({ type: "persona.listDestinations" });
-      if (!response?.ok) {
-        status.textContent = response?.error || text("errorTargetUnavailable");
-        loaded = false;
-        return;
-      }
-      choices = response.targets;
-      status.textContent = "";
-      render();
-    });
-    render();
-    listeners.add(render);
-    return { section, list, dispose: () => listeners.delete(render) };
   }
 
   const model = queue();
@@ -110,22 +87,37 @@
   let busy = false, editing = null, notice = "", revision = 0;
 
   const style = `
-    :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; color-scheme: light dark;
-      color: CanvasText; font: 14px system-ui, sans-serif; }
-    [hidden] { display: none !important; }
+    :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;
+      color: var(--ext-ink); font: 13px/1.4 var(--ext-font); }
     .bar { position: absolute; inset-inline-end: 12px; bottom: 12px; box-sizing: border-box;
-      width: max-content; max-width: calc(100vw - 24px); max-height: 65vh; overflow: auto; pointer-events: auto;
-      background: Canvas; border: 1px solid GrayText; border-radius: 12px; padding: 12px; box-shadow: 0 4px 16px #0003; }
-    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 6px; }
-    select { max-width: min(220px, 50vw); }
-    button, select { font: inherit; color: inherit; min-height: 32px; }
-    button.primary, .marker { background: Highlight; color: HighlightText; border: 1px solid Canvas; border-radius: 7px; }
-    button:disabled { opacity: .6; }
-    button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
-    .marker { pointer-events: auto; position: absolute; border-radius: 50%; min-width: 28px; min-height: 28px; }
-    textarea { box-sizing: border-box; display: block; width: 100%; min-height: 64px; font: inherit; margin-block: 6px; }
-    .source { max-width: 350px; max-height: 90px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; margin: 6px 0; }
-    .notice { max-width: 350px; overflow-wrap: anywhere; }
+      display: grid; gap: 8px; width: min(352px, calc(100vw - 24px)); max-height: 65vh; overflow: auto; pointer-events: auto;
+      background: var(--ext-surface); border: var(--ext-border); border-radius: var(--ext-radius-card);
+      padding: 12px; box-shadow: var(--ext-shadow-overlay); }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .row button, .marker {
+      min-height: 32px; padding: 0 10px; font: 500 13px/1 var(--ext-font); color: inherit;
+      border: var(--ext-border); border-radius: var(--ext-radius-control); background: var(--ext-inset); cursor: pointer;
+      white-space: nowrap;
+    }
+    .row button:hover:not(:disabled) { background: var(--ext-hover); }
+    .row .primary, .marker { background: var(--ext-action); color: var(--ext-action-text); border-color: transparent; }
+    .row .primary:hover:not(:disabled), .marker:hover:not(:disabled) { background: var(--ext-action-hover); }
+    button:disabled { opacity: .55; cursor: default; }
+    .marker, .row .draft-index {
+      min-width: 28px; min-height: 28px; padding: 0 6px; border-radius: var(--ext-radius-pill);
+      font-variant-numeric: tabular-nums;
+    }
+    .marker { pointer-events: auto; position: absolute; box-shadow: var(--ext-shadow-raised); }
+    textarea {
+      display: block; width: 100%; min-height: 64px; padding: 8px 10px; resize: vertical;
+      color: inherit; background: var(--ext-field); border: var(--ext-border); border-radius: var(--ext-radius-control); font: inherit;
+    }
+    .source {
+      max-height: 90px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0;
+      padding: 8px; color: var(--ext-ink-2); background: var(--ext-inset); border-radius: var(--ext-radius-control);
+    }
+    .notice { color: var(--ext-danger); overflow-wrap: anywhere; }
+    .notice:empty { display: none; }
   `;
 
   function ensure() {
@@ -133,13 +125,12 @@
     host = document.createElement("div");
     host.setAttribute("data-persona-role", "annotation-drafts");
     shadow = host.attachShadow({ mode: "closed" });
-    const sheet = document.createElement("style");
-    sheet.textContent = style;
+    globalThis.PersonaExtensionTheme.apply(shadow, style + globalThis.PersonaDestinationPicker.css);
     bar = document.createElement("section");
     bar.className = "bar";
     bar.setAttribute("aria-label", text("draftTitle"));
     markerBox = document.createElement("div");
-    shadow.append(sheet, markerBox, bar);
+    shadow.append(markerBox, bar);
     document.documentElement.append(host);
   }
 
@@ -191,7 +182,7 @@
     items.forEach((item, index) => {
       const number = String(index + 1);
       const label = text("draftEdit", [number]);
-      for (const [parent, cls] of [[row, ""], [markerBox, "marker"]]) {
+      for (const [parent, cls] of [[row, "draft-index"], [markerBox, "marker"]]) {
         const mark = button(number, () => editItem(item), cls);
         mark.setAttribute("aria-label", label);
         mark.disabled = locked;
@@ -222,7 +213,7 @@
     actions.className = "row";
     if (items.length) {
       targetControl = destinationControl();
-      targetControl.list.disabled = locked;
+      targetControl.setDisabled(locked);
       bar.append(targetControl.section);
       const send = button(text(busy ? "popoverSending" : locked ? "popoverRetry" : "draftSendAll"), submit, "primary");
       send.disabled = busy || editing !== null;

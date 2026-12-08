@@ -306,6 +306,51 @@
   "draftMain": {
     "message": "Main conversation"
   },
+  "destinationPinned": {
+    "message": "Pinned"
+  },
+  "destinationRecent": {
+    "message": "Recent conversations"
+  },
+  "destinationAgents": {
+    "message": "Active coding agents"
+  },
+  "destinationAutomated": {
+    "message": "Automated and scheduled conversations"
+  },
+  "destinationUntitled": {
+    "message": "Untitled"
+  },
+  "destinationSearch": {
+    "message": "Search conversations"
+  },
+  "destinationClearSearch": {
+    "message": "Clear search"
+  },
+  "destinationLoading": {
+    "message": "Refreshing conversations…"
+  },
+  "destinationNoMatches": {
+    "message": "No conversations found"
+  },
+  "destinationNeedsYou": {
+    "message": "Needs you"
+  },
+  "destinationWorking": {
+    "message": "Working"
+  },
+  "destinationUnread": {
+    "message": "Unread"
+  },
+  "destinationIdle": {
+    "message": "Ready"
+  },
+  "destinationDone": {
+    "message": "Done"
+  },
+  "destinationOffline": {
+    "message": "Offline"
+  },
   "draftTitle": {
     "message": "Annotation drafts"
   },

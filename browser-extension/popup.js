@@ -9,6 +9,8 @@ import {
   startBrowserLogin,
 } from "./lib/hub-client.js";
 import { renderQrSvg } from "./lib/qr-render.js";
+import "./lib/extension-theme.js";
+import "./lib/destination-picker.js";
 // Side-effect module: installs globalThis.PersonaUrlRules (classic + ESM shared).
 import "./lib/url-rules.js";
 
@@ -104,6 +106,10 @@ function stopPolling() {
 }
 
 function showView(name) {
+  if (name !== "connected") {
+    destinationPicker?.dispose();
+    destinationPicker = null;
+  }
   viewSetup.hidden = name !== "setup";
   viewQr.hidden = name !== "qr";
   viewConnected.hidden = name !== "connected";
@@ -177,55 +183,30 @@ function renderConnected(current) {
 }
 
 const annotationDestination = document.getElementById("annotation-destination");
-const annotationDestinationStatus = document.getElementById("annotation-destination-status");
-let annotationDestinationVersion = 0;
+const { create: createDestinationPicker, css: destinationCss } = globalThis.PersonaDestinationPicker;
+let destinationPicker = null;
 
 async function refreshAnnotationDestination() {
-  const version = ++annotationDestinationVersion;
-  annotationDestination.onchange = null;
-  let targets;
+  destinationPicker?.dispose();
+  let tabId, pageKey;
+  const picker = createDestinationPicker({
+    text: msg,
+    locale: chrome.i18n.getUILanguage(),
+    loadTargets: () => chrome.runtime.sendMessage({ type: "persona.listDestinations" }),
+    onSelect: (target) => chrome.tabs.sendMessage(tabId, { type: "persona.setDestination", pageKey, target }),
+  });
+  destinationPicker = picker;
+  picker.setDisabled(true);
+  annotationDestination.replaceChildren(picker.section);
   try {
     const [tab] = await chrome.tabs.query({ currentWindow: true, active: true });
     if (!tab?.id || !/^https?:/.test(tab.url || "")) return;
     const current = await chrome.tabs.sendMessage(tab.id, { type: "persona.getDestination" });
-    if (!current?.ok || version !== annotationDestinationVersion) return;
-    let selected = current.target;
-    const key = (target) => target ? JSON.stringify([target.hubUrl, target.machineId, target.sessionId]) : "";
-    const render = () => {
-      const retained = selected && !targets?.some((item) => key(item) === key(selected)) ? [selected] : [];
-      annotationDestination.replaceChildren(new Option(msg("draftMain"), ""), ...[...(targets || []), ...retained].map((item) =>
-        new Option(item.label, key(item))));
-      annotationDestination.value = key(selected);
-    };
-    render();
-    let loading = false;
-    const load = async () => {
-      if (targets || loading) return;
-      loading = true;
-      try {
-        const result = await chrome.runtime.sendMessage({ type: "persona.listDestinations" });
-        if (version !== annotationDestinationVersion) return;
-        if (!result?.ok) { annotationDestinationStatus.textContent = result?.error || msg("errorTargetUnavailable"); return; }
-        targets = result.targets;
-        annotationDestinationStatus.textContent = "";
-        render();
-      } catch { annotationDestinationStatus.textContent = msg("errorTargetUnavailable"); }
-      finally { loading = false; }
-    };
-    annotationDestination.disabled = false;
-    annotationDestination.onfocus = load;
-    annotationDestination.onchange = async () => {
-      const value = annotationDestination.value;
-      const target = value ? targets?.find((item) => key(item) === value) : null;
-      if (value && !target) { render(); return; }
-      annotationDestination.disabled = true;
-      try {
-        const reply = await chrome.tabs.sendMessage(tab.id, { type: "persona.setDestination", pageKey: current.pageKey, target });
-        if (!reply?.ok) annotationDestinationStatus.textContent = reply?.error || msg("errorTargetUnavailable");
-        else { selected = reply.target; annotationDestinationStatus.textContent = ""; }
-      } catch { annotationDestinationStatus.textContent = msg("errorTargetUnavailable"); }
-      finally { render(); annotationDestination.disabled = false; }
-    };
+    if (!current?.ok || destinationPicker !== picker) return;
+    tabId = tab.id;
+    pageKey = current.pageKey;
+    picker.setSelected(current.target);
+    picker.setDisabled(false);
   } catch { /* No content script in this tab. Keep the selector disabled. */ }
 }
 
@@ -793,10 +774,12 @@ signOutYesBtn.addEventListener("click", async () => {
 });
 
 window.addEventListener("unload", () => {
+  destinationPicker?.dispose();
   flowSeq++;
   stopPolling();
 });
 
+globalThis.PersonaExtensionTheme.apply(document, destinationCss);
 applyI18n();
 readState().then(async (current) => {
   if (current.hubUrl && current.token) {
