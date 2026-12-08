@@ -6,6 +6,7 @@
   "placeholder": "添加可选评论…",
   "focus_shortcut": "按 {key} 键聚焦评论",
   "copy_selection": "复制所选文本",
+  "share_image": "分享为图片",
   "translate_selection": "翻译所选文本",
   "translation": "译文",
   "copy_translation": "复制译文",

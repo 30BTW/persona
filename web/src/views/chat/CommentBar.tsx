@@ -87,6 +87,8 @@ export interface CommentBarProps {
   selectionText?: string;
   onQuoteSelection?: () => void;
   onSideQuestion?: () => void;
+  /** Optional quick action to share the current text selection as an image (#26108). Omitted for line comments & pin edits. */
+  onShareImage?: () => void;
   /** An available translation of this selection. Defer the request until invoked and abandon it if the preview closes. */
   onTranslateSelection?: (active: () => boolean) => Promise<string | undefined>;
   /** Optional portal target; defaults to `document.body`. */
@@ -94,7 +96,7 @@ export interface CommentBarProps {
 }
 
 const BAR_MAX_W = 340;
-const SELECTION_BAR_MAX_W = 392;
+const SELECTION_BAR_MAX_W = 416;
 const DOCK_MAX_W = 680;
 const FALLBACK_DOCK_MAX_W = 520;
 const EDGE = 8;
@@ -216,6 +218,7 @@ export function CommentBar({
   selectionText,
   onQuoteSelection,
   onSideQuestion,
+  onShareImage,
   onTranslateSelection,
   portal,
 }: CommentBarProps) {
@@ -576,6 +579,14 @@ export function CommentBar({
         {showSelectionActions && selectionText && (
           <div className="flex shrink-0 items-center gap-1" onPointerDown={keepSelection} onMouseDown={keepSelection}>
             <IconButton icon="copy" label={t("chat-comments.copy_selection")} className={selectionButtonClass} onClick={() => void copyText(selectionText)} />
+            {onShareImage && (
+              <IconButton
+                icon="share"
+                label={t("chat-comments.share_image")}
+                className={selectionButtonClass}
+                onClick={onShareImage}
+              />
+            )}
             {onTranslateSelection && (
               <IconButton
                 icon="translate"

@@ -4,9 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import type { ForwardChat, ForwardPick } from "../../lib/forward";
-import { openShareImage, openShareMessage, type ShareImageSource } from "../../lib/share-image";
+import { openShareImage, openShareMessage, openShareSelection, type ShareImageSelectionSource, type ShareImageSource } from "../../lib/share-image";
 import type { Item, Session } from "../../lib/types";
-import { ExportImage, keep, WIDTH_PRESETS } from "./ExportImage";
+import { disposeShareImageHost, ExportImage, keep, WIDTH_PRESETS } from "./ExportImage";
 
 const toBlobMock = vi.hoisted(() => vi.fn());
 const getFontEmbedCSSMock = vi.hoisted(() => vi.fn());
@@ -104,9 +104,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  act(() => root.unmount());
+  act(() => {
+    root.unmount();
+    disposeShareImageHost();
+  });
   host.remove();
-  document.querySelectorAll("[data-share-image-host]").forEach((el) => el.remove());
   document.documentElement.classList.remove("dark");
   vi.restoreAllMocks();
   await initI18n("zh-Hans");
@@ -246,5 +248,70 @@ describe("unified lazy share-image entry (lib/share-image.ts)", () => {
     await flushExport();
     expect(document.querySelectorAll("[data-share-image-host]")).toHaveLength(1);
     expect(document.querySelector('button[role="switch"][aria-label="Include questions"]')).not.toBeNull();
+  });
+
+  it("supports kind: 'selection' with Complete edge paragraphs, Include questions, user bubbles, and privacy guardrails", async () => {
+    const selectionSource: ShareImageSelectionSource = {
+      kind: "selection",
+      chat,
+      role: "assistant",
+      speaker: "Persona",
+      ts: Date.parse("2026-12-08T09:01:00Z"),
+      question: userPick,
+      snapshot: {
+        html: '<ol start="3"><li><span class="share-ellipsis" aria-hidden="true">…</span>use exponential backoff</li><li>cap max delay<span class="share-ellipsis" aria-hidden="true">…</span></li></ol>',
+        expandedHtml: '<ol start="3"><li>Always use exponential backoff</li><li>Always cap max delay cleanly</li></ol>',
+        hasPartialEdges: true,
+        plainText: "use exponential backoff\ncap max delay",
+      },
+    };
+
+    act(() => root.render(<ExportImage source={selectionSource} onClose={() => {}} />));
+    await flushExport();
+
+    const pageNode = () => document.querySelector<HTMLElement>("[data-export-page-node='1']");
+    expect(pageNode()?.querySelector("[data-export-selection='assistant']")).not.toBeNull();
+    expect(pageNode()?.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(pageNode()?.querySelectorAll(".share-ellipsis")).toHaveLength(2);
+    // Selection defaults to excerpt-only; question is hidden until Include questions is toggled on.
+    expect(pageNode()?.textContent).not.toContain("How do I configure retries?");
+    // Privacy guardrails remain enforced on selection exports.
+    expect(pageNode()?.textContent).not.toContain("Secret-MacBook-Pro");
+    expect(pageNode()?.textContent).not.toContain("secret-project");
+    expect(pageNode()?.textContent).not.toContain("SecretSpace");
+
+    // Toggle "Complete edge paragraphs" -> switches to expandedHtml without ellipses while preserving <ol start="3">
+    const expandSwitch = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Complete edge paragraphs"]')!;
+    expect(expandSwitch).not.toBeNull();
+    act(() => expandSwitch.click());
+    await flushExport(() => Boolean(pageNode()) && pageNode()!.querySelectorAll(".share-ellipsis").length === 0 && Boolean(document.querySelector("[data-export-page='1']")));
+    expect(pageNode()?.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(pageNode()?.textContent).toContain("Always use exponential backoff");
+    expect(pageNode()?.textContent).toContain("Always cap max delay cleanly");
+
+    // Toggle "Include questions" -> prepends the user question bubble above the selection
+    const includeSwitch = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Include questions"]')!;
+    expect(includeSwitch).not.toBeNull();
+    act(() => includeSwitch.click());
+    await flushExport(() => pageNode()?.textContent?.includes("How do I configure retries?") === true && Boolean(document.querySelector("[data-export-page='1']")));
+    expect(pageNode()?.textContent).toContain("How do I configure retries?");
+
+    // User-role selection without partial edges hides both Complete edge paragraphs and Include questions
+    act(() => root.render(null));
+    await act(async () => {
+      await openShareSelection(chat, {
+        role: "user",
+        itemId: "u#1",
+        snapshot: {
+          html: "<p>configure retries</p>",
+          hasPartialEdges: false,
+          plainText: "configure retries",
+        },
+      });
+    });
+    await flushExport(() => Boolean(document.querySelector("[data-export-selection='user']")) && Boolean(document.querySelector("[data-export-page='1']")));
+    expect(document.querySelector("[data-export-selection='user']")?.textContent).toContain("configure retries");
+    expect(document.querySelector('button[role="switch"][aria-label="Complete edge paragraphs"]')).toBeNull();
+    expect(document.querySelector('button[role="switch"][aria-label="Include questions"]')).toBeNull();
   });
 });

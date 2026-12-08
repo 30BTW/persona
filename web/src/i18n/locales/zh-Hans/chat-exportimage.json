@@ -18,5 +18,7 @@
   "width_narrow": "窄卡",
   "width_wide": "宽卡",
   "card_frame": "卡片外框",
-  "brand_footer": "显示品牌页脚"
+  "brand_footer": "显示品牌页脚",
+  "expand_edges": "补全首尾段落",
+  "expand_edges_detail": "将首尾截断的句子补全为完整段落"
 }

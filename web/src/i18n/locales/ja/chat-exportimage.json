@@ -18,5 +18,7 @@
   "width_narrow": "標準",
   "width_wide": "ワイド",
   "card_frame": "カード枠",
-  "brand_footer": "ブランドフッターを表示"
+  "brand_footer": "ブランドフッターを表示",
+  "expand_edges": "前後の段落を補完",
+  "expand_edges_detail": "途中で切れた最初と最後のブロックを完全な段落に広げます"
 }

@@ -6,6 +6,7 @@
   "placeholder": "任意のコメントを追加…",
   "focus_shortcut": "{key} キーでコメント欄にフォーカス",
   "copy_selection": "選択したテキストをコピー",
+  "share_image": "画像として共有",
   "translate_selection": "選択したテキストを翻訳",
   "translation": "翻訳",
   "copy_translation": "翻訳をコピー",

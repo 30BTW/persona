@@ -801,6 +801,10 @@ a.path-link { text-decoration-color: transparent; }
 [data-export-sheet] .prose-j [data-reply-quote] { padding-right: 2em; }
 [data-export-sheet] [data-quote-copy] { display: none; }
 [data-export-sheet] [data-reply-quote] > .quote-mark { opacity: 1; }
+[data-export-sheet] .prose-j .md-table th:last-child { padding-right: 10px; }
+.share-ellipsis { color: var(--ink-3); user-select: none; }
+.share-selection-body > :first-child { margin-top: 0; }
+.share-selection-body > :last-child { margin-bottom: 0; }
 .prose-j hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
 /* Inline code's face (#9477): the system's monospaced one, then the body's CJK faces before the generic one, which would
    draw Chinese in a serif (NSimSun on Windows; Linux falls back to Noto CJK on its own). The monospaced faces come first:

@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import { captureSelectionSnapshot } from "./selection-snapshot";
+
+function makeBox(html: string): HTMLDivElement {
+  const box = document.createElement("div");
+  box.className = "prose-j";
+  box.innerHTML = html;
+  return box;
+}
+
+function parseHtml(html: string): HTMLDivElement {
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  return div;
+}
+
+function rangeBetween(startNode: Node, startOffset: number, endNode: Node, endOffset: number): Range {
+  const r = document.createRange();
+  r.setStart(startNode, startOffset);
+  r.setEnd(endNode, endOffset);
+  return r;
+}
+
+describe("captureSelectionSnapshot (#26108)", () => {
+  it("strips outer <ol>/<ul>/<li> shell when selecting inside a single list item, preserving inline formatting", () => {
+    const box = makeBox(`
+      <ol>
+        <li>First item</li>
+        <li>Second item</li>
+        <li>Use <strong>exponential backoff</strong> with <code>jitter</code> and <a href="https://example.com">docs</a>.</li>
+      </ol>
+    `);
+    const li = box.querySelectorAll("li")[2]!;
+    const range = document.createRange();
+    range.selectNodeContents(li);
+
+    const snap = captureSelectionSnapshot(range, { boundary: box });
+    expect(snap).not.toBeNull();
+    expect(snap!.hasPartialEdges).toBe(false);
+    expect(snap!.expandedHtml).toBeUndefined();
+
+    const dom = parseHtml(snap!.html);
+    expect(dom.querySelector("ol, ul, li")).toBeNull();
+    expect(dom.querySelector("p")).not.toBeNull();
+    expect(dom.querySelector("strong")?.textContent).toBe("exponential backoff");
+    expect(dom.querySelector("code")?.textContent).toBe("jitter");
+    expect(dom.querySelector("a")?.getAttribute("href")).toBe("https://example.com");
+    expect(snap!.plainText).toBe("Use exponential backoff with jitter and docs.");
+  });
+
+  it("strips single-block shells for <p>, <blockquote>, and headings while supporting partial-edge expansion", () => {
+    const box = makeBox(`
+      <blockquote data-reply-quote="">
+        <div><p>Always verify invariants before writing to disk.</p></div>
+        <button type="button" data-quote-copy="">Copy</button>
+      </blockquote>
+    `);
+    const p = box.querySelector("p")!;
+    const text = p.firstChild as Text;
+    const start = text.data.indexOf("verify invariants");
+    const end = start + "verify invariants".length;
+
+    const snap = captureSelectionSnapshot(rangeBetween(text, start, text, end), { boundary: box });
+    expect(snap).not.toBeNull();
+    expect(snap!.hasPartialEdges).toBe(true);
+
+    const exact = parseHtml(snap!.html);
+    expect(exact.querySelector("blockquote, button")).toBeNull();
+    expect(exact.querySelectorAll(".share-ellipsis")).toHaveLength(2);
+    expect(exact.textContent).toBe("…verify invariants…");
+    expect(snap!.plainText).toBe("verify invariants");
+
+    const expanded = parseHtml(snap!.expandedHtml!);
+    expect(expanded.querySelector("blockquote, button, .share-ellipsis")).toBeNull();
+    expect(expanded.textContent).toBe("Always verify invariants before writing to disk.");
+  });
+
+  it("preserves <ol start={origIndex}> across multiple <li> items, adds muted ellipses on partial edges, and builds expandedHtml", () => {
+    const box = makeBox(`
+      <ol>
+        <li>First step</li>
+        <li>Second step</li>
+        <li>Third step starts here with <em>important</em> context.</li>
+        <li>Fourth step finishes cleanly after the check.</li>
+        <li>Fifth step</li>
+      </ol>
+    `);
+    const lis = box.querySelectorAll("li");
+    const startText = lis[2]!.firstChild as Text; // "Third step starts here with "
+    const startOff = startText.data.indexOf("starts here");
+    const endText = lis[3]!.firstChild as Text; // "Fourth step finishes cleanly after the check."
+    const endOff = endText.data.indexOf(" after the check.");
+
+    const snap = captureSelectionSnapshot(rangeBetween(startText, startOff, endText, endOff), { boundary: box });
+    expect(snap).not.toBeNull();
+    expect(snap!.hasPartialEdges).toBe(true);
+
+    const exact = parseHtml(snap!.html);
+    const ol = exact.querySelector("ol")!;
+    expect(ol).not.toBeNull();
+    expect(ol.getAttribute("start")).toBe("3");
+    const items = ol.querySelectorAll("li");
+    expect(items).toHaveLength(2);
+    expect(items[0]!.firstElementChild?.classList.contains("share-ellipsis")).toBe(true);
+    expect(items[0]!.textContent).toBe("…starts here with important context.");
+    expect(items[1]!.lastElementChild?.classList.contains("share-ellipsis")).toBe(true);
+    expect(items[1]!.textContent).toBe("Fourth step finishes cleanly…");
+
+    const expanded = parseHtml(snap!.expandedHtml!);
+    const expOl = expanded.querySelector("ol")!;
+    expect(expOl.getAttribute("start")).toBe("3");
+    expect(expanded.querySelectorAll(".share-ellipsis")).toHaveLength(0);
+    expect(expOl.querySelectorAll("li")[0]!.textContent).toBe("Third step starts here with important context.");
+    expect(expOl.querySelectorAll("li")[1]!.textContent).toBe("Fourth step finishes cleanly after the check.");
+  });
+
+  it("preserves <ol start> when original list already starts at a custom offset and selection continues into a following paragraph", () => {
+    const box = makeBox(`
+      <ol start="5">
+        <li>Step five</li>
+        <li>Step six details</li>
+      </ol>
+      <p>Closing summary note.</p>
+    `);
+    const li6 = box.querySelectorAll("li")[1]!;
+    const p = box.querySelector("p")!;
+    const snap = captureSelectionSnapshot(
+      rangeBetween(li6.firstChild!, 0, p.firstChild!, "Closing summary".length),
+      { boundary: box },
+    );
+    expect(snap).not.toBeNull();
+    const dom = parseHtml(snap!.html);
+    expect(dom.querySelector("ol")?.getAttribute("start")).toBe("6");
+    expect(dom.querySelector("p")?.textContent).toBe("Closing summary…");
+    expect(snap!.hasPartialEdges).toBe(true);
+    expect(parseHtml(snap!.expandedHtml!).querySelector("p")?.textContent).toBe("Closing summary note.");
+  });
+
+  it("snaps atomic inline nodes (.katex and inline <code>) so partial drags never slice formulas or code tokens", () => {
+    const box = makeBox(`
+      <p>Compute <span class="katex"><span class="katex-mathml"><math>E=mc^2</math></span><span class="katex-html" aria-hidden="true"><span class="base" style="height: 0.8em; top: -0.1em;">E=mc^2</span></span></span> using <code data-copy-code="" role="button" tabindex="0">backoffMs</code> right away.</p>
+    `);
+    const katexInner = box.querySelector(".katex-html .base")!.firstChild as Text;
+    const codeInner = box.querySelector("code")!.firstChild as Text;
+
+    // Start inside KaTeX ("mc^2") and end inside inline <code> ("backoff")
+    const snap = captureSelectionSnapshot(rangeBetween(katexInner, 2, codeInner, 7), { boundary: box });
+    expect(snap).not.toBeNull();
+
+    const dom = parseHtml(snap!.html);
+    const katex = dom.querySelector(".katex")!;
+    expect(katex).not.toBeNull();
+    expect(katex.querySelector(".katex-html .base")?.textContent).toBe("E=mc^2");
+    expect(katex.querySelector(".katex-html .base")?.getAttribute("style")).toContain("height: 0.8em");
+    const code = dom.querySelector("code")!;
+    expect(code.textContent).toBe("backoffMs");
+    // Interactive inline-code attributes are stripped for static image export
+    expect(code.hasAttribute("data-copy-code")).toBe(false);
+    expect(code.hasAttribute("role")).toBe(false);
+    expect(code.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("preserves code block wrapper and language label while stripping Copy/Wrap buttons and supporting full-block expansion", () => {
+    const box = makeBox(`
+      <div class="code-block group/code" data-code-block="">
+        <div data-code-head="">
+          <div data-code-bar="">
+            <span class="font-mono">typescript</span>
+            <div>
+              <button type="button" data-code-copy="">Copy</button>
+              <button type="button" data-code-wrap="">Wrap</button>
+            </div>
+          </div>
+        </div>
+        <pre><code class="language-typescript">const retries = 3;\nconst delay = 250;\nconst maxDelay = 5000;</code></pre>
+      </div>
+    `);
+    const codeText = box.querySelector("pre code")!.firstChild as Text;
+    const start = codeText.data.indexOf("const delay");
+    const end = start + "const delay = 250;".length;
+
+    const snap = captureSelectionSnapshot(rangeBetween(codeText, start, codeText, end), { boundary: box });
+    expect(snap).not.toBeNull();
+    expect(snap!.hasPartialEdges).toBe(true);
+
+    const exact = parseHtml(snap!.html);
+    expect(exact.querySelector("[data-code-block]")).not.toBeNull();
+    expect(exact.querySelector("[data-code-bar]")?.textContent?.trim()).toBe("typescript");
+    expect(exact.querySelector("button, [data-code-copy], [data-code-wrap]")).toBeNull();
+    // Ellipsis is never injected inside <pre> code syntax
+    expect(exact.querySelector(".share-ellipsis")).toBeNull();
+    expect(exact.querySelector("pre code")?.textContent).toBe("const delay = 250;");
+
+    const expanded = parseHtml(snap!.expandedHtml!);
+    expect(expanded.querySelector("[data-code-bar]")?.textContent?.trim()).toBe("typescript");
+    expect(expanded.querySelector("pre code")?.textContent).toContain("const retries = 3;");
+    expect(expanded.querySelector("pre code")?.textContent).toContain("const maxDelay = 5000;");
+  });
+
+  it("preserves <thead> and complete <tr> rows for multi-row table selections while stripping table copy controls", () => {
+    const box = makeBox(`
+      <div class="md-table">
+        <table>
+          <thead>
+            <tr><th style="text-align: left">Stage</th><th style="text-align: right">Budget</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Row 1</td><td>10 ms</td></tr>
+            <tr><td>Row 2</td><td>20 ms</td></tr>
+            <tr><td>Row 3</td><td>30 ms</td></tr>
+          </tbody>
+        </table>
+        <span data-table-copy=""><button type="button">Copy table</button></span>
+      </div>
+    `);
+    const rows = box.querySelectorAll("tbody tr");
+    // Start inside col 2 of Row 2 and end inside col 1 of Row 3
+    const startNode = rows[1]!.querySelectorAll("td")[1]!.firstChild as Text;
+    const endNode = rows[2]!.querySelectorAll("td")[0]!.firstChild as Text;
+
+    const snap = captureSelectionSnapshot(rangeBetween(startNode, 1, endNode, 3), { boundary: box });
+    expect(snap).not.toBeNull();
+
+    const dom = parseHtml(snap!.html);
+    expect(dom.querySelector("[data-table-copy], button")).toBeNull();
+    const theadCells = [...dom.querySelectorAll("table > thead th")].map((th) => th.textContent);
+    expect(theadCells).toEqual(["Stage", "Budget"]);
+    expect(dom.querySelectorAll("table > thead th")[1]?.getAttribute("style")).toBe("text-align: right");
+    const bodyRows = [...dom.querySelectorAll("table > tbody tr")].map((tr) =>
+      [...tr.querySelectorAll("td")].map((td) => td.textContent),
+    );
+    expect(bodyRows).toEqual([
+      ["Row 2", "20 ms"],
+      ["Row 3", "30 ms"],
+    ]);
+  });
+
+  it("sanitizes comment pins, <mark> highlights, scripts, inline event handlers, and javascript: URLs", () => {
+    const box = makeBox(`
+      <p>
+        Safe <mark data-comment-highlight="1">highlighted</mark>
+        <a href="javascript:alert(1)" onclick="evil()">bad link</a>
+        <a href="https://github.com/nwverse/persona" onmouseover="evil()">good link</a>
+        <img src="javascript:alert(2)" onerror="evil()" alt="bad">
+        <span data-comment-pin="1">1</span>
+        <script>alert("xss")</script>
+      </p>
+    `);
+    const p = box.querySelector("p")!;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+
+    const snap = captureSelectionSnapshot(range, { boundary: box });
+    expect(snap).not.toBeNull();
+
+    const dom = parseHtml(snap!.html);
+    expect(dom.querySelector("script, mark, [data-comment-pin]")).toBeNull();
+    expect(dom.textContent).toContain("Safe highlighted");
+    const links = dom.querySelectorAll("a");
+    expect(links[0]!.hasAttribute("href")).toBe(false);
+    expect(links[0]!.hasAttribute("onclick")).toBe(false);
+    expect(links[1]!.getAttribute("href")).toBe("https://github.com/nwverse/persona");
+    expect(links[1]!.hasAttribute("onmouseover")).toBe(false);
+    const img = dom.querySelector("img");
+    expect(img?.hasAttribute("src")).toBe(false);
+    expect(img?.hasAttribute("onerror")).toBe(false);
+    expect(snap!.html).not.toMatch(/javascript:|onclick|onerror|onmouseover|<script/i);
+  });
+
+  it("returns null for collapsed or whitespace-only selections", () => {
+    const box = makeBox("<p>   hello   </p>");
+    const text = box.querySelector("p")!.firstChild as Text;
+    expect(captureSelectionSnapshot(rangeBetween(text, 2, text, 2), { boundary: box })).toBeNull();
+    expect(captureSelectionSnapshot(rangeBetween(text, 0, text, 3), { boundary: box })).toBeNull();
+  });
+
+  it("handles loose list items (<li><p>) for both single-item shell stripping and cross-item <ol start>", () => {
+    const box = makeBox(`
+      <ol>
+        <li><p>One</p></li>
+        <li><p>Two alpha beta</p></li>
+        <li><p>Three gamma delta</p></li>
+      </ol>
+    `);
+    const ps = box.querySelectorAll("li > p");
+
+    // Single loose item -> stripped to <p>
+    const single = captureSelectionSnapshot(rangeBetween(ps[1]!.firstChild!, 4, ps[1]!.firstChild!, 9), { boundary: box })!;
+    expect(parseHtml(single.html).querySelector("ol, li")).toBeNull();
+    expect(parseHtml(single.html).textContent).toBe("…alpha…");
+    expect(parseHtml(single.expandedHtml!).textContent).toBe("Two alpha beta");
+
+    // Cross loose items -> preserves <ol start="2">
+    const multi = captureSelectionSnapshot(rangeBetween(ps[1]!.firstChild!, 4, ps[2]!.firstChild!, 11), { boundary: box })!;
+    const dom = parseHtml(multi.html);
+    expect(dom.querySelector("ol")?.getAttribute("start")).toBe("2");
+    expect(dom.querySelectorAll("li")).toHaveLength(2);
+    expect(dom.querySelectorAll("li")[0]!.textContent).toBe("…alpha beta");
+    expect(dom.querySelectorAll("li")[1]!.textContent).toBe("Three gamma…");
+    expect(parseHtml(multi.expandedHtml!).querySelector("ol")?.getAttribute("start")).toBe("2");
+    expect(parseHtml(multi.expandedHtml!).querySelectorAll("li")[0]!.textContent).toBe("Two alpha beta");
+    expect(parseHtml(multi.expandedHtml!).querySelectorAll("li")[1]!.textContent).toBe("Three gamma delta");
+  });
+
+  it("trims trailing offset-0 boundary artifacts and clamps selections to message boundary", () => {
+    const outer = document.createElement("div");
+    outer.innerHTML = `
+      <div class="before">Outside before</div>
+      <div class="msg"><p>First paragraph.</p><p>Second paragraph.</p></div>
+      <div class="after">Outside after</div>
+    `;
+    const msg = outer.querySelector(".msg")!;
+    const p1 = msg.querySelectorAll("p")[0]!;
+    const p2 = msg.querySelectorAll("p")[1]!;
+
+    // Drag ending at offset 0 of p2 should capture only p1 with no empty trailing <p> or ellipsis.
+    const trimmed = captureSelectionSnapshot(rangeBetween(p1.firstChild!, 0, p2.firstChild!, 0), { boundary: msg })!;
+    expect(parseHtml(trimmed.html).querySelectorAll("p")).toHaveLength(1);
+    expect(trimmed.hasPartialEdges).toBe(false);
+    expect(trimmed.plainText).toBe("First paragraph.");
+
+    // Drag starting outside message boundary is clamped inside msg.
+    const clamped = captureSelectionSnapshot(
+      rangeBetween(outer.querySelector(".before")!.firstChild!, 0, p1.firstChild!, 5),
+      { boundary: msg },
+    )!;
+    expect(clamped.plainText).toBe("First");
+    expect(clamped.html).not.toContain("Outside before");
+  });
+
+  it("strips single-cell table selection into <p> and supports plain-text user bubbles", () => {
+    const tableBox = makeBox("<table><thead><tr><th>Col</th></tr></thead><tbody><tr><td>Cell alpha value</td></tr></tbody></table>");
+    const cellText = tableBox.querySelector("td")!.firstChild as Text;
+    const cellSnap = captureSelectionSnapshot(rangeBetween(cellText, 5, cellText, 10), { boundary: tableBox })!;
+    expect(parseHtml(cellSnap.html).querySelector("table, tr, td")).toBeNull();
+    expect(parseHtml(cellSnap.html).textContent).toBe("…alpha…");
+    expect(parseHtml(cellSnap.expandedHtml!).textContent).toBe("Cell alpha value");
+
+    const bubble = document.createElement("div");
+    bubble.setAttribute("data-bubble-text", "");
+    bubble.textContent = "Please summarize this section for the team.";
+    const bubbleSnap = captureSelectionSnapshot(rangeBetween(bubble.firstChild!, 7, bubble.firstChild!, 29), { boundary: bubble })!;
+    expect(bubbleSnap.hasPartialEdges).toBe(true);
+    expect(parseHtml(bubbleSnap.html).textContent).toBe("…summarize this section…");
+    expect(parseHtml(bubbleSnap.expandedHtml!).textContent).toBe("Please summarize this section for the team.");
+  });
+});

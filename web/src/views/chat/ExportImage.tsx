@@ -13,7 +13,7 @@ import { forwardDraftOf } from "../../lib/forward-draft";
 import { managerOf, useRoster } from "../../lib/managers";
 import { agentLabel } from "../../lib/mentions";
 import { exportMessages, exportSubtitle, pageHeight, pagePlan, type ExportMessage, type Slice } from "../../lib/pick-export";
-import type { ShareImageSource } from "../../lib/share-image";
+import type { ShareImageSelectionSource, ShareImageSource } from "../../lib/share-image";
 import { getSession } from "../../lib/store";
 import { SCHEME_ATTR } from "../../lib/terminal-scheme-attr";
 import { SessionMark } from "../../ui/AgentMark";
@@ -40,6 +40,7 @@ const REPO_URL_TEXT = "github.com/nwverse/persona";
 const GAP = 16;
 const FOOT_GAP = 18;
 const EXIT_UNMOUNT_MS = 400;
+const EMPTY_PICKS: readonly ForwardPick[] = [];
 
 interface Page {
   url: string;
@@ -99,7 +100,8 @@ export interface ExportImageProps {
 }
 
 export function ExportImage({ open = true, source, onClose }: ExportImageProps) {
-  const [include, setIncludeState] = useState(() => source.initialInclude ?? true);
+  const [include, setIncludeState] = useState(() => source.initialInclude ?? source.kind === "messages");
+  const [expandEdges, setExpandEdges] = useState(false);
   const [heading, setHeading] = useState(true);
   const [footer, setFooter] = useState(true);
   const [framed, setFramed] = useState(true);
@@ -112,8 +114,15 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
   const schemeAttr = themeMode === "auto" ? undefined : resolvedScheme;
   const layout = useMemo(() => sheetLayout(widthMode, framed), [widthMode, framed]);
 
-  const offered = source.with.length > source.without.length;
-  const picks = offered && include ? source.with : source.without;
+  const offered = source.kind === "messages" ? source.with.length > source.without.length : Boolean(source.question);
+  const canExpandEdges = source.kind === "selection" && Boolean(source.snapshot.hasPartialEdges && source.snapshot.expandedHtml);
+  const activeSelectionHtml = source.kind === "selection"
+    ? (canExpandEdges && expandEdges && source.snapshot.expandedHtml ? source.snapshot.expandedHtml : source.snapshot.html)
+    : null;
+  const picks = useMemo<readonly ForwardPick[]>(() => {
+    if (source.kind === "messages") return offered && include ? source.with : source.without;
+    return include && source.question ? [source.question] : EMPTY_PICKS;
+  }, [source, offered, include]);
   const chat = source.chat;
 
   const [messages, setMessages] = useState<ExportMessage[] | null>(null);
@@ -130,18 +139,22 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
   const scale = useMemo(scaleNow, []);
 
   const setInclude = (on: boolean) => {
-    if (source.onIncludeChange?.(on) === false) return;
+    if (source.kind === "messages" && source.onIncludeChange?.(on) === false) return;
     setIncludeState(on);
   };
 
-  // 1. Read full message bodies (resolving any hub-paged items).
+  // 1. Read full message bodies (resolving any hub-paged items). Selection-only mode resolves immediately when no question is included.
   useEffect(() => {
     if (!open) return;
     let live = true;
-    setMessages(null);
     setPages(null);
     setPlan(null);
     setFailed(null);
+    if (picks.length === 0) {
+      setMessages([]);
+      return;
+    }
+    setMessages(null);
     exportMessages(picks.map((p) => forwardDraftOf(chat, p))).then(
       (m) => live && setMessages(m),
       (e: unknown) => live && setFailed(errorText(e)),
@@ -168,14 +181,14 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     return () => {
       live = false;
     };
-  }, [open, messages, heading, footer, layout, plan, scale]);
+  }, [open, messages, heading, footer, layout, plan, scale, activeSelectionHtml]);
 
   // Any visual option change triggers a fresh measurement and render pass.
   useEffect(() => {
     setPlan(null);
     setPages(null);
     setFailed(null);
-  }, [heading, footer, framed, widthMode, themeMode, pageDark]);
+  }, [heading, footer, framed, widthMode, themeMode, pageDark, expandEdges]);
 
   // 3. Rasterize each planned page into a PNG via html-to-image, using the page node's own resolved theme background.
   useEffect(() => {
@@ -207,7 +220,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
       live = false;
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [open, plan, scale, resolvedScheme, framed, widthMode, footer, heading]);
+  }, [open, plan, scale, resolvedScheme, framed, widthMode, footer, heading, activeSelectionHtml]);
 
   const working = !failed && !pages;
   const copy = async () => {
@@ -233,7 +246,23 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
 
   // Offscreen sheet: scoped with data-terminal-scheme when forcing light or dark so semantic tokens resolve accurately
   // regardless of the host browser's active scheme.
-  const blocks = messages ? exportBlocks(messages, chat, heading, exportSubtitle(messages, agent)) : [];
+  const subtitleMessages = useMemo(() => {
+    if (!messages) return [];
+    if (source.kind !== "selection") return messages;
+    const tsIso = selectionTimestampIso(source.ts);
+    return tsIso ? [...messages, { id: "__selection_ts", role: "persona" as const, author: "", text: "", time: tsIso, images: [] }] : messages;
+  }, [messages, source]);
+  const blocks = messages
+    ? exportBlocks(
+      messages,
+      chat,
+      heading,
+      exportSubtitle(subtitleMessages, agent),
+      source.kind === "selection" && activeSelectionHtml !== null
+        ? { source, html: activeSelectionHtml, fallbackAuthor: agent || brand }
+        : undefined,
+    )
+    : [];
   const foot = (n: number, of: number) => <ExportFoot name={brand} dark={isDark} page={of > 1 ? `${n}/${of}` : undefined} />;
   const pageBg = framed ? "var(--canvas)" : "var(--page)";
   const sheetAttrs = schemeAttr ? { [SCHEME_ATTR]: schemeAttr } : {};
@@ -320,8 +349,8 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
     >
       <div className="flex flex-col gap-3" data-export-dialog>
         <div
-          className="flex max-h-[46vh] flex-col items-center gap-2 overflow-y-auto rounded-control bg-field p-3"
-          style={{ minHeight: 168 }}
+          className="flex max-h-[36vh] flex-col items-center gap-2 overflow-y-auto rounded-control bg-field p-3"
+          style={{ minHeight: 156 }}
           data-export-preview
         >
           {working && <Spinner />}
@@ -346,7 +375,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
           ))}
         </div>
 
-        <div className="flex flex-col gap-2.5" data-export-controls>
+        <div className="flex flex-col gap-2" data-export-controls>
           <div className="flex items-center justify-between gap-3">
             <span className="text-meta text-ink-2">{t("chat-exportimage.theme")}</span>
             <Segmented
@@ -374,7 +403,16 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
               ]}
             />
           </div>
-          <div className="border-t border-line pt-2.5 flex flex-col gap-2.5">
+          <div className="border-t border-line pt-2 flex flex-col gap-2">
+            {canExpandEdges && (
+              <label className="flex items-center gap-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-meta">{t("chat-exportimage.expand_edges")}</span>
+                  <span className="block text-submeta text-ink-3">{t("chat-exportimage.expand_edges_detail")}</span>
+                </span>
+                <Switch on={expandEdges} onChange={setExpandEdges} label={t("chat-exportimage.expand_edges")} />
+              </label>
+            )}
             {offered && (
               <label className="flex items-center gap-3">
                 <span className="min-w-0 flex-1">
@@ -450,8 +488,12 @@ function ShareImageHost({
 /** Mounts (or reuses) the singleton share-image dialog over the page; tears itself down after exit. */
 export function mountShareImage(source: ShareImageSource): void {
   if (mounted) {
-    mounted.open(source);
-    return;
+    if (mounted.host.isConnected) {
+      mounted.open(source);
+      return;
+    }
+    mounted.root.unmount();
+    mounted = null;
   }
   const host = document.createElement("div");
   host.dataset.shareImageHost = "";
@@ -489,6 +531,15 @@ export function mountShareImage(source: ShareImageSource): void {
   );
 }
 
+/** Unmounts the singleton share-image host immediately (used by tests to avoid leaking portals across cases). */
+export function disposeShareImageHost(): void {
+  if (!mounted) return;
+  const current = mounted;
+  mounted = null;
+  current.root.unmount();
+  current.host.remove();
+}
+
 /** What html-to-image draws: strips floating HTML bars, table copy controls, code block Copy/Wrap buttons (keeping
  *  the language label), and Mermaid toolbars; card controls render as elsewhere. */
 export function keep(node: HTMLElement): boolean {
@@ -509,8 +560,20 @@ async function settle(box: HTMLElement): Promise<void> {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 }
 
-/** The heading (with `heading`), then each message, as blocks the pages are built from. */
-function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boolean, subtitle: string): React.ReactNode[] {
+function selectionTimestampIso(ts: string | number | undefined): string | undefined {
+  if (typeof ts === "number" && Number.isFinite(ts)) return new Date(ts).toISOString();
+  if (typeof ts === "string" && ts.trim()) return ts;
+  return undefined;
+}
+
+/** The heading (with `heading`), then each message (and optional normalized selection block), as blocks the pages are built from. */
+function exportBlocks(
+  messages: ExportMessage[],
+  chat: ForwardChat,
+  heading: boolean,
+  subtitle: string,
+  selection?: { source: ShareImageSelectionSource; html: string; fallbackAuthor: string },
+): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   if (heading) {
     out.push(
@@ -521,7 +584,52 @@ function exportBlocks(messages: ExportMessage[], chat: ForwardChat, heading: boo
     );
   }
   for (const m of messages) out.push(<ExportMessageView key={m.id} message={m} chat={chat} />);
+  if (selection) {
+    out.push(
+      <ExportSelectionView
+        key="selection"
+        source={selection.source}
+        html={selection.html}
+        fallbackAuthor={selection.fallbackAuthor}
+      />,
+    );
+  }
   return out;
+}
+
+function ExportSelectionView({
+  source,
+  html,
+  fallbackAuthor,
+}: {
+  source: ShareImageSelectionSource;
+  html: string;
+  fallbackAuthor: string;
+}) {
+  if (source.role === "user") {
+    return (
+      <div data-export-block data-export-selection="user" className="ml-auto flex flex-col items-end gap-1.5" style={{ maxWidth: "82%" }}>
+        <div
+          className="prose-j share-selection-body max-w-full rounded-[12px] bg-user-bubble px-4 py-2.5 text-[length:var(--chat-body)]! leading-[1.6]! whitespace-pre-wrap text-ink [overflow-wrap:anywhere]"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      </div>
+    );
+  }
+  const chat = source.chat;
+  const session = getSession(chat.mid, chat.sid) ?? chat.session;
+  const author = source.speaker?.trim() || fallbackAuthor;
+  return (
+    <div data-export-block data-export-selection="assistant" className="flex flex-col gap-1">
+      <span className="flex items-center gap-1.5 text-label font-semibold text-ink-3">
+        {chat.assistant ? <PersonaAvatar size={16} /> : session ? <SessionMark s={session} size={16} /> : <Icon name="chat" size={14} />}
+        {author}
+      </span>
+      <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]! [&_.prose-j_pre]:overflow-x-hidden! [&_.prose-j_pre]:whitespace-pre-wrap! [&_.prose-j_pre]:[overflow-wrap:anywhere]!">
+        <div className="prose-j share-selection-body" dangerouslySetInnerHTML={{ __html: html }} />
+      </div>
+    </div>
+  );
 }
 
 function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat: ForwardChat }) {

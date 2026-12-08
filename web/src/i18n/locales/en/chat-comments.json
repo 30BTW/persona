@@ -6,6 +6,7 @@
   "placeholder": "Add optional comment…",
   "focus_shortcut": "Press {key} to focus comment",
   "copy_selection": "Copy selection",
+  "share_image": "Share as image",
   "translate_selection": "Translate selection",
   "translation": "Translation",
   "copy_translation": "Copy translation",

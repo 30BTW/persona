@@ -108,6 +108,26 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     expect(barButton(t("chat-comments.translate_selection"))).toBeNull();
   });
 
+  it("renders Share as image only when onShareImage is provided on a text selection and hides it while typing (#26108)", () => {
+    const onShareImage = vi.fn();
+    const onSave = vi.fn();
+    act(() => root.render(<CommentBar selectionText="Excerpt to share" onShareImage={onShareImage} onSave={onSave} onCancel={() => {}} />));
+    const shareBtn = barButton(t("chat-comments.share_image"));
+    expect(shareBtn).not.toBeNull();
+    act(() => shareBtn!.click());
+    expect(onShareImage).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Hides when user focuses the comment input
+    const input = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
+    act(() => input.focus());
+    expect(barButton(t("chat-comments.share_image"))).toBeNull();
+
+    // Omitted when onShareImage is not passed (e.g. code line comments or pin edits)
+    act(() => root.render(<CommentBar selectionText="Excerpt" onSave={onSave} onCancel={() => {}} />));
+    expect(barButton(t("chat-comments.share_image"))).toBeNull();
+  });
+
   it("loads, retries and copies an inline translation and repositions the taller bar", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });

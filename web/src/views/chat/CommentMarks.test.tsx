@@ -350,6 +350,30 @@ describe("selected transcript text actions", () => {
     expect(translateButton()).toBeNull();
   });
 
+  it("captures a normalized SelectionSnapshot and invokes chat.shareSelection from the floating selection bar (#26108)", async () => {
+    const shareSelection = vi.fn();
+    const sentence = "Always use exponential backoff for retries.";
+    await select(sentence, 11, 30, { shareSelection, speaker: "Persona" });
+    const shareBtn = button(t("chat-comments.share_image"));
+    expect(shareBtn).not.toBeNull();
+
+    await act(async () => {
+      shareBtn!.click();
+      await vi.dynamicImportSettled();
+    });
+
+    await vi.waitFor(() => expect(shareSelection).toHaveBeenCalledTimes(1));
+    expect(document.querySelector("[data-comment-bar]")).toBeNull();
+    const call = shareSelection.mock.calls[0]![0];
+    expect(call.role).toBe("assistant");
+    expect(call.itemId).toBe("reply#0");
+    expect(call.speaker).toBe("Persona");
+    expect(call.snapshot.plainText).toBe("exponential backoff");
+    expect(call.snapshot.hasPartialEdges).toBe(true);
+    expect(call.snapshot.html).toContain("share-ellipsis");
+    expect(call.snapshot.expandedHtml).toContain(sentence);
+  });
+
   it.each([[32_000, true], [32_001, false]])("honors the rune limit for %i non-BMP characters", async (size, allowed) => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ purpose: { effective: { provider: "sample" } } })));
     vi.stubGlobal("fetch", fetcher);

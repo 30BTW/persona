@@ -1128,6 +1128,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         (m) => m.openShareMessage(forwardFrom(), p),
         (e: unknown) => toast(errorText(e), "error"),
       ),
+      shareSelection: (req) => void import("../../lib/share-image").then(
+        (m) => m.openShareSelection(forwardFrom(), req),
+        (e: unknown) => toast(errorText(e), "error"),
+      ),
       pick: picker,
       speaker: assistant ? persona.name : "Agent",
       images: () => items.current.filter((i) => i.kind === "image"),

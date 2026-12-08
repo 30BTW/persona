@@ -19,5 +19,7 @@
   "width_narrow": "Compact",
   "width_wide": "Wide",
   "card_frame": "Card frame",
-  "brand_footer": "Show brand footer"
+  "brand_footer": "Show brand footer",
+  "expand_edges": "Complete edge paragraphs",
+  "expand_edges_detail": "Expand clipped start and end blocks to full paragraphs"
 }

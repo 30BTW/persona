@@ -8,7 +8,9 @@ import { t } from "../../i18n";
 import { focusComposer } from "../../lib/card-keys";
 import { commentKey } from "../../lib/comment-target";
 import { addQuote } from "../../lib/drafts";
+import { feedCacheScope, readMemoryPage } from "../../lib/feed-cache";
 import { clock } from "../../lib/format";
+import type { ForwardChat } from "../../lib/forward";
 import { activeComposer } from "../../lib/links";
 import {
   jumpToConversationMessage,
@@ -21,7 +23,7 @@ import {
 } from "../../lib/message-pins";
 import { openPanel, type Panel } from "../../lib/panel";
 import { exactTime } from "../../lib/relative-time";
-import { getSession } from "../../lib/store";
+import { getSession, getState } from "../../lib/store";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { copyText, cx, Menu, toast, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -37,6 +39,7 @@ export interface PinnedMessagePanelProps {
 
 interface SelectionPopover {
   text: string;
+  range: Range;
   left: number;
   top: number;
   above: boolean;
@@ -44,7 +47,7 @@ interface SelectionPopover {
 
 const SELECTION_EDGE_PAD = 12;
 const SELECTION_GAP = 8;
-const SELECTION_ESTIMATED_HALF_W = 88;
+const SELECTION_ESTIMATED_HALF_W = 104;
 const SELECTION_BAR_HEIGHT = 36;
 
 function focusMainComposer(): void {
@@ -68,7 +71,7 @@ function focusMainComposer(): void {
   }
 }
 
-function measureSelectionPopover(range: Range, container: HTMLElement): Omit<SelectionPopover, "text"> | null {
+function measureSelectionPopover(range: Range, container: HTMLElement): Omit<SelectionPopover, "text" | "range"> | null {
   const bounds = container.getBoundingClientRect();
   // Synthetic test environments (e.g. jsdom without layout) report zero-sized rects.
   if (bounds.width === 0 && bounds.height === 0) {
@@ -197,10 +200,19 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
       setSelection((prev) => (prev ? null : prev));
       return;
     }
+    const cloned = range.cloneRange();
     setSelection((prev) =>
-      prev && prev.text === selectedText && prev.left === pos.left && prev.top === pos.top && prev.above === pos.above
+      prev &&
+      prev.text === selectedText &&
+      prev.left === pos.left &&
+      prev.top === pos.top &&
+      prev.above === pos.above &&
+      prev.range.startContainer === cloned.startContainer &&
+      prev.range.startOffset === cloned.startOffset &&
+      prev.range.endContainer === cloned.endContainer &&
+      prev.range.endOffset === cloned.endOffset
         ? prev
-        : { text: selectedText, ...pos },
+        : { text: selectedText, range: cloned, ...pos },
     );
   }, []);
 
@@ -282,6 +294,44 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
       if (ok) toast(t("ui-atoms.copied"), "ok");
     });
   }, [selection]);
+
+  const handleShareSelectionImage = useCallback(() => {
+    const body = bodyRef.current;
+    if (!selection || !body) return;
+    const doc = body.ownerDocument;
+    const liveSel = doc.getSelection();
+    const activeRange =
+      liveSel && !liveSel.isCollapsed && liveSel.rangeCount > 0 && body.contains(liveSel.getRangeAt(0).commonAncestorContainer)
+        ? liveSel.getRangeAt(0).cloneRange()
+        : selection.range.cloneRange();
+    doc.getSelection()?.removeAllRanges();
+    setSelection(null);
+    const speaker = role === "assistant" ? panel.speaker?.trim() || undefined : undefined;
+    void Promise.all([
+      import("../../lib/selection-snapshot"),
+      import("../../lib/share-image"),
+    ]).then(([{ captureSelectionSnapshot }, { openShareSelection }]) => {
+      if (!activeRange.startContainer.isConnected || !activeRange.endContainer.isConnected) return;
+      const snapshot = captureSelectionSnapshot(activeRange, { boundary: body });
+      if (!snapshot) return;
+      const session = getSession(mid, sid);
+      const state = getState();
+      const assistant = Boolean(
+        state.assistant?.main === sid ||
+        state.assistant?.conversations.some((c) => c.machine_id === mid && c.session_id === sid),
+      );
+      const cached = readMemoryPage(feedCacheScope(), mid, sid);
+      const chat: ForwardChat = {
+        mid,
+        sid,
+        assistant,
+        title: session?.title ?? "",
+        items: cached?.items ?? [],
+        session,
+      };
+      return openShareSelection(chat, { role, itemId: id, speaker, ts, snapshot });
+    });
+  }, [selection, mid, sid, id, role, ts, panel.speaker]);
 
   const handleLocate = useCallback(() => {
     jumpToConversationMessage(mid, sid, { id, lineId });
@@ -441,6 +491,16 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
               className="flex size-7 items-center justify-center rounded-chip text-ink-2 transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
             >
               <Icon name="copy" size={13} />
+            </button>
+            <button
+              type="button"
+              data-pinned-selection-share-image=""
+              aria-label={t("chat-messagepins.share_image")}
+              title={t("chat-messagepins.share_image")}
+              onClick={handleShareSelectionImage}
+              className="flex size-7 items-center justify-center rounded-chip text-ink-2 transition-colors hover:bg-hover hover:text-ink motion-reduce:transition-none"
+            >
+              <Icon name="share" size={13} />
             </button>
           </div>,
           document.body,

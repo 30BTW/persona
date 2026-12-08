@@ -12,11 +12,14 @@ import {
   type PinJumpTarget,
 } from "../../lib/message-pins";
 import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelBackContext } from "../../lib/panel";
+import type { openShareSelection } from "../../lib/share-image";
 import { SidePanel } from "../SidePanel";
 import PinnedMessagePanel, { type MessagePanel } from "./PinnedMessagePanel";
 
 const toastSpy = vi.hoisted(() => vi.fn());
+const openShareSelectionMock = vi.hoisted(() => vi.fn<typeof openShareSelection>(async () => {}));
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast: toastSpy }));
+vi.mock("../../lib/share-image", async (orig) => ({ ...(await orig<typeof import("../../lib/share-image")>()), openShareSelection: openShareSelectionMock }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,6 +38,7 @@ beforeEach(async () => {
   closePanel();
   setQuotes("m/s", []);
   toastSpy.mockClear();
+  openShareSelectionMock.mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -251,6 +255,64 @@ describe("PinnedMessagePanel", () => {
     } finally {
       dock.remove();
     }
+  });
+
+  it("shares a normalized selection snapshot as an image from the side reading selection bar (#26108)", async () => {
+    const panel: MessagePanel = {
+      kind: "message",
+      mid: "m",
+      sid: "s",
+      id: "a1#0",
+      role: "assistant",
+      speaker: "Persona",
+      ts: "2026-12-08T10:15:00Z",
+      text: "1. First step\n2. Second step\n3. Third step starts with backoff.\n4. Fourth step caps delay cleanly.",
+    };
+
+    act(() => {
+      root.render(<PinnedMessagePanel panel={panel} onClose={() => {}} />);
+    });
+
+    const lis = host.querySelectorAll("[data-pinned-message-body] ol > li");
+    expect(lis.length).toBe(4);
+    const startText = lis[2]!.firstChild as Text;
+    const endText = lis[3]!.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(startText, startText.data.indexOf("starts with"));
+    range.setEnd(endText, endText.data.indexOf(" cleanly."));
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await flushSelection();
+
+    const shareBtn = document.querySelector<HTMLButtonElement>("[data-pinned-selection-share-image]");
+    expect(shareBtn).not.toBeNull();
+    expect(shareBtn?.getAttribute("aria-label")).toBe(t("chat-messagepins.share_image"));
+
+    await act(async () => {
+      shareBtn!.click();
+      await vi.dynamicImportSettled();
+    });
+
+    await vi.waitFor(() => expect(openShareSelectionMock).toHaveBeenCalledTimes(1));
+    expect(document.querySelector("[data-pinned-selection-bar]")).toBeNull();
+    const [chatArg, inputArg] = openShareSelectionMock.mock.calls[0]!;
+    expect(chatArg).toMatchObject({ mid: "m", sid: "s" });
+    expect(inputArg).toMatchObject({
+      role: "assistant",
+      itemId: "a1#0",
+      speaker: "Persona",
+      ts: "2026-12-08T10:15:00Z",
+    });
+    expect(inputArg.snapshot.hasPartialEdges).toBe(true);
+    expect(inputArg.snapshot.html).toContain('start="3"');
+    expect(inputArg.snapshot.html).toContain("share-ellipsis");
+    expect(inputArg.snapshot.expandedHtml).toContain('start="3"');
+    expect(inputArg.snapshot.expandedHtml).not.toContain("share-ellipsis");
   });
 
   it("lazy-loads PinnedMessagePanel inside SidePanel when kind: message is opened", async () => {
