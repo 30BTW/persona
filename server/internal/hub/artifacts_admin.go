@@ -45,6 +45,9 @@ type adminArtifactDTO struct {
 	RevokedReason     string     `json:"revoked_reason,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	// The page's stored data in total (#26565); administrators never see its keys or values.
+	StateBytes    int64 `json:"state_bytes"`
+	StateKeyCount int   `json:"state_key_count"`
 }
 
 type adminArtifactsListResponse struct {
@@ -57,6 +60,8 @@ type adminArtifactsListResponse struct {
 	PauseUpdatedAt *time.Time            `json:"pause_updated_at"`
 	StorageBytes   int64                 `json:"storage_bytes"`
 	BlobCount      int64                 `json:"blob_count"`
+	StateBytes     int64                 `json:"state_bytes"`
+	StateKeyCount  int64                 `json:"state_key_count"`
 	Limits         ArtifactsLimitsConfig `json:"limits"`
 	Artifacts      []adminArtifactDTO    `json:"artifacts"`
 }
@@ -103,6 +108,7 @@ func (h *Hub) adminListArtifacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storageBytes, blobCount, _ := s.ArtifactBlobStorageStats(ctx)
+	stateBytes, stateKeys, _ := s.ArtifactStateHubTotals(ctx)
 
 	labelBySub := map[string]string{}
 	if auth := h.ownerAuthStore(); auth != nil && h.hubID() != "" {
@@ -145,6 +151,8 @@ func (h *Hub) adminListArtifacts(w http.ResponseWriter, r *http.Request) {
 			RevokedReason:     row.RevokedReason,
 			CreatedAt:         row.CreatedAt,
 			UpdatedAt:         row.UpdatedAt,
+			StateBytes:        row.StateBytes,
+			StateKeyCount:     row.StateKeys,
 		})
 	}
 
@@ -172,6 +180,8 @@ func (h *Hub) adminListArtifacts(w http.ResponseWriter, r *http.Request) {
 		PauseUpdatedAt: pauseUpdatedAt,
 		StorageBytes:   storageBytes,
 		BlobCount:      blobCount,
+		StateBytes:     stateBytes,
+		StateKeyCount:  stateKeys,
 		Limits:         h.artifactLimits(),
 		Artifacts:      out,
 	})

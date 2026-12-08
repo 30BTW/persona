@@ -111,6 +111,10 @@ func cleanArtifactRelPath(raw string) (string, error) {
 			return "", fmt.Errorf("invalid path segment in %q", raw)
 		}
 	}
+	if parts[0] == "__persona" || parts[0] == "__state" {
+		// The hub answers these paths under every page (artifacts_state.go).
+		return "", fmt.Errorf("%q is reserved: rename the top-level __persona/ or __state/ folder", raw)
+	}
 	cleaned := strings.Join(parts, "/")
 	if isArtifactCredentialPath(cleaned) {
 		return "", fmt.Errorf("credential or private file %q is not allowed in a published site", cleaned)

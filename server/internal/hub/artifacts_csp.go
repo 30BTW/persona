@@ -6,10 +6,17 @@ import "strings"
 // published static sites (/s/<token>/) and pre-publish previews (/p/<preview_token>/).
 //
 // Invariant:
-//   - Always enforces CSP sandbox WITHOUT allow-same-origin and WITHOUT allow-top-navigation.
+//   - Always enforces CSP sandbox WITH allow-same-origin (pages get the publishing origin, so
+//     localStorage, sessionStorage and IndexedDB work and the page storage routes see a real
+//     Origin; #26565) and WITHOUT allow-top-navigation. The sandbox stays so downloads, popups
+//     and modals remain per-page switches.
+//   - Pages on one publishing origin are NOT isolated from each other: they share the origin's
+//     browser storage, which the injected page runtime prefixes per page only to keep pages from
+//     overwriting each other, not as a security boundary. Every page on a hub is made by its one
+//     owner or the owner's Agents (docs/server/web-publishing.md "Threat Model").
 //   - Every site directive is scoped to the exact sitePrefix (<public_origin>/s/<token>/
-//     or <public_origin>/p/<preview_token>/) so sibling published pages cannot read each
-//     other's resources even in path mode.
+//     or <public_origin>/p/<preview_token>/), which also covers the page's own
+//     __state/ and __persona/ routes.
 //   - At network level "standard", connect-src and form-action remain strictly inside sitePrefix.
 //   - Pre-publish previews (isPreview=true) omit allow-popups, allow-popups-to-escape-sandbox,
 //     and allow-downloads, and set frame-ancestors strictly to the configured App origins.
@@ -18,7 +25,7 @@ func buildArtifactCSP(sitePrefix, networkLevel string, allowDownloads bool, cdnH
 		frameAncestors = "'none'"
 	}
 
-	sandboxTokens := []string{"allow-scripts", "allow-forms"}
+	sandboxTokens := []string{"allow-scripts", "allow-same-origin", "allow-forms"}
 	if !isPreview {
 		sandboxTokens = append(sandboxTokens, "allow-popups", "allow-popups-to-escape-sandbox")
 	}

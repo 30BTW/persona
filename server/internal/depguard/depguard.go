@@ -18,9 +18,10 @@ var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/a
 
 // HubOwn are the hub's own packages: persona-manager links none of them. A contract between the hub and a helper of
 // its own (relayproto with the push relay, shareproof with the sharing ingress, passwordpake with the web app's
-// password WASM) is the hub's too, as is a push to a browser (webpush, the hub's Web Push).
+// password WASM) is the hub's too, as is a push to a browser (webpush, the hub's Web Push) and the script the hub
+// injects into published pages (pageruntime).
 var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hubcli", "internal/hubedge", "internal/apns",
-	"internal/lookmedia", "internal/mdns", "internal/operations/recovery", "internal/passwordpake", "internal/proxyproto", "internal/pushcrypto", "internal/relay",
+	"internal/lookmedia", "internal/mdns", "internal/operations/recovery", "internal/pageruntime", "internal/passwordpake", "internal/proxyproto", "internal/pushcrypto", "internal/relay",
 	"internal/relayproto", "internal/shareproof", "internal/webasset", "internal/webpush"}
 
 // Shared are the packages both programs link (the wire types, the database, the configuration, identity, the update

@@ -1464,3 +1464,138 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 		return strings.Contains(txt, "not connected") || strings.Contains(txt, "requires a verified local Persona session")
 	})
 }
+
+// TestArtifactsTwoHubPageStorage is page storage and owner sign-in through an entry hub (#26565): the entry hub
+// passes the publishing origin's platform routes and the owner API to the center, the owner's web app on the entry
+// hub is where sign-in goes, a visitor's 401 is no device-token guess, and an unreachable center reads as "try again"
+// (503) for storage, never as a missing page, in words that name no hub.
+func TestArtifactsTwoHubPageStorage(t *testing.T) {
+	store := setupTestDB(t)
+	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{PublicOrigin: "https://pages.example.com"})
+	tok := artifactTestDevice(t, store, db.DeviceToken{Name: "web", Kind: "web", Role: roleFull})
+
+	// Publish through the entry hub.
+	draftBody, _ := json.Marshal(map[string]any{"title": "Tracker", "files": []map[string]string{{"path": "index.html", "content_text": "<html><head></head><body>t</body></html>"}}})
+	resp, raw := doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/artifact-drafts", tok, "application/json", draftBody, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft = %d %s", resp.StatusCode, raw)
+	}
+	var draft artifactDraftDetailResponse
+	_ = json.Unmarshal(raw, &draft)
+	pubBody, _ := json.Marshal(map[string]any{"expected_revision": draft.Draft.Revision, "content_sha256": draft.Draft.ContentSHA256, "confirmed": true, "expires_in_days": 7})
+	resp, raw = doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+draft.Draft.DraftID+"/publish", tok, "application/json", pubBody, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("publish = %d %s", resp.StatusCode, raw)
+	}
+	var art artifactSingleResponse
+	_ = json.Unmarshal(raw, &art)
+	sitePath := strings.TrimPrefix(art.Artifact.URL, "https://pages.example.com")
+
+	// Sign in through the entry hub: the owner API mints, the publishing origin claims.
+	mintBody, _ := json.Marshal(map[string]any{"artifact_id": art.Artifact.ArtifactID})
+	resp, raw = doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/artifacts/owner-session", tok, "application/json", mintBody, nil)
+	var minted artifactOwnerSessionResponse
+	if err := json.Unmarshal(raw, &minted); err != nil || resp.StatusCode != http.StatusOK || !strings.HasPrefix(minted.ClaimURL, "https://pages.example.com"+sitePath+"__persona/claim?c=") {
+		t.Fatalf("owner-session via entry = %d %s", resp.StatusCode, raw)
+	}
+	resp, _ = doArtifactNodeReq(t, member, "pages.example.com", http.MethodGet, strings.TrimPrefix(minted.ClaimURL, "https://pages.example.com"), "", "", nil, map[string]string{"Sec-Fetch-Dest": "document"})
+	var cookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == artifactOwnerCookie {
+			cookie = &http.Cookie{Name: c.Name, Value: c.Value}
+		}
+	}
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != sitePath || cookie == nil {
+		t.Fatalf("claim via entry = %d %q cookie=%v", resp.StatusCode, resp.Header.Get("Location"), cookie)
+	}
+	stateHdr := map[string]string{"X-Persona-State": "1", "Origin": "https://pages.example.com", "Cookie": cookie.Name + "=" + cookie.Value}
+	resp, raw = doArtifactNodeReq(t, member, "pages.example.com", http.MethodGet, sitePath+"__state/_session", "", "", nil, stateHdr)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"mode":"owner"`) {
+		t.Fatalf("_session via entry = %d %s", resp.StatusCode, raw)
+	}
+
+	// Write through the entry hub, read it back from the center and from the owner API on either hub.
+	resp, raw = doArtifactNodeReq(t, member, "pages.example.com", http.MethodPut, sitePath+"__state/mine/item?key=todos", "", "application/json", []byte(`{"value":["milk"]}`), stateHdr)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("ETag") != `"1"` {
+		t.Fatalf("write via entry = %d %s", resp.StatusCode, raw)
+	}
+	resp, raw = doArtifactNodeReq(t, center, "pages.example.com", http.MethodGet, sitePath+"__state/mine/item?key=todos", "", "", nil, stateHdr)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"value":["milk"]`) {
+		t.Fatalf("read on the center = %d %s", resp.StatusCode, raw)
+	}
+	for _, n := range []*artifactMeshNode{member, center} {
+		resp, raw = doArtifactNodeReq(t, n, "app.example.com", http.MethodGet, "/api/v1/artifacts/"+art.Artifact.ArtifactID+"/state", tok, "", nil, nil)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"updated_by":"owner_page"`) {
+			t.Fatalf("panel = %d %s", resp.StatusCode, raw)
+		}
+	}
+	// A cross-site write through the entry hub is refused on the center by its Origin, though the entry hub rewrote Host.
+	resp, raw = doArtifactNodeReq(t, member, "pages.example.com", http.MethodPut, sitePath+"__state/mine/item?key=todos", "", "application/json", []byte(`{"value":[]}`),
+		map[string]string{"X-Persona-State": "1", "Origin": "https://evil.example.com", "Cookie": cookie.Name + "=" + cookie.Value})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site write via entry = %d %s", resp.StatusCode, raw)
+	}
+
+	// Sign-in from a page goes to the web app of the hub the browser came through.
+	resp, _ = doArtifactNodeReq(t, member, "pages.example.com", http.MethodGet, sitePath+"__persona/login", "", "", nil, nil)
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "https://entry.example.com/artifacts/sign-in?return_to=") {
+		t.Fatalf("login via entry = %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, _ = doArtifactNodeReq(t, center, "pages.example.com", http.MethodGet, sitePath+"__persona/login", "", "", nil, map[string]string{hdrArtifactAppOrigin: "https://entry.example.com"})
+	if !strings.HasPrefix(resp.Header.Get("Location"), "https://center.example.com/artifacts/sign-in?return_to=") {
+		t.Fatalf("login on the center with a client-sent app origin = %q", resp.Header.Get("Location"))
+	}
+
+	// A visitor's 401 on a page route from the internet does not count toward the entry hub's token-guess limit.
+	publicReq := func(target string, hdr map[string]string) int {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Host = req.URL.Host
+		req.RemoteAddr = "203.0.113.9:4444"
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		member.srv.Config.Handler.ServeHTTP(w, req)
+		return w.Code
+	}
+	probe := httptest.NewRequest(http.MethodGet, "https://pages.example.com/", nil)
+	probe.RemoteAddr = "203.0.113.9:4444"
+	key := authSourceKey(probe)
+	for range 25 {
+		if code := publicReq("https://pages.example.com"+sitePath+"__state/mine/item?key=todos", map[string]string{"X-Persona-State": "1"}); code != http.StatusUnauthorized && code != http.StatusTooManyRequests {
+			t.Fatalf("visitor mine read via entry = %d", code)
+		}
+	}
+	failures := func() int {
+		member.h.devtok.failures.mu.Lock()
+		defer member.h.devtok.failures.mu.Unlock()
+		return member.h.devtok.failures.buckets[key].failures
+	}
+	if n := failures(); n != 0 {
+		t.Fatalf("visitor 401s counted as %d token guesses", n)
+	}
+	if code := publicReq("https://entry.example.com/api/v1/artifacts", map[string]string{"Authorization": "Bearer jd_" + randomToken()}); code != http.StatusUnauthorized || failures() != 1 {
+		t.Fatalf("a wrong token = %d, counted %d", code, failures())
+	}
+
+	// The center is unreachable: storage says "try again" (503), the page itself is missing (404), and no word names a hub.
+	center.stop()
+	eventually(t, 10*time.Second, "entry sees the center offline", func() bool {
+		return !member.h.meshView().reachable(center.h.hubID())
+	})
+	resp, raw = doArtifactNodeReq(t, member, "pages.example.com", http.MethodGet, sitePath+"__state/_session", "", "", nil, stateHdr)
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(raw), `"code":"UNAVAILABLE"`) || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("storage with the center unreachable = %d %s", resp.StatusCode, raw)
+	}
+	assertNoHubTopologyLeak(t, "unreachable __state", string(raw))
+	resp, raw = doArtifactNodeReq(t, member, "pages.example.com", http.MethodGet, sitePath, "", "", nil, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("page with the center unreachable = %d", resp.StatusCode)
+	}
+	assertNoHubTopologyLeak(t, "unreachable page", string(raw))
+	resp, raw = doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/artifacts/owner-session", tok, "application/json", mintBody, nil)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("owner-session with the center unreachable = %d %s", resp.StatusCode, raw)
+	}
+	assertNoHubTopologyLeak(t, "unreachable owner-session", string(raw))
+}

@@ -26,6 +26,9 @@ type artifactsRuntimeState struct {
 
 	ingress artifactIngress
 
+	// state rate-limits the page storage and owner sign-in routes, separately from page opens (artifacts_state.go).
+	state artifactStateLimiter
+
 	viewsMu sync.Mutex
 	views   map[string]*db.ArtifactViewDelta
 

@@ -41,6 +41,7 @@ func (h *Hub) artifactRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/artifacts/{id}/permanent-delete", h.permanentDeleteArtifact)
 	api.HandleFunc("POST /api/v1/artifacts/{id}/republish", h.republishArtifact)
 	api.HandleFunc("POST /api/v1/artifacts/{id}/preview-token", h.mintArtifactPreviewToken)
+	h.artifactStateRoutes(api)
 }
 
 func (h *Hub) artifactErr(w http.ResponseWriter, r *http.Request, status int, code, key string) {
@@ -215,6 +216,10 @@ type artifactDTO struct {
 	Files                  []assistantwire.ArtifactFileEntry `json:"files,omitempty"`
 	CreatedAt              time.Time                         `json:"created_at"`
 	UpdatedAt              time.Time                         `json:"updated_at"`
+	// The page's stored data (#26565): totals across both scopes, and whether the owner made it read-only.
+	StateBytes       int64 `json:"state_bytes"`
+	StateKeyCount    int   `json:"state_key_count"`
+	OwnerStateLocked bool  `json:"owner_state_locked"`
 }
 
 func (h *Hub) toArtifactDTO(a db.PublishedArtifact, includeFiles bool, now time.Time) artifactDTO {
@@ -270,6 +275,7 @@ func (h *Hub) toArtifactDTO(a db.PublishedArtifact, includeFiles bool, now time.
 		RevokedReason:          a.RevokedReason,
 		CreatedAt:              a.CreatedAt,
 		UpdatedAt:              a.UpdatedAt,
+		OwnerStateLocked:       a.OwnerStateLocked,
 	}
 	if a.Status == "active" && !expired {
 		if rawTok, err := h.openArtifactLinkToken(a.TokenSealed); err == nil {
@@ -485,9 +491,14 @@ func (h *Hub) listArtifacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	usages, _ := s.ArtifactStateUsagesForOwner(ctx, caller.Issuer, caller.OwnerSubject)
 	out := make([]artifactDTO, 0, len(rows))
 	for _, a := range rows {
-		out = append(out, h.toArtifactDTO(a, false, now))
+		dto := h.toArtifactDTO(a, false, now)
+		if u, ok := usages[a.ArtifactID]; ok {
+			dto.StateBytes, dto.StateKeyCount = u.Bytes(), u.Keys()
+		}
+		out = append(out, dto)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactListResponse{
@@ -513,7 +524,7 @@ func (h *Hub) getArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.toArtifactDTO(art, true, time.Now().UTC())})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, true, time.Now().UTC()))})
 }
 
 func (h *Hub) getArtifactLink(w http.ResponseWriter, r *http.Request) {
@@ -605,7 +616,7 @@ func (h *Hub) restoreArtifactVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.toArtifactDTO(art, false, now)})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))})
 }
 
 func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
@@ -621,6 +632,7 @@ func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		NetworkLevel        *string `json:"network_level,omitempty"`
 		AllowDownloads      *bool   `json:"allow_downloads,omitempty"`
 		ExpiryReminderMuted *bool   `json:"expiry_reminder_muted,omitempty"`
+		OwnerStateLocked    *bool   `json:"owner_state_locked,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil || in.ExpectedRevision <= 0 {
 		h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
@@ -632,6 +644,7 @@ func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		AutoUpdateEnabled:   in.AutoUpdateEnabled,
 		AllowDownloads:      in.AllowDownloads,
 		ExpiryReminderMuted: in.ExpiryReminderMuted,
+		OwnerStateLocked:    in.OwnerStateLocked,
 		ByCredentialID:      caller.CredentialID,
 		Now:                 now,
 	}
@@ -668,7 +681,7 @@ func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.toArtifactDTO(art, false, now)})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))})
 }
 
 func (h *Hub) revokeArtifact(w http.ResponseWriter, r *http.Request) {
@@ -710,7 +723,7 @@ func (h *Hub) revokeArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.toArtifactDTO(art, false, now)})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))})
 }
 
 func (h *Hub) permanentDeleteArtifact(w http.ResponseWriter, r *http.Request) {
@@ -790,7 +803,7 @@ func (h *Hub) republishArtifact(w http.ResponseWriter, r *http.Request) {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-	dto := h.toArtifactDTO(art, false, now)
+	dto := h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))
 	dto.URL = h.artifactPublicURL(rawTok)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactSingleResponse{Artifact: dto})
@@ -1189,7 +1202,7 @@ func (h *Hub) publishArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dto := h.toArtifactDTO(art, false, now)
+	dto := h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))
 	if draftBefore.TargetArtifactID == "" {
 		dto.URL = h.artifactPublicURL(rawTok)
 	}

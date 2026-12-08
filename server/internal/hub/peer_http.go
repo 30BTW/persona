@@ -179,6 +179,10 @@ func (h *Hub) setupPeerHTTP(l *peerLink) {
 			if r.Context().Err() != nil {
 				return
 			}
+			if isPublicArtifactStateRoute(r.URL.Path) {
+				h.artifactStateUnavailable(w, r) // the page retries; a 404 would say the page is gone
+				return
+			}
 			if isPublicArtifactRoute(r.URL.Path) {
 				artifactNotFound(w, r)
 				return
@@ -412,7 +416,8 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 		} else {
 			h.forwardToCenter(cw, forward)
 		}
-		if public && cw.code == http.StatusUnauthorized {
+		// A published page's routes answer 401 to visitors with an ended sign-in: that is no device-token guess.
+		if public && cw.code == http.StatusUnauthorized && !isPublicArtifactRoute(r.URL.Path) {
 			h.devtok.failures.fail(authSourceKey(r), time.Now(), h.cfg.Security)
 		}
 	})
@@ -422,6 +427,10 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 	c := h.centerID()
 	if h.meshForwardTo(w, r, c) {
+		return
+	}
+	if isPublicArtifactStateRoute(r.URL.Path) {
+		h.artifactStateUnavailable(w, r)
 		return
 	}
 	if isPublicArtifactRoute(r.URL.Path) {
@@ -447,6 +456,16 @@ func isArtifactAPIRoute(path string) bool {
 func isPublicArtifactRoute(path string) bool {
 	return strings.HasPrefix(path, publicArtifactSitePrefix) ||
 		strings.HasPrefix(path, publicArtifactPreviewPrefix)
+}
+
+// isPublicArtifactStateRoute is a page's (or preview's) __state route as the dispatcher passes it on.
+func isPublicArtifactStateRoute(path string) bool {
+	rest, ok := strings.CutPrefix(path, publicArtifactSitePrefix)
+	if !ok {
+		rest, ok = strings.CutPrefix(path, publicArtifactPreviewPrefix)
+	}
+	_, rel, _ := strings.Cut(rest, "/")
+	return ok && strings.HasPrefix(rel, "__state/")
 }
 
 // codeWriter remembers the status written (and lets WebSocket upgrades through), stripping the peer-only auth

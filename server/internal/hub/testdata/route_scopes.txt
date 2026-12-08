@@ -66,6 +66,8 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/agent-shares/{share_id}
 -                    DELETE /api/v1/agents/sessions/{id}/messages/{clientId}
 -                    DELETE /api/v1/artifacts/{id}
+-                    DELETE /api/v1/artifacts/{id}/state
+-                    DELETE /api/v1/artifacts/{id}/state/item
 -                    DELETE /api/v1/assistant-shares/{share_id}
 -                    DELETE /api/v1/assistant/conversations/{id}
 -                    DELETE /api/v1/assistant/conversations/{id}/always/{hash}
@@ -210,6 +212,9 @@ agents.read          GET /api/v1/agents/triage
 -                    GET /api/v1/artifacts/config
 -                    GET /api/v1/artifacts/{id}
 -                    GET /api/v1/artifacts/{id}/link
+-                    GET /api/v1/artifacts/{id}/state
+-                    GET /api/v1/artifacts/{id}/state/export
+-                    GET /api/v1/artifacts/{id}/state/item
 -                    GET /api/v1/artifacts/{id}/versions
 assistant.ask        GET /api/v1/assistant
 -                    GET /api/v1/assistant-shares
@@ -724,6 +729,8 @@ agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/artifact-drafts
 -                    POST /api/v1/artifact-drafts/{draft_id}/decline
 -                    POST /api/v1/artifact-drafts/{draft_id}/publish
+-                    POST /api/v1/artifacts/owner-session
+-                    POST /api/v1/artifacts/owner-sessions/revoke-all
 -                    POST /api/v1/artifacts/{id}/permanent-delete
 -                    POST /api/v1/artifacts/{id}/preview-token
 -                    POST /api/v1/artifacts/{id}/republish

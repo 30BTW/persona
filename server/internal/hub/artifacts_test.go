@@ -33,18 +33,18 @@ func TestArtifactsExactCSPHeadersPerNetworkLevel(t *testing.T) {
 	const sitePrefix = "https://pages.example.com/s/testtoken123456789012345678901234567890123/"
 	cdns := defaultArtifactCDNHosts()
 
-	wantOffline := "default-src 'none'; script-src " + sitePrefix + " 'unsafe-inline'; style-src " + sitePrefix + " 'unsafe-inline'; img-src " + sitePrefix + " data: blob:; font-src " + sitePrefix + " data:; media-src " + sitePrefix + " data: blob:; connect-src " + sitePrefix + "; form-action " + sitePrefix + "; frame-src 'none'; object-src 'none'; base-uri " + sitePrefix + "; frame-ancestors 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
+	wantOffline := "default-src 'none'; script-src " + sitePrefix + " 'unsafe-inline'; style-src " + sitePrefix + " 'unsafe-inline'; img-src " + sitePrefix + " data: blob:; font-src " + sitePrefix + " data:; media-src " + sitePrefix + " data: blob:; connect-src " + sitePrefix + "; form-action " + sitePrefix + "; frame-src 'none'; object-src 'none'; base-uri " + sitePrefix + "; frame-ancestors 'none'; sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
 	if got := buildArtifactCSP(sitePrefix, artifactNetOffline, false, cdns, "'none'", false); got != wantOffline {
 		t.Fatalf("offline CSP mismatch:\ngot:  %s\nwant: %s", got, wantOffline)
 	}
 
 	cdnStr := strings.Join(cdns, " ")
-	wantStandard := "default-src 'none'; script-src " + sitePrefix + " 'unsafe-inline' " + cdnStr + "; style-src " + sitePrefix + " 'unsafe-inline' https://fonts.googleapis.com " + cdnStr + "; img-src " + sitePrefix + " data: blob: https:; font-src " + sitePrefix + " data: https://fonts.gstatic.com " + cdnStr + "; media-src " + sitePrefix + " data: blob: https:; connect-src " + sitePrefix + "; form-action " + sitePrefix + "; frame-src 'none'; object-src 'none'; base-uri " + sitePrefix + "; frame-ancestors 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
+	wantStandard := "default-src 'none'; script-src " + sitePrefix + " 'unsafe-inline' " + cdnStr + "; style-src " + sitePrefix + " 'unsafe-inline' https://fonts.googleapis.com " + cdnStr + "; img-src " + sitePrefix + " data: blob: https:; font-src " + sitePrefix + " data: https://fonts.gstatic.com " + cdnStr + "; media-src " + sitePrefix + " data: blob: https:; connect-src " + sitePrefix + "; form-action " + sitePrefix + "; frame-src 'none'; object-src 'none'; base-uri " + sitePrefix + "; frame-ancestors 'none'; sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
 	if got := buildArtifactCSP(sitePrefix, artifactNetStandard, false, cdns, "'none'", false); got != wantStandard {
 		t.Fatalf("standard CSP mismatch:\ngot:  %s\nwant: %s", got, wantStandard)
 	}
 
-	wantOpen := "default-src " + sitePrefix + " https: data: blob:; script-src " + sitePrefix + " 'unsafe-inline' 'unsafe-eval' https: data: blob:; style-src " + sitePrefix + " 'unsafe-inline' https: data:; img-src " + sitePrefix + " https: data: blob:; font-src " + sitePrefix + " https: data:; media-src " + sitePrefix + " https: data: blob:; connect-src " + sitePrefix + " https: wss:; form-action " + sitePrefix + " https:; frame-src https:; object-src 'none'; base-uri " + sitePrefix + "; frame-ancestors 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
+	wantOpen := "default-src " + sitePrefix + " https: data: blob:; script-src " + sitePrefix + " 'unsafe-inline' 'unsafe-eval' https: data: blob:; style-src " + sitePrefix + " 'unsafe-inline' https: data:; img-src " + sitePrefix + " https: data: blob:; font-src " + sitePrefix + " https: data:; media-src " + sitePrefix + " https: data: blob:; connect-src " + sitePrefix + " https: wss:; form-action " + sitePrefix + " https:; frame-src https:; object-src 'none'; base-uri " + sitePrefix + "; frame-ancestors 'none'; sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
 	if got := buildArtifactCSP(sitePrefix, artifactNetOpen, false, cdns, "'none'", false); got != wantOpen {
 		t.Fatalf("open CSP mismatch:\ngot:  %s\nwant: %s", got, wantOpen)
 	}
@@ -54,8 +54,9 @@ func TestArtifactsExactCSPHeadersPerNetworkLevel(t *testing.T) {
 	if !strings.HasSuffix(withDL, " allow-downloads") {
 		t.Fatalf("expected allow-downloads suffix, got: %s", withDL)
 	}
-	if strings.Contains(withDL, "allow-same-origin") || strings.Contains(withDL, "allow-top-navigation") {
-		t.Fatalf("CSP must never include allow-same-origin or allow-top-navigation: %s", withDL)
+	// Pages have the publishing origin (page storage, #26565) but never navigate their opener's top window.
+	if !strings.Contains(withDL, "sandbox allow-scripts allow-same-origin ") || strings.Contains(withDL, "allow-top-navigation") {
+		t.Fatalf("CSP must include allow-same-origin and never allow-top-navigation: %s", withDL)
 	}
 
 	// Preview CSP restricts frame-ancestors to exact configured App origins and strips popups/downloads.
@@ -64,7 +65,7 @@ func TestArtifactsExactCSPHeadersPerNetworkLevel(t *testing.T) {
 	if !strings.Contains(previewCSP, "frame-ancestors https://app.example.com https://hub.example.com:8443;") {
 		t.Fatalf("preview CSP missing exact frame-ancestors: %s", previewCSP)
 	}
-	if strings.Contains(previewCSP, "allow-downloads") || strings.Contains(previewCSP, "allow-popups") || strings.Contains(previewCSP, "allow-same-origin") {
+	if strings.Contains(previewCSP, "allow-downloads") || strings.Contains(previewCSP, "allow-popups") || !strings.HasSuffix(previewCSP, "sandbox allow-scripts allow-same-origin allow-forms allow-modals") {
 		t.Fatalf("preview CSP too permissive: %s", previewCSP)
 	}
 }
@@ -171,7 +172,7 @@ func TestArtifactsEndToEndServingIsolationHKDFAndHumanOnly(t *testing.T) {
 	if prevResp.Code != http.StatusOK {
 		t.Fatalf("preview GET on publishing origin = %d body=%s", prevResp.Code, prevResp.Body.String())
 	}
-	if csp := prevResp.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors https://app.example.com;") || !strings.Contains(csp, "sandbox allow-scripts") || strings.Contains(csp, "allow-same-origin") {
+	if csp := prevResp.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors https://app.example.com;") || !strings.Contains(csp, "sandbox allow-scripts allow-same-origin") {
 		t.Fatalf("bad preview CSP: %q", csp)
 	}
 	if prevResp.Header().Get("Cache-Control") != "no-store" {
@@ -256,7 +257,7 @@ func TestArtifactsEndToEndServingIsolationHKDFAndHumanOnly(t *testing.T) {
 		if r.Header().Get("Access-Control-Allow-Origin") != "*" || r.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" {
 			t.Errorf("%s CORS/CORP headers missing for opaque sandbox module loading", tc.rel)
 		}
-		if csp := r.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox allow-scripts") || strings.Contains(csp, "allow-same-origin") {
+		if csp := r.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox allow-scripts allow-same-origin") {
 			t.Errorf("%s bad CSP: %q", tc.rel, csp)
 		}
 	}
