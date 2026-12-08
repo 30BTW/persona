@@ -774,12 +774,15 @@ struct PendingRow: View {
             .accessibilityIdentifier("machine.reject")
         }
         .disabled(busy)
-        .accessibleConfirmationDialog(machine.online ? String(localized: "Not your computer?") : String(localized: "Remove this computer?"),
-                                      isPresented: $confirmingReject, titleVisibility: .visible, hasCancel: true) {
+        // A yes / no question about a destructive step keeps Cancel in sight: iOS draws a confirmation dialog from
+        // this button as a popover without one (docs/lessons/ios.md "Row `confirmationDialog` lacks Cancel").
+        .accessibleConfirmationDialog(Text(machine.online ? String(localized: "Not your computer?") : String(localized: "Remove this computer?")),
+                                      isPresented: $confirmingReject, titleVisibility: .visible, hasCancel: true,
+                                      requiresVisibleCancel: true, presenting: machine) { _ in
             Button(rejectTitle, role: .destructive) { Task { await run(confirm: false) } }
                 .accessibilityIdentifier("machine.reject.confirm")
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("“\(machine.name)” is removed from your computers and can't connect until it is added again.")
         }
     }
