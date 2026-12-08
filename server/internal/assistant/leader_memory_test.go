@@ -50,14 +50,14 @@ func TestLeaderMemoryInjectsProjectExtensionAndUserDecisions(t *testing.T) {
 		},
 	}})}
 
-	// Configure unified decision ledger entries: global user decision, direction-project user decision,
-	// other-project user decision, expired user decision, and agent decision.
+	// Ledger decisions: global, direction-project, other-project, expired, agent, and a card answered in conv1 (#25801).
 	s.memoryEntries = &memEntrySource{entries: []proto.AssistantEntry{
 		{ID: "d-global", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "先出方案再动手", Quote: "先出方案再动手", At: now, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}},
 		{ID: "d-weather", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "天气版暂缓上线", Quote: "天气版暂缓上线", At: now, ExpiresAt: future, Scope: proto.AssistantEntryScope{Executor: "assistant", Project: []string{"天气-app"}, Personal: true}},
 		{ID: "d-other", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "别的项目决定", Quote: "别的项目决定", At: now, Scope: proto.AssistantEntryScope{Executor: "assistant", Project: []string{"other-app"}, Personal: true}},
 		{ID: "d-expired", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "已过期的暂停令", Quote: "已过期的暂停令", At: now, ExpiresAt: expired, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}},
 		{ID: "d-agent", Type: "decision", By: "agent", Trust: "agent", Status: "active", Text: "AGENT_INFERRED_DECISION", At: now, Scope: proto.AssistantEntryScope{Executor: "assistant", Project: []string{"天气-app"}}},
+		{ID: "d-card", Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "CONV1_CARD_ANSWER", Quote: "B", At: now, Source: proto.AssistantEntrySource{Machine: "server", Session: "conv1", Card: "ix-1"}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{"server"}, Personal: true}},
 	}}
 
 	// Leader context on start / resume / compaction carries both project extension memory and scoped user decisions.
@@ -72,7 +72,7 @@ func TestLeaderMemoryInjectsProjectExtensionAndUserDecisions(t *testing.T) {
 			t.Errorf("leader context missing %q:\n%s", want, got)
 		}
 	}
-	for _, bad := range []string{"qa: unrelated project note", "weather private tax info", "别的项目决定", "已过期的暂停令", "AGENT_INFERRED_DECISION"} {
+	for _, bad := range []string{"qa: unrelated project note", "weather private tax info", "别的项目决定", "已过期的暂停令", "AGENT_INFERRED_DECISION", "CONV1_CARD_ANSWER"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("leader context leaked %q:\n%s", bad, got)
 		}
@@ -80,7 +80,7 @@ func TestLeaderMemoryInjectsProjectExtensionAndUserDecisions(t *testing.T) {
 	if strings.Count(got, "qa: standing preference") != 1 {
 		t.Errorf("standing entry duplicated in leader context:\n%s", got)
 	}
-
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" }) // conv1's card answer stayed out above; as main chat's it is global
 	// Compaction recovery for leader deterministically restores direction notes, project extension block, and scoped user decisions.
 	s.directions.mu.Lock()
 	s.directions.m["conv_lead"].Notes = "DIRECTION_REDLINE_RULE"
@@ -91,7 +91,7 @@ func TestLeaderMemoryInjectsProjectExtensionAndUserDecisions(t *testing.T) {
 		"Weather release branch freezes every Friday",
 		"qa: 天气 App 打包前先检查签名证书",
 		"先出方案再动手",
-		"天气版暂缓上线",
+		"天气版暂缓上线", "CONV1_CARD_ANSWER",
 	} {
 		if !strings.Contains(rec, want) {
 			t.Errorf("leader compact recovery missing %q:\n%s", want, rec)

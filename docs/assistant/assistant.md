@@ -1443,7 +1443,7 @@ For the main and direction conversations, and the owner's other Assistant conver
 (not guests or clean scheduled rounds, #24669), the first input after a compaction carries a recovery context of at
 most 6 KiB of UTF-8, including its markup. Task workers use at most 3 KiB. Another conversation reads only its own
 scope: the to-dos it started, their decisions, user decisions that are global, sourced from it or relayed via it, and
-its latest user inputs. The node persists a checkpoint when the runtime
+its latest user inputs. A card answer is global only when it was answered in the main conversation (#25801). The node persists a checkpoint when the runtime
 reports a compaction and consumes it only when an input carrying the matching recovery block is delivered. Failed
 sends retain it; a node restart retains it through the hub's copy (#24652); an older delivery cannot clear a newer checkpoint. A snapshot prefetched before
 idle-aware compaction is refreshed at delivery only when that input originally requested context. Intentionally

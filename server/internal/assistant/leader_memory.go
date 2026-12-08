@@ -192,10 +192,10 @@ func formatLedgerUserDecision(e proto.AssistantEntry) string {
 	}
 }
 
-// scopedLedgerUserDecisions reads active, non-expired user decisions from the unified ledger (entriesDB) visible to
-// conversation session. For a leader, it keeps global decisions, decisions scoped to the direction's bound project,
-// and decisions sourced from or relayed via this leader. For main chat, it keeps global and recent (<=14d) user
-// decisions. Results are returned newest first within maxBytes.
+// scopedLedgerUserDecisions reads active, non-expired user decisions from the unified ledger visible to session. Outside
+// main chat it keeps global (unscoped) decisions, except a card answered outside main chat (#25801), decisions scoped to
+// the direction's bound project, and decisions sourced from or relayed via session. For main chat, it keeps global and
+// recent (<=14d) user decisions. Results are returned newest first within maxBytes.
 func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, session string, main bool, projectSlug string, maxBytes int) []prompts.RecoveryEntry {
 	if maxBytes <= 0 || machine == "" || machine != s.settings(ctx).MachineID {
 		return nil
@@ -224,7 +224,7 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 			scoped = append(scoped, e)
 			continue
 		}
-		inScope := len(e.Scope.Project) == 0 ||
+		inScope := len(e.Scope.Project) == 0 && (e.Source.Card == "" || s.isMain(ctx, e.Source.Session)) ||
 			(projectSlug != "" && slices.Contains(e.Scope.Project, projectSlug)) ||
 			e.Source.Session == session ||
 			slices.Contains(e.RelayedVia, session)
