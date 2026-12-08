@@ -106,7 +106,6 @@ describe("assistant-overview", () => {
       const details = partitionRunningDetails(input);
       const rowSteps = buildRowSteps(input);
 
-      expect(entries.runningCount).toBe(3);
       expect(entries.needsYou.map((item) => item.key)).toEqual(["task:ask"]);
       expect(details.working.map((item) => item.key).sort()).toEqual(["task:external", "task:parent"]);
       expect(details.queued.map(({ item }) => item.todo.id)).toEqual([queued.id]);

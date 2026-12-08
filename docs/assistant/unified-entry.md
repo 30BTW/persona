@@ -205,8 +205,8 @@ rule below. Native clients keep their existing two-entry presentation until they
 - **In progress**: every other task the To-dos page counts open (#3331), and in the main chat each working Agent opened by
   hand. A task's agents are never rows of their own: the task's row carries their state and progress meter, and opens the
   task's details, which switch between its agents' chats. Shelved tasks fold under one uncounted line. An unaccepted
-  review still counts after Seen (#5732). On the web, the In progress badge and tray header count groups of related work
-  (see [the web tray](../web/web.md#assistant-task-rows-2878)). The To-dos header counts individual open tasks. Live
+  review still counts after Seen (#5732). On the web, the In progress badge and tray header show the manager's number, which counts groups of related work
+  (#25810; see [the web tray](../web/web.md#assistant-task-rows-2878)). The To-dos header counts individual open tasks. Live
   questions, owner decisions and active work outrank both types of wait. The supervisor's review keeps its
   own entry. Existing acceptance/deployed precedence, delivered-awaiting-review behavior and PR freshness stay unchanged.
 - Finished tasks (done, cancelled, accepted) are in neither. The ones the conversation handed out that finished in the

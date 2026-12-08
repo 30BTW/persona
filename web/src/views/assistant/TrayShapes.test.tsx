@@ -31,7 +31,7 @@ function needsTask(todo: Todo, status: TodoStatus): Extract<NeedsYouItem, { kind
 
 function entriesWith(partial: Partial<AssistantEntries>): AssistantEntries {
   const { running = [], shelved = [], runningRoots = trayTaskRoots([...running, ...shelved]), ...rest } = partial;
-  return { needsYou: [], verify: [], running, runningRoots, runningCount: 0, shelved, parked: [], review: [], finished: [], ...rest };
+  return { needsYou: [], verify: [], running, runningRoots, shelved, parked: [], review: [], finished: [], ...rest };
 }
 
 describe("tray row and fold shapes (#24596)", () => {
@@ -67,7 +67,7 @@ describe("tray row and fold shapes (#24596)", () => {
           tray={tray}
           id={`tray-${tray}`}
           label={tray === "needs" ? "Needs you" : tray === "verify" ? "To verify" : "In progress"}
-          count={waiting.length || entries.verify.length || entries.runningCount}
+          count={waiting.length || entries.verify.length}
           openBoard={() => {}}
           close={() => {}}
           conversation="main"
@@ -121,7 +121,6 @@ describe("tray row and fold shapes (#24596)", () => {
     await serveTodos([shelved]);
     await renderTray("running", entriesWith({
       running: [],
-      runningCount: 0,
       shelved: [{ kind: "task", key: "task:old", card: { id: "task:old", todo_id: "old", state: "not_started", at, updated_at: at }, todo: shelved, status: "not_started", countsOpen: false }],
     }));
 

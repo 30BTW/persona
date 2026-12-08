@@ -81,8 +81,12 @@ and old failed starts fold under **Closed N**. The main conversation watches eve
 conversations count only the tasks they handed out. What needs the user sorts first (`todoRank`), and each row leads
 with its status mark (`TaskMark`). In progress folds subtasks under their highest visible ancestor (#25122), with
 each descendant's status, progress and task link available when the row opens. A task whose ancestors are all outside
-the tray keeps its own row. The capsule and header count each group containing open work once. Untouched personal
-to-dos under Not started and inactive tasks under Shelved do not contribute to the count. Rows that are no to-do
+the tray keeps its own row. The capsule and header show the number the manager sends with the conversation's tray
+(`tray.entries.running.n`, #25810, `lib/conversation-tray.ts`), which counts each group containing open work once;
+untouched personal to-dos under Not started and inactive tasks under Shelved do not contribute to it. The rows, their
+order and their groups are the tray's too; the web counts no In progress itself, and against a hub without trays
+draws its own rows and no number, and the entry still opens (#25810 D5). A restore from Shelved is sent to the hub
+(`PUT /api/v1/todos/{id}/restored`) as well as kept in the browser, so the tray reads it. Rows that are no to-do
 (a hand-opened Agent, a plan waiting for Start, a draft card, the chat's own ask card) remain one item each as before.
 Plan tasks waiting for Start are no to-dos yet: neither Progress nor the To-dos page lists or counts them. While a plan waits
 a fourth entry, **To start N**, sits after Pending: its tray is the plan cards themselves (Start, Edit, Don't start), so a

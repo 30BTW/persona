@@ -57,10 +57,9 @@ export interface AssistantEntries {
    *  one-click Pass/Accept in a calm secondary tray, without inflating the urgent red Needs you count. */
   verify: Extract<NeedsYouItem, { kind: "task" }>[];
   running: RunningItem[];
-  /** Each running or shelved task's top-level In progress row. */
+  /** Each running or shelved task's top-level In progress row. In progress's number is the manager's
+   *  (lib/conversation-tray.ts, #25810): the web counts no In progress. */
   runningRoots: ReadonlyMap<string, string>;
-  /** Count each group with open work once and each standalone Agent once. Personal to-dos under Not started do not contribute. */
-  runningCount: number;
   /** Open tasks with no progress for 48 hours and nothing running (the To-dos page's shelved, #3331): folded under
    *  In progress, not counted. */
   shelved: RunningItem[];
@@ -537,18 +536,11 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const running = [...open.sort(newest).map((row) => row.item), ...agentsRunning];
   const shelvedItems = shelved.sort(newest).map((row) => row.item);
   const runningRoots = trayTaskRoots([...running, ...shelvedItems], todos);
-  const countedRoots = new Set<string>();
-  for (const item of running) {
-    if (item.kind === "task" && item.countsOpen && !isNotStartedTask(item, byTodo, plans)) {
-      countedRoots.add(runningRoots.get(item.todo.id) ?? item.todo.id);
-    }
-  }
   return {
     needsYou,
     verify: verify.sort(newest).map((row) => row.item),
     running,
     runningRoots,
-    runningCount: countedRoots.size + agentsRunning.length,
     shelved: shelvedItems,
     parked: parked.sort(newest).map((row) => row.item),
     review: review.sort(newest).map((row) => row.item),

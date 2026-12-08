@@ -49,7 +49,7 @@ function taskRow(todo: Todo, status: "working" | "waiting" | "not_started" = "wo
 }
 
 function trayEntries(running: AssistantEntries["running"], shelved: AssistantEntries["shelved"] = []): AssistantEntries {
-  return { needsYou: [], verify: [], running, runningRoots: trayTaskRoots([...running, ...shelved]), runningCount: running.length, shelved, parked: [], review: [], finished: [] };
+  return { needsYou: [], verify: [], running, runningRoots: trayTaskRoots([...running, ...shelved]), shelved, parked: [], review: [], finished: [] };
 }
 
 async function serveTodos(todos: Todo[]) {
@@ -89,7 +89,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
           tray="running"
           id="tray-running"
           label="In progress"
-          count={entries.runningCount}
+          count={entries.running.length}
           openBoard={openBoard}
           close={close}
           conversation="main"

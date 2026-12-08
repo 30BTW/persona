@@ -112,6 +112,8 @@ export function lastActivity(todo: Todo, lookup?: SessionLookup, restoredAt = 0)
     ms(latestReview(sup)?.at),
     ms(todo.delivery?.at),
     ms(todo.ask?.asked_at),
+    // a restore from Shelved: this browser's, or the hub's from any device (#25810 D4)
+    ms(todo.restored_at),
     restoredAt,
   );
   for (const a of todo.agents ?? []) {
