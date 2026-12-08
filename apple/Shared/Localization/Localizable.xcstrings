@@ -82889,6 +82889,30 @@
         }
       }
     },
+    "Done [Row Steps]": {
+      "comment": "A checklist item's state in an opened In Progress row",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Done Chats": {
       "extractionState": "manual",
       "localizations": {
@@ -93292,6 +93316,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个版本的 node 多报的项"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Failed [Row Steps]": {
+      "comment": "A checklist item's state in an opened In Progress row",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失敗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已失败"
           }
         }
       },
@@ -108297,6 +108345,30 @@
           }
         }
       }
+    },
+    "In progress [Row Steps]": {
+      "comment": "A checklist item's state in an opened In Progress row",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進行中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进行中"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "In Screen & System Audio Recording in the same place (Screen Recording on older macOS), turn on Cua Driver too": {
       "localizations": {
@@ -161613,6 +161685,30 @@
       },
       "extractionState": "manual"
     },
+    "Open “%@”, %@ [Row Steps]": {
+      "comment": "VoiceOver: a subtask in an opened In Progress row; its title and its state",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open “%1$@”, %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を開く、%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开「%1$@」，%2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Open: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -162782,6 +162878,30 @@
       }
     },
     "Original": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Original [Row Steps]": {
+      "comment": "Marks the Agent's own words in an opened In Progress row (the web's ui-disclosure raw)",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -164432,6 +164552,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "PDF 文档"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Pending [Row Steps]": {
+      "comment": "A checklist item's state in an opened In Progress row",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待機中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待开始"
           }
         }
       },
@@ -195235,6 +195379,30 @@
       },
       "extractionState": "manual"
     },
+    "Skipped [Row Steps]": {
+      "comment": "A checklist item's state in an opened In Progress row",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skipped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキップ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "SMS": {
       "localizations": {
         "en": {
@@ -216376,6 +216544,30 @@
       },
       "extractionState": "manual"
     },
+    "Step %lld/%lld [Row Steps]": {
+      "comment": "An In Progress row's count from its Agent's progress report or checklist (the web's progress_steps)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Step %1$lld/%2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステップ %1$lld/%2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %1$lld/%2$lld 步"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Step %lld/%lld · %@": {
       "localizations": {
         "en": {
@@ -219180,6 +219372,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "子任务"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Subtasks %lld/%lld [Row Steps]": {
+      "comment": "An In Progress row's count of its subtasks done (the web's progress_subtasks)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subtasks %1$lld/%2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブタスク %1$lld/%2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子任务 %1$lld/%2$lld"
           }
         }
       },

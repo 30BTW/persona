@@ -78,7 +78,8 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             XCTAssertEqual(content.count(.needsYou), expectedNeeds.count, c.name)
             XCTAssertEqual(content.count(.verify), expectedVerify.count, c.name)
             XCTAssertEqual(content.count(.running), c.expected.running.count, c.name)
-            XCTAssertEqual(content.count(.finished), (c.expected.finished ?? []).count, c.name)
+            // Finished counts its new rows only (#25668, the web's): the hub's seen_at, not every row listed
+            XCTAssertEqual(content.count(.finished), (c.expected.finished_new ?? []).count, c.name)
             // the badge is the list: grouped by supervising conversation (the main chat folding background rounds), the
             // tray lists every Needs You row once and nothing else (#12974)
             let groups = ActionTrayContent.grouped(content.needsYou, conversation: i.conversation,

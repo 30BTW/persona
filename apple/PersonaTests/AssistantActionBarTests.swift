@@ -283,7 +283,7 @@ struct AssistantActionBarTests {
         #expect(r.needsYou.isEmpty && r.running.isEmpty && r.shelved.isEmpty)
         let content = ActionTrayContent(r)
         #expect(content.finished.map(\.id) == ["task:newer", "task:seen", "task:older", "task:almost"])
-        #expect(content.count(.finished) == 4)
+        #expect(content.count(.finished) == 3, "Finished counts the rows nobody opened yet (#25668), the seen one is listed, not counted")
         #expect(content.count(.running) == 0)
         // opening the new one keeps it, as seen
         var opened = newer

@@ -321,6 +321,13 @@ own words (the report line, a wait, a limit, a stop reason) stay on the line as 
 displayed subtasks are complete. Its open steps include nested subtasks and link to each task and its live worker.
 Steps: `buildRowSteps` in
 `web/src/lib/assistant-overview.ts`; the opened part: `web/src/views/assistant/RowSteps.tsx`.
+iOS does the same since #25668 (`RowSteps` / `RowStepsView` in `apple/Persona/Views/Assistant/Tasks/`, drawn by
+`AssistantActionBar`): the line leads with "Step n/m" from the Agent's latest progress report (the owner's 7c, 2026-12-07),
+else from its checklist, or "Subtasks n/m", then the hub's `activity_summary`; a row with subtasks, a checklist or an
+original opens in place with Open Task, else it opens the task. It folds a subtask into its parent's In progress row as
+the web does since #25173 (`ActionTrayContent.foldRunning`), but only the rows: the entry still counts every task until the
+hub sends the number of groups (the web counts the groups itself today). Mock: `MOCK_ROW_STEPS=1`
+(`scripts/mock/row_steps_mock.py`); `RunningRowsUITests`.
 
 **A stopped task says why it is still open (#3180).** When a task's Agents all stop, the hub's completion check keeps its
 verdict and reason on the to-do (`check`, [To-dos](todos.md#automatic-completion)). While the task is neither working nor
