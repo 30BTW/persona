@@ -52,6 +52,7 @@ import {
   CODE_ASSISTANT_OFFLINE,
   CODE_TASK_NOT_FOUND,
   CODE_TASKS_CONTRACTS_UNAVAILABLE,
+  CODE_TASK_SEARCH_UNAVAILABLE,
   TASK_REVISION_HEADER,
 } from "./types";
 
@@ -64,6 +65,8 @@ export interface TasksListReadOptions {
   filter?: TaskListApiFilter;
   limit?: number;
   cursor?: string;
+  /** The words the managers search titles and notes by (`q`); only where `tasksSearchOnHub` says they take it. */
+  search?: string;
   etag?: string;
   signal?: AbortSignal;
   owner?: string;
@@ -170,6 +173,27 @@ export function isTasksContractsUnavailableError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && err.code === CODE_TASKS_CONTRACTS_UNAVAILABLE;
 }
 
+/** Whether the hub refused a search a manager it would ask cannot serve (#25604): search the loaded rows instead. */
+export function isTaskSearchUnavailableError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.code === CODE_TASK_SEARCH_UNAVAILABLE;
+}
+
+/**
+ * Whether the Tasks list is searched on the managers (#25604, `tasks_search_v1`): the roster entry of the manager
+ * read, or of every online manager for a merged read. Never from the hello alone, which an older hub may fill from a
+ * newer default manager; without it the page searches the rows it has loaded.
+ */
+export function tasksSearchOnHub({ roster, targetManager }: { roster?: ManagerList | null; targetManager?: string }): boolean {
+  if (!roster) return false;
+  const target = targetManager?.trim();
+  if (target) {
+    const entry = roster.managers.find((m) => m.id === target);
+    return entry?.online === true && entry.tasks_search_v1 === true;
+  }
+  const online = roster.managers.filter((m) => m.online);
+  return online.length > 0 && online.every((m) => m.tasks_search_v1 === true);
+}
+
 /** Whether the error indicates the owning Manager is currently offline. */
 export function isTaskManagerOfflineError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 503 && err.code === CODE_ASSISTANT_OFFLINE;
@@ -189,6 +213,7 @@ export async function listTasks(opts: TasksListReadOptions = {}): Promise<TasksL
   if (opts.filter) query.filter = opts.filter;
   if (opts.limit !== undefined) query.limit = String(opts.limit);
   if (opts.cursor) query.cursor = opts.cursor;
+  if (opts.search?.trim()) query.q = opts.search.trim();
   const headers: Record<string, string> = { ...(managerHeaders(opts.manager) ?? {}) };
   if (opts.etag) headers["If-None-Match"] = opts.etag;
 

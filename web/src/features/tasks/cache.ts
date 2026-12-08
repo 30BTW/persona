@@ -61,11 +61,18 @@ export function taskCompositeKey(manager: string | undefined, id: string): strin
   return `${manager || defaultManager()}\u0000${id}`;
 }
 
-/** Scope key for a manager + filter flat list cache ("" = merged default scope). */
-export function listScopeKey(manager?: string, filter?: TaskListFilter | TaskListApiFilter): string {
+const SEARCH_MARK = "\u0000q\u0000";
+
+/**
+ * Scope key for a manager + filter flat list cache ("" = merged default scope). A search on the managers (#25604) is a
+ * list of its own: its pages never mix with the whole list's.
+ */
+export function listScopeKey(manager?: string, filter?: TaskListFilter | TaskListApiFilter, search?: string): string {
   const m = manager?.trim() || "";
   const f = normalizeListFilter(filter);
-  return f ? `${m}\u0000${f}` : m;
+  const base = f ? `${m}\u0000${f}` : m;
+  const words = search?.trim();
+  return words ? `${base}${SEARCH_MARK}${words}` : base;
 }
 
 export function subscribeTaskCache(listener: () => void): () => void {
@@ -78,9 +85,10 @@ export function subscribeTaskCache(listener: () => void): () => void {
 export function getCachedTaskList(
   manager?: string,
   filter?: TaskListFilter | TaskListApiFilter,
+  search?: string,
 ): TaskListCacheEntry | undefined {
   if (filter !== undefined) {
-    return listCache.get(listScopeKey(manager, filter));
+    return listCache.get(listScopeKey(manager, filter, search));
   }
   const exact = listCache.get(listScopeKey(manager));
   if (exact) return exact;
@@ -88,7 +96,7 @@ export function getCachedTaskList(
   if (active) return active;
   const targetManager = manager?.trim() || "";
   for (const [scopeKey, entry] of listCache) {
-    if (scopeManagerOf(scopeKey) === targetManager) return entry;
+    if (scopeManagerOf(scopeKey) === targetManager && !scopeKey.includes(SEARCH_MARK)) return entry;
   }
   return undefined;
 }
@@ -109,8 +117,9 @@ export function setCachedTaskList(
   entry: TaskListCacheEntry,
   mode: "replace" | "append" = "replace",
   filter?: TaskListFilter | TaskListApiFilter,
+  search?: string,
 ): TaskListCacheEntry {
-  const key = listScopeKey(manager, filter);
+  const key = listScopeKey(manager, filter, search);
   let next = entry;
   if (mode === "append") {
     const prev = listCache.get(key);
@@ -310,6 +319,10 @@ export function isNeedsYouTaskPhase(phase: string): boolean {
 }
 
 /** Filters flat Core task summaries by filter bucket and search text. */
+/**
+ * The rows of `filter` and, under a search the managers do not run (an older hub, #25604), those whose title holds
+ * `query`: the loaded rows carry no notes, and an id, a manager or a wait kind is not what people search by.
+ */
 export function filterTaskSummaries(
   tasks: readonly TaskSummary[],
   filter: TaskListFilter,
@@ -325,10 +338,7 @@ export function filterTaskSummaries(
       if (isTerminalTaskPhase(task.phase)) return false;
     }
     if (!q) return true;
-    const hay = [task.title, task.id, task.manager, task.wait?.reason ?? "", task.wait?.kind ?? ""]
-      .join(" ")
-      .toLowerCase();
-    return hay.includes(q);
+    return task.title.toLowerCase().includes(q);
   });
 }
 

@@ -404,6 +404,90 @@ describe("TasksBasicPage", () => {
     expect(new Set(taskManagers)).toEqual(new Set([target]));
   });
 
+  // The search (#25604): on the managers with `q` once typing pauses where the roster says they search; on the loaded
+  // titles, saying so, on an older hub or when the hub refuses it, until the words are cleared.
+  it.each([
+    { name: "searches on the managers", search: true, refuse: false },
+    { name: "searches the loaded titles on an older hub", search: false, refuse: false },
+    { name: "falls back to the loaded titles when the hub refuses the search", search: true, refuse: true },
+  ])("$name", async ({ search, refuse }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const roster = {
+      default: "assistant",
+      managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true, tasks_search_v1: search }],
+    };
+    setRoster(roster);
+    const queries: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url === "/api/v1/managers") return json(roster);
+        if (!url.startsWith("/api/v1/tasks")) return json({});
+        const q = new URL(url, "http://hub").searchParams.get("q") ?? "";
+        queries.push(q);
+        if (q && refuse) return json({ code: "task_search_unavailable", error: "can't search" }, 409);
+        if (q === "release") {
+          return json({ tasks: [{ id: "todo_notes", manager: "assistant", title: "Tidy up", phase: "idle", updated_at: "2026-12-01T10:00:00Z" }], counts: { open: 2, closed: 0, needs_you: 0 } });
+        }
+        if (q) return json({ tasks: [], counts: { open: 2, closed: 0, needs_you: 0 } });
+        return json({
+          tasks: [
+            { id: "todo_release", manager: "assistant", title: "Release checklist", phase: "idle", updated_at: "2026-12-01T11:00:00Z" },
+            { id: "todo_other", manager: "assistant", title: "Other work", phase: "idle", updated_at: "2026-12-01T09:00:00Z" },
+          ],
+          counts: { open: 2, closed: 0, needs_you: 0 },
+        });
+      }),
+    );
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    const input = host.querySelector<HTMLInputElement>(`input[placeholder="${t("tasks-core.search_placeholder")}"]`)!;
+    const type = (value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    type("release");
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    await flush();
+    const rows = () => [...host.querySelectorAll("[data-task-row]")].map((el) => el.getAttribute("data-task-row"));
+    const loadedOnly = () => host.querySelector('[data-testid="tasks-search-loaded-only"]');
+    if (search && !refuse) {
+      // The managers' answer: a notes match the loaded titles could not find; the counts stay whole.
+      expect(queries).toEqual(["", "release"]);
+      expect(rows()).toEqual(["todo_notes"]);
+      expect(loadedOnly()).toBeNull();
+    } else {
+      // A refused search reads the whole list again (a revalidation of the page shown), as the iPhone does.
+      expect(queries).toEqual(search ? ["", "release", ""] : [""]);
+      expect(rows()).toEqual(["todo_release"]);
+      expect(loadedOnly()?.textContent).toBe(t("tasks-core.search_loaded_only", { count: 2 }));
+    }
+    type("kyoto");
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    await flush();
+    const empty = host.querySelector('[data-testid="tasks-list-empty"]')!;
+    expect(empty.textContent).toContain(t("tasks-core.search_none_title", { query: "kyoto" }));
+    const filterLabel = t("tasks-core.filter_active");
+    expect(empty.textContent).toContain(
+      search && !refuse
+        ? t("tasks-core.search_none_hub", { filter: filterLabel })
+        : t("tasks-core.search_none_loaded", { filter: filterLabel, count: 2 }),
+    );
+    // A refused search stays on the loaded rows: no second request with q.
+    if (refuse) expect(queries.filter(Boolean)).toEqual(["release"]);
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tasks-search-clear"]')!.click());
+    await flush();
+    expect(input.value).toBe("");
+    expect(rows()).toEqual(["todo_release", "todo_other"]);
+    vi.useRealTimers();
+  });
+
   it("shows calm kernel-off state when backend returns 409 tasks_contracts_unavailable", async () => {
     vi.stubGlobal("fetch", vi.fn(() => json({ code: "tasks_contracts_unavailable", error: "off" }, 409)));
     act(() => root.render(<TasksBasicPage />));

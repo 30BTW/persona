@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import { MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import type { ManagerList } from "../../lib/managers";
 import {
   acceptTask,
   addTaskGate,
@@ -19,6 +20,7 @@ import {
   doneCheckTask,
   editTask,
   filterTaskSummaries,
+  tasksSearchOnHub,
   getCachedTaskCounts,
   getCachedTaskDetail,
   getCachedTaskList,
@@ -365,6 +367,8 @@ describe("Core Task Kernel API client & capability negotiation", () => {
     expect(filterTaskSummaries(rows, "needs_you", "").map((r) => r.id)).toEqual(["2", "4"]);
     expect(filterTaskSummaries(rows, "done", "").map((r) => r.id)).toEqual(["3"]);
     expect(filterTaskSummaries(rows, "active", "beta").map((r) => r.id)).toEqual(["2"]);
+    // The loaded rows are searched by title only (#25604): not by id, manager or wait.
+    expect(filterTaskSummaries(rows, "active", "m1").map((r) => r.id)).toEqual([]);
 
     expect(taskImagePath("t1", "img1", "/api/v1/tasks/t1/images/img1?manager=m1")).toBe("/tasks/t1/images/img1");
     expect(taskImagePath("t1", "img1", "https://evil.example/img1")).toBeNull();
@@ -556,5 +560,24 @@ describe("Core Task Kernel API client & capability negotiation", () => {
         nextCursor: undefined,
       }),
     ).toBe(false);
+  });
+});
+
+describe("tasksSearchOnHub (#25604)", () => {
+  it("follows the roster entries, never the hello alone", () => {
+    expect(tasksSearchOnHub({ roster: null })).toBe(false);
+    const roster = {
+      default: "a",
+      managers: [
+        { id: "a", name: "A", online: true, tasks_search_v1: true },
+        { id: "b", name: "B", online: true },
+        { id: "away", name: "Away", online: false, tasks_search_v1: true },
+      ],
+    } as ManagerList;
+    expect(tasksSearchOnHub({ roster, targetManager: "a" })).toBe(true);
+    expect(tasksSearchOnHub({ roster, targetManager: "b" })).toBe(false);
+    expect(tasksSearchOnHub({ roster, targetManager: "away" })).toBe(false);
+    expect(tasksSearchOnHub({ roster })).toBe(false);
+    expect(tasksSearchOnHub({ roster: { ...roster, managers: [roster.managers[0], roster.managers[2]] } })).toBe(true);
   });
 });
