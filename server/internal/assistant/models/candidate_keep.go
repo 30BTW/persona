@@ -120,10 +120,16 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 		if !status.Available {
 			return false
 		}
-		if c.Model != "" {
+		if strings.TrimSpace(c.Model) != "" {
 			resolved, offered := s.ResolveCandidateModel(ctx, avail.machine, c.Launcher, c.Model)
 			if !offered {
 				return false
+			}
+			if !strings.EqualFold(resolved, strings.TrimSpace(c.Model)) {
+				status = avail.CheckQuota(ctx, c.Launcher, resolved)
+				if !status.Available {
+					return false
+				}
 			}
 			c.Model = resolved
 			list[i] = c

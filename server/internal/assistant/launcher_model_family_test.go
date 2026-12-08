@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -276,5 +277,91 @@ func TestDispatchStartHoldsAFamilyNameFromModelConfiguration(t *testing.T) {
 	starts := startsOf(h.fakeHub)
 	if len(starts) != 1 || starts[0]["model"] != "gemini-test-neon-xhigh" {
 		t.Fatalf("starts = %v; want one start with gemini-test-neon-xhigh", starts)
+	}
+}
+
+func TestTierPickAndKeepHonorAGYQuotaAfterModelResolution(t *testing.T) {
+	agyCatalog := []proto.AgentModel{
+		{ID: "claude-test-x"},
+		{ID: "gemini-test-pro"},
+		{ID: "gemini-test-neon-xhigh", Default: true, Aliases: []string{"neon-xhigh"}},
+	}
+	s, _ := familyModelFixture(t, agyCatalog)
+	ctx := context.Background()
+	reset := time.Now().Add(time.Hour)
+	s.models().RecordHealth(ctx, "server", "agy", models.HealthResult{
+		Agent:    "agy",
+		Model:    "gemini-test-neon-xhigh",
+		Kind:     models.ErrKindUsageLimit,
+		Err:      "Individual quota reached. Resets in 1h.",
+		ResetsAt: &reset,
+		Source:   models.HealthSourceSession,
+	})
+
+	// Launcher-only availability check (no model arg) keeps AGY selectable for healthy models (#19402).
+	if ok, reason, _ := s.models().AvailabilityOn("server").Check(ctx, "agy"); !ok {
+		t.Fatalf("launcher-only Check(agy) = false (%q), want true", reason)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		agyModel     string
+		keep         *models.TierKeep
+		wantLauncher string
+		wantModel    string
+	}{
+		{
+			name:         "bare family gemini resolves to exhausted default and fails over to codex",
+			agyModel:     "gemini",
+			wantLauncher: "codex",
+			wantModel:    "gpt-test-main",
+		},
+		{
+			name:         "empty model uses exhausted agy default and fails over to codex",
+			agyModel:     "",
+			wantLauncher: "codex",
+			wantModel:    "gpt-test-main",
+		},
+		{
+			name:         "catalog alias resolves to exhausted model and fails over to codex",
+			agyModel:     "neon-xhigh",
+			wantLauncher: "codex",
+			wantModel:    "gpt-test-main",
+		},
+		{
+			name:     "continuation keep rejects exhausted bare-family candidate and fails over to codex",
+			agyModel: "gemini",
+			keep: &models.TierKeep{
+				Prev: models.TaskDispatch{Tier: "dev", Candidate: 0, Launcher: "agy", Model: "gemini"},
+			},
+			wantLauncher: "codex",
+			wantModel:    "gpt-test-main",
+		},
+		{
+			name:         "healthy bare family claude on agy remains selected",
+			agyModel:     "claude",
+			wantLauncher: "agy",
+			wantModel:    "claude-test-x",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tier := models.ModelTier{
+				Launcher: "agy",
+				Model:    tc.agyModel,
+				Candidates: []models.TierCandidate{
+					{Launcher: "agy", Model: tc.agyModel},
+					{Launcher: "codex", Model: "gpt"},
+				},
+			}
+			putTierProfiles(t, s, "economy", map[string]models.ModelTier{"dev": tier}, nil)
+			pick, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server", Keep: tc.keep})
+			if err != nil {
+				t.Fatalf("PickTierCandidate: %v", err)
+			}
+			if pick.Tier.Launcher != tc.wantLauncher || pick.Tier.Model != tc.wantModel {
+				t.Fatalf("picked (%s, %s), want (%s, %s); checks=%+v",
+					pick.Tier.Launcher, pick.Tier.Model, tc.wantLauncher, tc.wantModel, pick.Checks)
+			}
+		})
 	}
 }

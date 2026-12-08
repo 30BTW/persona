@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -370,7 +371,12 @@ func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, 
 	result.target = target
 	r, bad := a.s.CandidateLauncherHealth(ctx, a.machine, launcher, target.QuotaScope)
 	if !bad && len(model) > 0 {
-		r, bad = a.s.ModelQuotaUnavailable(ctx, a.machine, launcher, model[0])
+		if m := strings.TrimSpace(model[0]); m != "" {
+			r, bad = a.s.ModelQuotaUnavailable(ctx, a.machine, launcher, m)
+		} else if a.s.AgyDefaultModelExhausted(ctx, a.machine, launcher, result.agent) {
+			r, _ = a.s.LauncherHealth(ctx, a.machine, launcher)
+			bad = true
+		}
 	}
 	if bad {
 		reason := launcher + " is not available yet"

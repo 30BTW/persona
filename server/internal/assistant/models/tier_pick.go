@@ -217,6 +217,9 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 				resolved, offered := s.ResolveCandidateModel(ctx, machine, c.Launcher, c.Model)
 				if offered {
 					list[i].Model = resolved
+					if !strings.EqualFold(resolved, strings.TrimSpace(c.Model)) {
+						status = avail.CheckQuota(ctx, c.Launcher, resolved)
+					}
 				} else {
 					check.Available, check.ModelRejected = false, true
 					check.Reason = i18n.T(s.host.Lang(ctx), "assistant-model_profiles.err_tier_model_not_listed",
