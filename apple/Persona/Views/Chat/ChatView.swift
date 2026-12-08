@@ -1706,9 +1706,19 @@ struct ChatView: View {
         ChatPin.Spot(y: g.frame(in: .global).minY, content: g.frame(in: .named(ChatPin.space)).maxY)
     }
 
+    /// Whether the conversation on screen is a Persona Assistant conversation, whichever page opened it. The page's
+    /// style alone is not the answer: a leader, supervisor or task conversation opened from the Agents page
+    /// (`style == .dev`) is still a Persona conversation (`session.assistant`), so it keeps the pick and the remedy
+    /// there too.
+    private var isAssistantConversation: Bool {
+        AssistantModelChoice.isAssistantConversation(pageIsAssistant: style == .assistant,
+                                                     isMain: key == model.assistantMain,
+                                                     sessionAssistant: session?.assistant == true)
+    }
     /// Every Persona conversation can keep its own model pick; its remedy and composer open this same sheet.
     private var assistantModelPickAvailable: Bool {
-        AssistantModelChoice.pickerAvailable(assistant: style == .assistant, keepsPick: model.keepsConversationModelPick(key.group))
+        AssistantModelChoice.pickerAvailable(assistant: isAssistantConversation,
+                                             keepsPick: model.keepsConversationModelPick(key.group))
     }
     private var openAssistantModel: (() -> Void)? {
         guard assistantModelPickAvailable else { return nil }
@@ -1718,7 +1728,7 @@ struct ChatView: View {
     /// Every Persona conversation's model-route remedy opens its own picker. The new turn-error code gates this remedy;
     /// the older saved-pick feature gates only the way back, not the choice of a working model.
     private var openConversationModel: (() -> Void)? {
-        guard style == .assistant else { return nil }
+        guard isAssistantConversation else { return nil }
         return { showAssistantModel = true }
     }
 
@@ -1729,9 +1739,10 @@ struct ChatView: View {
     }
 
     /// Persona's last turn ended on a model set-up error the hub named (`turn_error_code`, docs/assistant/onboarding.md 4.4):
-    /// the fix to show instead of Claude Code's 「Not logged in」 as an answer. Persona's conversations only, as the web.
+    /// the fix to show instead of Claude Code's 「Not logged in」 as an answer. Persona's conversations only, as the web;
+    /// the page that opened the conversation does not decide this.
     private func turnFix(raw: String? = nil, status: Int? = nil) -> TurnErrorFix? {
-        guard style == .assistant else { return nil }
+        guard isAssistantConversation else { return nil }
         if let fix = TurnErrorFix(code: session?.turnErrorCode, launcher: session?.launcher) { return fix }
         // A hub that did not code the turn still gets the web's narrow tool-search fallback; any coded kind wins.
         guard session?.turnErrorCode == nil, let raw else { return nil }
@@ -7126,8 +7137,10 @@ struct Composer: View, Equatable {
     private var isMainAssistantChat: Bool { model.assistantMain == key }
     /// The hub keeps a conversation's own model pick (#5033); an older hub keeps nothing and the row stays read-only.
     private var assistantModelPickAvailable: Bool {
-        AssistantModelChoice.pickerAvailable(assistant: isMainAssistantChat || model.session(key)?.assistant == true,
-                                             keepsPick: model.keepsConversationModelPick(key.group))
+        AssistantModelChoice.pickerAvailable(
+            assistant: AssistantModelChoice.isAssistantSession(isMain: isMainAssistantChat,
+                                                               sessionAssistant: model.session(key)?.assistant == true),
+            keepsPick: model.keepsConversationModelPick(key.group))
     }
     private var assistantDefaultRule: AssistantModelChoice.DefaultRule {
         AssistantModelChoice.defaultRule(isMain: isMainAssistantChat,
@@ -7137,7 +7150,8 @@ struct Composer: View, Equatable {
     }
     /// What this conversation's next message runs on: its own pick, its inheritance rule, then the running process.
     private var assistantEffective: AssistantModelChoice.Effective? {
-        guard isMainAssistantChat || model.session(key)?.assistant == true else { return nil }
+        guard AssistantModelChoice.isAssistantSession(isMain: isMainAssistantChat,
+                                                      sessionAssistant: model.session(key)?.assistant == true) else { return nil }
         // The response cache is unobserved; this small revision is the redraw signal after a fresh hub answer.
         _ = model.assistantLauncherRevision
         let rule = assistantDefaultRule

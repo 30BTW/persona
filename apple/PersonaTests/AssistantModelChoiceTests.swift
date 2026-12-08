@@ -215,6 +215,38 @@ struct AssistantModelChoiceTests {
         #expect(!AssistantModelChoice.pickerAvailable(assistant: true, keepsPick: false))
     }
 
+    @Test func anAssistantSessionOpenedFromTheAgentsPageIsStillAnAssistantConversation() {
+        // A leader, supervisor or task conversation opened with ChatView(style: .dev) carries `assistant` on its
+        // session row, so it is the same Persona conversation as on the Assistant page.
+        #expect(AssistantModelChoice.isAssistantSession(isMain: true, sessionAssistant: false))
+        #expect(AssistantModelChoice.isAssistantSession(isMain: false, sessionAssistant: true))
+        #expect(!AssistantModelChoice.isAssistantSession(isMain: false, sessionAssistant: false))
+
+        #expect(AssistantModelChoice.isAssistantConversation(pageIsAssistant: true, isMain: false, sessionAssistant: false))
+        #expect(AssistantModelChoice.isAssistantConversation(pageIsAssistant: false, isMain: true, sessionAssistant: false))
+        #expect(AssistantModelChoice.isAssistantConversation(pageIsAssistant: false, isMain: false, sessionAssistant: true))
+        #expect(AssistantModelChoice.isAssistantConversation(pageIsAssistant: true, isMain: false, sessionAssistant: true))
+    }
+
+    @Test func anOrdinaryAgentChatNeverBecomesAnAssistantConversation() {
+        // The Agents page's ordinary Agent session (style .dev, no assistant flag, not Main chat): zero false opens.
+        // Its rendering and permission boundary stay exactly as before.
+        let ordinary = AssistantModelChoice.isAssistantConversation(pageIsAssistant: false, isMain: false,
+                                                                    sessionAssistant: false)
+        #expect(!ordinary)
+        #expect(!AssistantModelChoice.pickerAvailable(assistant: ordinary, keepsPick: true))
+        #expect(!AssistantModelChoice.pickerAvailable(assistant: ordinary, keepsPick: false))
+    }
+
+    @Test func theAgentsPageEntryKeepsThePickAndTheModelRouteRemedy() {
+        let devEntry = AssistantModelChoice.isAssistantConversation(pageIsAssistant: false, isMain: false,
+                                                                    sessionAssistant: true)
+        #expect(devEntry)
+        // A hub that keeps picks offers the sheet; an older hub keeps none, and the remedy still opens it.
+        #expect(AssistantModelChoice.pickerAvailable(assistant: devEntry, keepsPick: true))
+        #expect(!AssistantModelChoice.pickerAvailable(assistant: devEntry, keepsPick: false))
+    }
+
     @Test func foldedAliasesTickTheConcreteRowAndMakeItANoOp() {
         let list = LauncherModels(agent: "claude", models: [
             AgentModel(id: "default", name: "Default", resolved: "claude-opus-5-5", isDefault: true),
