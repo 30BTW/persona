@@ -2577,7 +2577,9 @@ object ExtensionHubCapability {
     const val TOOL_IMAGES = "tool_images"
     const val TOOL_VIEWS = "tool_views"
     const val RELEASE_ENTITIES = "release_entities"
-    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities")
+    const val MEMORY_APPLICABILITY = "memory_applicability"
+    const val MEMORY_APPLICABILITY_REINCLUDED = "memory_applicability_reincluded"
+    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded")
 }
 
 /**

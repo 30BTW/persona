@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
@@ -140,17 +139,14 @@ type memoryExtensionBatch struct {
 	Tagged        bool
 	Names         []string // extension names for the Inbox background block
 	StandingBytes int      // stated standing budget; 0 none
+	// Drops aggregates ignored dimensions by "source/dimension/reason"; counts only, never ids or text.
+	Drops map[string]int
 }
 
-// standingBudget is the extension's own standing budget (#15312): its stated bytes up to the larger of the owner's valid choice and memoryExtensionStandingMost, or the owner choice when it states none. The assembler applies the ceiling.
+// standingBudget applies the pure memoryapp budget rule with this manager's choices (#15312).
 func (b memoryExtensionBatch) standingBudget(owner int) int {
-	if !slices.Contains(memoryExtensionStandingOptions, owner) {
-		owner = memoryExtensionStandingDefault
-	}
-	if b.StandingBytes <= 0 {
-		return owner
-	}
-	return min(b.StandingBytes, max(owner, memoryExtensionStandingMost))
+	return memoryapp.StandingBudget(b.StandingBytes, owner, memoryExtensionStandingDefault,
+		memoryExtensionStandingMost, memoryExtensionStandingOptions)
 }
 
 // memoryExtensionSource hands the assembler the memory extension's entries: personal says the receiver may see what is about the owner (every one of them is).

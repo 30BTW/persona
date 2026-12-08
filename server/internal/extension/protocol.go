@@ -162,11 +162,17 @@ const (
 	// HubToolViews: a connector's tools.call answer may carry out-of-band declarative views (views) rendered inline
 	// alongside assistant and agent turns without inflating model text. It is listed in HubCapabilities.
 	HubToolViews = "tool_views"
+	// HubMemoryApplicability accepts and independently validates the optional where/who/when memory-entry
+	// dimensions: an invalid dimension is ignored alone while the entry and its other dimensions survive.
+	HubMemoryApplicability = "memory_applicability"
+	// HubMemoryApplicabilityReincluded accepts where.reincluded and its deepest-cover precedence semantics.
+	HubMemoryApplicabilityReincluded = "memory_applicability_reincluded"
 )
 
 // HubCapabilities are this hub's.
 func HubCapabilities() []string {
-	return []string{HubInboxGroup, HubInboxGroupState, HubToolImages, HubToolViews, HubReleaseEntities}
+	return []string{HubInboxGroup, HubInboxGroupState, HubToolImages, HubToolViews, HubReleaseEntities,
+		HubMemoryApplicability, HubMemoryApplicabilityReincluded}
 }
 
 // ExtensionInfo is the plugin as the hub installed it.

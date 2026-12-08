@@ -1783,15 +1783,17 @@ var HubRoles = []string{"center", "member"}
 
 // Values of HubCapability.
 const (
-	HubCapabilityInboxGroup      = "inbox_group"
-	HubCapabilityInboxGroupState = "inbox_group_state"
-	HubCapabilityToolImages      = "tool_images"
-	HubCapabilityToolViews       = "tool_views"
-	HubCapabilityReleaseEntities = "release_entities"
+	HubCapabilityInboxGroup                    = "inbox_group"
+	HubCapabilityInboxGroupState               = "inbox_group_state"
+	HubCapabilityToolImages                    = "tool_images"
+	HubCapabilityToolViews                     = "tool_views"
+	HubCapabilityReleaseEntities               = "release_entities"
+	HubCapabilityMemoryApplicability           = "memory_applicability"
+	HubCapabilityMemoryApplicabilityReincluded = "memory_applicability_reincluded"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -8523,8 +8525,14 @@ type AssistantConversation struct {
 	// Empty while it has none.
 	Title string `json:"title"`
 	// The main conversation.
-	Main     bool `json:"main,omitempty"`
-	Archived bool `json:"archived,omitempty"`
+	Main bool `json:"main,omitempty"`
+	// The non-main space slug for a space conversation; omitted for the main conversation and direction-leader
+	// conversations, whose space is empty even when they plan work for a space.
+	Space string `json:"space,omitempty"`
+	// The bound knowledge-base project slug of a direction-leader conversation; omitted for the main conversation and
+	// ordinary conversations without that binding.
+	Project  string `json:"project,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
 	// Who opened it: user, channel, inbox, task, spawned, lark_agent or extension.
 	Origin string `json:"origin"`
 	// When it began, when known.
@@ -10426,8 +10434,10 @@ type MemoryEntriesResult struct {
 }
 
 // MemoryEntry: one entry as the program keeps it. Only an active entry is carried; the others may be answered (so a
-// page's order stays the program's) and are skipped. An entry that breaks a rule here is dropped alone, never the
-// page.
+// page's order stays the program's) and are skipped. A violation of the entry's own base rules (id, text, status,
+// origin_space, categories or rank) drops this entry alone, never the page. Each applicability dimension is
+// independent: a malformed where, who or when block is ignored as that one dimension while the entry and its other
+// valid dimensions are kept.
 type MemoryEntry struct {
 	// Stable across pages and answers: a to-do's brief names the entries it carried by it (prefixed memory-extension:).
 	ID string `json:"id"`
@@ -10456,16 +10466,17 @@ type MemoryEntry struct {
 	Subjects []string `json:"subjects,omitempty"`
 	// Optional applicability location (where the entry's rule or fact holds): the wide-to-narrow line of system, space,
 	// project/workspace and task places, with the three-way mode limited / any / unstated. Left out: the extension
-	// states no location condition and the hub's current behavior is unchanged. A malformed block or an unknown enum
-	// drops this entry alone, never the page.
+	// states no location condition and the hub's current behavior is unchanged. A malformed block or an unknown enum is
+	// ignored as the where dimension alone; the entry, who and when are kept.
 	Where *MemoryWhere `json:"where,omitempty"`
 	// Optional applicability actor (who is doing the work the entry is for): main conversation, direction supervisor,
 	// dispatched worker assistant or background processing, with the same three-way mode. Left out: no actor condition
-	// and current behavior unchanged. A malformed block or an unknown enum drops this entry alone.
+	// and current behavior unchanged. A malformed block or an unknown enum is ignored as the who dimension alone; the
+	// entry, where and when are kept.
 	Who *MemoryWho `json:"who,omitempty"`
 	// Optional validity window (start and end, a date or an event that closes the window), with the same three-way mode.
-	// Left out: no time condition and current behavior unchanged. A malformed block, a bad date or an unknown enum drops
-	// this entry alone.
+	// Left out: no time condition and current behavior unchanged. A malformed block, a bad date or an unknown enum is
+	// ignored as the when dimension alone; the entry, where and who are kept.
 	When *MemoryWhen `json:"when,omitempty"`
 }
 
@@ -10483,9 +10494,16 @@ const (
 // MemoryApplicabilityModes are the values of MemoryApplicabilityMode, in order.
 var MemoryApplicabilityModes = []string{"limited", "any", "unstated"}
 
-// MemoryPlaceKind: one level of the wide-to-narrow applicability line: system (the product or platform the words were
-// said on), space (a space slug, the same vocabulary as origin_space), project (a project or workspace), task (one
-// task or session).
+// MemoryPlaceKind: one level of the wide-to-narrow applicability line, with the hub's authoritative coordinate:
+// system is the product or platform (the current hub is persona); space is a space slug (the same vocabulary as
+// origin_space); project is a knowledge-base project slug (not a local repository or folder name); task is a bare
+// conversation id for an ordinary or direction-leader conversation, or a bare to-do id for a dispatched task hand-off
+// (never a source ref such as chats/<id> or agents/<machine>/<session>). The main conversation projects to the system
+// root: positive provenance and reach use {kind: system, id: persona}, which is equal at the main conversation and an
+// ancestor in every lower space/project/task, so no provenance tail is attached anywhere. {kind: space, id: main} is
+// reserved for an explicit exclusion or reinstatement of the main space: it covers the main conversation but does not
+// cover a direction-leader conversation whose space is empty and whose project/task identify its direction. An
+// excluded main space therefore does not cascade to direction leaders.
 // A value this side does not know keeps its raw string and is not Valid.
 type MemoryPlaceKind string
 
@@ -10508,18 +10526,21 @@ func (v MemoryPlaceKind) Valid() bool {
 	return false
 }
 
-// MemoryPlaceID: the stable slug or id of one place, which the hub compares against the conversation's facts (same
-// shape as an entry id). Opaque: never parsed.
+// MemoryPlaceID: an opaque place coordinate, never parsed. It is 1..128 Unicode code points and must contain a
+// non-whitespace character and no Unicode control character (Cc). Unlike the entry id, it may contain spaces, slash,
+// at sign, plus, hash, non-ASCII letters and leading dot/underscore. The hub trims the ends, collapses internal
+// whitespace and lowercases it for validation storage and every comparison; extensions should send the authoritative
+// coordinate in its natural form. The entry's own id keeps its stricter pattern.
 type MemoryPlaceID string
 
 // String returns the ID as it is on the wire.
 func (v MemoryPlaceID) String() string { return string(v) }
 
-// MemoryPlaceRef: one place on the wide-to-narrow applicability line. kind is the level: system (the product or
-// platform the words were said on), space (a space slug, the same vocabulary as origin_space), project (a project or
-// workspace), task (one task or session). id is the stable slug or id the hub compares against the conversation's
-// facts (same shape as an entry id); name is the human-readable name rendered with the entry so the line stands on
-// its own. A place and an ancestor place count as the same line when the hub checks the block.
+// MemoryPlaceRef: one place on the wide-to-narrow applicability line. kind is the level; id is the opaque
+// authoritative coordinate described by MemoryPlaceID; name is the human-readable name rendered with the entry so the
+// line stands on its own. A place and an ancestor place count as the same line when the hub checks the block. For the
+// main conversation's positive provenance use {kind: system, id: persona}, not {kind: space, id: main}; the latter
+// would be a descendant of the system root and could add a false provenance tail.
 type MemoryPlaceRef struct {
 	Kind MemoryPlaceKind `json:"kind"`
 	ID   MemoryPlaceID   `json:"id"`

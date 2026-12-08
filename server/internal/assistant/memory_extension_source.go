@@ -40,6 +40,7 @@ const (
 type memoryExtensionCache struct {
 	r    memorySourceReader
 	now  func() time.Time
+	logf func(string, ...any)
 	once sync.Once
 	bc   *memrecall.BatchCache[memoryExtensionBatch]
 }
@@ -53,7 +54,7 @@ var errMemorySourcesSlow = errors.New("the memory sources did not answer in time
 // setMemorySources makes the extensions' manager e the memory extension's source when it reads memory sources.
 func (s *Service) setMemorySources(e any) {
 	if r, ok := e.(memorySourceReader); ok {
-		s.memoryExtension = &memoryExtensionCache{r: r}
+		s.memoryExtension = &memoryExtensionCache{r: r, logf: s.logf}
 	}
 }
 
@@ -61,7 +62,11 @@ func (c *memoryExtensionCache) cache() *memrecall.BatchCache[memoryExtensionBatc
 	c.once.Do(func() {
 		c.bc = memrecall.NewBatchCache(
 			func(ctx context.Context) (memoryExtensionBatch, bool) {
-				return memoryExtensionMerge(c.r.MemorySourceReads(ctx, memoryReadBounds()))
+				b, failed, dropped := memoryExtensionMergeReported(c.r.MemorySourceReads(ctx, memoryReadBounds()))
+				if len(dropped) > 0 && c.logf != nil {
+					c.logf("memory: ignored invalid applicability dimensions (entries kept): %s", memoryapp.FormatDrops(dropped))
+				}
+				return b, failed
 			},
 			c.r.MemorySourcesGeneration,
 			func(b memoryExtensionBatch) bool { return len(b.Entries) > 0 },
@@ -90,7 +95,14 @@ func memoryReadBounds() extmgr.MemoryReadBounds {
 
 // memoryExtensionMerge merges sources' reads, dropping duplicate ids (the first wins). A failed source contributes no entries and marks failed; an untagged source's entries move to entryTrackUnknown.
 func memoryExtensionMerge(reads []extmgr.MemorySourceRead) (memoryExtensionBatch, bool) {
+	b, failed, _ := memoryExtensionMergeReported(reads)
+	return b, failed
+}
+
+// memoryExtensionMergeReported also returns source-prefixed semantic drops for the summary log; wire JSON drops were logged by extmgr.
+func memoryExtensionMergeReported(reads []extmgr.MemorySourceRead) (memoryExtensionBatch, bool, map[string]int) {
 	out := memoryExtensionBatch{Tagged: true}
+	var semantic map[string]int
 	failed := false
 	seen := map[string]bool{}
 	for _, r := range reads {
@@ -98,7 +110,11 @@ func memoryExtensionMerge(reads []extmgr.MemorySourceRead) (memoryExtensionBatch
 			failed = true
 			continue
 		}
-		b := memoryExtensionBatchOf(r.Pages)
+		b, drops := memoryExtensionBatchOfReported(r.Pages)
+		out.Drops = memoryapp.MergeDrops(out.Drops, memoryapp.PrefixDrops(r.Extension, r.Drops))
+		sourceDrops := memoryapp.PrefixDrops(r.Extension, drops)
+		semantic = memoryapp.MergeDrops(semantic, sourceDrops)
+		out.Drops = memoryapp.MergeDrops(out.Drops, sourceDrops)
 		out.StandingBytes = max(out.StandingBytes, b.StandingBytes)
 		added := false
 		for _, e := range b.Entries {
@@ -117,12 +133,12 @@ func memoryExtensionMerge(reads []extmgr.MemorySourceRead) (memoryExtensionBatch
 			out.Names = append(out.Names, r.Name)
 		}
 	}
-	return out, failed
+	return out, failed, semantic
 }
 
 // standingOnly is b with its standing entries only: only those are meant for a standing channel; the others come in by relevance in a recall, a hand-off or the Inbox.
 func (b memoryExtensionBatch) standingOnly() memoryExtensionBatch {
-	out := memoryExtensionBatch{Tagged: b.Tagged, Names: b.Names, StandingBytes: b.StandingBytes}
+	out := memoryExtensionBatch{Tagged: b.Tagged, Names: b.Names, StandingBytes: b.StandingBytes, Drops: b.Drops}
 	for _, e := range b.Entries {
 		if e.Standing {
 			out.Entries = append(out.Entries, e)

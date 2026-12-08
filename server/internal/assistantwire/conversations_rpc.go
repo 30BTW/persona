@@ -36,7 +36,11 @@ type AssistantConversation struct {
 	Title    string `json:"title"`
 	Main     bool   `json:"main,omitempty"` // the main conversation
 	Archived bool   `json:"archived,omitempty"`
-	Origin   string `json:"origin"` // user | channel | inbox | task | spawned | lark_agent | extension
+	// Space is the non-main space slug; empty for main and direction-leader conversations.
+	Space string `json:"space,omitempty"`
+	// Project is the bound KB project slug of a direction leader.
+	Project string `json:"project,omitempty"`
+	Origin  string `json:"origin"` // user | channel | inbox | task | spawned | lark_agent | extension
 	// Started is when it began, when the manager knows (conversations from before titles were kept have none).
 	Started *time.Time `json:"started,omitempty"`
 	Updated time.Time  `json:"updated"` // its last activity

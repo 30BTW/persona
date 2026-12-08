@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -49,6 +50,10 @@ type MemorySourceRead struct {
 	Name  string
 	Pages []wire.MemoryEntriesResult
 	Err   error
+	// Drops aggregates applicability dimensions that could not be decoded at
+	// the JSON boundary, keyed "dimension/reason" by entry count. It contains no
+	// entry id or text and is logged once per successful source read.
+	Drops map[string]int
 }
 
 // The bounds of one page as memory.schema.json states them: a page's own fields beyond them fail the answer.
@@ -91,11 +96,14 @@ func (h *Manager) MemorySourceReads(ctx context.Context, b MemoryReadBounds) []M
 		if hp := ps.get(src.Extension); hp == nil || hp.proc == nil {
 			r.Err = errors.New("its program does not run")
 		} else {
-			r.Pages, r.Err = readMemoryPages(ctx, hp.proc, src.Contribution, b)
+			r.Pages, r.Err = readMemoryPagesCollect(ctx, hp.proc, src.Contribution, b, &r.Drops)
 		}
 		if r.Err != nil {
 			r.Pages = nil
 			ps.logf("plugin %s: memory.entries: none of its entries used this time: %v", src.Extension, r.Err)
+		} else if len(r.Drops) > 0 {
+			ps.logf("plugin %s: memory.entries: ignored undecodable applicability dimensions (entries kept): %s",
+				src.Extension, memoryDropsSummary(r.Drops))
 		}
 		out = append(out, r)
 	}
@@ -109,7 +117,15 @@ type memoryCaller interface {
 
 // readMemoryPages follows the contribution's existing opaque cursors until the source ends. A failed page, repeated
 // cursor or exhausted resource budget fails the whole read: an incomplete prefix must never become the recall cache.
+// readMemoryPages follows the contribution's cursors without collecting
+// dimension diagnostics (tests and callers that do not log them).
 func readMemoryPages(ctx context.Context, proc memoryCaller, contribution string, b MemoryReadBounds) ([]wire.MemoryEntriesResult, error) {
+	return readMemoryPagesCollect(ctx, proc, contribution, b, nil)
+}
+
+// readMemoryPagesCollect is readMemoryPages plus aggregate JSON dimension
+// counters when drops is non-nil.
+func readMemoryPagesCollect(ctx context.Context, proc memoryCaller, contribution string, b MemoryReadBounds, drops *map[string]int) ([]wire.MemoryEntriesResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, b.ReadTimeout)
 	defer cancel()
 	var pages []wire.MemoryEntriesResult
@@ -119,7 +135,7 @@ func readMemoryPages(ctx context.Context, proc memoryCaller, contribution string
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("incomplete memory read: %w", err)
 		}
-		page, size, err := memoryPage(ctx, proc, wire.MemoryEntriesParams{Contribution: contribution, Limit: b.PageLimit, After: after}, b)
+		page, size, err := memoryPage(ctx, proc, wire.MemoryEntriesParams{Contribution: contribution, Limit: b.PageLimit, After: after}, b, drops)
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +159,7 @@ func readMemoryPages(ctx context.Context, proc memoryCaller, contribution string
 }
 
 // memoryPage is one memory.entries call within b.CallTimeout, its answer checked (memoryPageOf).
-func memoryPage(ctx context.Context, proc memoryCaller, params wire.MemoryEntriesParams, b MemoryReadBounds) (wire.MemoryEntriesResult, int, error) {
+func memoryPage(ctx context.Context, proc memoryCaller, params wire.MemoryEntriesParams, b MemoryReadBounds, drops *map[string]int) (wire.MemoryEntriesResult, int, error) {
 	cctx, cancel := context.WithTimeout(ctx, b.CallTimeout)
 	defer cancel()
 	raw, err := buswire.Call(cctx, proc, extwire.MemoryEntriesMethod, params)
@@ -159,7 +175,7 @@ func memoryPage(ctx context.Context, proc memoryCaller, params wire.MemoryEntrie
 		}
 		return wire.MemoryEntriesResult{}, 0, errors.New(repoWords(err.Error()))
 	}
-	page, err := memoryPageOf(raw, b.AnswerMost)
+	page, err := memoryPageOfCollect(raw, b.AnswerMost, drops)
 	return page, len(raw), err
 }
 
@@ -177,6 +193,13 @@ type memoryPageShape struct {
 // most 500, tagged, has_more, after of at most 512 characters, standing_bytes of at least 0) do not hold to the schema. An entry that is not an
 // entry object is dropped alone; memoryExtensionBatchOf (the assistant's) checks the rest of each entry's rules.
 func memoryPageOf(raw json.RawMessage, most int) (wire.MemoryEntriesResult, error) {
+	return memoryPageOfCollect(raw, most, nil)
+}
+
+// memoryPageOfCollect is memoryPageOf plus aggregate counters for applicability
+// blocks whose JSON shape cannot decode. The blocks are first taken as raw
+// messages, so one wrong-typed dimension never fails the entry's outer decode.
+func memoryPageOfCollect(raw json.RawMessage, most int, drops *map[string]int) (wire.MemoryEntriesResult, error) {
 	if len(raw) > most {
 		return wire.MemoryEntriesResult{}, fmt.Errorf("an answer of %d bytes, over %d", len(raw), most)
 	}
@@ -205,12 +228,65 @@ func memoryPageOf(raw json.RawMessage, most int) (wire.MemoryEntriesResult, erro
 		page.StandingBytes = int(min(*shape.StandingBytes, 1<<30))
 	}
 	for _, e := range *shape.Entries {
-		var w wire.MemoryEntry
-		if json.Unmarshal(e, &w) == nil {
-			page.Entries = append(page.Entries, w)
+		var rawEntry memoryEntryJSON
+		if json.Unmarshal(e, &rawEntry) != nil {
+			continue
 		}
+		w := wire.MemoryEntry(rawEntry.memoryEntryWithoutTriple)
+		decodeMemoryDimension(rawEntry.Where, &w.Where, drops, "where")
+		decodeMemoryDimension(rawEntry.Who, &w.Who, drops, "who")
+		decodeMemoryDimension(rawEntry.When, &w.When, drops, "when")
+		page.Entries = append(page.Entries, w)
 	}
 	return page, nil
+}
+
+// memoryEntryWithoutTriple is a fresh defined type so it carries no methods;
+// the outer struct's raw where/who/when fields shadow the typed ones.
+type memoryEntryWithoutTriple wire.MemoryEntry
+
+type memoryEntryJSON struct {
+	memoryEntryWithoutTriple
+	Where json.RawMessage `json:"where"`
+	Who   json.RawMessage `json:"who"`
+	When  json.RawMessage `json:"when"`
+}
+
+// decodeMemoryDimension decodes one optional block on its own. A wrong JSON
+// type nulls only that dimension and counts it; the rest of the entry survives.
+func decodeMemoryDimension[T any](raw json.RawMessage, dst **T, drops *map[string]int, dimension string) {
+	if len(raw) == 0 {
+		return
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		*dst = nil
+		memoryDimensionDrop(drops, dimension, "json_type")
+	}
+}
+
+func memoryDimensionDrop(drops *map[string]int, dimension, reason string) {
+	if drops == nil {
+		return
+	}
+	if *drops == nil {
+		*drops = map[string]int{}
+	}
+	(*drops)[dimension+"/"+reason]++
+}
+
+// memoryDropsSummary renders sorted "dimension/reason=count" pairs for one log
+// line. It contains no entry ids or text.
+func memoryDropsSummary(drops map[string]int) string {
+	keys := make([]string, 0, len(drops))
+	for key := range drops {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", key, drops[key]))
+	}
+	return strings.Join(parts, " ")
 }
 
 // memoryConnector says whether connector c is an extension's that declares memory_sources: the extension that runs it

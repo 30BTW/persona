@@ -194,8 +194,7 @@ func (s *Service) extensionConversations(ctx context.Context, p assistantwire.As
 	if err != nil {
 		return out, err
 	}
-	// The live inventory has 7-day / 100-conversation offline caps and skips Codex archived sessions;
-	// conversationhistory adds the history window and owns mapping, sorting and paging.
+	// Live inventory has offline caps; conversationhistory adds the history window and owns mapping and paging.
 	return conversationhistory.Run(ctx, s.conversationHistoryOptions(ctx, p.IncludeArchived).Read(since, until, p.Limit, p.Offset, main), list), nil
 }
 
@@ -228,7 +227,22 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 	).Logical(logical, s.physicalSameMachine).Book(
 		func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
 		func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
-	).Read(time.Time{}, time.Time{}, 0, 0, here.Main)
+	).Places(func(ctx context.Context, ids []string) (map[string]string, map[string]string) {
+		told := s.conversationSpaces(ctx, ids)
+		spaces := make(map[string]string, len(told))
+		for id, t := range told {
+			if t.known {
+				spaces[id] = t.space
+			}
+		}
+		leaders := map[string]string{}
+		for _, id := range ids {
+			if s.isLeader(ctx, id) {
+				leaders[id], _ = s.leaderBoundProject(ctx, id)
+			}
+		}
+		return spaces, leaders
+	}).Read(time.Time{}, time.Time{}, 0, 0, here.Main)
 }
 
 // ownTitle hides an empty title, the runtime default and the directory name.
@@ -317,8 +331,7 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 	return out, nil
 }
 
-// extensionMessage keeps only the user's words and the assistant's reply; tools, thinking, notices, images,
-// Persona input, other sessions' messages and slash commands are left out.
+// extensionMessage keeps user and assistant text only; tools, thinking, notices, injected context and slash commands are left out.
 func extensionMessage(it proto.Item) (assistantwire.AssistantMessage, bool) {
 	if it.Kind != proto.KindText {
 		return assistantwire.AssistantMessage{}, false
