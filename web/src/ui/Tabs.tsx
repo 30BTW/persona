@@ -4,6 +4,8 @@
 // names its panel and each panel its tab (`idBase` + TabPanel), so a screen reader hears "tab 2 of 4" and where it
 // leads. The row scrolls sideways when it does not fit, the chosen tab kept in view; `end` holds the page's controls
 // for the shown panel at the row's end, or under the tabs when the row is too narrow (so the tabs never move).
+// Tabs the user opens and closes (the side panel's side questions, #25791) pass `onClose`: a × after each tab's words,
+// outside the tab so the row stays one keyboard stop, and Delete on a tab closes it (the next chosen tab takes the focus).
 // Picking a value (a view, a filter, a mode) is not a tab bar: that is Segmented (role radiogroup). A route is a link
 // with aria-current. No page hand-writes role="tablist" (src/ui/Tabs.guard.test.ts).
 import { useLayoutEffect, useRef, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
@@ -57,9 +59,15 @@ const LOOK = {
   tab: "group/tab relative inline-flex h-9 shrink-0 items-center gap-1.5 px-0.5 text-meta font-medium whitespace-nowrap text-ink-3 transition-colors motion-reduce:transition-none enabled:hover:text-ink-2 disabled:opacity-50 aria-selected:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent pointer-coarse:h-11",
   bar: "pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-ink opacity-0 group-aria-selected/tab:opacity-100",
   end: "ml-auto flex shrink-0 items-center gap-2",
+  // a tab that can be closed: the tab and its ×, the chosen one's bar under both; its words are a name the user gave
+  // or a conversation's title, so a long one is cut (the whole of it on hover)
+  closable: "relative inline-flex shrink-0 items-center gap-0.5",
+  closableWords: "max-w-48 truncate",
+  closableBar: "pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-ink",
+  close: "touch-hit flex size-5 shrink-0 items-center justify-center rounded-control text-ink-3 transition-colors motion-reduce:transition-none hover:bg-hover hover:text-ink-2",
 };
 
-export function Tabs<T extends string>({ items, value, onChange, label, idBase, elementIds, end, className, ...rest }: {
+export function Tabs<T extends string>({ items, value, onChange, label, idBase, elementIds, end, onClose, closeLabel, className, ...rest }: {
   items: readonly TabItem<T>[];
   value: T;
   onChange: (id: T) => void;
@@ -72,13 +80,27 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   elementIds?: { tab: (id: T) => string; panel: (id: T) => string };
   /** The shown panel's controls, at the row's end. */
   end?: ReactNode;
+  /** Tabs the user opens and closes: each gets a × after its words, and Delete on a tab closes it. The page decides
+   *  which tab is chosen next (`value`); that tab then takes the focus. */
+  onClose?: (id: T) => void;
+  /** The ×'s name ("Close tab"), with `onClose`. */
+  closeLabel?: string;
   className?: string;
-} & Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "className" | "role">) {
+} & Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onClose" | "className" | "role">) {
   const list = useRef<HTMLDivElement>(null);
+  // a tab closed from the keyboard hands the focus to the tab that is the keyboard stop once the page has re-rendered
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    list.current?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus();
+  });
   // the chosen tab scrolled into view inside the row, never the page (scrollIntoView would move the page too)
   useLayoutEffect(() => {
     const row = list.current;
-    const el = row?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    const tab = row?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    // a closable tab is measured with its ×, from the box that holds both (the tab's own offsetLeft is inside that box)
+    const el = tab?.closest<HTMLElement>("[data-tab-closable]") ?? tab;
     if (!row || !el || row.scrollWidth <= row.clientWidth) return;
     const pad = 8;
     if (el.offsetLeft - pad < row.scrollLeft) row.scrollLeft = Math.max(0, el.offsetLeft - pad);
@@ -89,6 +111,12 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   // one keyboard stop: the chosen tab, or the first that can be chosen when the chosen one is not in the row
   const stop = items.some((it) => it.id === value && !it.disabled) ? value : items.find((it) => !it.disabled)?.id;
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    if (e.key === "Delete" && onClose) {
+      e.preventDefault();
+      refocus.current = true;
+      onClose(items[i]!.id);
+      return;
+    }
     const j = nextEnabled(i, e.key, disabled);
     if (j === undefined) return;
     e.preventDefault();
@@ -103,7 +131,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
       <div ref={list} role="tablist" aria-label={label} aria-orientation="horizontal" className={LOOK.list}>
         {items.map((it, i) => {
           const on = it.id === value;
-          return (
+          const tab = (
             <button
               key={it.id}
               type="button"
@@ -111,6 +139,8 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
               id={elementIds ? elementIds.tab(it.id) : idBase ? tabElementId(idBase, it.id) : undefined}
               aria-controls={elementIds ? elementIds.panel(it.id) : idBase ? tabPanelElementId(idBase, it.id) : undefined}
               aria-selected={on}
+              aria-keyshortcuts={onClose ? "Delete" : undefined}
+              title={onClose ? it.label : undefined}
               tabIndex={it.id === stop ? 0 : -1}
               disabled={it.disabled}
               data-tab={it.id}
@@ -120,11 +150,21 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
               className={LOOK.tab}
             >
               {it.icon && <Icon name={it.icon} size={14} className="shrink-0" />}
-              <span>{it.label}</span>
+              <span className={onClose ? LOOK.closableWords : undefined}>{it.label}</span>
               {it.count !== undefined && <CountBadge count={it.count} tone={it.countTone ?? "neutral"} label={it.countLabel} />}
               {it.trailing}
-              <span aria-hidden className={LOOK.bar} />
+              {!onClose && <span aria-hidden className={LOOK.bar} />}
             </button>
+          );
+          if (!onClose) return tab;
+          return (
+            <div key={it.id} role="presentation" data-tab-closable className={LOOK.closable}>
+              {tab}
+              <button type="button" tabIndex={-1} aria-label={closeLabel} title={closeLabel} onClick={() => onClose(it.id)} className={LOOK.close}>
+                <Icon name="x" size={12} />
+              </button>
+              {on && <span aria-hidden className={LOOK.closableBar} />}
+            </div>
           );
         })}
       </div>

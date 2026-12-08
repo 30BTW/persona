@@ -1669,7 +1669,10 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   panel's own controls on the same row, above the tabs when the row is too narrow. One keyboard stop: Arrow keys, Home
   and End move along the row and show that panel at once, skipping a disabled tab; each tab names its panel and the
   panel its tab; the row has a name. The page keeps which tab is chosen (in its route, in the browser, or for the
-  visit).
+  visit). Tabs the user opens and closes (the side panel's side questions, #25791) pass `onClose`: a 20 px × in
+  `--ink-3` after each tab's words, outside the tab so the row stays one keyboard stop; Delete closes the focused tab
+  and the tab the page chooses next takes the focus. The chosen tab's bar runs under its ×, and its words (a title)
+  are cut at 12 rem, the whole title on hover.
   A tab bar is only for panels of one page. Choosing a value (a view such as List / Board, a filter, a mode) is
   `Segmented`, a radio group; going to another page is a link marked `aria-current`. No page writes its own
   `role="tablist"`: `web/src/ui/Tabs.guard.test.ts` refuses one, and its list of places still to move only shrinks (three

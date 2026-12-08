@@ -14,6 +14,7 @@ import { useChildSessions } from "../../lib/use-child-sessions";
 import { Button, Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { PanelHeader } from "../../ui/PanelHeader";
+import { TabPanel, Tabs, type TabItem } from "../../ui/Tabs";
 import { ChatView } from "./ChatView";
 import { Composer, type Outgoing } from "./Composer";
 
@@ -44,42 +45,32 @@ export function SidesPanel({ mid, sid, side, at, onClose }: { mid: string; sid: 
     if (id === selected) showSide(mid, sid, next ?? "empty");
   };
   const pick = (id: string) => { const draft = savedDrafts.find((r) => r.id === id); rememberSideQuestion(mid, sid, id, draft?.draft, draft?.source); showSide(mid, sid, id); setHistory(false); };
+  // the open side questions: the shared in-page tabs (ui/Tabs.tsx), closable; a draft is "New Side Question" until sent
+  const items: TabItem<string>[] = tabs.map((tab) => ({
+    id: tab.id,
+    label: tab.draft ? t("side-question.new") : (sides.find((s) => s.session_id === tab.id) ?? getSession(mid, tab.id))?.title || t("side-question.action"),
+  }));
   return <div className="flex min-h-0 flex-1 flex-col" data-side-questions>
     <PanelHeader icon="sideSessions" title={t("side-question.action")} onClose={onClose} />
-    <div className="flex shrink-0 items-center gap-1 border-b border-line p-1.5">
-      <div role="tablist" aria-label={t("side-question.tabs")} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-        {tabs.map((tab, index) => <div key={tab.id} className="flex shrink-0 items-center rounded-control bg-inset">
-          <button role="tab" type="button" aria-selected={tab.id === selected} aria-controls={body}
-            tabIndex={tab.id === selected ? 0 : -1} onClick={() => showSide(mid, sid, tab.id)}
-            onKeyDown={(event) => {
-              const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : undefined;
-              if (event.key === "Delete") { event.preventDefault(); close(tab.id); return; }
-              if (next === undefined) return;
-              event.preventDefault(); showSide(mid, sid, tabs[next]!.id);
-              event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-            }}
-            className="max-w-48 truncate px-2 py-1.5 text-meta text-ink-2 aria-selected:text-accent-ink aria-selected:font-medium">
-            {tab.draft ? t("side-question.new") : (sides.find((s) => s.session_id === tab.id) ?? getSession(mid, tab.id))?.title || t("side-question.action")}
-          </button>
-          <button type="button" aria-label={t("side-question.close_tab")} onClick={() => close(tab.id)} className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover"><Icon name="x" size={12} /></button>
-        </div>)}
-      </div>
-      {canCreate && <button type="button" aria-label={t("side-question.new")} title={t("side-question.new")} onClick={() => parent && void openSideQuestion(parent)} className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover"><Icon name="plus" size={16} /></button>}
-      <button type="button" aria-label={t("side-question.history")} title={t("side-question.history")} aria-expanded={history} onClick={() => setHistory(!history)} className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover"><Icon name="list" size={16} /></button>
-    </div>
+    <Tabs items={items} value={selected ?? ""} onChange={(id) => showSide(mid, sid, id)} label={t("side-question.tabs")} idBase={body}
+      onClose={close} closeLabel={t("side-question.close_tab")} className="shrink-0 px-3"
+      end={<div className="flex items-center gap-1">
+        {canCreate && <button type="button" aria-label={t("side-question.new")} title={t("side-question.new")} onClick={() => parent && void openSideQuestion(parent)} className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover"><Icon name="plus" size={16} /></button>}
+        <button type="button" aria-label={t("side-question.history")} title={t("side-question.history")} aria-expanded={history} onClick={() => setHistory(!history)} className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover"><Icon name="list" size={16} /></button>
+      </div>} />
     {history && <div className="max-h-64 shrink-0 overflow-y-auto border-b border-line p-2" aria-label={t("side-question.history")}>
       {savedDrafts.map((draft) => <button key={draft.id} type="button" onClick={() => pick(draft.id)} className="block w-full truncate rounded-control px-2 py-1.5 text-left text-meta text-ink-2 hover:bg-hover">{t("side-question.new")}</button>)}
       {sides.map((s) => <button key={s.session_id} type="button" onClick={() => pick(s.session_id)} className="block w-full truncate rounded-control px-2 py-1.5 text-left text-meta text-ink-2 hover:bg-hover">{sessionTitle(s)}</button>)}
       {!sides.length && !savedDrafts.length && <p className="p-2 text-meta text-ink-3">{t("chat-teampanel.no_sides")}</p>}
     </div>}
-    <div id={body} role={selected ? "tabpanel" : undefined} aria-label={draft ? t("side-question.new") : shown ? sessionTitle(shown) : undefined} className="flex min-h-0 flex-1 flex-col">
+    {selected ? <TabPanel idBase={body} id={selected} className="flex min-h-0 flex-1 flex-col">
       {draft && parent ? <SideQuestionDraft key={draft.id} parent={getSession(mid, draft.source ?? sid) ?? parent} root={sid} id={draft.id} /> : shown ? <>
         {isAside(shown) && <div className="px-3 py-1.5" title={t("chat-teampanel.read_only_hint")}><Pill size="sm">{t("chat-teampanel.read_only")}</Pill></div>}
         <ChatView key={`${mid}/${shown.session_id}`} mid={mid} sid={shown.session_id} embedded embeddedPanel="sides" assistant={shown.assistant || undefined} landAt={shown.session_id === side ? at : undefined} />
-      </> : selected ? <div className="flex flex-1 items-center justify-center"><Loading /></div> : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-meta text-ink-3">
-        <p>{t("side-question.empty")}</p>{canCreate && <Button tone="quiet" onClick={() => parent && void openSideQuestion(parent)}>{t("side-question.new")}</Button>}
-      </div>}
-    </div>
+      </> : <div className="flex flex-1 items-center justify-center"><Loading /></div>}
+    </TabPanel> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-meta text-ink-3">
+      <p>{t("side-question.empty")}</p>{canCreate && <Button tone="quiet" onClick={() => parent && void openSideQuestion(parent)}>{t("side-question.new")}</Button>}
+    </div>}
   </div>;
 }
 

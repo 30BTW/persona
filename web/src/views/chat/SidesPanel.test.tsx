@@ -53,6 +53,18 @@ describe("Side question tabs", () => {
     act(() => tabs()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
     expect(document.activeElement).toBe(tabs()[1]);
   });
+  it("closes the focused tab with Delete and puts the focus on the side shown next (ui/Tabs, #25791)", () => {
+    act(() => root.render(<Harness />));
+    act(() => button(t("side-question.history")).click());
+    act(() => byText("Side chat").click());
+    expect(tabs().map((p) => p.textContent)).toEqual(["Why was this chosen?", "Side chat"]);
+    act(() => tabs()[1]!.focus());
+    act(() => tabs()[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+    expect(tabs().map((p) => p.textContent)).toEqual(["Why was this chosen?"]);
+    expect(getPanel()).toMatchObject({ kind: "sides", side: "btw" });
+    expect(document.activeElement).toBe(tabs()[0]);
+    expect(host.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe(tabs()[0]!.id);
+  });
   it("lands at a linked message and can reopen a closed tab without deleting its conversation", () => {
     act(() => { openPanel({ kind: "sides", mid: "mac", sid: "review", side: "chat", at: "reply-7" }); root.render(<Harness />); });
     expect(host.querySelector("[data-side-chat]")?.getAttribute("data-land")).toBe("reply-7");
