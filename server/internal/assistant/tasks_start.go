@@ -347,23 +347,22 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				continue
 			}
 			s.applyTodosV2DispatchDefaults(ctx, p.Conversation, supervisors[i], t, &todo)
+			var edit db.TodoEdit
+			if origin := cmp.Or(p.Conversation, supervisors[i]); todo.Origin == "" && origin != "" {
+				edit.Origin = &origin
+			}
 			if t.Project != "" && todo.Project != t.Project {
-				if moved, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Project: &t.Project}); err != nil {
-					s.logf("task %s: project: %v", todo.ID, err)
-				} else {
-					todo = moved
-				}
+				edit.Project = &t.Project
 			}
 			if t.Audience != "" && todo.Audience != t.Audience {
-				if updated, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Audience: &t.Audience}); err != nil {
-					s.logf("task %s: audience: %v", todo.ID, err)
-				} else {
-					todo = updated
-				}
+				edit.Audience = &t.Audience
 			}
 			if t.DirectionID != "" && todo.DirectionID != t.DirectionID {
-				if updated, err := s.editTodo(ctx, todo.ID, db.TodoEdit{DirectionID: &t.DirectionID}); err != nil {
-					s.logf("task %s: direction_id: %v", todo.ID, err)
+				edit.DirectionID = &t.DirectionID
+			}
+			if edit.Origin != nil || edit.Project != nil || edit.Audience != nil || edit.DirectionID != nil {
+				if updated, err := s.editTodo(ctx, todo.ID, edit); err != nil {
+					s.logf("task %s: dispatch metadata: %v", todo.ID, err)
 				} else {
 					todo = updated
 				}

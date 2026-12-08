@@ -144,7 +144,7 @@ func (s *Service) assignAgentUnder(ctx context.Context, mid, sid, lead, title st
 	s.supervise.routingMu.Lock()
 	defer s.supervise.routingMu.Unlock()
 	if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
-		if t.Origin == "" {
+		if t.Origin == "" && supervisorOf(t) == "" {
 			return Todo{}, false, fmt.Errorf("%s is on the owner's own to-do %q: it stays theirs", agentLabel(c), t.Title)
 		}
 		moved, blockedBy, err := s.transferTaskLocked(ctx, t, lead, requireSupervisor)
@@ -224,6 +224,13 @@ func (s *Service) transferTaskLocked(ctx context.Context, t Todo, lead, requireS
 		t.DirectionID, t.directionStored = direction, true
 		s.taskCard(ctx, lead, t.ID, wakeActive)
 	}
+	if t.Origin == "" && !t.closedForGood() && lead != "" {
+		updated, err := s.editTodo(ctx, t.ID, db.TodoEdit{Origin: &lead})
+		if err != nil {
+			return Todo{}, "", err
+		}
+		t.Origin = updated.Origin
+	}
 	t.Supervision = &v
 	if err := s.transferPendingAsks(ctx, t); err != nil {
 		return Todo{}, "", err
@@ -233,21 +240,11 @@ func (s *Service) transferTaskLocked(ctx context.Context, t Todo, lead, requireS
 
 // transferRefused explains why a direction lead may not move a task supervised by cur, naming cur and who can move it.
 func (s *Service) transferRefused(ctx context.Context, c proto.Session, t Todo, cur string) error {
-	switch {
-	case s.isMain(ctx, cur):
-		return fmt.Errorf("%s works for task %q (%s), supervised by the main conversation (%s): "+
-			"only the main conversation or the owner can move it", agentLabel(c), t.Title, t.ID, cur)
-	case s.isLeader(ctx, cur):
-		return fmt.Errorf("%s works for task %q (%s), supervised by the direction lead %s: "+
-			"only that supervisor, the main conversation, or the owner can move it", agentLabel(c), t.Title, t.ID, cur)
-	default:
-		if _, _, ok := parseLeaderRef(cur); ok {
-			return fmt.Errorf("%s works for task %q (%s), supervised by task leader %s: "+
-				"only the main conversation or the owner can move it", agentLabel(c), t.Title, t.ID, cur)
-		}
-		return fmt.Errorf("%s works for task %q (%s), supervised by conversation %s: "+
-			"only the main conversation or the owner can move it", agentLabel(c), t.Title, t.ID, cur)
+	who := "only the main conversation or the owner can move it"
+	if !s.isMain(ctx, cur) && s.isLeader(ctx, cur) {
+		who = "only that supervisor, the main conversation, or the owner can move it"
 	}
+	return fmt.Errorf("%s works for task %q (%s), supervised by %s: %s", agentLabel(c), t.Title, t.ID, s.conversationPhrase(ctx, cur), who)
 }
 
 // toolAgentTransfer exposes Move to without sending or interrupting the running Agent.

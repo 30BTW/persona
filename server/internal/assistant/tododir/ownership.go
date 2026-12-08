@@ -157,10 +157,10 @@ func PlanSupervisionMove(
 		return MovePlan{}, nil
 	}
 	cur := cmp.Or(t.supervisor, t.origin)
-	if cur == target {
+	if cur == target && t.origin != "" {
 		return MovePlan{}, nil
 	}
-	if t.origin == "" {
+	if t.origin == "" && t.supervisor == "" {
 		return MovePlan{}, fmt.Errorf("to-do %q (%s) is the owner's own: it stays theirs", t.title, t.id)
 	}
 	if !main && cur != self {

@@ -485,9 +485,14 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	}
 	var beforeWrite func(*Todo) bool
 	var hold error
-	if closeGuard != nil && s.todoDB() == nil {
+	if closeGuard != nil && s.todoDB() == nil || e.Origin != nil {
 		beforeWrite = func(live *Todo) bool {
-			hold = closeGuard(*live)
+			if closeGuard != nil && s.todoDB() == nil {
+				hold = closeGuard(*live)
+			}
+			if hold == nil && e.Origin != nil {
+				live.Origin = row.Origin
+			}
 			return hold == nil
 		}
 	}

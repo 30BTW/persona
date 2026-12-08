@@ -107,9 +107,22 @@ func TestPlanSupervisionMoveAndOwnershipNotes(t *testing.T) {
 	if _, err := PlanSupervisionMove("side1", "conv1", supervised, strPtr("lead1"), isMain, isLeader, describe, checkTarget); err == nil || !strings.Contains(err.Error(), "only the main conversation or a direction's lead transfers supervision") {
 		t.Fatalf("side conversation transfer: %v", err)
 	}
-	ownerTodo := NewTodoRef("t3", "Personal", "", "lead1", "", "conv1", true, false)
+	ownerTodo := NewTodoRef("t3", "Personal", "", "lead1", "", "", true, false)
 	if _, err := PlanSupervisionMove("conv1", "conv1", ownerTodo, strPtr("lead1"), isMain, isLeader, describe, checkTarget); err == nil || !strings.Contains(err.Error(), "is the owner's own: it stays theirs") {
 		t.Fatalf("owner todo transfer: %v", err)
+	}
+	legacyEmptyOrigin := NewTodoRef("t3_legacy", "Legacy task", "", "lead1", "lead1", "lead1", true, false)
+	if plan, err := PlanSupervisionMove("lead1", "conv1", legacyEmptyOrigin, nil, isMain, isLeader, describe, checkTarget); err != nil || plan.Target() != "lead1" || plan.RequireSupervisor() != "lead1" {
+		t.Fatalf("legacy empty-origin self-repair: %+v %v", plan, err)
+	}
+	if plan, err := PlanSupervisionMove("lead1", "conv1", legacyEmptyOrigin, strPtr("lead2"), isMain, isLeader, describe, checkTarget); err != nil || plan.Target() != "lead2" || plan.RequireSupervisor() != "lead1" {
+		t.Fatalf("legacy empty-origin lead transfer: %+v %v", plan, err)
+	}
+	if plan, err := PlanSupervisionMove("conv1", "conv1", legacyEmptyOrigin, strPtr("lead2"), isMain, isLeader, describe, checkTarget); err != nil || plan.Target() != "lead2" || plan.RequireSupervisor() != "" {
+		t.Fatalf("legacy empty-origin main transfer: %+v %v", plan, err)
+	}
+	if _, err := PlanSupervisionMove("lead2", "conv1", legacyEmptyOrigin, strPtr("lead2"), isMain, isLeader, describe, checkTarget); err == nil || !strings.Contains(err.Error(), "only that supervisor, the main conversation, or the owner can move it") {
+		t.Fatalf("unrelated lead stealing legacy empty-origin task: %v", err)
 	}
 	if _, err := PlanSupervisionMove("conv1", "conv1", supervised, strPtr("dir_outside"), isMain, isLeader, describe, checkTarget); err == nil || !strings.Contains(err.Error(), "outside direction") {
 		t.Fatalf("outside direction target: %v", err)
